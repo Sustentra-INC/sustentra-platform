@@ -107,7 +107,8 @@ def test_documents_tree_has_block_one_scopes_categories_fuels_and_a_general_last
     for key, category in categories_.items():
         last = category["children"][-1]
         assert last == {"key": f"{key}:general", "label": "General", "kind": "general", "children": [],
-                        "requests": [], "openCount": 0, "closedCount": 0}  # always there, even when empty
+                        "requests": [], "openCount": 0, "closedCount": 0,  # always there, even when empty
+                        "statusCounts": {"all": 0, "draft": 0, "awaiting_client": 0, "awaiting_review": 0, "closed": 0}}
     stationary = categories_["stationary"]["children"]
     assert [(c["key"], c["label"]) for c in stationary] == [(GAS_NODE, "Natural Gas"), ("stationary:general", "General")]
     assert [n["label"] for n in body["nodes"][1]["children"]][:2] == ["Stationary combustion", "Mobile combustion"]
@@ -141,7 +142,11 @@ def test_counts_include_everything_under_a_node_and_requests_carry_the_summary_f
     first, second = nodes[GAS_NODE]["requests"]
     assert first == {"id": "A1", "title": "Kent gas Jan", "text": "The January bill", "type": "missing_document",
                      "state": "not_yet_sent", "raisedBy": first["raisedBy"], "raisedAt": first["raisedAt"],
-                     "fileName": "SECRET-CLIENT-TEXT-D0.pdf", "requestNumber": None, "category": GAS_NODE}
+                     "fileName": "SECRET-CLIENT-TEXT-D0.pdf", "requestNumber": None, "category": GAS_NODE,
+                     # BE-6: the origin, the document, and what the thread adds (nothing replied yet)
+                     "origin": "workspace_document", "documentId": "D0", "status": "draft", "replyCount": 0,
+                     "fileCount": 0, "lastActivityAt": first["raisedAt"], "lastReplyKind": None,
+                     "hasNewClientFile": False}
     assert first["raisedBy"] and second["state"] == "resolved" and second["requestNumber"] == 1
 
 
