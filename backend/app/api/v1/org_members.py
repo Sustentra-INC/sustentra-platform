@@ -50,7 +50,7 @@ async def list_members(
     pattern = "%" + q.strip().lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
     rows = (await db.execute(
         text("SELECT id, email, status, TRIM(COALESCE(first_name, '') || ' ' || COALESCE(last_name, '')) AS name "
-             "FROM users WHERE org_id = :org_id AND status IN ('active', 'invited') "
+             "FROM users WHERE org_id = :org_id AND status IN ('active', 'invited') AND role <> 'client' "
              "AND (lower(email) LIKE :p OR lower(COALESCE(first_name, '') || ' ' || COALESCE(last_name, '')) LIKE :p) "
              "ORDER BY lower(email) LIMIT 200"),
         {"org_id": oid, "p": pattern},

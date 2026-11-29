@@ -1,0 +1,263 @@
+"""BE-8 - the client portal: the only routes a ``client`` user may call (besides ``/auth/me`` and ``/auth/logout``).
+
+* GET  /v1/portal/engagements                                                                  the client's engagements
+* GET  /v1/portal/engagements/{engagement_id}/requests                                          sent requests, by category
+* GET  /v1/portal/engagements/{engagement_id}/requests/{ask_id}/thread                          the request and its replies
+* POST /v1/portal/engagements/{engagement_id}/requests/{ask_id}/replies                         reply (multipart: ``body`` + 0-10 ``files``)
+* GET  /v1/portal/engagements/{engagement_id}/requests/{ask_id}/replies/{reply_id}/files/{file_id}/download | preview | pages/{n}/image
+* POST /v1/portal/engagements/{engagement_id}/uploads                                           a general upload (multipart ``files``)
+
+Who may call: a ``client`` user with a live ``access = 'client'`` membership of the engagement in the path. Everyone
+else (a team user, a client of another engagement, another org's client, an unknown id) gets 404. The membership is
+read on every request (``engagement_guard``, and again in ``engagements._visible``), so a revoked client is refused on
+the next call, live session or not.
+
+The portal is the allow-list the rest of the API is not: these routes are marked ``allows_client`` (``core.auth``);
+every other route refuses the role. Answers are built field by field in ``services/client_portal_service``; the portal
+never reads comments, review decisions, values, calculations or another engagement. Replies reuse BE-6's flow
+(``request_replies.create_reply``): its limits, validation, idempotency and cleanup, written as ``author_kind: client``.
+
+Errors are ``{"detail": "<code>"}``. No ``from __future__ import annotations``: FastAPI resolves these at runtime.
+"""
+
+import logging
+import uuid
+from typing import Any
+
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Request, Response, UploadFile
+from fastapi.concurrency import run_in_threadpool
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from backend.app.api import documents as documents_api
+from backend.app.api import request_replies as rr
+from backend.app.api.engagement_access import register_coded_errors
+from backend.app.core.auth import CLIENT_REFUSED_DETAIL, CurrentUser, allows_client, get_current_user
+from backend.app.core.config import get_settings
+from backend.app.core.db import get_db_session
+from backend.app.services import client_portal_service as portal
+from backend.app.services.client_portal_service import PortalError
+from backend.app.services.upload_validation import UploadRejected
+
+logger = logging.getLogger("sustentra.portal")
+register_coded_errors(__name__)
+router = APIRouter(prefix="/v1/portal", tags=["client-portal"])
+
+MAX_UPLOAD_FILES = 10
+
+
+async def portal_user(user: CurrentUser = Depends(get_current_user)) -> CurrentUser:
+    """Only a client user is in the portal: anyone else (a team user, a provider admin) gets the 404 of a route
+    that is not there."""
+
+    if user.role != "client":
+        raise HTTPException(status_code=404, detail=CLIENT_REFUSED_DETAIL)
+    return user
+
+
+async def _engagement(db: AsyncSession, engagement_id: str, user: CurrentUser, *, write: bool = False) -> dict[str, Any]:
+    """The engagement, only if the client holds a live client membership of it (``engagements._visible`` applies the
+    rule: 404 ``engagement_not_found`` otherwise), and, for a write, only while it is open (409)."""
+
+    return await rr._engagement(db, engagement_id, user, write=write)
+
+
+# --- reading -----------------------------------------------------------------------------------
+@router.get("/engagements", response_model=dict[str, Any])
+async def list_engagements(
+    user: CurrentUser = Depends(portal_user),
+    db: AsyncSession = Depends(get_db_session, scope="function"),
+) -> dict[str, Any]:
+    return {"items": await portal.engagements_of(db, user)}
+
+
+@router.get("/engagements/{engagement_id}/requests", response_model=dict[str, Any])
+async def list_requests(
+    engagement_id: str,
+    user: CurrentUser = Depends(portal_user),
+    db: AsyncSession = Depends(get_db_session, scope="function"),
+) -> dict[str, Any]:
+    engagement = await _engagement(db, engagement_id, user)
+    return {"engagementId": str(engagement["id"]), "groups": await portal.requests_of(db, engagement)}
+
+
+@router.get("/engagements/{engagement_id}/requests/{ask_id}/thread", response_model=dict[str, Any])
+async def get_thread(
+    engagement_id: str,
+    ask_id: str,
+    user: CurrentUser = Depends(portal_user),
+    db: AsyncSession = Depends(get_db_session, scope="function"),
+) -> dict[str, Any]:
+    engagement = await _engagement(db, engagement_id, user)
+    try:
+        return await portal.thread_of(db, engagement, ask_id, user)
+    except PortalError as exc:
+        raise portal.http_error(exc) from exc
+
+
+# --- reply -------------------------------------------------------------------------------------
+@router.post("/engagements/{engagement_id}/requests/{ask_id}/replies", response_model=dict[str, Any], status_code=201)
+async def add_reply(
+    engagement_id: str,
+    ask_id: str,
+    request: Request,
+    response: Response,
+    body: str = Form(""),
+    files: list[UploadFile] | None = File(None),
+    idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
+    user: CurrentUser = Depends(portal_user),
+    db: AsyncSession = Depends(get_db_session, scope="function"),
+) -> dict[str, Any]:
+    engagement = await _engagement(db, engagement_id, user, write=True)
+    try:
+        await portal.sent_request_or_404(db, engagement, ask_id)  # a draft is not there for a client
+    except PortalError as exc:
+        raise portal.http_error(exc) from exc
+    reply = await rr.create_reply(engagement_id, ask_id, request, response, body, files, idempotency_key, user, db)
+    if response.status_code != 200:  # 200: a double submit, the reply that was already there
+        meta = rr._meta(request)
+        await portal.record_client_event(db, "client_reply_added", engagement, user, meta, {
+            "ask_id": ask_id, "reply_id": reply["id"], "file_count": len(reply["files"])})
+        await portal.on_client_activity(db, engagement, user, kind="reply", ask_id=ask_id)
+    shown = portal.portal_reply(reply, user.id)
+    assert shown is not None  # a reply that was just made is never deleted
+    return shown
+
+
+# --- files -------------------------------------------------------------------------------------
+@router.get("/engagements/{engagement_id}/requests/{ask_id}/replies/{reply_id}/files/{file_id}/download")
+async def download_file(
+    engagement_id: str,
+    ask_id: str,
+    reply_id: str,
+    file_id: str,
+    request: Request,
+    user: CurrentUser = Depends(portal_user),
+    db: AsyncSession = Depends(get_db_session, scope="function"),
+) -> Response:
+    await _gate(db, engagement_id, ask_id, user)
+    return await rr.download_file(engagement_id, ask_id, reply_id, file_id, request, user, db)
+
+
+@router.get("/engagements/{engagement_id}/requests/{ask_id}/replies/{reply_id}/files/{file_id}/preview")
+async def preview_file(
+    engagement_id: str,
+    ask_id: str,
+    reply_id: str,
+    file_id: str,
+    user: CurrentUser = Depends(portal_user),
+    db: AsyncSession = Depends(get_db_session, scope="function"),
+) -> Response:
+    await _gate(db, engagement_id, ask_id, user)
+    return await rr.preview_file(engagement_id, ask_id, reply_id, file_id, user, db)
+
+
+@router.get("/engagements/{engagement_id}/requests/{ask_id}/replies/{reply_id}/files/{file_id}/pages/{n}/image")
+async def page_image(
+    engagement_id: str,
+    ask_id: str,
+    reply_id: str,
+    file_id: str,
+    n: str,
+    user: CurrentUser = Depends(portal_user),
+    db: AsyncSession = Depends(get_db_session, scope="function"),
+) -> Response:
+    await _gate(db, engagement_id, ask_id, user)
+    return await rr.page_image(engagement_id, ask_id, reply_id, file_id, n, user, db)
+
+
+async def _gate(db: AsyncSession, engagement_id: str, ask_id: str, user: CurrentUser) -> None:
+    """A file is served only through an engagement the client is on and a request that was sent."""
+
+    engagement = await _engagement(db, engagement_id, user)
+    try:
+        await portal.sent_request_or_404(db, engagement, ask_id)
+    except PortalError as exc:
+        raise portal.http_error(exc) from exc
+
+
+# --- a general upload --------------------------------------------------------------------------
+def _store_document(engagement: dict[str, Any], user: CurrentUser, content: bytes, checked: Any,
+                    client_upload_id: str | None) -> dict[str, Any]:
+    """Runs in a worker thread (the document stores are synchronous, and read the S1 scope bound for the request):
+    one file becomes a document tagged ``uploaded_by_client``, and is queued for the normal reading."""
+
+    service = documents_api.current_upload_service()
+    engagement_id, org_id = str(engagement["id"]), str(engagement["org_id"])
+    guard = (service.upload_guard(org_id=org_id, engagement_id=engagement_id, client_upload_id=client_upload_id)
+             if client_upload_id else None)
+
+    def store() -> dict[str, Any]:
+        if client_upload_id:
+            existing = service.find_by_client_upload_id(
+                engagement_id=engagement_id, org_id=org_id, client_upload_id=client_upload_id)
+            if existing is not None:
+                return existing  # the same upload id is the same upload: not a second copy
+        document = service.upload_document(
+            engagement_id=engagement_id, file_name=checked.file_name, content=content, mime_type=checked.content_type,
+            document_role="source_evidence", uploaded_by=user.email, org_id=org_id,
+            client_upload_id=client_upload_id, uploaded_by_client=True)
+        if get_settings().s1_processing == "queued":
+            return documents_api._queue_first_read(document, user)  # the normal reading
+        return document
+
+    if guard is None:
+        return store()
+    with guard:
+        return store()
+
+
+def _upload_view(document: dict[str, Any], checked: Any) -> dict[str, Any]:
+    return {"id": document["document_id"], "name": document.get("file_name") or checked.file_name,
+            "type": document.get("mime_type") or checked.content_type, "size": checked.size_bytes,
+            "uploadedAt": document.get("uploaded_at"), "uploadedByClient": True}
+
+
+@router.post("/engagements/{engagement_id}/uploads", response_model=dict[str, Any], status_code=201)
+async def upload_documents(
+    engagement_id: str,
+    request: Request,
+    files: list[UploadFile] | None = File(None),
+    client_upload_id: str | None = Form(None),
+    user: CurrentUser = Depends(portal_user),
+    db: AsyncSession = Depends(get_db_session, scope="function"),
+) -> dict[str, Any]:
+    engagement = await _engagement(db, engagement_id, user, write=True)
+    try:
+        upload_id = _upload_id(client_upload_id)
+        uploads = [u for u in files or [] if u.filename or u.size]  # a browser's empty file part is no file
+        if not uploads:
+            raise PortalError(422, "no_files")
+        if len(uploads) > MAX_UPLOAD_FILES:
+            raise PortalError(422, "too_many_files")
+        max_bytes = int(request.app.state.max_upload_bytes)
+        checked = [await rr._checked(upload, max_bytes) for upload in uploads]  # all of them, before any is stored
+    except PortalError as exc:
+        raise portal.http_error(exc) from exc
+    except UploadRejected as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.code) from exc
+    items: list[dict[str, Any]] = []
+    for index, (content, info) in enumerate(checked):
+        derived = str(uuid.uuid5(uuid.UUID(upload_id), str(index))) if upload_id else None
+        try:
+            document = await run_in_threadpool(_store_document, engagement, user, content, info, derived)
+        except ValueError as exc:  # the upload service refused it (a blank name after cleaning, ...)
+            raise HTTPException(status_code=422, detail="invalid_file") from exc
+        items.append(_upload_view(document, info))
+    await portal.record_client_event(db, "client_upload", engagement, user, rr._meta(request), {
+        "document_ids": [i["id"] for i in items], "file_count": len(items)})
+    await portal.on_client_activity(db, engagement, user, kind="upload")
+    return {"items": items}
+
+
+def _upload_id(value: str | None) -> str | None:
+    if value is None or value == "":
+        return None
+    try:
+        return str(uuid.UUID(value.strip()))
+    except ValueError:
+        raise PortalError(422, "invalid_client_upload_id") from None
+
+
+# Every route here is the client's: mark them (the function the router serves is the one that is marked).
+for _route in router.routes:
+    allows_client(_route.endpoint)  # type: ignore[attr-defined]

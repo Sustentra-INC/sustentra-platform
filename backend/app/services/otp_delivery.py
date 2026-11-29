@@ -41,7 +41,7 @@ RESET_TTL_MINUTES = 15
 INVITE_TTL_HOURS = 24
 SENDER_NAME = "Sustentra Team"
 
-EmailTemplateName = Literal["login_otp", "invite", "password_reset", "task_assigned", "task_completed"]
+EmailTemplateName = Literal["login_otp", "invite", "client_invite", "password_reset", "task_assigned", "task_completed"]
 
 
 @dataclass(frozen=True)
@@ -61,6 +61,12 @@ TEMPLATE_SPECS: dict[str, _TemplateSpec] = {
         subject="You are invited to Sustentra",
         text_template="invite.txt.j2",
         html_template="invite.html.j2",
+    ),
+    # BE-8: the client portal invitation. Wording for a client contact; no engagement name, no values.
+    "client_invite": _TemplateSpec(
+        subject="Your audit team has invited you to Sustentra",
+        text_template="client_invite.txt.j2",
+        html_template="client_invite.html.j2",
     ),
     "password_reset": _TemplateSpec(
         subject="Reset your Sustentra password",
@@ -269,6 +275,20 @@ def deliver_invite(to: str, link: str) -> None:
     )
 
 
+def deliver_client_invite(to: str, link: str) -> None:
+    """Client portal invitation (BE-8): the link accepts the invite (first time) or opens the portal sign-in."""
+
+    _deliver(
+        "client_invite",
+        to,
+        {
+            "invite_link": link,
+            "expires_hours": INVITE_TTL_HOURS,
+            "sender_name": SENDER_NAME,
+        },
+    )
+
+
 def deliver_task_email(template: str, to: str, variables: dict[str, Any]) -> bool:
     """Task assigned / completed email. Returns whether it was sent; never raises."""
     if template not in ("task_assigned", "task_completed"):
@@ -289,6 +309,12 @@ def get_otp_sender() -> OtpSender:
 def get_reset_sender() -> ResetSender:
     """FastAPI dependency; tests override it to capture reset links."""
     return deliver_password_reset
+
+
+def get_client_invite_sender() -> InviteSender:
+    """FastAPI dependency for the client portal invitation; tests override it to capture the link."""
+
+    return deliver_client_invite
 
 
 def get_invite_sender() -> InviteSender:

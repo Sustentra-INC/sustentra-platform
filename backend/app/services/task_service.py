@@ -177,7 +177,7 @@ async def assignable_members(db: AsyncSession, org_id: str) -> list[dict[str, An
     oid = _uuid(org_id, HTTPException(status_code=404, detail="Organization not found"))
     rows = (await db.execute(
         text(f"SELECT u.id, u.email, COALESCE({_NAME.format(a='u')}, u.email) AS name, u.role FROM users u "
-             "WHERE u.org_id = :org AND u.status = 'active' ORDER BY lower(COALESCE(u.first_name, u.email)), u.email "
+             "WHERE u.org_id = :org AND u.status = 'active' AND u.role <> 'client' ORDER BY lower(COALESCE(u.first_name, u.email)), u.email "
              "LIMIT 500"),
         {"org": oid})).mappings().all()
     return [dict(r) for r in rows]
@@ -198,7 +198,8 @@ async def create_task(db: AsyncSession, actor: Actor, org_id: str, *, title: str
     if made["total"] >= limits.task_create_per_hour or made["to_assignee"] >= limits.task_per_assignee_per_hour:
         raise _TOO_MANY
     assignee = (await db.execute(
-        text("SELECT id, email, role FROM users WHERE id = :id AND org_id = :org AND status = 'active'"),
+        text("SELECT id, email, role FROM users WHERE id = :id AND org_id = :org AND status = 'active' "
+             "AND role <> 'client'"),
         {"id": assignee_user_id, "org": oid})).mappings().first()
     if assignee is None:
         raise _NOT_ASSIGNABLE
@@ -297,7 +298,7 @@ async def complete_task(db: AsyncSession, actor: Actor, org_id: str, task_id: st
 
     # The requester, plus every active admin who is neither the requester nor the person who finished it.
     recipients = (await db.execute(
-        text("SELECT id, email FROM users WHERE org_id = :org AND status = 'active' AND id <> :completer "
+        text("SELECT id, email FROM users WHERE org_id = :org AND status = 'active' AND role <> 'client' AND id <> :completer "
              "AND (id = :requester OR role = 'org_admin') ORDER BY email"),
         {"org": oid, "completer": actor.user_id, "requester": task["requested_by_user_id"]})).mappings().all()
     completer = await _user_name(db, oid, actor.user_id)

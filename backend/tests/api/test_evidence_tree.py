@@ -90,7 +90,8 @@ def test_a_reader_gets_the_tree(act_as, wired: FakeStore) -> None:
     assert row["document_id"] == "G1" and row["file_name"] == "G1.pdf" and row["facility_id"] == "fac-kc01"
     assert set(row) == {"document_id", "file_name", "period_start", "period_end", "facility_id", "facility_name",
                         "facility_note", "facility_suggestion", "processing_status", "detected_type", "also_in", "values", "accepted", "flags",
-                        "placement_from", "value_family", "reread", "valuesToAccept", "fromRequest"}
+                        "placement_from", "value_family", "reread", "valuesToAccept", "fromRequest",
+                        "uploaded_by_client"}
     assert row["fromRequest"] is None and row["valuesToAccept"] == 0  # not from a request: no dot, nothing waiting
     line_entry = stationary["level2s"][0]["lines"][0]
     assert line_entry["pendingFromRequests"] == 0 and line_entry["supersededDocuments"] == []
