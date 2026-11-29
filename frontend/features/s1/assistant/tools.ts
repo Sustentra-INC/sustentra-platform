@@ -284,7 +284,9 @@ const REFERENCE: Record<string, string> = {
     "reviewed. Only reviewed values count toward coverage and the recomputation.",
   requests:
     "Requests are asks to the client: missing document, replace document, missing data, clarify, or confirm or restate. " +
-    "They are raised from a document, a value or a check missing its inputs, sent together in one message, and resolved by " +
+    (SHOW_COVERAGE
+      ? "They are raised from a document, a value or a check missing its inputs, sent together in one message, and resolved by "
+      : "They are raised from a document or a value, sent together in one message, and resolved by ") +
     "hand when the answer arrives. Sustentra does not email the client yet: the auditor copies the message or opens it in mail.",
   sustentra_workflow:
     "The Sustentra workflow: Engagement setup (engagement, facilities, scope, materiality) → Supporting documents (upload, documents read and " +

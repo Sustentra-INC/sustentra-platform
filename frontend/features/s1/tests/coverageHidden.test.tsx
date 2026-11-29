@@ -111,6 +111,9 @@ describe("coverage checks are hidden (SHOW_COVERAGE is false)", () => {
     const workflow = JSON.parse(runAssistantTool("lookup_reference", { topic: "sustentra_workflow" }, {} as AssistantData));
     expect(workflow.text).toContain("Requests (what to ask the client for)");
     expect(workflow.text).not.toMatch(/can be checked/);
+    const requests = JSON.parse(runAssistantTool("lookup_reference", { topic: "requests" }, {} as AssistantData));
+    expect(requests.text).toContain("raised from a document or a value, sent together");
+    expect(requests.text).not.toMatch(/check/);
     const data = { coverage: coverageRules } as unknown as AssistantData;
     expect(JSON.parse(runAssistantTool("lookup_reference", { topic: "coverage" }, data))).toEqual({ note: COVERAGE_HIDDEN_ANSWER });
   });
