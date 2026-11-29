@@ -60,8 +60,6 @@ function renderRequests(props: Partial<ComponentProps<typeof EvidenceRequests>> 
       engagement={engagementConfig}
       asks={asks}
       coverage={{ rules: coverageRules }}
-      valuesToReview={0}
-      onReview={vi.fn()}
       onOpenSource={vi.fn()}
       {...handlers}
       {...props}
@@ -89,22 +87,34 @@ const secondUnsent: Ask = {
   source: { ...seedAsks[1].source, documentId: "DOC-OCT", itemLabel: OCTOBER },
 };
 
+/** A row's ⋯ menu item. */
+function rowAction(label: string, item: string) {
+  fireEvent.click(within(rowOf(label)).getByRole("button", { name: `Actions for ${label}` }));
+  fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: item }));
+}
+
 function openResolve(label = SCAN) {
-  fireEvent.click(within(rowOf(label)).getByRole("button", { name: "Resolve" }));
+  rowAction(label, "Close request");
   return within(openBox()!).getByRole("button", { name: "Mark resolved" });
 }
 
 function openWithdraw(reason: string, label = SCAN) {
-  fireEvent.click(within(rowOf(label)).getByRole("button", { name: `Actions for ${label}` }));
-  fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "Withdraw" }));
+  rowAction(label, "Withdraw");
   fireEvent.change(within(openBox()!).getByLabelText("Reason (required)"), { target: { value: reason } });
   return within(openBox()!).getByRole("button", { name: "Withdraw" });
 }
 
 function openSend(label = KENT) {
-  fireEvent.click(screen.getByRole("checkbox", { name: `Select ${label}` }));
-  fireEvent.click(screen.getByRole("button", { name: /^Send \(1\)/ }));
+  rowAction(label, "Send to client");
   return screen.getByRole("dialog", { name: "Send requests" });
+}
+
+/** "Edit what is needed" from the row menu, then a new text saved. */
+function editText(text: string, label = KENT) {
+  rowAction(label, "Edit what is needed");
+  const input = screen.getByRole("textbox", { name: "What is needed" });
+  fireEvent.change(input, { target: { value: text } });
+  fireEvent.click(within(input.parentElement!).getByRole("button", { name: "Save" }));
 }
 
 describe("settle, andThen and problemText", () => {
@@ -163,7 +173,7 @@ describe("fixture timing is unchanged", () => {
     const view = renderRequests();
     fireEvent.click(openResolve());
 
-    expect(screen.getByText(`Resolved: ${SCAN}`)).toBeInTheDocument();
+    expect(screen.getByText(`Closed: ${SCAN}`)).toBeInTheDocument();
     expect(openBox()).toBeNull();
     expect(view.onResolve).toHaveBeenCalledTimes(1);
     expect(view.onResolve).toHaveBeenCalledWith("ASK-SEED-1", { link: null, note: null });
@@ -177,9 +187,7 @@ describe("fixture timing is unchanged", () => {
     expect(openBox()).toBeNull();
     expect(view.onWithdraw).toHaveBeenCalledWith("ASK-SEED-1", "found on the next bill");
 
-    const input = screen.getByLabelText("What is needed");
-    fireEvent.change(input, { target: { value: "Please re-send the Kent bill." } });
-    fireEvent.blur(input);
+    editText("Please re-send the Kent bill.");
     expect(view.onEdit).toHaveBeenCalledWith("ASK-SEED-2", "Please re-send the Kent bill.");
 
     const panel = openSend();
@@ -191,21 +199,18 @@ describe("fixture timing is unchanged", () => {
   });
 });
 
-describe("fixture selection after a send is unchanged", () => {
-  it("clears every selection when the send window is still open, including one a search is hiding", () => {
-    renderRequests({}, [seedAsks[0], seedAsks[1], secondUnsent]);
-    fireEvent.click(screen.getByRole("checkbox", { name: `Select ${KENT}` }));
-    // Search for the other request: Kent stays selected but is out of sight, so it is not sent.
-    fireEvent.change(screen.getByLabelText("Search requests"), { target: { value: "oct" } });
-    fireEvent.click(screen.getByRole("checkbox", { name: `Select ${OCTOBER}` }));
-    fireEvent.click(screen.getByRole("button", { name: /^Send \(1\)/ }));
-    fireEvent.click(within(screen.getByRole("dialog", { name: "Send requests" })).getByRole("button", { name: "Mark as sent" }));
-    expect(screen.queryByRole("dialog", { name: "Send requests" })).toBeNull();
+describe("sending what is not yet sent", () => {
+  it("sends every not-yet-sent request in the sub-tab from one button, and one from its row", () => {
+    const view = renderRequests({}, [seedAsks[0], seedAsks[1], secondUnsent]);
+    fireEvent.click(screen.getByRole("button", { name: /^Send 2 not yet sent/ }));
+    const panel = screen.getByRole("dialog", { name: "Send requests" });
+    expect(panel).toHaveTextContent("Send 2 requests to Dana Whitfield");
+    fireEvent.click(within(panel).getByRole("button", { name: "Mark as sent" }));
+    expect(view.onSend).toHaveBeenCalledWith(expect.arrayContaining(["ASK-SEED-2", "ASK-SEED-3"]), expect.anything());
 
-    fireEvent.change(screen.getByLabelText("Search requests"), { target: { value: "" } });
-    expect(screen.getByRole("checkbox", { name: `Select ${KENT}` })).not.toBeChecked();
-    expect(screen.getByRole("checkbox", { name: `Select ${OCTOBER}` })).not.toBeChecked();
-    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    view.unmount();
+    renderRequests({}, [seedAsks[0], seedAsks[1], secondUnsent]);
+    expect(openSend(OCTOBER)).toHaveTextContent("Send 1 request to Dana Whitfield");
   });
 });
 
@@ -304,11 +309,11 @@ describe("Coverage & requests waits for the server", () => {
     expect(onResolve).toHaveBeenCalledWith("ASK-SEED-1", { link: null, note: null });
     expect(openBox()).not.toBeNull();
     expect(confirm).toBeDisabled();
-    expect(screen.queryByText(`Resolved: ${SCAN}`)).toBeNull();
+    expect(screen.queryByText(`Closed: ${SCAN}`)).toBeNull();
 
     await act(async () => saving.resolve());
     expect(openBox()).toBeNull();
-    expect(screen.getByText(`Resolved: ${SCAN}`)).toBeInTheDocument();
+    expect(screen.getByText(`Closed: ${SCAN}`)).toBeInTheDocument();
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
@@ -350,7 +355,7 @@ describe("Coverage & requests waits for the server", () => {
 
     await act(async () => first.resolve());
     expect(openBox()).not.toBeNull();
-    expect(screen.getByText(`Resolved: ${SCAN}`)).toBeInTheDocument();
+    expect(screen.getByText(`Closed: ${SCAN}`)).toBeInTheDocument();
     expect(onResolve).toHaveBeenCalledTimes(1);
   });
 
@@ -370,28 +375,22 @@ describe("Coverage & requests waits for the server", () => {
     expect(screen.getByText("Withdrawn")).toBeInTheDocument();
   });
 
-  it("puts the text back and says why when an edit fails", async () => {
+  it("keeps the saved text and says why when an edit fails", async () => {
     const saving = deferred();
     const onEdit = vi.fn(() => saving.promise);
     renderRequests({ onEdit });
-    const input = screen.getByLabelText("What is needed") as HTMLInputElement;
     const original = seedAsks[1].whatIsNeeded;
-    expect(input.value).toBe(original);
-
-    fireEvent.change(input, { target: { value: "Something else entirely." } });
-    fireEvent.blur(input);
+    editText("Something else entirely.");
     expect(onEdit).toHaveBeenCalledWith("ASK-SEED-2", "Something else entirely.");
-    expect(input.value).toBe("Something else entirely.");
 
     await act(async () => saving.reject(new Error("Request 3 was already sent, so its text can't change.")));
-    expect(input.value).toBe(original);
+    expect(screen.getByText(original)).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent("Request 3 was already sent, so its text can't change.");
   });
 
   it("does not save an edit that changed nothing", () => {
     const view = renderRequests();
-    const input = screen.getByLabelText("What is needed");
-    fireEvent.blur(input);
+    editText(seedAsks[1].whatIsNeeded);
     expect(view.onEdit).not.toHaveBeenCalled();
   });
 
@@ -419,7 +418,7 @@ describe("Coverage & requests waits for the server", () => {
     expect(screen.getByText("Sent as request 4")).toBeInTheDocument();
   });
 
-  it("does not close a send window opened since, or clear its selection, when an earlier send answers late", async () => {
+  it("does not close a send window opened since when an earlier send answers late", async () => {
     const sending = deferred<number>();
     const onSend = vi.fn(() => sending.promise);
     renderRequests({ onSend }, [seedAsks[0], seedAsks[1], secondUnsent]);
@@ -427,48 +426,13 @@ describe("Coverage & requests waits for the server", () => {
     fireEvent.click(within(first).getByRole("button", { name: "Mark as sent" }));
     expect(onSend).toHaveBeenCalledTimes(1);
 
-    // Close that window, choose the other request, and open the window again.
+    // Close that window and open one for the other request.
     fireEvent.click(first.parentElement!);
-    fireEvent.click(screen.getByRole("checkbox", { name: `Select ${KENT}` }));
-    fireEvent.click(screen.getByRole("checkbox", { name: `Select ${OCTOBER}` }));
-    fireEvent.click(screen.getByRole("button", { name: /^Send \(1\)/ }));
-    expect(screen.getByRole("dialog", { name: "Send requests" })).toBeInTheDocument();
+    openSend(OCTOBER);
 
     await act(async () => sending.resolve(7));
     expect(screen.getByRole("dialog", { name: "Send requests" })).toBeInTheDocument();
-    expect(screen.getByRole("checkbox", { name: `Select ${OCTOBER}` })).toBeChecked();
     // The first send did go through, and the toast says which request it became.
-    expect(screen.getByText("Sent as request 7")).toBeInTheDocument();
-  });
-
-  it("does not clear a selection made after the send window was closed, when the send answers late", async () => {
-    const sending = deferred<number>();
-    renderRequests({ onSend: vi.fn(() => sending.promise) }, [seedAsks[0], seedAsks[1], secondUnsent]);
-    const panel = openSend(KENT);
-    fireEvent.click(within(panel).getByRole("button", { name: "Mark as sent" }));
-    fireEvent.click(panel.parentElement!);
-    expect(screen.queryByRole("dialog", { name: "Send requests" })).toBeNull();
-    fireEvent.click(screen.getByRole("checkbox", { name: `Select ${OCTOBER}` }));
-
-    await act(async () => sending.resolve(7));
-    expect(screen.getByRole("checkbox", { name: `Select ${OCTOBER}` })).toBeChecked();
-  });
-
-  it("takes what was sent out of the selection when the send answers after its window was closed", async () => {
-    const sending = deferred<number>();
-    renderRequests({ onSend: vi.fn(() => sending.promise) }, [seedAsks[0], seedAsks[1], secondUnsent]);
-    const panel = openSend(KENT);
-    fireEvent.click(within(panel).getByRole("button", { name: "Mark as sent" }));
-    fireEvent.click(panel.parentElement!);
-    expect(screen.queryByRole("dialog", { name: "Send requests" })).toBeNull();
-    fireEvent.click(screen.getByRole("checkbox", { name: `Select ${OCTOBER}` }));
-    expect(screen.getByRole("checkbox", { name: `Select ${KENT}` })).toBeChecked();
-
-    await act(async () => sending.resolve(7));
-
-    // Only what was sent is let go: the choice made for another send stays.
-    expect(screen.getByRole("checkbox", { name: `Select ${KENT}` })).not.toBeChecked();
-    expect(screen.getByRole("checkbox", { name: `Select ${OCTOBER}` })).toBeChecked();
     expect(screen.getByText("Sent as request 7")).toBeInTheDocument();
   });
 
@@ -479,7 +443,7 @@ describe("Coverage & requests waits for the server", () => {
     await waitFor(() => expect(within(panel).getByRole("alert")).toBeInTheDocument());
     fireEvent.click(screen.getByRole("dialog", { name: "Send requests" }).parentElement!);
     expect(screen.queryByRole("dialog", { name: "Send requests" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: /^Send \(1\)/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Send 1 not yet sent/ }));
     expect(within(screen.getByRole("dialog", { name: "Send requests" })).queryByRole("alert")).toBeNull();
   });
 

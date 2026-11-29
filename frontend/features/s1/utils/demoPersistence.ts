@@ -5,6 +5,7 @@ import type { InScopeField } from "../types/scope";
 import type { Ask } from "../types/requests";
 import type { Examination, Finding } from "../types/verification";
 import type { MethodologyState } from "../types/methodology";
+import type { RequestLayout } from "../requests/requestTree";
 
 /**
  * Demo-only persistence. The fixture demo has no backend, so a browser refresh
@@ -32,6 +33,8 @@ export interface DemoSnapshot {
   findings: Finding[];
   /** Added later: absent in snapshots saved before Methodology review. */
   methodology?: MethodologyState;
+  /** Requests' user categories and moves, per engagement (W-04). Absent in older snapshots. */
+  requestLayouts?: Record<string, RequestLayout>;
 }
 
 export function loadDemoState(): DemoSnapshot | null {

@@ -554,8 +554,6 @@ describe("a call that never answers", () => {
         engagement={engagementConfig}
         asks={seedAsks}
         coverage={{ rules: coverageRules }}
-        valuesToReview={0}
-        onReview={vi.fn()}
         onOpenSource={vi.fn()}
         onSaveAsk={vi.fn()}
         onSend={(ids, lines) => result.current.sendAsks(ids, lines).then((sent) => sent.requestNumber)}
@@ -566,8 +564,8 @@ describe("a call that never answers", () => {
         serverRecordsActor
       />
     );
-    fireEvent.click(screen.getByRole("checkbox", { name: "Select kent_gas_sep_2025.pdf" }));
-    fireEvent.click(screen.getByRole("button", { name: /^Send \(1\)/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Actions for kent_gas_sep_2025.pdf" }));
+    fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "Send to client" }));
     const panel = screen.getByRole("dialog", { name: "Send requests" });
     const markSent = within(panel).getByRole("button", { name: "Mark as sent" });
     fireEvent.click(markSent);

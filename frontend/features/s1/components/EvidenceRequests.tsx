@@ -1,50 +1,98 @@
 "use client";
 
-import { IconActivity, IconArrowRight, IconChecklist, IconSearch, IconSend, IconTrash } from "./icons";
-import { Fragment, useMemo, useState } from "react";
+import { IconActivity, IconChevronRight, IconGrip, IconPlus, IconSearch, IconSend, IconTrash } from "./icons";
+import { Fragment, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { andThen, NOT_SAVED_TITLE, problemText, settle, useStillOpen, type MaybePromise } from "../requests/maybePromise";
+import {
+  askStatus,
+  buildGroups,
+  canHoldCategories,
+  deleteTarget,
+  deleteUserCategory,
+  documentHomes,
+  EMPTY_LAYOUT,
+  folderChoices,
+  groupPath,
+  indexGroups,
+  isOpenStatus,
+  placeAsks,
+  REQUEST_TABS,
+  STATUS_LABEL,
+  UNASSIGNED,
+  userKey,
+  type AskStatus,
+  type GroupNode,
+  type RequestLayout,
+  type RequestSources,
+  type RequestTab,
+  type UserCategory,
+} from "../requests/requestTree";
 import type { AskDraft } from "../requests/requestsStore";
 import { whoActed } from "../requests/whoActed";
 import type { EngagementConfig } from "../types";
 import type { Ask, AskState, RequestType } from "../types/requests";
-import { REQUEST_TYPES } from "../types/requests";
 import { readablePeriod } from "../utils/formatPeriod";
 import type { CoverageRule } from "../types/verification";
 import { ActionMenu, type ActionMenuEntry } from "./ActionMenu";
 import { AddToRequestsModal, type AddToRequestsTarget } from "./AddToRequestsModal";
 import { SHOW_COVERAGE } from "../constants/features";
+import { CountBadge } from "./CountBadge";
 import { CoveragePanel, type CoverageState } from "./CoveragePanel";
-import { InfoTip } from "./InfoTip";
+import { Dialog } from "./Dialog";
+import { Dropdown } from "./Dropdown";
 
 /**
- * Coverage & requests: what the evidence held lets the verifier check, and what to ask
- * the client for, on one page (the 20 Oct review merged Check coverage and Requests).
+ * Requests: every request and reply for the engagement, for the team and the client, in one place
+ * (Claire's Requests mockup, artboard 1; W-04). Three sub-tabs group the requests the way their
+ * screens are laid out (see requests/requestTree.ts), with folders the team can add.
  * The holds, load-bearing:
  *   1. Nothing sends from the product yet: Send assembles one message to copy or open in
  *      mail; "mark as sent" is a click; no internal id appears in the message.
- *   2. Nothing resolves on its own: resolve is a click with an optional link; a problem
- *      that comes back is a new ask linked to the old, which stays resolved.
- *   3. Row tints never carry meaning alone: the state label is always present.
- * Asks are raised on Evidence, Extraction review, or here from a check missing its
- * inputs. Every write routes through the store.
+ *   2. Nothing resolves on its own: closing is a click with an optional link; a problem
+ *      that comes back is a new ask linked to the old, which stays closed.
+ *   3. Row tints never carry meaning alone: the status label is always present.
+ * Asks are raised on Supporting documents and Extraction review, or here. Every write routes
+ * through the store.
  */
 
 const STATE_ORDER: Record<AskState, number> = { not_yet_sent: 0, requested: 1, resolved: 2, withdrawn: 3 };
-const STATE_LABEL: Record<AskState, string> = {
-  not_yet_sent: "Not yet sent",
-  requested: "Requested",
-  resolved: "Resolved",
-  withdrawn: "Withdrawn",
-};
 const DOCUMENT_TYPES: RequestType[] = ["missing_document", "replace_document"];
+/** Shared state pill per status: today's pills for today's states; "to review" is amber. */
+const STATUS_CHIP: Record<AskStatus, string> = {
+  not_yet_sent: "open",
+  awaiting_client: "active",
+  awaiting_review: "open",
+  closed: "resolved",
+};
+const FILTERS: AskStatus[] = ["awaiting_client", "awaiting_review", "closed"];
+const FILTER_WORDS: Record<string, string> = {
+  awaiting_client: "awaiting client",
+  awaiting_review: "awaiting your review",
+  closed: "closed",
+};
+
+/** What "+ New request" raises until W-06 brings its own window: a request with no document. */
+const NEW_REQUEST_TARGET: AddToRequestsTarget = {
+  origin: "expected_item",
+  itemLabel: "General request",
+  facilityName: null,
+  period: null,
+  headerLine: "Added on Requests",
+  defaultType: "clarify",
+  prefill: "",
+};
+
+let categorySeq = 0;
+const newCategoryId = () => `cat-${Date.now().toString(36)}-${(categorySeq += 1)}`;
 
 export function EvidenceRequests({
   engagement,
   asks,
   coverage,
-  valuesToReview = 0,
-  onReview,
+  sources,
+  layout: layoutProp,
+  onLayoutChange,
   onSaveAsk,
   onSend,
   onResolve,
@@ -56,13 +104,15 @@ export function EvidenceRequests({
 }: {
   engagement: EngagementConfig;
   asks: Ask[];
-  /** What can and cannot be checked; the page leads with it. */
+  /** What can and cannot be checked (shown only while SHOW_COVERAGE is on). */
   coverage: CoverageState;
-  /** Values read but not yet accepted or corrected: coverage counts only reviewed ones. */
-  valuesToReview?: number;
-  onReview?: () => void;
-  /** Raise a request from a check that is missing its inputs. The changes below may answer at
-   *  once (the demo) or after the server has: the screen waits, and says so if one fails. */
+  /** The screens the sub-tabs mirror: the Supporting documents tree and Methodology review's sections. */
+  sources?: RequestSources;
+  /** User categories and moves. Without onLayoutChange the page keeps its own. */
+  layout?: RequestLayout;
+  onLayoutChange?: (next: RequestLayout) => void;
+  /** Raise a request. The changes below may answer at once (the demo) or after the server
+   *  has: the screen waits, and says so if one fails. */
   onSaveAsk: (draft: AskDraft) => MaybePromise<unknown>;
   onSend: (askIds: string[], lineNumbers: Record<string, number>) => MaybePromise<number>;
   onResolve: (askId: string, resolution: { link?: string | null; note?: string | null }) => MaybePromise<void>;
@@ -74,17 +124,31 @@ export function EvidenceRequests({
    *  and each row says who took its latest step. */
   serverRecordsActor?: boolean;
 }) {
-  const [selected, setSelected] = useState<string[]>([]);
-  const [stateFilter, setStateFilter] = useState<AskState | null>(null);
+  const [ownLayout, setOwnLayout] = useState<RequestLayout>(EMPTY_LAYOUT);
+  const layout = layoutProp ?? ownLayout;
+  const setLayout = (next: RequestLayout) => (onLayoutChange ? onLayoutChange(next) : setOwnLayout(next));
+
+  const [tab, setTab] = useState<RequestTab>("documents");
+  const [filter, setFilter] = useState<AskStatus | null>(null);
   const [search, setSearch] = useState("");
+  /** Folders opened or closed by hand; the rest follow their default. */
+  const [openOverride, setOpenOverride] = useState<Record<string, boolean>>({});
   const [expanded, setExpanded] = useState<string[]>([]);
   // The send window, as one opening of it: a new object each time it opens.
-  const [sendWindow, setSendWindow] = useState<object | null>(null);
+  const [sendWindow, setSendWindow] = useState<{ ids: string[] } | null>(null);
   const [resolveFor, setResolveFor] = useState<string | null>(null);
   const [withdrawFor, setWithdrawFor] = useState<string | null>(null);
-  // One row menu open at a time.
+  const [editFor, setEditFor] = useState<string | null>(null);
+  const [renameFor, setRenameFor] = useState<string | null>(null);
+  // One menu open at a time, a request's or a folder's.
   const [menuFor, setMenuFor] = useState<string | null>(null);
+  const [newCategory, setNewCategory] = useState<{ tab: RequestTab; parent: string | null } | null>(null);
+  const [moveFor, setMoveFor] = useState<Ask | null>(null);
+  const [deleteFor, setDeleteFor] = useState<UserCategory | null>(null);
+  const [newRequest, setNewRequest] = useState<{ tab: RequestTab } | null>(null);
   const [requestRule, setRequestRule] = useState<CoverageRule | null>(null);
+  const [dragging, setDragging] = useState<string | null>(null);
+  const [dropOn, setDropOn] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   // A change that did not go through, and the requests with a change on its way.
   const [problem, setProblem] = useState<string | null>(null);
@@ -99,6 +163,7 @@ export function EvidenceRequests({
   };
   const showProblem = (error: unknown) => setProblem(problemText(error));
   const requestRuleOpen = useStillOpen(requestRule);
+  const newRequestOpen = useStillOpen(newRequest);
   const sendWindowOpen = useStillOpen(sendWindow);
 
   /** Runs a change on one request: it is pending until the server answers, and a failure goes to the banner. */
@@ -119,62 +184,375 @@ export function EvidenceRequests({
     );
   }
 
-  const counts = useMemo(() => {
-    const c = { not_yet_sent: 0, requested: 0, resolved: 0, withdrawn: 0 };
-    asks.forEach((a) => (c[a.state] += 1));
-    return c;
-  }, [asks]);
+  const roots = useMemo(() => buildGroups(sources ?? {}, layout), [sources, layout]);
+  const index = useMemo(() => indexGroups(roots), [roots]);
+  const placement = useMemo(() => placeAsks(asks, sources ?? {}, layout, index), [asks, sources, layout, index]);
+  const homes = useMemo(() => documentHomes(sources?.tree), [sources]);
 
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return asks
-      .filter((a) => (stateFilter ? a.state === stateFilter : a.state !== "withdrawn"))
-      .filter((a) => (q ? a.whatIsNeeded.toLowerCase().includes(q) || a.source.itemLabel.toLowerCase().includes(q) : true))
-      .sort((a, b) => STATE_ORDER[a.state] - STATE_ORDER[b.state] || a.raisedAt.localeCompare(b.raisedAt));
-  }, [asks, stateFilter, search]);
+  const listed = useMemo(() => asks.filter((a) => askStatus(a) !== null), [asks]);
+  const tabOf = (a: Ask): RequestTab => index.get(placement.get(a.id) ?? "")?.tab ?? "documents";
+  const inTab = listed.filter((a) => tabOf(a) === tab);
+  const q = search.trim().toLowerCase();
+  const fileOf = (a: Ask) => (a.source.documentId ? homes.get(a.source.documentId)?.fileName ?? a.source.itemLabel : null);
+  const matches = (a: Ask) =>
+    !q ||
+    a.whatIsNeeded.toLowerCase().includes(q) ||
+    a.source.itemLabel.toLowerCase().includes(q) ||
+    (fileOf(a) ?? "").toLowerCase().includes(q);
+  const visible = inTab.filter((a) => (filter ? askStatus(a) === filter : true) && matches(a));
+  const narrowed = filter !== null || q !== "";
 
-  const selectableIds = filtered.filter((a) => a.state === "not_yet_sent").map((a) => a.id);
-  const selectedSendable = selected.filter((id) => selectableIds.includes(id));
-  const allSelectableChecked = selectableIds.length > 0 && selectableIds.every((id) => selected.includes(id));
+  const sortAsks = (list: Ask[]) => [...list].sort((a, b) => STATE_ORDER[a.state] - STATE_ORDER[b.state] || a.raisedAt.localeCompare(b.raisedAt));
+  const inFolder = (list: Ask[]) => {
+    const m = new Map<string, Ask[]>();
+    for (const a of list) {
+      const key = placement.get(a.id) ?? UNASSIGNED.documents;
+      m.set(key, [...(m.get(key) ?? []), a]);
+    }
+    return m;
+  };
+  const visibleByFolder = inFolder(visible);
+  const allByFolder = inFolder(inTab);
+  const subtree = (n: GroupNode, by: Map<string, Ask[]>): Ask[] => [...(by.get(n.key) ?? []), ...n.children.flatMap((c) => subtree(c, by))];
 
-  function toggle(id: string) {
-    setSelected((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
+  const statusCount = (list: Ask[], s: AskStatus) => list.filter((a) => askStatus(a) === s).length;
+  const openIn = (list: Ask[]) => list.filter((a) => isOpenStatus(askStatus(a))).length;
+  const notYetSent = sortAsks(inTab.filter((a) => a.state === "not_yet_sent"));
+
+  const isOpen = (n: GroupNode) =>
+    openOverride[n.key] ?? (narrowed ? true : n.kind === "user" ? false : subtree(n, allByFolder).length > 0);
+  const toggle = (n: GroupNode) => setOpenOverride((cur) => ({ ...cur, [n.key]: !isOpen(n) }));
+
+  function moveAsk(ask: Ask, to: string) {
+    if (placement.get(ask.id) === to) return;
+    setLayout({ ...layout, moves: { ...layout.moves, [ask.id]: to } });
+    setOpenOverride((cur) => ({ ...cur, [to]: true }));
+    flash(`Moved to ${index.get(to)?.label ?? "the folder"}`);
   }
 
-  const selectedAsks = selectedSendable
-    .map((id) => asks.find((a) => a.id === id))
-    .filter((a): a is Ask => Boolean(a));
+  function addCategory(name: string, inTabOf: RequestTab, parent: string | null) {
+    const id = newCategoryId();
+    setLayout({ ...layout, categories: [...layout.categories, { id, tab: inTabOf, parent, name }] });
+    if (parent) setOpenOverride((cur) => ({ ...cur, [parent]: true }));
+    setTab(inTabOf);
+    flash(`Category added: ${name}`);
+  }
 
+  function renameCategory(id: string, name: string) {
+    setLayout({ ...layout, categories: layout.categories.map((c) => (c.id === id ? { ...c, name } : c)) });
+  }
+
+  const openSend = (ids: string[]) => {
+    setSendProblem(null);
+    setSendWindow({ ids });
+  };
+
+  /* ------------------------------------------------------------------ rows */
+
+  function groupRows(n: GroupNode, depth: number): ReactNode[] {
+    const shownHere = subtree(n, visibleByFolder).length;
+    if (narrowed && shownHere === 0) return [];
+    if (n.kind === "heading") {
+      return [
+        <tr key={n.key} className="s1-reqtree-heading">
+          <td />
+          <td colSpan={5}>
+            <span className="s1-reqtree-label" style={{ "--reqtree-depth": depth } as React.CSSProperties}>
+              {n.label}
+            </span>
+          </td>
+        </tr>,
+        ...n.children.flatMap((c) => groupRows(c, depth)),
+      ];
+    }
+    const open = isOpen(n);
+    const all = subtree(n, allByFolder);
+    const user = n.kind === "user" ? layout.categories.find((c) => userKey(c.id) === n.key) ?? null : null;
+    const countText =
+      n.kind === "user"
+        ? `${openIn(all)} open · ${statusCount(all, "closed")} closed`
+        : n.kind === "fuel" || n.kind === "line" || n.kind === "general"
+          ? null
+          : `${openIn(all)} open`;
+    const menu: ActionMenuEntry[] = [
+      ...(user ? [{ label: "Rename", action: () => setRenameFor(n.key) }] : []),
+      ...(canHoldCategories(n) ? [{ label: "Add sub-category", action: () => setNewCategory({ tab: n.tab, parent: n.key }), icon: <IconPlus size={16} /> }] : []),
+      ...(user ? [{ label: "Delete", action: () => setDeleteFor(user), icon: <IconTrash size={16} />, danger: true, separator: true }] : []),
+    ];
+    const rows: ReactNode[] = [
+      <tr
+        key={n.key}
+        className={`s1-reqtree-group${dropOn === n.key ? " is-drop" : ""}`}
+        onDragOver={(e) => {
+          if (!dragging) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "move";
+          if (dropOn !== n.key) setDropOn(n.key);
+        }}
+        onDragLeave={() => setDropOn((cur) => (cur === n.key ? null : cur))}
+        onDrop={(e) => {
+          e.preventDefault();
+          const ask = asks.find((a) => a.id === (e.dataTransfer.getData("text/plain") || dragging));
+          setDropOn(null);
+          setDragging(null);
+          if (ask) moveAsk(ask, n.key);
+        }}
+      >
+        <td />
+        <td colSpan={4}>
+          <span className="s1-reqtree-label" style={{ "--reqtree-depth": depth } as React.CSSProperties}>
+            {renameFor === n.key && user ? (
+              <RenameField
+                initial={user.name}
+                label="Category name"
+                onCancel={() => setRenameFor(null)}
+                onSave={(name) => {
+                  renameCategory(user.id, name);
+                  setRenameFor(null);
+                }}
+              />
+            ) : (
+              <>
+                <button className="s1-reqtree-toggle" type="button" aria-expanded={open} onClick={() => toggle(n)}>
+                  <IconChevronRight size={14} className="s1-et-caret" aria-hidden />
+                  <span className={n.kind === "fuel" || n.kind === "general" || n.kind === "line" ? "s1-reqtree-name" : "s1-reqtree-name s1-reqtree-name--strong"}>
+                    {n.label}
+                  </span>
+                </button>
+                {user ? <span className="s1-chip">Your category</span> : null}
+                {countText ? <span className="s1-muted s1-reqtree-count">· {countText}</span> : null}
+              </>
+            )}
+          </span>
+        </td>
+        <td className="s1-reqtree-actions">
+          {menu.length ? (
+            <ActionMenu
+              label={`Actions for ${n.label}`}
+              entries={menu}
+              isOpen={menuFor === n.key}
+              onOpenChange={(o) => setMenuFor(o ? n.key : null)}
+            />
+          ) : null}
+        </td>
+      </tr>,
+    ];
+    if (open) {
+      for (const ask of sortAsks(visibleByFolder.get(n.key) ?? [])) rows.push(...requestRows(ask, depth + 1));
+      for (const c of n.children) rows.push(...groupRows(c, depth + 1));
+    }
+    return rows;
+  }
+
+  function requestRows(ask: Ask, depth: number): ReactNode[] {
+    const status = askStatus(ask)!;
+    const file = fileOf(ask);
+    const menu: ActionMenuEntry[] = [
+      ...(ask.state === "not_yet_sent"
+        ? [
+            { label: "Send to client", action: () => openSend([ask.id]), icon: <IconSend size={16} /> },
+            { label: "Edit what is needed", action: () => setEditFor(ask.id) },
+          ]
+        : []),
+      { label: "Move to…", action: () => setMoveFor(ask) },
+      ...(status === "awaiting_client" || status === "awaiting_review"
+        ? [
+            {
+              label: "Close request",
+              action: () => {
+                setResolveFor(ask.id);
+                setWithdrawFor(null);
+              },
+            },
+          ]
+        : []),
+      ...(ask.state === "not_yet_sent" || ask.state === "requested"
+        ? [
+            {
+              label: "Withdraw",
+              action: () => {
+                setWithdrawFor(ask.id);
+                setResolveFor(null);
+              },
+              icon: <IconTrash size={16} />,
+              danger: true,
+            },
+          ]
+        : []),
+      ...(ask.state === "resolved"
+        ? [
+            {
+              label: "Raise follow-up",
+              action: () => {
+                setProblem(null);
+                settle(() => onRaiseFollowUp(ask), () => {}, showProblem);
+              },
+              icon: <IconSend size={16} />,
+            },
+          ]
+        : []),
+      {
+        label: expanded.includes(ask.id) ? "Hide history" : "History",
+        action: () => setExpanded((cur) => (cur.includes(ask.id) ? cur.filter((x) => x !== ask.id) : [...cur, ask.id])),
+        icon: <IconActivity size={16} />,
+        separator: true,
+      },
+    ];
+    const last = ask.history.length ? ask.history[ask.history.length - 1].at : ask.raisedAt;
+    const rows: ReactNode[] = [
+      <tr key={ask.id} className={`s1-req-row s1-req-row--${ask.state}${dragging === ask.id ? " is-dragging" : ""}`}>
+        <td className="s1-reqtree-handle">
+          <span
+            draggable
+            title="Drag to move"
+            aria-hidden="true"
+            onDragStart={(e) => {
+              e.dataTransfer.setData("text/plain", ask.id);
+              e.dataTransfer.effectAllowed = "move";
+              setDragging(ask.id);
+            }}
+            onDragEnd={() => {
+              setDragging(null);
+              setDropOn(null);
+            }}
+          >
+            <IconGrip size={16} />
+          </span>
+        </td>
+        <td>
+          <div className="s1-reqtree-label" style={{ "--reqtree-depth": depth } as React.CSSProperties}>
+            <div className="s1-reqtree-request">
+              {editFor === ask.id ? (
+                <RenameField
+                  initial={ask.whatIsNeeded}
+                  label="What is needed"
+                  wide
+                  onCancel={() => setEditFor(null)}
+                  onSave={(text) => {
+                    setEditFor(null);
+                    if (text === ask.whatIsNeeded) return;
+                    setProblem(null);
+                    settle(() => onEdit(ask.id, text), () => {}, showProblem);
+                  }}
+                />
+              ) : (
+                <span className="s1-reqtree-title">{ask.whatIsNeeded}</span>
+              )}
+              <span className="s1-req-meta">
+                {file ? (
+                  <>
+                    Raised on{" "}
+                    <button className="s1-doc-link s1-req-item" type="button" onClick={() => onOpenSource(ask)} title={file}>
+                      {file}
+                    </button>
+                  </>
+                ) : ask.source.origin === "data_point" ? (
+                  <>Raised on {ask.source.itemLabel}</>
+                ) : (
+                  <>Added from Requests</>
+                )}
+                {` · ${ask.raisedByName} · ${shortDate(ask.raisedAt)}`}
+                {ask.linkedFromAskId ? " · Follow-up" : ""}
+                <span className="s1-reqtree-inline">{` · Replies 1 · ${shortDate(last)}`}</span>
+              </span>
+            </div>
+          </div>
+        </td>
+        <td>
+          <StateCell ask={ask} status={status} serverRecordsActor={serverRecordsActor} />
+        </td>
+        <td className="s1-num s1-reqtree-c-replies">
+          <span>1</span>
+        </td>
+        <td className="s1-num s1-reqtree-c-last">
+          <span>{shortDate(last)}</span>
+        </td>
+        <td className="s1-reqtree-actions">
+          <ActionMenu
+            label={`Actions for ${ask.source.itemLabel}`}
+            entries={menu}
+            isOpen={menuFor === ask.id}
+            onOpenChange={(o) => setMenuFor(o ? ask.id : null)}
+          />
+        </td>
+      </tr>,
+    ];
+    if (resolveFor === ask.id) {
+      rows.push(
+        <tr key={`${ask.id}-resolve`} className="s1-req-subrow s1-req-subrow--resolve">
+          <td colSpan={6}>
+            <ResolveBox
+              pending={pendingIds.includes(ask.id)}
+              onCancel={() => setResolveFor(null)}
+              onResolve={(link, note) =>
+                changeRequest(
+                  ask.id,
+                  () => onResolve(ask.id, { link, note }),
+                  () => {
+                    setResolveFor((cur) => (cur === ask.id ? null : cur));
+                    flash(`Closed: ${ask.source.itemLabel}`);
+                  }
+                )
+              }
+            />
+          </td>
+        </tr>
+      );
+    }
+    if (withdrawFor === ask.id) {
+      rows.push(
+        <tr key={`${ask.id}-withdraw`} className="s1-req-subrow">
+          <td colSpan={6}>
+            <WithdrawBox
+              pending={pendingIds.includes(ask.id)}
+              onCancel={() => setWithdrawFor(null)}
+              onWithdraw={(reason) =>
+                changeRequest(
+                  ask.id,
+                  () => onWithdraw(ask.id, reason),
+                  () => {
+                    setWithdrawFor((cur) => (cur === ask.id ? null : cur));
+                    flash("Withdrawn");
+                  }
+                )
+              }
+            />
+          </td>
+        </tr>
+      );
+    }
+    if (expanded.includes(ask.id)) {
+      rows.push(
+        <tr key={`${ask.id}-history`} className="s1-history-row">
+          <td colSpan={6}>
+            <AskRecord ask={ask} />
+          </td>
+        </tr>
+      );
+    }
+    return rows;
+  }
+
+  const rows = roots[tab].flatMap((n) => groupRows(n, 0));
+  const tabLabel = (t: RequestTab) => REQUEST_TABS.find((x) => x.tab === t)!.label;
   const isRequested = (rule: CoverageRule) =>
     asks.some((a) => a.source.origin === "data_point" && a.source.fieldKey === rule.ruleId && a.state !== "withdrawn");
 
   return (
     <section className="s1-content s1-req s1-cr">
       <header className="s1-ws-header s1-cr-head">
-        <div className="s1-ws-header__id">
+        <div className="s1-reqtree-titles">
           <h1>Requests</h1>
-          {SHOW_COVERAGE ? (
-            <InfoTip label="Coverage and requests">
-              What the evidence held lets you check, and what to ask the client for. A check is ready once its values are
-              reviewed; anything missing becomes a request.
-            </InfoTip>
-          ) : (
-            <InfoTip label="Requests">What to ask the client for.</InfoTip>
-          )}
+          <p className="s1-muted">Every request and reply for this engagement, for your team and the client, in one place.</p>
         </div>
-        {valuesToReview > 0 ? (
-          <button className="s1-cr-review" type="button" onClick={onReview}>
-            <span className="s1-cr-review__icon" aria-hidden>
-              <IconChecklist size={19} />
-            </span>
-            <span className="s1-cr-review__text">
-              {valuesToReview} {valuesToReview === 1 ? "value" : "values"} waiting for review
-            </span>
-            <span className="s1-cr-review__go">
-              Review now <IconArrowRight size={14} aria-hidden />
-            </span>
+        <div className="s1-reqtree-head-actions">
+          <button className="s1-button" type="button" onClick={() => setNewCategory({ tab, parent: null })}>
+            <IconPlus size={15} aria-hidden /> New category
           </button>
-        ) : null}
+          <button className="s1-button s1-button--pri" type="button" onClick={() => setNewRequest({ tab })}>
+            <IconPlus size={15} aria-hidden /> New request
+          </button>
+        </div>
       </header>
 
       {problem ? (
@@ -186,235 +564,176 @@ export function EvidenceRequests({
 
       {SHOW_COVERAGE ? <CoveragePanel coverage={coverage} isRequested={isRequested} onRequest={setRequestRule} /> : null}
 
-      <section className="s1-cr-reqs" aria-labelledby="s1-cr-reqs-title">
-        <div className="s1-cr-sectionhead">
-          <span className="s1-cr-sectionhead__title">
-            <h2 id="s1-cr-reqs-title">
-              Requests <span className="s1-cr-count">{asks.length}</span>
-            </h2>
-          </span>
-          <div className="s1-ws-factabs s1-ws-factabs--seg s1-cr-checkfilter" role="group" aria-label="Show requests">
-            {(["not_yet_sent", "requested", "resolved"] as AskState[]).map((state) => (
-              <button
-                key={state}
-                className={`s1-ws-factab${stateFilter === state ? " is-on" : ""}`}
-                type="button"
-                aria-pressed={stateFilter === state}
-                onClick={() => setStateFilter((cur) => (cur === state ? null : state))}
-              >
-                <span className="s1-cr-checkfilter__n">{counts[state]}</span>
-                {STATE_LABEL[state]}
-              </button>
-            ))}
+      <section className="s1-cr-reqs" aria-label="Requests">
+        <div className="s1-reqtree-top">
+          <div role="tablist" aria-label="Request areas" className="s1-ws-factabs s1-ws-factabs--page">
+            {REQUEST_TABS.map((t) => {
+              const on = t.tab === tab;
+              const n = openIn(listed.filter((a) => tabOf(a) === t.tab));
+              return (
+                <button
+                  key={t.tab}
+                  type="button"
+                  role="tab"
+                  aria-selected={on}
+                  className={`s1-ws-factab${on ? " is-on" : ""}`}
+                  onClick={() => {
+                    setTab(t.tab);
+                    setMenuFor(null);
+                  }}
+                >
+                  {t.label}
+                  <CountBadge variant={on ? "indigo" : "neutral"}>{n} open</CountBadge>
+                </button>
+              );
+            })}
           </div>
-          <div className="s1-cr-reqs__tools">
-            <label className="s1-search s1-cr-search">
-              <IconSearch size={15} aria-hidden />
-              <input
-                type="search"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search requests"
-                aria-label="Search requests"
-              />
-            </label>
-            <button
-              className="s1-button s1-button--pri s1-cr-send"
-              type="button"
-              disabled={selectedSendable.length === 0}
-              onClick={() => {
-                setSendProblem(null);
-                setSendWindow({});
-              }}
-            >
-              <IconSend size={14} aria-hidden />
-              Send{selectedSendable.length ? ` (${selectedSendable.length})` : ""}
-            </button>
+          <div className="s1-cr-sectionhead">
+            <div className="s1-ws-factabs s1-ws-factabs--seg s1-cr-checkfilter" role="group" aria-label="Show requests">
+              <button className={`s1-ws-factab${filter === null ? " is-on" : ""}`} type="button" aria-pressed={filter === null} onClick={() => setFilter(null)}>
+                All
+              </button>
+              {FILTERS.map((s) => (
+                <button
+                  key={s}
+                  className={`s1-ws-factab${filter === s ? " is-on" : ""}`}
+                  type="button"
+                  aria-pressed={filter === s}
+                  onClick={() => setFilter((cur) => (cur === s ? null : s))}
+                >
+                  {s !== "closed" ? <span className={`s1-cr-checkfilter__dot s1-cr-checkfilter__dot--${s === "awaiting_client" ? "progress" : "warning"}`} aria-hidden /> : null}
+                  <span className="s1-cr-checkfilter__n">{statusCount(inTab, s)}</span>
+                  {FILTER_WORDS[s]}
+                </button>
+              ))}
+            </div>
+            <div className="s1-cr-reqs__tools">
+              <label className="s1-search s1-cr-search">
+                <IconSearch size={15} aria-hidden />
+                <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search requests" aria-label="Search requests" />
+              </label>
+              <button className="s1-button s1-button--pri s1-cr-send" type="button" disabled={notYetSent.length === 0} onClick={() => openSend(notYetSent.map((a) => a.id))}>
+                <IconSend size={14} aria-hidden />
+                Send {notYetSent.length} not yet sent
+              </button>
+            </div>
           </div>
         </div>
 
-        {asks.length === 0 ? (
-          <p className="s1-cr-note">
-            {SHOW_COVERAGE
-              ? "No requests yet. Raise one from a missing check above, or from a document on Supporting documents."
-              : "No requests yet. Raise one from a document on Supporting documents."}
-          </p>
-        ) : filtered.length === 0 ? (
-          <p className="s1-cr-note">No requests match.</p>
-        ) : (
-          <div className="s1-cr-reqs__scroll">
-            <table className="s1-table s1-req-table">
-              <colgroup>
-                <col className="s1-req-col--check" />
-                <col className="s1-req-col--item" />
-                <col />
-                <col className="s1-req-col--state" />
-                <col className="s1-req-col--actions" />
-              </colgroup>
-              <thead>
+        <div className="s1-cr-reqs__scroll">
+          <table className="s1-table s1-req-table s1-reqtree">
+            <thead>
+              <tr>
+                <th className="s1-reqtree-col--handle">
+                  <span className="s1-sr-only">Move</span>
+                </th>
+                <th>Request</th>
+                <th className="s1-reqtree-col--status">Status</th>
+                <th className="s1-reqtree-col--replies s1-reqtree-c-replies">
+                  <span>Replies</span>
+                </th>
+                <th className="s1-reqtree-col--last s1-reqtree-c-last">
+                  <span>Last activity</span>
+                </th>
+                <th className="s1-reqtree-col--actions">
+                  <span className="s1-sr-only">Actions</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.length ? (
+                rows
+              ) : (
                 <tr>
-                  <th>
-                    <input
-                      className="s1-checkbox"
-                      type="checkbox"
-                      checked={allSelectableChecked}
-                      disabled={selectableIds.length === 0}
-                      aria-label="Select all not yet sent"
-                      onChange={() => setSelected(allSelectableChecked ? [] : selectableIds)}
-                    />
-                  </th>
-                  <th>Item</th>
-                  <th>What is needed</th>
-                  <th>State</th>
-                  <th>
-                    <span className="s1-sr-only">Actions</span>
-                  </th>
+                  <td />
+                  <td colSpan={5} className="s1-muted">
+                    No requests match.
+                  </td>
                 </tr>
-              </thead>
-              <tbody>
-                {filtered.map((ask) => (
-                  <Fragment key={ask.id}>
-                    <tr className={`s1-req-row s1-req-row--${ask.state}${resolveFor === ask.id ? " is-resolving" : ""}`}>
-                      <td>
-                        <input
-                          className="s1-checkbox"
-                          type="checkbox"
-                          checked={selected.includes(ask.id)}
-                          disabled={ask.state !== "not_yet_sent"}
-                          aria-label={`Select ${ask.source.itemLabel}`}
-                          onChange={() => toggle(ask.id)}
-                        />
-                      </td>
-                      <td>
-                        <button className="s1-doc-link s1-req-item" type="button" onClick={() => onOpenSource(ask)} title={ask.source.itemLabel}>
-                          {ask.source.itemLabel}
-                        </button>
-                        <div className="s1-req-meta">
-                          {[
-                            REQUEST_TYPES.find((t) => t.value === ask.type)?.label,
-                            ask.source.facilityName ?? (ask.source.documentId ? "Facility not yet known" : "Entity-level"),
-                            ask.source.period ? readablePeriod(ask.source.period) : null,
-                            ask.linkedFromAskId ? "Follow-up" : null,
-                          ]
-                            .filter(Boolean)
-                            .join(" · ")}
-                        </div>
-                      </td>
-                      <td>
-                        {ask.state === "not_yet_sent" ? (
-                          <input
-                            className="s1-input s1-req-need"
-                            defaultValue={ask.whatIsNeeded}
-                            onBlur={(e) => {
-                              const input = e.currentTarget;
-                              if (input.value === ask.whatIsNeeded) return;
-                              setProblem(null);
-                              settle(
-                                () => onEdit(ask.id, input.value),
-                                () => {},
-                                (error) => {
-                                  input.value = ask.whatIsNeeded;
-                                  showProblem(error);
-                                }
-                              );
-                            }}
-                            aria-label="What is needed"
-                          />
-                        ) : (
-                          <span>{ask.whatIsNeeded}</span>
-                        )}
-                      </td>
-                      <td>
-                        <StateCell ask={ask} serverRecordsActor={serverRecordsActor} />
-                      </td>
-                      <td>
-                        <RowActions
-                          ask={ask}
-                          menuOpen={menuFor === ask.id}
-                          onMenuChange={(open) => setMenuFor(open ? ask.id : null)}
-                          recordOpen={expanded.includes(ask.id)}
-                          resolveOpen={resolveFor === ask.id}
-                          onResolveOpen={() => {
-                            setResolveFor(ask.id);
-                            setWithdrawFor(null);
-                          }}
-                          onWithdrawOpen={() => {
-                            setWithdrawFor(ask.id);
-                            setResolveFor(null);
-                          }}
-                          onFollowUp={() => {
-                            setProblem(null);
-                            settle(() => onRaiseFollowUp(ask), () => {}, showProblem);
-                          }}
-                          onExpand={() =>
-                            setExpanded((cur) => (cur.includes(ask.id) ? cur.filter((x) => x !== ask.id) : [...cur, ask.id]))
-                          }
-                        />
-                      </td>
-                    </tr>
-
-                    {resolveFor === ask.id ? (
-                      <tr className="s1-req-subrow s1-req-subrow--resolve">
-                        <td colSpan={5}>
-                          <ResolveBox
-                            pending={pendingIds.includes(ask.id)}
-                            onCancel={() => {
-                              setResolveFor(null);
-                              // Back to the row's Resolve button once the panel has closed.
-                              requestAnimationFrame(() =>
-                                document.querySelector<HTMLButtonElement>(`[data-resolve-for="${CSS.escape(ask.id)}"]`)?.focus()
-                              );
-                            }}
-                            onResolve={(link, note) =>
-                              changeRequest(
-                                ask.id,
-                                () => onResolve(ask.id, { link, note }),
-                                () => {
-                                  setResolveFor((cur) => (cur === ask.id ? null : cur));
-                                  flash(`Resolved: ${ask.source.itemLabel}`);
-                                }
-                              )
-                            }
-                          />
-                        </td>
-                      </tr>
-                    ) : null}
-
-                    {withdrawFor === ask.id ? (
-                      <tr className="s1-req-subrow">
-                        <td colSpan={5}>
-                          <WithdrawBox
-                            pending={pendingIds.includes(ask.id)}
-                            onCancel={() => setWithdrawFor(null)}
-                            onWithdraw={(reason) =>
-                              changeRequest(
-                                ask.id,
-                                () => onWithdraw(ask.id, reason),
-                                () => {
-                                  setWithdrawFor((cur) => (cur === ask.id ? null : cur));
-                                  flash("Withdrawn");
-                                }
-                              )
-                            }
-                          />
-                        </td>
-                      </tr>
-                    ) : null}
-
-                    {expanded.includes(ask.id) ? (
-                      <tr className="s1-history-row">
-                        <td colSpan={5}>
-                          <AskRecord ask={ask} />
-                        </td>
-                      </tr>
-                    ) : null}
-                  </Fragment>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+              )}
+            </tbody>
+          </table>
+        </div>
+        <p className="s1-cr-note">Drag a request by its handle to move it. Use ⋯ on a category to rename, add a sub-category or delete it.</p>
       </section>
+
+      {newCategory ? (
+        <NewCategoryDialog
+          initial={newCategory}
+          roots={roots}
+          index={index}
+          onCancel={() => setNewCategory(null)}
+          onCreate={(name, t, parent) => {
+            addCategory(name, t, parent);
+            setNewCategory(null);
+          }}
+        />
+      ) : null}
+
+      {moveFor ? (
+        <MoveDialog
+          ask={moveFor}
+          current={placement.get(moveFor.id) ?? UNASSIGNED.documents}
+          choices={folderChoices(roots, index).map((c) => ({ value: c.value, label: `${tabLabel(c.tab)} › ${c.label}` }))}
+          onCancel={() => setMoveFor(null)}
+          onMove={(to) => {
+            moveAsk(moveFor, to);
+            setMoveFor(null);
+          }}
+        />
+      ) : null}
+
+      {deleteFor ? (
+        <Dialog title={`Delete ${deleteFor.name}?`} onClose={() => setDeleteFor(null)}>
+          <p className="s1-modal__note">
+            {(() => {
+              const node = index.get(userKey(deleteFor.id));
+              const n = node ? subtree(node, inFolder(listed)).length : 0;
+              const to = groupPath(deleteTarget(layout, deleteFor.id, index), index);
+              return n
+                ? `Its ${n === 1 ? "request moves" : `${n} requests move`} to ${to}. Its sub-categories are deleted too.`
+                : "It has no requests. Its sub-categories are deleted too.";
+            })()}
+          </p>
+          <div className="s1-modal__actions">
+            <button
+              className="s1-button s1-button--pri"
+              type="button"
+              onClick={() => {
+                setLayout(deleteUserCategory(layout, deleteFor.id, index));
+                flash(`Deleted ${deleteFor.name}`);
+                setDeleteFor(null);
+              }}
+            >
+              Delete category
+            </button>
+            <button className="s1-button" type="button" onClick={() => setDeleteFor(null)}>
+              Cancel
+            </button>
+          </div>
+        </Dialog>
+      ) : null}
+
+      {newRequest ? (
+        <AddToRequestsModal
+          target={NEW_REQUEST_TARGET}
+          engagement={engagement}
+          onCancel={() => setNewRequest(null)}
+          serverRecordsActor={serverRecordsActor}
+          onAdd={(draft) => {
+            const mine = newRequest;
+            setProblem(null);
+            return andThen(onSaveAsk(draft), (saved) => {
+              // It lands in the sub-tab it was raised on, in that sub-tab's Unassigned folder.
+              const id = (saved as Ask | undefined)?.id;
+              if (id) setLayout({ ...layout, moves: { ...layout.moves, [id]: UNASSIGNED[mine.tab] } });
+              if (!newRequestOpen(mine)) return;
+              setNewRequest(null);
+              flash("Added to requests, not sent yet");
+            });
+          }}
+        />
+      ) : null}
 
       {requestRule ? (
         <AddToRequestsModal
@@ -438,7 +757,7 @@ export function EvidenceRequests({
       {sendWindow ? (
         <SendPanel
           engagement={engagement}
-          asks={selectedAsks}
+          asks={sendWindow.ids.map((id) => asks.find((a) => a.id === id)).filter((a): a is Ask => Boolean(a && a.state === "not_yet_sent"))}
           problem={sendProblem}
           pending={sending}
           onClose={() => {
@@ -453,14 +772,7 @@ export function EvidenceRequests({
               () => onSend(orderedIds, lineNumbers),
               (n) => {
                 setSending(false);
-                if (sendWindowOpen(mine)) {
-                  setSelected([]);
-                  setSendWindow(null);
-                } else {
-                  // Closed since (or opened again): what was chosen for another window is not this
-                  // send's and stays, but what was sent is no longer selected.
-                  setSelected((cur) => cur.filter((id) => !orderedIds.includes(id)));
-                }
+                if (sendWindowOpen(mine)) setSendWindow(null);
                 flash(`Sent as request ${n}`);
               },
               (error) => {
@@ -494,31 +806,192 @@ function coverageTarget(rule: CoverageRule, engagement: EngagementConfig): AddTo
   };
 }
 
+/* ============================== folders and moves ============================== */
+
+/** One-line text edit in a row: Enter or Save keeps it, Escape or Cancel puts it back. */
+function RenameField({
+  initial,
+  label,
+  wide = false,
+  onSave,
+  onCancel,
+}: {
+  initial: string;
+  label: string;
+  wide?: boolean;
+  onSave: (value: string) => void;
+  onCancel: () => void;
+}) {
+  const [value, setValue] = useState(initial);
+  const save = () => {
+    if (value.trim()) onSave(value.trim());
+  };
+  return (
+    <span className={`s1-reqtree-edit${wide ? " s1-reqtree-edit--wide" : ""}`}>
+      <input
+        className="s1-input"
+        aria-label={label}
+        value={value}
+        autoFocus
+        onChange={(e) => setValue(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") save();
+          if (e.key === "Escape") {
+            e.stopPropagation();
+            onCancel();
+          }
+        }}
+      />
+      <button className="s1-button s1-button--pri s1-button--compact" type="button" disabled={!value.trim()} onClick={save}>
+        Save
+      </button>
+      <button className="s1-button s1-button--compact" type="button" onClick={onCancel}>
+        Cancel
+      </button>
+    </span>
+  );
+}
+
+function NewCategoryDialog({
+  initial,
+  roots,
+  index,
+  onCancel,
+  onCreate,
+}: {
+  initial: { tab: RequestTab; parent: string | null };
+  roots: Record<RequestTab, GroupNode[]>;
+  index: Map<string, GroupNode>;
+  onCancel: () => void;
+  onCreate: (name: string, tab: RequestTab, parent: string | null) => void;
+}) {
+  const [name, setName] = useState("");
+  const [tab, setTab] = useState<RequestTab>(initial.tab);
+  const [parent, setParent] = useState<string>(initial.parent ?? "");
+  const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const parents = folderChoices(roots, index, tab).filter((c) => {
+    const n = index.get(c.value);
+    return n ? canHoldCategories(n) : false;
+  });
+  const pick = (t: RequestTab) => {
+    setTab(t);
+    setParent("");
+  };
+  return (
+    <Dialog title="New category" context="A folder of your own for requests." onClose={onCancel} size="md">
+      <form
+        className="s1-req-add__form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (name.trim()) onCreate(name.trim(), tab, parent || null);
+        }}
+      >
+        <label className="s1-modal__field">
+          <span>Name</span>
+          <input className="s1-input" value={name} autoFocus onChange={(e) => setName(e.target.value)} />
+        </label>
+        <div className="s1-modal__field">
+          <span id="newcat-tab">Sub-tab</span>
+          <div
+            className="s1-ws-factabs s1-ws-factabs--seg"
+            role="radiogroup"
+            aria-labelledby="newcat-tab"
+            onKeyDown={(e) => {
+              const i = REQUEST_TABS.findIndex((t) => t.tab === tab);
+              const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
+              if (!step) return;
+              e.preventDefault();
+              const next = (i + step + REQUEST_TABS.length) % REQUEST_TABS.length;
+              pick(REQUEST_TABS[next].tab);
+              tabRefs.current[next]?.focus();
+            }}
+          >
+            {REQUEST_TABS.map((t, i) => (
+              <button
+                key={t.tab}
+                ref={(el) => {
+                  tabRefs.current[i] = el;
+                }}
+                type="button"
+                role="radio"
+                aria-checked={t.tab === tab}
+                tabIndex={t.tab === tab ? 0 : -1}
+                className={`s1-ws-factab${t.tab === tab ? " is-on" : ""}`}
+                onClick={() => pick(t.tab)}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="s1-modal__field">
+          <span id="newcat-parent">Place under</span>
+          <Dropdown
+            value={parent}
+            onChange={setParent}
+            options={[{ value: "", label: "Top level" }, ...parents.map((c) => ({ value: c.value, label: c.label }))]}
+            labelId="newcat-parent"
+            searchable
+          />
+        </div>
+        <div className="s1-modal__actions">
+          <button className="s1-button" type="button" onClick={onCancel}>
+            Cancel
+          </button>
+          <button className="s1-button s1-button--pri" type="submit" disabled={!name.trim()}>
+            Create category
+          </button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+/** "Move to…": the keyboard alternative to dragging a request by its handle. */
+function MoveDialog({
+  ask,
+  current,
+  choices,
+  onCancel,
+  onMove,
+}: {
+  ask: Ask;
+  current: string;
+  choices: { value: string; label: string }[];
+  onCancel: () => void;
+  onMove: (to: string) => void;
+}) {
+  const [to, setTo] = useState(current);
+  return (
+    <Dialog title="Move request" context={ask.whatIsNeeded} onClose={onCancel}>
+      <div className="s1-modal__field">
+        <span id="move-to-label">Move to</span>
+        <Dropdown value={to} onChange={setTo} options={choices} labelId="move-to-label" searchable />
+      </div>
+      <div className="s1-modal__actions">
+        <button className="s1-button" type="button" onClick={onCancel}>
+          Cancel
+        </button>
+        <button className="s1-button s1-button--pri" type="button" disabled={to === current} onClick={() => onMove(to)}>
+          Move
+        </button>
+      </div>
+    </Dialog>
+  );
+}
+
 /* =============================== state cell =============================== */
 
-/**
- * A request's state: a chip that fits its words, the one next step (Resolve) when there
- * is one, and the rest in the row's menu, all on one line.
- */
-/** Shared state chip variant per request state. */
-const STATE_CHIP: Record<AskState, string> = {
-  not_yet_sent: "open",
-  requested: "active",
-  resolved: "resolved",
-  withdrawn: "na",
-};
-
-/** The request's state as one pill, with who acted and how it closed underneath. */
-function StateCell({ ask, serverRecordsActor }: { ask: Ask; serverRecordsActor: boolean }) {
+/** The request's status as one pill, with who acted and how it closed underneath. */
+function StateCell({ ask, status, serverRecordsActor }: { ask: Ask; status: AskStatus; serverRecordsActor: boolean }) {
   const acted = serverRecordsActor ? whoActed(ask) : null;
   return (
     <div className="s1-req-state">
       <span
-        className={`s1-state s1-state--${STATE_CHIP[ask.state]} s1-req-state__label`}
+        className={`s1-state s1-state--${STATUS_CHIP[status]} s1-req-state__label`}
         title={ask.requestNumber ? `Request ${ask.requestNumber}` : undefined}
       >
-        {STATE_LABEL[ask.state]}
-        {ask.state === "requested" && ask.requestNumber ? ` · #${ask.requestNumber}` : ""}
+        {STATUS_LABEL[status]}
       </span>
       {acted ? (
         <div className="s1-muted s1-req-state__note">
@@ -529,55 +1002,7 @@ function StateCell({ ask, serverRecordsActor }: { ask: Ask; serverRecordsActor: 
       {ask.state === "resolved" && ask.resolution?.link ? (
         <div className="s1-muted s1-req-state__note">answered by {ask.resolution.link}</div>
       ) : null}
-      {ask.state === "withdrawn" && ask.withdrawReason ? <div className="s1-muted s1-req-state__note">{ask.withdrawReason}</div> : null}
     </div>
-  );
-}
-
-/** Resolve (only while requested) and the row menu. */
-function RowActions({
-  ask,
-  menuOpen,
-  onMenuChange,
-  recordOpen,
-  resolveOpen,
-  onResolveOpen,
-  onWithdrawOpen,
-  onFollowUp,
-  onExpand,
-}: {
-  ask: Ask;
-  menuOpen: boolean;
-  onMenuChange: (open: boolean) => void;
-  recordOpen: boolean;
-  resolveOpen: boolean;
-  onResolveOpen: () => void;
-  onWithdrawOpen: () => void;
-  onFollowUp: () => void;
-  onExpand: () => void;
-}) {
-  const entries: ActionMenuEntry[] = [
-    ...(ask.state === "not_yet_sent" || ask.state === "requested"
-      ? [{ label: "Withdraw", action: onWithdrawOpen, icon: <IconTrash size={16} />, danger: true }]
-      : []),
-    ...(ask.state === "resolved" ? [{ label: "Raise follow-up", action: onFollowUp, icon: <IconSend size={16} /> }] : []),
-    { label: recordOpen ? "Hide history" : "History", action: onExpand, icon: <IconActivity size={16} /> },
-  ];
-  return (
-    <span className="s1-req-state__actions">
-      {ask.state === "requested" ? (
-        <button
-          className={`s1-req-state__go${resolveOpen ? " is-on" : ""}`}
-          type="button"
-          aria-expanded={resolveOpen}
-          data-resolve-for={ask.id}
-          onClick={onResolveOpen}
-        >
-          Resolve
-        </button>
-      ) : null}
-      <ActionMenu label={`Actions for ${ask.source.itemLabel}`} entries={entries} isOpen={menuOpen} onOpenChange={onMenuChange} />
-    </span>
   );
 }
 
@@ -883,4 +1308,15 @@ function formatDate(iso: string): string {
   return Number.isNaN(d.getTime())
     ? iso
     : d.toLocaleString(undefined, { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+}
+/** A request's date on its row: "Today 11:02", "Yesterday", "Sep 14", with the year when it is not this one. */
+function shortDate(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const now = new Date();
+  const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((day(now) - day(d)) / 86_400_000);
+  if (diff === 0) return `Today ${d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`;
+  if (diff === 1) return "Yesterday";
+  return d.toLocaleDateString(undefined, { month: "short", day: "numeric", ...(d.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }) });
 }

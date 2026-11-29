@@ -101,7 +101,9 @@ import type { SessionAuditEntry } from "../utils/auditIntent";
 import { dashboardFigures, engagementActivity } from "../utils/engagementActivity";
 import { SupportingSchedule } from "../components/SupportingSchedule";
 import { setDemoEngagement } from "../demo-backend/state";
-import { saveDocumentPlacement, type EvidenceLineSetting, type Placement } from "../api/evidenceTree";
+import { getEvidenceTree, saveDocumentPlacement, type EvidenceLineSetting, type Placement } from "../api/evidenceTree";
+import { getMethodologyReview } from "../api/methodologyReview";
+import { askStatus, EMPTY_LAYOUT, type RequestLayout, type RequestSources } from "../requests/requestTree";
 import { resultsViewForLine, scheduleViewForLine } from "./lineLinks";
 import { ActivityDrawer } from "../components/ActivityDrawer";
 import { useBackendCoverage } from "../components/useBackendCoverage";
@@ -262,6 +264,11 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     onSessionEnded: handleSessionEnded,
   });
   const requests = dataMode === "backend" ? backendRequests : fixtureRequests;
+  // Requests' user categories and moves, per engagement. The demo saves them with its state.
+  // TODO(backend): store request categories and moves, see W-12. Live mode keeps them in this state only.
+  const [requestLayouts, setRequestLayouts] = useState<Record<string, RequestLayout>>(() => persisted?.requestLayouts ?? {});
+  const requestLayout = requestLayouts[engagement.engagementId] ?? EMPTY_LAYOUT;
+  const awaitingReview = requests.asks.filter((a) => askStatus(a) === "awaiting_review").length;
 
   // Findings and examination states are saved per engagement (backend mode). Requests are not:
   // the server's request actions keep them.
@@ -303,6 +310,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       examinations: verification.examinations,
       findings: verification.findings,
       methodology,
+      requestLayouts,
     });
   }, [
     dataMode,
@@ -315,6 +323,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     verification.examinations,
     verification.findings,
     methodology,
+    requestLayouts,
   ]);
 
 
@@ -959,6 +968,28 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     dataMode === "backend" && (activeView.name === "requests" || activeView.name === "coverage"),
     handleSessionEnded
   );
+  // Requests' sub-tabs mirror Supporting documents and Methodology review: read their structure
+  // each time Requests opens, so a request follows its document to a new line.
+  const requestsOpen = activeView.name === "requests" || activeView.name === "coverage";
+  const [requestSources, setRequestSources] = useState<RequestSources>({});
+  useEffect(() => {
+    const id = engagement.engagementId;
+    if (!requestsOpen || !id) return;
+    let live = true;
+    void Promise.allSettled([getEvidenceTree(id), getMethodologyReview(id)]).then(([tree, review]) => {
+      if (!live) return;
+      const data = review.status === "fulfilled" ? review.value : null;
+      const filled = new Set((data?.fields ?? []).map((f) => f.fieldId));
+      setRequestSources({
+        tree: tree.status === "fulfilled" ? tree.value : null,
+        // The sections Methodology review shows: those with at least one field.
+        methodologyGroups: data ? data.groups.filter((g) => data.catalog.some((d) => d.group === g.group && filled.has(d.fieldId))) : null,
+      });
+    });
+    return () => {
+      live = false;
+    };
+  }, [requestsOpen, engagement.engagementId]);
   // What the demo's assistant may look things up in: the engagement as the screens show it.
   const assistantData = useMemo(
     () =>
@@ -1037,6 +1068,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
         onNavigate={onNavigate}
         onReset={dataMode === "fixture" ? resetDemo : undefined}
         onOpenActivity={() => setActivityOpen(true)}
+        navCounts={{ requests: awaitingReview }}
         assistant={assistantData ? { data: assistantData, onOpenDocument: openExtraction, onNavigate } : undefined}
         onOpenGlossary={() =>
           setActiveView((current) =>
@@ -1112,11 +1144,9 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             engagement={engagementForUser}
             asks={requests.asks}
             coverage={dataMode === "backend" ? backendCoverage : { rules: coverageRules }}
-            valuesToReview={reviewValuesView.filter((v) => !v.withdrawn && v.reviewState === "to_review").length}
-            onReview={() => {
-              const next = reviewValuesView.find((v) => !v.withdrawn && v.reviewState === "to_review");
-              if (next) openExtraction(next.documentId);
-            }}
+            sources={requestSources}
+            layout={requestLayout}
+            onLayoutChange={(next) => setRequestLayouts((cur) => ({ ...cur, [engagement.engagementId]: next }))}
             onSaveAsk={requests.saveAsk}
             onSend={(ids, lineNumbers) => andThen(requests.sendAsks(ids, lineNumbers), (sent) => sent.requestNumber)}
             onResolve={requests.resolveAsk}

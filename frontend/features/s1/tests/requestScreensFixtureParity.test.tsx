@@ -30,8 +30,6 @@ function RequestsPage() {
       engagement={engagementConfig}
       asks={store.asks}
       coverage={{ rules: coverageRules }}
-      valuesToReview={0}
-      onReview={vi.fn()}
       onSaveAsk={store.saveAsk}
       onSend={(ids, lineNumbers) => store.sendAsks(ids, lineNumbers).requestNumber}
       onResolve={store.resolveAsk}
@@ -56,7 +54,7 @@ const workspaceTarget: AddToRequestsTarget = {
 };
 
 describe("request screens: fixture parity", () => {
-  it("draws Coverage & requests as it always has, rows collapsed", () => {
+  it("draws Requests: sub-tabs, filters and the grouped rows", () => {
     const { container } = render(<RequestsPage />);
     expect(container).toMatchSnapshot();
   });

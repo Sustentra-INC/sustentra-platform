@@ -78,10 +78,10 @@ describe("top bar search: pages", () => {
       "Engagement setupWorkflow",
       "UploadWorkflow",
       "Supporting documentsWorkflow",
-      "RequestsWorkflow",
       "Methodology reviewAssurance",
       "VerificationAssurance",
       "Findings and conclusionsAssurance",
+      "Requests",
       "Activity log",
       "Glossary",
     ]);

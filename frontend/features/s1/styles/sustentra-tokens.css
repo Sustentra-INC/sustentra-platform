@@ -348,13 +348,17 @@
   --dash-row-min-h:      56px; /* queue row */
 
   /* Coverage & requests: header review card */
-  --cr-review-icon-box: 22px; /* leading icon box */
   --chip-action-h:      34px; /* action chip inside a card link */
   --cr-rule-icon-col:   22px; /* checks list: icon column */
   --cr-search-w:       200px; /* requests search field */
+  --req-col-handle:    40px;  /* requests: drag handle column */
+  --req-col-status:   176px;  /* requests: status column (fits "Awaiting your review") */
+  --req-col-replies:   88px;  /* requests: replies column */
+  --req-col-last:     120px;  /* requests: last activity column */
+  --req-col-actions:   56px;  /* requests: row menu */
+  --reqtree-indent:    24px;  /* requests: one level of the tree */
+  --req-rename-w:     280px;  /* requests: inline rename field */
   --cr-req-table-min-w: 720px; /* requests table: scrolls inside its card below this */
-  --cr-req-col-state:  124px; /* requests: state pill column (fits "Requested · #NN") */
-  --cr-req-col-actions: 112px; /* requests: Resolve + row menu */
   --sch-row-action-h:   30px; /* small row action buttons */
   --cr-resolve-field-basis: 260px; /* resolve panel field flex basis */
   --xr-panel-min:   320px;   /* review panel minimum (flex clamp lower bound) */

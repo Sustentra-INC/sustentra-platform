@@ -216,8 +216,6 @@ describe("a request raised from a backend card, on Coverage & requests", () => {
             engagement={engagementConfig}
             asks={store.asks}
             coverage={{ rules: coverageRules }}
-            valuesToReview={0}
-            onReview={vi.fn()}
             onSaveAsk={vi.fn()}
             onSend={vi.fn(() => 1)}
             onResolve={vi.fn()}
@@ -233,7 +231,11 @@ describe("a request raised from a backend card, on Coverage & requests", () => {
     fireEvent.click(screen.getByRole("button", { name: "raise" }));
     expect(screen.getByTestId("saved").textContent).toBe("2025-02-01 to 2025-02-28");
     const row = screen.getByRole("button", { name: "Electricity consumed · kent_electric_feb_2025.pdf" }).closest("tr") as HTMLElement;
-    expect(row.textContent).toContain("Kent Cannery · Feb 2025");
     expect(row.textContent).not.toContain("2025-02-01");
+    // The client's message names the period as a person reads it.
+    fireEvent.click(screen.getByRole("button", { name: /^Send 1 not yet sent/ }));
+    const message = (screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement).value;
+    expect(message).toContain("(Feb 2025)");
+    expect(message).not.toContain("2025-02-01");
   });
 });

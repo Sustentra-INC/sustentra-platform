@@ -1712,7 +1712,6 @@ select:focus-visible,
 .s1-req-row--withdrawn a, .s1-req-row--withdrawn button, .s1-req-row--withdrawn .s1-req-state { text-decoration: none; }
 .s1-req-state { display: flex; flex-direction: column; gap: var(--sp-1); }
 .s1-req-state__label { font-size: var(--text-sm); }
-.s1-req-state__actions { display: flex; gap: var(--sp-2); flex-wrap: wrap; }
 .s1-req-subrow td { background: var(--sf-sunken); }
 .s1-req-box { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-3); max-width: 32rem; }
 
@@ -1865,9 +1864,6 @@ select:focus-visible,
 .s1-table-wrap { overflow: visible; }
 
 /* Requests (screen 4): eight columns, evenly weighted, "What is needed" widest */
-.s1-req-table th:nth-child(1) { width: 3rem; }    /* select */
-.s1-req-table th:nth-child(2) { width: 32%; }     /* item   */
-.s1-req-table th:nth-child(4) { width: 22%; }     /* state  */
 
 /* ===================================================================
    BRAND — the real Sustentra wordmark, and its indigo carried onto the
@@ -3983,28 +3979,6 @@ html, body { margin: 0; padding: 0; }
 .s1-cr { gap: var(--sp-5); }
 /* Header row: title with its tip on the left, the review card on the right (wraps under on narrow screens). */
 .s1-cr-head.s1-ws-header { align-items: flex-end; gap: var(--sp-3); margin-bottom: 0; padding: var(--sp-2) var(--sp-1) var(--sp-1); }
-.s1-cr-head .s1-ws-header__id { align-items: center; gap: var(--sp-2); }
-.s1-cr-head .s1-ws-header__id h1 { line-height: var(--leading-tight); }
-/* Review card: one button; icon, count and the "Review now" chip are all part of it. */
-.s1-cr-review {
-  display: flex; align-items: center; gap: var(--sp-3);
-  padding: var(--sp-2-5) var(--sp-3) var(--sp-2-5) var(--sp-2-5);
-  border: 0; border-radius: var(--r-card); background: var(--sf-card); box-shadow: var(--shadow-card);
-  font: inherit; color: var(--ink); text-align: left; cursor: pointer;
-  transition: box-shadow 0.2s var(--ease-out), transform 0.16s var(--ease-out);
-}
-.s1-cr-review:hover { box-shadow: var(--shadow-pop); transform: translateY(calc(var(--hairline-width) * -1)); }
-.s1-cr-review:active { transform: none; }
-.s1-cr-review:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
-.s1-cr-review__icon { flex: none; display: inline-flex; align-items: center; justify-content: center; width: var(--cr-review-icon-box); color: var(--state-open-fg); }
-.s1-cr-review__text { font-size: var(--text-md); font-weight: var(--weight-bold); color: var(--ink); }
-.s1-cr-review__go {
-  display: inline-flex; align-items: center; gap: var(--sp-1-5); height: var(--chip-action-h); padding: 0 var(--sp-3); margin-left: var(--sp-1-5);
-  border-radius: var(--r-md); background: var(--accent-solid); color: var(--on-brand); font-size: var(--text-base); font-weight: var(--weight-strong); white-space: nowrap;
-}
-.s1-cr-review__go svg { transition: transform 0.16s var(--ease-out); }
-.s1-cr-review:hover .s1-cr-review__go svg { transform: translateX(var(--sp-half)); }
-@media (prefers-reduced-motion: reduce) { .s1-cr-review, .s1-cr-review__go svg { transition: none; } .s1-cr-review:hover { transform: none; } }
 .s1-cr-sectionhead__title { display: inline-flex; align-items: center; gap: var(--sp-1-5); }
 .s1-cr-sectionhead .s1-cr-sectionhead__title h2 { margin: 0; }
 
@@ -4066,7 +4040,6 @@ html, body { margin: 0; padding: 0; }
 .s1-cr-reqs.s1-cr-reqs { gap: 0; min-width: 0; border-radius: var(--r-lg); background: var(--sf-card); box-shadow: var(--shadow-card-soft); overflow: hidden; }
 .s1-cr-reqs > .s1-cr-sectionhead { gap: var(--sp-3); padding: var(--sp-3-5) var(--sp-4-5); }
 .s1-cr-reqs > .s1-cr-sectionhead h2 { margin: 0; font-size: var(--text-title); font-weight: var(--weight-strong); }
-.s1-cr-count { font-weight: var(--weight-medium); color: var(--ink-3); }
 .s1-cr-reqs__tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-left: auto; }
 .s1-search.s1-cr-search { width: var(--cr-search-w); max-width: 100%; height: var(--button-h); box-sizing: border-box; }
 .s1-cr-send.s1-button { height: var(--button-h); gap: var(--sp-1-5); }
@@ -4074,11 +4047,6 @@ html, body { margin: 0; padding: 0; }
 /* The table scrolls sideways inside the card when it must; the page never does. */
 .s1-cr-reqs__scroll { overflow-x: auto; }
 .s1-cr-reqs .s1-req-table { min-width: var(--cr-req-table-min-w); table-layout: fixed; border-collapse: collapse; }
-.s1-req-col--check { width: calc(var(--checkbox-size) + var(--sp-4-5) + var(--sp-3)); }
-.s1-req-col--item { width: 34%; }
-.s1-req-col--state { width: calc(var(--cr-req-col-state) + var(--sp-3)); }
-.s1-req-col--actions { width: calc(var(--cr-req-col-actions) + var(--sp-4-5)); }
-.s1-cr-reqs .s1-req-table th:nth-child(n) { width: auto; }
 .s1-cr-reqs .s1-req-table th {
   position: static; height: auto; padding: var(--sp-1-5) var(--sp-3) var(--sp-1-5) 0; background: none;
   border-top: var(--hairline-width) solid var(--line); border-bottom: 0;
@@ -4092,9 +4060,8 @@ html, body { margin: 0; padding: 0; }
 .s1-req-item.s1-doc-link { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-base); font-weight: var(--weight-strong); color: var(--ink); text-align: left; }
 .s1-req-meta { margin-top: var(--sp-half); font-size: var(--text-sm); color: var(--ink-3); }
 .s1-cr-reqs .s1-req-table td > span { color: var(--ink-2); }
-.s1-input.s1-req-need { height: var(--chip-action-h); padding: 0 var(--sp-2-5); font-size: var(--text-base); }
 /* Resolve panel: a tinted full-width row under its request, lined up with the Item column. */
-.s1-cr-reqs { --cr-req-item-x: calc(var(--checkbox-size) + var(--sp-4-5) + var(--sp-3)); }
+.s1-cr-reqs { --cr-req-item-x: var(--req-col-handle); }
 .s1-cr-reqs .s1-req-table tr.s1-req-subrow--resolve > td { padding: 0; background: var(--accent-softer); border-top: var(--hairline-width) solid var(--accent-line); }
 /* The table may scroll sideways; the panel stays as wide as what is visible and pinned to the left. */
 .s1-cr-reqs__scroll { container-type: inline-size; }
@@ -4120,9 +4087,55 @@ textarea.s1-req-message { width: 100%; box-sizing: border-box; font-variant-nume
   .s1-cr-reqs__tools { margin-left: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .s1-cr-rule, .s1-cr-review, .s1-cr-filter, .s1-cr-review__go svg { transition: none; }
+  .s1-cr-rule, .s1-cr-filter { transition: none; }
 }
 .s1-cr .s1-req-row td { background: none; }
+
+/* Requests (W-04): sub-tabs, filters and the grouped table. Visual parts are the shared ones;
+   this only lays them out. */
+.s1-cr-head .s1-reqtree-titles { flex-direction: column; align-items: flex-start; gap: var(--sp-1-5); }
+.s1-reqtree-titles p { margin: 0; font-size: var(--text-md); }
+.s1-reqtree-head-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.s1-reqtree-head-actions .s1-button { height: var(--input-h); padding: 0 var(--sp-4); }
+.s1-reqtree-top { display: flex; flex-direction: column; gap: var(--sp-3-5); padding: var(--sp-3-5) var(--sp-4-5); }
+.s1-reqtree-top > .s1-ws-factabs--page { align-self: flex-start; max-width: 100%; flex-wrap: wrap; }
+.s1-reqtree-top > .s1-cr-sectionhead { justify-content: space-between; }
+.s1-cr-checkfilter__dot--progress { background: var(--dot-progress); }
+.s1-cr-reqs .s1-reqtree { width: 100%; }
+.s1-cr-reqs .s1-reqtree .s1-reqtree-col--handle { width: var(--req-col-handle); }
+.s1-cr-reqs .s1-reqtree .s1-reqtree-col--status { width: var(--req-col-status); }
+.s1-cr-reqs .s1-reqtree .s1-reqtree-col--replies { width: var(--req-col-replies); }
+.s1-cr-reqs .s1-reqtree .s1-reqtree-col--last { width: var(--req-col-last); }
+.s1-cr-reqs .s1-reqtree .s1-reqtree-col--actions { width: var(--req-col-actions); }
+.s1-cr-reqs .s1-reqtree :is(th, td):first-child { padding-left: var(--sp-4-5); padding-right: 0; }
+.s1-reqtree-label { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-1-5); min-width: 0; padding-left: calc(var(--reqtree-depth, 0) * var(--reqtree-indent)); }
+.s1-reqtree-heading td { padding-top: var(--sp-3-5); font-size: var(--text-xs); font-weight: var(--weight-strong); letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-3); }
+.s1-reqtree-toggle { display: inline-flex; align-items: center; gap: var(--sp-1-5); min-width: 0; padding: var(--sp-1) var(--sp-1-5) var(--sp-1) 0; border: 0; background: none; font: inherit; color: var(--ink); text-align: left; cursor: pointer; }
+.s1-reqtree-toggle:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); border-radius: var(--r-sm); }
+.s1-reqtree-toggle[aria-expanded="true"] .s1-et-caret { transform: rotate(90deg); color: var(--accent); }
+.s1-reqtree-name { font-size: var(--text-md); color: var(--ink-2); }
+.s1-reqtree-name--strong { font-weight: var(--weight-strong); color: var(--ink); }
+.s1-reqtree-count { font-size: var(--text-base); }
+.s1-reqtree-group.is-drop td { background: var(--accent-soft); box-shadow: inset 0 var(--hairline-width) 0 var(--accent-line); }
+.s1-reqtree-handle span { display: inline-flex; color: var(--ink-3); cursor: grab; }
+.s1-req-row.is-dragging td { opacity: 0.5; }
+.s1-reqtree-request { display: flex; flex-direction: column; gap: var(--sp-half); min-width: 0; padding-left: var(--reqtree-indent); }
+.s1-reqtree-title { font-size: var(--text-md); font-weight: var(--weight-strong); color: var(--ink); overflow-wrap: anywhere; }
+.s1-reqtree .s1-req-meta .s1-req-item.s1-doc-link { display: inline; font-size: var(--text-sm); font-weight: var(--weight-medium); color: var(--accent); }
+.s1-reqtree-actions { text-align: right; }
+.s1-reqtree-edit { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1-5); }
+.s1-reqtree-edit .s1-input { width: var(--req-rename-w); max-width: 100%; height: var(--button-h-sm); }
+.s1-reqtree-edit--wide { display: flex; }
+.s1-reqtree-edit--wide .s1-input { flex: 1 1 var(--req-rename-w); width: auto; }
+.s1-reqtree-inline { display: none; }
+/* Narrow: Replies and Last activity move into the request's sub-line, so the table fits its card. */
+@media (max-width: 64rem) {
+  .s1-cr-reqs .s1-reqtree { min-width: 0; }
+  /* The cells stay (so every row keeps the same columns) at no width, their text hidden. */
+  .s1-cr-reqs .s1-reqtree :is(.s1-reqtree-c-replies, .s1-reqtree-c-last) { width: 0; padding: 0; }
+  .s1-reqtree :is(.s1-reqtree-c-replies, .s1-reqtree-c-last) > span { display: none; }
+  .s1-reqtree-inline { display: inline; }
+}
 
 /* ===================================================================
    Extraction review: add a value the reading missed; values and pages of a
@@ -4340,18 +4353,8 @@ button.s1-ai__ref:active { transform: scale(0.97); }
    Resolve and the row menu have their own column at the right. */
 .s1-req-state { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-half); min-width: 0; }
 .s1-req-state__label { max-width: 100%; }
-.s1-req-state__actions { display: flex; align-items: center; justify-content: flex-end; gap: var(--sp-1); }
-.s1-req-state__go {
-  height: var(--sch-row-action-h); padding: 0 var(--sp-2-5); font: inherit; font-size: var(--text-sm); font-weight: var(--weight-strong); white-space: nowrap; cursor: pointer;
-  color: var(--brand-dark); background: var(--accent-softer); border: 0; border-radius: var(--r-seg);
-  transition: background-color 0.15s ease, color 0.15s ease, transform 0.15s var(--ease-out);
-}
-.s1-req-state__go:hover { background: var(--accent-soft); }
-.s1-req-state__go.is-on { background: var(--accent-solid); color: var(--on-brand); }
-.s1-req-state__go:active { transform: scale(0.97); }
-.s1-req-state__go:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
-.s1-req-state__actions .s1-button--icon { width: var(--sch-row-action-h); height: var(--sch-row-action-h); border-radius: var(--r-seg); background: transparent; color: var(--ink-2); }
-.s1-req-state__actions .s1-button--icon:hover { background: var(--sf-inset); color: var(--ink); }
+.s1-reqtree-actions .s1-button--icon { width: var(--sch-row-action-h); height: var(--sch-row-action-h); border-radius: var(--r-seg); background: transparent; color: var(--ink-2); }
+.s1-reqtree-actions .s1-button--icon:hover { background: var(--sf-inset); color: var(--ink); }
 .s1-req-state__note { font-size: var(--text-sm); color: var(--ink-3); overflow-wrap: anywhere; }
 
 /* ===================================================================

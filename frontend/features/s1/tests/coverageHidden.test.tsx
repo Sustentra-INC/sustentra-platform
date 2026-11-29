@@ -44,8 +44,6 @@ describe("coverage checks are hidden (SHOW_COVERAGE is false)", () => {
         engagement={engagementConfig}
         asks={seedAsks}
         coverage={{ rules: coverageRules }}
-        valuesToReview={0}
-        onReview={vi.fn()}
         onSaveAsk={vi.fn()}
         onSend={vi.fn(() => 1)}
         onResolve={vi.fn()}
