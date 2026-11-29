@@ -13,7 +13,7 @@
 * ``evidence_arrival_dismissals``: when a user dismissed the "documents arrived from requests" banner on an engagement,
   one row per (engagement, user). A per-user setting, not an engagement one; it hides the banner only.
 
-Revision ID: 0036_request_file_placement
+Revision ID: 0035_request_file_placement
 Revises: 0034_request_replies
 Create Date: 2026-11-28
 """
@@ -26,8 +26,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0036_request_file_placement"
-down_revision: str | None = "0034_request_replies"  # rebase onto 0035 once the in-flight PRs have merged
+revision: str = "0035_request_file_placement"
+down_revision: str | None = "0034_request_replies"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

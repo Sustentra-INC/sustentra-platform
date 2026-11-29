@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from backend.app.api import documents as documents_api
 from backend.app.api import evidence_tree as tree_api
+from backend.app.api.engagement_access import register_coded_errors
 from backend.app.api.request_replies import _engagement, _meta, _path_of, _storage
 from backend.app.api.s1_access import can_see, s1_reader, s1_writer
 from backend.app.core.auth import CurrentUser
@@ -45,6 +46,7 @@ from backend.app.services.reviewed_evidence import set_aside_reason, superseded_
 from backend.app.services.upload_validation import UploadRejected, check_file
 
 router = APIRouter(prefix="/v1", tags=["request-file-placement"])
+register_coded_errors(__name__)  # BE-9: the engagement guard answers with this router's codes
 
 FILE_SAVED = "request_file_saved"
 FILE_REPLACED = "request_file_replaced"

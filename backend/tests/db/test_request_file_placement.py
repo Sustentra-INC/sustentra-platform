@@ -30,8 +30,10 @@ from backend.tests.db.test_evidence_actions import (  # noqa: F401 - `seeded` is
 )
 from backend.tests.db.test_request_replies import (  # noqa: F401 - `uploads` is an autouse fixture
     PDF,
+    add_member,
     pdf_file,
     post_reply,
+    second_member,
     uploads,
 )
 from backend.tests.services.test_calculation_lines import _gas
@@ -632,3 +634,25 @@ def test_a_replace_after_a_save_and_a_save_after_a_replace_are_both_refused(worl
     assert refused.status_code == 409 and refused.json()["action"] == "replaced" and refused.json()["document_id"] == other
     again = replace(engagement, reply2, file2, "D1")  # the same action on another document is no repeat either
     assert again.status_code == 409 and again.json()["detail"] == "already_placed"
+
+
+def test_a_member_who_is_not_on_the_engagement_gets_404_everywhere_until_added(world: FakeStore, monkeypatch,
+                                                                               second_member: None) -> None:
+    ai(monkeypatch, False)
+    engagement = engagement_with_gas(world)
+    raise_request(engagement)
+    reply, file_id = reply_file(engagement)
+    reads = [("GET", url(engagement, reply, file_id, "placement-suggestions"), None),
+             ("GET", f"{BASE}/{engagement}/evidence/arrivals", None)]
+    writes = [("POST", url(engagement, reply, file_id, "save"), {"folder_key": GAS_KENT}),
+              ("POST", url(engagement, reply, file_id, "replace"), {"document_id": "D0"}),
+              ("POST", f"{BASE}/{engagement}/evidence/arrivals/dismiss", None)]
+    for method, path, body in [*reads, *writes]:
+        refused = call(method, path, "a_member_2", body)
+        assert refused.status_code == 404, (path, refused.text)
+    assert created(engagement) == [] and not audit("request_file_saved")
+    add_member(engagement)
+    for method, path, body in reads:
+        assert call(method, path, "a_member_2", body).status_code == 200, path
+    assert call("POST", f"{BASE}/{engagement}/evidence/arrivals/dismiss", "a_member_2").status_code == 200
+    assert call("POST", url(engagement, reply, file_id, "save"), "a_member_2", {"folder_key": GAS_KENT}).status_code == 201
