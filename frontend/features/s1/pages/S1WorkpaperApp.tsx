@@ -108,6 +108,9 @@ import { getMethodologyReview } from "../api/methodologyReview";
 import { askStatus, EMPTY_LAYOUT, type RequestLayout, type RequestSources } from "../requests/requestTree";
 import { SEED_THREADS, type RequestThreads } from "../requests/threads";
 import { markReplaced, requestArrivals } from "../requests/arrivals";
+import type { NoteThreads } from "../notes/notes";
+import { NotesContext, type NotesContextValue } from "../components/Notes";
+import { initials as personInitials } from "../utils/personAvatar";
 import { clearDemoFiles, fileBlob } from "../requests/threadFiles";
 import { resultsViewForLine, scheduleViewForLine } from "./lineLinks";
 import { ActivityDrawer } from "../components/ActivityDrawer";
@@ -290,6 +293,9 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   // The demo saves this with its state; it shows again when a new document arrives.
   // TODO(backend): remember the dismissal per user, see W-12. Live mode keeps it in this state only.
   const [arrivalsDismissed, setArrivalsDismissed] = useState<Record<string, string[]>>(() => persisted?.arrivalsDismissed ?? {});
+  // Internal notes on Methodology review and Verification (W-09), per engagement. The demo saves them with its state.
+  // TODO(backend): store notes with their history per target, see W-12. Live mode keeps them in this state only.
+  const [noteThreads, setNoteThreads] = useState<Record<string, NoteThreads>>(() => persisted?.notes ?? {});
   const awaitingReview = requests.asks.filter((a) => askStatus(a, threadsHere[a.id]) === "awaiting_review").length;
 
   // Findings and examination states are saved per engagement (backend mode). Requests are not:
@@ -335,6 +341,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       requestLayouts,
       requestThreads,
       arrivalsDismissed,
+      notes: noteThreads,
     });
   }, [
     dataMode,
@@ -350,6 +357,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     requestLayouts,
     requestThreads,
     arrivalsDismissed,
+    noteThreads,
   ]);
 
 
@@ -1143,7 +1151,18 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
         }
       : engagement;
 
+  // The signed-in person writes the notes, and edits or deletes only their own.
+  const noteAuthorMember = (engagementForUser.engagementTeam ?? []).find((m) => m.login === engagementForUser.signedInLogin);
+  const noteAuthorName = noteAuthorMember?.name ?? engagementForUser.signedInName ?? (dataMode === "fixture" ? DEMO_ACTOR : undefined) ?? "You";
+  const notesContext: NotesContextValue = {
+    threads: noteThreads[engagement.engagementId] ?? {},
+    me: { name: noteAuthorName, initials: noteAuthorMember?.initial || personInitials(noteAuthorName), login: engagementForUser.signedInLogin },
+    onChange: (update) =>
+      setNoteThreads((cur) => ({ ...cur, [engagement.engagementId]: update(cur[engagement.engagementId] ?? {}) })),
+  };
+
   return (
+    <NotesContext.Provider value={notesContext}>
     <main className="s1-app">
       <S1Chrome
         engagement={engagement}
@@ -1507,5 +1526,6 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
         ) : null}
       </S1Chrome>
     </main>
+    </NotesContext.Provider>
   );
 }

@@ -60,6 +60,7 @@ import {
 } from "../utils/verificationTable";
 import type { VerificationStore } from "../verification/verificationStore";
 import { InfoTip } from "./InfoTip";
+import { NoteButton } from "./Notes";
 import { VerificationSource } from "./VerificationSource";
 
 /**
@@ -310,68 +311,71 @@ function BoxPanel({
       : " s1-vw-pill--differs";
   return (
     <div className={`s1-vw-box s1-vw-tone--${box.key}${open ? " is-open" : ""}`}>
-      <button
-        className={`s1-vw-box__head${live ? " s1-vw-box__head--live" : ""}`}
-        type="button"
-        aria-expanded={open}
-        aria-controls={bodyId}
-        onClick={onToggle}
-      >
-        <ChevronRight className="s1-vw-ico s1-vw-box__chev" aria-hidden />
-        <span className="s1-vw-box__icon">
-          <Icon className="s1-vw-ico" aria-hidden />
-        </span>
-        <span className="s1-vw-box__name">
-          <span className="s1-vw-box__title">{box.title}</span>
-          <span className="s1-vw-box__sub">
-            {box.key === "biogenic"
-              ? "Outside scopes · not added to any total"
-              : live
-                ? `${recomputedRows} recomputed ${recomputedRows === 1 ? "line" : "lines"}${differing ? ` · ${differing} differ` : ""}`
-                : `${reportedRows.length} reported ${reportedRows.length === 1 ? "line" : "lines"} · ${
-                    differing ? `${differing} differ` : "all agree"
-                  }`}
+      <div className="s1-vw-box__headrow">
+        <button
+          className={`s1-vw-box__head${live ? " s1-vw-box__head--live" : ""}`}
+          type="button"
+          aria-expanded={open}
+          aria-controls={bodyId}
+          onClick={onToggle}
+        >
+          <ChevronRight className="s1-vw-ico s1-vw-box__chev" aria-hidden />
+          <span className="s1-vw-box__icon">
+            <Icon className="s1-vw-ico" aria-hidden />
           </span>
-        </span>
-        <span className={`s1-vw-box__figures${live ? " s1-vw-box__figures--live" : ""}`}>
-          <span className="s1-vw-fig">
-            <span className="s1-vw-fig__label">Reported</span>
-            <span className="s1-vw-fig__value">
-              {live?.reported === null ? <span className="s1-muted">Not entered</span> : formatTonnes(totals.reported)}
+          <span className="s1-vw-box__name">
+            <span className="s1-vw-box__title">{box.title}</span>
+            <span className="s1-vw-box__sub">
+              {box.key === "biogenic"
+                ? "Outside scopes · not added to any total"
+                : live
+                  ? `${recomputedRows} recomputed ${recomputedRows === 1 ? "line" : "lines"}${differing ? ` · ${differing} differ` : ""}`
+                  : `${reportedRows.length} reported ${reportedRows.length === 1 ? "line" : "lines"} · ${
+                      differing ? `${differing} differ` : "all agree"
+                    }`}
             </span>
           </span>
-          <ArrowRight className="s1-vw-ico s1-vw-fig__arrow" aria-hidden />
-          <span className="s1-vw-fig">
-            <span className="s1-vw-fig__label">Recomputed</span>
-            <span className="s1-vw-fig__value">
-              {live?.recomputed === null ? <span className="s1-muted">Not available</span> : formatTonnes(totals.recomputed)}
-            </span>
-          </span>
-          {compared ? (
-            <>
-              <Delta value={totals.difference} material={boxMaterial} />
-              <span className={`s1-vw-pill${pillTone}`}>
-                {!live
-                  ? `${formatPercent(totals.pctMaterial, true)} material`
-                  : pctShown
-                    ? livePillText(totals.pctMaterial, totals.difference, Boolean(boxMaterial))
-                    : differs(totals.difference)
-                      ? "Above materiality"
-                      : "Agrees"}
+          <span className={`s1-vw-box__figures${live ? " s1-vw-box__figures--live" : ""}`}>
+            <span className="s1-vw-fig">
+              <span className="s1-vw-fig__label">Reported</span>
+              <span className="s1-vw-fig__value">
+                {live?.reported === null ? <span className="s1-muted">Not entered</span> : formatTonnes(totals.reported)}
               </span>
-            </>
-          ) : (
-            // In the difference and pill columns. No ⓘ inside the header button: the reason sits under the table.
-            <span className="s1-vw-box__state">
-              {live?.state ? <span className={`s1-state s1-state--${live.state.tone}`}>{live.state.label}</span> : null}
             </span>
-          )}
-          <span className="s1-vw-box__meta">
-            <ClipboardCheck className="s1-vw-ico" aria-hidden />
-            {totals.examined}/{totals.facilities}
+            <ArrowRight className="s1-vw-ico s1-vw-fig__arrow" aria-hidden />
+            <span className="s1-vw-fig">
+              <span className="s1-vw-fig__label">Recomputed</span>
+              <span className="s1-vw-fig__value">
+                {live?.recomputed === null ? <span className="s1-muted">Not available</span> : formatTonnes(totals.recomputed)}
+              </span>
+            </span>
+            {compared ? (
+              <>
+                <Delta value={totals.difference} material={boxMaterial} />
+                <span className={`s1-vw-pill${pillTone}`}>
+                  {!live
+                    ? `${formatPercent(totals.pctMaterial, true)} material`
+                    : pctShown
+                      ? livePillText(totals.pctMaterial, totals.difference, Boolean(boxMaterial))
+                      : differs(totals.difference)
+                        ? "Above materiality"
+                        : "Agrees"}
+                </span>
+              </>
+            ) : (
+              // In the difference and pill columns. No ⓘ inside the header button: the reason sits under the table.
+              <span className="s1-vw-box__state">
+                {live?.state ? <span className={`s1-state s1-state--${live.state.tone}`}>{live.state.label}</span> : null}
+              </span>
+            )}
+            <span className="s1-vw-box__meta">
+              <ClipboardCheck className="s1-vw-ico" aria-hidden />
+              {totals.examined}/{totals.facilities}
+            </span>
           </span>
-        </span>
-      </button>
+        </button>
+        <NoteButton target={{ screen: "verification", key: `box:${box.key}` }} name={box.title} />
+      </div>
       {open ? (
         <div className="s1-vw-box__body" id={bodyId}>
           <BoxTable box={box} compared={compared} selectedId={selectedId} onSelect={onSelect} materiality={materiality} />
@@ -671,28 +675,31 @@ function GasPanel({ rows }: { rows: GasResultRow[] }) {
   const groups = [...GAS_GROUPS, ...rows.map((r) => r.group).filter((g) => !GAS_GROUPS.includes(g))];
   return (
     <div className={`s1-vw-box s1-vw-gases${open ? " is-open" : ""}`}>
-      <button
-        className="s1-vw-box__head s1-vw-box__head--live"
-        type="button"
-        aria-expanded={open}
-        aria-controls="s1-vw-box-gases"
-        onClick={() => setOpen(!open)}
-      >
-        <ChevronRight className="s1-vw-ico s1-vw-box__chev" aria-hidden />
-        <span className="s1-vw-box__icon">
-          <FlaskConical className="s1-vw-ico" aria-hidden />
-        </span>
-        <span className="s1-vw-box__name">
-          <span className="s1-vw-box__title">By gas</span>
-          <span className="s1-vw-box__sub">Required data points, in tonnes of each gas</span>
-        </span>
-        <span className="s1-vw-box__figures">
-          <span className="s1-vw-box__meta s1-vw-box__count">
-            {entered} of {rows.length} reported values entered
-            {differing ? <span className="s1-state s1-state--blocking">{differing} exceed</span> : null}
+      <div className="s1-vw-box__headrow">
+        <button
+          className="s1-vw-box__head s1-vw-box__head--live"
+          type="button"
+          aria-expanded={open}
+          aria-controls="s1-vw-box-gases"
+          onClick={() => setOpen(!open)}
+        >
+          <ChevronRight className="s1-vw-ico s1-vw-box__chev" aria-hidden />
+          <span className="s1-vw-box__icon">
+            <FlaskConical className="s1-vw-ico" aria-hidden />
           </span>
-        </span>
-      </button>
+          <span className="s1-vw-box__name">
+            <span className="s1-vw-box__title">By gas</span>
+            <span className="s1-vw-box__sub">Required data points, in tonnes of each gas</span>
+          </span>
+          <span className="s1-vw-box__figures">
+            <span className="s1-vw-box__meta s1-vw-box__count">
+              {entered} of {rows.length} reported values entered
+              {differing ? <span className="s1-state s1-state--blocking">{differing} exceed</span> : null}
+            </span>
+          </span>
+        </button>
+        <NoteButton target={{ screen: "verification", key: "box:gases" }} name="By gas" />
+      </div>
       {open ? (
         <div className="s1-vw-box__body" id="s1-vw-box-gases">
           <div className="s1-vw-scroll">

@@ -366,6 +366,9 @@
   /* Supporting documents after a save or replace from Requests (W-08) */
   --arrival-row-bg: color-mix(in srgb, var(--state-blocking-bg) 45%, var(--sf-card));  /* new-from-request row */
   --arrival-banner-line: var(--state-blocking-line);
+  /* Internal notes popover (W-09) */
+  --notepop-w:          380px;  /* notes popover width */
+  --notepop-list-max-h: 320px;  /* notes list, before it scrolls */
   --cr-req-table-min-w: 720px; /* requests table: scrolls inside its card below this */
   --sch-row-action-h:   30px; /* small row action buttons */
   --cr-resolve-field-basis: 260px; /* resolve panel field flex basis */

@@ -20,6 +20,7 @@ import {
   type PrefillResult,
 } from "../api/methodologyReview";
 import { InfoTip } from "./InfoTip";
+import { NoteButton } from "./Notes";
 
 /**
  * Methodology review in backend mode: what the client's reports state about the inventory
@@ -239,6 +240,9 @@ function FieldRow({
           </span>
         ) : null}
         {status === "rejected" && decision?.reason ? <span className="s1-mr-muted">Reason: {decision.reason}</span> : null}
+        <span className="s1-mb-notes">
+          <NoteButton target={{ screen: "methodology", key: `field:${def.fieldId}` }} name={def.label} />
+        </span>
       </div>
 
       {suggestion ? (
@@ -506,6 +510,9 @@ export function BackendMethodologyReview({
         <section key={group} className="s1-mr-card">
           <div className="s1-mr-card__head">
             <h3 className="s1-mr-card__title">{label}</h3>
+            <span className="s1-mr-card__notes">
+              <NoteButton target={{ screen: "methodology", key: `group:${group}` }} name={label} />
+            </span>
           </div>
           <ul className="s1-mb-list">
             {defs.map((def) => (

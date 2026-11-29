@@ -2899,7 +2899,7 @@ html, body { margin: 0; padding: 0; }
 .s1-vw-boxes { display: flex; flex-direction: column; gap: var(--sp-3); }
 .s1-vw-box { background: var(--sf-card); border: var(--border-hairline); border-radius: var(--radius-card); overflow: hidden; }
 .s1-vw-box__head { display: grid; grid-template-columns: auto minmax(10rem, 1fr) auto auto; align-items: center; gap: var(--sp-3); width: 100%; padding: var(--sp-3) var(--sp-4); font: inherit; text-align: left; color: var(--ink); background: var(--sf-card); border: 0; cursor: pointer; transition: background-color 160ms ease; }
-.s1-vw-box.is-open .s1-vw-box__head { border-bottom: var(--border-hairline); }
+.s1-vw-box.is-open > .s1-vw-box__headrow { border-bottom: var(--border-hairline); }
 .s1-vw-box__head:focus-visible { outline: var(--focus-ring); outline-offset: calc(-1 * var(--focus-offset)); }
 .s1-vw-box__icon { display: inline-flex; align-items: center; justify-content: center; width: 2.25rem; height: 2.25rem; font-size: var(--text-md); color: color-mix(in srgb, var(--vw-tone) 75%, var(--ink)); background: color-mix(in srgb, var(--vw-tone) 16%, var(--sf-card)); border: var(--border-hairline); border-color: color-mix(in srgb, var(--vw-tone) 30%, var(--sf-card)); border-radius: var(--radius-input); }
 .s1-vw-box__name { display: flex; flex-direction: column; gap: 0.1rem; min-width: 0; }
@@ -4649,7 +4649,6 @@ textarea.s1-mr-input { resize: vertical; line-height: var(--leading-body); }
 .s1-cp-cat { --vw-tone: var(--chart-3); }
 .s1-cp-head { display: grid; grid-template-columns: auto minmax(10rem, 1fr) auto; align-items: center; gap: var(--sp-3); width: 100%; padding: var(--sp-3) var(--sp-4); font: inherit; text-align: left; color: var(--ink); background: var(--sf-card); border: 0; cursor: pointer; }
 .s1-cp-head:focus-visible { outline: var(--focus-ring); outline-offset: calc(-1 * var(--focus-offset)); }
-.s1-cp-cat.is-open .s1-cp-head { border-bottom: var(--border-hairline); }
 .s1-cp-cat.is-open .s1-vw-box__chev { transform: rotate(90deg); }
 .s1-cp-figures { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--sp-2) var(--sp-4); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
 .s1-cp-scroll { max-height: 32rem; overflow: auto; }
@@ -5678,3 +5677,22 @@ button.s1-sch-bar:focus-visible { outline: var(--focus-ring); outline-offset: va
   .s1-searchpanel__body { flex: 1; max-height: none; }
   .s1-searchpanel__foot { display: none; }
 }
+
+/* Internal notes on Methodology review and Verification (W-09): the note icon and its popover. */
+.s1-vw-box__headrow { display: flex; align-items: center; gap: var(--sp-2); padding-inline-end: var(--sp-3); background: var(--sf-card); transition: background-color 160ms ease; }
+.s1-vw-box__headrow > .s1-vw-box__head, .s1-vw-box__headrow > .s1-cp-head { flex: 1; min-width: 0; background: transparent; }
+.s1-vw-box__headrow:has(> .s1-vw-box__head:hover) { background: var(--accent-softer); }
+/* The icon sits on the row's centre line without making the row taller. */
+.s1-mr-card__notes, .s1-mb-notes { display: flex; align-items: center; height: 0; margin-inline-start: auto; }
+.s1-cp-notes-col { width: calc(var(--icon-button-size) + var(--sp-3)); text-align: right; }
+.s1-notebtn { flex: none; color: var(--ink-3); }
+.s1-notebtn.has-notes { width: auto; gap: var(--sp-1); padding-inline: var(--sp-1-5); color: var(--accent); }
+.s1-dd__panel.s1-notepop { width: min(var(--notepop-w), calc(100vw - var(--sp-4-5) * 2)); padding: var(--sp-3-5); gap: var(--sp-3); z-index: calc(var(--z-modal) + 1); }
+.s1-notepop__list { display: flex; flex-direction: column; gap: var(--sp-3); max-height: var(--notepop-list-max-h); margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+.s1-notepop__note { display: flex; gap: var(--sp-2-5); align-items: flex-start; }
+.s1-notepop__body { display: flex; flex: 1; flex-direction: column; gap: var(--sp-1); min-width: 0; }
+.s1-notepop__who { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1-5); font-size: var(--text-sm); }
+.s1-notepop__textline { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); }
+.s1-notepop__add { display: flex; flex-direction: column; align-items: flex-end; gap: var(--sp-2); }
+.s1-notepop__text { width: 100%; resize: vertical; }
+.s1-notepop__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); font-size: var(--text-sm); }

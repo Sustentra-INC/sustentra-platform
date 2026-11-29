@@ -20,6 +20,8 @@ import type { RequestThreads } from "../requests/threads";
 
 const KEY = "sustentra-demo-v1";
 
+import type { NoteThreads } from "../notes/notes";
+
 export interface DemoSnapshot {
   /** 3: the demo runs the staging screens with review decisions in the fixtures (13 Nov 2026);
    *  older saves no longer match them. */
@@ -40,6 +42,8 @@ export interface DemoSnapshot {
   requestThreads?: Record<string, RequestThreads>;
   /** Documents from requests whose Supporting documents banner was dismissed, per engagement (W-08). */
   arrivalsDismissed?: Record<string, string[]>;
+  /** Internal notes on Methodology review and Verification, per engagement (W-09). */
+  notes?: Record<string, NoteThreads>;
 }
 
 export function loadDemoState(): DemoSnapshot | null {

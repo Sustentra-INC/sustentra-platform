@@ -1,8 +1,7 @@
 "use client";
 
 import { IconActivity, IconChevronDown, IconChevronRight, IconClose, IconCloudUpload, IconDownload, IconEvidence, IconGrip, IconPlus, IconSearch, IconSend, IconSwitch, IconTrash } from "./icons";
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { createPortal } from "react-dom";
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { andThen, NOT_SAVED_TITLE, problemText, settle, useStillOpen, type MaybePromise } from "../requests/maybePromise";
 import {
@@ -53,6 +52,7 @@ import type { Ask, AskState, RequestType } from "../types/requests";
 import { REQUEST_TYPES } from "../types/requests";
 import { readablePeriod } from "../utils/formatPeriod";
 import type { CoverageRule } from "../types/verification";
+import { AnchoredPopover } from "./AnchoredPopover";
 import { ActionMenu, type ActionMenuEntry } from "./ActionMenu";
 import { AddToRequestsModal, type AddToRequestsTarget } from "./AddToRequestsModal";
 import { SHOW_COVERAGE } from "../constants/features";
@@ -2027,60 +2027,10 @@ function FileRow({
 /** A popover anchored to its button, styled as the Dropdown's panel. Escape or a click outside
  *  closes it and gives focus back to the button. */
 function FilePopover({ anchor, label, onClose, children }: { anchor: HTMLElement; label: string; onClose: () => void; children: ReactNode }) {
-  const box = useRef<HTMLDivElement>(null);
-  const [place, setPlace] = useState<{ top: number; left: number } | null>(null);
-  const close = useRef(onClose);
-  useEffect(() => {
-    close.current = onClose;
-  });
-  useLayoutEffect(() => {
-    const measure = () => {
-      const a = anchor.getBoundingClientRect();
-      const width = box.current?.offsetWidth ?? 0;
-      const height = box.current?.offsetHeight ?? 0;
-      const left = Math.max(8, Math.min(a.right - width, window.innerWidth - width - 8));
-      // Under the button; above it when there is no room; else as low as still fits on screen.
-      const below = a.bottom + 4;
-      const above = a.top - height - 4;
-      const top = below + height <= window.innerHeight ? below : above > 0 ? above : Math.max(8, window.innerHeight - height - 8);
-      setPlace({ top, left });
-    };
-    measure();
-    window.addEventListener("resize", measure);
-    window.addEventListener("scroll", measure, true);
-    return () => {
-      window.removeEventListener("resize", measure);
-      window.removeEventListener("scroll", measure, true);
-    };
-  }, [anchor]);
-  useEffect(() => {
-    box.current?.querySelector<HTMLElement>('[aria-checked="true"], input, button')?.focus();
-    const onDown = (e: PointerEvent) => {
-      if (!box.current?.contains(e.target as Node) && !anchor.contains(e.target as Node)) close.current();
-    };
-    document.addEventListener("pointerdown", onDown);
-    return () => {
-      document.removeEventListener("pointerdown", onDown);
-      if (anchor.isConnected) anchor.focus();
-    };
-  }, [anchor]);
-  return createPortal(
-    <div
-      ref={box}
-      className="s1-dd__panel s1-filepop"
-      role="dialog"
-      aria-label={label}
-      style={{ top: place?.top ?? -9999, left: place?.left ?? -9999 }}
-      onKeyDown={(e) => {
-        if (e.key === "Escape") {
-          e.stopPropagation();
-          close.current();
-        }
-      }}
-    >
+  return (
+    <AnchoredPopover anchor={anchor} label={label} onClose={onClose} className="s1-filepop">
       {children}
-    </div>,
-    document.body
+    </AnchoredPopover>
   );
 }
 
