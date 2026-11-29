@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
@@ -24,6 +25,7 @@ from backend.app.core.config import get_settings
 from backend.app.core.security import upload_too_large_detail
 from backend.app.repositories.document_chunk_repository import DocumentChunkRepository
 from backend.app.repositories.processing_run_repository import ProcessingRunRepository
+from backend.app.services import document_audit
 from backend.app.services.document_content_service import UnreadableContent, UnsupportedContent, document_content
 from backend.app.services import file_renderer as renderer
 from backend.app.services.reviewed_evidence import mark_reread_items, reviews_for_latest_type
@@ -179,6 +181,7 @@ def _require_evidence_slot(evidence_id: str | None, user: CurrentUser, engagemen
 def create_document(
     engagement_id: str,
     payload: CreateDocumentRequest,
+    request: Request,
     user: CurrentUser = Depends(s1_writer),
     engagement: dict = Depends(require_open_engagement),
 ) -> dict:
@@ -187,7 +190,7 @@ def create_document(
     if not _storage_service.is_owned_by(payload.storage_uri, org_id):
         raise HTTPException(status_code=400, detail="storage_uri must point to a file uploaded by your organization.")
     try:
-        return _upload_service.create_document_metadata(
+        created = _upload_service.create_document_metadata(
             engagement_id=engagement_id,
             file_name=payload.file_name,
             mime_type=payload.mime_type,
@@ -201,9 +204,11 @@ def create_document(
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    document_audit.record(document_audit.DOCUMENT_UPLOADED, request, user, created, via="metadata")
+    return created
 
 
-def _queue_first_read(document: dict, user: CurrentUser) -> dict:
+def _queue_first_read(document: dict, user: CurrentUser, request: Request | None = None) -> dict:
     """Queued mode: the upload asks for the first read and answers at once with the queued run.
     If the run can't be queued, the upload still succeeds and the client asks for the read."""
     from backend.app.api.processing_runs import run_view  # processing_runs imports this module
@@ -214,6 +219,7 @@ def _queue_first_read(document: dict, user: CurrentUser) -> dict:
                                        requested_by=_uploader(user), params=RunParams())
         if created:
             service.mark_queued(run)
+            document_audit.record(document_audit.DOCUMENT_READ_REQUESTED, request, user, document, via="upload")
         view = run_view(run)
     except Exception as exc:
         # The type only, never the text or a traceback: SQL errors carry their parameters (the uploader's email).
@@ -236,7 +242,7 @@ def _valid_client_upload_id(value: str | None) -> str | None:
         raise HTTPException(status_code=422, detail="client_upload_id must be a UUID.") from exc
 
 
-def _answer_repeated_upload(document: dict, user: CurrentUser) -> dict:
+def _answer_repeated_upload(document: dict, user: CurrentUser, request: Request | None = None) -> dict:
     """The answer for an upload id that already stored a document: that document, not a second copy.
     A read already asked for (any state) comes with it, so the client does not ask again; a document
     whose first attempt stopped before its read was asked for gets it now (asking is idempotent while
@@ -252,7 +258,7 @@ def _answer_repeated_upload(document: dict, user: CurrentUser) -> dict:
         from backend.app.api.processing_runs import run_view  # it imports this module
 
         return {**document, "processing_run": run_view(run)}
-    return _queue_first_read(document, user) if get_settings().s1_processing == "queued" else document
+    return _queue_first_read(document, user, request) if get_settings().s1_processing == "queued" else document
 
 
 class ExistingUpload:
@@ -265,7 +271,8 @@ class ExistingUpload:
 
 def store_upload(*, engagement_id: str, file_name: str, content: bytes, mime_type: str, document_role: str,
                  user: CurrentUser, evidence_id: str | None = None, document_type: str | None = None,
-                 batch_id: str | None = None, client_upload_id: str | None = None) -> dict | ExistingUpload:
+                 batch_id: str | None = None, client_upload_id: str | None = None,
+                 request: Request | None = None) -> dict | ExistingUpload:
     """Store one checked file as a document of the engagement: the one place an upload becomes a document, shared by
     the upload route and by the files saved from request replies (BE-7). The caller has checked the engagement, the
     file's name, type, size and bytes. With an upload id, look-up and store happen under one lock (Postgres: an
@@ -284,8 +291,8 @@ def store_upload(*, engagement_id: str, file_name: str, content: bytes, mime_typ
                 engagement_id=engagement_id, org_id=org_id, client_upload_id=client_upload_id
             )
             if existing is not None:
-                return ExistingUpload(_answer_repeated_upload(existing, user), existing)
-        return _upload_service.upload_document(
+                return ExistingUpload(_answer_repeated_upload(existing, user, request), existing)
+        document = _upload_service.upload_document(
             engagement_id=engagement_id,
             file_name=file_name,
             content=content,
@@ -298,13 +305,15 @@ def store_upload(*, engagement_id: str, file_name: str, content: bytes, mime_typ
             batch_id=batch_id or None,
             client_upload_id=client_upload_id,
         )
+    document_audit.record(document_audit.DOCUMENT_UPLOADED, request, user, document, via="upload")
+    return document
 
 
-def first_read_of(document: dict, user: CurrentUser) -> dict:
+def first_read_of(document: dict, user: CurrentUser, request: Request | None = None) -> dict:
     """What an upload answers once the document is stored: the document with its first read asked for (queued mode),
     or as it is (inline mode: the client asks for the read)."""
 
-    return _queue_first_read(document, user) if get_settings().s1_processing == "queued" else document
+    return _queue_first_read(document, user, request) if get_settings().s1_processing == "queued" else document
 
 
 @router.post("/engagements/{engagement_id}/documents/upload")
@@ -338,15 +347,16 @@ async def upload_document(
         content = await file.read()
         if len(content) > max_bytes:
             raise HTTPException(status_code=413, detail=upload_too_large_detail(max_bytes))
-        stored = store_upload(engagement_id=engagement_id, file_name=file.filename, content=content,
-                              mime_type=mime_type, document_role=document_role, user=user, evidence_id=evidence_id,
-                              document_type=document_type, batch_id=batch_id, client_upload_id=upload_id)
+        stored = await run_in_threadpool(
+            store_upload, engagement_id=engagement_id, file_name=file.filename, content=content,
+            mime_type=mime_type, document_role=document_role, user=user, evidence_id=evidence_id,
+            document_type=document_type, batch_id=batch_id, client_upload_id=upload_id, request=request)
         if isinstance(stored, ExistingUpload):
             return stored.answer
         document = stored
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return first_read_of(document, user)
+    return await run_in_threadpool(first_read_of, document, user, request)
 
 
 @router.get("/engagements/{engagement_id}/documents")
@@ -430,8 +440,9 @@ def _render_failed(exc: renderer.RenderError) -> HTTPException:
 
 
 @router.get("/documents/{document_id}/download")
-def download_document(document_id: str, user: CurrentUser = Depends(s1_reader)) -> FileResponse:
+def download_document(document_id: str, request: Request, user: CurrentUser = Depends(s1_reader)) -> FileResponse:
     document, path = _stored_file(document_id, user)
+    document_audit.record(document_audit.DOCUMENT_DOWNLOADED, request, user, document)
     return renderer.download_response(path, document.get("file_name") or path.name)
 
 
@@ -542,6 +553,7 @@ def outcome_response(outcome: Outcome) -> dict:
 def process_uploaded_document(
     document_id: str,
     payload: ProcessUploadedDocumentRequest,
+    request: Request,
     user: CurrentUser = Depends(s1_writer),
 ) -> dict:
     """Read the document now and answer with the pipeline's result. Kept for local tools and
@@ -561,6 +573,8 @@ def process_uploaded_document(
                                         params=params)
     except RunConflict as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if _created:
+        document_audit.record(document_audit.DOCUMENT_READ_REQUESTED, request, user, document, via="process")
     _run, outcome = service.run_inline(run)
     if outcome is None:  # another request (or the reader) is reading it right now
         raise HTTPException(status_code=409, detail=STILL_READING_MESSAGE)
