@@ -11,9 +11,11 @@ so a stale tab cannot drop it. Pure functions: the Evidence tree reads them from
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Mapping
 from typing import Any
 
+UPLOAD_NAMESPACE = uuid.UUID("5d0f2c1e-7a3b-4c52-9e0d-0b7e3a1f6c44")
 ORIGIN_KEY = "origin"
 ORIGIN_KIND = "request_reply"
 SAVED = "saved"
@@ -21,6 +23,13 @@ REPLACED = "replaced"
 # A relationship the replace action adds to the NEW document's decision (``supersedes`` the old one). The marker lets
 # the generic save keep it: the other relationships stay the reviewers' to edit.
 RELATIONSHIP_ORIGIN = ORIGIN_KIND
+
+
+def upload_id_of(file_id: Any) -> str:
+    """The upload id the document made from a reply file carries (derived from the file's id, so a retry of the save
+    finds the same document, and the file's cached AI answers find the document's first read)."""
+
+    return str(uuid.uuid5(UPLOAD_NAMESPACE, str(file_id)))
 
 
 def origin_of(decision: Mapping[str, Any] | None) -> dict[str, Any] | None:

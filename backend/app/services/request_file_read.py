@@ -78,7 +78,7 @@ def facts_from_result(result: Mapping[str, Any], *, allowed: bool) -> dict[str, 
 
 
 def _read_sync(pipeline: Any, path: Path, *, file: Mapping[str, Any], engagement: Mapping[str, Any]) -> Any:
-    ai_read_cache.WRITE.set(True)  # what the AI answers here is kept for the document this file becomes
+    ai_read_cache.WRITE.set(str(file["id"]))  # what the AI answers here is kept for the document this file becomes
     return pipeline.process_local_document(
         local_file_path=str(path), engagement_id=str(engagement["id"]), document_id=f"request-file::{file['id']}",
         file_name=str(file["file_name"]), mime_type=str(file["content_type"]), persist_run=False,

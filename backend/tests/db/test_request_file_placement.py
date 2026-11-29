@@ -269,40 +269,95 @@ def test_one_worker_reads_a_file_the_others_wait_and_the_read_holds_no_connectio
     assert suggestions(engagement, reply, file_id).json() == done and len(idle) == 1
 
 
-def test_the_ai_is_paid_once_for_the_suggestion_read_and_the_documents_first_read(tmp_path: Any) -> None:
+def test_the_ai_is_paid_once_for_the_suggestion_read_and_only_that_documents_first_read_takes_it(
+        world: FakeStore, uploads: Any, tmp_path: Any) -> None:
     import contextvars
+    import copy
 
+    from backend.app.repositories.pipeline_repository import InMemoryPipelineRunRepository
     from backend.app.services import ai_read_cache
-    from backend.tests.services.test_ai_routing import LETTER, FakeClaude, pipeline, router, said
-    from backend.tests.services.test_pipeline_orchestration_service import _write_temp_text_file
+    from backend.app.services import request_origin as ro
+    from backend.app.services.pipeline_orchestration_service import PipelineOrchestrationService
+    from backend.tests.services.test_ai_routing import LETTER, FakeClaude, parsed, router, said
+    from backend.tests.services.test_pipeline_orchestration_service import (
+        FakeClassificationService,
+        FakeExtractionService,
+        FakeParserService,
+        FakeTargetService,
+        _write_temp_text_file,
+    )
 
+    engagement = engagement_with_gas(world)
+    other_engagement = create()["id"]
+    raise_request(engagement)
+    reply, file_id = reply_file(engagement)
     claude = FakeClaude(said("CT-S1-REFRSVC", "Refrigerant charge log and top-up record"))
     routing, _ledger = router(claude)
     path = _write_temp_text_file(tmp_path)
 
-    def read(service: Any) -> dict[str, Any]:
-        return service.process_local_document(local_file_path=path, engagement_id="ENG-1", org_id=str(ORG_A),
-                                              persist_run=False)["pipeline_run"]
+    def document(engagement_id: str, name: str, upload_id: str | None) -> str:
+        return str(uploads.upload_document(
+            engagement_id=engagement_id, file_name=name, content=b"x", mime_type="text/plain",
+            document_role="source_evidence", uploaded_by="a@b", org_id=str(ORG_A), client_upload_id=upload_id)["document_id"])
+
+    def read(document_id: str) -> dict[str, Any]:
+        output = {**copy.deepcopy(parsed(LETTER)), "document_id": document_id}
+        classified = {"status": "unclassified", "primary_canonical_type_id": None, "candidate_matches": [],
+                      "confidence": None, "threshold": None}
+        service = PipelineOrchestrationService(
+            parser_service=FakeParserService(output), classification_service=FakeClassificationService(classified),
+            target_service=FakeTargetService([{"field_id": "activity_quantity", "display_label": "Activity Quantity"}]),
+            extraction_service=FakeExtractionService({"evidence_id": "EV-1", "document_id": document_id,
+                                                      "candidate_count": 0, "items": []}),
+            pipeline_repository=InMemoryPipelineRunRepository(), clock=lambda: "2026-01-01T00:00:00+00:00",
+            id_factory=lambda prefix, seed: f"{prefix}::{seed}", ai_routing=routing)
+        run: dict[str, Any] = service.process_local_document(
+            local_file_path=path, engagement_id=engagement, org_id=str(ORG_A), persist_run=False,
+            document_id=document_id)["pipeline_run"]
+        return run
 
     def suggestion_read() -> dict[str, Any]:
-        ai_read_cache.WRITE.set(True)  # what the suggestion read does in its worker thread
-        return read(pipeline(routing, lines=LETTER))
+        ai_read_cache.WRITE.set(file_id)  # what the suggestion read does in its worker thread
+        return read(f"request-file::{file_id}")
 
-    first = contextvars.copy_context().run(suggestion_read)
-    second = read(pipeline(routing, lines=LETTER))  # the document's own first read: an ordinary read
-    assert len(claude.calls) == 1  # the AI routing was paid for once
-    assert (first["canonical_type_id"], first["canonical_type_source"]) == ("CT-S1-REFRSVC", "ai")
-    assert (second["canonical_type_id"], second["canonical_type_source"]) == ("CT-S1-REFRSVC", "ai")
-    third = read(pipeline(routing, lines=LETTER[:2]))  # other text is another key: the AI is asked
-    assert third and len(claude.calls) == 2
-    # an ordinary read never writes the cache: a reviewer's read again still reads again
-    other = FakeClaude(said("CT-S1-REFRSVC", "Meridian Cold Storage - Facility Statement", "L1"))
-    routing2, _ = router(other)
-    read(pipeline(routing2, lines=LETTER[:1]))
-    read(pipeline(routing2, lines=LETTER[:1]))
-    assert len(other.calls) == 2
-    rows = asyncio.run(_admin("SELECT feature FROM ai_read_cache WHERE org_id = $1", ORG_A))
-    assert [r["feature"] for r in rows] == ["routing"]
+    saved = document(engagement, "saved.txt", ro.upload_id_of(file_id))  # what save and replace make of the file
+    reupload = document(other_engagement, "same-bytes.txt", None)  # the same bytes uploaded in another engagement
+    again = document(engagement, "again.txt", "00000000-0000-4000-8000-000000000001")
+    contextvars.copy_context().run(suggestion_read)
+    assert len(claude.calls) == 1
+    read(reupload)  # an ordinary upload never sees the file's answer
+    assert len(claude.calls) == 2
+    read(again)
+    assert len(claude.calls) == 3
+    first = read(saved)  # the first read of the document made from THAT file takes it
+    assert len(claude.calls) == 3 and (first["canonical_type_id"], first["canonical_type_source"]) == ("CT-S1-REFRSVC", "ai")
+    read(saved)  # "read again" asks the AI again: the answer was used up
+    assert len(claude.calls) == 4
+    rows = asyncio.run(_admin("SELECT feature, consumed_at, request_reply_file_id::text AS file FROM ai_read_cache"))
+    assert [(r["feature"], r["consumed_at"] is not None, r["file"]) for r in rows] == [("routing", True, file_id)]
+    # an answer older than an hour is not used either
+    claude2 = FakeClaude(said("CT-S1-REFRSVC", "Refrigerant charge log and top-up record"))
+    routing = router(claude2)[0]
+    asyncio.run(_admin("DELETE FROM ai_read_cache"))
+    contextvars.copy_context().run(suggestion_read)
+    asyncio.run(_admin("UPDATE ai_read_cache SET created_at = now() - interval '61 minutes'"))
+    read(saved)
+    assert len(claude2.calls) == 2
+
+
+def test_the_cache_key_follows_the_prompts_and_schemas() -> None:
+    from backend.app.services import ai_read_cache, ai_routing
+
+    before = ai_read_cache.prompt_version()
+    assert len(before) == 16 and ai_read_cache.prompt_version() == before
+    ai_read_cache.prompt_version.cache_clear()
+    original = ai_routing.system_prompt
+    try:
+        ai_routing.system_prompt = lambda: original() + "\nA new rule."  # type: ignore[assignment]
+        assert ai_read_cache.prompt_version() != before  # a prompt change misses every kept answer
+    finally:
+        ai_routing.system_prompt = original  # type: ignore[assignment]
+        ai_read_cache.prompt_version.cache_clear()
 
 
 def test_suggestions_are_not_reachable_from_another_org_or_with_a_wrong_id(world: FakeStore, monkeypatch) -> None:

@@ -49,7 +49,6 @@ router = APIRouter(prefix="/v1", tags=["request-file-placement"])
 FILE_SAVED = "request_file_saved"
 FILE_REPLACED = "request_file_replaced"
 ARRIVALS_DISMISSED = "evidence_arrivals_dismissed"
-UPLOAD_NAMESPACE = uuid.UUID("5d0f2c1e-7a3b-4c52-9e0d-0b7e3a1f6c44")  # a reply file's upload id is derived from its id
 MAX_NEW_FOLDER_LABEL = 2000  # the Evidence folders' own bound: ``clean_folder_name`` answers with the sentence
 
 
@@ -136,10 +135,6 @@ async def placement_suggestions(
 
 
 # --- save and replace ---------------------------------------------------------------------------
-def _upload_id(file_id: Any) -> str:
-    return str(uuid.uuid5(UPLOAD_NAMESPACE, str(file_id)))
-
-
 class AlreadyPlaced(Exception):
     """The file was already saved or replaced, differently from this call: 409 ``already_placed``."""
 
@@ -261,7 +256,7 @@ async def _place(db: AsyncSession, request: Request, response: Response, engagem
         stored = await run_in_threadpool(
             documents_api.store_upload, engagement_id=str(engagement["id"]), file_name=checked.file_name,
             content=content, mime_type=checked.content_type, document_role="source_evidence", user=user,
-            client_upload_id=_upload_id(file["id"]))
+            client_upload_id=ro.upload_id_of(file["id"]))
         if isinstance(stored, documents_api.ExistingUpload):  # an earlier attempt stored it and stopped before filing it
             document, answer = stored.document, stored.answer
         else:

@@ -275,7 +275,7 @@ class AiFacility:
         shown = [file_name, canonical_type_id, [[ln.alias, ln.text] for ln in lines],
                  [[f.get("facilityId"), f.get("name"), f.get("address")] for f in facilities]]
         key = ai_read_cache.digest(FEATURE, settings, shown)
-        kept = ai_read_cache.lookup(org_text, FEATURE, key)
+        kept = ai_read_cache.lookup(org_text, FEATURE, key, document_id or str(parser_output.get("document_id") or "") or None)
         if kept is not None:  # the same text was read for a request's file: Sustentra's AI is not asked again
             return None if kept.get("none") else _from_record(kept)
         org_id = uuid.UUID(org_text)

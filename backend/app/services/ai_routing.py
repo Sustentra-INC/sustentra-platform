@@ -281,7 +281,7 @@ class AiRouting:
         try:
             shown = [[line.alias, line.text] for line in document_lines(parser_output)]
             key = ai_read_cache.digest(FEATURE, settings, [shown, quick])
-            kept = ai_read_cache.lookup(org_id, FEATURE, key) if shown else None
+            kept = ai_read_cache.lookup(org_id, FEATURE, key, document_id or str(parser_output.get("document_id") or "") or None) if shown else None
             if kept is not None:  # the same text was read for a request's file: Sustentra's AI is not asked again
                 return RoutingResult(**{**kept, "other_types": tuple(kept.get("other_types") or ())})
             result = self._suggest(settings, parser_output, org_id, engagement_id, has_targets, quick,

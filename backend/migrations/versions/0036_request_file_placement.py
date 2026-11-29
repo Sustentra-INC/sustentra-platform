@@ -5,8 +5,9 @@
   ``read_started_at`` is the claim a worker takes before it reads (one worker pays, the others answer without the read;
   a claim older than 2 minutes is free), ``read_error`` / ``read_failed_at`` a failed read, not retried for 10 minutes.
   The app role may update only these columns of a file (the file itself stays immutable).
-* ``ai_read_cache``: what Sustentra's AI answered for a document's text (type, facility, values), by a digest of what it
-  was shown. Written by the suggestion read only; the document's own first read finds it, so the AI is paid for once.
+* ``ai_read_cache``: what Sustentra's AI answered while a reply file was read for the suggestion (type, facility, values),
+  by a digest of what it was shown, tied to the file (``request_reply_file_id``) and to the upload id of the document the
+  save or replace makes of it (``upload_id``). Only that document's first read takes it (``consumed_at``), within an hour.
 * ``request_replies.author_kind`` also allows ``system``: the line the thread shows when a file is saved or replaces
   a document ("Saved to <path> by <name>"). A system line has no author user and is never deleted by anyone.
 * ``evidence_arrival_dismissals``: when a user dismissed the "documents arrived from requests" banner on an engagement,
@@ -77,11 +78,16 @@ def upgrade() -> None:
         CACHE,
         sa.Column("org_id", postgresql.UUID(as_uuid=True),
                   sa.ForeignKey("organizations.id", ondelete="RESTRICT", name=f"fk_{CACHE}_org_id"), nullable=False),
+        sa.Column("request_reply_file_id", postgresql.UUID(as_uuid=True),
+                  sa.ForeignKey("request_reply_files.id", ondelete="RESTRICT", name=f"fk_{CACHE}_file_id"),
+                  nullable=False),
+        sa.Column("upload_id", sa.Text(), nullable=False),
         sa.Column("feature", sa.Text(), nullable=False),
         sa.Column("digest", sa.Text(), nullable=False),
         sa.Column("payload", postgresql.JSONB(), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.text("now()")),
-        sa.PrimaryKeyConstraint("org_id", "feature", "digest", name=f"pk_{CACHE}"),
+        sa.Column("consumed_at", sa.DateTime(timezone=True), nullable=True),
+        sa.PrimaryKeyConstraint("org_id", "upload_id", "feature", "digest", name=f"pk_{CACHE}"),
         sa.CheckConstraint("feature IN ('routing', 'facility', 'extraction')", name=f"ck_{CACHE}_feature"),
     )
     op.execute(f"ALTER TABLE {CACHE} ENABLE ROW LEVEL SECURITY")
@@ -89,7 +95,8 @@ def upgrade() -> None:
     op.execute(f"CREATE POLICY {CACHE}_tenant_isolation ON {CACHE} FOR ALL "
                f"USING ({TENANT_PREDICATE}) WITH CHECK ({TENANT_PREDICATE})")
     op.execute(f"GRANT SELECT, INSERT ON {CACHE} TO app_user")
-    op.execute(f"REVOKE UPDATE, DELETE, TRUNCATE ON {CACHE} FROM app_user")
+    op.execute(f"GRANT UPDATE (consumed_at) ON {CACHE} TO app_user")
+    op.execute(f"REVOKE DELETE, TRUNCATE ON {CACHE} FROM app_user")
 
 
 def downgrade() -> None:
