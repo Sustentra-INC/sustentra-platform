@@ -204,6 +204,7 @@
   --weight-bold:    700;   /* page titles, big numbers */
 
   --leading-tight: 1.35;   /* table rows, chips */
+  --leading-title-tight: 1.15;  /* page title beside its state chip */
   --leading-body:  1.6;    /* prose, explanations, statute text */
   --leading-prose: 1.5;    /* short definitions in cards */
   --measure-prose: 72ch;   /* comfortable line length for intro paragraphs */
@@ -386,11 +387,14 @@
   --setup-card-pad: 24px;           /* card padding */
   --setup-card-gap-x: 40px;         /* section title column to fields */
   --setup-grid-gap-x: 16px;         /* between field columns */
+  --setup-head-pad: 8px 4px 4px;    /* page title row */
+  --setup-field-pad-x: 12px;        /* inside fields, dropdowns and the date field */
+  --setup-avatar: 40px;             /* person avatar in contact and team rows */
+  --setup-initial-w: 96px;          /* team row: Initial column */
+  --setup-initial-w-narrow: 72px;   /* team row: Initial column below 1000px */
+  --setup-materiality-w: 140px;     /* materiality field */
   --fac-name-min: 140px;            /* facility name input: min flex basis before wrapping */
   --fac-addr-min: 240px;            /* facility address wrapper: min flex basis before wrapping */
-  --contact-fields-min: 360px;      /* contact panel: fields area min flex basis */
-  --contact-field-min: 160px;       /* contact panel: field grid column min */
-  --team-card-min: 176px;           /* team member card: grid column min */
   --avatar-team: 38px;              /* team member avatar diameter */
   /* In-scope data points table */
   --dot-sm: 7px;              /* small inline dot: scope chip, evidence indicator */

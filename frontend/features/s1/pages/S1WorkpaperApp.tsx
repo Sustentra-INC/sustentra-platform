@@ -1078,6 +1078,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
           <SetupScreen
             engagement={engagement}
             onChange={changeEngagement}
+            backend={dataMode === "backend"}
             picker={
               dataMode === "backend" && engagements !== null ? (
                 <EngagementPicker

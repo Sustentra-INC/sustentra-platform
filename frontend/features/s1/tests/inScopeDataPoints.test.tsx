@@ -2,6 +2,12 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
+// The card ships behind SHOW_SETUP_DATA_POINTS; this test covers it, so it forces the card on.
+vi.mock("../constants/features", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../constants/features")>()),
+  SHOW_SETUP_DATA_POINTS: true,
+}));
+
 import {
   coverageFromRecalculation,
   inScopeFieldsFrom,
@@ -39,7 +45,6 @@ describe("in-scope data points", () => {
       <SetupScreen engagement={engagementConfig} onChange={vi.fn()} inScopeFields={inScopeFieldsFrom(POINTS, [])}
         onInScopeChange={onInScopeChange} />
     );
-    fireEvent.click(screen.getByRole("tab", { name: /In-scope data points/ }));
     expect(screen.getByText("3 of 3 in scope")).toBeTruthy();
     expect(screen.getByRole("columnheader", { name: "Workbook row" })).toBeTruthy();
     const row = screen.getByText("Indirect emissions from purchased steam").closest("tr")!;
