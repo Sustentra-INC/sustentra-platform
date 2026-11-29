@@ -1839,7 +1839,6 @@ select:focus-visible,
 .s1-xr-edit__field--unit { flex: 0 1 6rem; }
 .s1-xr-edit__field input { font: inherit; font-size: var(--text-sm); color: var(--ink); background: var(--sf-page); border: var(--border-hairline); border-radius: var(--radius-input); padding: var(--sp-1) var(--sp-2); min-width: 0; width: 100%; }
 .s1-xr-edit__actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
-.s1-xr-acceptall { margin-left: auto; }
 .s1-xr-doc { flex-wrap: wrap; }
 .s1-xr-scope { white-space: nowrap; }
 .s1-xr-l1 { row-gap: 0; }
@@ -4441,7 +4440,6 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 .s1-xr-doc { flex-wrap: nowrap; align-items: center; min-width: 0; padding: var(--sp-2) 0; }
 .s1-xr-doc__fn { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .s1-xr-doc > .s1-muted { flex: none; white-space: nowrap; }
-.s1-xr-doc .s1-xr-acceptall { flex: none; margin-left: auto; padding: 0.125rem var(--sp-2); font-size: var(--text-sm); }
 .s1-xr-card {
   display: flex; flex-direction: column; gap: 0.125rem; margin-top: var(--sp-2); padding: var(--sp-2) var(--sp-3);
   border-radius: var(--radius-input); border-left: var(--active-row-marker-width) solid var(--line-strong);
@@ -5552,16 +5550,6 @@ button.s1-sch-bar:focus-visible { outline: var(--focus-ring); outline-offset: va
 /* -- List header -- */
 .s1-xr-doc { font-size: var(--text-base); justify-content: space-between; gap: var(--sp-2); }
 .s1-xr-doc__fn { font-size: var(--text-base); font-weight: var(--weight-strong); }
-.s1-xr-doc .s1-xr-acceptall {
-  flex: none; display: inline-flex; align-items: center;
-  height: var(--button-h-sm); padding: 0 var(--sp-2); margin-left: 0;
-  font: inherit; font-size: var(--text-sm); font-weight: var(--weight-strong);
-  color: var(--ink-2); background: var(--sf-inset);
-  border: none; border-radius: var(--r-seg);
-  cursor: pointer; white-space: nowrap;
-  transition: background-color 0.15s ease;
-}
-.s1-xr-doc .s1-xr-acceptall:hover { background: var(--sf-sunken); color: var(--ink); }
 
 /* -- Value card -- */
 .s1-xr-card {
@@ -5709,3 +5697,12 @@ button.s1-sch-bar:focus-visible { outline: var(--focus-ring); outline-offset: va
 .s1-signoff { display: inline-flex; flex: none; align-items: center; gap: var(--sp-2); white-space: nowrap; }
 .s1-signoff__confirm { display: inline-flex; align-items: center; gap: var(--sp-2); font-size: var(--text-sm); color: var(--ink-2); }
 @media (max-width: 64rem) { .s1-signoff__date { display: none; } }
+
+/* Accept all on a document (W-11): the shared button, and under it the values that need a look first. */
+.s1-xr-doc .s1-xr-acceptall { display: inline-flex; flex: none; flex-direction: column; align-items: flex-end; gap: var(--sp-half); margin-inline-start: auto; }
+.s1-xr-acceptall__look { font-size: var(--text-sm); color: var(--ink-3); white-space: nowrap; }
+.s1-xr-acceptall__list { display: flex; flex-direction: column; gap: var(--sp-1); margin: 0; padding: 0; list-style: none; font-size: var(--text-sm); }
+.s1-xr-acceptall__list li { display: flex; justify-content: space-between; gap: var(--sp-3); }
+.s1-xr-values:focus { outline: none; }
+/* A narrow values pane: Accept all takes its own line under the file name, on the right. */
+@media (max-width: 64rem) { .s1-xr-doc:has(.s1-xr-acceptall) { flex-wrap: wrap; } }

@@ -19,6 +19,9 @@ export interface ValueRecordEntry {
   askId?: string;
   /** The ask whose outcome (resolved, withdrawn) this entry records. */
   outcomeOf?: string;
+  /** Part of one "Accept all" (W-11): the Activity log shows the batch as one line. `card` is the
+   *  first value of the card it was accepted with, so the line counts cards as the list does. */
+  batch?: { id: string; card: string };
 }
 
 /** A value drawn on its document in the source pane: clicking it selects the value. A PDF
