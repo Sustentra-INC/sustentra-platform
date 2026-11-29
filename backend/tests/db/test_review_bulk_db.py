@@ -45,6 +45,15 @@ def store(monkeypatch: pytest.MonkeyPatch) -> FakeStore:
     fake = FakeStore()
     monkeypatch.setattr(tree_api, "_service", lambda: EvidenceTreeService(fake, fake, fake))
     monkeypatch.setattr(documents_api, "current_pipeline_service", lambda: fake)
+
+    class Uploads:  # BE-9's guard places a document on its engagement through the upload service
+        def get_document(self, document_id: str) -> dict | None:
+            return next((d for d in fake.documents if d["document_id"] == document_id), None)
+
+        def list_documents(self, engagement_id: str) -> list[dict]:
+            return [d for d in fake.documents if d["engagement_id"] == engagement_id]
+
+    monkeypatch.setattr(documents_api, "current_upload_service", lambda: Uploads())
     service = ReviewDecisionService(repository=PostgresReviewDecisionRepository(),
                                     audit_writer=write_audit_event_in_own_transaction)
     monkeypatch.setattr(reviews_api, "current_service", lambda: service)
