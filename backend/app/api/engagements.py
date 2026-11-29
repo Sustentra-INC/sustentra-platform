@@ -32,6 +32,7 @@ from backend.app.services.engagement_recalculation_service import (
     validate_recalculation_settings,
 )
 from backend.app.services.audit_log import write_audit_event
+from backend.app.services.engagement_setup import SetupSettingsError, prepare_setup_settings, present_settings
 
 router = APIRouter(prefix="/v1", tags=["engagements"])
 
@@ -47,6 +48,8 @@ SETTINGS_KEYS = frozenset(
         "scopeBoundaryStatement",
         "methodology",
         "clientContact",
+        "clientContacts",  # BE-1: several contacts; the first is mirrored into clientContact
+        "materialityThresholdPct",  # derived and read-only: accepted (a client may echo GET back), then dropped
         "engagementTeam",
         "verifierEmail",
         "outOfScopeDataPoints",
@@ -146,6 +149,12 @@ class EngagementUpdate(BaseModel):
         return _check_settings(value)
 
 
+def _out(row: dict[str, Any]) -> "EngagementResponse":
+    """The engagement as the API answers: old settings shapes read as the new ones (BE-1)."""
+
+    return EngagementResponse(**{**row, "settings": present_settings(row.get("settings"), row["id"])})
+
+
 class EngagementResponse(BaseModel):
     id: uuid.UUID
     org_id: uuid.UUID
@@ -164,7 +173,22 @@ class EngagementListResponse(BaseModel):
     items: list[EngagementResponse]
 
 
-async def _audit(db: AsyncSession, request: Request, user: CurrentUser, event: str, row: dict, fields: list[str]) -> None:
+async def _prepare_settings(db: AsyncSession, settings: dict[str, Any], org_id: Any) -> dict[str, Any]:
+    try:
+        return await prepare_setup_settings(db, settings, org_id)
+    except SetupSettingsError as exc:
+        raise HTTPException(status_code=422, detail=exc.code) from exc
+
+
+def _changed_keys(before: dict[str, Any] | None, after: dict[str, Any] | None) -> list[str]:
+    """Names of the settings keys a save added, removed or changed (never their values)."""
+
+    before, after = before or {}, after or {}
+    return sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))
+
+
+async def _audit(db: AsyncSession, request: Request, user: CurrentUser, event: str, row: dict, fields: list[str],
+                 changed_keys: list[str] | None = None) -> None:
     await write_audit_event(
         db,
         event,
@@ -176,7 +200,8 @@ async def _audit(db: AsyncSession, request: Request, user: CurrentUser, event: s
         request_id=getattr(request.state, "request_id", None),
         ip_address=request.client.host if request.client else None,
         user_agent=request.headers.get("user-agent"),
-        metadata={"fields": fields},  # names only, never values
+        # names only, never values
+        metadata={"fields": fields} if changed_keys is None else {"fields": fields, "changedKeys": changed_keys},
     )
 
 
@@ -264,7 +289,7 @@ async def list_engagements(
 ) -> EngagementListResponse:
     scope = org_id if user.is_provider else user.org_id
     rows = await engagement_service.list_engagements(db, include_archived=include_archived, org_id=scope)
-    return EngagementListResponse(items=[EngagementResponse(**row) for row in rows])
+    return EngagementListResponse(items=[_out(row) for row in rows])
 
 
 @router.post("/engagements", response_model=EngagementResponse, status_code=201)
@@ -275,7 +300,8 @@ async def create_engagement(
     db: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> EngagementResponse:
     assert user.org_id is not None  # s1_writer excludes provider_admin
-    _give_group_ids(payload.settings, None)
+    settings = await _prepare_settings(db, payload.settings, user.org_id)
+    _give_group_ids(settings, None)
     row = await engagement_service.create_engagement(
         db,
         org_id=user.org_id,
@@ -284,10 +310,11 @@ async def create_engagement(
         client_name=payload.client_name,
         reporting_period_start=payload.reporting_period_start,
         reporting_period_end=payload.reporting_period_end,
-        settings=payload.settings,
+        settings=settings,
     )
-    await _audit(db, request, user, "engagement_created", row, sorted(payload.model_fields_set))
-    return EngagementResponse(**row)
+    await _audit(db, request, user, "engagement_created", row, sorted(payload.model_fields_set),
+                 sorted(settings))
+    return _out(row)
 
 
 @router.get("/engagements/{engagement_id}", response_model=EngagementResponse)
@@ -296,7 +323,7 @@ async def get_engagement(
     user: CurrentUser = Depends(s1_reader),
     db: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> EngagementResponse:
-    return EngagementResponse(**await _visible(db, engagement_id, user))
+    return _out(await _visible(db, engagement_id, user))
 
 
 @router.patch("/engagements/{engagement_id}", response_model=EngagementResponse)
@@ -323,9 +350,12 @@ async def update_engagement(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     if not changes:
-        return EngagementResponse(**current)
+        return _out(current)
+    if "settings" in changes:
+        changes["settings"] = await _prepare_settings(db, changes["settings"], current["org_id"])
     _give_group_ids(changes.get("settings"), current.get("settings"))
     row = await engagement_service.update_engagement(db, current["id"], changes)
     event = "engagement_archived" if changes.get("status") == "archived" else "engagement_updated"
-    await _audit(db, request, user, event, row, sorted(changes))
-    return EngagementResponse(**row)
+    changed = _changed_keys(current.get("settings"), row.get("settings")) if "settings" in changes else []
+    await _audit(db, request, user, event, row, sorted(changes), changed)
+    return _out(row)
