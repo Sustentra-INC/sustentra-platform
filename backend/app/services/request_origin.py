@@ -1,0 +1,54 @@
+"""Where a document came from when it was saved or replaced from a request reply's file (BE-7).
+
+The provenance is kept on the document's own decision (its ``workpaper_items`` item, kind ``document``) under ``origin``:
+
+    {"kind": "request_reply", "action": "saved" | "replaced", "ask_id", "reply_id", "file_id",
+     "saved_by" (user id), "saved_by_name", "saved_at" (ISO 8601 UTC), "replaced_document_id" (replaced only)}
+
+It is written only by the save and replace actions and kept by the generic document save (``PUT /workpaper-items``),
+so a stale tab cannot drop it. Pure functions: the Evidence tree reads them from the decisions it already holds.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
+
+ORIGIN_KEY = "origin"
+ORIGIN_KIND = "request_reply"
+SAVED = "saved"
+REPLACED = "replaced"
+# A relationship the replace action adds to the NEW document's decision (``supersedes`` the old one). The marker lets
+# the generic save keep it: the other relationships stay the reviewers' to edit.
+RELATIONSHIP_ORIGIN = ORIGIN_KIND
+
+
+def origin_of(decision: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """The decision's request origin when it is well formed, else None (stored data is trusted less than a request)."""
+
+    value = (decision or {}).get(ORIGIN_KEY)
+    if not isinstance(value, dict) or value.get("kind") != ORIGIN_KIND or value.get("action") not in (SAVED, REPLACED):
+        return None
+    if not all(isinstance(value.get(k), str) and value[k] for k in ("ask_id", "reply_id", "file_id", "saved_at")):
+        return None
+    return value
+
+
+def origins(decisions: Mapping[str, Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
+    """document id -> origin, for every document that came from a request."""
+
+    found = {document_id: o for document_id, d in decisions.items() if (o := origin_of(d)) is not None}
+    return found
+
+
+def document_of_file(decisions: Mapping[str, Mapping[str, Any]], file_id: str) -> tuple[str, dict[str, Any]] | None:
+    """The document a reply file was already saved or replaced as (id, origin), or None."""
+
+    for document_id, origin in origins(decisions).items():
+        if origin["file_id"] == file_id:
+            return document_id, origin
+    return None
+
+
+def is_request_relationship(relationship: Any) -> bool:
+    return isinstance(relationship, dict) and relationship.get("origin") == RELATIONSHIP_ORIGIN

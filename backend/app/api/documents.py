@@ -255,6 +255,58 @@ def _answer_repeated_upload(document: dict, user: CurrentUser) -> dict:
     return _queue_first_read(document, user) if get_settings().s1_processing == "queued" else document
 
 
+class ExistingUpload:
+    """``store_upload`` found the document an upload id already stored: ``answer`` is what the route returns."""
+
+    def __init__(self, answer: dict, document: dict) -> None:
+        self.answer = answer
+        self.document = document
+
+
+def store_upload(*, engagement_id: str, file_name: str, content: bytes, mime_type: str, document_role: str,
+                 user: CurrentUser, evidence_id: str | None = None, document_type: str | None = None,
+                 batch_id: str | None = None, client_upload_id: str | None = None) -> dict | ExistingUpload:
+    """Store one checked file as a document of the engagement: the one place an upload becomes a document, shared by
+    the upload route and by the files saved from request replies (BE-7). The caller has checked the engagement, the
+    file's name, type, size and bytes. With an upload id, look-up and store happen under one lock (Postgres: an
+    advisory lock, so it holds across server processes), so a retry that arrives while the first attempt is still
+    being stored waits for it and then gets that document (``ExistingUpload``). Runs synchronously."""
+
+    org_id = org_of(user)
+    guard = (
+        _upload_service.upload_guard(org_id=org_id, engagement_id=engagement_id, client_upload_id=client_upload_id)
+        if client_upload_id
+        else nullcontext()
+    )
+    with guard:
+        if client_upload_id:
+            existing = _upload_service.find_by_client_upload_id(
+                engagement_id=engagement_id, org_id=org_id, client_upload_id=client_upload_id
+            )
+            if existing is not None:
+                return ExistingUpload(_answer_repeated_upload(existing, user), existing)
+        return _upload_service.upload_document(
+            engagement_id=engagement_id,
+            file_name=file_name,
+            content=content,
+            mime_type=mime_type,
+            document_role=document_role,
+            uploaded_by=_uploader(user),
+            evidence_id=evidence_id,
+            document_type=document_type,
+            org_id=org_id,
+            batch_id=batch_id or None,
+            client_upload_id=client_upload_id,
+        )
+
+
+def first_read_of(document: dict, user: CurrentUser) -> dict:
+    """What an upload answers once the document is stored: the document with its first read asked for (queued mode),
+    or as it is (inline mode: the client asks for the read)."""
+
+    return _queue_first_read(document, user) if get_settings().s1_processing == "queued" else document
+
+
 @router.post("/engagements/{engagement_id}/documents/upload")
 async def upload_document(
     request: Request,
@@ -269,7 +321,6 @@ async def upload_document(
     user: CurrentUser = Depends(s1_writer),
     engagement: dict = Depends(require_open_engagement),
 ) -> dict:
-    org_id = org_of(user)
     upload_id = _valid_client_upload_id(client_upload_id)
     _require_evidence_slot(evidence_id, user, engagement_id)
     if batch_id:  # one of several files uploaded together: the batch must be this engagement's
@@ -287,37 +338,15 @@ async def upload_document(
         content = await file.read()
         if len(content) > max_bytes:
             raise HTTPException(status_code=413, detail=upload_too_large_detail(max_bytes))
-        # With an upload id, look-up and store happen under one lock (Postgres: an advisory lock, so it
-        # holds across server processes), so a retry that arrives while the first attempt is still
-        # being stored waits for it and then gets that document.
-        guard = (
-            _upload_service.upload_guard(org_id=org_id, engagement_id=engagement_id, client_upload_id=upload_id)
-            if upload_id
-            else nullcontext()
-        )
-        with guard:
-            if upload_id:
-                existing = _upload_service.find_by_client_upload_id(
-                    engagement_id=engagement_id, org_id=org_id, client_upload_id=upload_id
-                )
-                if existing is not None:
-                    return _answer_repeated_upload(existing, user)
-            document = _upload_service.upload_document(
-                engagement_id=engagement_id,
-                file_name=file.filename,
-                content=content,
-                mime_type=mime_type,
-                document_role=document_role,
-                uploaded_by=_uploader(user),
-                evidence_id=evidence_id,
-                document_type=document_type,
-                org_id=org_id,
-                batch_id=batch_id or None,
-                client_upload_id=upload_id,
-            )
+        stored = store_upload(engagement_id=engagement_id, file_name=file.filename, content=content,
+                              mime_type=mime_type, document_role=document_role, user=user, evidence_id=evidence_id,
+                              document_type=document_type, batch_id=batch_id, client_upload_id=upload_id)
+        if isinstance(stored, ExistingUpload):
+            return stored.answer
+        document = stored
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return _queue_first_read(document, user) if get_settings().s1_processing == "queued" else document
+    return first_read_of(document, user)
 
 
 @router.get("/engagements/{engagement_id}/documents")

@@ -17,7 +17,7 @@ from backend.app.domain import fuel_units
 from backend.app.reference.emission_factor_loader import EmissionFactorReference, default_emission_factor_reference
 from backend.app.services import ai_facility
 from backend.app.services import calculation_lines as cl
-from backend.app.services import evidence_cache
+from backend.app.services import evidence_cache, request_origin
 from backend.app.services.document_reads import DocumentReads, gc_paused
 from backend.app.services.engagement_recalculation_service import (
     EngagementRecalculationService,
@@ -112,6 +112,17 @@ def _iso(value: Any) -> str | None:
     return value.isoformat() if hasattr(value, "isoformat") else str(value)
 
 
+def superseded_by(decisions: dict[str, dict[str, Any]]) -> dict[str, str]:
+    """document id -> the document whose decision says it supersedes it (the first, in a stable order)."""
+
+    found: dict[str, str] = {}
+    for new_id in sorted(decisions):
+        for rel in decisions[new_id].get("relationships") or []:
+            if isinstance(rel, dict) and rel.get("kind") == "supersedes" and rel.get("otherDocumentId"):
+                found.setdefault(str(rel["otherDocumentId"]), new_id)
+    return found
+
+
 class EvidenceTreeService:
     def __init__(self, upload_service: Any, pipeline_service: Any, review_service: Any,
                  reference: EmissionFactorReference | None = None) -> None:
@@ -169,6 +180,12 @@ class EvidenceTreeService:
                 aside.append(state)
                 continue
             docs.append(state)
+        names = {d.document_id: d.document.get("file_name") for d in [*docs, *aside]}
+        replaced_by = superseded_by(decisions)
+        for entry in set_aside:  # which document took a superseded one's place, so the page can say so
+            new_id = replaced_by.get(entry["document_id"])
+            if entry["reason"] == "superseded" and new_id is not None:
+                entry["superseded_by"] = {"document_id": new_id, "file_name": names.get(new_id)}
         placements = {
             id(record): cl.place_record(record, ref=self.reference, facilities=facilities, decisions=decisions,
                                         vehicle_groups=inputs.vehicle_groups, fuel_choices=inputs.fuel_choices,
@@ -256,6 +273,22 @@ class EvidenceTreeService:
                     total[name] += number
             return cl.with_percentage({"documents": len(ids), **total})
 
+        from_requests = set(request_origin.origins(decisions or {}))
+
+        def pending_of(targets: list[str]) -> int:
+            """The red dot: values not yet decided on documents that came from requests, once per (document, record)
+            however many places show them, rolled up like ``counts_of``. Block 1 carries no values."""
+
+            seen: set[tuple[str, int]] = set()
+            for target in targets:
+                if target != cl.BLOCK_SUMMARY:
+                    for _, doc, slot in rows.get(target, []):
+                        if doc.document_id in from_requests:
+                            seen |= {(doc.document_id, i) for i in slot.records}
+            return sum(cl.tally([by_id[d].records[i]])["to_review"] for d, i in seen)
+
+        superseded_rows = self._superseded_rows(loaded, decisions or {}, facility_names, facility_id)
+
         scopes = []
         for scope, scope_label in cl.SCOPES:
             categories = []
@@ -268,9 +301,12 @@ class EvidenceTreeService:
                     level2 = level2s.setdefault(line.level2, {"level2": line.level2, "label": line.level2_label,
                                                               "lines": []})
                     level2["lines"].append({"line": line_dict(line), "counts": counts_of([line.key]),
-                                            "documents": documents(line.key)})
+                                            "pendingFromRequests": pending_of([line.key]),
+                                            "documents": documents(line.key),
+                                            "supersededDocuments": superseded_rows.get(line.key, [])})
                 for level2 in level2s.values():
                     level2["counts"] = counts_of([entry["line"]["key"] for entry in level2["lines"]])
+                    level2["pendingFromRequests"] = pending_of([entry["line"]["key"] for entry in level2["lines"]])
                     # Whose it is: every line of it a reviewer's, so the reviewer may delete it. The first one made names it.
                     every = made_by[(category, level2["level2"])]
                     level2["created_by_user"] = all(ln.created_by_user for ln in every)
@@ -283,35 +319,63 @@ class EvidenceTreeService:
                 categories.append({
                     "category": category, "label": label,
                     "counts": counts_of([*(ln.key for ln in in_category), general_key]),
-                    "level2s": [{k: level2[k] for k in ("level2", "label", "counts", "lines", "created_by_user", "created_by",
-                                             "created_at", "created_by_name") if k in level2}
+                    "pendingFromRequests": pending_of([*(ln.key for ln in in_category), general_key]),
+                    "level2s": [{k: level2[k] for k in ("level2", "label", "counts", "pendingFromRequests", "lines",
+                                                        "created_by_user", "created_by", "created_at",
+                                                        "created_by_name") if k in level2}
                                 for level2 in level2s.values()],
                     # The General folder: always there, last, and not a calculation line (its documents feed no
                     # calculation until they are moved onto a line). Its values are reviewed like any other.
                     "general": {"key": general_key, "label": cl.GENERAL_LABEL, "kind": "general",
                                 "feedsCalculation": False, "counts": counts_of([general_key]),
-                                "documents": documents(general_key)}})
+                                "pendingFromRequests": pending_of([general_key]),
+                                "documents": documents(general_key),
+                                "supersededDocuments": superseded_rows.get(general_key, [])}})
             in_scope = [ln.key for ln in shown_lines if cl.CATEGORY_SCOPE[ln.category] == scope]
             in_scope += [cl.general_target(c) for c, _, owner in cl.CATEGORIES if owner == scope]
             scopes.append({"scope": scope, "label": scope_label, "categories": categories,
-                           "counts": counts_of(in_scope)})
+                           "counts": counts_of(in_scope), "pendingFromRequests": pending_of(in_scope)})
         folders = cl.stored_folders(engagement.get("settings"))
         folder_ids = {f["id"] for f in folders}
         summary = documents(cl.BLOCK_SUMMARY)
         for row in summary:  # one level: a row is in a folder or at the top of Block 1
             row["folder_id"] = cl.document_folder((decisions or {}).get(row["document_id"]), folder_ids)
+        def pending_at(anchor: str) -> int:
+            """The red dot of a Setup facility: the same count over every place its values sit."""
+
+            seen: set[tuple[str, int]] = set()
+            for target, found in rows.items():
+                if target != cl.BLOCK_SUMMARY:
+                    for row, doc, slot in found:
+                        if row["facility_id"] == anchor and doc.document_id in from_requests:
+                            seen |= {(doc.document_id, i) for i in slot.records}
+            return sum(cl.tally([by_id[d].records[i]])["to_review"] for d, i in seen)
+
+        summary_superseded = superseded_rows.get(cl.BLOCK_SUMMARY, [])
+        for row in summary_superseded:
+            row["folder_id"] = cl.document_folder((decisions or {}).get(row["document_id"]), folder_ids)
+        supporting_targets = [*(ln.key for ln in shown_lines), *cl.GENERAL_TARGETS, cl.SUPPORTING_UNASSIGNED]
         return {
             "blocks": {
                 "summary": summary, "summary_counts": counts_of([cl.BLOCK_SUMMARY]),
+                "summary_pendingFromRequests": 0,  # reference only: no values to accept
+                "summary_superseded": summary_superseded,
                 "summary_folders": [{"folder_id": f["id"], "name": f["name"],
                                      "documents": sum(1 for r in summary if r["folder_id"] == f["id"])}
                                     for f in folders],
                 "unassigned": documents(cl.BLOCK_UNASSIGNED), "unassigned_counts": counts_of([cl.BLOCK_UNASSIGNED]),
+                "unassigned_pendingFromRequests": pending_of([cl.BLOCK_UNASSIGNED]),
+                "unassigned_superseded": superseded_rows.get(cl.BLOCK_UNASSIGNED, []),
                 "supporting": {"scopes": scopes, "unassigned": documents(cl.SUPPORTING_UNASSIGNED),
-                               "unassigned_counts": counts_of([cl.SUPPORTING_UNASSIGNED])},
+                               "unassigned_counts": counts_of([cl.SUPPORTING_UNASSIGNED]),
+                               "unassigned_pendingFromRequests": pending_of([cl.SUPPORTING_UNASSIGNED]),
+                               "unassigned_superseded": superseded_rows.get(cl.SUPPORTING_UNASSIGNED, []),
+                               "pendingFromRequests": pending_of(supporting_targets)},
             },
             "facilities": [{"facility_id": cl.facility_anchor_id(f), "name": f.get("name"),
-                            "address": f.get("address")} for f in loaded.facilities],
+                            "address": f.get("address"),
+                            "pendingFromRequests": pending_at(cl.facility_anchor_id(f))}
+                           for f in loaded.facilities],
             "lines": [line_dict(line) for line in shown_lines],
             # the ids a client uses to create a mobile line (anchor_kind "vehicle_group"), built here
             "vehicle_groups": [{"anchor_id": anchor_id, "label": cl.vehicle_group_label(group),
@@ -385,7 +449,67 @@ class EvidenceTreeService:
             "placement_from": slot.target,
             # a re-read this document's move asked for that has not finished (or failed): its values do not count
             "reread": self._reread_of(doc, decisions),
+            # values here still waiting for a decision, and where the document came from when it was saved or
+            # replaced from a request reply's file (null otherwise): "New from request · Saved by Claire Q. · ..."
+            "valuesToAccept": counts["to_review"],
+            "fromRequest": self._from_request(doc.document_id, decisions),
         }
+
+    @staticmethod
+    def _from_request(document_id: str, decisions: dict[str, dict[str, Any]] | None) -> dict[str, Any] | None:
+        found = request_origin.origin_of((decisions or {}).get(document_id))
+        if found is None:
+            return None
+        return {"by": found.get("saved_by_name"), "at": found["saved_at"], "action": found["action"],
+                "askId": found["ask_id"], "replyId": found["reply_id"], "fileId": found["file_id"],
+                "replacedDocumentId": found.get("replaced_document_id")}
+
+    def _superseded_rows(self, loaded: Loaded, decisions: dict[str, dict[str, Any]],
+                         facility_names: dict[str, str], facility_id: str | None) -> dict[str, list[dict[str, Any]]]:
+        """The documents a newer one supersedes, kept on record where they sat: ``target -> rows``. They are on no
+        line and count in nothing (``set_aside``); the page shows them struck through, "Superseded · kept on record".
+        A row is shaped like a document row, with ``superseded`` true and ``supersededBy``."""
+
+        replaced_by = superseded_by(decisions)
+        reasons = {e["document_id"]: e["reason"] for e in loaded.set_aside}
+        names = {d.document_id: d.document.get("file_name") for d in [*loaded.docs, *loaded.aside]}
+        known = {line.key for line in loaded.lines}
+        lines = {line.key: line for line in loaded.lines}
+        out: dict[str, list[dict[str, Any]]] = {}
+        for doc in loaded.aside:
+            new_id = replaced_by.get(doc.document_id)
+            if new_id is None or reasons.get(doc.document_id) != "superseded":
+                continue
+            chain = (decisions.get(doc.document_id) or {}).get("placements")
+            slots = cl.merge_slots([cl.resolve_target(s, known)
+                                    for s in cl.apply_placements(doc.default_slots, chain, known)])
+            for slot in slots:
+                records = [doc.records[i] for i in sorted(slot.records) if i < len(doc.records)]
+                periods = [cl.record_period(r) for r in records]
+                starts, ends = [p[0] for p in periods if p[0]], [p[1] for p in periods if p[1]]
+                line = lines.get(slot.target)
+                anchor = line.facility_id if line else None
+                if facility_id is not None and anchor != facility_id:
+                    continue
+                name = records[0].best("facility_name") if records else None
+                counts = cl.tally([]) if slot.target == cl.BLOCK_SUMMARY else cl.tally(records)
+                out.setdefault(slot.target, []).append({
+                    "document_id": doc.document_id, "file_name": doc.document.get("file_name"),
+                    "period_start": min(starts).isoformat() if starts else None,
+                    "period_end": max(ends).isoformat() if ends else None,
+                    "facility_id": anchor,
+                    "facility_name": facility_names.get(anchor) if anchor else (" ".join(str(name).split()) if name else None),
+                    "processing_status": doc.document.get("processing_status"),
+                    "detected_type": cl.type_name(doc.canonical_type_id),
+                    "values": counts["values"], "accepted": counts["accepted"],
+                    "placement_from": slot.target,
+                    "superseded": True,
+                    "supersededBy": {"document_id": new_id, "file_name": names.get(new_id)},
+                    "fromRequest": self._from_request(doc.document_id, decisions),
+                })
+        for found in out.values():
+            found.sort(key=lambda r: (r["period_start"] or "9999", str(r["file_name"] or "")))
+        return out
 
     @staticmethod
     def _reread_of(doc: DocState, decisions: dict[str, dict[str, Any]] | None) -> dict[str, Any] | None:
