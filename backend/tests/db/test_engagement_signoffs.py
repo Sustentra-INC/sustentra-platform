@@ -26,12 +26,22 @@ from backend.tests.db.test_engagements import (  # noqa: F401 - `seeded` is an a
     _admin,
     asyncpg,
     call,
-    create,
+    create as _create,
     pytestmark,
     seeded,
 )
 
 A_MEMBER_2 = uuid.UUID("aaaaaaaa-4444-0000-0000-0000000000e1")
+
+
+def create(token: str = "a_member", **fields: Any) -> dict:
+    """An engagement, with the second org-A member on it too (BE-9: members see only what they are added to)."""
+
+    made = _create(token, **fields)
+    if token != "b_member":
+        asyncio.run(_admin("INSERT INTO engagement_members (org_id, engagement_id, user_id) VALUES ($1, $2, $3)",
+                           ORG_A, uuid.UUID(made["id"]), A_MEMBER_2))
+    return made
 LINE = "s1:stationary:F1"
 
 
@@ -497,6 +507,20 @@ def test_another_orgs_engagement_is_404_on_every_route() -> None:
     assert call("GET", url("not-a-uuid"), "a_member").status_code == 404
     assert call("GET", url(str(uuid.uuid4())), "a_member").json() == {"detail": "engagement_not_found"}
     assert len(events(engagement)) == 1
+
+
+def test_a_non_member_of_the_engagement_gets_404_engagement_not_found() -> None:
+    engagement = _create()["id"]  # only its creator is on it; the second org member is not
+    post(engagement)
+    for method, path, body in (
+        ("GET", url(engagement), None),
+        ("GET", url(engagement, "history"), None),
+        ("POST", url(engagement), {"target_type": "page", "target_key": "verification", "action": "cancel"}),
+        ("POST", url(engagement), {"target_type": "page", "target_key": "methodology_review", "action": "sign"}),
+    ):
+        response = call(method, path, "a_member_2", body)
+        assert response.status_code == 404 and response.json() == {"detail": "engagement_not_found"}, (method, path)
+    assert len(events(engagement)) == 1  # nothing was written by the refused calls
 
 
 def test_an_archived_engagement_is_read_only() -> None:
