@@ -230,6 +230,8 @@ def _reread_for(loaded: Loaded, doc: DocState, target: str) -> dict[str, str] | 
 def _place_label(loaded: Loaded, key: str) -> str:
     if key in BLOCK_NAMES:
         return BLOCK_NAMES[key]
+    if key in cl.GENERAL_TARGETS:
+        return f"{cl.CATEGORY_LABEL[key.removesuffix(cl.GENERAL_SUFFIX)]} · {cl.GENERAL_LABEL}"
     line = next((ln for ln in loaded.lines if ln.key == key), None)
     if line is None:
         return key

@@ -51,7 +51,6 @@ BLOCK_SUMMARY = "block:summary"  # Block 1: Summary documents and workbook
 BLOCK_UNASSIGNED = "block:unassigned"  # Block 2: Unassigned documents
 SUPPORTING_UNASSIGNED = "supporting:unassigned"  # Block 3: Unassigned supporting evidence
 ALL_PLACES = "*"  # a move's ``from`` that means every place the document is in (see ``apply_placements``)
-FIXED_TARGETS = frozenset({BLOCK_SUMMARY, BLOCK_UNASSIGNED, SUPPORTING_UNASSIGNED})
 
 SCOPES: tuple[tuple[str, str], ...] = (("s1", "Scope 1"), ("s2", "Scope 2"), ("biogenic", "Biogenic"))
 CATEGORIES: tuple[tuple[str, str, str], ...] = (  # (key, label, scope)
@@ -63,6 +62,21 @@ CATEGORIES: tuple[tuple[str, str, str], ...] = (  # (key, label, scope)
     ("contractual", "Contractual instruments", "s2"),
     ("biogenic", "Biogenic CO₂", "biogenic"),
 )
+# The General folder of each emission category (no specific fuel or gas): a fixed place under the category, always there,
+# listed last. A document filed there is a supporting document like any other (its values are reviewed), but it is not a
+# calculation line: nothing in it feeds a calculation until it is moved onto a line. In the recalculation it is a place
+# like a block, so its records are reported under ``unplaced`` ("moved_to_another_place") and the category totals,
+# which come from the ledger and not from where a document is filed, do not change.
+GENERAL_LABEL = "General"
+GENERAL_SUFFIX = ":general"
+
+
+def general_target(category: str) -> str:
+    return f"{category}{GENERAL_SUFFIX}"
+
+
+GENERAL_TARGETS = frozenset(general_target(key) for key, _, _ in CATEGORIES)
+FIXED_TARGETS = frozenset({BLOCK_SUMMARY, BLOCK_UNASSIGNED, SUPPORTING_UNASSIGNED}) | GENERAL_TARGETS
 CATEGORY_LABEL = {key: label for key, label, _ in CATEGORIES}
 CATEGORY_SCOPE = {key: scope for key, _, scope in CATEGORIES}
 ANCHOR_KINDS = ("facility", "vehicle_group", "company")
