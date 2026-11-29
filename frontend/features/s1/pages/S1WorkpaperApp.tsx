@@ -254,6 +254,9 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
         ? engagementConfig
         : EMPTY_ENGAGEMENT
   );
+  // Demo: the demo backend reads the engagement as the app holds it, a reload included (the
+  // materiality from Engagement setup reaches Verification and Findings). Set while rendering.
+  if (dataMode === "fixture") setDemoEngagement(engagement);
   // Backend mode: the org's engagements (S1-BE-002); null until loaded.
   const [engagements, setEngagements] = useState<BackendEngagement[] | null>(dataMode === "backend" ? null : []);
 
