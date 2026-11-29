@@ -192,6 +192,7 @@ export function documentHomes(tree: EvidenceTree | null | undefined): Map<string
       for (const l2 of category.level2s) {
         for (const line of l2.lines) line.documents.forEach((d) => put(d, `doc:fuel:${scope.scope}:${category.category}:${l2.level2}`));
       }
+      category.general?.documents.forEach((d) => put(d, `doc:general:${scope.scope}:${category.category}`));
     }
   }
   tree.blocks.unassigned.forEach((d) => put(d, UNASSIGNED.documents));

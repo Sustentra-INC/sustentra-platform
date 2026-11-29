@@ -107,6 +107,7 @@ import { getEvidenceTree, saveDocumentPlacement, type EvidenceLineSetting, type 
 import { getMethodologyReview } from "../api/methodologyReview";
 import { askStatus, EMPTY_LAYOUT, type RequestLayout, type RequestSources } from "../requests/requestTree";
 import { SEED_THREADS, type RequestThreads } from "../requests/threads";
+import { markReplaced, requestArrivals } from "../requests/arrivals";
 import { clearDemoFiles, fileBlob } from "../requests/threadFiles";
 import { resultsViewForLine, scheduleViewForLine } from "./lineLinks";
 import { ActivityDrawer } from "../components/ActivityDrawer";
@@ -285,6 +286,10 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     () => persisted?.requestThreads ?? (dataMode === "fixture" ? { [engagementConfig.engagementId]: SEED_THREADS } : {})
   );
   const threadsHere = requestThreads[engagement.engagementId] ?? {};
+  // Supporting documents' "arrived from requests" banner (W-08): the documents it was dismissed for.
+  // The demo saves this with its state; it shows again when a new document arrives.
+  // TODO(backend): remember the dismissal per user, see W-12. Live mode keeps it in this state only.
+  const [arrivalsDismissed, setArrivalsDismissed] = useState<Record<string, string[]>>(() => persisted?.arrivalsDismissed ?? {});
   const awaitingReview = requests.asks.filter((a) => askStatus(a, threadsHere[a.id]) === "awaiting_review").length;
 
   // Findings and examination states are saved per engagement (backend mode). Requests are not:
@@ -329,6 +334,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       methodology,
       requestLayouts,
       requestThreads,
+      arrivalsDismissed,
     });
   }, [
     dataMode,
@@ -343,6 +349,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     methodology,
     requestLayouts,
     requestThreads,
+    arrivalsDismissed,
   ]);
 
 
@@ -1021,7 +1028,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   }, [dataMode, activeView.name, engagement.engagementId, evidenceSignature]);
   const reviewValuesView = useMemo(() => {
     // A card's latest request decides whether it is requested, in the session and after a reload.
-    const settled = withRequestsFromAsks(reviewValues, requests.asks);
+    const settled = markReplaced(withRequestsFromAsks(reviewValues, requests.asks), requestThreads[engagement.engagementId] ?? {});
     if (dataMode !== "backend") return settled;
     const byId = new Map(evidenceView.map((item) => [item.documentId, item]));
     return settled.map((value) => {
@@ -1032,11 +1039,15 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
         facilityId: item.facilityId,
         notYetKnown: !item.facilityId,
         documentType: item.detectedType ?? value.documentType,
-        withdrawn: item.disposition === "withdrawn",
-        withdrawnReason: item.disposition === "withdrawn" ? "Document withdrawn; it is left out of the results." : undefined,
+        withdrawn: item.disposition === "withdrawn" || Boolean(value.withdrawn),
+        withdrawnReason: item.disposition === "withdrawn" ? "Document withdrawn; it is left out of the results." : value.withdrawnReason,
       };
     });
-  }, [dataMode, reviewValues, evidenceView, requests.asks]);
+  }, [dataMode, reviewValues, evidenceView, requests.asks, requestThreads, engagement.engagementId]);
+  const arrivals = useMemo(
+    () => requestArrivals(requestThreads[engagement.engagementId] ?? {}, reviewValuesView),
+    [requestThreads, engagement.engagementId, reviewValuesView]
+  );
   const backendCoverage = useBackendCoverage(
     engagement.engagementId,
     dataMode === "backend" && (activeView.name === "requests" || activeView.name === "coverage"),
@@ -1309,6 +1320,9 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             demoState={demoState}
             onOpenExtraction={openExtraction}
             onOpenSetup={() => setActiveView({ name: "setup" })}
+            arrivals={arrivals}
+            arrivalsDismissed={arrivalsDismissed[engagement.engagementId] ?? []}
+            onDismissArrivals={(ids) => setArrivalsDismissed((cur) => ({ ...cur, [engagement.engagementId]: ids }))}
             tree={
               STAGING_SCREENS
                 ? {

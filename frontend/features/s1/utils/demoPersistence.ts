@@ -38,6 +38,8 @@ export interface DemoSnapshot {
   requestLayouts?: Record<string, RequestLayout>;
   /** Request replies and notes, per engagement (W-05). Absent in older snapshots: the demo seed applies. */
   requestThreads?: Record<string, RequestThreads>;
+  /** Documents from requests whose Supporting documents banner was dismissed, per engagement (W-08). */
+  arrivalsDismissed?: Record<string, string[]>;
 }
 
 export function loadDemoState(): DemoSnapshot | null {

@@ -22,7 +22,6 @@ import { demoAddedDocuments, demoDecisions, demoEngagement } from "./state";
 export const BLOCK_SUMMARY = "block:summary";
 export const BLOCK_UNASSIGNED = "block:unassigned";
 export const SUPPORTING_UNASSIGNED = "supporting:unassigned";
-const FIXED = new Set([BLOCK_SUMMARY, BLOCK_UNASSIGNED, SUPPORTING_UNASSIGNED]);
 
 export const SCOPES: [string, string][] = [["s1", "Scope 1"], ["s2", "Scope 2"], ["biogenic", "Biogenic"]];
 export const CATEGORIES: [string, string, string][] = [
@@ -35,6 +34,8 @@ export const CATEGORIES: [string, string, string][] = [
   ["biogenic", "Biogenic CO₂", "biogenic"],
 ];
 const CATEGORY_SCOPE = Object.fromEntries(CATEGORIES.map(([k, , s]) => [k, s]));
+// Fixed placements: the blocks, and every category's General folder ("general:s1:stationary", W-08).
+const FIXED = new Set([BLOCK_SUMMARY, BLOCK_UNASSIGNED, SUPPORTING_UNASSIGNED, ...CATEGORIES.map(([category, , scope]) => `general:${scope}:${category}`)]);
 
 export function slug(text: string): string {
   return text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60).replace(/-+$/g, "") || "none";

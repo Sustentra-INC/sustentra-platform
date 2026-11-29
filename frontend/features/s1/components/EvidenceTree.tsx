@@ -10,7 +10,9 @@ import {
   BLOCK_SUMMARY,
   BLOCK_UNASSIGNED,
   SUPPORTING_UNASSIGNED,
+  generalKey,
   getEvidenceTree,
+  isGeneralKey,
   isSameLine,
   lineTitle,
   type CalculationLine,
@@ -31,6 +33,8 @@ import { formatPeriod } from "../utils/formatPeriod";
 import { ActionMenu } from "./ActionMenu";
 import { ContainerStateSurface } from "./ContainerStateSurface";
 import { Dialog } from "./Dialog";
+import type { RequestArrival } from "../requests/arrivals";
+import { ArrivalAction, ArrivalMeta, NewDot, SupersededMeta, valuesText } from "./RequestArrivals";
 
 /**
  * The Evidence page in backend mode: one tree, Scope > Category > fuel > calculation line, with the
@@ -60,6 +64,8 @@ export interface EvidenceTreeProps {
   /** Gives the app a chance to handle an ended session; true when it did. */
   onError?: (error: unknown) => boolean;
   writesEnabled: boolean;
+  /** Documents saved or replaced from Requests (W-08): their rows, the rows they replaced, and the red dots. */
+  arrivals?: RequestArrival[];
 }
 
 type Dialog =
@@ -71,7 +77,9 @@ type Dialog =
 
 type OnError = ((error: unknown) => boolean) | undefined;
 
-const isLineKey = (key: string) => !key.startsWith("block:") && !key.startsWith("supporting:");
+const isLineKey = (key: string) => !key.startsWith("block:") && !key.startsWith("supporting:") && !isGeneralKey(key);
+/** A placement inside the scope tree: a calculation line or a category's General folder. */
+const inScopeTree = (key: string) => isLineKey(key) || isGeneralKey(key);
 const UNKNOWN_LINE_LABEL = "Unassigned supporting evidence (its line was deleted)";
 
 export function EvidenceTree(props: EvidenceTreeProps) {
@@ -110,6 +118,8 @@ export function EvidenceTree(props: EvidenceTreeProps) {
 
   const lineMap = useMemo(() => new Map((tree?.lines ?? []).map((l) => [l.key, l])), [tree]);
   const filtered = facilityId !== null;
+  const arrivals = props.arrivals;
+  const arrivalOf = useMemo(() => new Map((arrivals ?? []).map((a) => [a.documentId, a])), [arrivals]);
 
   if (problem) {
     return (
@@ -152,7 +162,22 @@ export function EvidenceTree(props: EvidenceTreeProps) {
     );
   }
 
+  /** A from-request document with values still waiting: its row stands out, its folders carry a red dot. */
+  const waitingArrival = (documentId: string) => {
+    const a = arrivalOf.get(documentId);
+    return a && a.waiting > 0 ? a : null;
+  };
+  const anyWaiting = (docs: TreeDocRow[]) => docs.some((d) => waitingArrival(d.document_id));
+  const lineWaiting = (node: TreeLineNode) => anyWaiting(node.documents);
+  const level2Waiting = (l2: TreeLevel2) => l2.lines.some(lineWaiting);
+  const categoryWaiting = (c: TreeCategory) => c.level2s.some(level2Waiting) || anyWaiting(c.general?.documents ?? []);
+  const scopeWaiting = (s: TreeScope) => s.categories.some(categoryWaiting);
+
   function placeLabel(key: string): string {
+    if (isGeneralKey(key)) {
+      const category = tree?.blocks.supporting.scopes.flatMap((s) => s.categories).find((c) => c.general?.key === key);
+      return category ? `${category.label} › General` : "General";
+    }
     if (key === BLOCK_SUMMARY) return "Summary documents and workbook";
     if (key === BLOCK_UNASSIGNED) return "Unassigned documents";
     if (key === SUPPORTING_UNASSIGNED) return "Unassigned supporting evidence";
@@ -177,47 +202,84 @@ export function EvidenceTree(props: EvidenceTreeProps) {
       />
     );
 
-    if (isLineKey(section)) {
+    const arrival = waitingArrival(doc.document_id);
+    if (inScopeTree(section)) {
       const ext = fileExt(doc.file_name);
       const statusText = doc.values
         ? `${doc.accepted} of ${doc.values} accepted`
         : processingText(doc.processing_status);
       return (
-        <div key={id} className="s1-et-doc s1-et-doc--line">
+        <div key={id} className={`s1-et-doc s1-et-doc--line${arrival ? " s1-et-doc--new" : ""}`}>
           <span className="s1-et-doc__file">
             <span aria-hidden className={`s1-et-doc-tag s1-batch__tag--${ext}`}>{ext.toUpperCase()}</span>
             <button className="s1-doc-link" type="button" onClick={() => props.onOpenExtraction(doc.document_id)}>
               {doc.file_name}
             </button>
+            {arrival ? <ArrivalMeta arrival={arrival} /> : null}
             {period ? <span className="s1-et-doc__period">{period}</span> : null}
             {also.length ? <span className="s1-et-doc__period">Also in {also.map(lineTitle).join(", ")}</span> : null}
           </span>
-          <span className="s1-et-doc__status">{statusText}</span>
+          {arrival ? (
+            <ArrivalAction arrival={arrival} onReview={() => props.onOpenExtraction(doc.document_id)} />
+          ) : (
+            <span className="s1-et-doc__status">{statusText}</span>
+          )}
           {menu}
         </div>
       );
     }
-
     return (
-      <div key={id} className="s1-et-doc">
+      <div key={id} className={`s1-et-doc${arrival ? " s1-et-doc--new" : ""}`}>
         <button className="s1-doc-link" type="button" onClick={() => props.onOpenExtraction(doc.document_id)}>
           {doc.file_name}
         </button>
         <span className="s1-et-doc__meta">
+          {arrival ? <ArrivalMeta arrival={arrival} /> : null}
           {period ? <span>{period}</span> : null}
           {doc.facility_name ? <span className="s1-chip">{doc.facility_name}</span> : null}
           {section === BLOCK_UNASSIGNED ? <span>{processingText(doc.processing_status)}</span> : null}
           {doc.flags.includes("unknown_line") ? <span>Its line was deleted</span> : null}
           {also.length ? <span>Also in {also.map(lineTitle).join(", ")}</span> : null}
         </span>
-        <span className="s1-et-doc__vals">{doc.values ? `${doc.accepted} of ${doc.values} accepted` : "No values yet"}</span>
+        {arrival ? (
+          <ArrivalAction arrival={arrival} onReview={() => props.onOpenExtraction(doc.document_id)} />
+        ) : (
+          <span className="s1-et-doc__vals">{doc.values ? `${doc.accepted} of ${doc.values} accepted` : "No values yet"}</span>
+        )}
         {menu}
       </div>
     );
   }
 
+  /** The document a from-request document replaced, right under it: struck through, read-only, out of the counts. */
+  function supersededRow(arrival: RequestArrival, section: string) {
+    const ext = fileExt(arrival.oldFile ?? "");
+    const line = inScopeTree(section);
+    return (
+      <div key={`${section}|superseded|${arrival.oldDocumentId}`} className={`s1-et-doc s1-et-doc--superseded${line ? " s1-et-doc--line" : ""}`}>
+        <span className={line ? "s1-et-doc__file" : "s1-et-doc__meta"}>
+          {line ? <span aria-hidden className={`s1-et-doc-tag s1-batch__tag--${ext}`}>{ext.toUpperCase()}</span> : null}
+          <button className="s1-doc-link s1-arrival__old" type="button" onClick={() => props.onOpenExtraction(arrival.oldDocumentId!)}>
+            {arrival.oldFile}
+          </button>
+          <SupersededMeta />
+        </span>
+        {line ? null : <span />}
+        <span className={line ? "s1-et-doc__status" : "s1-et-doc__vals"}>{valuesText(arrival.oldValues)}</span>
+        <span />
+      </div>
+    );
+  }
+
   function docList(docs: TreeDocRow[], section: string) {
-    return <div className="s1-et-docs">{docs.map((d) => docRow(d, section))}</div>;
+    return (
+      <div className="s1-et-docs">
+        {docs.flatMap((d) => {
+          const arrival = arrivalOf.get(d.document_id);
+          return arrival?.oldDocumentId && arrival.oldFile ? [docRow(d, section), supersededRow(arrival, section)] : [docRow(d, section)];
+        })}
+      </div>
+    );
   }
 
   function lineNode(node: TreeLineNode) {
@@ -232,6 +294,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
         open={isOpen(id)}
         onToggle={toggle}
         title={line.label}
+        dot={lineWaiting(node)}
         tag={line.created_by_user ? "Added by a reviewer" : undefined}
         counts={node.counts}
         actions={
@@ -268,7 +331,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
     const id = `l2:${category.category}:${l2.level2}`;
     if (noneFor(l2.counts)) return null;
     return (
-      <Fold key={id} id={id} depth={3} open={isOpen(id)} onToggle={toggle} title={l2.label} counts={l2.counts}>
+      <Fold key={id} id={id} depth={3} open={isOpen(id)} onToggle={toggle} title={l2.label} dot={level2Waiting(l2)} counts={l2.counts}>
         {l2.lines.map((n) => lineNode(n))}
         {props.writesEnabled && !filtered ? (
           <button className="s1-et-add" type="button" onClick={() => setDialog({ kind: "newLine", scope, category: category.category, level2: l2 })}>
@@ -283,13 +346,29 @@ export function EvidenceTree(props: EvidenceTreeProps) {
     const id = `cat:${scope.scope}:${category.category}`;
     if (noneFor(category.counts)) return null;
     return (
-      <Fold key={id} id={id} depth={2} open={isOpen(id)} onToggle={toggle} title={category.label} counts={category.counts}>
+      <Fold key={id} id={id} depth={2} open={isOpen(id)} onToggle={toggle} title={category.label} dot={categoryWaiting(category)} counts={category.counts}>
         {category.level2s.map((l2) => level2Node(scope.scope, category, l2))}
+        {generalNode(scope, category)}
         {props.writesEnabled && !filtered ? (
           <button className="s1-et-add" type="button" onClick={() => setDialog({ kind: "newFuel", scope: scope.scope, scopeLabel: scope.label, category })}>
             <Plus aria-hidden /> New fuel
           </button>
         ) : null}
+      </Fold>
+    );
+  }
+
+  /** The category's General folder: this category, no one fuel. Live mode shows it empty until the
+   *  server has General placements. TODO(backend): General folders in the evidence tree, see W-12. */
+  function generalNode(scope: TreeScope, category: TreeCategory) {
+    const general = category.general;
+    const id = `general:${scope.scope}:${category.category}`;
+    const docs = general?.documents ?? [];
+    // A facility filter leaves out what has nothing for it, an empty General folder too.
+    if (filtered && !docs.length) return null;
+    return (
+      <Fold key={id} id={id} depth={3} open={isOpen(id)} onToggle={toggle} title="General" dot={anyWaiting(docs)} counts={general?.counts}>
+        {docs.length ? docList(docs, general?.key ?? generalKey(scope.scope, category.category)) : <p className="s1-et-none">No documents in this folder yet.</p>}
       </Fold>
     );
   }
@@ -351,7 +430,10 @@ export function EvidenceTree(props: EvidenceTreeProps) {
             </button>
             <span className="s1-et-sumrow__icon" aria-hidden><IconDocument size={20} /></span>
             <span className="s1-et-sumrow__label">
-              <span className="s1-et-sumrow__title">Summary documents and workbook</span>
+              <span className="s1-et-sumrow__title">
+                Summary documents and workbook
+                {anyWaiting(summary) ? <NewDot /> : null}
+              </span>
               <span className="s1-et-sumrow__tag">Company-prepared, not source evidence</span>
             </span>
             <span className="s1-et-sumrow__count">
@@ -422,7 +504,10 @@ export function EvidenceTree(props: EvidenceTreeProps) {
             >
               <ChevronRight aria-hidden />
             </button>
-            <h2 className="s1-et-supp__title">Supporting evidence</h2>
+            <h2 className="s1-et-supp__title">
+              Supporting evidence
+              {visibleScopes.some(scopeWaiting) || anyWaiting(supporting.unassigned) ? <NewDot /> : null}
+            </h2>
             <div className="s1-et-supp__legend" aria-hidden>
               <span className="s1-et-supp__leg-item s1-et-supp__leg-item--accepted">Accepted</span>
               <span className="s1-et-supp__leg-item s1-et-supp__leg-item--review">To review</span>
@@ -441,7 +526,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
           {visibleScopes.map((scope) => {
             const id = `scope:${scope.scope}`;
             return (
-              <Fold key={id} id={id} depth={1} open={isOpen(id)} onToggle={toggle} title={scope.label} counts={scope.counts}>
+              <Fold key={id} id={id} depth={1} open={isOpen(id)} onToggle={toggle} title={scope.label} dot={scopeWaiting(scope)} counts={scope.counts}>
                 {scope.categories.map((c) => categoryNode(scope, c))}
               </Fold>
             );
@@ -453,6 +538,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
               open={isOpen("b:supporting-unassigned")}
               onToggle={toggle}
               title="Unassigned supporting evidence"
+              dot={anyWaiting(supporting.unassigned)}
               counts={supporting.unassigned_counts}
             >
               {supporting.unassigned.length ? docList(supporting.unassigned, SUPPORTING_UNASSIGNED) : <p className="s1-et-none">Nothing here.</p>}
@@ -571,7 +657,7 @@ function collectIds(tree: EvidenceTreeData): string[] {
   for (const scope of tree.blocks.supporting.scopes) {
     ids.push(`scope:${scope.scope}`);
     for (const category of scope.categories) {
-      ids.push(`cat:${scope.scope}:${category.category}`);
+      ids.push(`cat:${scope.scope}:${category.category}`, `general:${scope.scope}:${category.category}`);
       for (const l2 of category.level2s) {
         ids.push(`l2:${category.category}:${l2.level2}`);
         for (const l of l2.lines) ids.push(`line:${l.line.key}`);
@@ -609,6 +695,7 @@ function Fold({
   title,
   subtitle,
   tag,
+  dot,
   counts,
   actions,
   children,
@@ -620,6 +707,8 @@ function Fold({
   title: string;
   subtitle?: string;
   tag?: string;
+  /** A from-request document under it still has values waiting (W-08). */
+  dot?: boolean;
   counts?: TreeCounts;
   actions?: ReactNode;
   children?: ReactNode;
@@ -631,6 +720,7 @@ function Fold({
           <ChevronRight className="s1-et-caret" aria-hidden />
           <span className="s1-et-title">
             {title}
+            {dot ? <NewDot /> : null}
             {tag ? <span className="s1-chip">{tag}</span> : null}
             {subtitle ? <span className="s1-et-sub">{subtitle}</span> : null}
           </span>
@@ -721,6 +811,10 @@ function MoveDialog({
     }
     return [...byGroup.entries()];
   }, [tree, from, section]);
+  // General folders, when the server has them (the demo; live mode: TODO(backend) W-12).
+  const generals = tree.blocks.supporting.scopes.flatMap((s) =>
+    s.categories.flatMap((c) => (c.general && !here.has(c.general.key) ? [{ key: c.general.key, label: `${s.label} › ${c.label} › General` }] : []))
+  );
   const blocks = [
     { key: BLOCK_SUMMARY, label: "Summary documents and workbook" },
     { key: BLOCK_UNASSIGNED, label: "Unassigned documents" },
@@ -746,6 +840,15 @@ function MoveDialog({
               </option>
             ))}
           </optgroup>
+          {generals.length ? (
+            <optgroup label="General folders">
+              {generals.map((g) => (
+                <option key={g.key} value={g.key}>
+                  {g.label}
+                </option>
+              ))}
+            </optgroup>
+          ) : null}
           {groups.map(([name, lines]) => (
             <optgroup key={name} label={name}>
               {lines.map((l) => (

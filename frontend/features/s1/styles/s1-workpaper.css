@@ -4899,6 +4899,35 @@ textarea.s1-mr-input { resize: vertical; line-height: var(--leading-body); }
 }
 @media (prefers-reduced-motion: reduce) { .s1-et-caret { transition: none; } }
 
+/* Supporting documents after a save or replace from Requests (W-08, artboard 6). Both views. */
+.s1-arrivals {
+  display: flex; align-items: flex-start; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4);
+  background: var(--state-blocking-bg); border: var(--hairline-width) solid var(--arrival-banner-line); border-radius: var(--r-card);
+}
+.s1-arrivals > .s1-newdot { margin-top: var(--sp-1-5); }
+.s1-arrivals__body { display: flex; flex: 1; flex-direction: column; gap: var(--sp-1); min-width: 0; }
+.s1-arrivals__title { margin: 0; font-weight: var(--weight-strong); color: var(--ink); }
+.s1-arrivals__list { display: flex; flex-direction: column; gap: var(--sp-half); margin: 0; padding: 0; list-style: none; font-size: var(--text-sm); color: var(--ink-2); }
+.s1-arrivals__file { font-weight: var(--weight-medium); color: var(--ink); overflow-wrap: anywhere; }
+.s1-arrivals__dismiss { flex: none; }
+.s1-newdot { display: inline-block; flex: none; width: var(--dot-sm); height: var(--dot-sm); border-radius: var(--r-pill); background: var(--dot-danger); }
+.s1-et-supp__title, .s1-et-sumrow__title { display: inline-flex; align-items: center; gap: var(--sp-2); }
+.s1-et-doc--new, .s1-et-doc--new.s1-et-doc--line, .s1-ws-row--new td { background: var(--arrival-row-bg); }
+.s1-et-doc--new .s1-et-doc__file { flex-wrap: wrap; row-gap: var(--sp-1); }
+.s1-arrival__by { font-size: var(--text-sm); color: var(--ink-3); white-space: nowrap; }
+.s1-arrival__act { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--sp-2) var(--sp-3); }
+.s1-ws-row--new .s1-arrival__act { justify-content: flex-start; }
+.s1-arrival__waiting { font-size: var(--text-sm); font-weight: var(--weight-medium); color: var(--state-blocking-fg); white-space: nowrap; }
+.s1-arrival__review { white-space: nowrap; }
+.s1-arrival__old { text-decoration: line-through; color: var(--ink-3); }
+.s1-et-doc--superseded .s1-et-doc__status, .s1-et-doc--superseded .s1-et-doc__vals { color: var(--ink-3); }
+.s1-ws-row--superseded td { color: var(--ink-3); }
+@media (max-width: 64rem) {
+  .s1-et-doc--new.s1-et-doc--line > .s1-et-doc__file { grid-column: 1; grid-row: 1; }
+  .s1-et-doc--new > .s1-arrival__act { grid-column: 1 / -1; grid-row: 2; justify-content: flex-start; }
+  .s1-arrivals { flex-wrap: wrap; }
+}
+
 /* Supporting schedule: summary first (coverage, identifiers), values and history below. */
 .s1-sch { display: flex; flex-direction: column; gap: var(--sp-4); }
 /* Page header: breadcrumb, title, meta line; page actions on the right. */

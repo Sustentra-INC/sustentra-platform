@@ -49,10 +49,11 @@ export interface FileAction {
   /** False in live mode: uploaded, and filed by the backend once it reads it (the folder isn't sent). */
   filed: boolean;
   documentId: string;
-  /** Saved: the Supporting documents folder, as a path. */
+  /** The Supporting documents folder, as a path: where it was saved, or where the replaced document sat. */
   path?: string;
   /** Replaced: the document it took the place of. */
   oldFile?: string;
+  oldDocumentId?: string;
   at: string;
   by: string;
 }

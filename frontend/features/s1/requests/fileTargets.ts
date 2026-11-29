@@ -1,4 +1,4 @@
-import type { EvidenceTree } from "../api/evidenceTree";
+import { generalKey, type EvidenceTree } from "../api/evidenceTree";
 import { formatDocumentPeriod } from "../utils/formatPeriod";
 
 /**
@@ -49,6 +49,13 @@ export function saveTargets(tree: EvidenceTree | null | undefined): SaveTarget[]
           });
         }
       }
+      // The category's General folder (W-08): this category, no one fuel.
+      out.push({
+        key: category.general?.key ?? generalKey(scope.scope, category.category),
+        path: [scope.label, category.label, "General"],
+        requestFolder: `doc:general:${scope.scope}:${category.category}`,
+        facility: null,
+      });
     }
   }
   out.push({ key: SUPPORTING_UNASSIGNED, path: ["Unassigned supporting evidence"], requestFolder: "doc:unassigned", facility: null });
@@ -73,6 +80,10 @@ export function replaceCandidates(tree: EvidenceTree | null | undefined): Replac
         for (const line of l2.lines)
           for (const d of line.documents)
             add({ documentId: d.document_id, fileName: d.file_name, facility: d.facility_name ?? (line.line.anchor_kind === "facility" ? line.line.label : null), period: period(d.period_start, d.period_end), where: l2.label, accepted: d.accepted, target: line.line.key });
+  for (const scope of tree.blocks.supporting.scopes)
+    for (const category of scope.categories)
+      for (const d of category.general?.documents ?? [])
+        add({ documentId: d.document_id, fileName: d.file_name, facility: d.facility_name, period: period(d.period_start, d.period_end), where: `${category.label}, General`, accepted: d.accepted, target: category.general!.key });
   for (const d of tree.blocks.unassigned)
     add({ documentId: d.document_id, fileName: d.file_name, facility: d.facility_name, period: period(d.period_start, d.period_end), where: "Unassigned", accepted: d.accepted, target: "block:unassigned" });
   for (const d of tree.blocks.supporting.unassigned)
@@ -117,7 +128,9 @@ export function suggestFolder(
     requestFolder.startsWith("doc:fuel:") ? t.requestFolder === requestFolder : requestFolder.startsWith("doc:cat:") || requestFolder.startsWith("doc:general:") ? t.requestFolder.startsWith(prefix) : t.requestFolder === requestFolder
   );
   const pool = inCategory.length ? inCategory : targets;
-  const target = (facility ? pool.find((t) => t.facility === facility) : null) ?? (inCategory.length === 1 ? inCategory[0] : null) ?? pool.find((t) => t.facility) ?? pool[0];
+  // A category with no lines yet: its General folder.
+  const general = /^doc:(cat|general):/.test(requestFolder) ? targets.find((t) => t.requestFolder === requestFolder.replace(/^doc:(cat|general):/, "doc:general:")) : undefined;
+  const target = (facility ? pool.find((t) => t.facility === facility) : null) ?? (!inCategory.length ? general : null) ?? (inCategory.length === 1 ? inCategory[0] : null) ?? pool.find((t) => t.facility) ?? pool[0];
   const named = [facility, period].filter(Boolean).join(", ");
   const source = fromFile.facility || fromFile.period ? "The file name points to" : "The request names";
   const reason = `${categoryPath ? `The request sits under ${categoryPath}.` : "The request has no category yet."}${named ? ` ${source} ${named}.` : ""}`;

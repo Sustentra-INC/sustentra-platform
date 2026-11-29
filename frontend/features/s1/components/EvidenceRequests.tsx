@@ -696,10 +696,11 @@ export function EvidenceRequests({
         setFilePop(null);
         const at = new Date().toISOString();
         const path = target?.path.join(" › ");
+        const oldPath = targets.find((t) => t.key === old?.target)?.path.join(" › ");
         const action: FileAction =
           kind === "save"
             ? { kind: "saved", filed, documentId, path, at, by: me.name }
-            : { kind: "replaced", filed, documentId, oldFile: old?.fileName, at, by: me.name };
+            : { kind: "replaced", filed, documentId, oldFile: old?.fileName, oldDocumentId: old?.documentId, path: oldPath, at, by: me.name };
         const text = !filed
           ? `${file.name} ${kind === "replace" ? `replaced ${old?.fileName}` : "uploaded to Supporting documents"} by ${me.name}. It'll be filed once it's read.`
           : kind === "save"

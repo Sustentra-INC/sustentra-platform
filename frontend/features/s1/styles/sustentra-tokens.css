@@ -363,6 +363,9 @@
   --filepop-max-h:     560px;  /* Save to / Replace popover, before it scrolls */
   --reqpreview-w:      760px;  /* reply file preview panel */
   --reqpreview-frame-min: 480px; /* reply file preview: the PDF's height at least */
+  /* Supporting documents after a save or replace from Requests (W-08) */
+  --arrival-row-bg: color-mix(in srgb, var(--state-blocking-bg) 45%, var(--sf-card));  /* new-from-request row */
+  --arrival-banner-line: var(--state-blocking-line);
   --cr-req-table-min-w: 720px; /* requests table: scrolls inside its card below this */
   --sch-row-action-h:   30px; /* small row action buttons */
   --cr-resolve-field-basis: 260px; /* resolve panel field flex basis */

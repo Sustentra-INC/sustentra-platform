@@ -75,9 +75,14 @@ export function buildTree(facilityId: string | null): EvidenceTree {
         level2s.set(line.level2, level2);
       }
       for (const level2 of level2s.values()) level2.counts = countsOf(level2.lines.map((e) => e.line.key));
-      return { category, label: clabel, counts: countsOf(inCategory.map((l) => l.key)), level2s: [...level2s.values()] };
+      const general = `general:${scope}:${category}`;
+      return {
+        category, label: clabel, counts: countsOf([...inCategory.map((l) => l.key), general]), level2s: [...level2s.values()],
+        general: { key: general, counts: countsOf([general]), documents: documents(general) },
+      };
     });
-    return { scope, label, categories, counts: countsOf(shown.filter((l) => CATEGORY_SCOPE[l.category] === scope).map((l) => l.key)) };
+    const generals = categories.map((c) => c.general.key);
+    return { scope, label, categories, counts: countsOf([...shown.filter((l) => CATEGORY_SCOPE[l.category] === scope).map((l) => l.key), ...generals]) };
   });
 
   return {
