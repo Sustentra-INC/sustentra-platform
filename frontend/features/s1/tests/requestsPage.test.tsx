@@ -114,21 +114,33 @@ describe("requestTree: where each request sits", () => {
     expect(gone.get("a")).toBe("doc:fuel:s1:stationary:natural-gas");
   });
 
-  it("deleting a category sends its requests to the parent category's General folder, with its sub-categories", () => {
+  it("deleting a category sends its requests back home, with its sub-categories; only one with no home goes to Unassigned", () => {
     const layout: RequestLayout = {
       categories: [
         { id: "meters", tab: "documents", parent: "doc:fuel:s1:stationary:natural-gas", name: "Meter questions" },
         { id: "inner", tab: "documents", parent: "user:meters", name: "Inner" },
-        { id: "cfo", tab: "documents", parent: null, name: "Questions for CFO" },
+        { id: "cfo", tab: "methodology", parent: null, name: "Questions for CFO" },
       ],
-      moves: { a: "user:inner", b: "user:cfo" },
+      moves: { a: "user:inner", b: "user:cfo", c: "user:cfo", d: "doc:summary" },
     };
-    const idx = indexGroups(buildGroups(SOURCES, layout));
-    const afterMeters = deleteUserCategory(layout, "meters", idx);
+    const asks = [
+      ask({ id: "a", source: { ...seedAsks[1].source, documentId: "DOC-PARTIAL" } }),
+      ask({ id: "b", source: { ...seedAsks[1].source, documentId: "DOC-BLOCKED" } }),
+      ask({ id: "c", source: { origin: "expected_item", itemLabel: "General request", facilityName: null, period: null, documentId: null } }),
+      ask({ id: "d", source: { ...seedAsks[1].source, documentId: "DOC-PARTIAL" } }),
+    ];
+    const afterMeters = deleteUserCategory(layout, "meters", asks);
     expect(afterMeters.categories.map((c) => c.id)).toEqual(["cfo"]);
-    expect(afterMeters.moves.a).toBe("doc:general:s1:stationary");
-    // A top-level category has no parent category: its requests go to its sub-tab's Unassigned.
-    expect(deleteUserCategory(layout, "cfo", idx).moves.b).toBe("doc:unassigned");
+    expect(afterMeters.moves).toEqual({ b: "user:cfo", c: "user:cfo", d: "doc:summary" });
+    const index = indexGroups(buildGroups(SOURCES, afterMeters));
+    expect(placeAsks(asks, SOURCES, afterMeters, index).get("a")).toBe("doc:fuel:s1:stationary:natural-gas");
+
+    // Its own document's folder for one, the category's sub-tab Unassigned for the one with no home.
+    const afterCfo = deleteUserCategory(layout, "cfo", asks);
+    expect(afterCfo.moves).toEqual({ a: "user:inner", c: "mr:unassigned", d: "doc:summary" });
+    const placed = placeAsks(asks, SOURCES, afterCfo, indexGroups(buildGroups(SOURCES, afterCfo)));
+    expect(placed.get("b")).toBe("doc:fuel:s2:purchased_energy:electricity");
+    expect(placed.get("c")).toBe("mr:unassigned");
   });
 
   it("uses Requests' words for today's states and leaves withdrawn requests out", () => {

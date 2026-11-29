@@ -8,12 +8,10 @@ import {
   askStatus,
   buildGroups,
   canHoldCategories,
-  deleteTarget,
   deleteUserCategory,
   documentHomes,
   EMPTY_LAYOUT,
   folderChoices,
-  groupPath,
   indexGroups,
   isOpenStatus,
   placeAsks,
@@ -689,9 +687,8 @@ export function EvidenceRequests({
             {(() => {
               const node = index.get(userKey(deleteFor.id));
               const n = node ? subtree(node, inFolder(listed)).length : 0;
-              const to = groupPath(deleteTarget(layout, deleteFor.id, index), index);
               return n
-                ? `Its ${n === 1 ? "request moves" : `${n} requests move`} to ${to}. Its sub-categories are deleted too.`
+                ? `${n === 1 ? "Its request goes back to its own folder" : `Its ${n} requests go back to their own folders`} (Unassigned for any with no document). Its sub-categories are deleted too.`
                 : "It has no requests. Its sub-categories are deleted too.";
             })()}
           </p>
@@ -700,7 +697,7 @@ export function EvidenceRequests({
               className="s1-button s1-button--pri"
               type="button"
               onClick={() => {
-                setLayout(deleteUserCategory(layout, deleteFor.id, index));
+                setLayout(deleteUserCategory(layout, deleteFor.id, asks));
                 flash(`Deleted ${deleteFor.name}`);
                 setDeleteFor(null);
               }}

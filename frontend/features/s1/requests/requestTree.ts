@@ -225,22 +225,15 @@ export function placeAsks(asks: Ask[], sources: RequestSources, layout: RequestL
   return placed;
 }
 
-/** The General folder of the nearest emission category above (or at) a folder, else its sub-tab's Unassigned. */
-export function generalFor(key: string, index: Map<string, GroupNode>): string {
-  let cur = index.get(key) ?? null;
-  while (cur) {
-    if (cur.kind === "category") {
-      const general = cur.children.find((c) => c.kind === "general");
-      if (general) return general.key;
-    }
-    cur = cur.parent ? index.get(cur.parent) ?? null : null;
-  }
-  const tab = index.get(key)?.tab ?? "documents";
-  return UNASSIGNED[tab];
-}
+/** A request with a document or a data point has a folder of its own to go back to. */
+export const hasHome = (ask: Ask) => Boolean(ask.source.documentId) || ask.source.origin === "data_point";
 
-/** Deletes a user category and its sub-categories; their requests go to the parent category's General folder. */
-export function deleteUserCategory(layout: RequestLayout, id: string, index: Map<string, GroupNode>): RequestLayout {
+/**
+ * Deletes a user category and its sub-categories. Their requests go back to their home folder
+ * (the move is cleared, so their document or data point places them again); a request with no
+ * home goes to the deleted category's sub-tab Unassigned.
+ */
+export function deleteUserCategory(layout: RequestLayout, id: string, asks: Ask[]): RequestLayout {
   const gone = new Set<string>([id]);
   let grew = true;
   while (grew) {
@@ -252,17 +245,18 @@ export function deleteUserCategory(layout: RequestLayout, id: string, index: Map
       }
     }
   }
-  const self = layout.categories.find((c) => c.id === id);
-  const target = self?.parent ? generalFor(self.parent, index) : UNASSIGNED[self?.tab ?? "documents"];
+  const tab = layout.categories.find((c) => c.id === id)?.tab ?? "documents";
   const goneKeys = new Set([...gone].map(userKey));
-  const moves = Object.fromEntries(Object.entries(layout.moves).map(([ask, key]) => [ask, goneKeys.has(key) ? target : key]));
+  const byId = new Map(asks.map((a) => [a.id, a]));
+  const moves: Record<string, string> = {};
+  for (const [askId, key] of Object.entries(layout.moves)) {
+    if (!goneKeys.has(key)) moves[askId] = key;
+    else {
+      const ask = byId.get(askId);
+      if (ask && !hasHome(ask)) moves[askId] = UNASSIGNED[tab];
+    }
+  }
   return { categories: layout.categories.filter((c) => !gone.has(c.id)), moves };
-}
-
-/** Where a category's requests go when it is deleted, for the confirmation. */
-export function deleteTarget(layout: RequestLayout, id: string, index: Map<string, GroupNode>): string {
-  const self = layout.categories.find((c) => c.id === id);
-  return self?.parent ? generalFor(self.parent, index) : UNASSIGNED[self?.tab ?? "documents"];
 }
 
 /** A folder's path for menus, e.g. "Scope 1 › Stationary combustion › Natural gas". */
