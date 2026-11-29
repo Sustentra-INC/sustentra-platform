@@ -1,0 +1,150 @@
+# Verification
+
+The recalculation (Results), each calculation line's schedule and step-by-step working (trace), and the reviewer's decisions on a line's choices and inputs. Sign-off and "stale" are in [comments-and-signoff.md](comments-and-signoff.md). Findings and examinations are saved through the workpaper-items route in [workpaper-and-output.md](workpaper-and-output.md#workpaper-items). All routes are `[live on staging]`.
+
+Conventions:
+
+- Paths start with `/api/v1/engagements/{engagement_id}/...`. Reads: org_admin, org_member (if assigned), provider_admin. Writes: org_admin and org_member; provider_admin gets `403 {"detail": "Forbidden"}`; archived engagement `409 {"detail": "Engagement is archived."}`; other org's engagement, or one an org_member is not on, `404 {"detail": "Engagement not found."}`.
+- `line_key` is a calculation line key such as `s1:stationary:natural-gas:fac-kc01` (letters, digits and `: . _ -`, at most 200). Keys come from `GET /evidence-tree` (`lines[].key`) or from `calculation_lines[].key` in the recalculation. A malformed key is `422`; a well-formed key the engagement does not have is `404`.
+- Large responses: the recalculation and the trace are big and depend on the engagement's data. The shapes below name the top-level fields; the typed definitions the frontend uses are in `frontend/features/s1/types/verificationResults.ts` and `frontend/features/s1/api/calcTrace.ts`, and the trace schema is `contracts/calculation_trace.schema.json`. Ignore fields you do not know.
+
+---
+
+## GET /api/v1/engagements/{engagement_id}/recalculation  `[live on staging]`
+
+The engagement's emissions recalculated from the **reviewed** evidence. This is the one run that Results, the schedule, the trace and the Excel workpaper all read, so they agree. The server keeps the result until anything it is built from changes; a second call is cheap.
+
+- Who: readers. No parameters.
+- Response `200` (top-level fields):
+
+| Field | Type | Notes |
+|---|---|---|
+| `engagement_id` | string | |
+| `gwp_set`, `gwp_refrigerant_set` | string or null | the GWP set from Methodology review; `null` when blocked |
+| `gwp_row`, `gwp_refrigerant_row`, `gwp_info`, `gwp_horizon`, `gwp_label`, `gwp_source` | various | how the GWP set was applied |
+| `gwp_blocked` | string or null | a sentence when Methodology review chose a set the data cannot calculate. When set, nothing is calculated and the Excel export refuses (`409`) |
+| `reporting_period` | `{start, end}` | dates or null |
+| `categories` | object | per emission category result (`stationary_combustion`, `mobile_combustion`, `fugitive_refrigerants`, `purchased_electricity_location_based`, `purchased_electricity_market_based`, steam, heating ...) or `null` |
+| `scope_totals` | object | `scope1`, `scope2_location`, `scope2_market`, each `null` or `{total_co2e, mass_t, co2e_t, biogenic_co2_t, categories}` |
+| `tolerance_pct` | number | 5.0 |
+| `comparisons` | array | reported vs recalculated, below |
+| `needs_input` | array | engagement inputs still missing (grid region, fuel, refrigerant GWP, steam heat content, vehicle groups ...) |
+| `awaiting_review` | array | values that must be reviewed before they count |
+| `excluded` | array | records left out, with a `reason` |
+| `not_recalculated` | string[] | sources the tool does not recalculate |
+| `documents_considered`, `documents_reviewed` | int | |
+| `uncounted_values` | object | accepted values whose document is on no calculation line (`accepted_records`, `documents`, `by_category`, `general_documents`, `excluded`) |
+| `quality_checks` | array | missing months, duplicates, overlaps, revised bills |
+| `rollup` | object | the roll-up with `final_outputs` |
+| `calculation_lines` | array | one per calculation line, with totals, `flags`, `counts_toward`, `inputs_incomplete`, `decisions` |
+| `calculation_unplaced` | array | records that could not be placed on a line |
+| `calculation_line_inputs` | array | |
+| `calculation_line_decisions` | object | only when decisions exist: `{lines_with_decisions, not_applied, orphaned...}` |
+| `reported_sources`, `reported_only` | objects | |
+
+`comparisons[]` item: `{ "key": "scope1_total", "data_point": "Scope 1 total", "workbook_row": 21, "unit": "t CO2e", "reported": 1200.0, "recalculated": 1185.4, "difference": -14.6, "difference_pct": -1.2, "status": "within_tolerance", "tolerance_pct": 5.0, "inputs_incomplete": false }`. `status`: `within_tolerance`, `exceeds_tolerance`, `not_reported`, `no_evidence`, `not_recalculated`, `not_in_scope`. A company-reported number comes from `settings.recalculation.reported` (Setup).
+
+- Errors: `401`, `404 Engagement not found.`
+- UI notes: the Verification results screen. Reload after any review decision, placement, line decision or Setup change (values and inputs feed it).
+
+## GET /api/v1/engagements/{engagement_id}/recalculation/lines/{line_key}/trace  `[live on staging]`
+
+The step-by-step working of one line, fetched when its panel opens. Includes the reviewer's decisions on each choice and input, and which decisions were applied.
+
+- Who: readers. Response `200` (abridged; the values are illustrative, the field names are from the schema):
+
+```json
+{
+  "line_key": "s1:stationary:natural-gas:fac-kc01",
+  "trace": {
+    "trace_version": 1, "line_key": "s1:stationary:natural-gas:fac-kc01", "panel": "…", "state": "…",
+    "blocking": null,
+    "choices": [ { "id": "…", "label": "…", "options": [ { "id": "…", "label": "…", "available": true, "equation": "…", "why_unavailable": null } ], "chosen": "…", "chosen_by": "…", "company": null, "suggestion": null, "decision": null } ],
+    "inputs": [ { "id": "…", "label": "…", "symbol": "…", "kind": "…", "decidable": true, "company": { "value": 1200, "unit": "gal", "status": "…", "source": { "kind": "document", "document_id": "…", "page": 2 }, "decision": null }, "recomputed": { "value": 1190, "unit": "gal", "status": "…" }, "differs": true, "difference": -10, "rows": [] } ],
+    "steps": [ { "id": "…", "n": 1, "title": "…", "note": null, "blocks": [] } ],
+    "result": { "unit": "t CO2e", "company": 12.1, "recomputed": 11.9, "difference": -0.2 },
+    "method_mismatch": null, "flags": []
+  },
+  "decisions": { "applied": true, "not_applied": [] }
+}
+```
+
+  `trace` is `null` when the line cannot be traced. `decisions` is present only when the line has decisions. Full structure: `contracts/calculation_trace.schema.json` (`LineTrace`, `Choice`, `TraceInput`, `Side`, `Decision`).
+- Errors: `404 No such calculation line.`
+- UI notes: the calculation panel; open it, then draw `steps`, then Accept/Edit controls from `choices` and `inputs`.
+
+## GET /api/v1/engagements/{engagement_id}/calculation-lines/{line_key}/schedule  `[live on staging]`
+
+The line's schedule: every value on it by month, with its rows, coverage and history.
+
+- Who: readers. Response `200` (top-level fields):
+
+| Field | Type | Notes |
+|---|---|---|
+| `line` | object | as `lines[]` in the evidence tree |
+| `calculated` | bool | the recalculation counts this line |
+| `calculation_blocked` | string or null | the GWP-blocked sentence |
+| `reporting_period` | `{start, end}` | |
+| `coverage` | array | months covered / missing |
+| `identifiers`, `identifier_groups` | arrays | account and meter numbers seen on the line's documents |
+| `values` | array | `{service_period_start, service_period_end, days, quantity, unit, document_id, file_name, page, candidate_id, decided_by, decided_at, decision, waiting_on, rejected_fields}`; `decision` is `accepted`, `edited`, `rejected`, `needs_more_evidence`, `not_reviewed` or `awaiting_other_fields` |
+| `rows` | array | one per record: `record_key`, `record_index`, `accepted`, `date`, `file_name`, `cells`, ... |
+| `columns` | array | the extra columns to show |
+| `activity_quantity_note` | string or null | |
+| `history` | array | newest first, `{action, actor_name, at, field, value, unit, file_name, page, ...}` |
+| `history_total` | int | `history` is capped |
+
+- Errors: `404 This calculation line does not exist in this engagement.`
+- UI notes: the line schedule screen; reached from a line in the Evidence tree or a task link (`/?view=schedule&e=<engagement id>&line=<line key>`).
+
+---
+
+## Line decisions
+
+A **decision** is a reviewer's accept / choose / edit / reject / revert on one **choice** (which method or factor to use) or one **input side** (`company` = what the client reported, `recomputed` = what Sustentra calculated) of a line's working. Decisions are add-only; each action inserts one event. Accepted or edited values on the recomputed side, and chosen options, are counted into the line's totals; a pending suggestion never is.
+
+Allowed moves (anything else is `409` with a sentence): none/pending to accepted (`accept`), edited (`edit`), rejected (`reject`); accepted/edited/rejected to edited (`edit`) or back one step (`revert`). `choose` picks an option of a choice.
+
+Response of both POST routes (`200`):
+
+```json
+{
+  "line_key": "s1:stationary:natural-gas:fac-kc01", "target": "input", "id": "fuel_quantity/r1", "side": "recomputed", "seq": 3,
+  "suggestion": null,
+  "decision": { "status": "edited", "value": 1250, "unit": "gal", "reason": null, "document_id": null, "by": "Jane Doe", "at": "2026-11-29T10:05:00.000Z" },
+  "history": [ { "at": "…", "by": { "name": "Jane Doe", "login": "jane@acme.com" }, "action": "edit", "to": 1250 } ],
+  "value_history": []
+}
+```
+
+`target` is `choice` or `input`; `side` is `null` for a choice. `decision.by` is the name.
+
+Errors common to both POST routes:
+
+| Status | Body | When |
+|---|---|---|
+| 404 | `{"detail": "No such calculation line. Reload the page to see the current lines."}` | the line is not in this engagement |
+| 404 | `{"detail": "That choice is not on this line. Reload the page."}` / `{"detail": "That input is not on this line. Reload the page."}` | |
+| 409 | `{"detail": "<sentence>", "code": "<code>"}` | the line's working would not take it. Nothing is written. `code`: `not_decidable`, `mixed_line`, `stale`, `no_working`, `unit_mismatch`, `invalid_value`, `no_route`, `total_decided`, `not_counted`, `state_changed` (someone else changed it a moment ago: reload) |
+| 409 | `{"detail": "<sentence>"}` | state machine refusals (already decided ...), `This line has no working to decide on yet.` |
+| 422 | `{"detail": "<sentence>"}` | bad input; `line_key: letters, digits and : . _ - only (max 200).` |
+
+Audit: `calc_line_decision` with `line_key`, `target`, `id`, `side`, `action`, `status` (never the value, unit, quote or reason). Idempotency: not idempotent; a repeat of an `accept` is a `409` (already decided). Two quick clicks are serialised per line; the second gets `state_changed` or the state-machine `409`.
+
+### POST /api/v1/engagements/{engagement_id}/calculation-lines/{line_key}/choices/{choice_id}  `[live on staging]`
+
+- Who: writers.
+- Body (unknown fields rejected): `{ "action": "choose", "option_id": "…", "reason": null }`; `action` is `accept`, `choose`, `reject` or `revert`; `option_id` (max 200) for `choose`; `reason` (max 2000).
+- Response `200`: as above.
+
+### POST /api/v1/engagements/{engagement_id}/calculation-lines/{line_key}/inputs/{input_id}/{side}  `[live on staging]`
+
+- Who: writers. `side` is `company` or `recomputed`. `input_id` is the input's `id` from the trace; for an input's row it is `<input>/<row id>`, which contains a slash: put it in the path unescaped.
+- Body (unknown fields rejected): `{ "action": "edit", "value": 1250, "unit": "gal", "reason": null, "document_id": null }`; `action` is `accept`, `edit`, `reject` or `revert`; `value` a number or text the rules check against the input; `unit` and `document_id` max 200; `reason` max 2000. A `document_id` must be a document of this engagement the caller can see (`404 Document not found.`).
+- Response `200`: as above.
+
+### GET /api/v1/engagements/{engagement_id}/calculation-lines/decisions  `[live on staging]`
+
+Every current decision, and the orphaned ones (the line was deleted or renamed: kept, reported, never applied to another line).
+
+- Who: readers. Response `200`: `{ "decisions": [ { "line_key": "…", "target": "input", "id": "…", "side": "company", "suggestion": null, "decision": { … }, "history": [], "value_history": [] } ], "orphaned_decisions": [ ] }`

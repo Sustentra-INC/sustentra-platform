@@ -1,0 +1,115 @@
+# Workpaper and output
+
+The Excel workpaper (download and the kept copies), and the generic "workpaper items" store the screens use for the verifier's own work (findings, examinations, saved per-document decisions). All routes are `[live on staging]`.
+
+Conventions:
+
+- Paths start with `/api/v1/engagements/{engagement_id}/...`. Reads: org_admin, org_member (if assigned), provider_admin. Writes: org_admin and org_member; provider_admin gets `403 {"detail": "Forbidden"}`. Another org's engagement, or one an org_member is not on, is `404 {"detail": "Engagement not found."}`. Errors are sentences.
+
+---
+
+## Workpaper (Excel)
+
+### GET /api/v1/engagements/{engagement_id}/export  `[live on staging]`
+
+Download the workpaper as an Excel file (`.xlsx`): the same numbers the screens show.
+
+- Who: readers (provider_admin may download). Allowed for an archived engagement. No parameters.
+- Response `200`: the file. Headers: `Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`, `Content-Disposition: attachment; filename="<engagement name> workpaper YYYY-MM-DD.xlsx"`, `ETag: "<sha256>"`, `Cache-Control: private, no-store`. Use a normal browser download (a link / `window.location`), or read the response as a blob and use the `Content-Disposition` name.
+- Errors:
+
+| Status | `detail` | When |
+|---|---|---|
+| 404 | `Engagement not found.` | |
+| 409 | the `gwp_blocked` sentence from the recalculation | Methodology review chose a GWP set the data cannot calculate; the workpaper must not state numbers Results does not show |
+| 413 | `This workpaper is larger than the 50 MB Sustentra keeps for each saved copy, so it was not downloaded. Please contact support.` | |
+| 503 (`Retry-After: 5`) | `The workpaper could not be saved, so it was not downloaded. Please try again in a moment.` | the exact bytes could not be kept. **Nothing was sent**; retry |
+
+- Side effects: the exact bytes served are kept first (a saved copy, below), together with the download record and audit `workpaper_exported` (`format`, `copy_id`, `sha256`, `size_bytes`, `copy_reused`), in one transaction. A download is never served without its record. If the content has not changed since the last export the same copy is reused (`copy_reused: true`).
+- Idempotency: safe to repeat.
+- UI notes: the Output screen's "Download workpaper". Build it from current data: call it after the user's last change.
+
+### GET /api/v1/engagements/{engagement_id}/workpaper-copies  `[live on staging]`
+
+The workpapers kept for this engagement, newest first.
+
+- Who: readers. Query: `limit` (1-100, default 20), `offset` (0-1,000,000).
+- Response `200`:
+
+```json
+{
+  "items": [
+    {
+      "id": "e6f70000-0000-4000-8000-000000000001",
+      "created_at": "2026-11-29T10:00:00+00:00",
+      "prepared_by": "jane@acme.com",
+      "file_name": "FY2025 Acme workpaper 2026-11-29.xlsx",
+      "size_bytes": 184320,
+      "sha256": "…64 hex…",
+      "app_version": "abc1234",
+      "downloads": 3
+    }
+  ],
+  "total": 5, "limit": 20, "offset": 0
+}
+```
+
+### GET /api/v1/engagements/{engagement_id}/workpaper-copies/{copy_id}/download  `[live on staging]`
+
+One kept workpaper, byte for byte.
+
+- Who: readers. Response `200`: the file with the same headers as export.
+- Errors: `404 No such saved workpaper.` (unknown or malformed id, other engagement), `500 This saved workpaper no longer matches its checksum, so it was not sent. Please contact support.` (checked on the way out), `503` (`Retry-After: 5`: the download could not be recorded, nothing was sent).
+- Side effects: download recorded; audit `workpaper_copy_downloaded`.
+
+---
+
+## Workpaper items
+
+The verifier's own work, saved per engagement: evidence requests (`ask`), findings, examination states, per-document decisions and Methodology records. One item is `{kind, item_key}` plus a JSON payload that is the frontend's own object: the API checks its shape (an object) and size, not its fields, so screens can change without a migration.
+
+Item object:
+
+```json
+{
+  "kind": "finding",
+  "item_key": "F-1",
+  "payload": { "id": "F-1", "...": "the frontend's own fields" },
+  "created_by": "5d1c0000-0000-4000-8000-000000000001",
+  "created_at": "2026-11-29T10:00:00+00:00",
+  "updated_by": "5d1c0000-0000-4000-8000-000000000001",
+  "updated_at": "2026-11-29T10:05:00+00:00"
+}
+```
+
+`kind` is one of `ask`, `finding`, `examination`, `document`, `methodology` (calculation-line decisions are a sixth, internal kind that is never listed here). `item_key`: letters, digits and `: . _ -`, 1-200 characters, starting with a letter or digit.
+
+### GET /api/v1/engagements/{engagement_id}/workpaper-items  `[live on staging]`
+
+- Who: readers. Query: `kind` (optional: one of the five; anything else is `422`).
+- Response `200`: `{ "items": [ <item> ] }`. For `kind=methodology` (or no kind) each methodology payload is in the same shape as the Methodology review records; removed rows and the page-state item are skipped.
+- UI notes: load findings and examinations when the screens open; prefer the dedicated routes for requests and Methodology.
+
+### PUT /api/v1/engagements/{engagement_id}/workpaper-items/{kind}/{item_key}  `[live on staging]`
+
+Create or replace one item (the whole payload).
+
+- Who: writers; engagement must be active.
+- Body: `{ "payload": { … } }`. The payload must be a JSON object of at most 32 KB (counted in UTF-8).
+- Response `200`: the item.
+- Errors:
+
+| Status | `detail` | When |
+|---|---|---|
+| 404 | `Engagement not found.` | |
+| 409 | `Engagement is archived.` | |
+| 422 | `item_key: letters, digits and : . _ - only (max 200).` | bad key |
+| 422 | `Methodology decisions are changed through the methodology review actions.` | `kind` is `methodology` |
+| 422 | validation array | payload not an object, or over 32 KB (`must be at most 32 KB`), or `kind` not one of the five |
+
+- Behaviour that protects data:
+  - `kind = document`: the server **keeps** what it already stores under `placements`, `folderId`, `rereadPending` (and `origin` `[live on staging]`) whatever the payload says, so a stale tab cannot move a document back. Change those only through the Evidence actions ([supporting-documents.md](supporting-documents.md)).
+  - `kind = ask`: the server keeps the stored `category`. **Do not use this route for requests**: use the request actions ([requests.md](requests.md)); the PUT bypasses state checks and numbering. (An open PR, #192, makes it answer `409`.)
+- Side effects: audit `workpaper_item_saved` (`kind`, `item_key`; never the payload).
+- Idempotency: a PUT replaces the item, so repeating the same body is safe. **It replaces the whole payload**: send the full object, merged with what you read, or you drop the keys you left out. Two tabs saving the same item: the last write wins.
+- UI notes: findings (Verification screen) and examination states are saved here; for a document's decision, read the object, change one key, and send it all back.

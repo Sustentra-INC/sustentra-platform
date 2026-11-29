@@ -1,0 +1,506 @@
+# Supporting documents
+
+The Evidence tree, documents, upload and reading, value review (accept, edit, reject, accept all), placements, General folders and Block 1 folders. All routes are `[live on staging]` unless a tag says otherwise. Request-reply files that are saved or replaced into this tree are in [requests.md](requests.md).
+
+Conventions on this page:
+
+- Paths start with `/api/v1`. `{engagement_id}` is a UUID; `{document_id}` looks like `document::<engagement_id>::<12 hex>`, `{evidence_id}` like `evidence::<engagement_id>::<12 hex>`. Ids are opaque: do not parse them.
+- **Reads** (`GET`) work for org_admin, org_member (if assigned to the engagement) and provider_admin. **Writes** work for org_admin and org_member; provider_admin gets `403 {"detail": "Forbidden"}`. Uploads and Evidence actions on an archived engagement answer `409` (sentence `Engagement is archived.`, or the code `engagement_archived` on the coded routes); value review decisions and processing runs do not check it, so disable them in the UI for an archived engagement.
+- Error `detail` is a **sentence** unless a code is shown. A few Evidence actions answer `detail` as an object `{"code", "message"}` (marked below). See the [README](README.md#error-shapes).
+- A document, evidence id or run of another org answers `404`. For an org_member not assigned to the engagement every id on this page answers `404` too.
+- `GET /api/v1/engagements/{engagement_id}/documents` and `GET .../processing-runs` do **not** 404 for an unknown or other-org engagement when the caller is an org_admin: they answer `200` with an empty list. Open the engagement first (`GET /api/v1/engagements/{engagement_id}`), which does 404.
+
+---
+
+## Documents and upload
+
+### POST /api/v1/engagements/{engagement_id}/documents/upload  `[live on staging]`
+
+Upload one file and register it as a document.
+
+- Who: org_admin, org_member. Engagement must be active.
+- Body: `multipart/form-data` (the only JSON-less write; the `Content-Type` header with boundary must be set by the browser, so do not set it by hand with `fetch`).
+
+| Field | Type | Notes |
+|---|---|---|
+| `file` | file | required. Name required. At most 25 MB (see [README](README.md#file-uploads)) |
+| `document_role` | string | default `source_evidence` |
+| `evidence_id` | string | optional. Attaches to **existing** evidence of this engagement (a second file for it); omit for a new document |
+| `document_type` | string | optional |
+| `batch_id` | string | optional. From `POST .../document-batches` |
+| `client_upload_id` | UUID | optional but **send it**: one random UUID per file, reused on every retry of that file. A retry then returns the document already stored instead of a second copy |
+| `uploaded_by` | string | ignored (the uploader is the signed-in user) |
+
+- Response `200`: the document, and, when the server queues reads, the queued run:
+
+```json
+{
+  "document_id": "document::7c3f0000-0000-4000-8000-000000000010::a1b2c3d4e5f6",
+  "engagement_id": "7c3f0000-0000-4000-8000-000000000010",
+  "evidence_id": "evidence::7c3f0000-0000-4000-8000-000000000010::0f9e8d7c6b5a",
+  "file_name": "modesto_gas_aug_2025.pdf",
+  "mime_type": "application/pdf",
+  "storage_uri": "…",
+  "document_role": "source_evidence",
+  "document_type": null,
+  "uploaded_by": "jane@acme.com",
+  "uploaded_at": "2026-11-29T10:00:00+00:00",
+  "processing_status": "queued",
+  "org_id": "9a770000-0000-4000-8000-000000000002",
+  "batch_id": null,
+  "client_upload_id": "6c1f0000-0000-4000-8000-000000000003",
+  "processing_run": { "run_id": "…", "status": "queued", "attempt": 0 }
+}
+```
+
+`processing_status` is one of `not_started`, `queued`, `in_progress`, `completed`, `failed`. `processing_run` (same shape as `GET /processing-runs/{run_id}`) is present only when the server queued the first read. If it is absent, the read has not been asked for: call `POST /api/v1/documents/{document_id}/processing-runs`. Handle both.
+
+| Status | `detail` | When |
+|---|---|---|
+| 400 | `Uploaded file name is required.` | no file name |
+| 404 | `Evidence not found.` | `evidence_id` unknown, another org's or another engagement's |
+| 404 | `Batch not found.` | bad `batch_id` |
+| 409 | `Engagement is archived.` | |
+| 413 | `File is too large. The maximum upload size is 25 MB.` | file or whole body over the limit |
+| 415 | `<file name> can't be read here. Upload a PDF, Word (.docx), Excel (.xls or .xlsx), CSV or text file, an email (.eml), or a scan or photo (PNG, JPG or TIFF).` | type no reader opens (also `.msg`) |
+| 422 | `client_upload_id must be a UUID.` | |
+| 400 | sentence | the upload service refused the input |
+
+- Side effects: file stored, document row created, first read queued (when queued mode); audit `document_uploaded` and `document_read_requested` `[merging: PR #396]` (until then none).
+- Idempotency: **idempotent with `client_upload_id`** (same id returns the same document with `200`, also while the first attempt is still storing). Without it every call is a new document. Never retry an upload without the id.
+- UI notes: Supporting documents upload area. For many files, make a batch first (below), upload each with the same `batch_id` and its own `client_upload_id`, then poll the batch.
+
+### POST /api/v1/engagements/{engagement_id}/document-batches  `[live on staging]`
+
+- Who: writers. Body (optional): `{ "label": "Nov bills" }` (max 200).
+- Response `201`: `{ "batch_id": "…", "engagement_id": "…", "label": "Nov bills", "created_at": "2026-11-29T10:00:00+00:00" }`
+- Errors: `404`, `409 Engagement is archived.`
+
+### GET /api/v1/engagements/{engagement_id}/document-batches/{batch_id}  `[live on staging]`
+
+Progress of the files uploaded together. Poll every 2-3 seconds until `complete` is true.
+
+- Who: readers. Response `200`:
+
+```json
+{
+  "batch_id": "…", "engagement_id": "…", "label": "Nov bills", "created_at": "…",
+  "items": [
+    {
+      "document_id": "document::…", "file_name": "bill.pdf", "status": "reading",
+      "chunks": { "total": 5, "completed": 2, "failed": 0, "failed_pages": [] },
+      "canonical_type_id": null, "halt_code": null, "halt_reason": null, "records_found": 0
+    }
+  ],
+  "totals": { "queued": 0, "reading": 1, "done": 3, "partial": 0, "failed": 0, "not_started": 0 },
+  "complete": false
+}
+```
+
+Item `status`: `queued`, `reading`, `done`, `partial` (read, but some pages failed or nothing to review), `failed`, `not_started` (no read was ever asked for: `halt_reason` says "Reading hasn't started for this file. Open it to start reading."). `chunks` is `null` unless a large PDF was read in parts. `halt_reason` is a sentence for the user. `canonical_type_id` is the detected type (null until read).
+
+- Errors: `404 Batch not found.` (unknown, other org, other engagement).
+
+### GET /api/v1/engagements/{engagement_id}/documents  `[live on staging]`
+
+- Who: readers. Response `200`: `{ "engagement_id": "…", "items": [ <document, as above without processing_run> ] }`, all the engagement's documents the caller can see.
+
+### GET /api/v1/documents/{document_id}  `[live on staging]`
+
+- Who: readers. Response `200`: one document (same fields as above). Errors: `404 Document not found.`
+
+### GET /api/v1/evidence/{evidence_id}/documents  `[live on staging]`
+
+- Who: readers. Response `200`: `{ "evidence_id": "…", "items": [ <document> ] }`.
+
+### GET /api/v1/documents/{document_id}/download  `[live on staging]`
+
+The original file as an attachment (locked-down headers, `Cache-Control: private, no-store`). Errors: `404 Document not found.`, `404 Stored document file is missing.` Side effects: audit `document_downloaded` `[merging: PR #396]`. UI notes: "Download original".
+
+### GET /api/v1/documents/{document_id}/preview  `[live on staging]`
+
+The file inline, for an `<iframe>`/`<img>`: PDF and PNG/JPEG images only (a TIFF is download-only). Errors: `404`, `415 Preview is not available for this file type.`
+
+### GET /api/v1/documents/{document_id}/pages  `[live on staging]`
+
+How many pages the source pane can show: `{ "pages": 12, "kind": "pdf" }` (`kind` is `pdf` or `image`; at most 500 pages). Errors: `404`, `415 Pages are not available for this file type.`, `422 This PDF could not be opened.`
+
+### GET /api/v1/documents/{document_id}/pages/{page}/image  `[live on staging]`
+
+One page as a PNG (about 144 dpi), or the image itself for page 1. `page` is 1-based. Errors: `404 Page not found.`, `404 Document not found.`, `422 This PDF page could not be rendered.`
+
+### GET /api/v1/documents/{document_id}/content  `[live on staging]`
+
+Content of a spreadsheet, CSV, Word, text or email file, for files that have no page to outline a value on. Response `200`:
+
+```json
+{ "kind": "sheets", "sheets": [ { "name": "Sheet1", "columns": 4, "rows": [ { "number": 2, "cells": ["Jan", "1200", "gal", ""] } ] } ], "truncated": false }
+```
+
+or `{ "kind": "lines", "lines": ["…"], "truncated": false }` for Word, text and email. `truncated: true` means it was cut. Errors: `415` (a PDF or image: use pages), `422` (cannot be opened or is too large to draw), `404`.
+
+### POST /api/v1/engagements/{engagement_id}/documents  `[live on staging]`
+
+Registers metadata for a file that is already stored. **Not for the UI** (the upload route does this); listed here for completeness. Body: `file_name`, `mime_type`, `storage_uri`, `document_role` (all required), optional `document_type`, `evidence_id`, `processing_status`. `400 storage_uri must point to a file uploaded by your organization.`
+
+---
+
+## Reading (processing runs)
+
+A **run** is one read of one document. A document has at most one active run (`queued`, `in_progress`, `waiting_on_chunks`).
+
+Run object (also on the upload response as `processing_run`; field list in `contracts/processing_run.schema.json`):
+
+```json
+{
+  "run_id": "…", "document_id": "document::…", "engagement_id": "…", "evidence_id": "evidence::…",
+  "status": "queued",
+  "created_at": "2026-11-29T10:00:00+00:00", "started_at": null, "completed_at": null,
+  "pipeline_version": "abc1234", "requested_by": "jane@acme.com",
+  "attempt": 0, "max_attempts": 3,
+  "canonical_type_id_override": null, "pipeline_run_id": null,
+  "error_code": null, "error": null,
+  "chunks": { "total": 5, "completed": 2, "failed": 0, "failed_pages": [] }
+}
+```
+
+`status`: `queued`, `in_progress`, `waiting_on_chunks`, `completed`, `failed`. `chunks` appears only for a large PDF read in page chunks. `error` is a plain sentence for the user when `failed`.
+
+### POST /api/v1/documents/{document_id}/processing-runs  `[live on staging]`
+
+Ask for the document to be read, or read again as another type.
+
+- Who: writers.
+- Body (optional; all fields optional): `{ "canonical_type_id_override": "CT-…" | null, "include_optional": true, "include_deprecated": false }`
+- Response: the run object. `202` when queued (or when an active run is returned); `200` with the finished run when the server reads inline.
+- Errors:
+
+| Status | `detail` | When |
+|---|---|---|
+| 400 | `Stored document file is missing.` | |
+| 404 | `Document not found.` | |
+| 409 | `This document is still being read. Choose its type again once reading finishes.` | an active run reads it differently (a different type) |
+
+- Side effects: run queued; audit `document_read_requested` `[merging: PR #396]`.
+- Idempotency: asking again while a run is active returns that run (`202`). Safe to repeat.
+- UI notes: "Read again" and "Choose type".
+
+### GET /api/v1/processing-runs/{run_id}  `[live on staging]`
+
+- Who: readers. Response `200`: the run object. Errors: `404 Processing run not found.`
+
+### GET /api/v1/engagements/{engagement_id}/processing-runs  `[live on staging]`
+
+Each document's latest run. The one call the workspace polls while reads are in flight.
+
+- Who: readers. Response `200`: `{ "engagement_id": "…", "items": [ <run> ] }`.
+
+### POST /api/v1/documents/{document_id}/pipeline/process  `[live on staging]`
+
+Reads now and answers with the pipeline's result (always inline). Kept for local tools; **prefer `processing-runs`**. Body: `{ "canonical_type_id_override": null, "include_optional": true, "include_deprecated": false, "persist_run": true }`. Errors: `400`, `404 Document not found.`, `409` (still being read), `422` (the document could not be read: sentence for the user), `500`.
+
+### GET /api/v1/documents/{document_id}/extraction-result/latest  `[live on staging]`
+
+The values found in the document's latest read.
+
+- Who: readers. Response `200`:
+
+```json
+{
+  "evidence_id": "evidence::…",
+  "document_id": "document::…",
+  "pipeline_run_id": "…",
+  "canonical_type_id": "CT-S1-STATIONARY",
+  "status": "completed",
+  "candidate_count": 14,
+  "items": [
+    {
+      "candidate_id": "candidate::evidence::…::document::…::activity_quantity",
+      "evidence_id": "evidence::…", "document_id": "document::…",
+      "field_name": "activity_quantity", "display_label": "Fuel quantity",
+      "raw_value": "1,200 gal", "normalized_value": 1200, "unit": "gal",
+      "confidence": 0.93,
+      "source_reference": { "source_reference_id": "…", "document_id": "…", "page_number": 2, "sheet_name": null, "cell_or_range": null, "text_snippet": "Usage 1,200 gal", "bounding_box": null, "parser_block_ids": [], "record_key": null },
+      "validation_flags": [],
+      "record_key": "r1", "record_index": 0
+    }
+  ],
+  "created_at": "2026-11-29T10:01:00+00:00"
+}
+```
+
+Item fields are defined in `contracts/extraction_candidate.schema.json`. Optional extras on an item: `ai_alternative`, `review_reread_changed: true` (an earlier decision no longer applies after a re-read: show "Review it again"). `validation_flags` is an open list of strings (for example `ai_suggested`, `ai_disagrees`, `ai_conflict`, `estimated_read`, `unit_converted`); show unknown flags as plain text, do not fail. `facility_suggestion` is added at the top level when Sustentra's AI suggests a facility for a bill that names none: `{facility_id, quote, page_number, source, ...}` (a suggestion, not a placement).
+
+- Errors: `404 Document not found.`, `404 Extraction result not found.` (no read has completed).
+
+---
+
+## Value review
+
+A **decision** is one reviewer action on one value. Decisions are add-only: the newest for a candidate wins, none is removed.
+
+### PUT /api/v1/evidence/{evidence_id}/fields/{field_name}/review  `[live on staging]`
+
+Accept, edit, reject, or ask for more evidence on one value.
+
+- Who: writers.
+- Body:
+
+```json
+{
+  "candidate": { "...": "the full item from extraction-result items" },
+  "decision": "edited",
+  "reviewed_value": 1250,
+  "reviewed_unit": "gal",
+  "reviewer_note": "Bill shows 1,250 on page 2"
+}
+```
+
+| Field | Rule |
+|---|---|
+| `candidate` | the whole item exactly as returned. `candidate.evidence_id` must equal the path `evidence_id`, `candidate.field_name` the path `field_name`, and `candidate_id` must start `candidate::<evidence_id>::<document_id>::<field_name>` |
+| `decision` | `accepted`, `rejected`, `edited` or `needs_more_evidence` |
+| `reviewed_value` | `edited`: required (string, number or bool). `accepted`: omit, or equal to `normalized_value`. `rejected` / `needs_more_evidence`: must be omitted |
+| `reviewed_unit` | same rules as `reviewed_value` |
+| `reviewer_note` | max 500. **Required for `rejected`** ("Say why") |
+| `reviewer_id`, `reviewed_by`, `approved_value`, `approved_unit` | ignored / legacy aliases. Do not send |
+
+- Response `200` (the saved decision; schema `contracts/review_decision.schema.json`):
+
+```json
+{
+  "review_decision_id": "review::candidate::…::a1b2c3d4e5f6",
+  "candidate_id": "candidate::…", "evidence_id": "evidence::…", "document_id": "document::…",
+  "field_name": "activity_quantity",
+  "decision": "edited", "reviewed_value": 1250, "reviewed_unit": "gal",
+  "reviewer_id": "jane@acme.com", "reviewed_at": "2026-11-29T10:05:00+00:00", "reviewer_note": "Bill shows 1,250 on page 2",
+  "candidate_snapshot": { "...": "…" }, "source_reference": { "...": "…" }, "org_id": "9a77…"
+}
+```
+
+- Errors: `400` sentences (`candidate.evidence_id does not match path evidence_id.`, `candidate.field_name does not match path field_name.`, `candidate_id does not match the evidence, document and field.`, `Say why the value is rejected: a reason is required.`, `Invalid decision '…'. Allowed: [...]`, `accepted decision cannot change the value; use 'edited' instead.`, `edited decision requires a reviewed_value.`, others), `404 Evidence not found.`, `404 Document not found.`, `409 busy_try_again` (code: another save of this document held its lock; nothing saved; retry once after a moment), `422` validation array.
+- Side effects: audit `review_value_accepted` / `review_value_edited` / `review_value_rejected` / `review_value_more_evidence_requested` (ids only, never the value).
+- Idempotency: each call adds a decision. A double click adds two identical decisions; the newest wins, so it is harmless but noisy: disable the button while sending. On a network failure, reload decisions before retrying.
+- UI notes: Document review screen, Accept / Edit / Reject buttons per value.
+
+### GET /api/v1/documents/{document_id}/reviews  `[live on staging]`
+
+Every decision on the document, oldest first. Response `200`: an array of decisions (as above). After a re-read a decision may carry `applies_to_candidate_id`: the candidate it now applies to, or `null` when it applies to no value any more (leave that value unreviewed). Errors: `404`-free (returns `[]` for unknown); the engagement guard answers `404` for non-members.
+
+### GET /api/v1/evidence/{evidence_id}/reviews  `[live on staging]`
+
+All decisions for an evidence id. Array of decisions.
+
+### GET /api/v1/candidates/{candidate_id}/reviews/latest  `[live on staging]`
+
+The newest decision for one value. Errors: `404 No review decision found for candidate.`
+
+### GET /api/v1/engagements/{engagement_id}/documents/{document_id}/accept-all/preview  `[live on staging]`
+
+What accept-all would do now; writes nothing. Its `would_accept` is the number in the "Accept all N" label and the `expected_count` of the POST.
+
+- Who: readers. Query: `include_flagged` (bool, default false), `field_keys` (repeat: `?field_keys=a&field_keys=b`, candidate ids; omit for the whole document).
+- Response `200`:
+
+```json
+{ "would_accept": 12, "fields": ["candidate::…"], "skipped": [ { "field": "candidate::…", "reason": "flagged" } ], "document_id": "document::…" }
+```
+
+`skipped[].reason`: `already_decided`, `awaiting_evidence`, `flagged`, `ai_reading` (Sustentra's AI reads are never accepted in bulk), `empty`, `not_selected`, `invalid`.
+
+- Errors (codes): `404 engagement_not_found`, `404` (sentence `Document not found.`), `409 engagement_archived`, `409 document_set_aside`, `409 reference_document` (a Block 1 document), `409 document_processing` (still being read).
+
+### POST /api/v1/engagements/{engagement_id}/documents/{document_id}/accept-all  `[live on staging]`
+
+Accept every value on the document that has no decision yet. Same as clicking Accept on each.
+
+- Who: writers.
+- Body (unknown fields rejected):
+
+```json
+{ "include_flagged": false, "field_keys": null, "expected_count": 12 }
+```
+
+`include_flagged`: also accept values with a warning. `field_keys`: only these candidate ids (max 20,000), `null` = all. `expected_count`: the preview's `would_accept`; if the document changed and the number is different, nothing is accepted.
+
+- Response `200`: `{ "accepted": 12, "accepted_fields": ["candidate::…"], "skipped": [ { "field": "…", "reason": "…" } ], "document_id": "document::…" }`
+- Errors (codes): the preview's, plus `409 {"detail": "count_changed", "current_count": 9}` (re-preview and ask the user again), `409 busy_try_again`. Another org's document: `404 Document not found.`
+- Side effects: one decision and audit event per value (as a single Accept) plus `review_values_bulk_accepted` (counts only). All in one transaction.
+- Idempotency: a second submit accepts 0 (`accepted: 0`). Safe to repeat.
+- UI notes: "Accept all N" button on the document review screen. Always pass `expected_count`.
+
+---
+
+## The Evidence tree
+
+### GET /api/v1/engagements/{engagement_id}/evidence-tree  `[live on staging]`
+
+Documents filed into calculation lines. Cached on the server until something changes.
+
+- Who: readers. Query: `facility_id` (string, max 200, optional): show only that Setup facility; all counts recomputed.
+- Response `200` (top level):
+
+| Field | Type | Notes |
+|---|---|---|
+| `blocks.summary` | array of row | Block 1: client-prepared summary documents (reference only: no values to accept). Each row also has `folder_id` (string or null) |
+| `blocks.summary_counts` | counts | |
+| `blocks.summary_folders` | array `{folder_id, name, documents}` | Block 1 folders |
+| `blocks.unassigned` | array of row | Block 2: unassigned documents |
+| `blocks.unassigned_counts` | counts | |
+| `blocks.supporting.scopes` | array of scope | Block 3, see below |
+| `blocks.supporting.unassigned` | array of row | Unassigned supporting evidence |
+| `blocks.supporting.unassigned_counts` | counts | |
+| `facilities` | array `{facility_id, name, address}` | Setup facilities (for the filter) |
+| `lines` | array of line | every line shown |
+| `vehicle_groups` | array `{anchor_id, label, fuel}` | the anchors for creating a mobile line (`anchor_kind: "vehicle_group"`) |
+| `anchors_for_contractual` | string | the anchor id for contractual lines (`"company"`, `anchor_kind: "company"`) |
+| `set_aside` | array | documents the reviewers withdrew or marked duplicate/superseded |
+
+`counts`: `{ "documents": 3, "values": 20, "accepted": 12, "to_review": 6, "issues": 2, "pct_accepted": 60.0 }`.
+
+Nesting of `blocks.supporting.scopes[]`:
+
+```
+scope {scope: "s1"|"s2"|"biogenic", label, counts, categories: [
+  category {category: "stationary"|"mobile"|"fugitive"|"process"|"purchased_energy"|"contractual"|"biogenic", label, counts,
+    level2s: [ {level2, label, counts, created_by_user, created_by?, created_at?, created_by_name?,
+                lines: [ {line, counts, documents: [row]} ]} ],
+    general: {key: "<category>:general", label: "General", kind: "general", feedsCalculation: false, counts, documents: [row]}
+  } ] }
+```
+
+`line`: `{key, scope, category, level2, level2_label, anchor_kind, anchor_id, label, facility_id, created_by_user, created_by, created_at, family, read_as_id, read_as, created_by_name?}`. Line keys look like `s1:stationary:natural-gas:fac-kc01` (scope : category : fuel slug : anchor slug). `family` is `stationary`, `mobile`, `electricity`, `fugitive`, `steam` or null.
+
+`row` (a document placed somewhere):
+
+```json
+{
+  "document_id": "document::…", "file_name": "gas_aug.pdf",
+  "period_start": "2025-08-01", "period_end": "2025-08-31",
+  "facility_id": "fac-kc01", "facility_name": "Kent Cannery", "facility_note": null,
+  "facility_suggestion": null,
+  "processing_status": "completed", "detected_type": "Stationary fuel consumption record",
+  "also_in": [], "values": 6, "accepted": 4, "flags": [],
+  "value_family": "stationary",
+  "placement_from": "s1:stationary:natural-gas:fac-kc01",
+  "reread": null
+}
+```
+
+`placement_from` is what to send as `from` when moving this row. `also_in` lists other lines the document is on. `reread` is `null` or `{canonical_type_id, type_name, status: "pending"|"failed", error}`. `facility_suggestion` is `null` or `{facility_id, facility_name, quote, where, label: "Suggested by Sustentra's AI", explanation}`.
+
+Tree additions from PR #397 (merged) are listed in [requests.md](requests.md#evidence-tree-additions-live-on-staging).
+
+- Errors: `404 Engagement not found.`
+- UI notes: the whole Evidence screen. Re-fetch after every Evidence action, review or upload. Treat unknown fields as ignorable.
+
+### Evidence actions
+
+Every action below locks the engagement, changes one thing, writes an audit event, and answers with the new state. Two people editing take turns. The answer carries the full changed collection (`evidenceLines`, `evidenceFolders` or `evidenceLevel2Names`): replace your local copy with it. A document's saved decision (`payload`) can hold: `documentId`, `placements` (`[{from, to}]`), `folderId`, `facilityId`, `rereadPending`, and the reviewers' other keys (disposition, relationships).
+
+Common errors: `404 Engagement not found.`, `409 Engagement is archived.`, `403 Forbidden` (provider_admin).
+
+**POST /api/v1/engagements/{engagement_id}/evidence-lines** (201)
+
+Add a calculation line. Body (unknown fields rejected):
+
+```json
+{ "category": "stationary", "level2_label": "Natural gas", "level2": null, "anchor_kind": "facility", "anchor_id": "fac-kc01", "label": "Kent Cannery", "scope": null }
+```
+
+`category` max 40; `level2_label` and `label` max 120; `level2` (optional fuel id, send it when the fuel already exists on the page); `anchor_kind`: `facility`, `vehicle_group` or `company`; `anchor_id`: the Setup `facilityId`, a `vehicle_groups[].anchor_id`, or omit for company. The server builds the key and records the author.
+Response `201`: `{ "line": { … }, "evidenceLines": [ … ] }`.
+Errors: `422` sentences (invalid category/anchor/label; `An engagement can have at most 200 added lines.`; a line the system already makes; anchor not in Setup), `409 That line already exists. Use the existing line.`, `409 {"detail": {"code": "name_reserved", "message": "'General' is the name of each category's General folder. Use another name for the fuel."}}` (object detail).
+Audit: `evidence_line_created`. Not idempotent (a repeat gets `409 That line already exists`, which is safe).
+
+**PATCH /api/v1/engagements/{engagement_id}/evidence-lines/{line_key}**
+
+Rename a line the reviewers added. Body: `{ "label": "Kent Cannery boiler" }` (max 120). Response `200`: `{ "line": {…}, "evidenceLines": [ … ] }`. Errors: `422 Give the line a name.`, `422 The system creates this line, so it can't be renamed or deleted.`, `404 This line was already deleted. Reload to see the current lines.`, `409 This line now holds documents the system filed, so it can't be renamed or deleted.`. Audit `evidence_line_renamed`. The same label again is a no-op `200`.
+
+**DELETE /api/v1/engagements/{engagement_id}/evidence-lines/{line_key}**
+
+Delete a line the reviewers added. Documents on it move to Unassigned supporting evidence (saved explicitly, so re-adding the line later does not pull them back). Response `200`: `{ "documents_moved": 2, "documents": { "<document_id>": <payload> }, "evidenceLines": [ … ] }`. Errors as rename. Audit `evidence_line_deleted`. A repeat gets `404 This line was already deleted…` (treat as done).
+
+**PATCH /api/v1/engagements/{engagement_id}/evidence-fuels/{category}/{level2}**
+
+Rename a fuel (Level 2). Its id never changes. Body: `{ "name": "Natural gas (boilers)" }`. Response `200`: `{ "level2": { "category": "stationary", "level2": "natural-gas", "label": "Natural gas (boilers)" }, "evidenceLevel2Names": { "stationary:natural-gas": { "label": "…", "renamed_by": "<user id>", "renamed_at": "…" } } }`.
+Errors: `404 This fuel was already deleted. Reload Evidence to see the current fuels.`, `422` sentences (empty, too long, control characters; `An engagement can have at most N renamed fuels.`), `409 {"detail": {"code": "level2_name_taken", "message": "…"}}` and `{"code": "name_reserved", …}` (object details). Audit `evidence_level2_renamed`. Same name: no-op `200`.
+
+**DELETE /api/v1/engagements/{engagement_id}/evidence-fuels/{category}/{level2}**
+
+Delete a fuel the reviewers made, with its lines; documents move to Unassigned supporting evidence. Response `200`: `{ "evidenceLines": [ … ], "documents_moved": 3, "documents": { … }, "evidenceLevel2Names": { … } }`. Errors: `404 This fuel was already deleted…`, `409 {"detail": {"code": "level2_system_created", "message": "Created by the system from your Setup; can't be deleted."}}`. Audit `evidence_level2_deleted`.
+
+**POST /api/v1/engagements/{engagement_id}/documents/{document_id}/placements**
+
+Move a document. Body (unknown fields rejected): `{ "from": "<placement_from of the row>", "to": "<line key or block/general key>", "reread": null }`.
+`to` is a line key, `block:summary`, `block:unassigned`, `supporting:unassigned`, or `<category>:general`. `from` may be `"*"` only as the server uses it internally; send the row's `placement_from`.
+`reread`: `"reread"` or `"move_only"`. A document moved onto a line of another document type is read again as that type; if it sits in other places too, you must say which (`409` without it).
+Response `200`: `{ "document_id": "…", "payload": { … }, "reread": null | { "canonical_type_id": "CT-…", "type_name": "Mobile fuel consumption record" } }`. When `reread` is set, call `POST /api/v1/documents/{document_id}/processing-runs` with `canonical_type_id_override` set to it, then report the outcome with `reread-state`.
+Errors: `404 That document isn't on the Evidence page for this engagement.`, `409 This document was already moved from there. Reload Evidence to see where it is now.` (another tab moved it first; nothing saved), `409` sentence asking to choose re-read or move-only, `409` sentence about too many saved moves, `422 That line no longer exists. Reload Evidence and pick another place.`, `422 The document is already there.`. Audit `evidence_document_moved`. A repeat gets `409` (stale `from`): reload.
+
+**POST /api/v1/engagements/{engagement_id}/documents/{document_id}/reread-state**
+
+Record what became of the read a move asked for. Body: `{ "state": "pending" | "failed" | "done", "error": "…" }` (`error` max 500, only for `failed`). Response `200`: `{ "document_id": "…", "payload": { … } }`. Errors: `404` (sentence as above), `409 No re-read is waiting for this document.` (`done` is always fine). No audit event.
+
+**POST /api/v1/engagements/{engagement_id}/documents/{document_id}/facility**
+
+Place a bill on a Setup facility (wins over every rule). Body: `{ "facility_id": "fac-kc01", "expected_facility_id": null }`. `expected_facility_id`: the facility the page believes is saved now (`null` = none); if it differs, nothing is written. Response `200`: `{ "document_id": "…", "payload": { … } }`.
+Errors: `404` (document not on the page), `422 That kind of document is not placed on a facility.`, `422 That facility is not in Setup. Reload Evidence and pick another.`, `409 Another reviewer already chose a facility for this document. Reload Evidence to see it.`, `409 This document was moved by hand. Move it back to Unassigned first, or place it from the Evidence tree.`. Audit `evidence_document_facility_set` (`suggested: true` when it was Sustentra's AI's suggestion). Same facility again: no-op `200`.
+
+**POST /api/v1/engagements/{engagement_id}/evidence-folders** (201)
+
+Add a Block 1 folder (one level). Body: `{ "name": "Prior year" }`. Response `201`: `{ "folder": { "id": "fld-0a1b2c3d4e5f", "name": "Prior year", "created_by": "<user id>", "created_at": "…" }, "evidenceFolders": [ … ] }`. Errors: `422` sentences (name rules; at most 50 folders), `409 A folder with that name already exists. Use another name.`. Audit `evidence_folder_created`.
+
+**PATCH /api/v1/engagements/{engagement_id}/evidence-folders/{folder_id}**
+
+Rename. Body `{ "name": "…" }`. Response `200`: `{ "folder": {…}, "evidenceFolders": [ … ] }`. Errors: `404 This folder was already deleted. Reload Evidence to see the current folders.`, `422`, `409` (name taken). Audit `evidence_folder_renamed`.
+
+**DELETE /api/v1/engagements/{engagement_id}/evidence-folders/{folder_id}**
+
+Delete a folder; its documents go to the top of Block 1. Response `200`: `{ "evidenceFolders": [ … ], "documents_moved": 2, "documents": { … } }`. Errors: `404` as above. Audit `evidence_folder_deleted`.
+
+**POST /api/v1/engagements/{engagement_id}/documents/{document_id}/folder**
+
+Put a Block 1 document in a folder, or out. Body: `{ "folder_id": "fld-0a1b2c3d4e5f" }` (`null`: top of Block 1). Response `200`: `{ "document_id": "…", "payload": { … } }`. Errors: `404` (document not on the page, or folder gone), `422 Only documents in Summary documents and workbook can go in a folder.`, `409` (too many saved changes). Audit `evidence_document_folder_set`. Already there: no-op `200`.
+
+### GET /api/v1/engagements/{engagement_id}/evidence-activity  `[live on staging]`
+
+Line, fuel, folder, facility and placement changes, newest first. (The full activity log is in [activity-log.md](activity-log.md).)
+
+- Who: readers. Query: `cursor` (max 512), `limit` (1-100, default 50).
+- Response `200`:
+
+```json
+{
+  "items": [
+    { "id": "6b0f…", "event_type": "evidence_document_moved", "at": "2026-11-29T10:00:00+00:00", "actor_name": "Jane Doe",
+      "document_id": "document::…", "from": "supporting:unassigned", "to": "s1:stationary:natural-gas:fac-kc01",
+      "from_label": "Unassigned supporting evidence", "to_label": "Natural gas · Kent Cannery" }
+  ],
+  "next_cursor": null
+}
+```
+
+Only the metadata keys that exist for that event appear (`line_key`, `label`, `level2_label`, `category`, `level2`, `lines_deleted`, `old_label`, `new_label`, `documents_moved`, `document_id`, `from`, `to`, `from_label`, `to_label`, `facility_id`, `facility_name`, `suggested`, `folder_id`, `folder_name`, `reread_as`, `reread_as_label`, `reread_choice`). `actor_name` can be `null` (system) or `"Unknown user"`.
+- Errors: `404 Engagement not found.`, `400 Invalid cursor`, `400 Cursor does not match the requested organization or filters`.
+
+---
+
+## Saved document decisions (low level)
+
+### PUT /api/v1/engagements/{engagement_id}/workpaper-items/document/{document_id}  `[live on staging]`
+
+The generic save of a document's decision object (disposition: withdrawn / duplicate, relationships, notes). See [workpaper-and-output.md](workpaper-and-output.md#workpaper-items) for the route. For kind `document` the server keeps whatever it already stores under `placements`, `folderId` and `rereadPending` (and `origin` `[live on staging]`): a stale tab cannot move a document back. Change those only through the actions above.
+
+---
+
+## Legacy / internal routes for this area
+
+Not for the new screens (kept for older code and tests). Do not build UI on them.
+
+| Route | Why |
+|---|---|
+| `GET /api/v1/engagements/{engagement_id}/evidence`, `GET /api/v1/evidence/{evidence_id}` | placeholders that return a fixed demo payload |
+| `POST /api/v1/evidence/{evidence_id}/approved-evidence/project`, `GET /api/v1/evidence/{evidence_id}/approved-evidence/latest`, `GET /api/v1/approved-evidence/{approved_evidence_id}`, `GET /api/v1/engagements/{engagement_id}/approved-evidence` | the older "approved evidence" projection (PR8). The recalculation reads decisions directly now |
+| `POST /api/v1/methodology/s2/run` | the older S2 methodology engine; not used by Methodology review |
+| `GET /api/v1/pipeline/runs/{pipeline_run_id}`, `GET /api/v1/pipeline/evidence/{evidence_id}/latest-run`, `GET /api/v1/pipeline/evidence/{evidence_id}/status`, `POST /api/v1/pipeline/local/process-document` | pipeline internals; `local/process-document` answers 404 on staging and prod |
