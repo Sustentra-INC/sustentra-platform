@@ -118,13 +118,24 @@ PART_NAMES = {
     "methodology": "methodology",
     "values": "values",
     "lines": "calculation lines",
-    "recalculation_settings": "recalculation settings",
+    "settings": "engagement settings",
     "documents": "documents",
 }
 # the parts each target depends on. The verification page, its blocks and the lines are engagement-wide: which
 # values and documents feed one block or line is not cheap to resolve, so any of them makes all of them stale.
 METHODOLOGY_PARTS = ("methodology",)
-VERIFICATION_PARTS = ("values", "lines", "methodology", "recalculation_settings", "documents")
+VERIFICATION_PARTS = ("values", "lines", "methodology", "settings", "documents")
+
+# Fail safe: the WHOLE settings object counts (the recalculation reads facilities, materialityThreshold,
+# outOfScopeDataPoints, recalculation, evidenceLines, evidenceLevel2Names and may read more tomorrow), except
+# these keys, which cannot change any number: contacts, team, request categories, the Block 1 reference folders
+# (evidenceFolders only places summary documents) and the Setup text that only the workpaper export prints.
+SETTINGS_NOT_COUNTED = frozenset({
+    "clientContacts", "clientContact", "engagementTeam", "requestCategories", "evidenceFolders",
+    "materialityThresholdPct",  # derived echo of materialityThreshold
+    "regulation", "regulationJurisdiction", "conclusionType", "assuranceLevel", "assuranceStandard",
+    "boundaryApproach", "scopeBoundaryStatement", "methodology", "verifierEmail", "dataScope",
+})
 
 # One query. Comments and request items are NOT part of it. A methodology row counts only once a reviewer
 # touched it (a decision, an action history, added or removed): a read writing a suggestion does not move it.
@@ -161,9 +172,9 @@ async def compute_basis(db: AsyncSession, engagement: Mapping[str, Any]) -> dict
 
     row = (await db.execute(_BASIS, {"eid": engagement["id"], "meta": META_KEY})).mappings().one()
     settings = engagement.get("settings")
-    recalculation = settings.get("recalculation") if isinstance(settings, dict) else None
+    counted = {k: v for k, v in settings.items() if k not in SETTINGS_NOT_COUNTED} if isinstance(settings, dict) else {}
     return {"methodology": row["methodology"], "values": row["values"], "lines": row["lines"],
-            "documents": row["documents"], "recalculation_settings": evidence_cache.digest(recalculation)}
+            "documents": row["documents"], "settings": evidence_cache.digest(counted)}
 
 
 def parts_of(target_type: str, target_key: str) -> tuple[str, ...]:

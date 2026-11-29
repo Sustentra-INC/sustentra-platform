@@ -359,9 +359,48 @@ def test_a_recalculation_settings_change_makes_verification_stale() -> None:
     assert stale_of(engagement)["stale"] is False
     set_settings(engagement, "recalculation", {"grid_region": "CAMX"})
     got = stale_of(engagement)
-    assert got["stale"] is True and got["stale_reason"] == "recalculation settings"
-    assert got["stale_parts"] == ["recalculation_settings"]
+    assert got["stale"] is True and got["stale_reason"] == "engagement settings"
+    assert got["stale_parts"] == ["settings"]
     assert stale_of(engagement, "page", "methodology_review")["stale"] is False
+
+
+def test_facility_grid_region_materiality_and_evidence_lines_changes_make_verification_stale() -> None:
+    for key, value in (
+        ("facilities", [{"facilityId": "F1", "name": "Kent Cannery", "gridRegion": "CAMX"}]),
+        ("materialityThreshold", 2),
+        ("evidenceLines", [{"key": "rev:custom:1", "name": "New name"}]),
+    ):
+        engagement = create()["id"]
+        set_settings(engagement, "facilities", [{"facilityId": "F1", "name": "Kent Cannery", "gridRegion": "RFCE"}])
+        set_settings(engagement, "materialityThreshold", 5)
+        set_settings(engagement, "evidenceLines", [{"key": "rev:custom:1", "name": "Old name"}])
+        post(engagement)
+        assert stale_of(engagement)["stale"] is False
+        set_settings(engagement, key, value)
+        got = stale_of(engagement)
+        assert got["stale"] is True, key
+        assert got["stale_reason"] == "engagement settings" and got["stale_parts"] == ["settings"], key
+
+
+def test_contact_team_and_text_edits_do_not_make_anything_stale() -> None:
+    engagement = create()["id"]
+    set_team(engagement, [{"id": "t1", "name": "Dana Reyes", "email": "dana@acme.test", "title": "Manager"}])
+    set_settings(engagement, "clientContacts", [{"id": "c1", "name": "Pat", "email": "pat@client.test"}])
+    post(engagement)
+    post(engagement, target_key="methodology_review")
+    post(engagement, "verification_block", "scope1")
+    set_team(engagement, [{"id": "t1", "name": "Dana Reyes", "email": "dana@acme.test", "title": "Director",
+                           "initials": "DR"}])
+    set_settings(engagement, "clientContacts", [{"id": "c1", "name": "Pat Lee", "email": "pat.lee@client.test"}])
+    set_settings(engagement, "clientContact", {"name": "Pat Lee"})
+    set_settings(engagement, "requestCategories", [{"id": "r1", "name": "Fuel"}])
+    set_settings(engagement, "evidenceFolders", [{"id": "f1", "name": "Summaries"}])
+    set_settings(engagement, "scopeBoundaryStatement", "Operational control")
+    set_settings(engagement, "verifierEmail", "v@firm.test")
+    set_settings(engagement, "assuranceLevel", "Reasonable")
+    for target in (("page", "verification"), ("page", "methodology_review"), ("verification_block", "scope1")):
+        got = stale_of(engagement, *target)
+        assert got["stale"] is False and got["stale_parts"] == [], target
 
 
 def test_moving_a_document_makes_verification_stale() -> None:
