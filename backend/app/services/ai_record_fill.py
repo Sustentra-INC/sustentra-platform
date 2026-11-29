@@ -199,15 +199,29 @@ class RecordAsk:
     positions: tuple[int, ...]  # the record's own rows
 
 
+def blank_values(extraction_result: Mapping[str, Any]) -> dict[str, Any]:
+    """A copy of the extraction result with every candidate emptied (value, unit, confidence, flags, source): the
+    record structure (indexes, keys, ids) stays, nothing the extractor read does. For an independent AI read."""
+
+    result = copy.deepcopy(dict(extraction_result))
+    for item in result.get("items") or []:
+        item.update(raw_value=None, normalized_value=None, unit=None, confidence=None, validation_flags=[],
+                    source_reference=None)
+    return result
+
+
 def record_asks(lines: Sequence[DocumentLine], items: Sequence[Mapping[str, Any]], target_names: set[str],
-                rows: RecordRows) -> tuple[list[RecordAsk], Counter[str]]:
-    """The records to ask about, in record order, and a count of the records not asked (by reason)."""
+                rows: RecordRows, *, ignore_values: bool = False) -> tuple[list[RecordAsk], Counter[str]]:
+    """The records to ask about, in record order, and a count of the records not asked (by reason).
+
+    ``ignore_values`` (an independent read): every field is asked, whatever the extractor read, and a record is
+    not skipped because the extractor used all its cells."""
 
     empty: dict[int, list[str]] = defaultdict(list)
     for item in items:
         record = item.get("record_index")
         name = str(item.get("field_name"))
-        if record is None or isinstance(record, bool) or _has_value(item):
+        if record is None or isinstance(record, bool) or (_has_value(item) and not ignore_values):
             continue
         if name in target_names and name not in PLACEMENT_FIELDS and name not in empty[int(record)]:
             empty[int(record)].append(name)
@@ -220,7 +234,7 @@ def record_asks(lines: Sequence[DocumentLine], items: Sequence[Mapping[str, Any]
         positions = rows.own.get(record) or []
         if not positions:
             skipped["no_rows_of_its_own"] += 1
-        elif nothing_left(lines, positions, rows.cited_blocks.get(record, set())):
+        elif not ignore_values and nothing_left(lines, positions, rows.cited_blocks.get(record, set())):
             skipped["nothing_left_on_its_row"] += 1
         else:
             asks.append(RecordAsk(record, record_id(record), fields, tuple(positions[:MAX_RECORD_LINES])))
@@ -335,15 +349,19 @@ def run(*, settings: Settings, client: LlmClient, ledger: Ledger, org_id: uuid.U
         document_id: str | None, lines: Sequence[DocumentLine], extraction_result: Mapping[str, Any],
         targets: Mapping[str, Any], header: str, verify: Verifier, min_quote: int, spend: dp.Spend,
         deadline: dp.Deadline, worst_case_s: float, max_chars: int,
-        clock: Callable[[], float]) -> RecordFillResult | None:
+        clock: Callable[[], float], independent: bool = False) -> RecordFillResult | None:
     """Fill the records' empty fields; None when no record has anything to ask (no call, no cost).
 
     ``targets``: field name -> ``ai_extraction.AskField``. ``verify(reading, by_name, record_lines)``: the
-    single-record check, giving a ``Verified`` or a drop code."""
+    single-record check, giving a ``Verified`` or a drop code.
+
+    ``independent`` (accuracy harness only): ask every field of every record the extractor made, and fill an emptied
+    copy of the result, so the returned values are the AI's alone. The records and their rows are still the
+    extractor's (the AI cannot make a record)."""
 
     items: list[dict[str, Any]] = list(extraction_result.get("items") or [])
     rows = record_rows(lines, items)
-    asks, skipped = record_asks(lines, items, set(targets), rows)
+    asks, skipped = record_asks(lines, items, set(targets), rows, ignore_values=independent)
     if not asks:
         if skipped:
             logger.info("ai record fill: nothing to ask, skipped=%s", dict(skipped))
@@ -417,7 +435,7 @@ def run(*, settings: Settings, client: LlmClient, ledger: Ledger, org_id: uuid.U
             else:
                 found[(ask.index, reading.field_name)].append(verdict)
 
-    result, suggested, conflicts = fill(extraction_result, found)
+    result, suggested, conflicts = fill(blank_values(extraction_result) if independent else extraction_result, found)
     if conflicts:
         dropped[RECORD_CONFLICT] += conflicts
     if skipped:

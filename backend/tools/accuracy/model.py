@@ -65,6 +65,9 @@ class ExtractedDoc:
     # (``ai_record_fill.record_rows``). Held in memory only; never written out.
     line_texts: tuple[str, ...] = ()
     record_texts: dict[int, tuple[str, ...]] = field(default_factory=dict)
+    # An independent AI read: the extractor's own candidates, used only to find which record a key cell is about
+    # (its dates and ids); the values scored are ``items``, the AI's. Empty: ``items`` locate the records.
+    locators: list[Item] = field(default_factory=list)
 
     @property
     def read(self) -> bool:

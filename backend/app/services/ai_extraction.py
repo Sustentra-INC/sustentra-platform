@@ -256,9 +256,13 @@ HEADER_FIELDS = ("account_number", "service_period_start", "service_period_end",
                  "merchant_or_supplier")
 
 
-def document_header(canonical_type_id: str, file_name: str, items: Sequence[Mapping[str, Any]]) -> str:
-    """Starts every window's prompt: what the document is and what the rules already read."""
+def document_header(canonical_type_id: str, file_name: str, items: Sequence[Mapping[str, Any]],
+                    hints: bool = True) -> str:
+    """Starts every window's prompt: what the document is and what the rules already read. Without ``hints`` (an
+    independent read, accuracy harness only) the AI is not told what the rules read."""
 
+    if not hints:
+        return f"Document header\nType: {canonical_type_id}\nFile name: {file_name}\n"
     known = []
     for name in HEADER_FIELDS:
         for item in items:
@@ -543,8 +547,14 @@ class AiExtraction:
     def assist(self, *, parser_output: dict[str, Any], extraction_result: dict[str, Any],
                extraction_targets: Sequence[Mapping[str, Any]], canonical_type_id: str, file_name: str,
                org_id: str | None, engagement_id: str, started: float | None = None,
-               gap_targets: Callable[[], Sequence[Mapping[str, Any]]] = lambda: ()) -> AssistOutcome:
-        """Add Claude's verified readings to the extraction result. Never raises."""
+               gap_targets: Callable[[], Sequence[Mapping[str, Any]]] = lambda: (),
+               independent: bool = False) -> AssistOutcome:
+        """Add Claude's verified readings to the extraction result. Never raises.
+
+        ``independent`` is for the accuracy harness only (default off, production never sets it): every field is
+        asked of every part, the header says nothing of what the rules read, and the result's candidates start
+        empty, so what comes back is the AI's reading alone. The record structure of a multi-record file is still
+        the extractor's."""
 
         settings = self.settings
         if not settings.ai_suggestions_enabled or not org_id or extraction_result.get("halt_reason"):
@@ -552,7 +562,7 @@ class AiExtraction:
         try:
             return self._assist(settings, parser_output, extraction_result, extraction_targets, canonical_type_id,
                                 file_name, org_id, engagement_id, self._clock() if started is None else started,
-                                gap_targets)
+                                gap_targets, independent)
         except Exception as exc:  # the pipeline must go on; the type only is logged
             logger.warning("ai extraction: failed (%s)", type(exc).__name__)
             return AssistOutcome(extraction_result, [f"{UNAVAILABLE}: Sustentra's AI could not be used to read the values."])
@@ -560,20 +570,24 @@ class AiExtraction:
     def _assist(self, settings: Settings, parser_output: dict[str, Any], extraction_result: dict[str, Any],
                 targets: Sequence[Mapping[str, Any]], canonical_type_id: str, file_name: str, org_text: str,
                 engagement_id: str, started: float,
-                gap_targets: Callable[[], Sequence[Mapping[str, Any]]]) -> AssistOutcome:
+                gap_targets: Callable[[], Sequence[Mapping[str, Any]]], independent: bool = False) -> AssistOutcome:
         org_id = uuid.UUID(org_text)
         client = self._client_factory(settings)
         lines = row_lines(parser_output)
         if client is None or not lines:
             return AssistOutcome(extraction_result)
+        original = extraction_result  # an independent read keeps the extractor's record structure from this
+        if independent:
+            extraction_result = ai_record_fill.blank_values(extraction_result)
         items: list[dict[str, Any]] = list(extraction_result.get("items") or [])
         gaps = [t for t in gap_targets() if t.get("ai_only")]
         # A display-only rule field the bill did not print has no item: Claude may still fill it.
         gaps += [t for t in targets if t.get("field_id") in DISPLAY_ONLY_FIELDS]
         records = records_of(items)
         if len(records) > 1:  # several records: each record's own empty fields, from its own rows (MVP-238)
-            return self._fill_records(settings, client, lines, parser_output, extraction_result, targets,
-                                      canonical_type_id, file_name, org_id, engagement_id, started)
+            return self._fill_records(settings, client, lines, parser_output, original if independent else
+                                      extraction_result, targets, canonical_type_id, file_name, org_id,
+                                      engagement_id, started, independent)
         record = records[0] if records else None
         asked = ask_fields(items, targets, gaps, record)
         if not asked:
@@ -595,7 +609,7 @@ class AiExtraction:
         by_name = {f.name: f for f in asked}
         system = system_prompt(asked, sheets=any(isinstance(line, RowLine) for line in lines))
         output_type = reading_output(tuple(by_name))
-        header = document_header(canonical_type_id, file_name, items)
+        header = document_header(canonical_type_id, file_name, items, hints=not independent)
         confidence_of = _confidence_of(parser_output)
         convention = pn.convention_of(line.text for line in lines)
         decimal_comma = convention.decimal_comma
@@ -660,7 +674,8 @@ class AiExtraction:
     def _fill_records(self, settings: Settings, client: LlmClient, lines: Sequence[DocumentLine],
                       parser_output: Mapping[str, Any], extraction_result: dict[str, Any],
                       targets: Sequence[Mapping[str, Any]], canonical_type_id: str, file_name: str,
-                      org_id: uuid.UUID, engagement_id: str, started: float) -> AssistOutcome:
+                      org_id: uuid.UUID, engagement_id: str, started: float,
+                      independent: bool = False) -> AssistOutcome:
         """A file with several records: ``ai_record_fill`` asks for each record's empty fields from its own rows."""
 
         items = list(extraction_result.get("items") or [])
@@ -680,10 +695,11 @@ class AiExtraction:
         filled = ai_record_fill.run(
             settings=settings, client=client, ledger=ledger, org_id=org_id, engagement_id=_uuid_or_none(engagement_id),
             document_id=document_id, lines=lines, extraction_result=extraction_result, targets=fields,
-            header=document_header(canonical_type_id, file_name, items),
+            header=document_header(canonical_type_id, file_name, items, hints=not independent),
             verify=lambda reading, by_name, own: verify_reading(reading, by_name, own, confidence_of, decimal_comma),
             min_quote=MIN_QUOTE, spend=spend, deadline=dp.deadline_for(settings, started, self._clock),
-            worst_case_s=CALL_WORST_CASE_S, max_chars=part_chars(settings), clock=self._clock)
+            worst_case_s=CALL_WORST_CASE_S, max_chars=part_chars(settings), clock=self._clock,
+            independent=independent)
         if filled is None:
             return AssistOutcome(extraction_result)
         warnings = list(filled.warnings)
