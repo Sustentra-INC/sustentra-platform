@@ -1,6 +1,6 @@
 "use client";
 
-import { IconActivity, IconChevronDown, IconChevronRight, IconClose, IconCloudUpload, IconDownload, IconEvidence, IconGrip, IconPlus, IconSearch, IconSend, IconSparkle, IconSwitch, IconTrash } from "./icons";
+import { IconActivity, IconChevronDown, IconChevronRight, IconClose, IconCloudUpload, IconDownload, IconEvidence, IconGrip, IconPlus, IconSearch, IconSend, IconSwitch, IconTrash } from "./icons";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
@@ -2105,9 +2105,9 @@ function Choice({ on, onPick, children }: { on: boolean; onPick: () => void; chi
 function Suggestion({ on, label, onPick, reason, children }: { on: boolean; label: string; onPick: () => void; reason: string; children: ReactNode }) {
   return (
     <button type="button" role="radio" aria-checked={on} className={`s1-filepop__suggest${on ? " is-on" : ""}`} onClick={onPick}>
-      <span className="s1-filepop__suggest-label">
-        <IconSparkle size={14} aria-hidden /> {label}
-      </span>
+      {/* Plain while the suggestion is rule-based. Put the sparkle (IconSparkle) back when the
+          backend AI suggestion is wired, W-12: AI work is labelled as AI. */}
+      <span className="s1-filepop__suggest-label">{label}</span>
       {children}
       <span className="s1-muted">{reason}</span>
     </button>

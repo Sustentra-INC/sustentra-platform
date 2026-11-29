@@ -154,7 +154,9 @@ export function DemoDocument({
           }}
         />
       ) : null}
-      {first.documentType === "Electricity bill" ? (
+      {first.filename === REPLY_BILL ? (
+        <ReplyBill ctx={ctx} />
+      ) : first.documentType === "Electricity bill" ? (
         <UtilityBill ctx={ctx} kind="electricity" />
       ) : first.documentType === "Natural gas bill" ? (
         <UtilityBill ctx={ctx} kind="gas" />
@@ -174,6 +176,69 @@ export function DemoDocument({
         <Statement ctx={ctx} />
       )}
     </div>
+  );
+}
+
+/* ============================ the seeded reply bill ============================ */
+
+/** The client's file seeded on Requests (W-05), saved to Supporting documents (W-07). */
+const REPLY_BILL = "modesto_electricity_aug_2025.pdf";
+
+/** That bill exactly as public/demo/requests/modesto_electricity_aug_2025.pdf prints it, its read values highlighted. */
+function ReplyBill({ ctx }: { ctx: Ctx }) {
+  const kwh = pick(ctx, /consumed/i);
+  const due = pick(ctx, /amount due/i);
+  return (
+    <>
+      <Page n={1} of={2}>
+        <header className="s1-dd-band s1-dd-band--electricity">
+          <div>
+            <strong>Valley Electric Utility</strong>
+            <span>Commercial electricity statement</span>
+          </div>
+          <div className="s1-dd-band__meta">
+            <span>Account 4471-0928-3</span>
+            <span>Statement date Sep 5, 2025</span>
+          </div>
+        </header>
+        <div>
+          <div className="s1-dd-big">Cascade Provisions Co. - Modesto Bottling</div>
+          <div className="s1-dd-dim">88 Orchard Park Dr, Modesto, CA 95354</div>
+        </div>
+        <h4 className="s1-dd-h">Service summary: Aug 1, 2025 - Aug 31, 2025 (31 days)</h4>
+        <Row label="Meter">E-7730214</Row>
+        <Row label="Rate schedule">Medium general service</Row>
+        <Row label="Previous read (Aug 1)">1,284,610</Row>
+        <Row label="Current read (Aug 31)">1,433,410</Row>
+        <Row label="Total usage" strong>
+          {kwh.length ? <Hl ctx={ctx} vs={kwh}>148,800 kWh</Hl> : "148,800 kWh"}
+        </Row>
+        <Row label="Peak demand">412 kW</Row>
+        <h4 className="s1-dd-h">Charges</h4>
+        <Row label="Energy charges">$17,856.00</Row>
+        <Row label="Demand charges">$5,356.00</Row>
+        <Row label="Taxes and fees">$1,021.42</Row>
+        <Row label="Total amount due" strong>
+          {due.length ? <Hl ctx={ctx} vs={due}>$24,233.42</Hl> : "$24,233.42"}
+        </Row>
+        <p className="s1-dd-dim">Portal copy. Valley Electric Utility is a sample utility used for demonstration.</p>
+      </Page>
+      <Page n={2} of={2}>
+        <h4 className="s1-dd-h">Usage history</h4>
+        {[
+          ["Mar 2025", "139,200 kWh"],
+          ["Apr 2025", "141,050 kWh"],
+          ["May 2025", "144,900 kWh"],
+          ["Jun 2025", "152,300 kWh"],
+          ["Jul 2025", "155,700 kWh"],
+          ["Aug 2025", "148,800 kWh"],
+        ].map(([m, v]) => (
+          <Row key={m} label={m}>
+            {v}
+          </Row>
+        ))}
+      </Page>
+    </>
   );
 }
 
