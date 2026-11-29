@@ -47,6 +47,7 @@ from backend.app.adapters.llm.base import LlmClient
 from backend.app.core.config import Settings, get_settings
 from backend.app.core.db import tenant_transaction
 from backend.app.core.s1_scope import S1Scope
+from backend.app.services import ai_read_cache
 from backend.app.services import document_parts as dp
 from backend.app.services.ai_reason import NO_REASON, clean_reason
 from backend.app.services.ai_locator import DocumentLine, NotLocated, document_lines, locate_quote, norm
@@ -271,6 +272,12 @@ class AiFacility:
         lines = document_lines(parser_output)
         if client is None or (not lines and not file_name):
             return None
+        shown = [file_name, canonical_type_id, [[ln.alias, ln.text] for ln in lines],
+                 [[f.get("facilityId"), f.get("name"), f.get("address")] for f in facilities]]
+        key = ai_read_cache.digest(FEATURE, settings, shown)
+        kept = ai_read_cache.lookup(org_text, FEATURE, key, document_id or str(parser_output.get("document_id") or "") or None)
+        if kept is not None:  # the same text was read for a request's file: Sustentra's AI is not asked again
+            return None if kept.get("none") else _from_record(kept)
         org_id = uuid.UUID(org_text)
         ledger = self._ledger or DbLedger(feature=FEATURE)
         spend = dp.Spend(ledger, org_id, settings.ai_monthly_cap_usd)
@@ -318,7 +325,25 @@ class AiFacility:
                 candidates.append((found, reply))
         if not_read is not None:  # stopped in the document (or, out of time, before it): said, never silent
             warnings.append(dp.read_in_part(not_read, reason))
-        return decide(candidates, not_read)
+        verdict = decide(candidates, not_read)
+        if not_read is None and read:  # a whole read is kept for the document the same text becomes
+            ai_read_cache.store(org_text, FEATURE, key, verdict.as_record() if verdict else {"none": True})
+        return verdict
+
+
+def _from_record(record: Mapping[str, Any]) -> FacilitySuggestion:
+    """A suggestion from what ``as_record`` stored of it."""
+
+    def one(data: Mapping[str, Any]) -> FacilitySuggestion:
+        page = data.get("page_number")
+        return FacilitySuggestion(str(data["facility_id"]), str(data.get("quote") or ""),
+                                  "line" if data.get("source") == "line" else "file_name",
+                                  page if isinstance(page, int) else None, str(data.get("reason") or ""),
+                                  data.get("model"), data.get("read_at"), data.get("read_in_part"))
+
+    others = tuple(one(c) for c in (record.get("candidates") or [])[1:] if isinstance(c, dict)) \
+        if record.get("several") else ()
+    return replace(one(record), others=others)
 
 
 def decide(candidates: Sequence[tuple[FacilitySuggestion, Any]], not_read: str | None = None

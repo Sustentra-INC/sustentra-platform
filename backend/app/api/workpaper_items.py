@@ -29,6 +29,7 @@ from backend.app.core.auth import CurrentUser
 from backend.app.core.db import get_db_session
 from backend.app.services import engagement_service, methodology_review, workpaper_item_service
 from backend.app.services.audit_log import write_audit_event
+from backend.app.services.request_origin import is_request_relationship
 from backend.app.services.workpaper_item_service import ITEM_KEY, MAX_PAYLOAD_BYTES
 
 router = APIRouter(prefix="/v1", tags=["workpaper"])
@@ -103,10 +104,18 @@ async def save_workpaper_item(
         stored = await workpaper_item_service.get_items(db, engagement["id"], "document", [item_key], for_update=True)
         # The same goes for the folder a summary document sits in (Evidence Block 1 folders) and for a re-read a
         # move asked for (``rereadPending``).
-        payload = {k: v for k, v in payload.items() if k not in ("placements", "folderId", "rereadPending")}
-        for kept_key in ("placements", "folderId", "rereadPending"):
+        # Also where it came from when it was saved or replaced from a request reply's file (``origin``), and the
+        # ``supersedes`` that replace added: the reviewers' other relationships stay theirs to edit.
+        payload = {k: v for k, v in payload.items() if k not in ("placements", "folderId", "rereadPending", "origin")}
+        for kept_key in ("placements", "folderId", "rereadPending", "origin"):
             if stored and kept_key in stored[0]["payload"]:
                 payload[kept_key] = stored[0]["payload"][kept_key]
+        before = stored[0]["payload"].get("relationships") if stored else None
+        kept = [r for r in before if is_request_relationship(r)] if isinstance(before, list) else []
+        if kept:
+            sent = payload.get("relationships")
+            payload["relationships"] = [*(r for r in sent if not is_request_relationship(r)), *kept] \
+                if isinstance(sent, list) else kept
     elif kind == "ask":
         # The category a request is filed under changes only through its move action: a stale save keeps what is stored.
         stored = await workpaper_item_service.get_items(db, engagement["id"], "ask", [item_key], for_update=True)

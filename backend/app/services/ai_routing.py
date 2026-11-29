@@ -51,7 +51,7 @@ from backend.app.core.config import Settings, get_settings
 from backend.app.core.db import tenant_transaction
 from backend.app.core.s1_scope import S1Scope
 from backend.app.reference.vocabulary_loader import load_default_vocabulary_library
-from backend.app.services import ai_usage
+from backend.app.services import ai_read_cache, ai_usage
 from backend.app.services import document_parts as dp
 from backend.app.services.ai_locator import DocumentLine, NotLocated, document_lines, locate_quote
 
@@ -279,8 +279,17 @@ class AiRouting:
         if not settings.ai_suggestions_enabled or not org_id:
             return RoutingResult("off")
         try:
-            return self._suggest(settings, parser_output, org_id, engagement_id, has_targets, quick,
-                                 document_id or str(parser_output.get("document_id") or "") or None, deadline)
+            shown = [[line.alias, line.text] for line in document_lines(parser_output)]
+            key = ai_read_cache.digest(FEATURE, settings, [shown, quick])
+            kept = ai_read_cache.lookup(org_id, FEATURE, key, document_id or str(parser_output.get("document_id") or "") or None) if shown else None
+            if kept is not None:  # the same text was read for a request's file: Sustentra's AI is not asked again
+                return RoutingResult(**{**kept, "other_types": tuple(kept.get("other_types") or ())})
+            result = self._suggest(settings, parser_output, org_id, engagement_id, has_targets, quick,
+                                   document_id or str(parser_output.get("document_id") or "") or None, deadline)
+            if shown and result.status in ("suggested", "none", "ignored") and not result.not_read \
+                    and result.warning is None:
+                ai_read_cache.store(org_id, FEATURE, key, dataclasses.asdict(result))
+            return result
         except Exception as exc:  # the pipeline must go on; the type only is logged
             logger.warning("ai routing: failed (%s)", type(exc).__name__)
             return RoutingResult("unavailable", warning=f"{UNAVAILABLE}: Sustentra's AI could not be used to read the type.")
