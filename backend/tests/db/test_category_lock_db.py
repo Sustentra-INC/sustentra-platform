@@ -105,6 +105,21 @@ def test_saving_the_page_back_unchanged_keeps_the_lock_and_null_unlocks(store: F
     assert all(c["enabled"] for c in cleared.json()["categories"])
 
 
+def test_a_save_that_omits_the_key_keeps_the_lock_and_only_null_clears_it(store: FakeStore) -> None:
+    engagement_id = make_engagement(store)
+    enable(engagement_id, ["stationary"])
+    omitted = call("PATCH", f"{BASE}/{engagement_id}", "a_member",
+                   {"settings": {"facilities": [KENT], "assuranceLevel": "Limited"}})  # an old Setup autosave
+    assert omitted.status_code == 200
+    assert omitted.json()["enabledCategories"] == ["stationary"]
+    assert call("GET", f"{BASE}/{engagement_id}").json()["enabledCategories"] == ["stationary"]
+    assert "enabledCategories" not in audit(engagement_id)[-1]["changedKeys"]
+    cleared = patch(engagement_id, None)
+    assert cleared.json()["enabledCategories"] is None
+    again = call("PATCH", f"{BASE}/{engagement_id}", "a_member", {"settings": {"facilities": [KENT]}})
+    assert again.json()["enabledCategories"] is None  # nothing stored, nothing to keep
+
+
 def test_org_admin_can_change_the_list_at_any_time(store: FakeStore) -> None:
     engagement_id = make_engagement(store)
     for keys in (["stationary"], ["stationary", "purchased_energy"], ALL, ["biogenic"]):

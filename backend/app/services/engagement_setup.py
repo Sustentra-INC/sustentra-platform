@@ -409,7 +409,9 @@ def _normalize(settings: dict[str, Any], stored: dict[str, Any] | None, engageme
             del out["materialityThreshold"]
         elif not (isinstance(raw, str) and raw == stored.get("materialityThreshold")):  # unchanged: kept verbatim
             out["materialityThreshold"] = _materiality_text(parse_materiality(raw))
-    if "enabledCategories" in out:  # BE-14: null or absent = all enabled
+    if "enabledCategories" not in out and stored.get("enabledCategories") is not None:
+        out["enabledCategories"] = stored["enabledCategories"]  # a save that does not know the key keeps the lock
+    if "enabledCategories" in out:  # BE-14: only an explicit null clears it
         try:
             enabled = category_lock.normalize(out["enabledCategories"], stored.get("enabledCategories"))
         except category_lock.EnabledCategoriesError as exc:
