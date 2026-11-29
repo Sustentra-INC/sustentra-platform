@@ -73,6 +73,7 @@ def test_old_team_shape_is_read_with_email_and_initials_and_still_saves() -> Non
     assert team[0]["id"] == call("GET", f"{BASE}/{eng['id']}").json()["settings"]["engagementTeam"][0]["id"]
     saved = _patch(eng["id"], {"engagementTeam": old}).json()["settings"]["engagementTeam"]  # old write
     assert saved[0]["initials"] == "DR" and saved[0]["login"] == "dana@verifier.test"
+    assert saved[0]["id"] == team[0]["id"]  # the old UI's save keeps the ids
 
 
 @pytest.mark.parametrize("contacts,code", [
@@ -114,9 +115,9 @@ def test_25_contacts_and_unicode_names_are_fine() -> None:
 @pytest.mark.parametrize("entry,code", [
     ({"name": "A B", "initials": "J3"}, "team_initials_invalid"),
     ({"name": "A B", "initials": "ABCDE"}, "team_initials_invalid"),
-    ({"name": "A B", "initials": "É"}, "team_initials_invalid"),
-    ({"name": "A B", "initials": ""}, "team_initials_required"),
-    ({"name": "A B"}, "team_initials_required"),
+    ({"name": "A B", "initials": "A-B"}, "team_initials_invalid"),
+    ({"name": "123", "initials": ""}, "team_initials_required"),
+    ({"name": "123"}, "team_initials_required"),
     ({"name": "", "initials": "AB"}, "team_name_required"),
     ({"initials": "AB"}, "team_name_required"),
     ({"name": "A B", "initials": "AB", "email": "nope"}, "team_email_invalid"),

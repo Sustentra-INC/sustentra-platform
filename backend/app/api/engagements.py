@@ -69,6 +69,7 @@ SETTINGS_KEYS = frozenset(
 # Settings the Evidence actions own: a save through Setup never writes, drops or brings back any of them.
 ACTION_OWNED_SETTINGS = ("evidenceLines", "evidenceFolders", "evidenceLevel2Names")
 MAX_SETTINGS_BYTES = 64 * 1024
+MAX_SETTINGS_PRECHECK_BYTES = 1024 * 1024  # a cheap guard before the setup keys are processed
 _NOT_FOUND = HTTPException(status_code=404, detail="Engagement not found.")
 
 
@@ -87,7 +88,7 @@ def _check_settings(value: dict[str, Any]) -> dict[str, Any]:
     unknown = sorted(set(value) - SETTINGS_KEYS)
     if unknown:
         raise ValueError(f"unknown settings: {', '.join(unknown)}")
-    if len(json.dumps(value)) > MAX_SETTINGS_BYTES:
+    if len(json.dumps(value)) > MAX_SETTINGS_PRECHECK_BYTES:  # the real 64 KB cap runs after _prepare_settings
         raise ValueError("settings are too large")
     if "recalculation" in value:
         validate_recalculation_settings(value["recalculation"])
@@ -173,11 +174,16 @@ class EngagementListResponse(BaseModel):
     items: list[EngagementResponse]
 
 
-async def _prepare_settings(db: AsyncSession, settings: dict[str, Any], org_id: Any) -> dict[str, Any]:
+async def _prepare_settings(db: AsyncSession, settings: dict[str, Any], org_id: Any,
+                            stored: dict[str, Any] | None = None, engagement_id: Any = "") -> dict[str, Any]:
     try:
-        return await prepare_setup_settings(db, settings, org_id)
+        out = await prepare_setup_settings(db, settings, org_id, stored, engagement_id)
     except SetupSettingsError as exc:
         raise HTTPException(status_code=422, detail=exc.code) from exc
+    # The 64 KB cap is checked on what will be stored (ids, mirrors and flags included).
+    if len(json.dumps({k: v for k, v in out.items() if k not in ACTION_OWNED_SETTINGS})) > MAX_SETTINGS_BYTES:
+        raise HTTPException(status_code=422, detail="settings_too_large")
+    return out
 
 
 def _changed_keys(before: dict[str, Any] | None, after: dict[str, Any] | None) -> list[str]:
@@ -352,7 +358,8 @@ async def update_engagement(
     if not changes:
         return _out(current)
     if "settings" in changes:
-        changes["settings"] = await _prepare_settings(db, changes["settings"], current["org_id"])
+        changes["settings"] = await _prepare_settings(db, changes["settings"], current["org_id"],
+                                                      current.get("settings"), current["id"])
     _give_group_ids(changes.get("settings"), current.get("settings"))
     row = await engagement_service.update_engagement(db, current["id"], changes)
     event = "engagement_archived" if changes.get("status") == "archived" else "engagement_updated"

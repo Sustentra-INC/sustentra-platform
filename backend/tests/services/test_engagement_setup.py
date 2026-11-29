@@ -32,8 +32,10 @@ def test_initials_lookup_email_first_then_name_then_derived() -> None:
 def test_derive_initials() -> None:
     assert derive_initials("Dana") == "D"
     assert derive_initials("  mary  jane  watson ") == "MW"
-    assert derive_initials("Émile Zola") == "EZ"
-    assert derive_initials("李雷") == ""
+    assert derive_initials("Łukasz Ørsted") == "ŁØ"
+    assert derive_initials("李雷") == "李"
+    assert derive_initials("123 Smith") == "S"
+    assert derive_initials("1234") == ""
     assert derive_initials(None) == ""
 
 
