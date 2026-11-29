@@ -1,5 +1,6 @@
 import type { ReviewValue } from "../types/review";
 import type { RequestThreads } from "./threads";
+import { valueCards } from "../utils/valueCards";
 
 /**
  * Documents that arrived on Supporting documents from Requests (W-08, Claire's artboard 6): a reply
@@ -19,8 +20,9 @@ export interface RequestArrival {
   oldValues: number;
   by: string;
   at: string;
+  /** Its values, counted as the document view's cards (as Accept all counts them). */
   values: number;
-  /** Values still waiting for a person: neither accepted nor corrected. */
+  /** Cards still waiting for a person: neither accepted nor corrected. */
   waiting: number;
 }
 
@@ -42,11 +44,11 @@ export function requestArrivals(threads: RequestThreads, values: ReviewValue[]):
         path: action.filed && action.path ? action.path : "Supporting documents",
         oldFile: action.oldFile ?? null,
         oldDocumentId: action.oldDocumentId ?? null,
-        oldValues: action.oldDocumentId ? (byDoc.get(action.oldDocumentId) ?? []).length : 0,
+        oldValues: action.oldDocumentId ? valueCards(byDoc.get(action.oldDocumentId) ?? []).length : 0,
         by: action.by,
         at: action.at,
-        values: own.length,
-        waiting: own.filter((v) => !decided(v)).length,
+        values: valueCards(own).length,
+        waiting: valueCards(own.filter((v) => !decided(v))).length,
       };
       const seen = out.get(action.documentId);
       if (!seen || seen.at < arrival.at) out.set(action.documentId, arrival);

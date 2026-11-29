@@ -100,7 +100,7 @@ import type {
 import type { SessionAuditEntry } from "../utils/auditIntent";
 import { dashboardFigures, engagementActivity } from "../utils/engagementActivity";
 import { SupportingSchedule } from "../components/SupportingSchedule";
-import { setDemoAddedDocuments, setDemoEngagement } from "../demo-backend/state";
+import { setDemoAddedDocuments, setDemoEngagement, setDemoValues } from "../demo-backend/state";
 import { REPLY_FILE_DOCUMENTS } from "../fixtures/requests/replyFileDocuments";
 import type { ReplyFileSave } from "../components/EvidenceRequests";
 import { getEvidenceTree, saveDocumentPlacement, type EvidenceLineSetting, type Placement } from "../api/evidenceTree";
@@ -225,6 +225,8 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     const fromRequests = evidenceItems.filter((d) => d.fromRequestId);
     const ids = new Set(fromRequests.map((d) => d.documentId));
     setDemoAddedDocuments(fromRequests, reviewValues.filter((v) => ids.has(v.documentId)));
+    // Every value as the app holds it: the tree's % accepted follows each Accept (W-13).
+    setDemoValues(reviewValues);
   }
   const decisionsRef = useRef(documentDecisions);
   useEffect(() => {

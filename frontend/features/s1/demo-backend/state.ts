@@ -40,3 +40,18 @@ export function setDemoAddedDocuments(items: EvidenceItem[], values: ReviewValue
 export function demoAddedDocuments(): { items: EvidenceItem[]; values: ReviewValue[] } {
   return added;
 }
+
+/**
+ * Every value as the app holds it, accepts and corrections included (W-13): the Supporting
+ * documents tree counts accepted values from these for every document. Null until the app hands
+ * them over (then the fixtures are read); Reset brings the app back to the fixtures.
+ */
+let appValues: ReviewValue[] | null = null;
+
+export function setDemoValues(values: ReviewValue[] | null): void {
+  appValues = values;
+}
+
+export function demoValues(): ReviewValue[] | null {
+  return appValues;
+}

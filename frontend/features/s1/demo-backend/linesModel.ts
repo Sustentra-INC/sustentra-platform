@@ -17,7 +17,7 @@ import { manufacturerValues } from "../fixtures/extraction/manufacturerValues";
 import type { EngagementConfig, FacilityOption } from "../types/engagement";
 import type { EvidenceLineSetting } from "../api/evidenceTree";
 import type { EvidenceItem } from "../types/evidence";
-import { demoAddedDocuments, demoDecisions, demoEngagement } from "./state";
+import { demoAddedDocuments, demoDecisions, demoEngagement, demoValues } from "./state";
 
 export const BLOCK_SUMMARY = "block:summary";
 export const BLOCK_UNASSIGNED = "block:unassigned";
@@ -152,9 +152,10 @@ export function daysBetween(start: string, end: string): number {
 
 interface Built { records: ModelRecord[]; setAside: SetAside[] }
 
+/** Each document's values: the app's when it has handed them over, else the fixtures and added documents'. */
 function valuesByDocument() {
   const byDoc = new Map<string, typeof manufacturerValues>();
-  for (const v of [...manufacturerValues, ...demoAddedDocuments().values]) byDoc.set(v.documentId, [...(byDoc.get(v.documentId) ?? []), v]);
+  for (const v of demoValues() ?? [...manufacturerValues, ...demoAddedDocuments().values]) byDoc.set(v.documentId, [...(byDoc.get(v.documentId) ?? []), v]);
   return byDoc;
 }
 
@@ -228,6 +229,7 @@ export function buildRecords(facilities: FacilityOption[]): Built {
     const waitingFields = accepted ? waiting.map(fieldName) : kind !== "other" && doc.processingState !== "blocked" && quantity !== null ? ["activity_quantity"] : [];
     const edited = review.edited;
     const fields = doc.fieldsExtracted;
+    const liveValues = own.filter((v) => !v.withdrawn);
     const accountMap = kind === "gas" ? GAS_ACCOUNT : kind === "electricity" ? ELEC_ACCOUNT : kind === "propane" ? PROPANE_ACCOUNT : null;
     const utility = kind === "gas" || kind === "electricity";
     records.push({
@@ -237,7 +239,9 @@ export function buildRecords(facilities: FacilityOption[]): Built {
       reviewedAt: accepted ? review.at : null,
       candidateId: read?.id ?? null, page: read?.page ?? 1,
       waiting, waitingFields,
-      values: fields, acceptedValues: accepted ? fields : 0, issues: doc.filename === "modesto_refrigerant_service.pdf" ? 1 : 0,
+      // Counted from the document's values as the app holds them, so % accepted moves with every
+      // Accept (W-13); a document with no values keeps the number of fields read.
+      values: liveValues.length || fields, acceptedValues: liveValues.filter((v) => v.reviewState === "accepted" || v.reviewState === "corrected").length, issues: doc.filename === "modesto_refrigerant_service.pdf" ? 1 : 0,
       account: accountMap && facilityId ? accountMap[code] ?? null : null,
       meter: utility && facilityId && doc.documentId !== "DOC-PARTIAL" ? (kind === "gas" ? GAS_METERS[facilityId] : ELEC_METER[code]) ?? null : null,
       address: utility ? address(facilityId) : null,

@@ -51,7 +51,8 @@ afterEach(() => setDemoAddedDocuments([], []));
 describe("documents that arrived from requests", () => {
   it("are worked out from the threads' file actions, with the values still waiting", () => {
     const [a] = requestArrivals(replacedThreads(), values());
-    expect(a).toMatchObject({ documentId: NEW_ID, fileName: SEED_FILE, kind: "replaced", oldFile: "scan_0417.pdf", oldDocumentId: OLD_ID, path: MODESTO_ELECTRIC, values: 3, waiting: 3, by: "M. Osei" });
+    expect(a).toMatchObject({ documentId: NEW_ID, fileName: SEED_FILE, kind: "replaced", oldFile: "scan_0417.pdf", oldDocumentId: OLD_ID, path: MODESTO_ELECTRIC, values: 2, waiting: 2, by: "M. Osei" });
+    // Counted as the document view's cards: the kWh feeding both Scope 2 figures is one card.
     // Accepted or corrected values no longer wait.
     const some = values().map((v, i) => (i === 0 ? { ...v, reviewState: "accepted" as const } : i === 1 ? { ...v, reviewState: "corrected" as const } : v));
     expect(requestArrivals(replacedThreads(), some)[0].waiting).toBe(1);
@@ -163,7 +164,7 @@ describe("Supporting documents after a save or replace (artboard 6)", () => {
     expect(row).toHaveClass("s1-et-doc--new");
     expect(within(row as HTMLElement).getByText("New from request")).toBeInTheDocument();
     expect(row.textContent).toMatch(/Saved by M\. Osei · /);
-    expect(within(row as HTMLElement).getByText("3 values to accept")).toBeInTheDocument();
+    expect(within(row as HTMLElement).getByText("2 values to accept")).toBeInTheDocument();
     fireEvent.click(within(row as HTMLElement).getByRole("button", { name: "Review values" }));
     expect(open).toHaveBeenCalledWith(NEW_ID);
 
@@ -217,7 +218,7 @@ describe("Supporting documents after a save or replace (artboard 6)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Expand Electricity bill" }));
     const row = screen.getAllByText(SEED_FILE).map((el) => el.closest("tr")).find(Boolean)!;
     expect(row).toHaveClass("s1-ws-row--new");
-    expect(within(row).getByText("3 values to accept")).toBeInTheDocument();
+    expect(within(row).getByText("2 values to accept")).toBeInTheDocument();
     const old = row.nextElementSibling as HTMLElement;
     expect(old).toHaveClass("s1-ws-row--superseded");
     expect(within(old).getByText("Superseded")).toBeInTheDocument();

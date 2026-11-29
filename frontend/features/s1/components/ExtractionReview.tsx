@@ -15,6 +15,7 @@ import { andThen, useStillOpen, type MaybePromise } from "../requests/maybePromi
 import type { AskDraft } from "../requests/requestsStore";
 import { AddToRequestsModal, type AddToRequestsTarget } from "./AddToRequestsModal";
 import { readablePeriod } from "../utils/formatPeriod";
+import { valueCards } from "../utils/valueCards";
 import { Dialog } from "./Dialog";
 import type { HighlightEntry } from "./demo/DemoDocument";
 
@@ -176,7 +177,7 @@ export function ExtractionReview({
   // Counted by card: values that share one reading are one card.
   const counts = useMemo(() => {
     const c = { to_review: 0, accepted: 0, corrected: 0, requested: 0 };
-    readings(nodeValues).forEach((vs) => (c[vs[0].reviewState] += 1));
+    valueCards(nodeValues).forEach((vs) => (c[vs[0].reviewState] += 1));
     return c;
   }, [nodeValues]);
 
@@ -326,7 +327,7 @@ export function ExtractionReview({
   /** The cards of one document "Accept all" takes, and those that need a look first (W-11). */
   function acceptAllOf(documentId: string) {
     const open = items.filter((x) => x.documentId === documentId && x.reviewState === "to_review" && !x.withdrawn);
-    return { eligible: readings(open.filter((x) => !needsALook(x))), flagged: readings(open.filter(needsALook)) };
+    return { eligible: valueCards(open.filter((x) => !needsALook(x))), flagged: valueCards(open.filter(needsALook)) };
   }
 
   /**
@@ -515,7 +516,7 @@ export function ExtractionReview({
 
   // The cards as listed, so arrow keys can move through them.
   const groups = groupValues(filtered).map((group) => {
-    const cards = readings(group.values);
+    const cards = valueCards(group.values);
     const capped = cards.slice(0, REVIEW_CAP);
     // A value picked on the document beyond the cap still gets its card.
     const picked = cards.find((vs) => vs.some((x) => x.id === selectedId));
@@ -881,7 +882,7 @@ function AddValueForm({
  *  highlight a figure the reading missed. */
 function DocumentKey({ values, highlight }: { values: ReviewValue[]; highlight?: { on: boolean; toggle: () => void } }) {
   const missing = values.filter((v) => v.missing || v.value === "not found").length;
-  const read = readings(values.filter((v) => !(v.missing || v.value === "not found"))).length;
+  const read = valueCards(values.filter((v) => !(v.missing || v.value === "not found"))).length;
   return (
     <div className="s1-xr-key" role="group" aria-label="Highlights on the document">
       <div className="s1-xr-key__top">
@@ -1494,26 +1495,6 @@ function nodeHeaderLabel(key: string, engagement: EngagementConfig): string {
   return engagement.facilities.find((f) => f.facilityId === fid)?.name ?? "Facility";
 }
 
-/**
- * One reading of a document can feed several data points: an electricity bill's kWh is
- * both Scope 2 location-based and market-based. Values with the same figure, from the same
- * spot, in the same review state are one card, reviewed together.
- */
-function readingKey(v: ReviewValue): string {
-  const at = v.span ? `${v.span.page}:${v.span.x.toFixed(3)},${v.span.y.toFixed(3)}` : (v.docAnchor ?? "");
-  return [v.documentId, v.whatItIs, v.value, v.unit, v.page, v.period, at, v.reviewState, v.missing ? "missing" : "", v.withdrawn ? "withdrawn" : ""].join("|");
-}
-
-function readings(values: ReviewValue[]): ReviewValue[][] {
-  const map = new Map<string, ReviewValue[]>();
-  for (const v of values) {
-    const key = readingKey(v);
-    const same = map.get(key);
-    if (same) same.push(v);
-    else map.set(key, [v]);
-  }
-  return [...map.values()];
-}
 
 /** The scopes a reading feeds, as chips: location- and market-based share one, whether they
  *  come as two values (the demo) or one value placed in both (a backend quantity). */

@@ -272,6 +272,8 @@ values.push(
     scope: "not_placed",
     value: "not found",
     unit: "",
+    // Not printed on the bill: the reviewer enters it or asks for it, never accepts it as read (W-13).
+    missing: true,
     requestPreselect: "missing_data",
     span: null,
     snippet: "Service period: 2025-09-01 to (not printed)",
