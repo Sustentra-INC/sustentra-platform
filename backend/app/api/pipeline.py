@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from backend.app.api.documents import failed_run_error
+from backend.app.api.engagement_access import body_guard
 from backend.app.api.s1_access import (
     evidence_free_or_own,
     org_of,
@@ -45,7 +46,8 @@ class LocalProcessDocumentRequest(BaseModel):
     persist_run: bool = True
 
 
-@router.post("/pipeline/local/process-document")
+@router.post("/pipeline/local/process-document",
+             dependencies=[Depends(body_guard("engagement_id", lambda b: b.get("engagement_id")))])
 def process_local_document(payload: LocalProcessDocumentRequest, user: CurrentUser = Depends(s1_writer)) -> dict:
     # Reads an arbitrary server-side path: a local-development tool only (SEC-001).
     if get_settings().is_production_like:

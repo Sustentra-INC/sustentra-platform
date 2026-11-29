@@ -173,7 +173,7 @@ def test_create_and_update_are_audited_without_values() -> None:
     call("PATCH", f"{BASE}/{created['id']}", body={"status": "archived"})
     rows = asyncio.run(_admin(
         "SELECT event_type, org_id, actor_user_id, target_id, metadata FROM audit_logs "
-        "WHERE target_type = 'engagement' ORDER BY created_at"))
+        "WHERE target_type = 'engagement' AND event_type <> 'engagement_member_added' ORDER BY created_at"))
     assert [r["event_type"] for r in rows] == ["engagement_created", "engagement_updated", "engagement_archived"]
     assert all(r["org_id"] == ORG_A and r["actor_user_id"] == A_MEMBER for r in rows)
     assert all(r["target_id"] == created["id"] for r in rows)
@@ -229,6 +229,9 @@ def test_other_org_cannot_see_or_change_it() -> None:
 
 def test_org_admin_and_member_share_their_orgs_engagements() -> None:
     created = create("a_admin")
+    # BE-9: an org member sees only the engagements they are on; the admin adds them first
+    assert call("PATCH", f"{BASE}/{created['id']}", "a_member", {"name": "Edited"}).status_code == 404
+    assert call("POST", f"{BASE}/{created['id']}/members", "a_admin", {"user_id": str(A_MEMBER)}).status_code == 201
     assert call("PATCH", f"{BASE}/{created['id']}", "a_member", {"name": "Edited"}).status_code == 200
 
 

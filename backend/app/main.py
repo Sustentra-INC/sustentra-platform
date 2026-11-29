@@ -14,6 +14,7 @@ from .api import (
     document_batches,
     documents,
     engagement_comments,
+    engagement_members,
     engagements,
     evidence,
     evidence_actions,
@@ -34,6 +35,7 @@ from .api import v1 as api_v1
 from .core.config import Settings, get_settings
 from .core.db import dispose_engine
 from .core.rate_limit import limiter
+from .api.engagement_access import engagement_guard
 from .core.s1_scope import bind_s1_scope
 from .core.security import JSONContentTypeMiddleware, OriginCheckMiddleware, UploadSizeLimitMiddleware
 
@@ -44,6 +46,7 @@ APP_TITLE = "Sustentra Evidence Extraction API"
 # /api/v1/* (prod via Caddy, NEXT_PUBLIC_BACKEND_API_URL=https://app.sustentra.com/api).
 S1_ROUTERS = (
     engagements.router,
+    engagement_members.router,  # BE-9
     documents.router,
     document_batches.router,
     processing_runs.router,
@@ -69,6 +72,9 @@ S1_ROUTERS = (
 # /v1/users, /v1/clients, /v1/audit-events) were removed in CLEANUP-001; /api/v1/auth
 # (AUTH-004..006) is the only auth.
 LEGACY_ROUTERS = S1_ROUTERS
+# Every S1 route: a signed-in user bound as the S1 scope, and (BE-9) access to the engagement the path names.
+# A route in any S1 router inherits both; a router that is not in S1_ROUTERS must declare engagement_guard.
+S1_DEPENDENCIES = (bind_s1_scope, engagement_guard)
 
 
 @asynccontextmanager
@@ -126,13 +132,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # SEC-001: every S1 route requires a session and is scoped to the caller's org
     # (api/s1_access.py).
     for router in S1_ROUTERS:
-        app.include_router(router, prefix="/api", dependencies=[Depends(bind_s1_scope)])
+        app.include_router(router, prefix="/api", dependencies=[Depends(d) for d in S1_DEPENDENCIES])
 
     # S1 routes at root /v1/*, for local development and existing tests only -
     # never mounted on staging/prod (Caddy does not route them there either).
     if not settings.is_production_like:
         for router in LEGACY_ROUTERS:
-            app.include_router(router, dependencies=[Depends(bind_s1_scope)])
+            app.include_router(router, dependencies=[Depends(d) for d in S1_DEPENDENCIES])
 
     return app
 

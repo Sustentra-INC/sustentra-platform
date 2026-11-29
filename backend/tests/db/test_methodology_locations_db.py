@@ -32,6 +32,9 @@ class _Upload:
         self.storage_service = _Storage(path)
         self.org = org
 
+    def get_document(self, document_id: str) -> None:  # BE-9's guard looks the document's engagement up
+        return None
+
     def list_documents(self, engagement_id: str) -> list[dict[str, Any]]:
         return [{"document_id": "doc-1", "org_id": self.org, "storage_uri": "x", "file_name": "statement.pdf"}]
 

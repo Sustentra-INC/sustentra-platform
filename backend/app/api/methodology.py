@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from backend.app.api import evidence as evidence_api
+from backend.app.api.engagement_access import body_guard
 from backend.app.api.s1_access import org_of, require_evidence, s1_writer, visible
 from backend.app.core.auth import CurrentUser
 
@@ -59,7 +60,9 @@ def _without_stale_fields(stored: dict[str, Any], user: CurrentUser) -> dict[str
                                  if not isinstance(f, dict) or str(f.get("review_decision_id")) not in stale]}
 
 
-@router.post("/methodology/s2/run")
+@router.post("/methodology/s2/run", dependencies=[Depends(body_guard(
+    "evidence_id", lambda b: (b.get("approved_evidence") or {}).get("evidence_id") if isinstance(
+        b.get("approved_evidence"), dict) else None))])
 def run_s2_methodology(payload: S2RunRequest, user: CurrentUser = Depends(s1_writer)) -> dict:
     # The approved evidence must belong to the caller's org. A payload without an
     # evidence id is rejected by the service's validation (400).

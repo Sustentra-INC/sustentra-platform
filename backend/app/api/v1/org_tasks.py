@@ -17,6 +17,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, R
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from ..engagement_access import require_engagement_access
 from ...core.db import get_db_session, get_sessionmaker_dependency
 from ...core.rate_limit import session_rate_limit
 from ...services import task_service as tasks
@@ -185,6 +186,11 @@ async def create_task(
     send_email: Sender,
 ) -> TaskResponse:
     _person(principal, org_id)
+    if payload.engagement_id is not None:  # BE-9: a member cannot attach a task to an engagement they cannot see
+        try:
+            await require_engagement_access(db, principal, payload.engagement_id)
+        except HTTPException:
+            raise HTTPException(status_code=422, detail="That engagement does not exist in this organization") from None
     link = None
     if payload.target is not None and payload.engagement_id is not None:
         link = await resolve_link(db, principal, str(payload.engagement_id), payload.target.kind, payload.target.item_id)

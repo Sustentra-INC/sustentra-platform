@@ -53,6 +53,8 @@ TOKENS = {
     "b_member": (uuid.UUID("bbbbbbbb-2222-0000-0000-0000000015e1"), ORG_B, "member@beta.test", "org_member"),
     "provider": (uuid.UUID("cccccccc-3333-0000-0000-0000000015e1"), None, "ops@sustentra.test", "provider_admin"),
 }
+# A real engagement the member is on (BE-9: a member reaches only the engagements they belong to).
+ENGAGEMENT = uuid.UUID("aaaaaaaa-5555-0000-0000-0000000015e1")
 BILL = b"Fuel Type: Natural Gas\nTotal Usage: 120 therms\nService Period: 01/01/2024 - 01/31/2024\n"
 
 
@@ -73,6 +75,9 @@ async def _seed() -> None:
         await _admin("INSERT INTO users (id, org_id, email, role) VALUES ($1, $2, $3, $4)", user_id, org_id, email, role)
         await _admin("INSERT INTO sessions (user_id, org_id, token_hash, created_at, expires_at, last_seen_at) "
                      "VALUES ($1, $2, $3, $4, $5, $4)", user_id, org_id, hash_token(token), now, now + timedelta(days=1))
+    await _admin("INSERT INTO engagements (id, org_id, name) VALUES ($1, $2, 'Runs')", ENGAGEMENT, ORG_A)
+    await _admin("INSERT INTO engagement_members (org_id, engagement_id, user_id) VALUES ($1, $2, $3)",
+                 ORG_A, ENGAGEMENT, TOKENS["a_member"][0])
 
 
 @pytest.fixture
@@ -91,7 +96,7 @@ def document(tmp_path: Path) -> Iterator[dict]:
     documents_api.configure_services(upload_service=uploads, pipeline_service=pipeline, storage_service=storage,
                                      run_repository=ProcessingRunRepository(engine))
     try:
-        yield uploads.upload_document(engagement_id="ENG-RUNS", file_name="bill.txt", content=BILL,
+        yield uploads.upload_document(engagement_id=str(ENGAGEMENT), file_name="bill.txt", content=BILL,
                                       mime_type="text/plain", document_role="source_evidence",
                                       uploaded_by="member@acme.test", org_id=str(ORG_A))
     finally:
@@ -139,9 +144,9 @@ def test_a_read_is_recorded_under_the_callers_organization(document: dict) -> No
     assert call("GET", path).json() == run
     assert call("GET", path, "b_member").status_code == 404  # RLS: another organization sees nothing
     assert call("GET", path, "provider").status_code == 200
-    listed = "/api/v1/engagements/ENG-RUNS/processing-runs"
+    listed = f"/api/v1/engagements/{ENGAGEMENT}/processing-runs"
     assert [r["run_id"] for r in call("GET", listed).json()["items"]] == [run["run_id"]]
-    assert call("GET", listed, "b_member").json()["items"] == []
+    assert call("GET", listed, "b_member").status_code == 404  # BE-9: not an engagement they are on
 
 
 def test_the_older_endpoint_records_its_read_too(document: dict) -> None:

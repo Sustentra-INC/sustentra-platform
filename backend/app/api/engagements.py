@@ -20,10 +20,11 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.app.api.engagement_access import require_engagement_access
 from backend.app.api.s1_access import s1_reader, s1_writer
 from backend.app.core.auth import CurrentUser
 from backend.app.core.db import get_db_session
-from backend.app.services import engagement_service
+from backend.app.services import engagement_member_service, engagement_service
 from backend.app.services.calculation_lines import assign_group_ids, check_new_lines
 from backend.app.services.engagement_recalculation_service import (
     setup_facilities,
@@ -218,6 +219,8 @@ async def _visible(db: AsyncSession, engagement_id: str, user: CurrentUser) -> d
     # RLS already hides other orgs' rows; the check below is the belt to its braces.
     if row is None or (not user.is_provider and str(row["org_id"]) != str(user.org_id)):
         raise _NOT_FOUND
+    # BE-9: an org member sees only the engagements they are a member of (404, never 403).
+    await require_engagement_access(db, user, row["id"])
     return row
 
 
@@ -296,8 +299,16 @@ async def list_engagements(
     db: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> EngagementListResponse:
     scope = org_id if user.is_provider else user.org_id
+<<<<<<< HEAD
     rows = await engagement_service.list_engagements(db, include_archived=include_archived, org_id=scope)
     return EngagementListResponse(items=[_out(row) for row in rows])
+=======
+    # BE-9: an org member's list holds only their engagements (one query, no per-row lookups).
+    rows = await engagement_service.list_engagements(
+        db, include_archived=include_archived, org_id=scope,
+        member_user_id=user.id if user.role == "org_member" else None)
+    return EngagementListResponse(items=[EngagementResponse(**row) for row in rows])
+>>>>>>> 4934caa0 (feat(be9): engagement access, org members see only the engagements they are on)
 
 
 @router.post("/engagements", response_model=EngagementResponse, status_code=201)
@@ -320,9 +331,22 @@ async def create_engagement(
         reporting_period_end=payload.reporting_period_end,
         settings=settings,
     )
+<<<<<<< HEAD
     await _audit(db, request, user, "engagement_created", row, sorted(payload.model_fields_set),
                  sorted(settings))
     return _out(row)
+=======
+    await _audit(db, request, user, "engagement_created", row, sorted(payload.model_fields_set))
+    if user.role == "org_member":  # BE-9: the creator can see what they made
+        await engagement_member_service.add_member(
+            db, org_id=user.org_id, engagement_id=row["id"], user_id=user.id, added_by=user.id)
+        await write_audit_event(
+            db, "engagement_member_added", org_id=row["org_id"], actor_user_id=user.id, actor_role=user.role,
+            target_type="engagement", target_id=str(row["id"]), request_id=getattr(request.state, "request_id", None),
+            ip_address=request.client.host if request.client else None, user_agent=request.headers.get("user-agent"),
+            metadata={"user_id": str(user.id), "access": "member", "reason": "creator"})
+    return EngagementResponse(**row)
+>>>>>>> 4934caa0 (feat(be9): engagement access, org members see only the engagements they are on)
 
 
 @router.get("/engagements/{engagement_id}", response_model=EngagementResponse)

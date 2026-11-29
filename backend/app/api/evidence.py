@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
+from backend.app.api.engagement_access import body_guard
 from pydantic import BaseModel
 
 from backend.app.api.s1_access import evidence_owned_by_caller, org_of, require_evidence, require_visible, s1_reader, s1_writer, visible
@@ -63,7 +64,8 @@ def get_evidence(evidence_id: str, user: CurrentUser = Depends(s1_reader)) -> di
     }
 
 
-@router.post("/evidence/{evidence_id}/approved-evidence/project")
+@router.post("/evidence/{evidence_id}/approved-evidence/project",
+             dependencies=[Depends(body_guard("engagement_id", lambda b: b.get("engagement_id")))])
 def project_approved_evidence(
     evidence_id: str,
     payload: ApprovedEvidenceProjectionRequest,
