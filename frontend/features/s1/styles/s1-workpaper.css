@@ -4651,6 +4651,14 @@ textarea.s1-mr-input { resize: vertical; line-height: var(--leading-body); }
 .s1-cp-head:focus-visible { outline: var(--focus-ring); outline-offset: calc(-1 * var(--focus-offset)); }
 .s1-cp-cat.is-open .s1-vw-box__chev { transform: rotate(90deg); }
 .s1-cp-figures { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--sp-2) var(--sp-4); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
+/* Below 64rem wide (1024 CSS pixels) the figures and the Difference chip take their own line under the title, so the
+   title row holds the title and the header's actions only. */
+@media (max-width: 64rem) {
+  .s1-cp-head { grid-template-columns: auto minmax(0, 1fr); row-gap: var(--sp-2); }
+  .s1-cp-figures { grid-column: 2; justify-content: flex-start; }
+  .s1-vw-box__headrow:has(> .s1-cp-head) { align-items: flex-start; }
+  .s1-vw-box__headrow:has(> .s1-cp-head) > .s1-notebtn { margin-block-start: var(--sp-1-5); }
+}
 .s1-cp-scroll { max-height: 32rem; overflow: auto; }
 .s1-cp-lines th { position: sticky; top: 0; z-index: 1; background: var(--sf-card); }
 .s1-cp-expanded > td { padding: 0; background: var(--sf-page); }
