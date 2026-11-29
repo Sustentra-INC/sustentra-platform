@@ -35,6 +35,7 @@ class LocalStorageService:
         evidence_id: str,
         document_id: str,
         owner: str | None = None,
+        kind: str = "document",
     ) -> dict:
         """Store an upload at ``[<owner>/]<engagement>/<evidence>/<document>/<file>``.
 
@@ -89,6 +90,11 @@ class LocalStorageService:
             "stored_file_name": final_file_name,
             "size_bytes": len(raw_bytes),
         }
+
+    def delete_upload(self, storage_uri: str) -> None:
+        """Remove a stored file (cleanup of bytes whose record was never written); a missing file is fine."""
+
+        self.resolve_storage_uri(storage_uri).unlink(missing_ok=True)
 
     def resolve_storage_uri(self, storage_uri: str) -> Path:
         if not isinstance(storage_uri, str) or not storage_uri.strip():

@@ -25,7 +25,7 @@ from backend.app.core.security import upload_too_large_detail
 from backend.app.repositories.document_chunk_repository import DocumentChunkRepository
 from backend.app.repositories.processing_run_repository import ProcessingRunRepository
 from backend.app.services.document_content_service import UnreadableContent, UnsupportedContent, document_content
-from backend.app.services.document_file_types import served_type
+from backend.app.services import file_renderer as renderer
 from backend.app.services.reviewed_evidence import mark_reread_items, reviews_for_latest_type
 from backend.app.services.document_processing_service import (
     STILL_READING_MESSAGE,
@@ -138,14 +138,14 @@ UPLOAD_IMAGE_TYPES = frozenset({"image/png", "image/jpeg", "image/tiff"})
 NOT_YET_READ_EXTENSIONS = frozenset({".msg"})
 
 
-def _unreadable_upload_detail(file_name: str) -> str:
+def unreadable_upload_detail(file_name: str) -> str:
     return (
         f"{file_name} can't be read here. Upload a PDF, Word (.docx), Excel (.xls or .xlsx), CSV or text file, "
         "an email (.eml), or a scan or photo (PNG, JPG or TIFF)."
     )
 
 
-def _is_readable_upload(file_name: str, mime_type: str | None) -> bool:
+def is_readable_upload(file_name: str, mime_type: str | None) -> bool:
     # Same detection the parser runs (extension first, then mime type), narrowed for images
     # to the formats the readers open.
     path = Path(file_name)
@@ -163,8 +163,8 @@ def _is_readable_upload(file_name: str, mime_type: str | None) -> bool:
 def _require_readable(file_name: str, mime_type: str | None) -> None:
     # A file no reader can open is refused before anything is stored, so it never becomes
     # blocked evidence.
-    if not _is_readable_upload(file_name, mime_type):
-        raise HTTPException(status_code=415, detail=_unreadable_upload_detail(file_name))
+    if not is_readable_upload(file_name, mime_type):
+        raise HTTPException(status_code=415, detail=unreadable_upload_detail(file_name))
 
 
 def _require_evidence_slot(evidence_id: str | None, user: CurrentUser, engagement_id: str) -> None:
@@ -363,21 +363,7 @@ def latest_extraction_result(document_id: str, user: CurrentUser = Depends(s1_re
     }
 
 
-# Served-file headers (S1-BE-001). The API's own CSP/X-Frame-Options win over the
-# proxy defaults (deploy/Caddyfile sets them with `?`), so only the preview can be
-# framed, and only by the app itself.
-_NO_STORE = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"}
-_DOWNLOAD_HEADERS = {
-    **_NO_STORE,
-    "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'; sandbox",
-    "X-Frame-Options": "DENY",
-}
-_PREVIEW_HEADERS = {**_NO_STORE, "X-Frame-Options": "SAMEORIGIN"}
-# Chrome refuses to render a PDF under a `sandbox` CSP; images get the full lockdown.
-_PREVIEW_CSP = {
-    "application/pdf": "frame-ancestors 'self'",
-    "image": "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'self'; sandbox",
-}
+_NO_STORE = renderer.NO_STORE
 
 
 def _stored_file(document_id: str, user: CurrentUser) -> tuple[dict, Path]:
@@ -400,50 +386,33 @@ def _stored_file(document_id: str, user: CurrentUser) -> tuple[dict, Path]:
     return document, path
 
 
-def _download_name(document: dict, path: Path) -> str:
-    name = str(document.get("file_name") or path.name)
-    return "".join(ch for ch in name if ch.isprintable()) or path.name
+# The renderer (services/file_renderer.py) serves documents and request-reply files alike; these are the documents' words.
+_RENDER_MESSAGES = {
+    renderer.NOT_PREVIEWABLE: "Preview is not available for this file type.",
+    renderer.NO_PAGES: "Pages are not available for this file type.",
+    renderer.PAGE_NOT_FOUND: "Page not found.",
+    renderer.PDF_UNREADABLE: "This PDF could not be opened.",
+    renderer.PAGE_UNRENDERABLE: "This PDF page could not be rendered.",
+}
+
+
+def _render_failed(exc: renderer.RenderError) -> HTTPException:
+    return HTTPException(status_code=exc.status, detail=_RENDER_MESSAGES[exc.reason])
 
 
 @router.get("/documents/{document_id}/download")
 def download_document(document_id: str, user: CurrentUser = Depends(s1_reader)) -> FileResponse:
     document, path = _stored_file(document_id, user)
-    return FileResponse(
-        path,
-        media_type=served_type(path, document.get("file_name")).media_type,
-        filename=_download_name(document, path),
-        content_disposition_type="attachment",
-        headers=_DOWNLOAD_HEADERS,
-    )
+    return renderer.download_response(path, document.get("file_name") or path.name)
 
 
 @router.get("/documents/{document_id}/preview")
 def preview_document(document_id: str, user: CurrentUser = Depends(s1_reader)) -> FileResponse:
     document, path = _stored_file(document_id, user)
-    kind = served_type(path, document.get("file_name"))
-    if not kind.previewable:
-        raise HTTPException(status_code=415, detail="Preview is not available for this file type.")
-    csp = _PREVIEW_CSP["application/pdf" if kind.media_type == "application/pdf" else "image"]
-    return FileResponse(
-        path,
-        media_type=kind.media_type,
-        filename=_download_name(document, path),
-        content_disposition_type="inline",
-        headers={**_PREVIEW_HEADERS, "Content-Security-Policy": csp},
-    )
-
-
-# Page images: the source pane shows a PDF page as a picture so the extracted value can be
-# outlined on it (a framed PDF cannot be drawn over). Images are served at their own size.
-_PAGE_ZOOM = 2.0  # about 144 dpi: sharp text without a heavy image
-_MAX_PAGES = 500
-
-
-def _pdf_page_count(path: Path) -> int:
-    import fitz  # PyMuPDF, already the PDF parser
-
-    with fitz.open(path) as pdf:
-        return int(pdf.page_count)
+    try:
+        return renderer.preview_response(path, document.get("file_name"))
+    except renderer.RenderError as exc:
+        raise _render_failed(exc) from exc
 
 
 @router.get("/documents/{document_id}/pages")
@@ -451,15 +420,10 @@ def document_pages(document_id: str, user: CurrentUser = Depends(s1_reader)) -> 
     """How many pages the source pane can show (an image is one page)."""
 
     document, path = _stored_file(document_id, user)
-    kind = served_type(path, document.get("file_name"))
-    if kind.media_type == "application/pdf":
-        try:
-            return {"pages": min(_pdf_page_count(path), _MAX_PAGES), "kind": "pdf"}
-        except Exception as exc:  # unreadable PDF: the pane falls back to the snippet
-            raise HTTPException(status_code=422, detail="This PDF could not be opened.") from exc
-    if kind.previewable:
-        return {"pages": 1, "kind": "image"}
-    raise HTTPException(status_code=415, detail="Pages are not available for this file type.")
+    try:
+        return renderer.pages(path, document.get("file_name"))
+    except renderer.RenderError as exc:
+        raise _render_failed(exc) from exc
 
 
 @router.get("/documents/{document_id}/pages/{page}/image")
@@ -467,25 +431,10 @@ def document_page_image(document_id: str, page: int, user: CurrentUser = Depends
     """One page as a PNG (PDF), or the uploaded image itself (page 1)."""
 
     document, path = _stored_file(document_id, user)
-    kind = served_type(path, document.get("file_name"))
-    headers = {**_NO_STORE, "Content-Security-Policy": _PREVIEW_CSP["image"]}
-    if kind.media_type != "application/pdf":
-        if not kind.previewable or page != 1:
-            raise HTTPException(status_code=404, detail="Page not found.")
-        return FileResponse(path, media_type=kind.media_type, headers=headers)
-    import fitz
-
     try:
-        with fitz.open(path) as pdf:
-            if page < 1 or page > min(pdf.page_count, _MAX_PAGES):
-                raise HTTPException(status_code=404, detail="Page not found.")
-            pixmap = pdf[page - 1].get_pixmap(matrix=fitz.Matrix(_PAGE_ZOOM, _PAGE_ZOOM), alpha=False)
-            png = pixmap.tobytes("png")
-    except HTTPException:
-        raise
-    except Exception as exc:
-        raise HTTPException(status_code=422, detail="This PDF page could not be rendered.") from exc
-    return Response(content=png, media_type="image/png", headers=headers)
+        return renderer.page_image_response(path, document.get("file_name"), page)
+    except renderer.RenderError as exc:
+        raise _render_failed(exc) from exc
 
 
 @router.get("/documents/{document_id}/content")
