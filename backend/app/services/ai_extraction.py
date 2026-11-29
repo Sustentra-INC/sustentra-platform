@@ -59,7 +59,7 @@ from pydantic import BaseModel, ConfigDict, create_model
 
 from backend.app.adapters.llm.base import MAX_RETRIES, REQUEST_TIMEOUT_S, LlmClient
 from backend.app.core.config import Settings, get_settings
-from backend.app.services import ai_record_fill, ai_usage
+from backend.app.services import ai_read_cache, ai_record_fill, ai_usage
 from backend.app.services import document_parts as dp
 from backend.app.services import printed_numbers as pn
 from backend.app.services.ai_locator import (
@@ -560,9 +560,28 @@ class AiExtraction:
         if not settings.ai_suggestions_enabled or not org_id or extraction_result.get("halt_reason"):
             return AssistOutcome(extraction_result)
         try:
-            return self._assist(settings, parser_output, extraction_result, extraction_targets, canonical_type_id,
-                                file_name, org_id, engagement_id, self._clock() if started is None else started,
-                                gap_targets, independent)
+            shown = [canonical_type_id, file_name, [[ln.alias, ln.text] for ln in row_lines(parser_output)],
+                     [[i.get("record_index"), i.get("field_name"), i.get("normalized_value"), i.get("unit")]
+                      for i in extraction_result.get("items") or []]]
+            key = ai_read_cache.digest(FEATURE, settings, shown)
+            ids = {"document_id": str(extraction_result.get("document_id") or ""),
+                   "evidence_id": str(extraction_result.get("evidence_id") or "")}
+            kept = ai_read_cache.lookup(org_id, FEATURE, key, ids["document_id"] or None) if shown[2] and not independent else None
+            if kept is not None:  # the same text was read for a request's file: Sustentra's AI is not asked again
+                data = ai_read_cache.rename(kept, kept.get("ids") or {}, ids)
+                return AssistOutcome({**extraction_result, **data["result"]}, list(data.get("warnings") or []),
+                                     int(data.get("suggested") or 0), dict(data.get("dropped") or {}), 0,
+                                     int(data.get("windows_read") or 0), None)
+            outcome = self._assist(settings, parser_output, extraction_result, extraction_targets, canonical_type_id,
+                                   file_name, org_id, engagement_id, self._clock() if started is None else started,
+                                   gap_targets, independent)
+            if shown[2] and not independent and outcome.not_read is None and outcome.windows_read \
+                    and not any(str(w).startswith(UNAVAILABLE) for w in outcome.warnings):
+                result = {k: v for k, v in outcome.result.items() if k not in ids}
+                ai_read_cache.store(org_id, FEATURE, key, {
+                    "ids": ids, "result": result, "warnings": outcome.warnings, "suggested": outcome.suggested,
+                    "dropped": outcome.dropped, "windows_read": outcome.windows_read})
+            return outcome
         except Exception as exc:  # the pipeline must go on; the type only is logged
             logger.warning("ai extraction: failed (%s)", type(exc).__name__)
             return AssistOutcome(extraction_result, [f"{UNAVAILABLE}: Sustentra's AI could not be used to read the values."])

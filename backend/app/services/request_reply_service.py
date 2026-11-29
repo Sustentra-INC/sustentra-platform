@@ -36,6 +36,7 @@ from backend.app.services.request_service import Activity, actor_of
 from backend.app.services.upload_validation import CheckedFile
 
 KIND = "ask"
+SYSTEM = "system"  # author_kind of a line the app writes in the thread (BE-7: a file saved, a document replaced)
 MAX_BODY = 10000
 MAX_RAW_BODY = 64 * 1024  # abuse bound on the untrimmed text; the real limit is MAX_BODY after the trim
 MAX_FILES = 10
@@ -179,8 +180,8 @@ async def activity(db: AsyncSession, engagement_id: Any, ask_ids: Sequence[str] 
     rows = await db.execute(
         text("SELECT r.ask_id, r.author_kind, r.created_at, "
              "(SELECT count(*) FROM request_reply_files f WHERE f.reply_id = r.id) AS file_count "
-             "FROM request_replies r WHERE r.engagement_id = :eid AND r.deleted_at IS NULL"),
-        {"eid": engagement_id},
+             "FROM request_replies r WHERE r.engagement_id = :eid AND r.deleted_at IS NULL AND r.author_kind <> :system"),
+        {"eid": engagement_id, "system": SYSTEM},
     )
     grouped: dict[str, list[dict[str, Any]]] = {}
     for row in rows.mappings():
@@ -281,6 +282,21 @@ async def add_reply(
     return _reply_shape(dict(reply), stored)
 
 
+async def add_system_line(db: AsyncSession, engagement: Mapping[str, Any], ask_id: str, text_: str,
+                          actor_name: str) -> dict[str, Any]:
+    """A line the app writes in the thread ("Saved to <path> by <name>"): ``author_kind`` system, no author user (nobody
+    can delete it), ``author_name`` the person it is about. It is not a reply: it never changes the request's status or
+    its reply counts (``activity`` leaves it out)."""
+
+    row = (await db.execute(
+        text("INSERT INTO request_replies (org_id, engagement_id, ask_id, author_user_id, author_name, author_kind, "
+             f"body) VALUES (:org, :eid, :ask, NULL, :name, :kind, :body) RETURNING {_REPLY_COLUMNS}"),
+        {"org": engagement["org_id"], "eid": engagement["id"], "ask": ask_id, "name": actor_name[:200],
+         "kind": SYSTEM, "body": text_[:MAX_BODY]},
+    )).mappings().one()
+    return _reply_shape(dict(row), [])
+
+
 async def delete_reply(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUser, ask_id: str, reply_id: str, *,
                        meta: Mapping[str, Any]) -> dict[str, Any]:
     """Tombstone a reply: its author only (403 ``not_author``). Deleting a deleted reply changes nothing."""
@@ -313,7 +329,8 @@ async def file_of(db: AsyncSession, engagement: Mapping[str, Any], ask_id: str, 
 
     rid, fid = _uuid(reply_id, "file_not_found"), _uuid(file_id, "file_not_found")
     row = (await db.execute(
-        text("SELECT f.id, f.reply_id, f.file_name, f.content_type, f.size_bytes, f.page_count, f.storage_key "
+        text("SELECT f.id, f.reply_id, f.file_name, f.content_type, f.size_bytes, f.page_count, f.storage_key, "
+             "f.sha256, f.read_result "
              "FROM request_reply_files f JOIN request_replies r ON r.id = f.reply_id "
              "WHERE f.id = :fid AND f.reply_id = :rid AND f.engagement_id = :eid AND r.engagement_id = :eid "
              "AND r.ask_id = :ask AND r.deleted_at IS NULL"),
