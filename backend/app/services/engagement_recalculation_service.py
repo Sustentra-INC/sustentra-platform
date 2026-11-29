@@ -87,6 +87,7 @@ PLACEMENT_SOURCES = ("stationary_combustion", "mobile_combustion", "purchased_el
 # {it} / {them} / {its} follow the number of records.
 NOT_ON_A_LINE_WHY = {
     "not_on_a_line": "the document is not on a calculation line",
+    "in_general": "the document is in General, which feeds no calculation",
     "awaiting_reread": "the document was moved onto a line of another type and has not been read as that type yet",
     "no_calculation_line": "no calculation line exists for it yet",
     "no_vehicle_group": "no vehicle group is set up",
@@ -98,6 +99,7 @@ NOT_ON_A_LINE_WHY = {
 }
 NOT_ON_A_LINE_HINT = {
     "not_on_a_line": "Place {them} in Evidence.",
+    "in_general": "Move {them} from General onto a calculation line in Evidence.",
     "awaiting_reread": "Re-read in Evidence.",
     "no_calculation_line": "Answer the fuel or energy type question in Evidence.",
     "no_vehicle_group": "Add {it} in Setup.",
@@ -108,6 +110,11 @@ NOT_ON_A_LINE_HINT = {
     "facility_ambiguous": "Choose the facility in Evidence.",
     "facility_suggested_not_confirmed": "Confirm the suggested facility in Evidence.",
 }
+
+
+# The roll-up source of each General folder (the folder the document sits in, not its type); none for the others.
+GENERAL_SOURCE = {"stationary": "stationary_combustion", "mobile": "mobile_combustion",
+                  "fugitive": "fugitive_refrigerants", "purchased_energy": "purchased_electricity"}
 
 
 def not_on_a_line_hint(reason: str, count: int) -> str:
@@ -687,12 +694,16 @@ class EngagementRecalculationService:
         awaiting.extend(extra_awaiting)
         # Accepted values on no line leave their category incomplete: never a clean difference beside them.
         left_out = self._uncounted_values(off_line, filing, decisions, inputs, period)
+        in_general = left_out.pop("general_documents")
         for (category, reason), count in left_out.pop("by_category").items():
+            names = in_general.get((category, reason))
             needs_input.append({
                 "kind": "not_on_a_line", "key": f"not_on_a_line:{category}:{reason}",
                 **({"category": category} if category != "None" else {}),
                 "message": f"{count} accepted {'record' if count == 1 else 'records'} not counted in this category: "
-                           f"{NOT_ON_A_LINE_WHY[reason]}. {not_on_a_line_hint(reason, count)}"})
+                           f"{NOT_ON_A_LINE_WHY[reason]}"
+                           + (f" ({', '.join(names[:5])}{f' and {len(names) - 5} more' if len(names) > 5 else ''})" if names else "")
+                           + f". {not_on_a_line_hint(reason, count)}"})
 
         # A statement of account kept beside invoices it does not add up with may count the same usage twice:
         # an open item, so the category is never shown as complete.
@@ -961,21 +972,31 @@ class EngagementRecalculationService:
         entries: dict[tuple[str, str], dict[str, Any]] = {}
         by_category: Counter[tuple[str, str]] = Counter()
         types: dict[str, str] = {}
+        general_documents: dict[tuple[str, str], set[str]] = {}
         for record in records:
             if cl.tally([record])["accepted"] == 0 or (record.document_id, record.label) in outside:
                 continue
             reason = self._off_line_reason(record, filing, decisions, group_count)
+            slot = filing.slot_of.get(id(record)) if filing is not None else None
+            folder = slot.target if slot is not None and slot.target in cl.GENERAL_TARGETS else None
             entry = entries.setdefault((record.document_id, reason), {
                 "document_id": record.document_id, "file_name": record.file_name or record.document_id,
                 "reason": reason, "accepted_records": 0})
             entry["accepted_records"] += 1
             types.setdefault(record.document_id, record.canonical_type_id)
+            if folder is not None and reason == "not_on_a_line":  # the folder it sits in, not the document's type
+                source = str(GENERAL_SOURCE.get(folder.removesuffix(cl.GENERAL_SUFFIX)))
+                by_category[(source, "in_general")] += 1
+                general_documents.setdefault((source, "in_general"), set()).add(
+                    str(record.file_name or record.document_id))
+                continue
             by_category[(str(rollup_category(record.canonical_type_id, record.best("energy_type"))), reason)] += 1
         documents = sorted(entries.values(), key=lambda d: (str(d["file_name"]).casefold(), d["document_id"], d["reason"]))
         listed = {d["document_id"]: d for d in documents}
         return {
             "accepted_records": sum(d["accepted_records"] for d in documents), "documents": documents,
             "by_category": dict(by_category),
+            "general_documents": {k: sorted(v, key=str.casefold) for k, v in general_documents.items()},
             "excluded": [{"document_id": doc, "record": d["file_name"], "canonical_type_id": types[doc], "period": "",
                           "reason": "not_on_a_calculation_line"} for doc, d in listed.items()],
         }

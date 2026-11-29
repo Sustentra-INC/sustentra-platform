@@ -64,9 +64,10 @@ CATEGORIES: tuple[tuple[str, str, str], ...] = (  # (key, label, scope)
 )
 # The General folder of each emission category (no specific fuel or gas): a fixed place under the category, always there,
 # listed last. A document filed there is a supporting document like any other (its values are reviewed), but it is not a
-# calculation line: nothing in it feeds a calculation until it is moved onto a line. In the recalculation it is a place
-# like a block, so its records are reported under ``unplaced`` ("moved_to_another_place") and the category totals,
-# which come from the ledger and not from where a document is filed, do not change.
+# calculation line: nothing in it feeds a calculation until it is moved onto a line. A value counts only when its document
+# is on a line, so a document moved from a line into General stops counting in its category until it is moved back. The
+# recalculation says so (an open item naming General and the documents) and reports its records under ``unplaced``
+# ("moved_to_another_place"): nothing is dropped without a trace.
 GENERAL_LABEL = "General"
 GENERAL_SUFFIX = ":general"
 
