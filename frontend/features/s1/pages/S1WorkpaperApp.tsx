@@ -109,6 +109,8 @@ import { askStatus, EMPTY_LAYOUT, type RequestLayout, type RequestSources } from
 import { SEED_THREADS, type RequestThreads } from "../requests/threads";
 import { markReplaced, requestArrivals } from "../requests/arrivals";
 import type { NoteThreads } from "../notes/notes";
+import type { SignOffs } from "../signoff/signoffs";
+import { SignOffContext, type SignOffContextValue } from "../components/SignOff";
 import { NotesContext, type NotesContextValue } from "../components/Notes";
 import { initials as personInitials } from "../utils/personAvatar";
 import { clearDemoFiles, fileBlob } from "../requests/threadFiles";
@@ -296,6 +298,9 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   // Internal notes on Methodology review and Verification (W-09), per engagement. The demo saves them with its state.
   // TODO(backend): store notes with their history per target, see W-12. Live mode keeps them in this state only.
   const [noteThreads, setNoteThreads] = useState<Record<string, NoteThreads>>(() => persisted?.notes ?? {});
+  // Reviewer sign-offs (W-10), per engagement, with their history. The demo saves them with its state.
+  // TODO(backend): store reviewer sign-offs with their history, see W-12. Live mode keeps them in this state only.
+  const [signOffs, setSignOffs] = useState<Record<string, SignOffs>>(() => persisted?.signOffs ?? {});
   const awaitingReview = requests.asks.filter((a) => askStatus(a, threadsHere[a.id]) === "awaiting_review").length;
 
   // Findings and examination states are saved per engagement (backend mode). Requests are not:
@@ -342,6 +347,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       requestThreads,
       arrivalsDismissed,
       notes: noteThreads,
+      signOffs,
     });
   }, [
     dataMode,
@@ -358,6 +364,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     requestThreads,
     arrivalsDismissed,
     noteThreads,
+    signOffs,
   ]);
 
 
@@ -1160,9 +1167,15 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     onChange: (update) =>
       setNoteThreads((cur) => ({ ...cur, [engagement.engagementId]: update(cur[engagement.engagementId] ?? {}) })),
   };
+  const signOffContext: SignOffContextValue = {
+    signOffs: signOffs[engagement.engagementId] ?? {},
+    me: { name: notesContext.me.name, initials: notesContext.me.initials },
+    onChange: (update) => setSignOffs((cur) => ({ ...cur, [engagement.engagementId]: update(cur[engagement.engagementId] ?? {}) })),
+  };
 
   return (
     <NotesContext.Provider value={notesContext}>
+    <SignOffContext.Provider value={signOffContext}>
     <main className="s1-app">
       <S1Chrome
         engagement={engagement}
@@ -1526,6 +1539,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
         ) : null}
       </S1Chrome>
     </main>
+    </SignOffContext.Provider>
     </NotesContext.Provider>
   );
 }

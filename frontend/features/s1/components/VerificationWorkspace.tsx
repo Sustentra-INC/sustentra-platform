@@ -61,6 +61,7 @@ import {
 import type { VerificationStore } from "../verification/verificationStore";
 import { InfoTip } from "./InfoTip";
 import { NoteButton } from "./Notes";
+import { SignOffControl } from "./SignOff";
 import { VerificationSource } from "./VerificationSource";
 
 /**
@@ -374,6 +375,7 @@ function BoxPanel({
             </span>
           </span>
         </button>
+        {box.key !== "biogenic" ? <SignOffControl target={`verification:box:${box.key}`} name={box.title} compact /> : null}
         <NoteButton target={{ screen: "verification", key: `box:${box.key}` }} name={box.title} />
       </div>
       {open ? (

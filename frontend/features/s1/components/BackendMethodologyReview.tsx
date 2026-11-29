@@ -21,6 +21,7 @@ import {
 } from "../api/methodologyReview";
 import { InfoTip } from "./InfoTip";
 import { NoteButton } from "./Notes";
+import { SignOffControl } from "./SignOff";
 
 /**
  * Methodology review in backend mode: what the client's reports state about the inventory
@@ -460,6 +461,7 @@ export function BackendMethodologyReview({
             {prefilling ? "Reading the reports…" : "Read the client's reports with Claude"}
           </button>
           {aiOff ? <span className="s1-mb-ai">{aiOff}</span> : null}
+          <SignOffControl target="methodology:page" name="Methodology review" />
         </span>
       </header>
 

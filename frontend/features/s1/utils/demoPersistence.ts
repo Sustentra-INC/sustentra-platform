@@ -21,6 +21,7 @@ import type { RequestThreads } from "../requests/threads";
 const KEY = "sustentra-demo-v1";
 
 import type { NoteThreads } from "../notes/notes";
+import type { SignOffs } from "../signoff/signoffs";
 
 export interface DemoSnapshot {
   /** 3: the demo runs the staging screens with review decisions in the fixtures (13 Nov 2026);
@@ -44,6 +45,8 @@ export interface DemoSnapshot {
   arrivalsDismissed?: Record<string, string[]>;
   /** Internal notes on Methodology review and Verification, per engagement (W-09). */
   notes?: Record<string, NoteThreads>;
+  /** Reviewer sign-offs with their history, per engagement (W-10). */
+  signOffs?: Record<string, SignOffs>;
 }
 
 export function loadDemoState(): DemoSnapshot | null {
