@@ -24,7 +24,7 @@ from backend.app.api.engagement_access import require_engagement_access
 from backend.app.api.s1_access import s1_reader, s1_writer
 from backend.app.core.auth import CurrentUser
 from backend.app.core.db import get_db_session
-from backend.app.services import engagement_member_service, engagement_service
+from backend.app.services import category_lock, engagement_member_service, engagement_service
 from backend.app.services.calculation_lines import assign_group_ids, check_new_lines
 from backend.app.services.engagement_recalculation_service import (
     setup_facilities,
@@ -57,6 +57,7 @@ SETTINGS_KEYS = frozenset(
         "dataScope",
         "assuranceStandard",
         "materialityThreshold",
+        "enabledCategories",  # BE-14: emission categories not listed are locked; null/absent = all enabled
         "recalculation",
         # Calculation lines reviewers added on the Evidence page (the system's own lines are
         # never stored here). See services/calculation_lines.py.
@@ -156,7 +157,9 @@ class EngagementUpdate(BaseModel):
 def _out(row: dict[str, Any]) -> "EngagementResponse":
     """The engagement as the API answers: old settings shapes read as the new ones (BE-1)."""
 
-    return EngagementResponse(**{**row, "settings": present_settings(row.get("settings"), row["id"])})
+    settings = present_settings(row.get("settings"), row["id"])
+    return EngagementResponse(**{**row, "settings": settings, "enabledCategories": category_lock.enabled_categories(settings),
+                                 "categories": category_lock.categories_view(settings)})
 
 
 class EngagementResponse(BaseModel):
@@ -168,6 +171,9 @@ class EngagementResponse(BaseModel):
     reporting_period_end: date | None
     status: str
     settings: dict[str, Any]
+    # BE-14: the emission category lock (null = every category enabled) and the derived list the page draws
+    enabledCategories: list[str] | None = None
+    categories: list[dict[str, Any]] = Field(default_factory=list)
     created_by: uuid.UUID | None
     created_at: datetime
     updated_at: datetime

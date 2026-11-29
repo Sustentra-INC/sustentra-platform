@@ -24,6 +24,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.security.passwords import EMAIL_RE
+from backend.app.services import category_lock
 
 MAX_CONTACTS = 25
 MAX_TEAM = 50
@@ -408,6 +409,15 @@ def _normalize(settings: dict[str, Any], stored: dict[str, Any] | None, engageme
             del out["materialityThreshold"]
         elif not (isinstance(raw, str) and raw == stored.get("materialityThreshold")):  # unchanged: kept verbatim
             out["materialityThreshold"] = _materiality_text(parse_materiality(raw))
+    if "enabledCategories" in out:  # BE-14: null or absent = all enabled
+        try:
+            enabled = category_lock.normalize(out["enabledCategories"], stored.get("enabledCategories"))
+        except category_lock.EnabledCategoriesError as exc:
+            raise SetupSettingsError(exc.code) from exc
+        if enabled is None:
+            del out["enabledCategories"]
+        else:
+            out["enabledCategories"] = enabled
     return out, check_users
 
 

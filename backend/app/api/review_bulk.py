@@ -9,8 +9,9 @@ click on each value: the same candidate, the same record and the same audit even
 ``PUT /v1/evidence/{id}/fields/{field}/review`` (``ReviewDecisionService``), plus one summary event,
 ``review_values_bulk_accepted``.
 
-Which values: the ones the document-review screen shows (``services/review_bulk_service.py``). Refused: a document
-set aside (409 ``document_set_aside``), a Block 1 reference document (409 ``reference_document``), a document still
+Which values: the ones the document-review screen shows (``services/review_bulk_service.py``). A document placed in
+a locked emission category (BE-14) is not refused: every value with no decision is left, reason ``category_locked``.
+Refused: a document set aside (409 ``document_set_aside``), a Block 1 reference document (409 ``reference_document``), a document still
 being read (409 ``document_processing``), an archived engagement (409 ``engagement_archived``), another org's
 engagement or document (404).
 
@@ -38,7 +39,7 @@ from backend.app.core.auth import CurrentUser
 from backend.app.core.db import get_db_session
 from backend.app.repositories.s1_postgres import EvidenceOwnedElsewhere, is_lock_timeout
 from backend.app.services import calculation_lines as cl
-from backend.app.services import engagement_service
+from backend.app.services import category_lock, engagement_service
 from backend.app.services.review_bulk_service import Plan, plan_accept_all
 from backend.app.services.review_decision_service import AuditContext, CountChanged
 
@@ -135,10 +136,13 @@ async def _checked_document(db: AsyncSession, engagement: dict[str, Any], user: 
 
 
 def _plan(state: Any, results: list[dict[str, Any]], decisions: list[dict[str, Any]], user: CurrentUser,
-          include_flagged: bool, field_keys: list[str] | None) -> Plan:
+          include_flagged: bool, field_keys: list[str] | None, engagement: dict[str, Any]) -> Plan:
+    # BE-14: a document placed in a locked emission category has nothing accepted in bulk (each value is skipped)
+    locked = category_lock.locked_in_slots(engagement.get("settings"), [s.target for s in state.slots]) is not None
     return plan_accept_all(
         results, visible(decisions, user), include_flagged=include_flagged, field_keys=field_keys,
-        document_id=state.document_id, evidence_id=str(state.document.get("evidence_id") or "") or None)
+        document_id=state.document_id, evidence_id=str(state.document.get("evidence_id") or "") or None,
+        locked=locked)
 
 
 @router.get("/engagements/{engagement_id}/documents/{document_id}/accept-all/preview")
@@ -156,7 +160,7 @@ async def accept_all_preview(
     engagement = await _visible_engagement(db, engagement_id, user, writing=False)
     state, results = await _checked_document(db, engagement, user, document_id)
     plan = _plan(state, results, reviews_api.current_service().list_by_document(document_id), user,
-                 include_flagged, field_keys)
+                 include_flagged, field_keys, engagement)
     # a value whose record cannot be built is left by the POST as ``invalid``: the preview says so too
     service = reviews_api.current_service()
     records, unbuildable = service.prepare_accepts(plan.accept, user.email or "preview", None)
@@ -207,7 +211,7 @@ async def accept_all(
 
     def plan(decisions: list[dict[str, Any]]) -> Plan:
         # called with the decisions as read under the document's lock
-        return _plan(state, results, decisions, user, body.include_flagged, body.field_keys)
+        return _plan(state, results, decisions, user, body.include_flagged, body.field_keys, engagement)
 
     try:
         records, skipped = reviews_api.current_service().accept_document(

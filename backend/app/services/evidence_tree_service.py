@@ -17,7 +17,7 @@ from backend.app.domain import fuel_units
 from backend.app.reference.emission_factor_loader import EmissionFactorReference, default_emission_factor_reference
 from backend.app.services import ai_facility
 from backend.app.services import calculation_lines as cl
-from backend.app.services import evidence_cache, request_origin
+from backend.app.services import category_lock, evidence_cache, request_origin
 from backend.app.services.document_reads import DocumentReads, gc_paused
 from backend.app.services.engagement_recalculation_service import (
     EngagementRecalculationService,
@@ -232,10 +232,12 @@ class EvidenceTreeService:
             out = line.to_dict()
             read_as = cl.line_type_id(line)  # a document of another type moved here is read again as this
             out["read_as_id"], out["read_as"] = read_as, cl.type_name(read_as)
+            out["locked"] = line.category in locked  # BE-14
             if line.created_by_user:
                 out["created_by_name"] = (creator_names or {}).get(str(line.created_by)) if line.created_by else None
             return out
 
+        locked = category_lock.locked_set(engagement.get("settings"))
         loaded = loaded or self.load(engagement, can_see, decisions)
         by_key = {line.key: line for line in loaded.lines}
         shown_lines = [ln for ln in loaded.lines if facility_id is None or ln.facility_id == facility_id]
@@ -317,7 +319,7 @@ class EvidenceTreeService:
                             (creator_names or {}).get(str(first.created_by)) if first.created_by else None)
                 general_key = cl.general_target(category)
                 categories.append({
-                    "category": category, "label": label,
+                    "category": category, "label": label, "locked": category in locked,
                     "counts": counts_of([*(ln.key for ln in in_category), general_key]),
                     "pendingFromRequests": pending_of([*(ln.key for ln in in_category), general_key]),
                     "level2s": [{k: level2[k] for k in ("level2", "label", "counts", "pendingFromRequests", "lines",

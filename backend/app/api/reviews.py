@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import anyio.from_thread
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.api.documents import current_upload_service
 from backend.app.api.s1_access import (
@@ -14,11 +16,13 @@ from backend.app.api.s1_access import (
     visible,
 )
 from backend.app.core.auth import CurrentUser
+from backend.app.core.db import get_db_session
 
 from sqlalchemy.exc import DBAPIError
 
 from backend.app.repositories import s1_stores
 from backend.app.repositories.s1_postgres import is_lock_timeout
+from backend.app.services import category_lock, engagement_service
 from backend.app.services.audit_log import write_audit_event_in_own_transaction
 from backend.app.services.review_decision_service import AuditContext, ReviewDecisionService
 from backend.app.services.reviewed_evidence import mark_review_targets, reviews_for_latest_type
@@ -77,6 +81,29 @@ def _latest_run_id(evidence_id: str, document_id: str) -> str | None:
         return None
 
 
+async def _refuse_if_locked(db: AsyncSession, document: dict, decision: str, user: CurrentUser) -> None:
+    """BE-14: accepting or editing a value creates a number, so it is refused (409 ``category_locked``) while the
+    document is placed in a locked emission category. Rejecting and asking for more evidence stay allowed."""
+
+    engagement_id = document.get("engagement_id")
+    if decision not in ("accepted", "edited") or not engagement_id:
+        return
+    engagement = await engagement_service.get_engagement(db, str(engagement_id))
+    if engagement is None or (not user.is_provider and str(engagement["org_id"]) != str(user.org_id)):
+        return  # the engagement guard and the lookups above answer for these
+    settings = engagement.get("settings")
+    if not category_lock.locked_set(settings):
+        return
+    from backend.app.api import evidence_tree as tree_api  # imports the engagement routes: not at the top
+
+    service = tree_api._service()
+    stamp = await service.cache_stamp(db, engagement)
+    loaded, _decisions = await tree_api.loaded_for(db, engagement, user, service, stamp)
+    state = next((d for d in loaded.docs if d.document_id == document.get("document_id")), None)
+    if state is not None:
+        category_lock.require_targets_unlocked(settings, [slot.target for slot in state.slots])
+
+
 @router.put("/evidence/{evidence_id}/fields/{field_name}/review")
 def review_field(
     evidence_id: str,
@@ -84,6 +111,7 @@ def review_field(
     payload: ReviewDecisionRequest,
     request: Request,
     user: CurrentUser = Depends(s1_writer),
+    db: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> dict:
     candidate = payload.candidate
     if not isinstance(candidate, dict):
@@ -115,6 +143,7 @@ def review_field(
     if document is None:
         raise HTTPException(status_code=404, detail="Document not found.")
     reviewer_id = user.email
+    anyio.from_thread.run(_refuse_if_locked, db, document, payload.decision, user)  # this thread is a worker's
 
     reviewed_value = (
         payload.reviewed_value if payload.reviewed_value is not None else payload.approved_value
