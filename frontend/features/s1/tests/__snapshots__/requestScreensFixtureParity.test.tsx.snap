@@ -12,7 +12,7 @@ exports[`request screens: fixture parity > draws Coverage & requests as it alway
         class="s1-ws-header__id"
       >
         <h1>
-          Coverage & requests
+          Requests
         </h1>
         <span
           class="s1-infotip"

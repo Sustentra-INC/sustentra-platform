@@ -676,7 +676,7 @@ function WorkspaceHeader({
   return (
     <header className="s1-ws-header s1-ws-top">
       <div className="s1-ws-header__id">
-        <h1>Evidence</h1>
+        <h1>Supporting documents</h1>
         <span className="s1-ws-top__total">
           {total} {total === 1 ? "document" : "documents"}
         </span>

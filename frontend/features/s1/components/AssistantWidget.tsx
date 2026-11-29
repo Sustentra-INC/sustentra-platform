@@ -31,7 +31,7 @@ const PAGE_BRIEF: Partial<Record<NavKey, { title: string; points: string[] }>> =
     ],
   },
   setup: {
-    title: "Setup defines what the engagement covers.",
+    title: "Engagement setup defines what the engagement covers.",
     points: [
       "Client, reporting period, regulation (California SB 253) and methodology (GHG Protocol).",
       "Three facilities: Tualatin Plant, Kent Cannery, Modesto Bottling.",
@@ -41,12 +41,12 @@ const PAGE_BRIEF: Partial<Record<NavKey, { title: string; points: string[] }>> =
   upload: {
     title: "Upload brings the client's documents in.",
     points: [
-      "Each file becomes a row in the Evidence workspace as it is read.",
+      "Each file becomes a row in Supporting documents as it is read.",
       "The prepared electricity invoice is the one already staged for the demo.",
     ],
   },
   evidence: {
-    title: "The Evidence workspace is every document held.",
+    title: "Supporting documents holds every document.",
     points: [
       "Grouped by document type per facility; the group headers are collapsible.",
       "Each row shows facility, type, processing state (Extracted / Blocked / Extracting) and any issue.",
@@ -68,7 +68,7 @@ const PAGE_BRIEF: Partial<Record<NavKey, { title: string; points: string[] }>> =
     ],
   },
   results: {
-    title: "Verification results is the workpaper: reported vs recomputed.",
+    title: "Verification is the workpaper: reported vs recomputed.",
     points: [
       "Total emissions 13,540 tCO₂e; materiality threshold 677 tCO₂e (5%).",
       "Identified misstatement 179 tCO₂e; uncorrected exceptions 165 tCO₂e (below threshold).",
@@ -77,7 +77,7 @@ const PAGE_BRIEF: Partial<Record<NavKey, { title: string; points: string[] }>> =
     ],
   },
   output: {
-    title: "Output is the assurance deliverable.",
+    title: "Findings and conclusions is the assurance deliverable.",
     points: [
       "An independent limited-assurance statement with verified emissions by scope.",
       "Plus the corrections register, evidence basis and sign-off.",
@@ -92,15 +92,15 @@ const LIVE_BRIEF: Partial<Record<NavKey, { title: string; points: string[] }>> =
     points: [
       "Documents held, values reviewed, open requests and checks ready come from the engagement's own records.",
       "Recalculated emissions by category use reviewed values only, on the EPA GHG Emission Factors Hub 2025.",
-      "The phase tracker shows how far Setup, evidence intake, review and verification have got.",
+      "The phase tracker shows how far Engagement setup, evidence intake, review and verification have got.",
     ],
   },
   setup: {
-    title: "Setup defines what the engagement covers.",
+    title: "Engagement setup defines what the engagement covers.",
     points: [
       "The reporting period decides what counts: a bill crossing it is prorated by days, one outside it is left out.",
       "Each facility can carry its address and eGRID subregion; bills are matched to facilities by name or address.",
-      "The materiality threshold is the tolerance used on Verification results.",
+      "The materiality threshold is the tolerance used on Verification.",
     ],
   },
   upload: {
@@ -113,7 +113,7 @@ const LIVE_BRIEF: Partial<Record<NavKey, { title: string; points: string[] }>> =
     ],
   },
   evidence: {
-    title: "The Evidence workspace is every document held.",
+    title: "Supporting documents holds every document.",
     points: [
       "Grouped by facility and document type, with what was read from each document.",
       "Set a document's facility or type, withdraw it, mark it as a duplicate or superseded: these decisions change what is counted.",
@@ -135,7 +135,7 @@ const LIVE_BRIEF: Partial<Record<NavKey, { title: string; points: string[] }>> =
     ],
   },
   results: {
-    title: "Verification results compares each reported data point with its recalculated value.",
+    title: "Verification compares each reported data point with its recalculated value.",
     points: [
       "Recalculation uses reviewed values only, following the equations in the GHG Required Data workbook.",
       "Held is within the materiality tolerance, Exception exceeds it, Could not check means a reported value, a review or an input is missing.",
@@ -144,7 +144,7 @@ const LIVE_BRIEF: Partial<Record<NavKey, { title: string; points: string[] }>> =
     ],
   },
   output: {
-    title: "Output is the draft working paper from the live results.",
+    title: "Findings and conclusions is the draft working paper from the live results.",
     points: [
       "Download the whole workpaper as an Excel file: summary, data points, working, evidence, reviewed values, requests, findings and what was left out.",
       "It is not an assurance opinion; the conclusion is the verifier's.",
@@ -156,7 +156,7 @@ const LIVE_KB: { keys: string[]; answer: string }[] = [
   {
     keys: ["materiality", "misstatement", "threshold", "tolerance"],
     answer:
-      "The materiality threshold comes from Setup. Each reported data point is compared with its recalculated value: a difference within the threshold is Held, beyond it is an Exception. The tiles on Verification results add up the identified and uncorrected misstatement on the Scope 1 and Scope 2 (location-based) totals. While anything is awaiting review or an input, the conclusion stays provisional.",
+      "The materiality threshold comes from Engagement setup. Each reported data point is compared with its recalculated value: a difference within the threshold is Held, beyond it is an Exception. The tiles on Verification add up the identified and uncorrected misstatement on the Scope 1 and Scope 2 (location-based) totals. While anything is awaiting review or an input, the conclusion stays provisional.",
   },
   {
     keys: ["emission factor", "factor", "egrid", "epa", "gwp"],
@@ -201,7 +201,7 @@ const LIVE_KB: { keys: string[]; answer: string }[] = [
   {
     keys: ["withdraw", "duplicate", "supersede", "left out"],
     answer:
-      "In the Evidence workspace you can withdraw a document, mark it as a duplicate, or say a newer one supersedes it. Those documents are left out of the numbers and listed with the reason under Recalculation inputs.",
+      "In Supporting documents you can withdraw a document, mark it as a duplicate, or say a newer one supersedes it. Those documents are left out of the numbers and listed with the reason under Recalculation inputs.",
   },
   {
     keys: ["requests", "request", "email", "client ask"],
@@ -211,7 +211,7 @@ const LIVE_KB: { keys: string[]; answer: string }[] = [
   {
     keys: ["excel", "export", "download", "workpaper"],
     answer:
-      "Output has the whole workpaper as an Excel download: summary, data points, working, evidence register, reviewed values, requests, findings, and what was left out.",
+      "Findings and conclusions has the whole workpaper as an Excel download: summary, data points, working, evidence register, reviewed values, requests, findings, and what was left out.",
   },
   {
     keys: ["sb 253", "sb253", "regulation", "law", "california"],
@@ -229,7 +229,7 @@ const KB: { keys: string[]; answer: string }[] = [
   {
     keys: ["emission factor", "factor", "egrid", "epa", "kgco2e"],
     answer:
-      "Location-based electricity uses 0.223 kgCO₂e/kWh (eGRID 2024, WECC/NWPP subregion). Natural gas uses 5.30 kgCO₂e/therm (EPA Emission Factors Hub, Mar 2024). Each factor and its source is shown under a row's ‘Show working’ on Verification results, next to the formula and the extracted data.",
+      "Location-based electricity uses 0.223 kgCO₂e/kWh (eGRID 2024, WECC/NWPP subregion). Natural gas uses 5.30 kgCO₂e/therm (EPA Emission Factors Hub, Mar 2024). Each factor and its source is shown under a row's ‘Show working’ on Verification, next to the formula and the extracted data.",
   },
   {
     keys: ["scope 2", "location", "market", "location-based", "market-based"],
@@ -274,7 +274,7 @@ const KB: { keys: string[]; answer: string }[] = [
   {
     keys: ["assurance", "limited", "opinion", "conclusion", "statement"],
     answer:
-      "This is a limited-assurance engagement: the opinion is negative-form — ‘nothing has come to our attention’ that the emissions are materially misstated. The draft statement, verified emissions by scope, and the corrections register are on the Output screen.",
+      "This is a limited-assurance engagement: the opinion is negative-form — ‘nothing has come to our attention’ that the emissions are materially misstated. The draft statement, verified emissions by scope, and the corrections register are on the Findings and conclusions screen.",
   },
   {
     keys: ["reset", "start over", "restart"],

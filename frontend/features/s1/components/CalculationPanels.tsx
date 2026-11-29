@@ -114,7 +114,7 @@ const UNPLACED_TEXT: Record<CalcUnplacedReason, string> = {
   moved_to_another_place: "A reviewer filed it somewhere else.",
   fuel_shared_by_vehicle_groups: "Two or more vehicle groups use this fuel, so it can't go on one.",
   no_vehicle_group: "No vehicle group uses this fuel. Add one under Recalculation inputs.",
-  no_facility_match: "No facility in Setup matches it.",
+  no_facility_match: "No facility in Engagement setup matches it.",
   no_calculation_line: "It has no calculation line.",
 };
 
@@ -478,7 +478,7 @@ function warnings(inputs: CalcLineInputs | undefined): string[] {
   const what: Record<string, string> = { reported_lines: "company total", reported_activity: "company activity" };
   return [
     ...inputs.unknown_line_keys.map((u) => `A ${what[u.setting] ?? "company figure"} is entered for "${u.key}", which matches no calculation line, so it is not used.`),
-    ...inputs.unknown_facility_ids.map((id) => `A consolidated share is set for facility "${id}", which is not in Setup, so it is not used.`),
+    ...inputs.unknown_facility_ids.map((id) => `A consolidated share is set for facility "${id}", which is not in Engagement setup, so it is not used.`),
   ];
 }
 
@@ -687,7 +687,7 @@ function LineDetail({
         {onOpenEvidence ? (
           <button className="s1-button s1-vw-action" type="button" onClick={() => onOpenEvidence(line.key)}>
             <ExternalLink className="s1-vw-ico" aria-hidden />
-            Open in Evidence
+            Open in Supporting documents
           </button>
         ) : null}
         {examined ? (

@@ -151,7 +151,7 @@ export function EvidenceRequests({
     <section className="s1-content s1-req s1-cr">
       <header className="s1-ws-header s1-cr-head">
         <div className="s1-ws-header__id">
-          <h1>Coverage &amp; requests</h1>
+          <h1>Requests</h1>
           <InfoTip label="Coverage and requests">
             What the evidence held lets you check, and what to ask the client for. A check is ready once its values are
             reviewed; anything missing becomes a request.
@@ -229,7 +229,7 @@ export function EvidenceRequests({
         </div>
 
         {asks.length === 0 ? (
-          <p className="s1-cr-note">No requests yet. Raise one from a missing check above, or from a document on Evidence.</p>
+          <p className="s1-cr-note">No requests yet. Raise one from a missing check above, or from a document on Supporting documents.</p>
         ) : filtered.length === 0 ? (
           <p className="s1-cr-note">No requests match.</p>
         ) : (

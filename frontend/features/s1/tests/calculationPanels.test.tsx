@@ -232,7 +232,7 @@ describe("calculation panels in Verification results", () => {
     // The electricity panel is open with its line expanded, with no click.
     const row = await screen.findByRole("button", { name: "Kent Cannery · MWh" });
     expect(row.getAttribute("aria-expanded")).toBe("true");
-    fireEvent.click(screen.getByRole("button", { name: "Open in Evidence" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open in Supporting documents" }));
     expect(opened).toEqual([ELECTRICITY]);
   });
 
@@ -303,10 +303,10 @@ describe("calculation panels in Verification results", () => {
     renderScreen();
     await panel(/Scope 1 › Stationary combustion/);
     const region = screen.getByRole("region", { name: "Calculation by line" });
-    expect(within(region).queryByText(/No facility in Setup matches it/)).toBeNull();
+    expect(within(region).queryByText(/No facility in Engagement setup matches it/)).toBeNull();
     fireEvent.click(within(region).getByRole("button", { name: "Not on a calculation line · 1" }));
     const row = within(region).getByText("Old boiler house").closest("tr")!;
-    expect(row.textContent).toContain("No facility in Setup matches it.");
+    expect(row.textContent).toContain("No facility in Engagement setup matches it.");
     expect(row.textContent).toContain("12.5");
     // The mobile panel has its own: a fuel two vehicle groups use.
     fireEvent.click(within(region).getByRole("button", { name: /Scope 1 › Mobile combustion/ }));

@@ -372,7 +372,7 @@ describe("resolveAsk and withdrawAsk", () => {
 describe("no engagement", () => {
   it("refuses every action before any call", async () => {
     const { result } = renderStore({ engagementId: "" });
-    const sentence = "Create or pick an engagement in Setup before raising requests.";
+    const sentence = "Create or pick an engagement in Engagement setup before raising requests.";
     await act(async () => {
       for (const attempt of [
         () => result.current.saveAsk(draft),

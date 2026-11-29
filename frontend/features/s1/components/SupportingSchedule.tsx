@@ -87,7 +87,7 @@ export function SupportingSchedule({ engagementId, lineKey, onBack, onOpenDocume
     return (
       <section className="s1-content s1-sch">
         <button className="s1-linklike" type="button" onClick={onBack}>
-          ‹ Back to Evidence
+          ‹ Back to Supporting documents
         </button>
         <div className="s1-system-banner" role="alert">
           <strong>Couldn&apos;t load this schedule</strong>
@@ -129,7 +129,7 @@ export function SupportingSchedule({ engagementId, lineKey, onBack, onOpenDocume
         <div className="s1-sch-head__id">
           <nav className="s1-sch-crumbs" aria-label="Breadcrumb">
             <button className="s1-linklike s1-sch-crumbs__root" type="button" onClick={onBack}>
-              Evidence
+              Supporting documents
             </button>
             {crumbs.map((c, i) => (
               <Fragment key={`${i}:${c}`}>
@@ -148,7 +148,7 @@ export function SupportingSchedule({ engagementId, lineKey, onBack, onOpenDocume
         <div className="s1-sch-head__actions">
           <button className="s1-button s1-sch-head__back" type="button" onClick={onBack}>
             <IconChevronLeft size={15} aria-hidden />
-            Back to Evidence
+            Back to Supporting documents
           </button>
           {schedule.calculated === false ? (
             <p className="s1-muted s1-sch-notcalc">

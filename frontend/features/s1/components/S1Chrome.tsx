@@ -62,13 +62,13 @@ interface S1ChromeProps {
 
 const DESTINATIONS: Array<{ key: NavKey; label: string }> = [
   { key: "dashboard", label: "Dashboard" },
-  { key: "setup", label: "Setup" },
+  { key: "setup", label: "Engagement setup" },
   { key: "upload", label: "Upload" },
-  { key: "evidence", label: "Evidence" },
-  { key: "requests", label: "Coverage & requests" },
+  { key: "evidence", label: "Supporting documents" },
+  { key: "requests", label: "Requests" },
   { key: "methodology", label: "Methodology review" },
-  { key: "results", label: "Verification results" },
-  { key: "output", label: "Output" },
+  { key: "results", label: "Verification" },
+  { key: "output", label: "Findings and conclusions" },
 ];
 
 const WORKFLOW_KEYS: NavKey[] = ["dashboard", "setup", "upload", "evidence", "requests"];

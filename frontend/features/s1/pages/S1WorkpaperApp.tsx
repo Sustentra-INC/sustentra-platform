@@ -769,7 +769,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   async function handleUploadFiles(files: FileList) {
     if (dataMode !== "backend") return;
     if (!engagement.engagementId) {
-      setBackendError({ title: "Couldn't upload", message: "Create or pick an engagement in Setup before uploading." });
+      setBackendError({ title: "Couldn't upload", message: "Create or pick an engagement in Engagement setup before uploading." });
       return;
     }
     const picked = Array.from(files);

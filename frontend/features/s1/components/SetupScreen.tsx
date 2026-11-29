@@ -117,9 +117,9 @@ export function SetupScreen({
     <section className="s1-content s1-setup">
       <header className="s1-ws-header">
         <div className="s1-ws-header__id">
-          <h1>Setup</h1>
-          <InfoTip label="Setup">
-            What this engagement covers. Facilities are used to match documents on Evidence; the client contact and
+          <h1>Engagement setup</h1>
+          <InfoTip label="Engagement setup">
+            What this engagement covers. Facilities are used to match documents on Supporting documents; the client contact and
             the team are used on requests.
           </InfoTip>
         </div>
@@ -130,7 +130,7 @@ export function SetupScreen({
       {/* Tabs and section cards. Only shown once an engagement is selected in backend mode. */}
       {picker && !engagement.engagementId ? null : (
         <>
-          <div role="tablist" aria-label="Setup sections" className="s1-ws-factabs s1-ws-factabs--page">
+          <div role="tablist" aria-label="Engagement setup sections" className="s1-ws-factabs s1-ws-factabs--page">
             <button
               type="button"
               role="tab"
@@ -491,7 +491,7 @@ export function SetupScreen({
                     In-scope data points
                     <InfoTip label="In-scope data points">
                       The reported data points of the client&rsquo;s inventory. Turn one off if the client doesn&rsquo;t report it: it then
-                      shows as not in scope on Verification results and is left out of coverage and materiality.
+                      shows as not in scope on Verification and is left out of coverage and materiality.
                     </InfoTip>
                   </h2>
                   <span className="s1-points-chip">

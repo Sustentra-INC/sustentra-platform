@@ -119,7 +119,7 @@ export function BackendVerificationResults({
     return (
       <section className="s1-content s1-vr">
         <div className="s1-ws-empty">
-          <p>Pick or create an engagement in Setup to see its verification results.</p>
+          <p>Pick or create an engagement in Engagement setup to see its verification results.</p>
         </div>
       </section>
     );

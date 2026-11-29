@@ -313,7 +313,7 @@ function attentionItems(f: DashboardFigures): Attention[] {
       icon: <CircleAlert />,
       n: f.blockedDocuments,
       text: plural(f.blockedDocuments, "document can't be read", "documents can't be read"),
-      action: "Evidence",
+      action: "Supporting documents",
       nav: "evidence",
     },
     {
@@ -323,7 +323,7 @@ function attentionItems(f: DashboardFigures): Attention[] {
       n: f.reportingPeriodIncomplete ? 1 : 0,
       uncounted: true,
       text: "Reporting period needs a start and an end date",
-      action: "Setup",
+      action: "Engagement setup",
       nav: "setup",
     },
     {
@@ -332,7 +332,7 @@ function attentionItems(f: DashboardFigures): Attention[] {
       icon: <FileQuestion />,
       n: f.documentsNeedingYou,
       text: plural(f.documentsNeedingYou, "document needs a type or facility", "documents need a type or facility"),
-      action: "Evidence",
+      action: "Supporting documents",
       nav: "evidence",
     },
     {
@@ -350,7 +350,7 @@ function attentionItems(f: DashboardFigures): Attention[] {
       icon: <ShieldAlert />,
       n: f.coverage?.missing ?? 0,
       text: plural(f.coverage?.missing ?? 0, "data point missing evidence", "data points missing evidence"),
-      action: "Coverage",
+      action: "Requests",
       nav: "requests",
     },
     {
@@ -369,7 +369,7 @@ function attentionItems(f: DashboardFigures): Attention[] {
       n: f.reportedTotalsMissing ?? 0,
       uncounted: true,
       text: plural(f.reportedTotalsMissing ?? 0, "Reported total not entered", "Reported totals not entered"),
-      action: "Results",
+      action: "Verification",
       nav: "results",
     },
     {
@@ -378,7 +378,7 @@ function attentionItems(f: DashboardFigures): Attention[] {
       icon: <Scale />,
       n: Math.max(f.dataPointsCalculated - f.dataPointsExamined, 0),
       text: plural(f.dataPointsCalculated - f.dataPointsExamined, "result not examined yet", "results not examined yet"),
-      action: "Results",
+      action: "Verification",
       nav: "results",
     },
     {
@@ -399,7 +399,7 @@ function attentionItems(f: DashboardFigures): Attention[] {
 const FOCUS_BUTTON_LABELS: Record<string, string> = {
   blocked:    "Open document",
   unresolved: "Assign documents",
-  period:     "Open Setup",
+  period:     "Open Engagement setup",
   review:     "Review values",
   missing:    "View coverage",
   unsent:     "Send requests",
@@ -486,14 +486,14 @@ function FocusCard({
 
 const NAV_LABEL: Record<NavKey, string> = {
   dashboard:   "Dashboard",
-  setup:       "Setup",
+  setup:       "Engagement setup",
   upload:      "Upload",
-  evidence:    "Evidence",
-  requests:    "Coverage & requests",
-  coverage:    "Coverage",
+  evidence:    "Supporting documents",
+  requests:    "Requests",
+  coverage:    "Requests",
   methodology: "Methodology",
-  results:     "Verification results",
-  output:      "Output",
+  results:     "Verification",
+  output:      "Findings and conclusions",
 };
 
 function QueueSection({

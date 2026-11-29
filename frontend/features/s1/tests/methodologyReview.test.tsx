@@ -219,10 +219,10 @@ describe("Methodology review", () => {
       </S1Chrome>
     );
     const order = nav();
-    expect(order.slice(order.indexOf("Coverage & requests"), order.indexOf("Coverage & requests") + 3)).toEqual([
-      "Coverage & requests",
+    expect(order.slice(order.indexOf("Requests"), order.indexOf("Requests") + 3)).toEqual([
+      "Requests",
       "Methodology review",
-      "Verification results",
+      "Verification",
     ]);
     rerender(
       <S1Chrome engagement={engagementConfig} hiddenNav={["methodology"]}>

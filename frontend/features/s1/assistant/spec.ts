@@ -18,14 +18,14 @@ export const ASSISTANT_MAX_BODY_BYTES = 400_000;
 
 export const PAGE_LABEL: Record<string, string> = {
   dashboard: "Dashboard",
-  setup: "Setup",
+  setup: "Engagement setup",
   upload: "Upload",
-  evidence: "Evidence",
-  requests: "Coverage & requests",
-  coverage: "Coverage & requests",
+  evidence: "Supporting documents",
+  requests: "Requests",
+  coverage: "Requests",
   methodology: "Methodology review",
-  results: "Verification results",
-  output: "Output",
+  results: "Verification",
+  output: "Findings and conclusions",
 };
 
 export function systemPrompt(page: string | null): string {
@@ -121,7 +121,7 @@ export const ASSISTANT_TOOLS: ToolSpec[] = [
   {
     name: "get_results",
     description:
-      "Verification results: per box (Scope 1, Scope 2 location-based, Scope 2 market-based, biogenic) each " +
+      "Verification: per box (Scope 1, Scope 2 location-based, Scope 2 market-based, biogenic) each " +
       "reported line with reported and recomputed tCO2e, the difference, share and % material, and per facility " +
       "the cause of any difference and whether it was examined.",
     input_schema: { type: "object", properties: {} },

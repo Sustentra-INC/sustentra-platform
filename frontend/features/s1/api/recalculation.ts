@@ -769,7 +769,7 @@ const DATA_POINT_TYPE: Record<string, string> = {
 function outcomeOf(c: RecalcComparison, result?: Recalculation): { outcome: CheckOutcome; reason: string } {
   const tolerance = c.tolerance_pct ?? 5;
   if (c.status === "not_in_scope") {
-    return { outcome: "out_of_scope", reason: "Not in scope for this engagement (set in Setup)." };
+    return { outcome: "out_of_scope", reason: "Not in scope for this engagement (set in Engagement setup)." };
   }
   if (c.status === "not_recalculated") {
     return {
@@ -1216,7 +1216,7 @@ export function coverageFromRecalculation(result: Recalculation): CoverageRule[]
           (excluded.length
             ? ` ${count(excluded.length, "record")} ${excluded.length === 1 ? "falls" : "fall"} entirely outside it and ${excluded.length === 1 ? "is" : "are"} not counted: ${listed(excluded.map((e) => `${e.record} (${e.period})`))}.`
             : "")
-        : "Set the reporting period in Setup; until then bills are counted in full.",
+        : "Set the reporting period in Engagement setup; until then bills are counted in full.",
   });
 
   rules.push({

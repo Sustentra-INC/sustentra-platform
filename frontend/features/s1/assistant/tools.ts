@@ -196,7 +196,7 @@ function getRequests(data: AssistantData, input: Record<string, unknown>) {
 /* =================================== results =================================== */
 
 function getResults(data: AssistantData) {
-  if (!data.resultLines) return { note: "Verification results are not loaded on this screen yet." };
+  if (!data.resultLines) return { note: "Verification is not loaded on this screen yet." };
   const lines = data.resultLines;
   const boxes = buildResultBoxes(lines, (lineId, facilityId) => {
     const exam = data.examinations[examinationKey(lineId, facilityId)];
@@ -256,7 +256,7 @@ const REFERENCE: Record<string, string> = {
     "certificates, supplier-specific rates, PPAs), with a residual mix where it has none. Instruments must meet quality " +
     "criteria (vintage, market boundary, one claim per MWh).",
   materiality:
-    "Materiality in Sustentra: set in Setup as a share of the total (for example 5%). For each line, the difference is " +
+    "Materiality in Sustentra: set in Engagement setup as a share of the total (for example 5%). For each line, the difference is " +
     "recomputed minus reported, % difference is the difference over reported, share is the line's reported over the box " +
     "total, and % material is % difference times share. A box's % material adds up its lines; differences beyond the " +
     "threshold, alone or together, are material.",
@@ -285,10 +285,10 @@ const REFERENCE: Record<string, string> = {
     "They are raised from a document, a value or a check missing its inputs, sent together in one message, and resolved by " +
     "hand when the answer arrives. Sustentra does not email the client yet: the auditor copies the message or opens it in mail.",
   sustentra_workflow:
-    "The Sustentra workflow: Setup (engagement, facilities, scope, materiality) → Evidence (upload, documents read and " +
-    "typed) → Extraction review (accept or correct each value against its document) → Coverage & requests (what can be " +
-    "checked, what to ask for) → Verification results (reported vs recomputed, each difference explained, rows examined) " +
-    "→ Output (workbook, statement).",
+    "The Sustentra workflow: Engagement setup (engagement, facilities, scope, materiality) → Supporting documents (upload, documents read and " +
+    "typed) → Extraction review (accept or correct each value against its document) → Requests (what can be " +
+    "checked, what to ask for) → Verification (reported vs recomputed, each difference explained, rows examined) " +
+    "→ Findings and conclusions (workbook, statement).",
 };
 
 function lookupReference(topic: string) {

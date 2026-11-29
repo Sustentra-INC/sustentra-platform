@@ -134,7 +134,7 @@ describe("dashboard evidence figures: live coverage", () => {
     expect(screen.getByText("Reporting period needs a start and an end date")).toBeInTheDocument();
     expect(attentionRows()).toHaveLength(0);
     expect(screen.queryByText(/missing evidence/)).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Open Setup" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open Engagement setup" }));
     expect(onNavigate).toHaveBeenCalledWith("setup");
   });
 

@@ -57,7 +57,7 @@ describe("in-scope data points", () => {
     };
     const row = recalculationRows(scoped).find((r) => r.methodologyFieldId === "scope2_location_total")!;
     expect(row.checkOutcome).toBe("out_of_scope");
-    expect(row.checkReason).toBe("Not in scope for this engagement (set in Setup).");
+    expect(row.checkReason).toBe("Not in scope for this engagement (set in Engagement setup).");
     const scope1 = base.comparisons.find((c) => c.key === "scope1_total")!;
     expect(recalculationMateriality(scoped).total).toBeCloseTo(scope1.reported ?? 0, 4);
     const reported = coverageFromRecalculation(scoped).find((r) => r.ruleId === "COV-REPORTED")!;

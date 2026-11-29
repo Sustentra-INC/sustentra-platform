@@ -164,7 +164,7 @@ describe("the route", () => {
 
     const sent = JSON.parse(String((upstream.mock.calls[0] as unknown as [string, RequestInit])[1].body));
     expect(sent.system[0].text).toMatch(/You read; you never decide/);
-    expect(sent.system[0].text).toMatch(/Evidence screen/);
+    expect(sent.system[0].text).toMatch(/Supporting documents screen/);
     expect(sent.tools.map((t: { name: string }) => t.name)).toContain("search_documents");
     expect(sent.max_tokens).toBe(1200);
   });

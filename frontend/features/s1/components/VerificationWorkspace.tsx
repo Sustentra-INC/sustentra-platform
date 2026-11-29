@@ -1275,7 +1275,7 @@ export function RecordExamination({
             </button>
           ))}
         </div>
-        {team.length === 0 ? <p className="s1-muted">Add the engagement team in Setup to record who examined this.</p> : null}
+        {team.length === 0 ? <p className="s1-muted">Add the engagement team in Engagement setup to record who examined this.</p> : null}
       </div>
       <label className="s1-vw-field">
         <span>

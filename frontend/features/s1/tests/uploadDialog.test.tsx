@@ -105,7 +105,7 @@ describe("upload: files no parser can read", () => {
     expect(screen.getByText(ZIP_MESSAGE)).toBeInTheDocument();
     expect(screen.getByText("2 of 3 files uploaded and read")).toBeInTheDocument();
     expect(screen.getByText(/1 not uploaded/)).toBeInTheDocument();
-    expect(screen.getByText("Done. Each uploaded file is a row in Evidence.")).toBeInTheDocument();
+    expect(screen.getByText("Done. Each uploaded file is a row in Supporting documents.")).toBeInTheDocument();
   });
 
   it("says so when nothing was uploaded", () => {
