@@ -120,11 +120,12 @@ def env(tmp_path: Path, act_as, monkeypatch: pytest.MonkeyPatch) -> Iterator[dic
     async def no_db() -> Iterator[None]:
         yield None
 
-    async def visible_engagement(db: Any, engagement_id: str, user: Any) -> dict[str, Any]:
-        return await lock(db, engagement_id)
+    async def shared_guard_open(*args: Any) -> dict[str, Any]:  # stands in for the Postgres lookup
+        return await lock(None, args[0] if isinstance(args[0], str) else args[1])
 
     monkeypatch.setattr(review_bulk, "_lock_engagement", lock)
-    monkeypatch.setattr(review_bulk, "_visible_engagement", visible_engagement)
+    monkeypatch.setattr(review_bulk, "_visible", shared_guard_open)
+    monkeypatch.setattr(review_bulk, "require_open_engagement", shared_guard_open)
     monkeypatch.setattr(tree_api, "document_decisions", document_decisions)
     monkeypatch.setattr(EvidenceTreeService, "cache_stamp", no_stamp)
     app.dependency_overrides[get_db_session] = no_db
@@ -385,34 +386,46 @@ def test_another_orgs_document_is_a_404_and_nothing_is_written(env: dict[str, An
     assert _post(env, "NO-SUCH-DOCUMENT").status_code == 404
 
 
-def test_another_orgs_engagement_is_a_404(env: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+def test_both_routes_go_through_the_shared_engagement_guards(env: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
     env["add"]("D", _bill("D"))
 
-    async def not_theirs(db: Any, engagement_id: str, user: Any) -> None:
+    async def not_theirs(*args: Any) -> None:
         raise HTTPException(status_code=404, detail="Engagement not found.")
 
-    monkeypatch.setattr(review_bulk, "_visible_engagement", not_theirs)
-    assert _post(env, "D").status_code == 404
-    assert env["client"].get("/v1/engagements/ENG-1/documents/D/accept-all/preview").status_code == 404
+    monkeypatch.setattr(review_bulk, "require_open_engagement", not_theirs)
+    monkeypatch.setattr(review_bulk, "_visible", not_theirs)
+    response = _post(env, "D")
+    assert response.status_code == 404 and response.json() == {"detail": "engagement_not_found"}
+    preview = env["client"].get("/v1/engagements/ENG-1/documents/D/accept-all/preview")
+    assert preview.status_code == 404 and preview.json() == {"detail": "engagement_not_found"}
     assert env["repository"].list_all() == []
 
 
 def test_an_archived_engagement_is_a_409_with_a_code(env: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
     env["add"]("D", _bill("D"))
 
-    async def archived(db: Any, engagement_id: str, *args: Any) -> None:
-        raise HTTPException(status_code=409, detail="engagement_archived")
+    async def archived_guard(*args: Any) -> None:
+        raise HTTPException(status_code=409, detail="Engagement is archived.")
 
-    async def active(db: Any, engagement_id: str, user: Any) -> dict[str, Any]:
-        return {"id": engagement_id, "org_id": ORG_A, "status": "active", "settings": {}}
+    async def archived_row(*args: Any) -> dict[str, Any]:
+        return {"id": "ENG-1", "org_id": ORG_A, "status": "archived", "settings": {}}
 
-    monkeypatch.setattr(review_bulk, "_visible_engagement", archived)
-    response = _post(env, "D")
-    assert response.status_code == 409 and response.json() == {"detail": "engagement_archived"}
-    assert env["client"].get("/v1/engagements/ENG-1/documents/D/accept-all/preview").status_code == 409
+    async def archived_lock(db: Any, engagement_id: str) -> None:
+        raise review_bulk._refuse(409, "engagement_archived")
+
+    monkeypatch.setattr(review_bulk, "require_open_engagement", archived_guard)
+    assert _post(env, "D").json() == {"detail": "engagement_archived"}
+    monkeypatch.setattr(review_bulk, "_visible", archived_row)
+    preview = env["client"].get("/v1/engagements/ENG-1/documents/D/accept-all/preview")
+    assert preview.status_code == 409 and preview.json() == {"detail": "engagement_archived"}
+    monkeypatch.undo()
     # archived between the check and the lock
-    monkeypatch.setattr(review_bulk, "_visible_engagement", active)
-    monkeypatch.setattr(review_bulk, "_lock_engagement", archived)
+    monkeypatch.setattr(review_bulk, "_lock_engagement", archived_lock)
+
+    async def open_guard(*args: Any) -> dict[str, Any]:
+        return {"id": "ENG-1", "org_id": ORG_A, "status": "active", "settings": {}}
+
+    monkeypatch.setattr(review_bulk, "require_open_engagement", open_guard)
     assert _post(env, "D").json() == {"detail": "engagement_archived"}
     assert env["repository"].list_all() == []
 

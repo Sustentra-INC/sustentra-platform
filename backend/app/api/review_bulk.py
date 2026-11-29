@@ -30,7 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.app.api import documents as documents_api
 from backend.app.api import evidence_tree as tree_api
 from backend.app.api import reviews as reviews_api
-from backend.app.api.engagements import _visible
+from backend.app.api.engagements import _visible, require_open_engagement
 from backend.app.api.s1_access import org_of, require_evidence, s1_reader, s1_writer, visible
 from backend.app.core.auth import CurrentUser
 from backend.app.core.db import get_db_session
@@ -68,10 +68,22 @@ def _refuse(status: int, code: str) -> HTTPException:
     return HTTPException(status_code=status, detail=code)
 
 
-async def _visible_engagement(db: AsyncSession, engagement_id: str, user: CurrentUser) -> dict[str, Any]:
-    """The engagement in the caller's org (404 otherwise), active (409 ``engagement_archived``)."""
+async def _visible_engagement(db: AsyncSession, engagement_id: str, user: CurrentUser, *,
+                              writing: bool) -> dict[str, Any]:
+    """The engagement through the shared guards (``require_open_engagement`` for the POST, ``_visible`` for the
+    preview: every engagement route goes through them), their errors as codes: 404 ``engagement_not_found``
+    (another org's too), 409 ``engagement_archived``."""
 
-    row = await _visible(db, engagement_id, user)
+    try:
+        if writing:
+            return await require_open_engagement(engagement_id, user, db)
+        row = await _visible(db, engagement_id, user)
+    except HTTPException as exc:
+        if exc.status_code == 404:
+            raise _refuse(404, "engagement_not_found") from None
+        if exc.status_code == 409:
+            raise _refuse(409, "engagement_archived") from None
+        raise
     if row["status"] != "active":
         raise _refuse(409, "engagement_archived")
     return row
@@ -82,7 +94,7 @@ async def _lock_engagement(db: AsyncSession, engagement_id: str) -> dict[str, An
 
     row = await engagement_service.lock_engagement(db, engagement_id)
     if row is None:
-        raise HTTPException(status_code=404, detail="Engagement not found.")
+        raise _refuse(404, "engagement_not_found")
     if row["status"] != "active":
         raise _refuse(409, "engagement_archived")
     return row
@@ -133,7 +145,7 @@ async def accept_all_preview(
     """Exactly what the POST would do now, writing nothing: its ``would_accept`` is the "Accept all N" label and
     the POST's ``expected_count``. Same refusals as the POST. ``field_keys`` is repeated (``?field_keys=a&field_keys=b``)."""
 
-    engagement = await _visible_engagement(db, engagement_id, user)
+    engagement = await _visible_engagement(db, engagement_id, user, writing=False)
     state, results = await _checked_document(db, engagement, user, document_id)
     plan = _plan(state, results, reviews_api.current_service().list_by_document(document_id), user,
                  include_flagged, field_keys)
@@ -154,7 +166,7 @@ async def accept_all(
     user: CurrentUser = Depends(s1_writer),
     db: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> Any:
-    await _visible_engagement(db, engagement_id, user)
+    await _visible_engagement(db, engagement_id, user, writing=True)
     engagement = await _lock_engagement(db, engagement_id)
     state, results = await _checked_document(db, engagement, user, document_id)
 

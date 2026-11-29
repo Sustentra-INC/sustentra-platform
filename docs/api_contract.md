@@ -365,8 +365,7 @@ source reference that is not an object, or a value no decision can hold; left, n
 candidate ids (the screen's `candidate:<id>` key too); `[]` selects nothing. `expected_count` is compared with the
 number of values this request would accept.
 Errors: 409 `{"detail": "count_changed", "current_count": n}` (nothing accepted), 409 `document_set_aside`,
-409 `reference_document` (Block 1), 409 `document_processing`, 409 `engagement_archived`, 404 for another org's
-engagement or document, 422 for a bad body. One transaction under the engagement's row lock and, inside it, the
+409 `reference_document` (Block 1), 409 `document_processing`, 409 `engagement_archived`, 404 `engagement_not_found` (another org's engagement; through the shared guards) or 404 for an unknown document, 422 for a bad body. One transaction under the engagement's row lock and, inside it, the
 document's advisory lock that the single Accept (`PUT .../review`) takes too: the decisions are read after that lock,
 so an edit that committed first is seen and one that arrives later waits and is the later decision. A second
 submit accepts 0 (everything `already_decided`, 200, no summary event).
