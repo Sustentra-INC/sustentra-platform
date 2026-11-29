@@ -409,6 +409,29 @@ def test_reply_files_are_marked_and_only_those_can_be_deleted_by_the_app_role() 
     assert [(r["storage_uri"], r["kind"]) for r in left] == [("uploads/o/doc.pdf", "document")]
 
 
+def test_the_kind_of_a_stored_file_cannot_be_changed_so_a_document_file_cannot_be_deleted() -> None:
+    import asyncpg
+
+    sql = ("INSERT INTO s1_document_files (storage_uri, org_id, file_name, size_bytes, sha256, content) "
+           "VALUES ('uploads/o/doc.pdf', $1, 'a.pdf', 1, repeat('a', 64), '\\x00')")
+    asyncio.run(_admin(sql, A_ORG))
+
+    async def attempt(statement: str) -> str:
+        conn = await asyncpg.connect(APP_URL)
+        try:
+            await conn.execute("SELECT set_config('app.tenant_id', $1, false)", str(A_ORG))
+            return str(await conn.execute(statement))
+        finally:
+            await conn.close()
+
+    with pytest.raises(asyncpg.exceptions.CheckViolationError):
+        asyncio.run(attempt("UPDATE s1_document_files SET kind = 'request_reply'"))
+    assert asyncio.run(attempt("DELETE FROM s1_document_files")) == "DELETE 0"  # still a document: not deletable
+    assert len(asyncio.run(_admin("SELECT 1 FROM s1_document_files WHERE kind = 'document'"))) == 1
+    # an update that leaves the kind alone is fine
+    assert asyncio.run(attempt("UPDATE s1_document_files SET file_name = 'b.pdf'")) == "UPDATE 1"
+
+
 def test_the_app_role_cannot_delete_or_rewrite_replies() -> None:
     engagement = engagement_with_request()
     reply_ok(engagement, files=[pdf_file()])

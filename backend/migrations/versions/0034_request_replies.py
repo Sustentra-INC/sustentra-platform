@@ -71,6 +71,20 @@ def upgrade() -> None:
     op.execute(f"CREATE POLICY {FILE_STORE}_delete_reply_files ON {FILE_STORE} FOR DELETE "
                f"USING (kind = 'request_reply' AND ({TENANT_PREDICATE}))")
     op.execute(f"GRANT DELETE ON {FILE_STORE} TO app_user")
+    # ``kind`` never changes: the app role has table-level UPDATE, which would otherwise let it relabel a document's
+    # file as a reply file and then delete it. Kept whatever the grants are.
+    op.execute(
+        f"""
+        CREATE FUNCTION {FILE_STORE}_kind_immutable() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+          RAISE EXCEPTION 'the kind of a stored file cannot change' USING ERRCODE = 'check_violation';
+        END $$
+        """
+    )
+    op.execute(
+        f"CREATE TRIGGER {FILE_STORE}_kind_immutable BEFORE UPDATE ON {FILE_STORE} FOR EACH ROW "
+        f"WHEN (OLD.kind IS DISTINCT FROM NEW.kind) EXECUTE FUNCTION {FILE_STORE}_kind_immutable()"
+    )
 
     op.create_table(
         REPLIES,
@@ -145,7 +159,13 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.execute(f"REVOKE DELETE ON {FILE_STORE} FROM app_user")
+    op.execute(f"DROP TRIGGER {FILE_STORE}_kind_immutable ON {FILE_STORE}")
+    op.execute(f"DROP FUNCTION {FILE_STORE}_kind_immutable()")
+    # The reply files' bytes go with their table. The table is FORCE RLS and no tenant is set here, so the owner would
+    # see no rows: lift FORCE for the delete (the migration role owns the table), then restore it.
+    op.execute(f"ALTER TABLE {FILE_STORE} NO FORCE ROW LEVEL SECURITY")
     op.execute(f"DELETE FROM {FILE_STORE} WHERE kind = 'request_reply'")
+    op.execute(f"ALTER TABLE {FILE_STORE} FORCE ROW LEVEL SECURITY")
     for name in ("select", "insert", "update", "delete_reply_files"):
         op.execute(f"DROP POLICY {FILE_STORE}_{name} ON {FILE_STORE}")
     op.execute(f"CREATE POLICY {FILE_STORE}_tenant_isolation ON {FILE_STORE} FOR ALL "
