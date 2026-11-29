@@ -225,3 +225,14 @@ def test_a_query_string_id_is_checked_too(client: TestClient, world: set[str]) -
     finally:
         engagement_access.enforce = original  # type: ignore[assignment]
     assert ("document_id", "DOC-2") in seen and ("engagement_id", "ENG-2") in seen
+
+
+def test_routers_with_coded_errors_get_the_coded_engagement_refusal(client: TestClient, world: set[str]) -> None:
+    """Comments and accept-all promise ``engagement_not_found``; the older routes keep their sentence."""
+
+    for url in ("/v1/engagements/ENG-2/comments", "/v1/engagements/ENG-2/documents/DOC-2/accept-all/preview"):
+        response = client.get(url)
+        assert response.status_code == 404 and response.json() == {"detail": "engagement_not_found"}, url
+    assert client.get("/v1/engagements/ENG-2/documents").json() == {"detail": "Engagement not found."}
+    random = client.get(f"/v1/engagements/{uuid.uuid4()}/comments")
+    assert random.json() == {"detail": "engagement_not_found"}  # the same for an id that does not exist

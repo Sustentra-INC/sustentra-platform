@@ -22,6 +22,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.app.api.engagement_access import register_coded_errors
 from backend.app.api.engagements import _visible, require_open_engagement
 from backend.app.api.s1_access import s1_reader, s1_writer
 from backend.app.core.auth import CurrentUser
@@ -29,6 +30,7 @@ from backend.app.core.db import get_db_session
 from backend.app.services import comment_service as comments
 from backend.app.services.comment_service import CommentError
 
+register_coded_errors(__name__)  # BE-9: the engagement guard answers with this router's codes
 router = APIRouter(prefix="/v1", tags=["engagement-comments"])
 
 

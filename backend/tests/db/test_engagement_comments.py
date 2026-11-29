@@ -25,12 +25,22 @@ from backend.tests.db.test_engagements import (  # noqa: F401 - `seeded` is an a
     _admin,
     asyncpg,
     call,
-    create,
+    create as _create,
     pytestmark,
     seeded,
 )
 
 A_MEMBER_2 = uuid.UUID("aaaaaaaa-4444-0000-0000-0000000000e1")
+
+
+def create(token: str = "a_member", **fields: Any) -> dict:
+    """An engagement, with the second org-A member on it too (BE-9: members see only what they are added to)."""
+
+    made = _create(token, **fields)
+    if token != "b_member":
+        asyncio.run(_admin("INSERT INTO engagement_members (org_id, engagement_id, user_id) VALUES ($1, $2, $3)",
+                           ORG_A, uuid.UUID(made["id"]), A_MEMBER_2))
+    return made
 
 
 @pytest.fixture(autouse=True)

@@ -21,6 +21,7 @@ This module is the one place that rule lives:
 from __future__ import annotations
 
 import logging
+from contextvars import ContextVar
 from collections.abc import Callable
 from typing import Any
 
@@ -162,6 +163,20 @@ NOT_FOUND_DETAIL = {
 }
 
 
+# Routers whose errors are codes, not sentences (comments, accept-all, ...): the guard answers with the code the
+# route itself uses (``engagement_not_found``), not the sentence the older routes use. Registered by module name.
+CODED_ROUTER_MODULES: set[str] = set()
+CODED_NOT_FOUND = {ENGAGEMENT_PARAM: "engagement_not_found"}  # only the engagement: the routes keep their sentence for records
+_coded: ContextVar[bool] = ContextVar("engagement_guard_coded", default=False)
+
+
+def register_coded_errors(module_name: str) -> None:
+    """Call from a router module that answers with codes: ``register_coded_errors(__name__)``. Its routes get
+    the coded not-found detail from the guard; every other router keeps the sentence."""
+
+    CODED_ROUTER_MODULES.add(module_name)
+
+
 async def enforce(db: AsyncSession, user: CurrentUser, param: str, value: str) -> None:
     """The check for one id: 404 unless the user may see the engagement it leads to. For an org member this
     fails closed: an id that cannot be placed on an engagement (unknown, orphaned, a store error) is refused
@@ -169,7 +184,8 @@ async def enforce(db: AsyncSession, user: CurrentUser, param: str, value: str) -
 
     if not restricted(user):
         return
-    refusal = HTTPException(status_code=404, detail=NOT_FOUND_DETAIL[param])
+    details = {**NOT_FOUND_DETAIL, **CODED_NOT_FOUND} if _coded.get() else NOT_FOUND_DETAIL
+    refusal = HTTPException(status_code=404, detail=details[param])
     if param == ENGAGEMENT_PARAM:
         if not await accessible_ids(db, user, {value}):
             raise refusal
@@ -198,6 +214,8 @@ async def engagement_guard(
     """Router dependency: the engagement (or the record's engagement) named in the path must be one the
     caller may see. Runs before the endpoint, so a refused request reads and writes nothing."""
 
+    endpoint = request.scope.get("endpoint")
+    _coded.set(getattr(endpoint, "__module__", None) in CODED_ROUTER_MODULES)
     # In the path, and in the query string (``?document_id=``): a route that takes an id either way is guarded.
     for source in (request.path_params, request.query_params):
         for param in GUARDED_PARAMS:
@@ -223,6 +241,8 @@ def body_guard(param: str, extract: Callable[[dict[str, Any]], object]) -> Calla
         db: AsyncSession = Depends(get_db_session, scope="function"),
         _scope: None = Depends(bind_s1_scope),
     ) -> None:
+        endpoint = request.scope.get("endpoint")
+        _coded.set(getattr(endpoint, "__module__", None) in CODED_ROUTER_MODULES)
         try:
             body = await request.json()
         except Exception:  # noqa: BLE001 - not JSON: the endpoint answers 422
