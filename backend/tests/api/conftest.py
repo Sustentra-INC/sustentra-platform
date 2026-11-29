@@ -14,6 +14,7 @@ import pytest
 
 from backend.app.api import document_batches as batches_api
 from backend.app.api import documents as documents_api
+from backend.app.api.engagement_access import BODY_GUARDS, engagement_guard
 from backend.app.api.engagements import require_open_engagement
 from backend.app.core.auth import CurrentUser, get_current_user
 from backend.app.main import app
@@ -30,6 +31,8 @@ ORG_B = uuid.UUID("bbbbbbbb-0000-4000-8000-00000000000b")
 # Existing S1 route tests that predate SEC-001: signed in as an org-A member.
 _S1_MODULES = {"test_documents", "test_evidence", "test_methodology", "test_pipeline", "test_reviews",
                "test_plain_pipeline_runs"}
+# Test modules that run the real engagement guard (BE-9).
+REAL_GUARD_MODULES = {"test_engagement_access", "test_engagement_guard_coverage"}
 # Evidence ids those tests use, owned by org A.
 _SEEDED_EVIDENCE = ("EV-1", "EV-2", "EV-9", "EV-123", "EV-PIPE", "EV-STATUS", "EV-EMPTY", "EV-U", "EV-S")
 
@@ -145,13 +148,21 @@ def document_batches() -> Iterator[InMemoryDocumentBatchRepository]:
 
 
 @pytest.fixture(autouse=True)
-def _engagements_exist() -> Iterator[None]:
+def _engagements_exist(request: pytest.FixtureRequest) -> Iterator[None]:
     """API tests use engagement ids like ENG-1 that are not rows in Postgres: treat
     every engagement as an existing, active one of the caller's org. The real check
-    (require_open_engagement) is covered against the database in tests/db."""
+    (require_open_engagement) is covered against the database in tests/db.
+
+    The same for BE-9's engagement membership guard (it needs the database): it is replaced by a no-op,
+    except in the modules in REAL_GUARD_MODULES, which run the real guard with the lookup faked."""
 
     app.dependency_overrides[require_open_engagement] = lambda: {"status": "active"}
+    if request.module.__name__.rsplit(".", 1)[-1] not in REAL_GUARD_MODULES:
+        for guard in (engagement_guard, *BODY_GUARDS):
+            app.dependency_overrides[guard] = lambda: None
     try:
         yield
     finally:
         app.dependency_overrides.pop(require_open_engagement, None)
+        for guard in (engagement_guard, *BODY_GUARDS):
+            app.dependency_overrides.pop(guard, None)

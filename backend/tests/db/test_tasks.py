@@ -114,6 +114,10 @@ async def _seed() -> None:
         )
         await conn.execute("INSERT INTO engagements (id, org_id, name) VALUES ($1, $2, 'FY25 Footprint'), "
                            "($3, $4, 'Beta FY25')", ENG_A, ORG_A, ENG_B, ORG_B)
+        # BE-9: a task can be assigned about an engagement only to someone who is on it (admins see all)
+        await conn.execute("INSERT INTO engagement_members (org_id, engagement_id, user_id) "
+                           "SELECT org_id, $1, id FROM users WHERE org_id = $2 AND role = 'org_member'",
+                           ENG_A, ORG_A)
         now = datetime.now(UTC)
         for token, (user_id, org_id) in TOKENS.items():
             await conn.execute(

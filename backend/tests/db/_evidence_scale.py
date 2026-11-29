@@ -185,6 +185,9 @@ def seed(admin_url: str, documents: int, *, clean: bool = True) -> str:
             "status, settings) VALUES (:id, :org, 'FY2023-25 GHG', 'Scale Client', '2023-01-01', '2025-12-31', "
             "'active', CAST(:settings AS jsonb))"),
             {"id": engagement_id, "org": ORG, "settings": json.dumps(settings)})
+        # BE-9: the member reaches only the engagements they are on
+        c.execute(text("INSERT INTO engagement_members (org_id, engagement_id, user_id) VALUES (:org, :eng, :u)"),
+                  {"org": ORG, "eng": engagement_id, "u": USER})
         docs, results, reviews = _document_rows(engagement_id, ORG, documents, "SC")
         _insert(c, "s1_documents", ("document_id", "engagement_id", "evidence_id", "processing_status", "batch_id"),
                 docs)

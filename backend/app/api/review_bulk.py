@@ -31,6 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.app.api import documents as documents_api
 from backend.app.api import evidence_tree as tree_api
 from backend.app.api import reviews as reviews_api
+from backend.app.api.engagement_access import register_coded_errors
 from backend.app.api.engagements import _visible, require_open_engagement
 from backend.app.api.s1_access import org_of, require_evidence, s1_reader, s1_writer, visible
 from backend.app.core.auth import CurrentUser
@@ -41,6 +42,7 @@ from backend.app.services import engagement_service
 from backend.app.services.review_bulk_service import Plan, plan_accept_all
 from backend.app.services.review_decision_service import AuditContext, CountChanged
 
+register_coded_errors(__name__)  # BE-9: the engagement guard answers with this router's codes
 router = APIRouter(prefix="/v1", tags=["reviews"])
 
 BULK_ACCEPTED = "review_values_bulk_accepted"

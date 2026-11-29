@@ -75,6 +75,9 @@ async def _seed() -> None:
         await conn.execute(
             "INSERT INTO engagements (id, org_id, name, status) VALUES ($1, $2, 'FY2025 =SUM(A1)', 'active'), "
             "($3, $2, 'Closed year', 'archived')", ENG, ORG_A, ENG_CLOSED)
+        # BE-9: a member reaches only the engagements they are on
+        await conn.execute("INSERT INTO engagement_members (org_id, engagement_id, user_id) VALUES "
+                           "($1, $2, $4), ($1, $3, $4)", ORG_A, ENG, ENG_CLOSED, A_MEMBER)
         now = datetime.now(UTC)
         for token, (user_id, org_id) in TOKENS.items():
             await conn.execute(

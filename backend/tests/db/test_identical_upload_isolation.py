@@ -219,8 +219,9 @@ def test_another_org_cannot_see_or_reuse_a_read_of_identical_bytes(stores: Any) 
         assert call("GET", f"/api/v1/documents/{d}/download", token).status_code == 404
         assert call("GET", f"/api/v1/documents/{d}/content", token).status_code == 404
         assert call("POST", f"/api/v1/documents/{d}/processing-runs", token, json={}).status_code == 404
-    assert call("GET", f"/api/v1/engagements/{eng_a}/documents", "b_member").json()["items"] == []
-    assert call("GET", f"/api/v1/engagements/{eng_b}/documents", "a_member").json()["items"] == []
+    # BE-9: an engagement the caller is not on is a 404 (it used to be an empty list)
+    assert call("GET", f"/api/v1/engagements/{eng_a}/documents", "b_member").status_code == 404
+    assert call("GET", f"/api/v1/engagements/{eng_b}/documents", "a_member").status_code == 404
     for token, engagement_id in (("b_member", eng_a), ("a_member", eng_b)):  # nor can it add to it
         response = call("POST", f"/api/v1/engagements/{engagement_id}/documents/upload", token,
                         files={"file": ("bill.txt", BILL, "text/plain")})

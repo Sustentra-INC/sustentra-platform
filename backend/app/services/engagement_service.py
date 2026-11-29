@@ -39,8 +39,11 @@ def _as_uuid(value: str) -> uuid.UUID | None:
 
 
 async def list_engagements(
-    db: AsyncSession, *, include_archived: bool = False, org_id: uuid.UUID | None = None
+    db: AsyncSession, *, include_archived: bool = False, org_id: uuid.UUID | None = None,
+    member_user_id: uuid.UUID | None = None,
 ) -> list[dict[str, Any]]:
+    """``member_user_id``: only engagements where that user has a live membership (BE-9)."""
+
     where = ["TRUE"]
     params: dict[str, Any] = {}
     if not include_archived:
@@ -48,6 +51,10 @@ async def list_engagements(
     if org_id is not None:
         where.append("org_id = :org_id")
         params["org_id"] = org_id
+    if member_user_id is not None:
+        where.append("EXISTS (SELECT 1 FROM engagement_members m WHERE m.engagement_id = engagements.id "
+                     "AND m.user_id = :member_user_id AND m.removed_at IS NULL)")
+        params["member_user_id"] = member_user_id
     rows = await db.execute(
         text(f"SELECT {_COLUMNS} FROM engagements WHERE {' AND '.join(where)} ORDER BY updated_at DESC, id"),
         params,

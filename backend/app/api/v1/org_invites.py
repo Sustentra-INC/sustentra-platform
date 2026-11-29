@@ -36,6 +36,9 @@ class CreateInviteRequest(BaseModel):
     role: Literal["org_admin", "org_member"]
     first_name: str = Field(min_length=1, max_length=100)
     last_name: str = Field(min_length=1, max_length=100)
+    # BE-9: engagements of this org an org_member is added to. org_admins see every engagement; members see
+    # only the ones they are added to (a new engagement starts with its creator only). 422 engagement_not_in_org.
+    engagement_ids: list[UUID] = Field(default_factory=list, max_length=100)
 
     @field_validator("email")
     @classmethod
@@ -74,6 +77,7 @@ class BulkInviteRequest(BaseModel):
     # A pasted list: bad rows are reported per email, not a failure of the whole request.
     emails: list[str] = Field(min_length=1, max_length=invites.BULK_INVITE_MAX)
     role: Literal["org_admin", "org_member"]
+    engagement_ids: list[UUID] = Field(default_factory=list, max_length=100)  # as for one invite
 
 
 class BulkInviteResult(BaseModel):
@@ -116,7 +120,7 @@ async def create_invite(
     await invites.enforce_invite_quota(db, _actor(principal, request), org_id, 1)
     row, pending = await invites.create_invite(
         db, _actor(principal, request), org_id, email=payload.email, role=payload.role,
-        first_name=payload.first_name, last_name=payload.last_name,
+        first_name=payload.first_name, last_name=payload.last_name, engagement_ids=payload.engagement_ids,
     )
     background.add_task(send_invite, pending.to, pending.link)  # after the response = after commit
     return InviteResponse(**row)
@@ -152,6 +156,7 @@ async def create_bulk_invites(
     results, pending = await invites.create_bulk_invites(
         db, _actor(principal, request), org_id, emails=emails,
         valid=[len(e) <= 320 and bool(_EMAIL.match(e)) for e in emails], role=payload.role,
+        engagement_ids=payload.engagement_ids,
     )
     for item in pending:
         background.add_task(send_invite, item.to, item.link)
