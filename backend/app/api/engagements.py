@@ -64,10 +64,12 @@ SETTINGS_KEYS = frozenset(
         "evidenceFolders",
         # Renamed Level 2 fuels (id -> new label). Changed only through the Evidence actions.
         "evidenceLevel2Names",
+        # The user's categories of the Requests tree. Changed only through the request-category actions.
+        "requestCategories",
     }
 )
 # Settings the Evidence actions own: a save through Setup never writes, drops or brings back any of them.
-ACTION_OWNED_SETTINGS = ("evidenceLines", "evidenceFolders", "evidenceLevel2Names")
+ACTION_OWNED_SETTINGS = ("evidenceLines", "evidenceFolders", "evidenceLevel2Names", "requestCategories")
 MAX_SETTINGS_BYTES = 64 * 1024
 MAX_SETTINGS_PRECHECK_BYTES = 1024 * 1024  # a cheap guard before the setup keys are processed
 _NOT_FOUND = HTTPException(status_code=404, detail="Engagement not found.")

@@ -164,7 +164,9 @@ def new_ask(ask_id: str, body: Mapping[str, Any], actor: Actor, at: datetime) ->
     from ``body``: who raised it, when, its state, numbers and history are the server's."""
 
     source = body.get("source") or {}
+    category = body.get("category")
     return {
+        **({"category": category} if category else {}),  # the Requests tree node (BE-5); absent: its default at read time
         "id": ask_id,
         "type": body["type"],
         "whatIsNeeded": body["whatIsNeeded"],

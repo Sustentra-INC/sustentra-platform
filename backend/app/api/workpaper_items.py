@@ -107,6 +107,12 @@ async def save_workpaper_item(
         for kept_key in ("placements", "folderId", "rereadPending"):
             if stored and kept_key in stored[0]["payload"]:
                 payload[kept_key] = stored[0]["payload"][kept_key]
+    elif kind == "ask":
+        # The category a request is filed under changes only through its move action: a stale save keeps what is stored.
+        stored = await workpaper_item_service.get_items(db, engagement["id"], "ask", [item_key], for_update=True)
+        payload = {k: v for k, v in payload.items() if k != "category"}
+        if stored and "category" in stored[0]["payload"]:
+            payload["category"] = stored[0]["payload"]["category"]
     row = await workpaper_item_service.save_item(
         db,
         org_id=engagement["org_id"],
