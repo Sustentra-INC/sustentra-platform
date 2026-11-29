@@ -54,7 +54,8 @@ class SignoffState(BaseModel):
     by: Signer | None  # null when cancelled
     at: datetime  # when the latest event happened
     stale: bool
-    stale_reason: str | None
+    stale_reason: str | None  # e.g. "methodology" or "values, documents"; null when not stale
+    stale_parts: list[str]  # codes: methodology, values, lines, recalculation_settings, documents
 
 
 class SignoffListResponse(BaseModel):

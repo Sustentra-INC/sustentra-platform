@@ -15,7 +15,7 @@ from typing import Any
 
 import pytest
 
-from backend.app.api import recalculation as recalculation_api
+from backend.app.api import evidence_tree
 from backend.app.core.security_primitives import hash_token
 from backend.tests.db.test_engagement_comments import raw
 from backend.tests.db.test_engagements import (  # noqa: F401 - `seeded` is an autouse fixture
@@ -52,14 +52,10 @@ def second_member(seeded: None) -> None:  # noqa: F811
 
 @pytest.fixture
 def lines(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """The calculation lines the engine reports for the engagement (the engine itself is not under test)."""
+    """The lines the system creates for the engagement (the evidence tree itself is not under test)."""
 
     keys = [LINE, "s2:electricity:F1"]
-
-    async def fake(db: Any, engagement: Any, user: Any, **kw: Any) -> dict[str, Any]:
-        return {"calculation_lines": [{"key": k} for k in keys]}
-
-    monkeypatch.setattr(recalculation_api, "traced_recalculation", fake)
+    monkeypatch.setattr(evidence_tree, "system_line_keys", lambda *a, **k: set(keys))
     return keys
 
 
@@ -116,13 +112,31 @@ def add_line_decision(engagement_id: str, line_key: str, when: datetime) -> None
         ORG_A, engagement_id, uuid.uuid4().hex, payload, when))
 
 
-def add_methodology_field(engagement_id: str, key: str, when: datetime, decided: bool = True) -> None:
-    payload = {"field_id": key, "suggestion": None, "decision": {"status": "accepted", "value": "x"} if decided else None,
-               "history": []}
+def methodology_payload(key: str, value: str | None) -> str:
+    decision = {"status": "accepted", "value": value} if value is not None else None
+    return json.dumps({"field_id": key, "suggestion": None, "decision": decision, "history": []})
+
+
+def add_methodology_field(engagement_id: str, key: str, when: datetime, decided: bool = True,
+                          value: str = "x") -> None:
     asyncio.run(_admin(
         "INSERT INTO workpaper_items (org_id, engagement_id, kind, item_key, payload, created_at, updated_at) "
-        "VALUES ($1, $2::uuid, 'methodology', $3, $4::jsonb, $5, $5)",
-        ORG_A, engagement_id, key, json.dumps(payload), when))
+        "VALUES ($1, $2::uuid, 'methodology', $3, $4::jsonb, $5, $5) "
+        "ON CONFLICT (engagement_id, kind, item_key) DO UPDATE SET payload = EXCLUDED.payload, updated_at = now()",
+        ORG_A, engagement_id, key, methodology_payload(key, value if decided else None), when))
+
+
+def set_item(engagement_id: str, kind: str, key: str, payload: dict[str, Any]) -> None:
+    asyncio.run(_admin(
+        "INSERT INTO workpaper_items (org_id, engagement_id, kind, item_key, payload) "
+        "VALUES ($1, $2::uuid, $3, $4, $5::jsonb) "
+        "ON CONFLICT (engagement_id, kind, item_key) DO UPDATE SET payload = EXCLUDED.payload, updated_at = now()",
+        ORG_A, engagement_id, kind, key, json.dumps(payload)))
+
+
+def set_settings(engagement_id: str, key: str, value: Any) -> None:
+    asyncio.run(_admin("UPDATE engagements SET settings = settings || jsonb_build_object($2::text, $3::jsonb) "
+                       "WHERE id = $1::uuid", engagement_id, key, json.dumps(value)))
 
 
 # --- sign, cancel, sign again --------------------------------------------------------
@@ -271,63 +285,161 @@ def test_a_name_with_no_letter_stores_empty_initials() -> None:
 
 # --- stale -----------------------------------------------------------------------------
 
-def test_verification_sign_off_is_stale_after_a_later_value_decision_not_before() -> None:
+NOW = datetime.now(UTC)
+
+
+def stale_of(engagement: str, target_type: str = "page", target_key: str = "verification") -> dict[str, Any]:
+    return states(engagement)[(target_type, target_key)]
+
+
+def test_a_fresh_sign_off_is_not_stale_and_earlier_changes_do_not_count() -> None:
     engagement = create()["id"]
-    add_value_decision(engagement, datetime.now(UTC) - timedelta(hours=1))  # before the sign-off
+    add_value_decision(engagement, NOW)
+    add_methodology_field(engagement, "boundary:approach", NOW)
+    set_item(engagement, "document", "doc-1", {"facility_id": "F1"})
+    post(engagement)
+    post(engagement, target_key="methodology_review")
+    for key in ("verification", "methodology_review"):
+        got = stale_of(engagement, "page", key)
+        assert got["stale"] is False and got["stale_reason"] is None and got["stale_parts"] == []
+
+
+def test_a_value_decision_after_the_sign_off_makes_verification_stale_not_methodology() -> None:
+    engagement = create()["id"]
     post(engagement)
     post(engagement, "verification_block", "scope1")
-    got = states(engagement)
-    assert got[("page", "verification")]["stale"] is False and got[("page", "verification")]["stale_reason"] is None
-    assert got[("verification_block", "scope1")]["stale"] is False
-
-    add_value_decision(engagement, datetime.now(UTC) + timedelta(hours=1))  # after it
-    got = states(engagement)
-    assert got[("page", "verification")]["stale"] is True and got[("page", "verification")]["signed"] is True
-    assert got[("page", "verification")]["stale_reason"] == "values_changed"
-    assert got[("verification_block", "scope1")]["stale"] is True
-    # signing again (cancel, sign) clears it: the new sign-off is after the change... only if the change is past
-    post(engagement, action="cancel")
-    assert states(engagement)[("page", "verification")]["stale"] is False  # cancelled is never stale
+    post(engagement, target_key="methodology_review")
+    add_value_decision(engagement, NOW)
+    for target in (("page", "verification"), ("verification_block", "scope1")):
+        got = stale_of(engagement, *target)
+        assert got["stale"] is True and got["signed"] is True
+        assert got["stale_reason"] == "values" and got["stale_parts"] == ["values"]
+    assert stale_of(engagement, "page", "methodology_review")["stale"] is False
 
 
-def test_verification_sign_off_is_stale_after_a_calc_line_decision(lines: list[str]) -> None:
+def test_a_calc_line_decision_makes_every_verification_target_stale(lines: list[str]) -> None:
     engagement = create()["id"]
     post(engagement)
-    assert states(engagement)[("page", "verification")]["stale"] is False
-    add_line_decision(engagement, LINE, datetime.now(UTC) + timedelta(hours=1))
-    assert states(engagement)[("page", "verification")]["stale"] is True
-
-
-def test_a_calc_line_sign_off_is_stale_for_its_own_line_only(lines: list[str]) -> None:
-    engagement = create()["id"]
     post(engagement, "calc_line", LINE)
-    post(engagement, "calc_line", "s2:electricity:F1")
-    add_line_decision(engagement, LINE, datetime.now(UTC) + timedelta(hours=1))
-    got = states(engagement)
-    assert got[("calc_line", LINE)]["stale"] is True
-    assert got[("calc_line", LINE)]["stale_reason"] == "line_or_values_changed"
-    assert got[("calc_line", "s2:electricity:F1")]["stale"] is False
-    add_value_decision(engagement, datetime.now(UTC) + timedelta(hours=1))  # values feed every line
-    assert states(engagement)[("calc_line", "s2:electricity:F1")]["stale"] is True
+    add_line_decision(engagement, LINE, NOW)
+    assert stale_of(engagement)["stale_reason"] == "calculation lines"
+    assert stale_of(engagement, "calc_line", LINE)["stale"] is True
 
 
-def test_methodology_sign_off_is_stale_after_a_later_methodology_decision_not_before() -> None:
+def test_gwp_ar5_to_ar6_after_the_sign_off_is_stale_with_reason_methodology() -> None:
     engagement = create()["id"]
-    add_methodology_field(engagement, "boundary:approach", datetime.now(UTC) - timedelta(hours=1))
+    add_methodology_field(engagement, "gwp:version", NOW, value="AR5")
+    post(engagement)
+    post(engagement, "verification_block", "scope2")
     post(engagement, target_key="methodology_review")
-    assert states(engagement)[("page", "methodology_review")]["stale"] is False
+    assert stale_of(engagement)["stale"] is False
+    add_methodology_field(engagement, "gwp:version", NOW, value="AR6")
+    for target in (("page", "verification"), ("verification_block", "scope2"), ("page", "methodology_review")):
+        got = stale_of(engagement, *target)
+        assert got["stale"] is True and got["stale_reason"] == "methodology" and got["stale_parts"] == ["methodology"]
 
-    # bookkeeping and untouched rows are not decisions
-    add_methodology_field(engagement, "meta:state", datetime.now(UTC) + timedelta(hours=1))
-    add_methodology_field(engagement, "gwp:source", datetime.now(UTC) + timedelta(hours=1), decided=False)
-    assert states(engagement)[("page", "methodology_review")]["stale"] is False
-    # a value decision does not touch the methodology page
-    add_value_decision(engagement, datetime.now(UTC) + timedelta(hours=1))
-    assert states(engagement)[("page", "methodology_review")]["stale"] is False
 
-    add_methodology_field(engagement, "boundary:control", datetime.now(UTC) + timedelta(hours=1))
-    got = states(engagement)[("page", "methodology_review")]
-    assert got["stale"] is True and got["signed"] is True and got["stale_reason"] == "methodology_changed"
+def test_bookkeeping_untouched_rows_and_suggestions_are_not_methodology_changes() -> None:
+    engagement = create()["id"]
+    add_methodology_field(engagement, "boundary:approach", NOW)
+    post(engagement, target_key="methodology_review")
+    add_methodology_field(engagement, "meta:state", NOW)  # the engagement's bookkeeping row
+    add_methodology_field(engagement, "gwp:source", NOW, decided=False)  # nobody touched it
+    # a read refreshing a suggestion
+    asyncio.run(_admin("UPDATE workpaper_items SET payload = jsonb_set(payload, '{suggestion}', "
+                       "'{\"value\": \"y\"}'), updated_at = now() WHERE item_key = 'boundary:approach'"))
+    assert stale_of(engagement, "page", "methodology_review")["stale"] is False
+
+
+def test_a_recalculation_settings_change_makes_verification_stale() -> None:
+    engagement = create()["id"]
+    set_settings(engagement, "recalculation", {"grid_region": "RFCE"})
+    post(engagement)
+    post(engagement, target_key="methodology_review")
+    assert stale_of(engagement)["stale"] is False
+    set_settings(engagement, "recalculation", {"grid_region": "CAMX"})
+    got = stale_of(engagement)
+    assert got["stale"] is True and got["stale_reason"] == "recalculation settings"
+    assert got["stale_parts"] == ["recalculation_settings"]
+    assert stale_of(engagement, "page", "methodology_review")["stale"] is False
+
+
+def test_moving_a_document_makes_verification_stale() -> None:
+    engagement = create()["id"]
+    set_item(engagement, "document", "doc-1", {"facility_id": "F1", "set_aside": False})
+    post(engagement)
+    assert stale_of(engagement)["stale"] is False
+    set_item(engagement, "document", "doc-1", {"facility_id": "F2", "set_aside": False})
+    got = stale_of(engagement)
+    assert got["stale"] is True and got["stale_reason"] == "documents"
+    assert got["stale_parts"] == ["documents"]
+
+
+def test_a_comment_or_a_request_does_not_make_anything_stale() -> None:
+    engagement = create()["id"]
+    post(engagement)
+    post(engagement, target_key="methodology_review")
+    made = call("POST", f"{BASE}/{engagement}/comments", "a_member",
+                {"target_type": "page", "target_key": "verification", "body": "Looks fine to me"})
+    assert made.status_code == 201
+    set_item(engagement, "ask", "ask-1", {"title": "Send the invoices"})
+    assert stale_of(engagement)["stale"] is False
+    assert stale_of(engagement, "page", "methodology_review")["stale"] is False
+
+
+def test_a_methodology_accept_committing_after_the_sign_off_makes_it_stale() -> None:
+    from backend.tests.db.test_engagements import ADMIN_URL, _call
+
+    engagement = create()["id"]
+
+    async def interleave() -> int:
+        conn = await asyncpg.connect(ADMIN_URL)
+        tx = conn.transaction()
+        await tx.start()  # the reviewer's accept starts first ...
+        try:
+            await conn.execute(
+                "INSERT INTO workpaper_items (org_id, engagement_id, kind, item_key, payload) "
+                "VALUES ($1, $2::uuid, 'methodology', 'gwp:version', $3::jsonb)",
+                ORG_A, engagement, methodology_payload("gwp:version", "AR6"))
+            body = {"target_type": "page", "target_key": "methodology_review", "action": "sign"}
+            signed = await _call("POST", url(engagement), "a_member", body)  # ... the sign-off reads the old state
+            other = await _call("POST", url(engagement), "a_member", {**body, "target_key": "verification"})
+            assert other.status_code == 201
+        finally:
+            await tx.commit()  # ... and the accept commits after it
+            await conn.close()
+        return int(signed.status_code)
+
+    assert asyncio.run(interleave()) == 201
+    got = stale_of(engagement, "page", "methodology_review")
+    assert got["signed"] is True and got["stale"] is True and got["stale_reason"] == "methodology"
+    assert stale_of(engagement)["stale_parts"] == ["methodology"]
+
+
+def test_cancelling_and_signing_again_takes_a_new_basis() -> None:
+    engagement = create()["id"]
+    post(engagement)
+    add_value_decision(engagement, NOW)
+    assert stale_of(engagement)["stale"] is True
+    assert post(engagement, action="cancel").json()["stale"] is False  # a cancelled target is never stale
+    again = post(engagement)
+    assert again.status_code == 201 and again.json()["stale"] is False
+    assert stale_of(engagement)["stale"] is False
+
+
+def test_a_line_that_no_longer_exists_can_still_be_cancelled(lines: list[str]) -> None:
+    engagement = create()["id"]
+    assert post(engagement, "calc_line", LINE).status_code == 201
+    lines.clear()  # the line is gone (renamed or removed)
+    cancelled = post(engagement, "calc_line", LINE, "cancel")
+    assert cancelled.status_code == 201 and cancelled.json()["signed"] is False
+    assert post(engagement, "calc_line", LINE).json() == {"detail": "line_not_found"}
+
+
+def test_a_reviewer_line_in_the_settings_can_be_signed() -> None:
+    engagement = create()["id"]
+    set_settings(engagement, "evidenceLines", [{"key": "rev:custom:1"}])
+    assert post(engagement, "calc_line", "rev:custom:1").status_code == 201
 
 
 # --- isolation, archived, roles --------------------------------------------------------

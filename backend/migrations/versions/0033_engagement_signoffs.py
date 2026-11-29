@@ -70,6 +70,9 @@ def upgrade() -> None:
         sa.Column("name", sa.Text(), nullable=False),
         sa.Column("initials", sa.Text(), nullable=False),
         sa.Column("note", sa.Text(), nullable=True),
+        # The fingerprint of everything the target depended on when it was signed ({part: hash}); a sign-off is
+        # stale when the current fingerprint differs. NULL on a cancel.
+        sa.Column("basis", postgresql.JSONB(), nullable=True),
         sa.Column("at", sa.DateTime(timezone=True), nullable=False, server_default=sa.text("clock_timestamp()")),
         sa.CheckConstraint(
             "target_type IN ('page', 'verification_block', 'calc_line')", name=f"ck_{TABLE}_target_type"
@@ -78,6 +81,7 @@ def upgrade() -> None:
         sa.CheckConstraint("action IN ('signed', 'cancelled')", name=f"ck_{TABLE}_action"),
         sa.CheckConstraint("role IN ('reviewer', 'preparer')", name=f"ck_{TABLE}_role"),
         sa.CheckConstraint("seq_no >= 1", name=f"ck_{TABLE}_seq_no"),
+        sa.CheckConstraint("basis IS NULL OR jsonb_typeof(basis) = 'object'", name=f"ck_{TABLE}_basis_object"),
         sa.CheckConstraint("note IS NULL OR char_length(note) BETWEEN 1 AND 500", name=f"ck_{TABLE}_note_length"),
         sa.UniqueConstraint(
             "engagement_id", "target_type", "target_key", "role", "seq_no", name=f"uq_{TABLE}_stream_seq"

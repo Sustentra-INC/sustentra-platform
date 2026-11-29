@@ -4,15 +4,14 @@ Add-only: signing and cancelling each INSERT an event into ``engagement_signoffs
 is its latest event for the role. Anyone with write access may sign or cancel (no role is assigned; the same person
 may be preparer and reviewer). Nothing is locked or versioned: the workpaper carries the latest sign-offs.
 
-Stale: a sign-off is ``stale`` when something under it changed after it was signed. It is never removed.
-Computed from the existing add-only timestamps in two queries (see ``_change_times``):
-
-* ``page:methodology_review``: the latest methodology field change (``workpaper_items`` kind ``methodology``,
-  ``updated_at``; the engagement's own bookkeeping row is left out, and so is a row nobody has touched).
-* ``page:verification`` and every ``verification_block``: the latest value review decision (``s1_review_decisions``
-  of the engagement's documents) or calculation-line decision (``workpaper_items`` kind ``calc_line``) of the WHOLE
-  engagement. Which values feed a block is not resolvable cheaply, so a block is engagement-wide (documented).
-* ``calc_line:<key>``: a decision on that line, or any value review decision of the engagement (values feed lines).
+Stale: a sign-off is ``stale`` when anything it depends on changed after it was signed. It is never removed.
+At sign time the service stores a ``basis``: a fingerprint per part (see ``_BASIS`` and ``compute_basis``), read
+under the engagement lock in the same transaction. ``stale`` is "a part the target depends on differs now"; the
+reason names the parts. The methodology page depends on the methodology decisions only; the verification page,
+its blocks and the calculation lines depend on the value review decisions, calc-line decisions, methodology
+decisions (the GWP choice lives there), ``settings.recalculation`` and the document items (placements, set-aside).
+Comments and request items do not count. Blocks and lines are engagement-wide: which inputs feed one block or
+line is not cheap to resolve.
 
 Every refusal is a ``SignoffError`` with the HTTP status and a ``detail`` code. Audit events carry the target and
 role, never the note.
@@ -20,10 +19,10 @@ role, never the note.
 
 from __future__ import annotations
 
+import json
 import re
 import uuid
 from collections.abc import Mapping
-from datetime import datetime
 from typing import Any
 
 from sqlalchemy import text
@@ -31,7 +30,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.auth import CurrentUser
-from backend.app.services import engagement_service
+from backend.app.services import engagement_service, evidence_cache
 from backend.app.services.audit_log import write_audit_event
 from backend.app.services.engagement_setup import team_initials_for
 from backend.app.services.methodology_review import META_KEY
@@ -112,80 +111,92 @@ def signer_of(engagement: Mapping[str, Any], user: CurrentUser) -> tuple[str, st
     return name, initials
 
 
+# --- the basis (what a sign-off depends on) ---------------------------------------------
+
+# part -> what changed, as the UI names it
+PART_NAMES = {
+    "methodology": "methodology",
+    "values": "values",
+    "lines": "calculation lines",
+    "recalculation_settings": "recalculation settings",
+    "documents": "documents",
+}
+# the parts each target depends on. The verification page, its blocks and the lines are engagement-wide: which
+# values and documents feed one block or line is not cheap to resolve, so any of them makes all of them stale.
+METHODOLOGY_PARTS = ("methodology",)
+VERIFICATION_PARTS = ("values", "lines", "methodology", "recalculation_settings", "documents")
+
+# One query. Comments and request items are NOT part of it. A methodology row counts only once a reviewer
+# touched it (a decision, an action history, added or removed): a read writing a suggestion does not move it.
+_BASIS = text(
+    """
+    SELECT
+      (SELECT count(*) || ':' || md5(coalesce(string_agg(
+                item_key || ':' || md5(jsonb_build_object('d', payload->'decision', 'v', payload->'value_history',
+                       'h', payload->'history', 'u', payload->'user_added', 'r', payload->'removed')::text),
+                '|' ORDER BY item_key), ''))
+         FROM workpaper_items
+        WHERE engagement_id = :eid AND kind = 'methodology' AND item_key <> :meta
+          AND (jsonb_typeof(payload->'decision') = 'object'
+               OR jsonb_array_length(CASE WHEN jsonb_typeof(payload->'history') = 'array'
+                                          THEN payload->'history' ELSE '[]'::jsonb END) > 0
+               OR jsonb_array_length(CASE WHEN jsonb_typeof(payload->'value_history') = 'array'
+                                          THEN payload->'value_history' ELSE '[]'::jsonb END) > 0
+               OR payload->>'user_added' = 'true' OR payload->>'removed' = 'true')) AS methodology,
+      (SELECT count(*) || ':' || coalesce(max(seq), 0) FROM s1_review_decisions
+        WHERE document_id IN (SELECT document_id FROM s1_documents WHERE engagement_id = CAST(:eid AS text))
+      ) AS "values",
+      (SELECT count(*) || ':' || md5(coalesce(string_agg(item_key, '|' ORDER BY item_key), ''))
+         FROM workpaper_items WHERE engagement_id = :eid AND kind = 'calc_line') AS lines,
+      (SELECT count(*) || ':' || md5(coalesce(string_agg(
+                item_key || ':' || md5((payload - 'claim')::text), '|' ORDER BY item_key), ''))
+         FROM workpaper_items WHERE engagement_id = :eid AND kind = 'document') AS documents
+    """
+)
+
+
+async def compute_basis(db: AsyncSession, engagement: Mapping[str, Any]) -> dict[str, str]:
+    """The fingerprint of everything a verification sign-off depends on, per part. Call it on the engagement row
+    read under the lock (its settings) in the same transaction as the sign-off write."""
+
+    row = (await db.execute(_BASIS, {"eid": engagement["id"], "meta": META_KEY})).mappings().one()
+    settings = engagement.get("settings")
+    recalculation = settings.get("recalculation") if isinstance(settings, dict) else None
+    return {"methodology": row["methodology"], "values": row["values"], "lines": row["lines"],
+            "documents": row["documents"], "recalculation_settings": evidence_cache.digest(recalculation)}
+
+
+def parts_of(target_type: str, target_key: str) -> tuple[str, ...]:
+    return METHODOLOGY_PARTS if (target_type, target_key) == ("page", "methodology_review") else VERIFICATION_PARTS
+
+
 # --- reads ---------------------------------------------------------------------------
 
 def _event(row: Any) -> dict[str, Any]:
     return {"id": row["id"], "target_type": row["target_type"], "target_key": row["target_key"],
             "action": row["action"], "role": row["role"], "user_id": row["user_id"], "name": row["name"],
-            "initials": row["initials"], "note": row["note"], "at": row["at"]}
+            "initials": row["initials"], "note": row["note"], "at": row["at"], "basis": row.get("basis")}
 
 
-async def _change_times(db: AsyncSession, engagement_id: uuid.UUID) -> dict[str, Any]:
-    """The latest change times: methodology fields, value review decisions and calc-line decisions overall (one
-    query), and per calc line (a second)."""
+def _state(event: Mapping[str, Any], now_basis: Mapping[str, str]) -> dict[str, Any]:
+    """The target's state. Stale: the basis stored at sign time differs from the current one in a part the target
+    depends on. A sign-off with no stored basis (never the case for ones this code wrote) is not stale."""
 
-    row = (await db.execute(
-        text(
-            """
-            SELECT
-              (SELECT max(updated_at) FROM workpaper_items
-                WHERE engagement_id = :eid AND kind = 'methodology' AND item_key <> :meta
-                  AND (jsonb_typeof(payload->'decision') = 'object'
-                       OR jsonb_array_length(CASE WHEN jsonb_typeof(payload->'history') = 'array'
-                                                  THEN payload->'history' ELSE '[]'::jsonb END) > 0
-                       OR jsonb_array_length(CASE WHEN jsonb_typeof(payload->'value_history') = 'array'
-                                                  THEN payload->'value_history' ELSE '[]'::jsonb END) > 0
-                       OR payload->>'user_added' = 'true' OR payload->>'removed' = 'true')
-              ) AS methodology,
-              (SELECT max(created_at) FROM s1_review_decisions
-                WHERE document_id IN (SELECT document_id FROM s1_documents
-                                       WHERE engagement_id = CAST(:eid AS text))
-              ) AS values_at,
-              (SELECT max(created_at) FROM workpaper_items WHERE engagement_id = :eid AND kind = 'calc_line'
-              ) AS lines_at
-            """
-        ),
-        {"eid": engagement_id, "meta": META_KEY},
-    )).mappings().one()
-    per_line = (await db.execute(
-        text("SELECT payload->>'line_key' AS line_key, max(created_at) AS at FROM workpaper_items "
-             "WHERE engagement_id = :eid AND kind = 'calc_line' GROUP BY 1"),
-        {"eid": engagement_id},
-    )).mappings().all()
-    return {"methodology": row["methodology"], "values": row["values_at"], "lines": row["lines_at"],
-            "per_line": {r["line_key"]: r["at"] for r in per_line}}
-
-
-def _latest(*times: datetime | None) -> datetime | None:
-    present = [t for t in times if t is not None]
-    return max(present) if present else None
-
-
-def _stale(changes: Mapping[str, Any], target_type: str, target_key: str, signed_at: datetime
-           ) -> tuple[bool, str | None]:
-    if target_type == "page" and target_key == "methodology_review":
-        changed, reason = changes["methodology"], "methodology_changed"
-    elif target_type == "calc_line":
-        changed = _latest(changes["per_line"].get(target_key), changes["values"])
-        reason = "line_or_values_changed"
-    else:  # the verification page and every block: engagement-wide
-        changed, reason = _latest(changes["values"], changes["lines"]), "values_changed"
-    if changed is not None and changed > signed_at:
-        return True, reason
-    return False, None
-
-
-def _state(event: Mapping[str, Any], changes: Mapping[str, Any]) -> dict[str, Any]:
     signed = event["action"] == "signed"
-    stale, reason = _stale(changes, event["target_type"], event["target_key"], event["at"]) if signed \
-        else (False, None)
+    changed: list[str] = []
+    if signed and isinstance(event.get("basis"), dict):
+        stored = event["basis"]
+        changed = [p for p in parts_of(event["target_type"], event["target_key"])
+                   if p in stored and stored[p] != now_basis.get(p)]
     return {
         "target_type": event["target_type"], "target_key": event["target_key"], "role": event["role"],
         "signed": signed,
         "by": {"name": event["name"], "initials": event["initials"], "user_id": event["user_id"]}
         if signed else None,
         "at": event["at"],
-        "stale": stale, "stale_reason": reason,
+        "stale": bool(changed),
+        "stale_reason": ", ".join(PART_NAMES[p] for p in changed) or None,
+        "stale_parts": changed,
     }
 
 
@@ -197,17 +208,17 @@ async def _latest_events(db: AsyncSession, engagement_id: uuid.UUID, *, target_t
         where += " AND target_type = :tt AND target_key = :tk"
         params |= {"tt": target_type, "tk": target_key}
     rows = (await db.execute(
-        text(f"SELECT DISTINCT ON (target_type, target_key, role) {_COLUMNS} FROM engagement_signoffs "
+        text(f"SELECT DISTINCT ON (target_type, target_key, role) {_COLUMNS}, basis FROM engagement_signoffs "
              f"WHERE {where} ORDER BY target_type, target_key, role, seq_no DESC"), params)).mappings().all()
-    return [_event(r) for r in rows]
+    return [_event(dict(r)) for r in rows]
 
 
 async def current_states(db: AsyncSession, engagement: Mapping[str, Any]) -> list[dict[str, Any]]:
     events = await _latest_events(db, engagement["id"])
     if not events:
         return []
-    changes = await _change_times(db, engagement["id"])
-    return [_state(e, changes) for e in events]
+    now_basis = await compute_basis(db, engagement)
+    return [_state(e, now_basis) for e in events]
 
 
 async def history(db: AsyncSession, engagement: Mapping[str, Any], *, target_type: str | None,
@@ -223,67 +234,90 @@ async def history(db: AsyncSession, engagement: Mapping[str, Any], *, target_typ
     rows = (await db.execute(
         text(f"SELECT {_COLUMNS} FROM engagement_signoffs WHERE {where} "
              f"ORDER BY at, target_type, target_key, seq_no LIMIT {MAX_HISTORY}"), params)).mappings().all()
-    return [_event(r) for r in rows]
+    return [_event(dict(r)) for r in rows]
 
 
 # --- writes --------------------------------------------------------------------------
 
-async def _check_line(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUser, line_key: str) -> None:
-    from backend.app.api import recalculation as recalculation_api  # lazy: the api package imports services
+async def _known_line_keys(engagement: Mapping[str, Any], user: CurrentUser, db: AsyncSession) -> set[str]:
+    """The engagement's line keys without an engine run: the lines the system creates (as the evidence tree
+    reads them) and the reviewer's own lines in the settings."""
 
-    result = await recalculation_api.traced_recalculation(db, dict(engagement), user, with_line_decisions=False)
-    keys = {str(ln["key"]) for ln in result.get("calculation_lines", []) if ln.get("key") is not None}
-    if line_key not in keys:
-        raise SignoffError(404, "line_not_found")
+    from backend.app.api import evidence_tree  # lazy: the api package imports services
+    from backend.app.api.s1_access import can_see
+
+    decisions = await evidence_tree.document_decisions(db, dict(engagement))
+    system = evidence_tree.system_line_keys(dict(engagement), lambda r: can_see(r, user), decisions)
+    settings = engagement.get("settings")
+    own = settings.get("evidenceLines") if isinstance(settings, dict) else None
+    added = {str(ln["key"]) for ln in own or [] if isinstance(ln, dict) and ln.get("key") is not None}
+    return set(system) | added
 
 
 async def apply(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUser, *, target_type: Any,
                 target_key: Any, action: Any, note: Any, meta: Mapping[str, Any]) -> dict[str, Any]:
     """Sign or cancel; returns the target's new state. The engagement row lock makes the writers of one
     engagement take turns, so two clicks at once give one event and one 409; the UNIQUE (..., seq_no) index
-    backs it up."""
+    backs it up. The basis is read under the lock, in the transaction that writes the sign-off, so whatever
+    commits after it shows as a change."""
 
     kind, key = check_target(target_type, target_key)
     verb = check_action(action)
     text_note = clean_note(note)
-    if kind == "calc_line":
-        await _check_line(db, engagement, user, key)
-    name, initials = signer_of(engagement, user)
 
-    if await engagement_service.lock_engagement(db, str(engagement["id"])) is None:  # pragma: no cover
+    locked = await engagement_service.lock_engagement(db, str(engagement["id"]))
+    if locked is None:  # pragma: no cover
         raise SignoffError(404, "engagement_not_found")
-    latest = await _latest_events(db, engagement["id"], target_type=kind, target_key=key)
-    current = next((e for e in latest if e["role"] == DEFAULT_ROLE), None)
-    signed = current is not None and current["action"] == "signed"
-    if verb == "sign" and signed:
-        assert current is not None
-        raise SignoffError(409, "already_signed",
-                           {"current": _state(current, await _change_times(db, engagement["id"]))})
-    if verb == "cancel" and not signed:
+    if locked["status"] != "active":
+        raise SignoffError(409, "engagement_archived")
+    # A line deleted since is still cancellable: only a sign needs the line to exist.
+    if kind == "calc_line" and verb == "sign" and key not in await _known_line_keys(locked, user, db):
+        raise SignoffError(404, "line_not_found")
+    name, initials = signer_of(locked, user)
+
+    async def current_signed() -> dict[str, Any] | None:
+        latest = await _latest_events(db, locked["id"], target_type=kind, target_key=key)
+        found = next((e for e in latest if e["role"] == DEFAULT_ROLE), None)
+        return found if found is not None and found["action"] == "signed" else None
+
+    async def already_signed(current: dict[str, Any]) -> SignoffError:
+        return SignoffError(409, "already_signed", {"current": _state(current, await compute_basis(db, locked))})
+
+    current = await current_signed()
+    if verb == "sign" and current is not None:
+        raise await already_signed(current)
+    if verb == "cancel" and current is None:
         raise SignoffError(409, "not_signed")
 
+    basis = await compute_basis(db, locked) if verb == "sign" else None
     seq_no = (await db.execute(
         text("SELECT coalesce(max(seq_no), 0) + 1 FROM engagement_signoffs WHERE engagement_id = :eid "
              "AND target_type = :tt AND target_key = :tk AND role = :role"),
-        {"eid": engagement["id"], "tt": kind, "tk": key, "role": DEFAULT_ROLE})).scalar_one()
+        {"eid": locked["id"], "tt": kind, "tk": key, "role": DEFAULT_ROLE})).scalar_one()
     try:
         async with db.begin_nested():
             row = (await db.execute(
                 text("INSERT INTO engagement_signoffs (org_id, engagement_id, target_type, target_key, action, "
-                     "role, seq_no, user_id, name, initials, note, at) VALUES (:org, :eid, :tt, :tk, :action, "
-                     ":role, :seq, :uid, :name, :initials, :note, clock_timestamp()) "
-                     f"RETURNING {_COLUMNS}"),
-                {"org": engagement["org_id"], "eid": engagement["id"], "tt": kind, "tk": key,
+                     "role, seq_no, user_id, name, initials, note, basis, at) VALUES (:org, :eid, :tt, :tk, "
+                     ":action, :role, :seq, :uid, :name, :initials, :note, CAST(:basis AS jsonb), "
+                     f"clock_timestamp()) RETURNING {_COLUMNS}, basis"),
+                {"org": locked["org_id"], "eid": locked["id"], "tt": kind, "tk": key,
                  "action": "signed" if verb == "sign" else "cancelled", "role": DEFAULT_ROLE, "seq": seq_no,
-                 "uid": user.id, "name": name, "initials": initials, "note": text_note})).mappings().one()
+                 "uid": user.id, "name": name, "initials": initials, "note": text_note,
+                 "basis": json.dumps(basis) if basis is not None else None})).mappings().one()
     except IntegrityError:  # another writer got the same seq_no first (the lock should prevent it)
-        raise SignoffError(409, "already_signed" if verb == "sign" else "not_signed") from None
-    event = _event(row)
+        if verb == "sign":
+            winner = await current_signed()
+            if winner is not None:
+                raise await already_signed(winner) from None
+            raise SignoffError(409, "already_signed") from None
+        raise SignoffError(409, "not_signed") from None
+    event = _event(dict(row))
     await write_audit_event(
         db, "signoff_signed" if verb == "sign" else "signoff_cancelled",
-        org_id=engagement["org_id"], actor_user_id=user.id, actor_role=user.role,
+        org_id=locked["org_id"], actor_user_id=user.id, actor_role=user.role,
         target_type="engagement_signoff", target_id=str(event["id"]),
         request_id=meta.get("request_id"), ip_address=meta.get("ip_address"), user_agent=meta.get("user_agent"),
-        metadata={"engagement_id": str(engagement["id"]), "target_type": kind, "target_key": key,
+        metadata={"engagement_id": str(locked["id"]), "target_type": kind, "target_key": key,
                   "role": DEFAULT_ROLE})
-    return _state(event, await _change_times(db, engagement["id"]))
+    return _state(event, basis or {})
