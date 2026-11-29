@@ -1,35 +1,27 @@
 """BE-9: engagement access. No database here: the membership lookup is faked, the guard is real.
 
-* the route-table coverage test: every route that names an engagement (or a record that belongs to one)
-  runs ``engagement_guard`` / a body guard, found from the OpenAPI schema, so a route added later (comments,
-  accept-all, request categories ...) is checked without being listed here;
+* the route-table coverage is in test_engagement_guard_coverage.py;
 * the resolution of document / evidence ids to their engagement, with a member and a non-member;
 * the same rule against Postgres is in tests/db/test_engagement_members.py.
 """
 
 from __future__ import annotations
 
-import re
+import uuid
 from collections.abc import Callable, Iterator
 from typing import Any
 
 import pytest
-from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from backend.app.api import documents as documents_api
 from backend.app.api import engagement_access
-from backend.app.api.engagement_access import BODY_GUARDED_ROUTES, GUARDED_PARAMS
 from backend.app.core.db import get_db_session
 from backend.app.main import app
 from backend.app.services import engagement_member_service
 from backend.tests.api.conftest import ORG_A, ORG_B, owned_upload_service, seeded_document
 
 ORIGIN = {"Origin": "http://localhost:3000"}
-PARAM = re.compile(r"\{(\w+)(?::\w+)?\}")
-# After these path segments, the parameter names a record that belongs to an engagement.
-RECORD_PREFIXES = ("/engagements/", "/documents/", "/evidence/", "/candidates/", "/processing-runs/",
-                   "/approved-evidence/", "/pipeline/runs/")
 
 
 async def _no_db() -> Any:
@@ -44,106 +36,6 @@ def client(act_as: Callable[..., Any]) -> Iterator[TestClient]:
         yield TestClient(app)
     finally:
         app.dependency_overrides.pop(get_db_session, None)
-
-
-def _operations() -> list[tuple[str, str, dict[str, Any]]]:
-    paths = app.openapi()["paths"]
-    return [(method.upper(), path, op) for path, ops in paths.items() for method, op in ops.items()
-            if method in {"get", "post", "put", "patch", "delete"}]
-
-
-def _s1_operations() -> list[tuple[str, str, dict[str, Any]]]:
-    """Every S1 workpaper route, mounted at /v1 and /api/v1 (not the org, provider and auth routes)."""
-    return [(m, p, o) for m, p, o in _operations()
-            if re.match(r"^(/api)?/v1/(?!auth|provider|admin|orgs)", p)]
-
-
-def _guarded_by_path(path: str) -> bool:
-    return any(name in GUARDED_PARAMS for name in PARAM.findall(path))
-
-
-def _names_a_record(path: str) -> bool:
-    return any(prefix in path and re.search(re.escape(prefix) + r"\{", path) for prefix in RECORD_PREFIXES)
-
-
-def _body_properties(op: dict[str, Any]) -> set[str]:
-    schema = (((op.get("requestBody") or {}).get("content") or {}).get("application/json") or {}).get("schema") or {}
-    if "$ref" in schema:
-        schema = app.openapi()["components"]["schemas"][schema["$ref"].rsplit("/", 1)[-1]]
-    return set((schema.get("properties") or {}).keys())
-
-
-def test_the_route_table_has_the_routes_this_test_is_about() -> None:
-    guarded = [(m, p) for m, p, _ in _s1_operations() if _guarded_by_path(p)]
-    assert len(guarded) > 60
-    for needle in ("/v1/engagements/{engagement_id}", "/v1/documents/{document_id}", "/v1/evidence/{evidence_id}/reviews",
-                   "/v1/candidates/{candidate_id}/reviews/latest", "/v1/processing-runs/{run_id}",
-                   "/v1/engagements/{engagement_id}/members"):
-        assert any(p == needle for _, p in guarded), needle
-
-
-def test_a_path_parameter_under_engagements_is_always_named_engagement_id() -> None:
-    """``/engagements/{eid}`` or ``/engagements/{id}`` would slip past the guard: the name is the contract."""
-    wrong = [(m, p) for m, p, _ in _s1_operations() if re.search(r"/engagements/\{(?!engagement_id\})", p)]
-    assert wrong == []
-
-
-def test_every_record_route_uses_a_name_the_guard_resolves() -> None:
-    """A route under /documents/, /evidence/, /candidates/ ... must use a parameter the guard knows."""
-    unknown = [(m, p) for m, p, _ in _s1_operations() if _names_a_record(p) and not _guarded_by_path(p)]
-    assert unknown == []
-
-
-def test_every_route_with_an_id_in_its_path_runs_the_guard(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Replace the check with a sentinel that always refuses: every guarded route must hit it, and say which
-    parameter it was asked about. Nothing here lists the routes: they come from the route table."""
-
-    asked: list[str] = []
-
-    async def sentinel(db: Any, user: Any, param: str, value: str) -> None:
-        asked.append(param)
-        raise HTTPException(status_code=404, detail="guard-sentinel")
-
-    monkeypatch.setattr(engagement_access, "enforce", sentinel)
-    missed = []
-    for method, path, _ in _s1_operations():
-        if not _guarded_by_path(path):
-            continue
-        url = PARAM.sub("x", path)
-        asked.clear()
-        response = client.request(method, url, json={}, headers=ORIGIN)
-        names = [n for n in PARAM.findall(path) if n in GUARDED_PARAMS]
-        if response.status_code != 404 or response.json().get("detail") != "guard-sentinel" or not set(names) & set(asked):
-            missed.append((method, path, response.status_code))
-    assert missed == []
-
-
-def test_routes_that_name_an_engagement_in_the_body_are_all_guarded(client: TestClient,
-                                                                   monkeypatch: pytest.MonkeyPatch) -> None:
-    """A JSON body that carries ``engagement_id`` (or an approved_evidence.evidence_id) is not in the path, so
-    the route declares a body guard and is listed in BODY_GUARDED_ROUTES. Any other S1 route whose body has an
-    ``engagement_id`` fails here until it is guarded and listed."""
-
-    listed = {(m, p) for m, p in BODY_GUARDED_ROUTES}
-    found = {(m, re.sub(r"^/api", "", p)) for m, p, op in _s1_operations()
-             if not _guarded_by_path(p) and _body_properties(op) & {"engagement_id", "approved_evidence"}}
-    assert found <= listed, sorted(found - listed)
-    asked: list[str] = []
-
-    async def sentinel(db: Any, user: Any, param: str, value: str) -> None:
-        asked.append(param)
-        raise HTTPException(status_code=404, detail="guard-sentinel")
-
-    monkeypatch.setattr(engagement_access, "enforce", sentinel)
-    bodies = {"/v1/evidence/{evidence_id}/approved-evidence/project": {"engagement_id": "E", "evidence_type": "t"},
-              "/v1/methodology/s2/run": {"approved_evidence": {"evidence_id": "EV-1"}},
-              "/v1/assistant/chat": {"engagement_id": "E", "message": "hi"},
-              "/v1/pipeline/local/process-document": {"local_file_path": "/x", "engagement_id": "E"}}
-    for method, path in listed:
-        asked.clear()
-        response = client.request(method, PARAM.sub("x", path), json=bodies[path], headers=ORIGIN)
-        assert response.status_code == 404 and response.json()["detail"] == "guard-sentinel", (path, response.text)
-        assert asked, path
 
 
 # --- the real guard, with a fake membership lookup ----------------------------------------------------
@@ -197,7 +89,7 @@ def test_a_non_member_gets_404_not_403(client: TestClient, world: set[str], url:
     response = client.get(url)
     assert response.status_code == 404, url
     # the same answer as for something that does not exist: nothing says the engagement is there
-    assert response.json()["detail"] in {"Not found.", "Engagement not found."}
+    assert response.json()["detail"].endswith("not found.") or response.json()["detail"].startswith("No review")
 
 
 def test_a_non_member_cannot_write_to_a_foreign_document(client: TestClient, world: set[str]) -> None:
@@ -218,7 +110,7 @@ def test_a_non_member_is_refused_before_the_body_is_read(client: TestClient, wor
     assert client.post("/v1/engagements/ENG-2/requests", json={"nonsense": 1}, headers=ORIGIN).status_code == 404
 
 
-def test_a_document_that_does_not_exist_is_left_to_the_route(client: TestClient, world: set[str]) -> None:
+def test_a_document_that_does_not_exist_is_refused_like_a_foreign_one(client: TestClient, world: set[str]) -> None:
     response = client.get("/v1/documents/NOPE")
     assert response.status_code == 404 and response.json()["detail"] == "Document not found."
 
@@ -250,3 +142,86 @@ def test_a_hostile_id_is_a_404_not_a_500(client: TestClient, world: set[str]) ->
         reviews = client.get(f"/v1/evidence/{value}/reviews")
         assert reviews.status_code in (200, 404)  # 404: an encoded slash is no route at all
         assert reviews.status_code == 404 or reviews.json() == []
+
+
+# --- a refusal says what the route says for an id that does not exist ---------------------------------------
+
+@pytest.mark.parametrize("template", [
+    "/v1/engagements/{}/documents",
+    "/v1/engagements/{}",
+    "/v1/documents/{}",
+    "/v1/documents/{}/content",
+    "/v1/documents/{}/reviews",
+    "/v1/evidence/{}",
+    "/v1/evidence/{}/reviews",
+    "/v1/evidence/{}/documents",
+    "/v1/pipeline/evidence/{}/status",
+    "/v1/pipeline/evidence/{}/latest-run",
+    "/v1/pipeline/runs/{}",
+    "/v1/processing-runs/{}",
+    "/v1/approved-evidence/{}",
+    "/v1/candidates/{}/reviews/latest",
+])
+def test_someone_elses_record_and_a_random_id_get_the_identical_answer(client: TestClient, world: set[str],
+                                                                       template: str) -> None:
+    foreign = {"engagements": "ENG-2", "documents": "DOC-2", "evidence": "EV-2"}
+    key = template.split("/")[2] if "pipeline" not in template else "evidence"
+    existing = foreign.get(key, "DOC-2")
+    mine = client.get(template.format(existing))
+    random = client.get(template.format(uuid.uuid4()))
+    assert (mine.status_code, mine.json()) == (random.status_code, random.json()), template
+    assert mine.status_code == 404
+
+
+def test_the_wording_is_the_routes_own(client: TestClient, world: set[str]) -> None:
+    assert client.get("/v1/documents/DOC-2").json()["detail"] == "Document not found."
+    assert client.get("/v1/engagements/ENG-2/documents").json()["detail"] == "Engagement not found."
+    assert client.get("/v1/evidence/EV-2").json()["detail"] == "Evidence not found."
+
+
+# --- fail closed ----------------------------------------------------------------------------------------
+
+def test_a_document_with_no_engagement_id_is_refused_to_a_member_and_open_to_an_admin(
+        act_as: Callable[..., Any], client: TestClient, world: set[str], tmp_path: Any) -> None:
+    orphan = {**seeded_document("EV-O", ORG_A, "DOC-O"), "engagement_id": None}
+    documents_api.configure_services(upload_service=owned_upload_service(tmp_path, [orphan]))
+    assert client.get("/v1/documents/DOC-O").status_code == 404
+    assert client.get("/v1/evidence/EV-O").status_code == 404
+    act_as("org_admin", ORG_A)
+    assert client.get("/v1/documents/DOC-O").status_code == 200
+
+
+def test_a_candidate_with_no_decisions_or_no_document_is_refused(client: TestClient, world: set[str]) -> None:
+    response = client.get("/v1/candidates/candidate::EV-1::DOC-1::f/reviews/latest")
+    assert response.status_code == 404 and response.json()["detail"] == "No review decision found for candidate."
+
+
+@pytest.mark.parametrize("failure", [RuntimeError("store down"), OSError("disk"), KeyError("x")])
+def test_a_store_error_is_the_same_404_and_is_logged(client: TestClient, world: set[str], monkeypatch:
+                                                      pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+                                                      failure: Exception) -> None:
+    def boom(document_id: str) -> set[str]:
+        raise failure
+
+    monkeypatch.setitem(engagement_access._RESOLVERS, "document_id", boom)
+    with caplog.at_level("ERROR", logger="sustentra.access"):
+        response = client.get("/v1/documents/DOC-1")  # even a document the member could open
+    assert response.status_code == 404 and response.json()["detail"] == "Document not found."
+    assert any("could not place" in r.message for r in caplog.records)
+
+
+def test_a_query_string_id_is_checked_too(client: TestClient, world: set[str]) -> None:
+    """The guard reads ids from the query string as well as the path (a route taking ?document_id= is guarded)."""
+
+    seen: list[tuple[str, str]] = []
+
+    async def spy(db: Any, user: Any, param: str, value: str) -> None:
+        seen.append((param, value))
+
+    original = engagement_access.enforce
+    engagement_access.enforce = spy  # type: ignore[assignment]
+    try:
+        client.get("/v1/documents/DOC-1?document_id=DOC-2&engagement_id=ENG-2")
+    finally:
+        engagement_access.enforce = original  # type: ignore[assignment]
+    assert ("document_id", "DOC-2") in seen and ("engagement_id", "ENG-2") in seen

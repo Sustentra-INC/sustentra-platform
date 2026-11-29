@@ -33,6 +33,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.api import recalculation as recalculation_api
+from backend.app.api.engagement_access import body_guard
 from backend.app.api.engagements import _visible, require_open_engagement
 from backend.app.api.s1_access import s1_reader, s1_writer
 from backend.app.core.auth import CurrentUser
@@ -224,7 +225,8 @@ async def decide_choice(
 
 
 @router.post("/engagements/{engagement_id}/calculation-lines/{line_key}/inputs/{input_id:path}/{side}",
-             response_model=dict[str, Any])
+             response_model=dict[str, Any],
+             dependencies=[Depends(body_guard("document_id", lambda b: b.get("document_id")))])
 async def decide_input(
     line_key: str,
     input_id: str,

@@ -20,6 +20,7 @@ This module is the one place that rule lives:
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from typing import Any
 
@@ -32,6 +33,7 @@ from backend.app.core.db import get_db_session
 from backend.app.core.s1_scope import bind_s1_scope
 from backend.app.services import engagement_member_service
 
+logger = logging.getLogger("sustentra.access")
 ENGAGEMENT_PARAM = "engagement_id"
 # Path parameters that name a record belonging to an engagement, and how each is resolved to one.
 RECORD_PARAMS = ("document_id", "evidence_id", "candidate_id", "run_id", "pipeline_run_id", "approved_evidence_id")
@@ -39,7 +41,6 @@ GUARDED_PARAMS = (ENGAGEMENT_PARAM, *RECORD_PARAMS)
 
 _CONFIRMED = "engagement_access_confirmed"
 ENGAGEMENT_NOT_FOUND = "Engagement not found."
-NOT_FOUND = "Not found."
 
 
 def restricted(user: CurrentUser) -> bool:
@@ -75,15 +76,24 @@ async def require_engagement_access(db: AsyncSession, user: CurrentUser, engagem
         raise HTTPException(status_code=404, detail=ENGAGEMENT_NOT_FOUND)
 
 
+class Unresolved(Exception):
+    """The record's engagement could not be found (no such record, or one with no engagement id)."""
+
+
+def _engagements_of_records(records: list[dict[str, Any]]) -> set[str]:
+    """The engagements of these records. No record, or one without an engagement id, cannot be placed:
+    the caller (an org member) is refused, as for a record that does not exist."""
+
+    if not records or any(not r.get("engagement_id") for r in records):
+        raise Unresolved
+    return {str(r["engagement_id"]) for r in records}
+
+
 def _document_engagement(document_id: str) -> set[str]:
     from backend.app.api import documents as documents_api
 
     record = documents_api.current_upload_service().get_document(document_id)
-    return {str(record["engagement_id"])} if record and record.get("engagement_id") else set()
-
-
-def _engagements_of_records(records: list[dict[str, Any]]) -> set[str]:
-    return {str(r["engagement_id"]) for r in records if r.get("engagement_id")}
+    return _engagements_of_records([record] if record else [])
 
 
 def _evidence_engagements(evidence_id: str) -> set[str]:
@@ -101,10 +111,12 @@ def _evidence_engagements(evidence_id: str) -> set[str]:
 def _candidate_engagements(candidate_id: str) -> set[str]:
     from backend.app.api import reviews as reviews_api
 
+    decisions = reviews_api.current_service().list_by_candidate(candidate_id)
+    if not decisions or any(not d.get("document_id") for d in decisions):
+        raise Unresolved
     found: set[str] = set()
-    for decision in reviews_api.current_service().list_by_candidate(candidate_id):
-        if decision.get("document_id"):
-            found |= _document_engagement(str(decision["document_id"]))
+    for document_id in {str(d["document_id"]) for d in decisions}:
+        found |= _document_engagement(document_id)
     return found
 
 
@@ -112,19 +124,21 @@ def _run_engagements(run_id: str) -> set[str]:
     from backend.app.api import documents as documents_api
 
     run = documents_api.current_run_repository().get(run_id)
-    return {str(run.engagement_id)} if run is not None and run.engagement_id else set()
+    return _engagements_of_records([{"engagement_id": run.engagement_id}] if run is not None else [])
 
 
 def _pipeline_run_engagements(pipeline_run_id: str) -> set[str]:
     from backend.app.api import pipeline as pipeline_api
 
-    return _engagements_of_records([r for r in [pipeline_api.current_service().get_pipeline_run(pipeline_run_id)] if r])
+    run = pipeline_api.current_service().get_pipeline_run(pipeline_run_id)
+    return _engagements_of_records([run] if run else [])
 
 
 def _approved_engagements(approved_evidence_id: str) -> set[str]:
     from backend.app.api import evidence as evidence_api
 
-    return _engagements_of_records([r for r in [evidence_api.current_service().get_by_id(approved_evidence_id)] if r])
+    record = evidence_api.current_service().get_by_id(approved_evidence_id)
+    return _engagements_of_records([record] if record else [])
 
 
 _RESOLVERS: dict[str, Callable[[str], set[str]]] = {
@@ -135,26 +149,44 @@ _RESOLVERS: dict[str, Callable[[str], set[str]]] = {
     "pipeline_run_id": _pipeline_run_engagements,
     "approved_evidence_id": _approved_engagements,
 }
+# What each kind's own route says for an id that does not exist: a refusal says exactly that, so the answer
+# for someone else's record and for a random id is the same.
+NOT_FOUND_DETAIL = {
+    ENGAGEMENT_PARAM: ENGAGEMENT_NOT_FOUND,
+    "document_id": "Document not found.",
+    "evidence_id": "Evidence not found.",
+    "candidate_id": "No review decision found for candidate.",
+    "run_id": "Processing run not found.",
+    "pipeline_run_id": "Pipeline run not found.",
+    "approved_evidence_id": "Approved evidence not found.",
+}
 
 
 async def enforce(db: AsyncSession, user: CurrentUser, param: str, value: str) -> None:
-    """The check for one path parameter: 404 when it leads to an engagement the user may not see.
-    A record that does not exist (or is not found in the caller's org) is left to the route, which
-    answers its own 404: the guard only refuses what it can place on a foreign engagement."""
+    """The check for one id: 404 unless the user may see the engagement it leads to. For an org member this
+    fails closed: an id that cannot be placed on an engagement (unknown, orphaned, a store error) is refused
+    like one on an engagement they are not on, with the wording the route uses for a missing record."""
 
     if not restricted(user):
         return
+    refusal = HTTPException(status_code=404, detail=NOT_FOUND_DETAIL[param])
     if param == ENGAGEMENT_PARAM:
-        await require_engagement_access(db, user, value)
+        if not await accessible_ids(db, user, {value}):
+            raise refusal
         return
     try:
         # The stores are synchronous (and may use their own connections): off the event loop. The
         # context copy carries the S1 scope that bind_s1_scope set.
         engagements = await run_in_threadpool(_RESOLVERS[param], value)
-    except ValueError:  # an empty id: the route answers it
-        return
+    except Unresolved:
+        raise refusal from None
+    except ValueError:  # an empty id
+        raise refusal from None
+    except Exception:
+        logger.exception("engagement guard could not place %s on an engagement; refusing", param)
+        raise refusal from None
     if not await accessible_ids(db, user, engagements):
-        raise HTTPException(status_code=404, detail=NOT_FOUND)
+        raise refusal
 
 
 async def engagement_guard(
@@ -166,10 +198,12 @@ async def engagement_guard(
     """Router dependency: the engagement (or the record's engagement) named in the path must be one the
     caller may see. Runs before the endpoint, so a refused request reads and writes nothing."""
 
-    for param in GUARDED_PARAMS:
-        value = request.path_params.get(param)
-        if value is not None:
-            await enforce(db, user, param, str(value))
+    # In the path, and in the query string (``?document_id=``): a route that takes an id either way is guarded.
+    for source in (request.path_params, request.query_params):
+        for param in GUARDED_PARAMS:
+            value = source.get(param)
+            if value is not None:
+                await enforce(db, user, param, str(value))
 
 
 
@@ -208,4 +242,5 @@ BODY_GUARDED_ROUTES = (
     ("POST", "/v1/methodology/s2/run"),
     ("POST", "/v1/assistant/chat"),
     ("POST", "/v1/pipeline/local/process-document"),
+    ("POST", "/v1/engagements/{engagement_id}/calculation-lines/{line_key}/inputs/{input_id}/{side}"),
 )

@@ -39,6 +39,7 @@ from ..core.config import get_settings
 from ..core.db import set_tenant
 from ..core.security_primitives import hash_password, hash_token, new_token, validate_password
 from ..domain.tenancy import SEATED_USER_STATUSES
+from . import engagement_member_service
 from .audit_log import write_audit_event
 from .org_user_service import Actor
 
@@ -142,9 +143,28 @@ async def _invite_row(db: AsyncSession, org_id: uuid.UUID, user_id: uuid.UUID, e
     return {**dict(row), "user_id": row["id"], "expires_at": expires}
 
 
+async def _check_engagements(db: AsyncSession, oid: uuid.UUID, engagement_ids: list[uuid.UUID]) -> list[uuid.UUID]:
+    """The engagements an invite adds the person to: each must be an engagement of this org (422 otherwise)."""
+
+    wanted = list(dict.fromkeys(engagement_ids))
+    if not wanted:
+        return []
+    found = {r[0] for r in await db.execute(
+        text("SELECT id FROM engagements WHERE org_id = :org AND id = ANY(:ids)"), {"org": oid, "ids": wanted})}
+    if found != set(wanted):
+        raise HTTPException(status_code=422, detail="engagement_not_in_org")
+    return wanted
+
+
 async def create_invite(db: AsyncSession, actor: Actor, org_id: str, *, email: str, role: str, first_name: str,
-                        last_name: str) -> tuple[dict[str, Any], PendingInvite]:
+                        last_name: str, engagement_ids: list[uuid.UUID] | None = None
+                        ) -> tuple[dict[str, Any], PendingInvite]:
+    """``engagement_ids`` (BE-9): engagements of this org the person is added to as a member. They are
+    checked here, before anything is written; org admins see every engagement and get no rows. The rows are
+    written with the invite (the person cannot sign in before accepting, so access starts at acceptance)."""
+
     oid = _uuid(org_id, _ORG_NOT_FOUND)
+    engagements = await _check_engagements(db, oid, engagement_ids or [])
     # Lock the org: serializes seat checks against other invites and max_users edits.
     org = (await db.execute(text("SELECT id, max_users FROM organizations WHERE id = :id FOR UPDATE"),
                             {"id": oid})).mappings().first()
@@ -166,6 +186,15 @@ async def create_invite(db: AsyncSession, actor: Actor, org_id: str, *, email: s
     user_id, expires, pending = await create_invited_user(
         db, actor, oid, email=email, role=role, first_name=first_name, last_name=last_name, source="invite"
     )
+    if role == "org_member":
+        for engagement_id in engagements:
+            await engagement_member_service.add_member(
+                db, org_id=oid, engagement_id=engagement_id, user_id=user_id, added_by=actor.user_id)
+            await write_audit_event(
+                db, "engagement_member_added", org_id=oid, actor_user_id=actor.user_id, actor_role=actor.role,
+                target_type="engagement", target_id=str(engagement_id), request_id=actor.request_id,
+                ip_address=actor.ip_address, user_agent=actor.user_agent,
+                metadata={"user_id": str(user_id), "access": "member", "reason": "invite"})
     return await _invite_row(db, oid, user_id, expires), pending
 
 
@@ -231,11 +260,12 @@ def name_from_email(email: str) -> tuple[str, str]:
 
 
 async def create_bulk_invites(db: AsyncSession, actor: Actor, org_id: str, *, emails: list[str], valid: list[bool],
-                              role: str) -> tuple[list[dict[str, Any]], list[PendingInvite]]:
+                              role: str, engagement_ids: list[uuid.UUID] | None = None) -> tuple[list[dict[str, Any]], list[PendingInvite]]:
     """Invite many people at once. One result per input email, in order, never raising for a single bad row:
     status is invited | already_member | duplicate | invalid | seat_limit. `valid[i]` is the route's email check.
     Every invite goes through create_invite, so it gets the same lock, seat check and `user_invited` audit event;
     one `users_bulk_invited` summary event (counts only, no emails) is added on top."""
+    await _check_engagements(db, _uuid(org_id, _ORG_NOT_FOUND), engagement_ids or [])  # 422 before any invite
     await enforce_invite_quota(db, actor, org_id, len({e for e, ok in zip(emails, valid, strict=True) if ok}))
     results: list[dict[str, Any]] = []
     pending: list[PendingInvite] = []
@@ -253,7 +283,7 @@ async def create_bulk_invites(db: AsyncSession, actor: Actor, org_id: str, *, em
             first, last = name_from_email(email)
             try:
                 row, invite = await create_invite(db, actor, org_id, email=email, role=role, first_name=first,
-                                                  last_name=last)
+                                                  last_name=last, engagement_ids=engagement_ids)
             except HTTPException as exc:
                 if exc.status_code == 409:
                     results.append({"email": email, "status": "already_member", "user_id": None})

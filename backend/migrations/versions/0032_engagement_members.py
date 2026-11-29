@@ -7,7 +7,7 @@
   SELECT, and UPDATE only the two removal columns; it can never DELETE a row.
 - org_admins need no rows: they see every engagement of their org. Org members see only the
   engagements where they have a live row (enforced in the API, 404 otherwise).
-- Back-fill: every active or invited org_member gets a row on every existing engagement of their
+- Back-fill: every active, invited or suspended org_member (so a reactivated person has their access back) gets a row on every existing engagement of their
   org, so nobody loses access on deploy.
 - RLS enabled and forced with the same predicate as the other org tables.
 
@@ -109,7 +109,7 @@ def upgrade() -> None:
         SELECT e.org_id, e.id, u.id, 'member'
           FROM engagements e
           JOIN users u ON u.org_id = e.org_id
-         WHERE u.role = 'org_member' AND u.status IN ('active', 'invited')
+         WHERE u.role = 'org_member' AND u.status IN ('active', 'invited', 'suspended')
         """
     )
 

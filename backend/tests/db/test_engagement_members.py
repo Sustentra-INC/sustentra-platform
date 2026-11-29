@@ -23,6 +23,7 @@ from backend.app.core.config import Settings
 from backend.app.core.rate_limit import limiter
 from backend.app.core.security_primitives import hash_token
 from backend.app.main import create_app
+from backend.app.services.otp_delivery import get_invite_sender
 from backend.app.services.sessions import SESSION_COOKIE
 from backend.tests.api.conftest import owned_upload_service, seeded_document
 
@@ -111,6 +112,7 @@ def _app(engine: Any) -> Any:
 
     app.dependency_overrides[db.get_db_session] = session_dep
     app.dependency_overrides[db.get_sessionmaker_dependency] = lambda: sessionmaker
+    app.dependency_overrides[get_invite_sender] = lambda: (lambda to, link: None)
     return app
 
 
@@ -391,8 +393,105 @@ def test_the_table_is_add_only_and_isolated_by_org() -> None:
 
 def test_tasks_cannot_name_an_engagement_the_member_cannot_see() -> None:
     eng = create("m1")
-    body = {"title": "Chase the bill", "assignee_user_id": str(M2), "engagement_id": eng["id"]}
+    body = {"title": "Chase the bill", "assignee_user_id": str(A_ADMIN), "engagement_id": eng["id"]}
     tasks = f"/api/v1/orgs/{ORG_A}/tasks"
     refused = call("POST", tasks, "m2", body)
     assert refused.status_code == 422, refused.text
     assert call("POST", tasks, "m1", body).status_code == 201
+
+# --- the last member counts only people who can still use the engagement -----------------------------
+
+def test_a_suspended_members_row_does_not_keep_the_engagement_reachable() -> None:
+    eng = create("m1")
+    path = f"{BASE}/{eng['id']}/members"
+    add(eng["id"], M_SUSPENDED)
+    asyncio.run(_admin("UPDATE users SET status = 'suspended' WHERE id = $1", A_ADMIN))  # no active admin
+    blocked = call("DELETE", f"{path}/{M1}", "m1")  # the only active member: the suspended row does not count
+    assert blocked.status_code == 409 and blocked.json()["detail"] == "last_member"
+    # removing the suspended person leaves the active one: allowed
+    assert call("DELETE", f"{path}/{M_SUSPENDED}", "m1").status_code == 204
+
+
+def test_an_active_admin_lets_the_last_member_go_and_an_invited_member_counts() -> None:
+    eng = create("m1")
+    path = f"{BASE}/{eng['id']}/members"
+    call("POST", path, "m1", {"user_id": str(M_INVITED)})
+    asyncio.run(_admin("UPDATE users SET status = 'suspended' WHERE id = $1", A_ADMIN))
+    assert call("DELETE", f"{path}/{M1}", "m1").status_code == 204  # the invited person is still a live member
+    assert call("DELETE", f"{path}/{M_INVITED}", "m1").status_code == 404  # m1 is off the engagement now
+
+
+# --- tasks ---------------------------------------------------------------------------------------
+
+def test_a_task_cannot_be_assigned_to_a_member_who_is_not_on_the_engagement() -> None:
+    eng = create("m1")
+    tasks = f"/api/v1/orgs/{ORG_A}/tasks"
+    body = {"title": "Chase the bill", "assignee_user_id": str(M2), "engagement_id": eng["id"]}
+    refused = call("POST", tasks, "m1", body)
+    assert refused.status_code == 422 and refused.json()["detail"] == "assignee_not_member"
+    admin_assignee = call("POST", tasks, "m1", {**body, "assignee_user_id": str(A_ADMIN)})
+    assert admin_assignee.status_code == 201  # org admins see every engagement
+    call("POST", f"{BASE}/{eng['id']}/members", "m1", {"user_id": str(M2)})
+    assert call("POST", tasks, "m1", body).status_code == 201
+    no_engagement = {"title": "General", "assignee_user_id": str(M2)}
+    assert call("POST", tasks, "m1", no_engagement).status_code == 201
+
+
+# --- invites -------------------------------------------------------------------------------------
+
+def _invite(body: dict, token: str = "a_admin", bulk: bool = False) -> Any:
+    return call("POST", f"/api/v1/orgs/{ORG_A}/invites" + ("/bulk" if bulk else ""), token, body)
+
+
+def test_an_invite_adds_the_person_to_the_named_engagements() -> None:
+    first, second = create("m1", "One"), create("m1", "Two")
+    response = _invite({"email": "new@acme.test", "role": "org_member", "first_name": "Nia", "last_name": "New",
+                        "engagement_ids": [first["id"], second["id"], first["id"]]})
+    assert response.status_code == 201, response.text
+    invited = uuid.UUID(response.json()["user_id"])
+    assert {r["engagement_id"] for r in asyncio.run(_admin(
+        "SELECT engagement_id FROM engagement_members WHERE user_id = $1 AND removed_at IS NULL", invited))} == {
+        uuid.UUID(first["id"]), uuid.UUID(second["id"])}
+    events = asyncio.run(_admin("SELECT count(*) AS n FROM audit_logs WHERE event_type = 'engagement_member_added' "
+                                "AND metadata->>'user_id' = $1", str(invited)))
+    assert events[0]["n"] == 2
+
+
+def test_an_invite_without_engagements_adds_nobody_and_an_admin_gets_no_rows() -> None:
+    eng = create("m1")
+    plain = _invite({"email": "plain@acme.test", "role": "org_member", "first_name": "P", "last_name": "L"})
+    assert plain.status_code == 201
+    admin = _invite({"email": "boss@acme.test", "role": "org_admin", "first_name": "B", "last_name": "L",
+                     "engagement_ids": [eng["id"]]})
+    assert admin.status_code == 201
+    rows = asyncio.run(_admin("SELECT user_id FROM engagement_members WHERE engagement_id = $1",
+                              uuid.UUID(eng["id"])))
+    assert [r["user_id"] for r in rows] == [M1]
+
+
+@pytest.mark.parametrize("ids", [["not-a-uuid"], [str(uuid.uuid4())], 5, [None]])
+def test_an_invite_with_unknown_or_malformed_engagements_is_refused_and_writes_nothing(ids: Any) -> None:
+    response = _invite({"email": "bad@acme.test", "role": "org_member", "first_name": "B", "last_name": "L",
+                        "engagement_ids": ids})
+    assert response.status_code == 422
+    assert asyncio.run(_admin("SELECT 1 FROM users WHERE email = 'bad@acme.test'")) == []
+
+
+def test_another_orgs_engagement_cannot_be_named_in_an_invite() -> None:
+    theirs = create("b_member", "Beta's")
+    for bulk, body in ((False, {"email": "x@acme.test", "role": "org_member", "first_name": "X", "last_name": "Y"}),
+                       (True, {"emails": ["x@acme.test"], "role": "org_member"})):
+        response = _invite({**body, "engagement_ids": [theirs["id"]]}, bulk=bulk)
+        assert response.status_code == 422 and response.json()["detail"] == "engagement_not_in_org"
+    assert asyncio.run(_admin("SELECT 1 FROM users WHERE email = 'x@acme.test'")) == []
+
+
+def test_a_bulk_invite_adds_every_new_person_to_the_engagements() -> None:
+    eng = create("m1")
+    response = _invite({"emails": ["a1@acme.test", "a2@acme.test", "bad-email"], "role": "org_member",
+                        "engagement_ids": [eng["id"]]}, bulk=True)
+    assert response.status_code == 201, response.text
+    assert response.json()["invited"] == 2
+    rows = asyncio.run(_admin("SELECT count(*) AS n FROM engagement_members WHERE engagement_id = $1 "
+                              "AND removed_at IS NULL", uuid.UUID(eng["id"])))
+    assert rows[0]["n"] == 3  # m1 and the two new people

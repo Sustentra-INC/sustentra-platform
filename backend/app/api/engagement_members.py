@@ -108,8 +108,10 @@ async def remove_engagement_member(
     await engagement_service.lock_engagement(db, str(engagement["id"]))
     if not await engagement_member_service.is_member(db, member_id, str(engagement["id"])):
         raise HTTPException(status_code=404, detail="member_not_found")
-    if (await engagement_member_service.live_member_count(db, engagement["id"]) <= 1
-            and not await engagement_member_service.org_has_active_admin(db, engagement["org_id"])):
+    target = await engagement_member_service.get_member(db, engagement["id"], member_id)
+    leaves = await engagement_member_service.live_member_count(db, engagement["id"]) - (
+        1 if target is not None and target["user_status"] in ("active", "invited") else 0)
+    if leaves <= 0 and not await engagement_member_service.org_has_active_admin(db, engagement["org_id"]):
         raise HTTPException(status_code=409, detail="last_member")
     await engagement_member_service.remove_member(
         db, engagement_id=engagement["id"], user_id=member_id, removed_by=user.id)

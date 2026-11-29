@@ -80,8 +80,12 @@ async def add_member(db: AsyncSession, *, org_id: uuid.UUID, engagement_id: uuid
 
 
 async def live_member_count(db: AsyncSession, engagement_id: uuid.UUID) -> int:
+    """Live members who can still use the engagement: active or invited people (a suspended or erased
+    person's row does not keep an engagement reachable)."""
+
     return int((await db.execute(
-        text("SELECT count(*) FROM engagement_members WHERE engagement_id = :eid AND removed_at IS NULL"),
+        text("SELECT count(*) FROM engagement_members m JOIN users u ON u.id = m.user_id "
+             "WHERE m.engagement_id = :eid AND m.removed_at IS NULL AND u.status IN ('active', 'invited')"),
         {"eid": engagement_id})).scalar_one())
 
 

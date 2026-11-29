@@ -32,7 +32,7 @@ ORG_B = uuid.UUID("bbbbbbbb-0000-4000-8000-00000000000b")
 _S1_MODULES = {"test_documents", "test_evidence", "test_methodology", "test_pipeline", "test_reviews",
                "test_plain_pipeline_runs"}
 # Test modules that run the real engagement guard (BE-9).
-REAL_GUARD_MODULES = {"test_engagement_access"}
+REAL_GUARD_MODULES = {"test_engagement_access", "test_engagement_guard_coverage"}
 # Evidence ids those tests use, owned by org A.
 _SEEDED_EVIDENCE = ("EV-1", "EV-2", "EV-9", "EV-123", "EV-PIPE", "EV-STATUS", "EV-EMPTY", "EV-U", "EV-S")
 

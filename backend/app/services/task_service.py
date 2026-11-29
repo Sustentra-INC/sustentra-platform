@@ -42,6 +42,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ..core.config import get_settings
 from ..core.db import set_tenant
+from . import engagement_member_service
 from .audit_log import write_audit_event
 from .org_user_service import Actor
 from .otp_delivery import mask_email
@@ -56,6 +57,7 @@ _NOTIFICATION_NOT_FOUND = HTTPException(status_code=404, detail="Notification no
 _NOT_ASSIGNABLE = HTTPException(status_code=422, detail="The assignee must be an active member of this organization")
 _TOO_MANY = HTTPException(status_code=429, detail="Too many tasks in the last hour. Try again later.",
                           headers={"Retry-After": "3600"})
+_ASSIGNEE_NOT_MEMBER = HTTPException(status_code=422, detail="assignee_not_member")
 _NO_ENGAGEMENT = HTTPException(status_code=422, detail="That engagement does not exist in this organization")
 
 __all__ = ["Actor", "PendingEmail", "assignable_members", "cancel_task", "complete_task", "create_task",
@@ -196,7 +198,7 @@ async def create_task(db: AsyncSession, actor: Actor, org_id: str, *, title: str
     if made["total"] >= limits.task_create_per_hour or made["to_assignee"] >= limits.task_per_assignee_per_hour:
         raise _TOO_MANY
     assignee = (await db.execute(
-        text("SELECT id, email FROM users WHERE id = :id AND org_id = :org AND status = 'active'"),
+        text("SELECT id, email, role FROM users WHERE id = :id AND org_id = :org AND status = 'active'"),
         {"id": assignee_user_id, "org": oid})).mappings().first()
     if assignee is None:
         raise _NOT_ASSIGNABLE
@@ -207,6 +209,11 @@ async def create_task(db: AsyncSession, actor: Actor, org_id: str, *, title: str
             {"id": engagement_id, "org": oid})).scalar()
         if engagement_name is None:
             raise _NO_ENGAGEMENT
+        # BE-9: an org member who is not on the engagement could not open what the task is about
+        # (org admins see every engagement).
+        if assignee["role"] == "org_member" and not await engagement_member_service.is_member(
+                db, assignee_user_id, str(engagement_id)):
+            raise _ASSIGNEE_NOT_MEMBER
 
     task_id = (await db.execute(
         text("INSERT INTO tasks (org_id, engagement_id, title, note, link, assignee_user_id, requested_by_user_id, "

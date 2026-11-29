@@ -32,8 +32,10 @@ class _Upload:
         self.storage_service = _Storage(path)
         self.org = org
 
-    def get_document(self, document_id: str) -> None:  # BE-9's guard looks the document's engagement up
-        return None
+    engagement: str | None = None  # set by each test: the engagement the document belongs to
+
+    def get_document(self, document_id: str) -> dict[str, Any] | None:  # BE-9's guard places the document
+        return {"document_id": document_id, "org_id": self.org, "engagement_id": self.engagement}
 
     def list_documents(self, engagement_id: str) -> list[dict[str, Any]]:
         return [{"document_id": "doc-1", "org_id": self.org, "storage_uri": "x", "file_name": "statement.pdf"}]
@@ -64,6 +66,7 @@ def locations(engagement_id: str, document: str = "doc-1", token: str = "a_membe
 
 def test_a_quote_printed_on_the_cited_page_is_located_and_one_that_is_not_is_flagged(statement: Path) -> None:
     engagement = create()["id"]
+    _Upload.engagement = engagement
     suggest(engagement, "gas:co2", source(QUOTE, 5))
     suggest(engagement, "gas:ch4", source("Methane (CH4) is reported.", 5))
     suggest(engagement, "gas:n2o", source(QUOTE, 2))  # printed, but not on the cited page
@@ -78,6 +81,7 @@ def test_a_quote_printed_on_the_cited_page_is_located_and_one_that_is_not_is_fla
 
 def test_only_suggestions_from_that_document_are_listed(statement: Path) -> None:
     engagement = create()["id"]
+    _Upload.engagement = engagement
     other = {**source(QUOTE, 5), "document_id": "doc-2"}
     suggest(engagement, "gas:co2", other)
     assert locations(engagement).json()["items"] == []
@@ -85,5 +89,6 @@ def test_only_suggestions_from_that_document_are_listed(statement: Path) -> None
 
 def test_another_orgs_engagement_and_an_unknown_document_are_404(statement: Path) -> None:
     engagement = create()["id"]
+    _Upload.engagement = engagement
     assert locations(engagement, token="b_member").status_code == 404
     assert locations(engagement, document="nope").status_code == 404

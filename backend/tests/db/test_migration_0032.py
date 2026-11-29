@@ -81,13 +81,13 @@ def test_the_backfill_gives_every_active_or_invited_member_every_engagement_of_t
         rows = fetch("SELECT org_id, engagement_id, user_id, access, added_by, removed_at FROM engagement_members")
         got = {(r["engagement_id"], r["user_id"]) for r in rows}
         assert got == {(a1, users["active"]), (a2, users["active"]), (a1, users["invited"]),
-                       (a2, users["invited"]), (b1, users["b_member"])}
+                       (a2, users["invited"]), (a1, users["suspended"]), (a2, users["suspended"]), (b1, users["b_member"])}
         assert len(rows) == len(got)  # no duplicates
         assert all(r["access"] == "member" and r["added_by"] is None and r["removed_at"] is None for r in rows)
         by_engagement = {r["engagement_id"]: r["org_id"] for r in rows}
         assert by_engagement == {a1: ORG_A, a2: ORG_A, b1: ORG_B}  # each row carries its engagement's org
-        # admins have no rows (they see all); suspended and deleted people are not back-filled
-        assert not {users["admin"], users["suspended"], users["deleted"]} & {r["user_id"] for r in rows}
+        # admins have no rows (they see all); a suspended person is back-filled (reactivation restores access), an erased one is not
+        assert not {users["admin"], users["deleted"]} & {r["user_id"] for r in rows}
     finally:
         alembic("upgrade", "head")
 
