@@ -19,6 +19,7 @@ from sqlalchemy import event
 
 from backend.app.api import documents as documents_api
 from backend.app.core import db as core_db
+from backend.app.core.security_primitives import hash_token
 from backend.app.services import activity_log as log
 from backend.tests.db.test_engagements import (  # noqa: F401 - `seeded` is an autouse fixture
     A_ADMIN,
@@ -95,7 +96,8 @@ def test_the_feed_is_newest_first_with_plain_english_items(documents: dict[str, 
     got = items(eng)
     assert [i["event_type"] for i in got][:3] == ["evidence_line_created", "review_values_bulk_accepted",
                                                   "document_uploaded"]
-    assert got[-1]["event_type"] == "engagement_created"  # written by the real create
+    # written by the real create: the engagement, and its creator joining it as a member (same instant)
+    assert {got[-1]["event_type"], got[-2]["event_type"]} == {"engagement_created", "engagement_member_added"}
     bulk = got[1]
     assert bulk["summary"] == "Claire Q. accepted 14 values on modesto_gas_aug_2025.pdf"
     assert bulk["label"] == "Values accepted in bulk"
@@ -104,7 +106,8 @@ def test_the_feed_is_newest_first_with_plain_english_items(documents: dict[str, 
     assert set(bulk) == {"id", "at", "actor", "event_type", "label", "target", "summary"}
     assert bulk["at"].startswith("2030-08-20T12:00:00")
     assert got[0]["summary"] == "Claire Q. added the evidence line 'Diesel generators'"
-    assert got[-1]["target"]["type"] == "engagement" and got[-1]["target"]["name"] == "FY2024 GHG verification"
+    created = next(i for i in got if i["event_type"] == "engagement_created")
+    assert created["target"]["type"] == "engagement" and created["target"]["name"] == "FY2024 GHG verification"
 
 
 def test_a_deleted_document_is_shown_as_deleted(documents: dict[str, dict[str, Any]]) -> None:
@@ -259,7 +262,7 @@ def test_pages_walk_the_log_without_skipping_or_repeating_even_at_one_timestamp(
         if not page["next_cursor"]:
             break
         cursor = f"&cursor={page['next_cursor']}"
-    assert pages == 4 and len(seen) == len(set(seen)) == 11  # 10 seeded + engagement_created
+    assert pages == 4 and len(seen) == len(set(seen)) == 12  # 10 seeded + engagement_created + creator joined
     everything = [i["id"] for i in items(eng, "?limit=200")]
     assert seen == everything
 
@@ -292,7 +295,8 @@ def test_filters_by_type_user_and_dates(documents: dict[str, dict[str, Any]]) ->
     ev(eng, "evidence_folder_created", {"folder_name": "A"}, at=T0)
     ev(eng, "evidence_folder_deleted", {"folder_name": "B"}, at=T0 + timedelta(days=1), actor=A_ADMIN, role="org_admin")
     ev(eng, "request_sent", {"count": 2}, at=T0 + timedelta(days=2))
-    kinds = lambda q: [i["event_type"] for i in items(eng, q) if i["event_type"] != "engagement_created"]  # noqa: E731
+    kinds = lambda q: [i["event_type"] for i in items(eng, q)  # noqa: E731
+                       if i["event_type"] not in ("engagement_created", "engagement_member_added")]
     assert kinds("?types=request_sent") == ["request_sent"]
     assert sorted(kinds("?types=request_sent,evidence_folder_created")) == ["evidence_folder_created", "request_sent"]
     assert kinds(f"?user_id={A_ADMIN}") == ["evidence_folder_deleted"]
@@ -459,8 +463,8 @@ def test_csv_streams_every_event_in_chunks_with_the_same_filters(
     assert response.headers["cache-control"] == "private, no-store"
     rows = list(csv.DictReader(io.StringIO(response.text)))
     assert list(rows[0]) == list(log.CSV_COLUMNS)
-    assert len(rows) == 7 and len({r["event_id"] for r in rows}) == 7  # 5 + sent + engagement_created, over 4 chunks
-    assert rows[0]["event"] == "request_sent" and rows[-1]["event"] == "engagement_created"
+    assert len(rows) == 8 and len({r["event_id"] for r in rows}) == 8  # 5 + sent + created + creator joined, 4 chunks
+    assert rows[0]["event"] == "request_sent" and rows[-1]["event"].startswith("engagement_")
     assert rows[1]["actor"] == "Claire Quinn" and rows[1]["target_type"] == "document"
     assert all(not r["target_name"].startswith("=") for r in rows)  # no formula injection from a file name
     assert rows[1]["target_name"].startswith("'=HYPERLINK")
@@ -470,3 +474,92 @@ def test_csv_streams_every_event_in_chunks_with_the_same_filters(
     assert call("GET", f"{BASE}/{eng}/activity/export.csv?from=bad", "a_member").json() == {"detail": "invalid_date"}
     assert call("GET", f"{BASE}/{eng}/activity/export.csv", "provider").status_code == 200
     assert B_MEMBER and PROVIDER  # tokens seeded for the isolation tests above
+
+
+# --- members: BE-9 membership, and the events the other BE tickets write --------------
+
+A_MEMBER_2 = uuid.UUID("aaaaaaaa-4444-0000-0000-0000000000e1")
+
+
+@pytest.fixture
+def second_member(seeded: None) -> None:  # noqa: F811
+    """A second org-A member (not an admin) with a session, who is on no engagement yet."""
+
+    async def seed() -> None:
+        await _admin("INSERT INTO users (id, org_id, email, role, full_name) VALUES ($1, $2, 'two@acme.test', "
+                     "'org_member', 'Dev Two')", A_MEMBER_2, ORG_A)
+        now = datetime.now(UTC)
+        await _admin("INSERT INTO sessions (user_id, org_id, token_hash, created_at, expires_at, last_seen_at) "
+                     "VALUES ($1, $2, $3, $4, $5, $4)", A_MEMBER_2, ORG_A, hash_token("a_member_2"), now,
+                     now + timedelta(days=1))
+
+    asyncio.run(seed())
+
+
+@pytest.mark.usefixtures("second_member")
+def test_a_member_not_on_the_engagement_gets_404_until_added_and_an_admin_always_reads() -> None:
+    eng = create()["id"]  # created by a_member, who is added as its creator
+    assert feed(eng, token="a_member_2").json() == {"detail": "engagement_not_found"}
+    assert call("GET", f"{BASE}/{eng}/activity/export.csv", "a_member_2").json() == {"detail": "engagement_not_found"}
+    assert feed(eng, token="a_admin").status_code == 200
+    asyncio.run(_admin("INSERT INTO engagement_members (org_id, engagement_id, user_id) VALUES ($1, $2, $3)",
+                       ORG_A, uuid.UUID(eng), A_MEMBER_2))
+    assert feed(eng, token="a_member_2").status_code == 200
+
+
+@pytest.mark.usefixtures("second_member")
+def test_events_from_signoffs_replies_members_and_request_files_resolve(documents: dict[str, dict[str, Any]]) -> None:
+    eng = create()["id"]
+    new_doc = put_document(documents, eng, "reply_bill.pdf")
+    old_doc = put_document(documents, eng, "old_bill.pdf")
+    asyncio.run(_admin(
+        "INSERT INTO workpaper_items (org_id, engagement_id, kind, item_key, payload, created_by, updated_by) "
+        "VALUES ($1, $2::uuid, 'ask', 'ask-9', $3::jsonb, $4, $4)", ORG_A, eng,
+        json.dumps({"source": {"itemLabel": "Boiler fuel invoices"}}), A_MEMBER))
+    n = iter(range(100))
+    at = lambda: T0 - timedelta(seconds=next(n))  # noqa: E731
+    ev(eng, "signoff_signed", {"engagement_id": eng, "target_type": "verification_block", "target_key": "b1",
+                               "role": "reviewer"}, target_type="engagement_signoff", target=str(uuid.uuid4()), at=at())
+    ev(eng, "signoff_cancelled", {"engagement_id": eng, "target_type": "calc_line",
+                                  "target_key": "s1:stationary:diesel:company"},
+       target_type="engagement_signoff", target=str(uuid.uuid4()), at=at())
+    ev(eng, "request_reply_added", {"ask_id": "ask-9", "reply_id": "r1", "author_kind": "team", "file_count": 1}, at=at())
+    ev(eng, "request_reply_deleted", {"ask_id": "ask-9", "reply_id": "r1", "author_kind": "team"}, at=at())
+    ev(eng, "request_file_downloaded", {"ask_id": "ask-9", "reply_id": "r1", "file_id": "f1"}, at=at())
+    ev(eng, "engagement_member_added", {"user_id": str(A_MEMBER_2), "access": "member", "reason": "invite"}, at=at())
+    ev(eng, "engagement_member_removed", {"user_id": str(A_MEMBER_2), "access": "member"}, at=at())
+    ev(eng, "engagement_member_added", {"user_id": str(uuid.uuid4()), "access": "member"}, at=at())
+    ev(eng, "request_file_saved", {"ask_id": "ask-9", "reply_id": "r1", "file_id": "f1", "document_id": new_doc,
+                                   "folder_key": "k"}, at=at())
+    ev(eng, "request_file_replaced", {"ask_id": "ask-9", "reply_id": "r1", "file_id": "f1", "document_id": new_doc,
+                                      "replaced_document_id": old_doc, "folder_key": "k"}, at=at())
+    ev(eng, "evidence_arrivals_dismissed", {}, at=at())
+    got = [i for i in items(eng, "?limit=200") if i["event_type"] != "engagement_created"]
+    summaries = [i["summary"] for i in got if not i["event_type"].startswith("engagement_member")]
+    assert summaries == [
+        "Claire Q. signed off a verification block",
+        "Claire Q. cancelled the sign-off of Diesel",
+        "Claire Q. replied to the request for 'Boiler fuel invoices'",
+        "Claire Q. deleted a reply on the request for 'Boiler fuel invoices'",
+        "Claire Q. downloaded a file from the request for 'Boiler fuel invoices'",
+        "Claire Q. saved a file from the request for 'Boiler fuel invoices' to Evidence as reply_bill.pdf",
+        "Claire Q. replaced old_bill.pdf with reply_bill.pdf from the request for 'Boiler fuel invoices'",
+        "Claire Q. dismissed the new-arrival notices in Evidence"]
+    members = [i for i in got if i["event_type"].startswith("engagement_member")]
+    assert [i["summary"] for i in members][:3] == [
+        "Claire Q. added Dev Two to the engagement", "Claire Q. removed Dev Two from the engagement",
+        "Claire Q. added (deleted) to the engagement"]
+    assert members[0]["target"] == {"type": "user", "id": str(A_MEMBER_2), "name": "Dev Two"}
+    assert members[2]["target"]["name"] == "(deleted)"
+    by_type = {i["event_type"]: i for i in got}
+    assert by_type["signoff_signed"]["label"] == "Signed off" and by_type["signoff_signed"]["target"]["type"] == "verification_block"
+    assert by_type["request_file_saved"]["label"] == "File saved to Evidence"
+    assert by_type["request_file_replaced"]["label"] == "Document replaced"
+    assert by_type["request_reply_added"]["target"] == {"type": "request", "id": "ask-9", "name": "Boiler fuel invoices"}
+    # the creator's own membership event (written by the real create) reads as such
+    creator = [i for i in items(eng, "?types=engagement_member_added") if i["actor"]["name"] == "Claire Quinn"]
+    assert creator
+    # filters find them
+    assert [i["event_type"] for i in items(eng, f"?target_type=user&target_id={A_MEMBER_2}")] == [
+        "engagement_member_added", "engagement_member_removed"]
+    assert [i["event_type"] for i in items(eng, "?target_type=verification_block&target_id=b1")] == ["signoff_signed"]

@@ -26,6 +26,7 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from backend.app.api import documents as documents_api
+from backend.app.api.engagement_access import register_coded_errors
 from backend.app.api.engagements import _visible
 from backend.app.core.auth import CurrentUser, get_current_user
 from backend.app.core.db import get_db_session, get_sessionmaker_dependency, set_provider, set_tenant
@@ -33,6 +34,7 @@ from backend.app.services import activity_log as log
 from backend.app.services.activity_log import ActivityError
 
 router = APIRouter(prefix="/v1", tags=["engagement-activity"])
+register_coded_errors(__name__)  # BE-9: the engagement guard answers with this router's codes
 
 TEAM_ROLES = ("org_admin", "org_member", "provider_admin")
 

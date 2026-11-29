@@ -25,12 +25,13 @@ import json
 import re
 import uuid
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 
 from sqlalchemy import Text, bindparam, text
 from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.services import audit_query
@@ -88,6 +89,9 @@ EVENT_LABELS: dict[str, str] = {
     "request_category_created": "Category created",
     "request_category_renamed": "Category renamed",
     "request_category_deleted": "Category deleted",
+    "request_file_saved": "File saved to Evidence",
+    "request_file_replaced": "Document replaced",
+    "evidence_arrivals_dismissed": "New arrivals dismissed",
     # saves
     "workpaper_item_saved": "Saved",
     # evidence lines, folders and placement
@@ -132,9 +136,15 @@ TARGET_KEYS: dict[str, str] = {
     "folder": "folder_id",
     "category": "key",
     "workpaper": "copy_id",
+    "user": "user_id",
 }
-TARGET_TYPES = ("engagement", *TARGET_KEYS)
-_COMMENT = re.compile(r"^comment_")
+# Targets whose key is only meaningful for some events (``key`` and ``user_id`` appear elsewhere): LIKE pattern.
+_ONLY_FOR = {"category": "request\\_category\\_%", "user": "engagement\\_member\\_%"}
+_ONLY_PREFIX = {"category": "request_category", "user": "engagement_member"}
+# Things only a comment or a sign-off can be about (their metadata names the type and key).
+ABOUT_ONLY_TYPES = ("verification_block", "page", "data_point", "methodology_section")
+TARGET_TYPES = ("engagement", *TARGET_KEYS, *ABOUT_ONLY_TYPES)
+_COMMENT = re.compile(r"^(comment|signoff)_")  # events about a thing named by metadata target_type/target_key
 
 
 class ActivityError(Exception):
@@ -228,18 +238,23 @@ def _target_sql(filters: Filters, params: dict[str, Any]) -> str | None:
         if wanted is None:
             return None
         raise ActivityError("invalid_target_type")
-    comment = "a.event_type LIKE 'comment\\_%'"
+    comment = "(a.event_type LIKE 'comment\\_%' OR a.event_type LIKE 'signoff\\_%')"
     if kind == "engagement":  # the events that name nothing smaller than the engagement
         if wanted is not None:
             params["tid"] = wanted
         none = " AND ".join(f"a.metadata ->> '{key}' IS NULL" for key in TARGET_KEYS.values())
         return f"({none} AND NOT {comment}" + (" AND a.engagement_id::text = :tid)" if wanted is not None else ")")
-    key = TARGET_KEYS[kind]
     params["tt"] = kind
-    own = f"a.metadata ->> '{key}'"
-    if kind == "category":
-        own = "(CASE WHEN a.event_type LIKE 'request\\_category\\_%' THEN a.metadata ->> 'key' END)"
     about = f"({comment} AND a.metadata ->> 'target_type' = :tt"
+    if kind not in TARGET_KEYS:
+        if wanted is None:
+            return f"{about})"
+        params["tid"] = wanted
+        return f"{about} AND a.metadata ->> 'target_key' = :tid)"
+    key = TARGET_KEYS[kind]
+    own = f"a.metadata ->> '{key}'"
+    if kind in _ONLY_FOR:
+        own = f"(CASE WHEN a.event_type LIKE '{_ONLY_FOR[kind]}' THEN a.metadata ->> '{key}' END)"
     if wanted is None:
         return f"({own} IS NOT NULL OR {about}))"
     params["tid"] = wanted
@@ -349,10 +364,30 @@ class Context:
     requests: dict[str, str]  # ask id -> its item label; an id that is not here is deleted
     lines: dict[str, str]  # line key -> a reviewer-added line's label
     facilities: dict[str, str]  # slug of a facility id -> its name
+    users: dict[str, str] = field(default_factory=dict)  # user id -> name, for the members an event names
 
 
 def _slug(value: Any) -> str:
     return re.sub(r"[^a-z0-9]+", "-", str(value or "").lower()).strip("-")[:60].strip("-") or "none"
+
+
+async def _user_names(db: AsyncSession, ids: list[str]) -> dict[str, str]:
+    """Names of the users an event names (one query); a user the caller cannot see, or who is gone, is missing."""
+
+    valid = []
+    for ident in ids:
+        try:
+            valid.append(uuid.UUID(ident))
+        except ValueError:
+            continue
+    if not valid:
+        return {}
+    statement = text("""
+        SELECT id, COALESCE(NULLIF(trim(COALESCE(full_name, concat_ws(' ', first_name, last_name))), ''), email) AS name
+          FROM users WHERE id = ANY(:ids)
+    """).bindparams(bindparam("ids", type_=ARRAY(PGUUID())))
+    found = (await db.execute(statement, {"ids": valid})).mappings().all()
+    return {str(r["id"]): str(r["name"]) for r in found if r["name"]}
 
 
 def needs_documents(rows: Iterable[Mapping[str, Any]]) -> bool:
@@ -370,7 +405,8 @@ async def build_context(db: AsyncSession, engagement: Mapping[str, Any], rows: I
     """Names for the whole page: the documents from the one listing given, the requests from one query,
     everything else from the engagement row already read."""
 
-    metas = [_meta(r["metadata"]) for r in rows]
+    rows_list = list(rows)
+    metas = [_meta(r["metadata"]) for r in rows_list]
     ask_ids = sorted({str(k) for m in metas for k in (
         m.get("ask_id"), m.get("item_key") if m.get("kind") == "ask" else None,
         m.get("target_key") if m.get("target_type") == "request" else None) if k})
@@ -384,12 +420,17 @@ async def build_context(db: AsyncSession, engagement: Mapping[str, Any], rows: I
             source = source if isinstance(source, dict) else {}
             label = _text(source.get("itemLabel")) or _text(payload.get("itemLabel")) or "request"
             requests[str(item["item_key"])] = label
+    member_ids = sorted({str(m["user_id"]) for m, r in zip(metas, rows_list, strict=True)
+                         if str(r["event_type"]).startswith("engagement_member_") and m.get("user_id")})
+    users: dict[str, str] = {}
+    if member_ids:
+        users = await _user_names(db, member_ids[:500])
     settings = engagement.get("settings") or {}
     lines = {str(line.get("key")): str(line.get("label")) for line in settings.get("evidenceLines") or []
              if isinstance(line, dict) and line.get("key") and line.get("label")}
     facilities = {_slug(f.get("facilityId")): str(f.get("name")) for f in settings.get("facilities") or []
                   if isinstance(f, dict) and f.get("facilityId") and f.get("name")}
-    return Context(str(engagement.get("name") or "the engagement"), documents, requests, lines, facilities)
+    return Context(str(engagement.get("name") or "the engagement"), documents, requests, lines, facilities, users)
 
 
 def _document(ctx: Context, meta: Mapping[str, Any]) -> str:
@@ -475,9 +516,12 @@ def _summary(event: str, a: str, meta: Mapping[str, Any], ctx: Context, *, autom
         case "engagement_archived":
             return f"{a} archived the engagement"
         case "engagement_member_added":
-            return f"{a} added a member to the engagement"
+            who = ctx.users.get(str(meta.get("user_id"))) or DELETED
+            if meta.get("reason") == "creator":
+                return f"{a} was added to the engagement as its creator"
+            return f"{a} added {who} to the engagement"
         case "engagement_member_removed":
-            return f"{a} removed a member from the engagement"
+            return f"{a} removed {ctx.users.get(str(meta.get('user_id'))) or DELETED} from the engagement"
         case "document_uploaded":
             return f"{a} uploaded {doc()}"
         case "document_downloaded":
@@ -514,9 +558,9 @@ def _summary(event: str, a: str, meta: Mapping[str, Any], ctx: Context, *, autom
                     "comment_deleted": "deleted a comment on"}[event]
             return f"{a} {verb} {_comment_target(ctx, meta)}"
         case "signoff_signed":
-            return f"{a} signed off the engagement"
+            return f"{a} signed off {_comment_target(ctx, meta)}"
         case "signoff_cancelled":
-            return f"{a} cancelled the sign-off"
+            return f"{a} cancelled the sign-off of {_comment_target(ctx, meta)}"
         case "request_created":
             return f"{a} created {ask()}"
         case "request_edited":
@@ -572,6 +616,13 @@ def _summary(event: str, a: str, meta: Mapping[str, Any], ctx: Context, *, autom
             return f"{a} deleted the folder '{name('folder_name')}'"
         case "evidence_document_folder_set":
             return f"{a} filed {doc()} under {name('to_label')}"
+        case "request_file_saved":
+            return f"{a} saved a file from {ask()} to Evidence as {doc()}"
+        case "request_file_replaced":
+            old = _document(ctx, {"document_id": meta.get("replaced_document_id")})
+            return f"{a} replaced {old} with {doc()} from {ask()}"
+        case "evidence_arrivals_dismissed":
+            return f"{a} dismissed the new-arrival notices in Evidence"
         case "workpaper_exported":
             return f"{a} downloaded the workpaper"
         case "workpaper_copy_downloaded":
@@ -597,7 +648,7 @@ def _target(event: str, meta: Mapping[str, Any], ctx: Context, engagement_id: st
         return {"type": kind, "id": key, **({"name": name} if name else {})}
     for kind, key in TARGET_KEYS.items():
         ident = meta.get(key)
-        if ident is None or (kind == "category" and not event.startswith("request_category")):
+        if ident is None or (kind in _ONLY_PREFIX and not event.startswith(_ONLY_PREFIX[kind])):
             continue
         ident = str(ident)
         names: dict[str, str | None] = {
@@ -608,6 +659,7 @@ def _target(event: str, meta: Mapping[str, Any], ctx: Context, engagement_id: st
             "folder": _text(meta.get("folder_name") or meta.get("old_label")),
             "category": _text(meta.get("label") or meta.get("old_label")),
             "workpaper": None,
+            "user": ctx.users.get(ident) or DELETED,
         }
         name = names[kind]
         return {"type": kind, "id": ident, **({"name": name} if name else {})}
