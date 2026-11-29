@@ -18,6 +18,7 @@ import type { EngagementConfig, FacilityOption } from "../types/engagement";
 import type { EvidenceLineSetting } from "../api/evidenceTree";
 import type { EvidenceItem } from "../types/evidence";
 import { demoAddedDocuments, demoDecisions, demoEngagement, demoValues } from "./state";
+import { valueCards } from "../utils/valueCards";
 
 export const BLOCK_SUMMARY = "block:summary";
 export const BLOCK_UNASSIGNED = "block:unassigned";
@@ -239,9 +240,10 @@ export function buildRecords(facilities: FacilityOption[]): Built {
       reviewedAt: accepted ? review.at : null,
       candidateId: read?.id ?? null, page: read?.page ?? 1,
       waiting, waitingFields,
-      // Counted from the document's values as the app holds them, so % accepted moves with every
-      // Accept (W-13); a document with no values keeps the number of fields read.
-      values: liveValues.length || fields, acceptedValues: liveValues.filter((v) => v.reviewState === "accepted" || v.reviewState === "corrected").length, issues: doc.filename === "modesto_refrigerant_service.pdf" ? 1 : 0,
+      // Counted as the document view's cards (utils/valueCards), from the values as the app holds
+      // them: % accepted moves with every Accept, and "N of M accepted" matches "N values to accept"
+      // and Accept all (W-13). A document with no values keeps the number of fields read.
+      values: valueCards(liveValues).length || fields, acceptedValues: valueCards(liveValues.filter((v) => v.reviewState === "accepted" || v.reviewState === "corrected")).length, issues: doc.filename === "modesto_refrigerant_service.pdf" ? 1 : 0,
       account: accountMap && facilityId ? accountMap[code] ?? null : null,
       meter: utility && facilityId && doc.documentId !== "DOC-PARTIAL" ? (kind === "gas" ? GAS_METERS[facilityId] : ELEC_METER[code]) ?? null : null,
       address: utility ? address(facilityId) : null,

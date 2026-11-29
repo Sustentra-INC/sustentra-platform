@@ -2484,7 +2484,13 @@ function Composer({
             </button>
           ) : null}
           <button className="s1-button s1-button--pri" type="button" disabled={!text.trim() && attach.files.length === 0} onClick={send}>
-            <IconSend size={14} aria-hidden /> Send reply
+            {isNote ? (
+              "Add note"
+            ) : (
+              <>
+                <IconSend size={14} aria-hidden /> Send reply
+              </>
+            )}
           </button>
         </div>
       </div>

@@ -101,7 +101,7 @@ const reply = (file: string, text: string, internal = false) => {
   const t = within(thread(file));
   fireEvent.change(t.getByRole("textbox", { name: "Reply" }), { target: { value: text } });
   if (internal) fireEvent.click(t.getByRole("checkbox", { name: "Internal note" }));
-  fireEvent.click(t.getByRole("button", { name: "Send reply" }));
+  fireEvent.click(t.getByRole("button", { name: internal ? "Add note" : "Send reply" }));
 };
 
 describe("Requests: the open request", () => {
@@ -180,6 +180,9 @@ describe("Requests: the open request", () => {
     expect(box).toBeChecked();
     expect(box).toBeDisabled();
     expect(t.getByText("Send the request to the client first to reply to them.")).toBeInTheDocument();
+    // A note is added, not sent.
+    expect(t.getByRole("button", { name: "Add note" })).toBeInTheDocument();
+    expect(t.queryByRole("button", { name: /Send reply/ })).toBeNull();
     expect(t.queryByRole("button", { name: "Close request" })).toBeNull();
   });
 
