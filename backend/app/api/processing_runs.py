@@ -17,7 +17,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 
 from backend.app.api import documents as documents_api
@@ -26,6 +26,7 @@ from backend.app.core.auth import CurrentUser
 from backend.app.core.config import get_settings
 from backend.app.repositories.document_chunk_repository import ChunkSummary
 from backend.app.repositories.processing_run_repository import ProcessingRun
+from backend.app.services import document_audit
 from backend.app.services.document_processing_service import RunConflict, RunParams
 from backend.app.services.halt_text import is_halt_code, plain_halt
 
@@ -87,6 +88,7 @@ def _visible(run: ProcessingRun, user: CurrentUser) -> bool:
 def start_processing_run(
     document_id: str,
     response: Response,
+    request: Request,
     payload: StartProcessingRunRequest | None = None,
     user: CurrentUser = Depends(s1_writer),
 ) -> dict[str, Any]:
@@ -106,6 +108,8 @@ def start_processing_run(
         )
     except RunConflict as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if created:
+        document_audit.record(document_audit.DOCUMENT_READ_REQUESTED, request, user, document, via="run")
 
     if get_settings().s1_processing == "queued":
         if created:

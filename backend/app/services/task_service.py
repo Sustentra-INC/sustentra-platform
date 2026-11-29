@@ -292,7 +292,8 @@ async def complete_task(db: AsyncSession, actor: Actor, org_id: str, task_id: st
         {"uid": actor.user_id, "id": task["id"]})
     await _audit(db, actor, "task_completed", oid, task["id"],
                  {"assignee_user_id": str(task["assignee_user_id"]),
-                  "requested_by_user_id": str(task["requested_by_user_id"])})
+                  "requested_by_user_id": str(task["requested_by_user_id"]),
+                  "engagement_id": str(task["engagement_id"]) if task.get("engagement_id") else None})
 
     # The requester, plus every active admin who is neither the requester nor the person who finished it.
     recipients = (await db.execute(
@@ -323,7 +324,9 @@ async def cancel_task(db: AsyncSession, actor: Actor, org_id: str, task_id: str)
     await db.execute(
         text("UPDATE tasks SET status = 'cancelled', completed_at = now(), completed_by = :uid WHERE id = :id"),
         {"uid": actor.user_id, "id": task["id"]})
-    await _audit(db, actor, "task_cancelled", oid, task["id"], {"assignee_user_id": str(task["assignee_user_id"])})
+    await _audit(db, actor, "task_cancelled", oid, task["id"],
+                 {"assignee_user_id": str(task["assignee_user_id"]),
+                  "engagement_id": str(task["engagement_id"]) if task.get("engagement_id") else None})
     return await _task_row(db, oid, task["id"])
 
 
