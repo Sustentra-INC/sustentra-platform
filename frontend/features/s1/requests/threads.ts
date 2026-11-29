@@ -42,6 +42,8 @@ export interface ThreadMessage {
 }
 
 export interface RequestThread {
+  /** Files on the request itself, the first message (a New request's attachment, W-06). */
+  requestFiles?: ThreadFile[];
   /** Replies and notes after the request, oldest first. */
   messages: ThreadMessage[];
   /** When the team last opened the thread: a client message after it is new. */
@@ -94,7 +96,8 @@ export function newReply(thread: RequestThread | undefined): { files: boolean } 
 /** Messages the client sees, the request itself included; and their files (not the raised-on document). */
 export function replyCounts(thread: RequestThread | undefined): { replies: number; files: number } {
   const visible = (thread?.messages ?? []).filter((m) => !m.internal);
-  return { replies: 1 + visible.length, files: visible.reduce((n, m) => n + m.files.length, 0) };
+  const files = (thread?.requestFiles?.length ?? 0) + visible.reduce((n, m) => n + m.files.length, 0);
+  return { replies: 1 + visible.length, files };
 }
 
 /** The latest thing that happened to the request. */

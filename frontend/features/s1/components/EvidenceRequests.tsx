@@ -1,7 +1,7 @@
 "use client";
 
 import { IconActivity, IconChevronRight, IconClose, IconCloudUpload, IconDownload, IconGrip, IconPlus, IconSearch, IconSend, IconTrash } from "./icons";
-import { Fragment, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { andThen, NOT_SAVED_TITLE, problemText, settle, useStillOpen, type MaybePromise } from "../requests/maybePromise";
 import {
@@ -47,6 +47,7 @@ import { avatarTone, initials } from "../utils/personAvatar";
 import { whoActed } from "../requests/whoActed";
 import type { EngagementConfig } from "../types";
 import type { Ask, AskState, RequestType } from "../types/requests";
+import { REQUEST_TYPES } from "../types/requests";
 import { readablePeriod } from "../utils/formatPeriod";
 import type { CoverageRule } from "../types/verification";
 import { ActionMenu, type ActionMenuEntry } from "./ActionMenu";
@@ -85,17 +86,6 @@ const FILTER_WORDS: Record<string, string> = {
   awaiting_client: "awaiting client",
   awaiting_review: "awaiting your review",
   closed: "closed",
-};
-
-/** What "+ New request" raises until W-06 brings its own window: a request with no document. */
-const NEW_REQUEST_TARGET: AddToRequestsTarget = {
-  origin: "expected_item",
-  itemLabel: "General request",
-  facilityName: null,
-  period: null,
-  headerLine: "Added on Requests",
-  defaultType: "clarify",
-  prefill: "",
 };
 
 let categorySeq = 0;
@@ -157,6 +147,20 @@ export function EvidenceRequests({
     else setOwnThreads(next);
   };
   const [openThread, setOpenThread] = useState<string | null>(null);
+  // The folder last opened or closed in the tree: New request's default category.
+  const [lastFolder, setLastFolder] = useState<string | null>(null);
+  const newRequestButton = useRef<HTMLButtonElement>(null);
+  // After New request: the request to open, scroll to and give focus to.
+  const added = useRef<string | null>(null);
+  const revealing = useRef<string | null>(null);
+  useEffect(() => {
+    const id = revealing.current;
+    if (!id) return;
+    const title = document.querySelector<HTMLElement>(`[data-thread-for="${CSS.escape(id)}"]`);
+    if (!title) return;
+    revealing.current = null;
+    title.scrollIntoView?.({ block: "center" });
+  });
   const layout = layoutProp ?? ownLayout;
   const setLayout = (next: RequestLayout) => (onLayoutChange ? onLayoutChange(next) : setOwnLayout(next));
 
@@ -230,7 +234,9 @@ export function EvidenceRequests({
     a.whatIsNeeded.toLowerCase().includes(q) ||
     a.source.itemLabel.toLowerCase().includes(q) ||
     (fileOf(a) ?? "").toLowerCase().includes(q) ||
-    (threadOf(a.id)?.messages ?? []).some((m) => m.files.some((f) => f.name.toLowerCase().includes(q)));
+    [...(threadOf(a.id)?.requestFiles ?? []), ...(threadOf(a.id)?.messages ?? []).flatMap((m) => m.files)].some((f) =>
+      f.name.toLowerCase().includes(q)
+    );
   const visible = inTab.filter((a) => (filter ? askStatus(a, threadOf(a.id)) === filter : true) && matches(a));
   const narrowed = filter !== null || q !== "";
 
@@ -253,7 +259,10 @@ export function EvidenceRequests({
 
   const isOpen = (n: GroupNode) =>
     openOverride[n.key] ?? (narrowed ? true : n.kind === "user" ? false : subtree(n, allByFolder).length > 0);
-  const toggle = (n: GroupNode) => setOpenOverride((cur) => ({ ...cur, [n.key]: !isOpen(n) }));
+  const toggle = (n: GroupNode) => {
+    setOpenOverride((cur) => ({ ...cur, [n.key]: !isOpen(n) }));
+    setLastFolder(n.key);
+  };
 
   function moveAsk(ask: Ask, to: string) {
     if (placement.get(ask.id) === to) return;
@@ -639,7 +648,15 @@ export function EvidenceRequests({
           <button className="s1-button" type="button" onClick={() => setNewCategory({ tab, parent: null })}>
             <IconPlus size={15} aria-hidden /> New category
           </button>
-          <button className="s1-button s1-button--pri" type="button" onClick={() => setNewRequest({ tab })}>
+          <button
+            ref={newRequestButton}
+            className="s1-button s1-button--pri"
+            type="button"
+            onClick={() => {
+              added.current = null;
+              setNewRequest({ tab });
+            }}
+          >
             <IconPlus size={15} aria-hidden /> New request
           </button>
         </div>
@@ -804,18 +821,50 @@ export function EvidenceRequests({
       ) : null}
 
       {newRequest ? (
-        <AddToRequestsModal
-          target={NEW_REQUEST_TARGET}
+        <NewRequestDialog
+          initialTab={newRequest.tab}
+          categoryFor={(t) => {
+            const last = lastFolder ? index.get(lastFolder) : undefined;
+            return last && last.tab === t && last.kind !== "heading" ? last.key : UNASSIGNED[t];
+          }}
+          roots={roots}
+          index={index}
           engagement={engagement}
-          onCancel={() => setNewRequest(null)}
           serverRecordsActor={serverRecordsActor}
-          onAdd={(draft) => {
+          returnFocusTo={{
+            // After an add, focus goes to the new request's title; otherwise back to "+ New request".
+            get current() {
+              const id = added.current;
+              const title = id ? document.querySelector<HTMLElement>(`[data-thread-for="${CSS.escape(id)}"]`) : null;
+              return title ?? newRequestButton.current;
+            },
+          }}
+          onCancel={() => setNewRequest(null)}
+          onAdd={(draft, category, files) => {
             const mine = newRequest;
             setProblem(null);
+            added.current = null;
             return andThen(onSaveAsk(draft), (saved) => {
-              // It lands in the sub-tab it was raised on, in that sub-tab's Unassigned folder.
               const id = (saved as Ask | undefined)?.id;
-              if (id) setLayout({ ...layout, moves: { ...layout.moves, [id]: UNASSIGNED[mine.tab] } });
+              if (id) {
+                // A manual placement, like a move. TODO(backend): store it, see W-12 (as moves).
+                setLayout({ ...layout, moves: { ...layout.moves, [id]: category } });
+                if (files.length) {
+                  const kept = storeFiles(files, keepFilesInBrowser);
+                  patchThread(id, (t) => ({ ...t, requestFiles: kept }));
+                }
+                // Show it: its sub-tab, every folder above it open, nothing filtered out, its thread open.
+                const node = index.get(category);
+                const above: Record<string, boolean> = {};
+                for (let cur = node; cur; cur = cur.parent ? index.get(cur.parent) : undefined) above[cur.key] = true;
+                setTab(node?.tab ?? mine.tab);
+                setFilter(null);
+                setSearch("");
+                setOpenOverride((cur) => ({ ...cur, ...above }));
+                setOpenThread(id);
+                added.current = id;
+                revealing.current = id;
+              }
               if (!newRequestOpen(mine)) return;
               setNewRequest(null);
               flash("Added to requests, not sent yet");
@@ -957,7 +1006,6 @@ function NewCategoryDialog({
   const [name, setName] = useState("");
   const [tab, setTab] = useState<RequestTab>(initial.tab);
   const [parent, setParent] = useState<string>(initial.parent ?? "");
-  const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const parents = folderChoices(roots, index, tab).filter((c) => {
     const n = index.get(c.value);
     return n ? canHoldCategories(n) : false;
@@ -981,37 +1029,7 @@ function NewCategoryDialog({
         </label>
         <div className="s1-modal__field">
           <span id="newcat-tab">Sub-tab</span>
-          <div
-            className="s1-ws-factabs s1-ws-factabs--seg"
-            role="radiogroup"
-            aria-labelledby="newcat-tab"
-            onKeyDown={(e) => {
-              const i = REQUEST_TABS.findIndex((t) => t.tab === tab);
-              const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
-              if (!step) return;
-              e.preventDefault();
-              const next = (i + step + REQUEST_TABS.length) % REQUEST_TABS.length;
-              pick(REQUEST_TABS[next].tab);
-              tabRefs.current[next]?.focus();
-            }}
-          >
-            {REQUEST_TABS.map((t, i) => (
-              <button
-                key={t.tab}
-                ref={(el) => {
-                  tabRefs.current[i] = el;
-                }}
-                type="button"
-                role="radio"
-                aria-checked={t.tab === tab}
-                tabIndex={t.tab === tab ? 0 : -1}
-                className={`s1-ws-factab${t.tab === tab ? " is-on" : ""}`}
-                onClick={() => pick(t.tab)}
-              >
-                {t.label}
-              </button>
-            ))}
-          </div>
+          <AreaPicker value={tab} onChange={pick} labelId="newcat-tab" />
         </div>
         <div className="s1-modal__field">
           <span id="newcat-parent">Place under</span>
@@ -1029,6 +1047,212 @@ function NewCategoryDialog({
           </button>
           <button className="s1-button s1-button--pri" type="submit" disabled={!name.trim()}>
             Create category
+          </button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+/** The three sub-tabs as a segmented control (arrow keys move the choice). */
+function AreaPicker({ value, onChange, labelId }: { value: RequestTab; onChange: (tab: RequestTab) => void; labelId: string }) {
+  const refs = useRef<(HTMLButtonElement | null)[]>([]);
+  return (
+    <div
+      className="s1-ws-factabs s1-ws-factabs--seg"
+      role="radiogroup"
+      aria-labelledby={labelId}
+      onKeyDown={(e) => {
+        const i = REQUEST_TABS.findIndex((t) => t.tab === value);
+        const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
+        if (!step) return;
+        e.preventDefault();
+        const next = (i + step + REQUEST_TABS.length) % REQUEST_TABS.length;
+        onChange(REQUEST_TABS[next].tab);
+        refs.current[next]?.focus();
+      }}
+    >
+      {REQUEST_TABS.map((t, i) => (
+        <button
+          key={t.tab}
+          ref={(el) => {
+            refs.current[i] = el;
+          }}
+          type="button"
+          role="radio"
+          aria-checked={t.tab === value}
+          tabIndex={t.tab === value ? 0 : -1}
+          className={`s1-ws-factab${t.tab === value ? " is-on" : ""}`}
+          onClick={() => onChange(t.tab)}
+        >
+          {t.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** "+ New request" (W-06): today's request fields, plus where the request goes. */
+function NewRequestDialog({
+  initialTab,
+  categoryFor,
+  roots,
+  index,
+  engagement,
+  serverRecordsActor,
+  returnFocusTo,
+  onCancel,
+  onAdd,
+}: {
+  initialTab: RequestTab;
+  /** The default category in an area. */
+  categoryFor: (tab: RequestTab) => string;
+  roots: Record<RequestTab, GroupNode[]>;
+  index: Map<string, GroupNode>;
+  engagement: EngagementConfig;
+  serverRecordsActor: boolean;
+  returnFocusTo: { readonly current: HTMLElement | null };
+  onCancel: () => void;
+  /** May answer after the server has: the window waits, and keeps what was typed if the save fails. */
+  onAdd: (draft: AskDraft, category: string, files: File[]) => MaybePromise<unknown>;
+}) {
+  const [tab, setTab] = useState<RequestTab>(initialTab);
+  const [category, setCategory] = useState(() => categoryFor(initialTab));
+  const [whatIsNeeded, setWhatIsNeeded] = useState("");
+  const [type, setType] = useState<RequestType>("clarify");
+  // Raised by: as on Add to requests, the signed-in person by default; the Setup team adds choices.
+  const team = engagement.engagementTeam ?? [];
+  const me = engagement.signedInLogin ? { name: engagement.signedInName ?? engagement.signedInLogin, login: engagement.signedInLogin } : null;
+  const signed = team.find((m) => m.login === engagement.signedInLogin) ?? me ?? team[0] ?? { name: "You", login: "you" };
+  const [raisedBy, setRaisedBy] = useState(signed.login);
+  const attach = useAttach();
+  const [pending, setPending] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const close = () => {
+    if (!pending) onCancel();
+  };
+  const add = () => {
+    const text = whatIsNeeded.trim();
+    if (pending || !text) return;
+    const chosen = serverRecordsActor ? signed : ((team.length ? team : [signed]).find((m) => m.login === raisedBy) ?? signed);
+    const draft: AskDraft = {
+      origin: "expected_item",
+      documentId: null,
+      fieldKey: null,
+      itemLabel: text,
+      facilityName: null,
+      period: null,
+      type,
+      whatIsNeeded: text,
+      raisedByName: chosen.name,
+      raisedByLogin: chosen.login,
+    };
+    setPending(true);
+    setProblem(null);
+    settle(
+      () => onAdd(draft, category, attach.files),
+      () => setPending(false),
+      (e) => {
+        setPending(false);
+        setProblem(problemText(e));
+      }
+    );
+  };
+  return (
+    <Dialog
+      size="md"
+      closeOnScrim
+      closeDisabled={pending}
+      icon={<IconSend size={18} />}
+      title="New request"
+      context="Adds a request to the category you pick. Nothing is emailed from here."
+      returnFocusTo={returnFocusTo}
+      onClose={close}
+    >
+      <form
+        className="s1-req-add__form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          add();
+        }}
+      >
+        <div className="s1-modal__field">
+          <span id="newreq-area">Area</span>
+          <AreaPicker
+            value={tab}
+            labelId="newreq-area"
+            onChange={(t) => {
+              setTab(t);
+              setCategory(UNASSIGNED[t]);
+            }}
+          />
+        </div>
+        <div className="s1-modal__field">
+          <span id="newreq-category">Category</span>
+          <Dropdown
+            value={category}
+            onChange={setCategory}
+            options={folderChoices(roots, index, tab).map((c) => ({ value: c.value, label: c.label }))}
+            labelId="newreq-category"
+            searchable
+          />
+        </div>
+        <label className="s1-req-add__field">
+          <span className="s1-field-label">What is needed</span>
+          <textarea
+            className="s1-textarea s1-req-add__need"
+            rows={3}
+            placeholder="e.g. Kent Cannery, Sep 2025: service period end date not found"
+            value={whatIsNeeded}
+            onChange={(e) => setWhatIsNeeded(e.target.value)}
+          />
+        </label>
+        <div className="s1-req-add__row">
+          <div className="s1-req-add__field">
+            <span id="newreq-type" className="s1-field-label">
+              Request type
+            </span>
+            <Dropdown
+              value={type}
+              onChange={(v) => setType(v as RequestType)}
+              options={REQUEST_TYPES.map((t) => ({ value: t.value, label: t.label }))}
+              labelId="newreq-type"
+            />
+          </div>
+          {serverRecordsActor ? null : (
+            <div className="s1-req-add__field">
+              <span id="newreq-raisedby" className="s1-field-label">
+                Raised by
+              </span>
+              <Dropdown
+                value={raisedBy}
+                onChange={setRaisedBy}
+                options={(team.length ? team : [signed]).map((m) => ({ value: m.login, label: m.name }))}
+                labelId="newreq-raisedby"
+              />
+            </div>
+          )}
+        </div>
+        <div className="s1-req-add__field">
+          <span className="s1-field-label">
+            Attachment <span className="s1-optional">(optional)</span>
+          </span>
+          {attach.input}
+          {attach.list}
+          {attach.error}
+          <span>{attach.button}</span>
+        </div>
+        {problem ? (
+          <p className="s1-system-banner" role="alert">
+            {problem}
+          </p>
+        ) : null}
+        <div className="s1-modal__actions">
+          <button className="s1-button" type="button" disabled={pending} onClick={close}>
+            Cancel
+          </button>
+          <button className="s1-button s1-button--pri" type="submit" disabled={!whatIsNeeded.trim() || pending}>
+            Add request
           </button>
         </div>
       </form>
@@ -1434,7 +1658,7 @@ function RequestThreadPanel({
     at: ask.raisedAt,
     text: ask.whatIsNeeded,
     internal: false,
-    files: [],
+    files: thread?.requestFiles ?? [],
   };
   const closed = closedBy(ask, thread);
   const notSent = ask.state === "not_yet_sent";
@@ -1549,6 +1773,84 @@ function FileRow({ file }: { file: ThreadFile }) {
   );
 }
 
+/** Files picked for a message or a new request: the W-05 Attach file control (PDF, Excel, CSV,
+ *  PNG or JPG, 25 MB at most). Returns its parts so each place can lay them out. */
+function useAttach() {
+  const [files, setFiles] = useState<File[]>([]);
+  const [problem, setProblem] = useState<string | null>(null);
+  const picker = useRef<HTMLInputElement>(null);
+  const input = (
+    <input
+      ref={picker}
+      className="s1-file-input"
+      type="file"
+      multiple
+      tabIndex={-1}
+      aria-hidden="true"
+      accept=".pdf,.xlsx,.xls,.csv,.png,.jpg,.jpeg"
+      onChange={(e) => {
+        const picked = [...(e.target.files ?? [])];
+        e.target.value = "";
+        setProblem(picked.map(attachProblem).find(Boolean) ?? null);
+        setFiles((cur) => [...cur, ...picked.filter((f) => !attachProblem(f))]);
+      }}
+    />
+  );
+  const button = (
+    <button className="s1-button s1-button--soft s1-button--compact" type="button" onClick={() => picker.current?.click()}>
+      <IconCloudUpload size={15} aria-hidden /> Attach file
+    </button>
+  );
+  const list = files.length ? (
+    <ul className="s1-reqthread__pending" aria-label="Files to send">
+      {files.map((f, i) => (
+        <li key={`${f.name}-${i}`} className="s1-reqthread__file">
+          <span aria-hidden className={`s1-et-doc-tag s1-batch__tag--${fileExt(f.name)}`}>{fileExt(f.name).toUpperCase()}</span>
+          <span className="s1-reqthread__file-name">
+            <strong>{f.name}</strong>
+            <span className="s1-muted">{fileMeta(f)}</span>
+          </span>
+          <span className="s1-reqthread__file-actions">
+            <button
+              className="s1-button s1-button--icon"
+              type="button"
+              aria-label={`Remove ${f.name}`}
+              onClick={() => setFiles((cur) => cur.filter((_, j) => j !== i))}
+            >
+              <IconClose size={14} aria-hidden />
+            </button>
+          </span>
+        </li>
+      ))}
+    </ul>
+  ) : null;
+  const error = problem ? (
+    <p className="s1-field-error" role="alert">
+      {problem}
+    </p>
+  ) : null;
+  const clear = () => {
+    setFiles([]);
+    setProblem(null);
+  };
+  return { files, input, button, list, error, clear };
+}
+
+/** Keeps picked files (in the browser for the demo) and describes them for the thread. */
+function storeFiles(files: File[], keepFilesInBrowser: boolean): ThreadFile[] {
+  return files.map((f) => {
+    const kept: ThreadFile = {
+      id: `FILE-${Date.now().toString(36)}-${(messageSeq += 1)}`,
+      name: f.name,
+      type: f.type || ATTACH_TYPES[f.name.split(".").pop()?.toLowerCase() ?? ""] || "application/octet-stream",
+      size: f.size,
+      url: null,
+    };
+    void keepFile(kept.id, f, keepFilesInBrowser);
+    return kept;
+  });
+}
+
 function Composer({
   me,
   firstName,
@@ -1569,25 +1871,15 @@ function Composer({
 }) {
   const [text, setText] = useState("");
   const [internal, setInternal] = useState(notesOnly);
-  const [files, setFiles] = useState<File[]>([]);
-  const [problem, setProblem] = useState<string | null>(null);
-  const picker = useRef<HTMLInputElement>(null);
+  const attach = useAttach();
   const isNote = notesOnly || internal;
 
   const send = () => {
-    if (!text.trim() && files.length === 0) return;
-    const attached: ThreadFile[] = files.map((f) => ({
-      id: `FILE-${Date.now().toString(36)}-${(messageSeq += 1)}`,
-      name: f.name,
-      type: f.type || ATTACH_TYPES[f.name.split(".").pop()?.toLowerCase() ?? ""] || "application/octet-stream",
-      size: f.size,
-      url: null,
-    }));
-    attached.forEach((a, i) => void keepFile(a.id, files[i], keepFilesInBrowser));
-    onAdd({ id: newMessageId(), author: me, at: new Date().toISOString(), text: text.trim(), internal: isNote, files: attached });
+    if (!text.trim() && attach.files.length === 0) return;
+    const files = storeFiles(attach.files, keepFilesInBrowser);
+    onAdd({ id: newMessageId(), author: me, at: new Date().toISOString(), text: text.trim(), internal: isNote, files });
     setText("");
-    setFiles([]);
-    setProblem(null);
+    attach.clear();
     if (!notesOnly) setInternal(false);
   };
 
@@ -1601,56 +1893,13 @@ function Composer({
         value={text}
         onChange={(e) => setText(e.target.value)}
       />
-      {files.length ? (
-        <ul className="s1-reqthread__pending" aria-label="Files to send">
-          {files.map((f, i) => (
-            <li key={`${f.name}-${i}`} className="s1-reqthread__file">
-              <span aria-hidden className={`s1-et-doc-tag s1-batch__tag--${fileExt(f.name)}`}>{fileExt(f.name).toUpperCase()}</span>
-              <span className="s1-reqthread__file-name">
-                <strong>{f.name}</strong>
-                <span className="s1-muted">{fileMeta(f)}</span>
-              </span>
-              <span className="s1-reqthread__file-actions">
-                <button
-                  className="s1-button s1-button--icon"
-                  type="button"
-                  aria-label={`Remove ${f.name}`}
-                  onClick={() => setFiles((cur) => cur.filter((_, j) => j !== i))}
-                >
-                  <IconClose size={14} aria-hidden />
-                </button>
-              </span>
-            </li>
-          ))}
-        </ul>
-      ) : null}
-      {problem ? (
-        <p className="s1-field-error" role="alert">
-          {problem}
-        </p>
-      ) : null}
+      {attach.list}
+      {attach.error}
       {notesOnly ? <p className="s1-muted s1-reqthread__hint">Send the request to the client first to reply to them.</p> : null}
       <div className="s1-reqthread__bar">
         <div className="s1-reqthread__bar-left">
-          <input
-            ref={picker}
-            className="s1-file-input"
-            type="file"
-            multiple
-            tabIndex={-1}
-            aria-hidden="true"
-            accept=".pdf,.xlsx,.xls,.csv,.png,.jpg,.jpeg"
-            onChange={(e) => {
-              const picked = [...(e.target.files ?? [])];
-              e.target.value = "";
-              const bad = picked.map(attachProblem).find(Boolean) ?? null;
-              setProblem(bad);
-              setFiles((cur) => [...cur, ...picked.filter((f) => !attachProblem(f))]);
-            }}
-          />
-          <button className="s1-button s1-button--soft s1-button--compact" type="button" onClick={() => picker.current?.click()}>
-            <IconCloudUpload size={15} aria-hidden /> Attach file
-          </button>
+          {attach.input}
+          {attach.button}
           <label className="s1-reqthread__note">
             <input
               className="s1-checkbox"
@@ -1668,7 +1917,7 @@ function Composer({
               Close request
             </button>
           ) : null}
-          <button className="s1-button s1-button--pri" type="button" disabled={!text.trim() && files.length === 0} onClick={send}>
+          <button className="s1-button s1-button--pri" type="button" disabled={!text.trim() && attach.files.length === 0} onClick={send}>
             <IconSend size={14} aria-hidden /> Send reply
           </button>
         </div>

@@ -300,14 +300,15 @@ describe("Requests page", () => {
     expect(last().moves["ASK-SEED-1"]).toBe("doc:general:s1:mobile");
   });
 
-  it("raises a New request in the sub-tab it is on, in that sub-tab's Unassigned folder", () => {
-    const saved: Ask = { ...seedAsks[1], id: "ASK-NEW", source: { origin: "expected_item", itemLabel: "General request", facilityName: null, period: null } };
+  it("opens New request on the sub-tab it is on, in that sub-tab's Unassigned folder by default", () => {
+    const saved: Ask = { ...seedAsks[1], id: "ASK-NEW", source: { origin: "expected_item", itemLabel: "Confirm the boundary.", facilityName: null, period: null } };
     const { last } = setup(seedAsks, vi.fn(() => saved));
     fireEvent.click(screen.getByRole("tab", { name: /Methodology review/ }));
     fireEvent.click(screen.getByRole("button", { name: "New request" }));
-    const dialog = screen.getByRole("dialog", { name: "Add to requests" });
+    const dialog = screen.getByRole("dialog", { name: "New request" });
+    expect(within(dialog).getByRole("radio", { name: "Methodology review" })).toBeChecked();
     fireEvent.change(within(dialog).getByRole("textbox", { name: "What is needed" }), { target: { value: "Confirm the boundary." } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Add to requests" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add request" }));
     expect(last().moves).toEqual({ "ASK-NEW": "mr:unassigned" });
   });
 });
