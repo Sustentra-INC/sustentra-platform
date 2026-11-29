@@ -554,7 +554,7 @@ export function EvidenceWorkspace({
                                   editing={editing?.id === item.documentId ? editing.field : null}
                                   menuOpen={openMenuId === item.documentId}
                                   onOpenExtraction={onOpenExtraction}
-                                  onOpenRequests={() => (onOpenRequests ? onOpenRequests() : flash("Evidence requests is built next."))}
+                                  onOpenRequests={() => (onOpenRequests ? onOpenRequests() : flash("Requests is built next."))}
                                   onStartEdit={(field) => setEditing({ id: item.documentId, field })}
                                   onSetType={setType}
                                   onSetFacility={setFacility}

@@ -997,7 +997,7 @@ exports[`request screens: fixture parity > draws the Add to requests window for 
           <span
             class="s1-modal__context"
           >
-            Saved to Evidence requests as not yet sent. Nothing is emailed from here.
+            Saved to Requests as not yet sent. Nothing is emailed from here.
           </span>
         </div>
         <button

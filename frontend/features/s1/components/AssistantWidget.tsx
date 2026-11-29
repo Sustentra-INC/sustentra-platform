@@ -54,7 +54,7 @@ const PAGE_BRIEF: Partial<Record<NavKey, { title: string; points: string[] }>> =
     ],
   },
   requests: {
-    title: "Evidence requests are the open asks to the client.",
+    title: "Requests are the open asks to the client.",
     points: [
       "3 open — 1 sent, 2 raised. They assemble into a single client email.",
       "Nothing is sent automatically; you copy the message or open it in your mail.",
@@ -121,7 +121,7 @@ const LIVE_BRIEF: Partial<Record<NavKey, { title: string; points: string[] }>> =
     ],
   },
   requests: {
-    title: "Evidence requests are the asks to the client.",
+    title: "Requests are the asks to the client.",
     points: [
       "Each request records what is asked, who raised it and when.",
       "Nothing is sent from the product: copy the message or open it in your mail.",

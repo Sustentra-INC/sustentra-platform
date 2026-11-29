@@ -110,7 +110,7 @@ export function AddToRequestsModal({
       closeDisabled={pending}
       icon={<IconSend size={18} />}
       title="Add to requests"
-      context="Saved to Evidence requests as not yet sent. Nothing is emailed from here."
+      context="Saved to Requests as not yet sent. Nothing is emailed from here."
       onClose={close}
     >
       <dl className="s1-req-add__facts" title={target.headerLine}>
