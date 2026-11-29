@@ -56,17 +56,17 @@ jobs:
         run: mypy -p backend.app -p backend.tools
 
   backend-tests:
-    # pytest is split into 4 shards with pytest-split (deterministic: every test lands in exactly
+    # pytest is split into 6 shards with pytest-split (deterministic: every test lands in exactly
     # one shard). Each shard has its own Postgres service, so DB tests never share a database.
     # Shards balance by the committed .test_durations file. Refresh it: download the
     # `test-durations-*` artifacts of a green run into one folder and run
     #   python scripts/merge_test_durations.py <folder> > .test_durations
-    name: backend-tests (${{ matrix.shard }}/4)
+    name: backend-tests (${{ matrix.shard }}/6)
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
     services:
       postgres:
         image: postgres:16
@@ -121,13 +121,13 @@ jobs:
           alembic upgrade head
           alembic current
 
-      - name: pytest shard ${{ matrix.shard }}/4
+      - name: pytest shard ${{ matrix.shard }}/6
         # --require-test-db fails fast unless the test DB is migrated and app_user has no
         # superuser / BYPASSRLS / CREATEDB / CREATEROLE (backend/tests/db/_db_contract.py).
         # The 80% gate is enforced on the combined data in the `backend` job, not per shard.
         run: |
           pytest --require-test-db --cov --cov-fail-under=0 --cov-report= \
-            --splits 4 --group ${{ matrix.shard }} --splitting-algorithm least_duration \
+            --splits 6 --group ${{ matrix.shard }} --splitting-algorithm least_duration \
             --durations-path .test_durations --store-durations --clean-durations \
             --durations=25
 
