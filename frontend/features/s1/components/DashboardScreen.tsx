@@ -66,15 +66,14 @@ export function DashboardScreen({
   // Queue: everything except the focus card item
   const queueItems = attention.filter((a) => a.key !== focusItem?.key);
 
-  // Evidence intake card
-  const coverage = figures.coverage;
+  // Evidence intake card: on coverage checks when they are shown, otherwise on documents (readable of all).
+  const coverage = SHOW_COVERAGE ? figures.coverage : null;
   const covered = coverage ? coverage.present + coverage.missing : 0;
   const byDataPoint = coverage !== null && covered > 0;
   const evidenceDone = byDataPoint ? (coverage?.present ?? 0) : figures.documentsReadable;
   const evidenceTotal = byDataPoint ? covered : figures.documents;
   const evidencePct = evidenceTotal > 0 ? Math.round((evidenceDone / evidenceTotal) * 100) : 0;
-  // The missing count links into coverage checks: not shown while they are hidden.
-  const evidenceMissing = SHOW_COVERAGE && byDataPoint ? (coverage?.missing ?? 0) : 0;
+  const evidenceMissing = byDataPoint ? (coverage?.missing ?? 0) : 0;
 
   // Review card
   const reviewTotal = figures.valuesReviewed + figures.valuesToReview;
@@ -562,7 +561,9 @@ interface Phase {
 function buildPhases(hasEngagement: boolean, f: DashboardFigures): Phase[] {
   const hasEvidence = f.documents > 0;
   const reviewable = f.valuesReviewed + f.valuesToReview;
-  const missing = f.coverage?.missing ?? 0;
+  // The same basis as the Evidence intake card: coverage checks only while they are shown.
+  const coverage = SHOW_COVERAGE ? f.coverage : null;
+  const missing = coverage?.missing ?? 0;
 
   const intake: PhaseStatus = !hasEvidence
     ? hasEngagement ? "active" : "pending"
@@ -571,7 +572,7 @@ function buildPhases(hasEngagement: boolean, f: DashboardFigures): Phase[] {
       : "done";
   const review: PhaseStatus = !reviewable ? "pending" : f.valuesToReview ? "active" : "done";
   const assessment: PhaseStatus =
-    f.dataPointsCalculated === 0 && !f.coverage?.present
+    f.dataPointsCalculated === 0 && !coverage?.present
       ? "pending"
       : f.dataPointsCalculated > 0 &&
           f.dataPointsExamined >= f.dataPointsCalculated &&

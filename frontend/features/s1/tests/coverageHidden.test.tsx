@@ -70,12 +70,28 @@ describe("coverage checks are hidden (SHOW_COVERAGE is false)", () => {
     expect(screen.queryByRole("button", { name: "View coverage" })).toBeNull();
     // The focus card falls through to the next item: the request not sent yet.
     expect(screen.getByRole("button", { name: "Send requests" })).toBeInTheDocument();
-    // Evidence intake keeps its figure; its "missing" link is gone.
+    // Evidence intake counts documents (141 readable of 152), not coverage checks; no "missing" link.
     const intake = within(screen.getByRole("region", { name: "Engagement progress" })).getAllByRole("button")[0];
-    expect(intake).toHaveTextContent("75%");
-    expect(intake).toHaveTextContent("9 of 12 data points");
-    expect(intake).not.toHaveTextContent(/missing/);
+    expect(intake).toHaveTextContent("93%");
+    expect(intake).toHaveTextContent("141 of 152 documents");
+    expect(intake).not.toHaveTextContent(/data points|missing/);
     expect(intake.querySelector(".s1-stage-card__missing")).toBeNull();
+  });
+
+  it("sets the Evidence intake pill on the same documents basis as the card", () => {
+    // Every document read and nothing waiting on anyone: only a coverage check is missing its inputs.
+    const settled: DashboardFigures = {
+      ...FIGURES,
+      documentsReadable: FIGURES.documents,
+      requestsNotSent: 0,
+      requestsAwaitingClient: 0,
+      requestsRaised: 0,
+    };
+    render(<DashboardScreen engagement={engagementConfig} figures={settled} onNavigate={vi.fn()} />);
+    const intake = within(screen.getByRole("region", { name: "Engagement progress" })).getAllByRole("button")[0];
+    expect(intake).toHaveTextContent("100%");
+    expect(intake).toHaveTextContent("152 of 152 documents");
+    expect(within(intake).getByText("Done")).toBeInTheDocument();
   });
 
   it("leaves the in-scope data points line out of Findings and conclusions", () => {
@@ -92,6 +108,9 @@ describe("coverage checks are hidden (SHOW_COVERAGE is false)", () => {
     expect(respond("What is still missing?", "requests")).toBe(COVERAGE_HIDDEN_ANSWER);
     expect(respond("What does coverage mean?", "dashboard", true)).toBe(COVERAGE_HIDDEN_ANSWER);
     expect(respond("Explain materiality", "dashboard")).not.toMatch(/coverage/i);
+    const workflow = JSON.parse(runAssistantTool("lookup_reference", { topic: "sustentra_workflow" }, {} as AssistantData));
+    expect(workflow.text).toContain("Requests (what to ask the client for)");
+    expect(workflow.text).not.toMatch(/can be checked/);
     const data = { coverage: coverageRules } as unknown as AssistantData;
     expect(JSON.parse(runAssistantTool("lookup_reference", { topic: "coverage" }, data))).toEqual({ note: COVERAGE_HIDDEN_ANSWER });
   });

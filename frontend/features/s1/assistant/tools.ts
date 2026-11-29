@@ -288,8 +288,9 @@ const REFERENCE: Record<string, string> = {
     "hand when the answer arrives. Sustentra does not email the client yet: the auditor copies the message or opens it in mail.",
   sustentra_workflow:
     "The Sustentra workflow: Engagement setup (engagement, facilities, scope, materiality) → Supporting documents (upload, documents read and " +
-    "typed) → Extraction review (accept or correct each value against its document) → Requests (what can be " +
-    "checked, what to ask for) → Verification (reported vs recomputed, each difference explained, rows examined) " +
+    "typed) → Extraction review (accept or correct each value against its document) → Requests (" +
+    (SHOW_COVERAGE ? "what can be checked, what to ask for" : "what to ask the client for") +
+    ") → Verification (reported vs recomputed, each difference explained, rows examined) " +
     "→ Findings and conclusions (workbook, statement).",
 };
 
