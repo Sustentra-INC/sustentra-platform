@@ -1,7 +1,7 @@
 """MVP-86 (DB-010): evidence requests change only through these actions, which check the
 request's state, number sent requests and record who acted.
 
-* POST  /v1/engagements/{id}/requests                    raise a request (201); a Methodology row ("Mark for client
+* POST  /v1/engagements/{id}/requests                    raise a request (201), optionally under a ``category`` (BE-5); a Methodology row ("Mark for client
                                                          follow-up") has at most one open request: asking again answers
                                                          the open one (200), never a second
 * PATCH /v1/engagements/{id}/requests/{ask_id}           change its text while not yet sent
@@ -35,6 +35,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StrictInt, St
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.api.engagements import require_open_engagement
+from backend.app.api.request_categories import valid_category
 from backend.app.api.s1_access import s1_writer
 from backend.app.core.auth import CurrentUser
 from backend.app.core.db import get_db_session
@@ -88,6 +89,8 @@ class RequestCreate(_Body):
     whatIsNeeded: WhatIsNeeded
     source: AskSourceIn
     linkedFromAskId: AskId | None = None
+    # The node of the Requests tree to file it under (validated against the tree); none: its default, worked out when read.
+    category: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)] | None = None
 
 
 class RequestEdit(_Body):
@@ -243,6 +246,8 @@ async def create_request(
     engagement: dict[str, Any] = Depends(require_open_engagement),
     db: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> dict[str, Any]:
+    if body.category is not None:
+        await valid_category(db, engagement, user, body.category)
     if body.source.origin == "methodology_row":
         return await _methodology_follow_up(db, request, response, user, engagement, body)
     if body.linkedFromAskId is not None:
