@@ -18,6 +18,12 @@ import { whoActed } from "../requests/whoActed";
 import type { Ask } from "../types/requests";
 import type { ReviewValue } from "../types/review";
 
+// These tests cover the coverage checks themselves: run them with coverage shown (constants/features.ts).
+vi.mock("../constants/features", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../constants/features")>()),
+  SHOW_COVERAGE: true,
+}));
+
 /**
  * The request screens wait for the server when a callback answers late, say what went wrong when
  * it fails, and (when the server records the signed-in user) stop asking who raised a request.

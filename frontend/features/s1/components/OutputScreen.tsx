@@ -3,6 +3,7 @@
 import { Cpu } from "lucide-react";
 import { useState } from "react";
 
+import { SHOW_COVERAGE } from "../constants/features";
 import type { EngagementConfig } from "../types";
 import type { Finding } from "../types/verification";
 import type { ResultLine, ResultState } from "../types/verificationResults";
@@ -193,7 +194,7 @@ export function OutputScreen({
                 <li>
                   <strong>{figures.valuesReviewed}</strong> of {figures.valuesReviewed + figures.valuesToReview} values reviewed
                 </li>
-                {figures.coverage ? (
+                {SHOW_COVERAGE && figures.coverage ? (
                   <li>
                     <strong>{figures.coverage.present}</strong> of {figures.coverage.present + figures.coverage.missing} in-scope data
                     points with their inputs present
@@ -456,7 +457,7 @@ function LiveOutputScreen({
                   <li>
                     <strong>{figures.valuesReviewed}</strong> of {figures.valuesReviewed + figures.valuesToReview} values reviewed
                   </li>
-                  {figures.coverage ? (
+                  {SHOW_COVERAGE && figures.coverage ? (
                     <li>
                       <strong>{figures.coverage.present}</strong> of {figures.coverage.present + figures.coverage.missing} in-scope
                       data points with their inputs present

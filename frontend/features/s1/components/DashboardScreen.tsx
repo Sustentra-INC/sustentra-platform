@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
+import { SHOW_COVERAGE } from "../constants/features";
 import type { EngagementConfig } from "../types";
 import type { DashboardFigures } from "../utils/engagementActivity";
 import { formatReportingPeriod } from "../utils/formatPeriod";
@@ -72,7 +73,8 @@ export function DashboardScreen({
   const evidenceDone = byDataPoint ? (coverage?.present ?? 0) : figures.documentsReadable;
   const evidenceTotal = byDataPoint ? covered : figures.documents;
   const evidencePct = evidenceTotal > 0 ? Math.round((evidenceDone / evidenceTotal) * 100) : 0;
-  const evidenceMissing = byDataPoint ? (coverage?.missing ?? 0) : 0;
+  // The missing count links into coverage checks: not shown while they are hidden.
+  const evidenceMissing = SHOW_COVERAGE && byDataPoint ? (coverage?.missing ?? 0) : 0;
 
   // Review card
   const reviewTotal = figures.valuesReviewed + figures.valuesToReview;
@@ -348,7 +350,8 @@ function attentionItems(f: DashboardFigures): Attention[] {
       key: "missing",
       tone: "open",
       icon: <ShieldAlert />,
-      n: f.coverage?.missing ?? 0,
+      // A coverage check: not listed (and never the focus card) while coverage is hidden.
+      n: SHOW_COVERAGE ? (f.coverage?.missing ?? 0) : 0,
       text: plural(f.coverage?.missing ?? 0, "data point missing evidence", "data points missing evidence"),
       action: "Requests",
       nav: "requests",

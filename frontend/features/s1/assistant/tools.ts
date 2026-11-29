@@ -5,6 +5,7 @@ import type { ResultLine } from "../types/verificationResults";
 import type { ActivityEntry, DashboardFigures } from "../utils/engagementActivity";
 import { buildResultBoxes, examinationKey } from "../utils/verificationTable";
 import { documentFacilityLabel } from "../utils/searchIndex";
+import { COVERAGE_HIDDEN_ANSWER, SHOW_COVERAGE } from "../constants/features";
 
 /**
  * The assistant's tools, run in the browser over the engagement data the signed-in user
@@ -42,6 +43,7 @@ export function runAssistantTool(name: string, input: Record<string, unknown>, d
       case "get_values":
         return getValues(data, input);
       case "get_coverage":
+        if (!SHOW_COVERAGE) return { note: COVERAGE_HIDDEN_ANSWER };
         return data.coverage
           ? { checks: data.coverage.map((r) => ({ ref: `chk:${r.ruleId}`, check: r.assertion, data_points: r.appliesTo, status: r.status, reason: r.reason })) }
           : { note: "Coverage has not been worked out for this engagement yet." };
@@ -293,6 +295,7 @@ const REFERENCE: Record<string, string> = {
 
 function lookupReference(topic: string) {
   const key = topic.toLowerCase().replace(/[^a-z0-9_]/g, "");
+  if (key === "coverage" && !SHOW_COVERAGE) return { note: COVERAGE_HIDDEN_ANSWER };
   const text = REFERENCE[key];
   return text ? { ref: `ref:${key}`, text } : { error: `No reference on "${topic}". Topics: ${Object.keys(REFERENCE).join(", ")}.` };
 }

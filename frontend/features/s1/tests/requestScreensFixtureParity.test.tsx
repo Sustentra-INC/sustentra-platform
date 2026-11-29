@@ -10,6 +10,12 @@ import { seedAsks } from "../fixtures/requests/seedAsks";
 import { coverageRules } from "../fixtures/verification/coverageRules";
 import { useRequestsStore } from "../requests/requestsStore";
 
+// These tests cover the coverage checks themselves: run them with coverage shown (constants/features.ts).
+vi.mock("../constants/features", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../constants/features")>()),
+  SHOW_COVERAGE: true,
+}));
+
 /**
  * Fixture/demo parity gate for the request screens. These snapshots were taken before the
  * screens learned to wait for the server, and they must come through unchanged: with the

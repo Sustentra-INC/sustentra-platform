@@ -13,6 +13,7 @@ import { readablePeriod } from "../utils/formatPeriod";
 import type { CoverageRule } from "../types/verification";
 import { ActionMenu, type ActionMenuEntry } from "./ActionMenu";
 import { AddToRequestsModal, type AddToRequestsTarget } from "./AddToRequestsModal";
+import { SHOW_COVERAGE } from "../constants/features";
 import { CoveragePanel, type CoverageState } from "./CoveragePanel";
 import { InfoTip } from "./InfoTip";
 
@@ -152,10 +153,14 @@ export function EvidenceRequests({
       <header className="s1-ws-header s1-cr-head">
         <div className="s1-ws-header__id">
           <h1>Requests</h1>
-          <InfoTip label="Coverage and requests">
-            What the evidence held lets you check, and what to ask the client for. A check is ready once its values are
-            reviewed; anything missing becomes a request.
-          </InfoTip>
+          {SHOW_COVERAGE ? (
+            <InfoTip label="Coverage and requests">
+              What the evidence held lets you check, and what to ask the client for. A check is ready once its values are
+              reviewed; anything missing becomes a request.
+            </InfoTip>
+          ) : (
+            <InfoTip label="Requests">What to ask the client for.</InfoTip>
+          )}
         </div>
         {valuesToReview > 0 ? (
           <button className="s1-cr-review" type="button" onClick={onReview}>
@@ -179,7 +184,7 @@ export function EvidenceRequests({
         </div>
       ) : null}
 
-      <CoveragePanel coverage={coverage} isRequested={isRequested} onRequest={setRequestRule} />
+      {SHOW_COVERAGE ? <CoveragePanel coverage={coverage} isRequested={isRequested} onRequest={setRequestRule} /> : null}
 
       <section className="s1-cr-reqs" aria-labelledby="s1-cr-reqs-title">
         <div className="s1-cr-sectionhead">
@@ -229,7 +234,11 @@ export function EvidenceRequests({
         </div>
 
         {asks.length === 0 ? (
-          <p className="s1-cr-note">No requests yet. Raise one from a missing check above, or from a document on Supporting documents.</p>
+          <p className="s1-cr-note">
+            {SHOW_COVERAGE
+              ? "No requests yet. Raise one from a missing check above, or from a document on Supporting documents."
+              : "No requests yet. Raise one from a document on Supporting documents."}
+          </p>
         ) : filtered.length === 0 ? (
           <p className="s1-cr-note">No requests match.</p>
         ) : (

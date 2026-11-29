@@ -6,6 +6,7 @@ import { AnswerText, type ResolvedRef } from "../assistant/AnswerText";
 import { AssistantUnavailable, askAssistant } from "../assistant/client";
 import type { Message } from "../assistant/sanitize";
 import { TOOL_ACTIVITY } from "../assistant/spec";
+import { COVERAGE_HIDDEN_ANSWER, SHOW_COVERAGE } from "../constants/features";
 import type { AssistantData } from "../assistant/tools";
 import type { NavKey } from "./S1Chrome";
 import { IconArrowRight, IconClose, IconCompose, IconSend, IconSparkle, IconWarning } from "./icons";
@@ -20,14 +21,17 @@ import { IconArrowRight, IconClose, IconCompose, IconSend, IconSparkle, IconWarn
 
 type Msg = { role: "assistant" | "user"; text: string };
 
+/** Questions the coverage answer takes. While coverage is hidden, "still missing" asks about it too. */
+const COVERAGE_KEYS = ["coverage", "inputs present", "inputs missing", "checks", ...(SHOW_COVERAGE ? [] : ["still missing"])];
+
 const PAGE_BRIEF: Partial<Record<NavKey, { title: string; points: string[] }>> = {
   dashboard: {
     title: "This dashboard summarises the Cascade Provisions engagement.",
     points: [
       "Documents held 148 across 3 facilities; Values reviewed 34 / 46 (74% accepted).",
-      "Open requests 3; Coverage ready 58% (34 of 59 checks).",
+      SHOW_COVERAGE ? "Open requests 3; Coverage ready 58% (34 of 59 checks)." : "Open requests 3.",
       "Verified emissions by category compares Scope 1 (stationary + mobile) and Scope 2 (location + market).",
-      "The coverage donut and the phase tracker show how far the engagement has progressed.",
+      ...(SHOW_COVERAGE ? ["The coverage donut and the phase tracker show how far the engagement has progressed."] : []),
     ],
   },
   setup: {
@@ -179,9 +183,10 @@ const LIVE_KB: { keys: string[]; answer: string }[] = [
       "Refrigerant emissions use the simplified material balance once per refrigerant: (P_N − C_N) + P_S + (C_D − R_D), where P_S is refrigerant added when servicing, P_N and C_N are refrigerant charged into new equipment and its full charge, and C_D and R_D are the full charge of retired equipment and what was recovered. CFCs and HCFCs such as R-22 are listed but not counted in Scope 1. A refrigerant the EPA Hub does not list asks for its GWP.",
   },
   {
-    keys: ["coverage", "inputs present", "inputs missing", "checks"],
-    answer:
-      "Check coverage shows, for each part of the recalculation, whether its inputs are present, missing (and which ones), not applicable, or out of scope. It restates the recalculation's own result.",
+    keys: COVERAGE_KEYS,
+    answer: !SHOW_COVERAGE
+      ? COVERAGE_HIDDEN_ANSWER
+      : "Check coverage shows, for each part of the recalculation, whether its inputs are present, missing (and which ones), not applicable, or out of scope. It restates the recalculation's own result.",
   },
   {
     keys: ["held", "exception", "could not check", "outcome", "out of scope"],
@@ -242,9 +247,10 @@ const KB: { keys: string[]; answer: string }[] = [
       "Scope 1 is direct emissions: stationary combustion (natural gas), mobile combustion (fleet diesel) and fugitive emissions (refrigerant). Only the stationary-gas path is recomputed today; the others read ‘could not check’ because the recompute path isn't built yet.",
   },
   {
-    keys: ["coverage", "inputs present", "inputs missing", "checks"],
-    answer:
-      "Coverage shows what the evidence lets us check: 34 inputs present, 12 missing, 8 not applicable, 5 out of scope — 59 checks in total. It's input readiness, not a pass/fail; the rule engine isn't evaluating assertions yet, so a check with inputs present hasn't been ‘run’.",
+    keys: COVERAGE_KEYS,
+    answer: !SHOW_COVERAGE
+      ? COVERAGE_HIDDEN_ANSWER
+      : "Coverage shows what the evidence lets us check: 34 inputs present, 12 missing, 8 not applicable, 5 out of scope — 59 checks in total. It's input readiness, not a pass/fail; the rule engine isn't evaluating assertions yet, so a check with inputs present hasn't been ‘run’.",
   },
   {
     keys: ["held", "exception", "could not check", "outcome"],
@@ -292,23 +298,23 @@ export function respond(question: string, page?: NavKey, live = false): string {
   if (best) return best.answer;
   const brief = page ? (live ? LIVE_BRIEF : PAGE_BRIEF)[page] : undefined;
   if (live) {
-    return `I can explain how the figures on this screen are worked out. Try asking about materiality, emission factors, Scope 1 or Scope 2, refrigerants, coverage, or what an outcome means.${
+    return `I can explain how the figures on this screen are worked out. Try asking about materiality, emission factors, Scope 1 or Scope 2, refrigerants, ${SHOW_COVERAGE ? "coverage, " : ""}or what an outcome means.${
       brief ? ` On this page: ${brief.points[0]}` : ""
     }`;
   }
-  return `I can explain the figures and methodology on this screen. Try asking about coverage, materiality, emission factors, Scope 1 vs Scope 2, or a specific outcome.${
+  return `I can explain the figures and methodology on this screen. Try asking about ${SHOW_COVERAGE ? "coverage, " : ""}materiality, emission factors, Scope 1 vs Scope 2, or a specific outcome.${
     brief ? ` On this page: ${brief.points[0]}` : ""
   }`;
 }
 
-const SUGGESTIONS = ["Explain materiality", "What emission factor is used?", "What does coverage mean?"];
+const SUGGESTIONS = ["Explain materiality", "What emission factor is used?", ...(SHOW_COVERAGE ? ["What does coverage mean?"] : [])];
 
 /** Starter questions for the connected assistant, per screen. */
 const CONNECTED_SUGGESTIONS: Partial<Record<NavKey, string[]>> = {
   dashboard: ["What needs my attention first?", "Where does this engagement stand?"],
   setup: ["What does limited assurance mean here?", "Which facilities are in scope?"],
   evidence: ["Which documents are blocked, and why?", "What is missing for Kent Cannery?"],
-  requests: ["What is still missing?", "Draft a request for the missing September gas bill"],
+  requests: [...(SHOW_COVERAGE ? ["What is still missing?"] : []), "Draft a request for the missing September gas bill"],
   coverage: ["What is still missing?", "Which checks are ready?"],
   results: ["Why does Scope 2 market-based differ?", "Which results are not examined yet?"],
   output: ["What is left before the statement can be issued?"],

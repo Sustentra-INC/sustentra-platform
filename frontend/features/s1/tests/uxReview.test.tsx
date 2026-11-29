@@ -9,6 +9,12 @@ import { engagementConfig } from "../fixtures/engagementConfig";
 import { manufacturerEvidence } from "../fixtures/evidence/manufacturerEvidence";
 import { dashboardFigures, engagementActivity, type DashboardFigures } from "../utils/engagementActivity";
 
+// These tests cover the coverage checks themselves: run them with coverage shown (constants/features.ts).
+vi.mock("../constants/features", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../constants/features")>()),
+  SHOW_COVERAGE: true,
+}));
+
 const FIGURES: DashboardFigures = {
   documents: 152,
   documentsReadable: 141,
