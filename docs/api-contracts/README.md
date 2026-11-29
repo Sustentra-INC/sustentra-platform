@@ -95,8 +95,8 @@ Which routes use which:
 
 | Style | Routes |
 |---|---|
-| Code | engagement comments, sign-offs, accept-all and its preview (`engagement_not_found`, `engagement_archived`, ...); request categories (`invalid_category`, `category_exists` ...); engagement members (`user_not_in_org`, `member_not_found`, `last_member` only); Setup settings saves (`invalid_materiality`, `contact_*`, `team_*`, `settings_too_large`); invites (`engagement_not_in_org`); tasks (`assignee_not_member`); review save (`busy_try_again`); `[live on staging]` request threads and replies; `[merging: PR #397]` save or replace and arrivals; `[merging: PR #396]` activity log |
-| Code plus data | sign-off `already_signed`; accept-all `count_changed`; `[merging: PR #397]` `already_placed`; calculation line decisions (`code`); password reset and invite acceptance (`violations`) |
+| Code | engagement comments, sign-offs, accept-all and its preview (`engagement_not_found`, `engagement_archived`, ...); request categories (`invalid_category`, `category_exists` ...); engagement members (`user_not_in_org`, `member_not_found`, `last_member` only); Setup settings saves (`invalid_materiality`, `contact_*`, `team_*`, `settings_too_large`); invites (`engagement_not_in_org`); tasks (`assignee_not_member`); review save (`busy_try_again`); `[live on staging]` request threads and replies; `[live on staging]` save or replace and arrivals; `[merging: PR #396]` activity log |
+| Code plus data | sign-off `already_signed`; accept-all `count_changed`; `[live on staging]` `already_placed`; calculation line decisions (`code`); password reset and invite acceptance (`violations`) |
 | Object detail | Evidence actions: rename fuel (`name_reserved`, `level2_name_taken`), create line (`name_reserved`), delete fuel (`level2_system_created`) |
 | Sentence | everything else: auth, org users and invites, tasks and notifications, engagements, documents and upload, processing runs, review decisions, Evidence actions (other errors), Methodology review, calculation line decisions (state errors), requests actions (create, edit, send, resolve, withdraw, move), workpaper items, export, provider admin, org audit log |
 | Validation array | any route, for a malformed body or query |
@@ -124,7 +124,7 @@ The server protects a few routes. For the rest, a double click or a retry does i
 | `POST .../documents/upload` | send `client_upload_id` (one UUID per file, reused on retry): a retry returns the stored document |
 | `POST .../requests` | the client-chosen `id`: a repeat is `409 A request with this id already exists.` Methodology-row requests: one open request per row (repeat returns it, `200`) |
 | `POST .../requests/{ask_id}/replies` `[live on staging]` | header `Idempotency-Key` (1-128 characters of `A-Za-z0-9._:-`): a retry returns the first reply (`200`); same key on another request is `409 idempotency_key_reused` |
-| `POST .../replies/{reply_id}/files/{file_id}/save` and `/replace` `[merging: PR #397]` | idempotent per file: same call again is `200 already_saved: true`; any other call on a placed file is `409 already_placed` |
+| `POST .../replies/{reply_id}/files/{file_id}/save` and `/replace` `[live on staging]` | idempotent per file: same call again is `200 already_saved: true`; any other call on a placed file is `409 already_placed` |
 | `POST .../comments` | same author, same target, same text within 10 seconds returns the existing comment (`200`) |
 | `POST .../signoffs` | serialised per engagement: two clicks give one event and one `409` |
 | `POST .../engagements/{id}/members` | already a member: `200`, nothing changes |
@@ -153,7 +153,7 @@ Rules that protect staging data. The server cannot refuse these, so the frontend
 2. **Never invent or edit server-owned settings** (`evidenceLines`, `evidenceFolders`, `evidenceLevel2Names`, `requestCategories`) through Setup. Use the Evidence actions and the category routes. Echoing them back unchanged is harmless (they are ignored).
 3. **Never retry a non-idempotent `POST` blindly** after a timeout or network error (see the table above): reload the list and look, then decide. Upload only with a stable `client_upload_id`; reply only with a stable `Idempotency-Key`.
 4. **Never `PUT` a request** (`workpaper-items/ask/...`). Use the request actions. Never `PUT` a methodology item (`422`).
-5. **Never `PUT` a partial payload** to `workpaper-items/.../{key}`: it replaces the whole payload. Read the item, change one key, send it all back. The server keeps `placements`, `folderId` and `rereadPending` on documents, but nothing else.
+5. **Never `PUT` a partial payload** to `workpaper-items/.../{key}`: it replaces the whole payload. Read the item, change one key, send it all back. The server keeps `placements`, `folderId`, `rereadPending` and `origin` on documents, but nothing else. For a document item this is a whole-object write: re-read the item immediately before the PUT and never PUT from a stale copy. Never use it to change a facility (use `POST .../documents/{id}/facility`) or to write `supersedes` / `origin` relationships (written by save/replace and the reviewer actions).
 6. **Never build a request `category`, a line key, a folder key or a task link by hand.** Take them from the responses (`lines[].key`, `placement_from`, `folders`, tree node keys, a task's `link`).
 7. **Never send `uploaded_by`, `reviewer_id`, or the actor** in any body: the server uses the session. Unknown fields are rejected (`422`) on most routes.
 8. **Do not call the legacy and internal routes** (list in the next section).

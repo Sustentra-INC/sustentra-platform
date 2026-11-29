@@ -108,7 +108,7 @@ Create or replace one item (the whole payload).
 | 422 | validation array | payload not an object, or over 32 KB (`must be at most 32 KB`), or `kind` not one of the five |
 
 - Behaviour that protects data:
-  - `kind = document`: the server **keeps** what it already stores under `placements`, `folderId`, `rereadPending` (and `origin` `[merging: PR #397]`) whatever the payload says, so a stale tab cannot move a document back. Change those only through the Evidence actions ([supporting-documents.md](supporting-documents.md)).
+  - `kind = document`: the server **keeps** what it already stores under `placements`, `folderId`, `rereadPending` (and `origin` `[live on staging]`) whatever the payload says, so a stale tab cannot move a document back. Change those only through the Evidence actions ([supporting-documents.md](supporting-documents.md)).
   - `kind = ask`: the server keeps the stored `category`. **Do not use this route for requests**: use the request actions ([requests.md](requests.md)); the PUT bypasses state checks and numbering. (An open PR, #192, makes it answer `409`.)
 - Side effects: audit `workpaper_item_saved` (`kind`, `item_key`; never the payload).
 - Idempotency: a PUT replaces the item, so repeating the same body is safe. **It replaces the whole payload**: send the full object, merged with what you read, or you drop the keys you left out. Two tabs saving the same item: the last write wins.

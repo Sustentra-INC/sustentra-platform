@@ -6,18 +6,18 @@ The first complete contract book, written from the code on `origin/staging` (hea
 
 ### Covered, live on staging
 
-Everything the app serves under `/api/v1` at that commit (147 routes: `python scripts/list_api_routes.py`), including:
+Everything the app serves under `/api/v1` at that commit (152 routes: `python scripts/list_api_routes.py`), including:
 
 - Auth, org users, invites (with `engagement_ids`), org settings, member directory, tasks and notifications, org audit log, provider organizations and spend.
 - Engagements and the Setup settings object (BE-1), engagement access and members (BE-9, #390), comments (BE-2), sign-off (BE-3, #391), accept all (BE-4), the Requests tree and categories (BE-5).
 - Documents, upload (with `client_upload_id`), batches, processing runs, value review, the Evidence tree and Evidence actions, Methodology review, calculation line decisions, recalculation, trace, schedule, workpaper export and kept copies, workpaper items.
 - #395 (BE-6): request threads, replies with files, derived status, tree additions. It merged while this book was being written, so it is tagged `[live on staging]`.
 
-### Covered, not yet merged
+### Covered, merged after the first draft (#397) and still open (#396)
 
 | PR | Area | Tag | Where |
 |---|---|---|---|
-| #397 (BE-7) | save or replace a reply's file into Supporting documents; arrivals banner; tree additions | `[merging: PR #397]` | [requests.md](requests.md) |
+| #397 (BE-7, merged, `457ec9a3`) | save or replace a reply's file into Supporting documents; arrivals banner; tree additions | `[live on staging]` | [requests.md](requests.md) |
 | #396 (BE-12) | engagement activity log and CSV export; three new document audit events | `[merging: PR #396]` | [activity-log.md](activity-log.md) |
 
 Both were checked against their PR branches' code (`git show origin/<branch>:<path>`), not only their PR bodies. #397 branch head when written: `55d51124`; #396: `826dc4c9`. When either merges, change its tags to `[live on staging]`. Both carry migrations that need renumbering when they land; that does not change any route.

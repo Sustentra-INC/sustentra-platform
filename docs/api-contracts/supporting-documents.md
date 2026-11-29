@@ -389,7 +389,7 @@ scope {scope: "s1"|"s2"|"biogenic", label, counts, categories: [
 
 `placement_from` is what to send as `from` when moving this row. `also_in` lists other lines the document is on. `reread` is `null` or `{canonical_type_id, type_name, status: "pending"|"failed", error}`. `facility_suggestion` is `null` or `{facility_id, facility_name, quote, where, label: "Suggested by Sustentra's AI", explanation}`.
 
-Merged tree additions from PR #397 are listed in [requests.md](requests.md#evidence-tree-additions-merging-pr-397).
+Tree additions from PR #397 (merged) are listed in [requests.md](requests.md#evidence-tree-additions-live-on-staging).
 
 - Errors: `404 Engagement not found.`
 - UI notes: the whole Evidence screen. Re-fetch after every Evidence action, review or upload. Treat unknown fields as ignorable.
@@ -490,7 +490,7 @@ Only the metadata keys that exist for that event appear (`line_key`, `label`, `l
 
 ### PUT /api/v1/engagements/{engagement_id}/workpaper-items/document/{document_id}  `[live on staging]`
 
-The generic save of a document's decision object (disposition: withdrawn / duplicate, relationships, notes). See [workpaper-and-output.md](workpaper-and-output.md#workpaper-items) for the route. For kind `document` the server keeps whatever it already stores under `placements`, `folderId` and `rereadPending` (and `origin` `[merging: PR #397]`): a stale tab cannot move a document back. Change those only through the actions above.
+The generic save of a document's decision object (disposition: withdrawn / duplicate, relationships, notes). See [workpaper-and-output.md](workpaper-and-output.md#workpaper-items) for the route. For kind `document` the server keeps whatever it already stores under `placements`, `folderId` and `rereadPending` (and `origin` `[live on staging]`): a stale tab cannot move a document back. Change those only through the actions above.
 
 ---
 

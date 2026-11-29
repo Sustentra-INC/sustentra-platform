@@ -2,7 +2,7 @@
 
 Requests to the client ("please send the August gas bill"): raising, sending, resolving, withdrawing, the Requests tree and its categories, threads and replies with files, and saving or replacing a reply's file into Supporting documents.
 
-Tags: `[live on staging]` is in the code on staging (request threads and replies, PR #395, merged). `[merging: PR #397]` (save or replace a reply's file) is an open PR, written from its body and checked against its branch's code; it is not on staging until it merges. The client portal that lets the client reply is `[coming]`, see [Client portal](#client-portal--coming).
+Tags: `[live on staging]` is in the code on staging (request threads and replies, PR #395, and save or replace a reply file, PR #397, both merged). The client portal that lets the client reply is `[coming]`, see [Client portal](#client-portal--coming).
 
 Conventions:
 
@@ -132,7 +132,7 @@ Send drafts together as one numbered request. All or nothing.
 Move a request to another tree node, in any state.
 
 - Who: writers. Body: `{ "category": "methodology:boundary" }`. Response `200`: the request with the new `category`. Same node: no change, nothing recorded.
-- Errors (codes): `404 Request not found.` (sentence), `422 invalid_category`, `422 invalid_body`, `422 unknown_field`, `422 request_too_large`, `404 engagement_not_found`.
+- Errors: `404 Engagement not found.` and `409 Engagement is archived.` (sentences), `404 Request not found.` (sentence), then codes: `422 invalid_category`, `422 invalid_body`, `422 unknown_field`, `422 request_too_large`.
 - Side effects: audit `request_moved` (`from`, `to`).
 
 ---
@@ -179,13 +179,13 @@ Add a user category.
 
 - Who: writers. Body (unknown fields: `422 unknown_field`): `{ "tab": "documents", "parentKey": null, "label": "Utility bills" }`. `label` 1-80 characters after trimming, no control characters. `parentKey` (optional): a node of the same tab; at most 2 levels of user categories.
 - Response `201`: `{ "category": { "key": "cat-0a1b2c3d4e5f", "tab": "documents", "parentKey": null, "label": "Utility bills", "kind": "user", "depth": 1, "createdBy": "<user id>", "createdAt": "2026-11-29T10:00:00.000Z" } }`
-- Errors (codes): `422 invalid_body`, `invalid_tab`, `invalid_parent`, `label_required`, `label_invalid`, `label_too_long`, `parent_tab_mismatch`, `parent_not_found`, `category_too_deep`, `too_many_categories` (50), `409 category_exists` (same label beside it), `404 engagement_not_found`, `409 engagement_archived`.
+- Errors (codes): `422 invalid_body`, `invalid_tab`, `invalid_parent`, `label_required`, `label_invalid`, `label_too_long`, `parent_tab_mismatch`, `parent_not_found`, `category_too_deep`, `too_many_categories` (50), `409 category_exists` (same label beside it). The engagement errors are sentences: `404 Engagement not found.`, `409 Engagement is archived.`
 - Side effects: audit `request_category_created`. Not idempotent (a repeat is `409 category_exists`).
 
 ### PATCH /api/v1/engagements/{engagement_id}/request-categories/{key}  `[live on staging]`
 
 - Who: writers. Body: `{ "label": "New name" }`. Response `200`: `{ "category": { … } }`. The same label: no-op.
-- Errors (codes): `404 category_not_found`, `409 system_category` (a built-in node), `409 category_exists`, `422 label_required|label_invalid|label_too_long`, `422 invalid_body|unknown_field`.
+- Errors: `404 Engagement not found.`, `409 Engagement is archived.` (sentences), then codes: `404 category_not_found`, `409 system_category` (a built-in node), `409 category_exists`, `422 label_required|label_invalid|label_too_long`, `422 invalid_body|unknown_field`.
 - Side effects: audit `request_category_renamed`.
 
 ### DELETE /api/v1/engagements/{engagement_id}/request-categories/{key}  `[live on staging]`
@@ -193,7 +193,7 @@ Add a user category.
 Delete a user category and the user categories under it. Its requests are not deleted: they move to the tab's Uncategorised.
 
 - Who: writers. Response `200`: `{ "deleted": ["cat-…", "cat-…"], "movedRequests": 2, "movedTo": "root:documents", "message": "2 requests were moved to Uncategorised." }`
-- Errors (codes): `404 category_not_found`, `409 system_category`, `422 request_too_large`.
+- Errors: `404 Engagement not found.`, `409 Engagement is archived.` (sentences), then codes: `404 category_not_found`, `409 system_category`, `422 request_too_large`.
 - Side effects: audit `request_category_deleted`. A repeat is `404 category_not_found` (treat as done).
 
 ---
@@ -274,11 +274,11 @@ Full path: `GET /api/v1/engagements/{engagement_id}/requests/{ask_id}/replies/{r
 
 ---
 
-## Save or replace a reply's file  `[merging: PR #397]`
+## Save or replace a reply's file  `[live on staging]`
 
 PR #397 was stacked on #395, which is now merged. A team member turns a client's reply file into a Supporting document: **save** it into a folder, or **replace** an existing document with it. The file goes through the normal upload path (same checks, same first read) and becomes a document of the engagement. Common errors for this section: codes; another org's or unknown engagement, request, reply, file or document is `404` (`engagement_not_found`, `request_not_found`, `file_not_found`, `document_not_found`); archived engagement on a write `409 engagement_archived`.
 
-### GET .../replies/{reply_id}/files/{file_id}/placement-suggestions  `[merging: PR #397]`
+### GET .../replies/{reply_id}/files/{file_id}/placement-suggestions  `[live on staging]`
 
 Full path: `GET /api/v1/engagements/{engagement_id}/requests/{ask_id}/replies/{reply_id}/files/{file_id}/placement-suggestions`.
 
@@ -301,7 +301,7 @@ Full path: `GET /api/v1/engagements/{engagement_id}/requests/{ask_id}/replies/{r
   `folder` and `replace` may be `null`. `folders` lists every valid `folder_key` (lines, each category's General `<category>:general`, `block:summary`, `folder:<id>` for Block 1 folders). `documents` is up to 50, closest first. `ai_pending: true`: the file is still being read or the read ran past the time budget: ask again later (the structural suggestion "Based on where the request sits" is still returned). The read honours the AI switch and the monthly cap and never blocks the call for more than about 25 seconds.
 - Errors: `404` only. Side effects: the first call stores the read on the file and may write AI usage; no audit event.
 
-### POST .../replies/{reply_id}/files/{file_id}/save  `[merging: PR #397]`
+### POST .../replies/{reply_id}/files/{file_id}/save  `[live on staging]`
 
 Full path: `POST /api/v1/engagements/{engagement_id}/requests/{ask_id}/replies/{reply_id}/files/{file_id}/save`.
 
@@ -320,7 +320,7 @@ Full path: `POST /api/v1/engagements/{engagement_id}/requests/{ask_id}/replies/{
 - Idempotency: idempotent per file. The same call again is `200 already_saved: true`; any other call on a file already placed is `409 already_placed`, so a file's values count once. A retry after a dropped connection finds the same document.
 - UI notes: the "Save to Supporting documents" action on a client file, with the folder picker fed by `placement-suggestions`.
 
-### POST .../replies/{reply_id}/files/{file_id}/replace  `[merging: PR #397]`
+### POST .../replies/{reply_id}/files/{file_id}/replace  `[live on staging]`
 
 Full path: `POST /api/v1/engagements/{engagement_id}/requests/{ask_id}/replies/{reply_id}/files/{file_id}/replace`.
 
@@ -329,7 +329,7 @@ Full path: `POST /api/v1/engagements/{engagement_id}/requests/{ask_id}/replies/{
 - Errors (codes): save's, plus `404 document_not_found` (unknown, another engagement's or org's), `409 already_superseded`, `409 document_set_aside` (withdrawn or duplicate), `409 kind_mismatch` (a Block 1 reference document is replaced only by a reference file, a supporting one by a supporting file), `409 already_placed`.
 - Side effects: as save, plus a system line "Replaced <old> by <name>"; audit `request_file_replaced` (adds `replaced_document_id`). Idempotency as save.
 
-### GET /api/v1/engagements/{engagement_id}/evidence/arrivals  `[merging: PR #397]`
+### GET /api/v1/engagements/{engagement_id}/evidence/arrivals  `[live on staging]`
 
 Documents saved or replaced from requests that still have values to accept: the "arrived from requests" banner on Supporting documents.
 
@@ -346,11 +346,11 @@ Documents saved or replaced from requests that still have values to accept: the 
   Newest first, after `since` and after this user's dismissal. A document still being read has `reading: true` and `values_to_accept: null`.
 - Errors: `422 invalid_since`, `404`. No side effects.
 
-### POST /api/v1/engagements/{engagement_id}/evidence/arrivals/dismiss  `[merging: PR #397]`
+### POST /api/v1/engagements/{engagement_id}/evidence/arrivals/dismiss  `[live on staging]`
 
 - Who: readers (any reader of the engagement). No body. Response `200`: `{ "dismissed_at": "2026-11-29T10:00:00.000Z" }`. A per-user timestamp: hides the banner for this user only, not the red dots. Audit `evidence_arrivals_dismissed`. Idempotent.
 
-### Evidence tree additions `[merging: PR #397]`
+### Evidence tree additions `[live on staging]`
 
 Additive fields on `GET /api/v1/engagements/{engagement_id}/evidence-tree` (existing keys unchanged):
 

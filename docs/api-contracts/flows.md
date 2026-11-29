@@ -39,7 +39,7 @@ Password reset: `POST /auth/password-reset/request` (always `200`), then `POST /
 4. Poll every 2-3 seconds until done: `GET /engagements/{E}/document-batches/{batch_id}` (stop when `complete` is true) or `GET /engagements/{E}/processing-runs` (stop when no run is `queued`, `in_progress` or `waiting_on_chunks`). A `failed` run carries a plain `error` sentence to show; the user can re-upload.
 5. Refresh `GET /engagements/{E}/evidence-tree`; the document appears on a line, in Unassigned, or in Block 1. Move it with `POST /engagements/{E}/documents/{D}/placements` or set its facility with `POST .../documents/{D}/facility` if needed.
 6. Open the document: `GET /documents/{D}/extraction-result/latest` (values), `GET /documents/{D}/reviews` (earlier decisions), and the source: `GET /documents/{D}/pages` then `GET /documents/{D}/pages/{n}/image` (PDF/image), or `GET /documents/{D}/content` (spreadsheet/Word/text).
-7. Per value: `PUT /evidence/{evidence_id}/fields/{field_name}/review` with the whole `candidate` and `decision` (`accepted`, `edited` with `reviewed_value`, `rejected` with `reviewer_note`, or `needs_more_evidence`). Disable the button while sending. `409 busy_try_again`: retry once.
+7. Per value: `PUT /evidence/{evidence_id}/fields/{field_name}/review` with the whole `candidate` and `decision` (`accepted`, `edited` with `reviewed_value`, `rejected` with `reviewer_note`, or `needs_more_evidence`). Disable the button while sending. This PUT does **not** refuse a document that is still being read: the UI must wait for the read to finish (step 4) before showing Accept. Only accept-all enforces it (`409 document_processing`). `409 busy_try_again`: retry once.
 8. Accept all: `GET /engagements/{E}/documents/{D}/accept-all/preview` to get `would_accept` (label "Accept all N"), then `POST /engagements/{E}/documents/{D}/accept-all` with `{expected_count: N}`. `409 count_changed`: re-run the preview and ask again.
 9. Refresh the tree and, if Verification is open, `GET /engagements/{E}/recalculation`.
 
@@ -48,7 +48,7 @@ Password reset: `POST /auth/password-reset/request` (always `200`), then `POST /
 [methodology-review.md](methodology-review.md), [comments-and-signoff.md](comments-and-signoff.md)
 
 1. `GET /engagements/{E}/methodology-review` (fields, catalog, `ai`).
-2. Optional: `POST /engagements/{E}/methodology-review/prefill`. Poll `GET .../methodology-review/auto-read` until `state` is `done` or `failed`; then reload step 1.
+2. Optional: `POST /engagements/{E}/methodology-review/prefill`. If the answer has `reused: true`, nothing is running: skip polling and reload step 1. Otherwise poll `GET .../methodology-review/auto-read` and stop on `done`, `failed`, `skipped` or `auto_read: null`; then reload step 1.
 3. For each field: `POST .../methodology-review/{field_id}/accept`, `/edit` with `{value}`, or `/reject` with `{reason}`. Replace the field's record with the response. `/revert` to go back one step. Optional rows: `POST .../reveal`, `POST .../rows`, `DELETE .../{field_id}`.
 4. Mark a row for client follow-up: `POST /engagements/{E}/requests` with `source.origin: "methodology_row"` (flow 6).
 5. `GET /engagements/{E}/signoffs`, then `POST /engagements/{E}/signoffs` with `{target_type: "page", target_key: "methodology_review", action: "sign"}`. `409 already_signed` carries `current`: use it.
@@ -74,9 +74,9 @@ Password reset: `POST /auth/password-reset/request` (always `200`), then `POST /
 1. Raise: `POST /engagements/{E}/requests` with a client-made `id`, `type`, `whatIsNeeded`, `source`, `category`. It is a draft (`not_yet_sent`). Edit text with `PATCH .../requests/{ask_id}` while it is a draft.
 2. Send: `POST /engagements/{E}/requests/send` with `{askIds}`. `200` returns `requestNumber`. This marks it sent; it does not email anyone. Reload `GET /engagements/{E}/requests/tree?tab=...`.
 3. The client replies with a file. The client portal is `[coming]`; until it merges, team members can post replies themselves. `[live on staging]` `POST /engagements/{E}/requests/{ask_id}/replies` (multipart `body`, `files`, header `Idempotency-Key`). Show the thread: `GET .../requests/{ask_id}/thread`; show a file with `GET .../replies/{reply_id}/files/{file_id}/preview` or `/download`.
-4. `[merging: PR #397]` Ask where it belongs: `GET .../replies/{reply_id}/files/{file_id}/placement-suggestions` (if `ai_pending` is true, ask again later).
-5. `[merging: PR #397]` Save: `POST .../files/{file_id}/save` with `{folder_key}`, or replace: `POST .../files/{file_id}/replace` with `{document_id}`. `201` returns the new `document_id`; if `document.processing_run` is null, `POST /documents/{document_id}/processing-runs`. `409 already_placed` means it was already done: reload.
-6. `[merging: PR #397]` Banner: `GET /engagements/{E}/evidence/arrivals?since=<last seen>` on Supporting documents; "Dismiss" is `POST /engagements/{E}/evidence/arrivals/dismiss`.
+4. `[live on staging]` Ask where it belongs: `GET .../replies/{reply_id}/files/{file_id}/placement-suggestions` (if `ai_pending` is true, ask again later).
+5. `[live on staging]` Save: `POST .../files/{file_id}/save` with `{folder_key}`, or replace: `POST .../files/{file_id}/replace` with `{document_id}`. `201` returns the new `document_id`; if `document.processing_run` is null, `POST /documents/{document_id}/processing-runs`. `409 already_placed` means it was already done: reload.
+6. `[live on staging]` Banner: `GET /engagements/{E}/evidence/arrivals?since=<last seen>` on Supporting documents; "Dismiss" is `POST /engagements/{E}/evidence/arrivals/dismiss`.
 7. Accept values: open the document (flow 3, steps 6-8): `GET .../accept-all/preview`, then `POST .../accept-all` with `expected_count`. Wait for the first read to finish before accepting (`409 document_processing`).
 8. Close the request: `POST .../requests/{ask_id}/resolve` (optional `link`, `note`). `409` if it was not sent or is already closed.
 
