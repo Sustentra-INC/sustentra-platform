@@ -90,7 +90,7 @@ class RequestCreate(_Body):
     source: AskSourceIn
     linkedFromAskId: AskId | None = None
     # The node of the Requests tree to file it under (validated against the tree); none: its default, worked out when read.
-    category: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)] | None = None
+    category: str | None = None  # checked by ``valid_category`` (422 ``invalid_category``), not by the schema
 
 
 class RequestEdit(_Body):
@@ -224,7 +224,7 @@ async def _methodology_follow_up(
             if rows:
                 if rows[0]["payload"].get("state") in _METHODOLOGY_OPEN:
                     response.status_code = 200
-                    return rows[0]["payload"]
+                    return await _honour_category(db, request, user, engagement, key, body.category)
                 break  # closed: the next key
             ask = request_service.new_ask(key, body.model_dump(), request_service.actor_of(user), _now())
             row = await workpaper_item_service.insert_item(
@@ -232,9 +232,28 @@ async def _methodology_follow_up(
                 payload=ask, user_id=user.id)
             if row is not None:
                 await _audit(db, request, user, engagement, "request_created", {
-                    "ask_id": key, "type": body.type, "origin": body.source.origin, "follow_up_of": None})
+                    "ask_id": key, "type": body.type, "origin": body.source.origin, "follow_up_of": None,
+                    **({"category": body.category} if body.category else {})})
                 return row["payload"]
     raise HTTPException(status_code=409, detail="This row has too many earlier requests to start another.")
+
+
+async def _honour_category(db: AsyncSession, request: Request, user: CurrentUser, engagement: dict[str, Any],
+                           key: str, category: str | None) -> dict[str, Any]:
+    """The open request a repeated follow-up answers with. A ``category`` in the repeat is honoured: the request is filed
+    there (audited as a move), never silently ignored."""
+
+    rows = await workpaper_item_service.get_items(db, engagement["id"], KIND, [key], for_update=True)
+    ask = rows[0]["payload"]
+    if category is None or ask.get("category") == category:
+        return ask
+    moved = {**ask, "category": category}
+    if workpaper_item_service.payload_size(moved) > MAX_PAYLOAD_BYTES:
+        raise HTTPException(status_code=422, detail="request_too_large")
+    row = await workpaper_item_service.update_payload(db, engagement["id"], KIND, key, moved, user.id)
+    await _audit(db, request, user, engagement, "request_moved", {
+        "ask_id": key, "from": ask.get("category"), "to": category, "request_number": request_service.request_number(ask)})
+    return row["payload"]
 
 
 @router.post("/engagements/{engagement_id}/requests", status_code=201, response_model=dict[str, Any])
@@ -247,7 +266,7 @@ async def create_request(
     db: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> dict[str, Any]:
     if body.category is not None:
-        await valid_category(db, engagement, user, body.category)
+        valid_category(engagement, body.category)
     if body.source.origin == "methodology_row":
         return await _methodology_follow_up(db, request, response, user, engagement, body)
     if body.linkedFromAskId is not None:
@@ -271,6 +290,7 @@ async def create_request(
         "type": body.type,
         "origin": body.source.origin,
         "follow_up_of": body.linkedFromAskId,
+        **({"category": body.category} if body.category else {}),  # the node it was filed under, when one was given
     })
     return row["payload"]
 

@@ -115,6 +115,19 @@ async def create_engagement(
     return _row(row)
 
 
+async def set_settings_only(db: AsyncSession, engagement_id: uuid.UUID, settings: dict[str, Any]) -> dict[str, Any]:
+    """Replace the settings and leave ``updated_at`` alone: for settings that nothing the Evidence page is built from
+    reads (the Requests tree's categories), so the Evidence cache stamp stays the same. The caller holds the row lock."""
+
+    row = (
+        await db.execute(
+            text(f"UPDATE engagements SET settings = CAST(:settings AS jsonb) WHERE id = :id RETURNING {_COLUMNS}"),
+            {"id": engagement_id, "settings": json.dumps(settings)},
+        )
+    ).mappings().one()
+    return _row(row)
+
+
 async def update_engagement(db: AsyncSession, engagement_id: uuid.UUID, changes: dict[str, Any]) -> dict[str, Any]:
     assignments = []
     params: dict[str, Any] = {"id": engagement_id}

@@ -11,8 +11,9 @@ A sub-tab (``documents`` | ``methodology`` | ``verification``) is a tree of node
                    ``<category>:general`` (the General folder, kind ``general``).
     methodology    ``methodology:<group>``, one per section of the Methodology review.
     verification   ``verification:scope:<scope>`` -> ``verification:<category>`` (the calculation line groups).
-* **user categories** (``cat-<12 hex>``): any sub-tab, at most two levels (top level, or under a top-level one),
-  at most 50 per engagement, stored in ``settings.requestCategories`` (action-owned: only these routes write it).
+* **user categories** (``cat-<12 hex>``): any sub-tab, at the tab's top level or under any node (a system node or another
+  user category), at most two user levels below any node, at most 50 per engagement, stored in
+  ``settings.requestCategories`` (action-owned: only these routes write it).
 * the sub-tab's root, ``root:<tab>`` ("Uncategorised"): where requests land when their category is deleted, and where
   a request with no category goes when nothing fits.
 
@@ -20,6 +21,11 @@ A request's ``category`` is a node key. One stored without a category (or with a
 default at read time: ``workspace_document`` / ``review_value`` / ``data_point`` / ``expected_item`` -> the document's
 fuel node, its General when it is on none (a Block 1 document: Block 1); ``methodology_row`` -> the Methodology section;
 otherwise the sub-tab root. Nothing is migrated.
+
+A request never vanishes: its category (stored or default) is resolved to a node of exactly one sub-tab, and a stored one
+that is unknown or stale (a fuel that was deleted, a category that is gone) is shown at the default, else in the root
+("Uncategorised") of its home tab, and counted there. The home tab is the tab of the stored key when that can be told
+(a fixed node, a user category, a fuel-shaped key), else the tab its origin implies.
 """
 
 from __future__ import annotations
@@ -66,9 +72,10 @@ def root_key(tab: str) -> str:
 
 
 def fuel_key(category: str, level2: str) -> str:
-    """A fuel's node key. A fuel a reviewer called "General" would collide with the General folder: it gets a suffix."""
+    """A fuel's node key, the Evidence tree's own ids (``<category>:<fuel id>``). "General" is reserved for the folder
+    (a fuel cannot be created or renamed to it), so ``<category>:general`` is always the General folder."""
 
-    return f"{category}:fuel-general" if level2 == "general" else f"{category}:{level2}"
+    return f"{category}:{level2}"
 
 
 def scope_key(scope: str) -> str:
@@ -123,9 +130,8 @@ def stored_categories(settings: Mapping[str, Any] | None) -> list[dict[str, Any]
                 or not entry["label"].strip()):
             continue
         parent = entry.get("parent")
-        if parent is not None and (not isinstance(parent, str) or parent not in by_key
-                                   or by_key[parent].get("parent") is not None or by_key[parent]["tab"] != entry["tab"]):
-            continue  # parents come first in the list, so a missing one is a broken entry
+        if parent is not None and (not isinstance(parent, str) or not _parent_ok(parent, entry["tab"], by_key)):
+            continue  # a user parent comes first in the list, so a missing one is a broken entry
         by_key[entry["key"]] = entry
         out.append(entry)
         if len(out) >= MAX_CATEGORIES:
@@ -133,32 +139,56 @@ def stored_categories(settings: Mapping[str, Any] | None) -> list[dict[str, Any]
     return out
 
 
-def depth_of(entry: Mapping[str, Any]) -> int:
-    return 1 if entry.get("parent") is None else 2
+def _parent_ok(parent: str, tab: str, by_key: Mapping[str, Mapping[str, Any]]) -> bool:
+    """A parent is a user category of the same tab that is not itself at the second level, or a system node of the tab."""
+
+    if parent in by_key:
+        return by_key[parent]["tab"] == tab and user_depth(by_key[parent], by_key) < MAX_DEPTH
+    return STATIC_KEYS.get(parent) == tab or (tab == "documents" and looks_like_fuel_key(parent))
 
 
-def public_category(entry: Mapping[str, Any]) -> dict[str, Any]:
+def user_depth(entry: Mapping[str, Any], by_key: Mapping[str, Mapping[str, Any]]) -> int:
+    """How many user levels the category is at below its nearest system node (1 or 2)."""
+
+    parent = entry.get("parent")
+    return 2 if isinstance(parent, str) and parent in by_key else 1
+
+
+def depth_of(entry: Mapping[str, Any], stored: Iterable[Mapping[str, Any]]) -> int:
+    return user_depth(entry, {e["key"]: e for e in stored})
+
+
+def public_category(entry: Mapping[str, Any], stored: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
     return {"key": entry["key"], "tab": entry["tab"], "parentKey": entry.get("parent"), "label": entry["label"],
-            "kind": "user", "depth": depth_of(entry), "createdBy": entry.get("created_by"),
+            "kind": "user", "depth": depth_of(entry, stored), "createdBy": entry.get("created_by"),
             "createdAt": entry.get("created_at")}
 
 
 def add_category(stored: list[dict[str, Any]], tab: Any, parent_key: str | None, label: Any, *, key: str,
-                 user_id: str, now: str) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+                 user_id: str, now: str, settings: Mapping[str, Any] | None = None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """``stored`` with a new user category, and the category. A tab that is not one of the three, a parent that is not
-    a user category of that tab, a third level, a 51st category, a bad label: 422. The same label beside it: 409."""
+    a node of that tab, a third user level, a 51st category, a bad label: 422. The same label beside it: 409.
+    ``settings``: the engagement's, to tell whether a fuel parent exists (no document is read)."""
 
     if tab not in TABS:
         raise CategoryError(422, "invalid_tab")
     name = clean_label(label)
     if parent_key is not None:
-        parent = next((e for e in stored if e["key"] == parent_key), None)
-        if parent is None:
-            raise CategoryError(422, "parent_not_found" if USER_KEY.match(parent_key) else "invalid_parent")
-        if parent["tab"] != tab:
-            raise CategoryError(422, "parent_tab_mismatch")
-        if depth_of(parent) >= MAX_DEPTH:
-            raise CategoryError(422, "category_too_deep")
+        by_key = {e["key"]: e for e in stored}
+        if parent_key in by_key:
+            parent = by_key[parent_key]
+            if parent["tab"] != tab:
+                raise CategoryError(422, "parent_tab_mismatch")
+            if user_depth(parent, by_key) >= MAX_DEPTH:
+                raise CategoryError(422, "category_too_deep")
+        elif USER_KEY.match(parent_key):
+            raise CategoryError(422, "parent_not_found")
+        else:
+            where = known_system_tab(parent_key, settings)
+            if where is None:
+                raise CategoryError(422, "parent_not_found")
+            if where != tab:
+                raise CategoryError(422, "parent_tab_mismatch")
     if len(stored) >= MAX_CATEGORIES:
         raise CategoryError(422, "too_many_categories")
     if any(e["tab"] == tab and e.get("parent") == parent_key and _same_label(e["label"], name) for e in stored):
@@ -213,7 +243,8 @@ def documents_nodes(lines: Iterable[cl.CalculationLine] | None) -> list[dict[str
                 continue
             category_node = _node(category, label)
             category_node["children"] = [
-                *(_node(fuel_key(category, level2), name) for level2, name in fuels.get(category, {}).items()),
+                *(_node(fuel_key(category, level2), name) for level2, name in fuels.get(category, {}).items()
+                  if level2 != "general"),  # a fuel stored under that name before it was reserved: the folder wins
                 _node(cl.general_target(category), cl.GENERAL_LABEL, "general")]
             scope_node["children"].append(category_node)
         nodes.append(scope_node)
@@ -385,6 +416,28 @@ def _rollup(node: dict[str, Any]) -> tuple[int, int]:
     return opened, closed
 
 
+def home_tab(ask: Mapping[str, Any], user_tabs: Mapping[str, str]) -> str:
+    """The one sub-tab a request is shown on: that of its stored category when it can be told (a fixed node, a user
+    category, a fuel-shaped key), else the one its origin implies."""
+
+    filed = key_of(ask)
+    return (tab_of_key(filed, user_tabs) if filed else None) or default_tab(ask)
+
+
+def place(ask: Mapping[str, Any], tab: str, by_key: Mapping[str, Any], user_tabs: Mapping[str, str],
+          context: DocumentContext | None) -> str | None:
+    """The node of ``tab`` a request is on, or None when it is on another sub-tab. Always exactly one tab: a stored
+    category that is unknown or stale falls to the default (when that is on this tab), else to the tab's root."""
+
+    filed = key_of(ask)
+    if filed is not None and filed in by_key:
+        return filed
+    if home_tab(ask, user_tabs) != tab:
+        return None
+    key = default_key(ask, context) if default_tab(ask) == tab else root_key(tab)
+    return key if key in by_key else root_key(tab)
+
+
 def build_tree(tab: str, settings: Mapping[str, Any] | None, asks: Iterable[Mapping[str, Any]],
                context: DocumentContext | None = None) -> dict[str, Any]:
     """The tree of one sub-tab: its nodes (system, then the user's), each with its requests and its counts, and the
@@ -398,29 +451,22 @@ def build_tree(tab: str, settings: Mapping[str, Any] | None, asks: Iterable[Mapp
     by_key: dict[str, dict[str, Any]] = {}
     for node in walk(nodes):
         by_key[node["key"]] = node  # type: ignore[assignment]
+    by_user = {e["key"]: e for e in stored}
     for entry in stored:
         if entry["tab"] != tab:
             continue
-        user = _node(entry["key"], entry["label"], "user", depth=depth_of(entry))
+        user = _node(entry["key"], entry["label"], "user", depth=user_depth(entry, by_user))
         by_key[entry["key"]] = user
-        (nodes if entry.get("parent") is None else by_key[entry["parent"]]["children"]).append(user)
+        parent_key = entry.get("parent")
+        parent = by_key.get(parent_key) if isinstance(parent_key, str) else None
+        (nodes if parent is None else parent["children"]).append(user)  # a parent that is gone: the top level
     root = _node(root_key(tab), ROOT_LABEL)
     by_key[root["key"]] = root
 
     for ask in asks:
-        filed = key_of(ask)
-        if filed is not None and filed in by_key:
-            key = filed
-        else:
-            where = tab_of_key(filed, user_tabs) if filed else None
-            if where is not None and where != tab:
-                continue  # filed on another sub-tab
-            if default_tab(ask) != tab:
-                continue  # no (valid) category, and its default is on another sub-tab
-            key = default_key(ask, context)  # no category, an unknown key, or a fuel that is gone: the default
-            if key not in by_key:
-                key = root["key"]
-        by_key[key]["requests"].append(request_summary(ask, key, context))
+        key = place(ask, tab, by_key, user_tabs, context)
+        if key is not None:
+            by_key[key]["requests"].append(request_summary(ask, key, context))
 
     for node in by_key.values():
         node["requests"].sort(key=lambda r: (str(r["raisedAt"] or ""), str(r["id"])))
@@ -431,8 +477,57 @@ def build_tree(tab: str, settings: Mapping[str, Any] | None, asks: Iterable[Mapp
     return {"tab": tab, "nodes": nodes, "uncategorised": root, "openCount": total_open, "closedCount": total_closed}
 
 
-def tab_of_ask(ask: Mapping[str, Any], user_tabs: Mapping[str, str]) -> str:
-    """The sub-tab a request is on (stored category's tab, else the default's)."""
+# --- which keys are nodes, without reading a document ---------------------------------------------
+FUEL_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,59}$")
+ENERGY_FUELS = ("electricity", "steam", "heating", "cooling")
 
-    key = key_of(ask)
-    return (tab_of_key(key, user_tabs) if key else None) or default_tab(ask)
+
+def catalog_fuel_ids(category: str, settings: Mapping[str, Any] | None) -> frozenset[str] | None:
+    """The fuel ids a category can have, from the emission-factor reference and the engagement's own settings (the
+    reviewers' lines and the renamed fuels): no document is read. None: any well-formed id (fugitive refrigerants
+    are free text, so there is no list)."""
+
+    from backend.app.reference.emission_factor_loader import default_emission_factor_reference
+
+    if category == "fugitive":
+        return None
+    own = dict(settings or {})
+    ids: set[str] = {line.level2 for line in cl.user_lines(own) if line.category == category}
+    ids |= {k.partition(":")[2] for k in cl.stored_level2_names(own) if k.partition(":")[0] == category}
+    data = default_emission_factor_reference().data
+    stationary = data["stationary_combustion"]
+    biomass = {cl.slug(r["fuel_type"]) for r in stationary if str(r.get("category") or "").startswith("Biomass")}
+    every = {cl.slug(r["fuel_type"]) for r in stationary}
+    if category == "stationary":
+        ids |= every - biomass
+    elif category == "biogenic":
+        ids |= biomass
+    elif category == "mobile":
+        ids |= every | {cl.slug(r["fuel_type"]) for t in ("mobile_co2", "mobile_non_road", "mobile_on_road_gasoline",
+                                                          "mobile_on_road_other") for r in data[t]}
+    elif category == "purchased_energy":
+        ids |= set(ENERGY_FUELS)
+    ids.discard("general")
+    return frozenset(ids)
+
+
+def known_system_tab(key: str, settings: Mapping[str, Any] | None) -> str | None:
+    """The sub-tab of a system node, None when ``key`` is not one. A fuel node counts when the reference or the engagement's
+    settings know the fuel (a fuel with no evidence yet is still a fuel); the Evidence tree shows the ones with lines."""
+
+    if key in STATIC_KEYS:
+        return STATIC_KEYS[key]
+    if looks_like_fuel_key(key):
+        category, _, fuel = key.partition(":")
+        ids = catalog_fuel_ids(category, settings)
+        if FUEL_ID.match(fuel) and fuel != "general" and (ids is None or fuel in ids):
+            return "documents"
+    return None
+
+
+def node_kind(key: str, stored: Iterable[Mapping[str, Any]], settings: Mapping[str, Any] | None) -> str | None:
+    """"user" for one of the engagement's user categories, "system" for a node of a tab, None for anything else."""
+
+    if any(e["key"] == key for e in stored):
+        return "user"
+    return "system" if known_system_tab(key, settings) is not None else None

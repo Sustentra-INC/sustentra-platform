@@ -12,6 +12,7 @@ import json
 from typing import Any
 
 from backend.app.services import calculation_lines as cl
+from backend.app.services import methodology_review
 from backend.app.services import request_tree_service as rts
 from backend.tests.db.test_engagements import A_MEMBER, BASE, _admin, call
 from backend.tests.db.test_evidence_actions import (  # noqa: F401 - `seeded` is an autouse fixture
@@ -229,9 +230,12 @@ def test_depth_three_is_refused_and_so_is_the_fifty_first_category(store: FakeSt
     deep = add(engagement_id, "L3", parent=second)
     assert deep.status_code == 422 and deep.json()["detail"] == "category_too_deep"
     assert add(engagement_id, "x", parent="cat-000000000000").json()["detail"] == "parent_not_found"
-    assert add(engagement_id, "x", parent="stationary").json()["detail"] == "invalid_parent"  # a system node
+    assert add(engagement_id, "x", parent="stationary:no-such-fuel").json()["detail"] == "parent_not_found"
+    assert add(engagement_id, "x", parent="methodology:boundary").json()["detail"] == "parent_tab_mismatch"
+    assert add(engagement_id, "x", parent=5).json()["detail"] == "invalid_parent"
     assert add(engagement_id, "x", tab="methodology", parent=top).json()["detail"] == "parent_tab_mismatch"
     assert add(engagement_id, "x", tab="requests").json()["detail"] == "invalid_tab"
+    assert add(engagement_id, "x", tab=None).json()["detail"] == "invalid_tab"
     for i in range(48):  # two exist
         assert add(engagement_id, f"Category {i}").status_code == 201
     over = add(engagement_id, "One too many")
@@ -254,10 +258,13 @@ def test_labels_unicode_empty_long_and_hostile(store: FakeStore) -> None:
                       ("spoof‮gnp.exe", "label_invalid")):
         refused = add(engagement_id, bad)
         assert refused.status_code == 422 and refused.json()["detail"] == code, (bad, refused.text)
-    assert call("POST", path(engagement_id, CATEGORIES), body={"tab": "documents"}).status_code == 422  # no label
-    assert call("POST", path(engagement_id, CATEGORIES), body={"tab": "documents", "label": "x", "key": "cat-1"}
-                ).status_code == 422  # not a field a client may send
-    assert add(engagement_id, "x" * 3000).status_code == 422
+    missing = call("POST", path(engagement_id, CATEGORIES), body={"tab": "documents"})  # no label
+    assert missing.status_code == 422 and missing.json()["detail"] == "label_required"
+    assert call("POST", path(engagement_id, CATEGORIES), body={"label": "x"}).json()["detail"] == "invalid_tab"
+    extra = call("POST", path(engagement_id, CATEGORIES), body={"tab": "documents", "label": "x", "key": "cat-1"})
+    assert extra.status_code == 422 and extra.json()["detail"] == "unknown_field"  # not a field a client may send
+    assert call("POST", path(engagement_id, CATEGORIES), body=["x"]).json()["detail"] == "invalid_body"
+    assert add(engagement_id, "x" * 3000).json()["detail"] == "label_too_long"
     twice = add(engagement_id, "questions for cfo")
     again = add(engagement_id, "QUESTIONS for CFO")  # a double submit: the same name beside it
     assert twice.status_code == 201 and again.status_code == 409 and again.json()["detail"] == "category_exists"
@@ -266,6 +273,7 @@ def test_labels_unicode_empty_long_and_hostile(store: FakeStore) -> None:
     assert clash.status_code == 409 and clash.json()["detail"] == "category_exists"
     for bad in ("", "y" * 81):
         assert call("PATCH", path(engagement_id, f"{CATEGORIES}/{other}"), body={"label": bad}).status_code == 422
+    assert call("PATCH", path(engagement_id, f"{CATEGORIES}/{other}"), body={}).json()["detail"] == "label_required"
     same = call("PATCH", path(engagement_id, f"{CATEGORIES}/{other}"), body={"label": "Z"})
     assert same.status_code == 200 and not [e for e in events("request_category_renamed")]  # nothing changed
 
@@ -310,7 +318,7 @@ def test_system_nodes_cannot_be_renamed_or_deleted(store: FakeStore) -> None:
         assert renamed.status_code == 409 and renamed.json()["detail"] == "system_category", key
         deleted = call("DELETE", path(engagement_id, f"{CATEGORIES}/{key}"))
         assert deleted.status_code == 409 and deleted.json()["detail"] == "system_category", key
-    for key in ("cat-000000000000", "stationary:propane", "nothing", "a" * 300):  # not nodes at all
+    for key in ("cat-000000000000", "stationary:no-such-fuel", "nothing", "a" * 300):  # not nodes at all
         assert call("PATCH", path(engagement_id, f"{CATEGORIES}/{key}"), body={"label": "x"}).status_code == 404, key
         assert call("DELETE", path(engagement_id, f"{CATEGORIES}/{key}")).status_code == 404, key
     assert events() == []
@@ -352,12 +360,14 @@ def test_move_to_a_node_that_does_not_exist_is_422_and_missing_requests_are_404(
     doc_ask(engagement_id, "A1")
     other = made(engagement_id, "Gone soon")
     assert call("DELETE", path(engagement_id, f"{CATEGORIES}/{other}")).status_code == 200
-    for bad in ("nowhere", "stationary:propane", other, "cat-000000000000", "root:other", "x" * 300, " ", "a b"):
+    for bad in ("nowhere", "stationary:no-such-fuel", other, "cat-000000000000", "root:other", "x" * 300, " ", "a b"):
         refused = put_in(engagement_id, "A1", bad)
         assert refused.status_code == 422 and refused.json()["detail"] == "invalid_category", (bad, refused.text)
-    assert call("POST", path(engagement_id, "requests/A1/category"), body={}).status_code == 422
+    assert call("POST", path(engagement_id, "requests/A1/category"), body={}).json()["detail"] == "invalid_category"
+    assert call("POST", path(engagement_id, "requests/A1/category"), body={"category": 5}).json()["detail"] == (
+        "invalid_category")
     assert call("POST", path(engagement_id, "requests/A1/category"), body={"category": "root:documents", "x": 1}
-                ).status_code == 422
+                ).json()["detail"] == "unknown_field"
     assert put_in(engagement_id, "NOPE", "root:documents").status_code == 404
     assert put_in(engagement_id, "bad id!", "root:documents").status_code == 404
     assert events("request_moved") == []
@@ -373,7 +383,7 @@ def test_create_a_request_under_a_category_validated_against_the_tree(store: Fak
         assert doc_ask(engagement_id, ask_id, category=where).json()["category"] == where
     refused = ask(engagement_id, "A4", source={"documentId": "D0"}, category="nowhere")
     assert refused.status_code == 422 and refused.json()["detail"] == "invalid_category"
-    assert ask(engagement_id, "A5", source={"documentId": "D0"}, category="").status_code == 422
+    assert ask(engagement_id, "A5", source={"documentId": "D0"}, category="").json()["detail"] == "invalid_category"
     meth = ask(engagement_id, "x", "methodology_row", source={"fieldKey": "reporting_period"}, category=mine)
     assert meth.status_code == 201 and meth.json()["category"] == mine
     assert "category" not in doc_ask(engagement_id, "A6").json()  # none given: nothing stored, the default at read time
@@ -446,3 +456,152 @@ def test_a_corrupt_stored_category_list_never_breaks_the_page(store: FakeStore) 
     assert [k for k in nodes_of(engagement_id) if k.startswith("cat-")] == ["cat-dddddddddddd"]
     assert rts.stored_categories({"requestCategories": "not a list"}) == []
     assert rts.stored_categories(None) == []
+
+
+# --- user categories under any node ---------------------------------------------------------------
+def test_user_categories_can_sit_under_system_nodes_two_levels_deep(store: FakeStore) -> None:
+    engagement_id = make_engagement(store, docs=1)
+    under_category = made(engagement_id, "Our notes", parent="stationary")
+    under_fuel = made(engagement_id, "Meter questions", parent=GAS_NODE)
+    under_general = made(engagement_id, "Odd bills", parent="stationary:general")
+    under_block = made(engagement_id, "Workbook notes", parent="block:summary")
+    under_scope = made(engagement_id, "Scope notes", parent="scope:s2")
+    nodes = nodes_of(engagement_id)
+    assert [c["key"] for c in nodes["stationary"]["children"]] == [GAS_NODE, "stationary:general", under_category]
+    assert nodes[under_category]["depth"] == 1 and nodes[under_category]["kind"] == "user"
+    assert [c["key"] for c in nodes[GAS_NODE]["children"]] == [under_fuel]
+    assert nodes[under_general]["label"] == "Odd bills" and nodes[under_block]["depth"] == 1
+    assert nodes[under_scope]["depth"] == 1
+    child = made(engagement_id, "Q3", parent=under_category)
+    assert nodes_of(engagement_id)[child]["depth"] == 2
+    assert add(engagement_id, "Q4", parent=child).json()["detail"] == "category_too_deep"
+    # a request filed on a user category under a system node counts in that node's totals
+    doc_ask(engagement_id, "A1", category=under_fuel)
+    nodes = nodes_of(engagement_id)
+    assert nodes[under_fuel]["openCount"] == 1 and nodes[GAS_NODE]["openCount"] == 1 and nodes["scope:s1"]["openCount"] == 1
+    assert add(engagement_id, "x", tab="methodology", parent="stationary").json()["detail"] == "parent_tab_mismatch"
+    meth = made(engagement_id, "Boundary notes", tab="methodology", parent="methodology:boundary")
+    assert meth in nodes_of(engagement_id, "methodology")
+    # system nodes still cannot be renamed or deleted
+    assert call("PATCH", path(engagement_id, f"{CATEGORIES}/stationary"), body={"label": "x"}).status_code == 409
+    # deleting the one under a fuel moves its requests to the root; the one under the category goes with its child
+    deleted = call("DELETE", path(engagement_id, f"{CATEGORIES}/{under_category}")).json()
+    assert deleted["deleted"] == [under_category, child] and under_fuel in nodes_of(engagement_id)
+    gone = call("DELETE", path(engagement_id, f"{CATEGORIES}/{under_fuel}")).json()
+    assert gone["movedRequests"] == 1 and filed(engagement_id)["root:documents"] == ["A1"]
+
+
+def test_a_user_category_under_a_fuel_that_disappears_stays_visible_at_the_top_level(store: FakeStore) -> None:
+    engagement_id = make_engagement(store, docs=0, facilities=[{"facilityId": "F1", "name": "Kent Cannery"}])
+    from backend.tests.db.test_evidence_actions import create_line
+
+    assert create_line(engagement_id).status_code == 201
+    assert "stationary:propane" in nodes_of(engagement_id)
+    mine = made(engagement_id, "Propane notes", parent="stationary:propane")
+    doc_ask(engagement_id, "A1", category=mine)
+    assert call("DELETE", path(engagement_id, "evidence-fuels/stationary/propane")).status_code == 200
+    nodes = nodes_of(engagement_id)
+    assert "stationary:propane" not in nodes and nodes[mine]["requests"][0]["id"] == "A1"
+    assert mine in [n["key"] for n in tree(engagement_id).json()["nodes"]]  # not lost: shown at the top level
+
+
+# --- a request never vanishes ---------------------------------------------------------------------
+def test_a_methodology_follow_up_moved_to_a_fuel_that_is_then_deleted_is_in_documents_uncategorised(
+        store: FakeStore) -> None:
+    from backend.tests.db.test_evidence_actions import create_line
+
+    engagement_id = make_engagement(store, docs=0)
+    assert create_line(engagement_id).status_code == 201
+    follow = ask(engagement_id, "x", "methodology_row", source={"fieldKey": "reporting_period"})
+    assert follow.status_code == 201
+    key = follow.json()["id"]
+    assert put_in(engagement_id, key, "stationary:propane").status_code == 200
+    assert filed(engagement_id) == {"stationary:propane": [key]} and filed(engagement_id, "methodology") == {}
+    assert call("DELETE", path(engagement_id, "evidence-fuels/stationary/propane")).status_code == 200
+    assert filed(engagement_id) == {"root:documents": [key]}  # shown, in the root of the tab its category is on
+    assert filed(engagement_id, "methodology") == {} and tree(engagement_id).json()["openCount"] == 1
+    assert put_in(engagement_id, key, "methodology:boundary").status_code == 200  # and can be moved home
+    assert filed(engagement_id, "methodology") == {"methodology:boundary": [key]} and filed(engagement_id) == {}
+
+
+def test_every_request_is_on_exactly_one_tab_whatever_its_stored_category(store: FakeStore) -> None:
+    engagement_id = make_engagement(store, docs=1)
+    mine = made(engagement_id, "Mine")
+    odd = ["nope", "stationary:ghost", "root:other", "cat-ffffffffffff", mine, "methodology:ghost", "verification:ghost",
+           "scope:s9", "", "block:summary", GAS_NODE, "root:methodology", "verification:scope:s1", "x" * 50]
+    for i, category in enumerate(odd):
+        origin = "methodology_row" if i % 2 else "workspace_document"
+        fields = [f["field_id"] for f in methodology_review.CATALOG][:7]
+        extra = {"fieldKey": fields[i // 2 % len(fields)]} if origin == "methodology_row" else {"documentId": "D0"}
+        done = ask(engagement_id, f"Z{i}", origin, source=extra)
+        assert done.status_code == 201, done.text
+        asyncio.run(_admin(
+            "UPDATE workpaper_items SET payload = payload || $1::jsonb WHERE kind = 'ask' AND item_key = $2",
+            json.dumps({"category": category}), done.json()["id"]))
+    total = len(odd)
+    seen: dict[str, list[str]] = {}
+    for tab in ("documents", "methodology", "verification"):
+        for key, ids in filed(engagement_id, tab).items():
+            for ask_id in ids:
+                seen.setdefault(ask_id, []).append(f"{tab}:{key}")
+    assert len(seen) == total and all(len(v) == 1 for v in seen.values()), seen
+    assert sum(tree(engagement_id, t).json()["openCount"] for t in ("documents", "methodology", "verification")) == total
+
+
+# --- performance: no Evidence reload under the lock, and no needless cache invalidation ---------------
+def test_request_changes_do_not_invalidate_the_evidence_cache_and_never_read_documents(
+        store: FakeStore, monkeypatch: Any) -> None:
+    from backend.app.api import evidence_tree as tree_api
+    from backend.app.services import evidence_cache
+
+    monkeypatch.setattr(store, "documents_stamp", lambda eid: "docs", raising=False)
+    monkeypatch.setattr(store, "extraction_stamp", lambda eid: "results", raising=False)
+    monkeypatch.setattr(store, "engagement_stamp", lambda eid: "reviews", raising=False)
+    engagement_id = make_engagement(store, docs=1)
+    reads: list[str] = []
+    real_load = tree_api.EvidenceTreeService.load
+    monkeypatch.setattr(tree_api.EvidenceTreeService, "load",
+                        lambda self, *a, **k: (reads.append("load"), real_load(self, *a, **k))[1])
+    evidence_cache.LOADED.clear()
+    first = call("GET", path(engagement_id, "evidence-tree"), "a_member").json()
+    assert reads == ["load"]
+    before = (evidence_cache.LOADED.hits, evidence_cache.LOADED.misses)
+    mine = made(engagement_id, "Questions for CFO")  # none of these read a document or touch the cached data
+    doc_ask(engagement_id, "A1", category=mine)
+    assert put_in(engagement_id, "A1", GAS_NODE).status_code == 200
+    assert call("PATCH", path(engagement_id, f"{CATEGORIES}/{mine}"), body={"label": "CFO"}).status_code == 200
+    assert call("POST", path(engagement_id, "requests/send"), body={"askIds": ["A1"]}).status_code == 200
+    assert call("DELETE", path(engagement_id, f"{CATEGORIES}/{mine}")).status_code == 200
+    assert reads == ["load"]
+    again = call("GET", path(engagement_id, "evidence-tree"), "a_member").json()
+    assert reads == ["load"] and again == first  # served from the cache, and the same tree
+    assert evidence_cache.LOADED.hits > before[0] and evidence_cache.LOADED.misses == before[1]
+    # a change the tree does depend on still invalidates it, and the General folder shows the document
+    assert move(engagement_id, "D0", GAS_KENT, "stationary:general").status_code == 200
+    moved = call("GET", path(engagement_id, "evidence-tree"), "a_member").json()
+    assert len(reads) == 3 and moved != first  # the move's own read and the tree's: it was not served from the cache
+    stationary = [c for s in moved["blocks"]["supporting"]["scopes"] for c in s["categories"]
+                  if c["category"] == "stationary"][0]
+    assert [d["document_id"] for d in stationary["general"]["documents"]] == ["D0"]
+
+
+def test_a_repeat_methodology_follow_up_honours_its_category_and_created_audit_has_the_category(
+        store: FakeStore) -> None:
+    engagement_id = make_engagement(store)
+    mine = made(engagement_id, "Open items", tab="methodology")
+    source = {"fieldKey": "reporting_period"}
+    first = ask(engagement_id, "x", "methodology_row", source=source)
+    assert first.status_code == 201 and "category" not in first.json()
+    again = ask(engagement_id, "y", "methodology_row", source=source, category=mine)
+    assert again.status_code == 200 and again.json()["id"] == first.json()["id"] and again.json()["category"] == mine
+    assert filed(engagement_id, "methodology") == {mine: [first.json()["id"]]}
+    bad = ask(engagement_id, "z", "methodology_row", source=source, category="nowhere")
+    assert bad.status_code == 422 and bad.json()["detail"] == "invalid_category"
+    [moved] = events("request_moved")
+    assert moved["metadata"]["to"] == mine and moved["metadata"]["from"] is None
+    nobody = ask(engagement_id, "q", "methodology_row", source=source, category=mine)  # the same again: nothing new
+    assert nobody.status_code == 200 and len(events("request_moved")) == 1
+    doc = ask(engagement_id, "D", source={"documentId": "D0"}, category="root:documents")
+    assert doc.status_code == 201
+    created = events("request_created")
+    assert [e["metadata"].get("category") for e in created] == [None, "root:documents"]

@@ -115,13 +115,18 @@ def digest(value: Any) -> str:
                        usedforsecurity=False).hexdigest()
 
 
-# The reviewers' items (decisions, Methodology choices, requests ...) of one engagement. A heartbeat on a
-# running Methodology read (``claim``) is not a change to what they say, so it is left out of the digest.
+# The reviewers' items (decisions, Methodology choices ...) of one engagement. A heartbeat on a
+# running Methodology read (``claim``) is not a change to what they say, so it is left out of the digest. Requests
+# (kind ``ask``) are left out too: nothing the tree, a schedule or the recalculation is built from reads them, so
+# raising, sending, resolving or moving a request leaves the cached Evidence data valid.
 _ITEMS_STAMP = text(
     "SELECT count(*) AS n, coalesce(max(updated_at)::text, '') AS top, "
     "md5(coalesce(string_agg(kind || ':' || item_key || ':' || md5((payload - 'claim')::text), '|' "
-    "ORDER BY kind, item_key), '')) AS digest FROM workpaper_items WHERE engagement_id = :engagement_id"
+    "ORDER BY kind, item_key), '')) AS digest FROM workpaper_items "
+    "WHERE engagement_id = :engagement_id AND kind <> 'ask'"
 )
+# Settings the Evidence data does not read: the Requests tree's categories (``request_tree_service.SETTINGS_KEY``).
+_UNREAD_SETTINGS = ("requestCategories",)
 
 
 async def stamp(db: AsyncSession, engagement: dict[str, Any], upload: Any, pipeline: Any, reviews: Any,
@@ -144,4 +149,7 @@ async def stamp(db: AsyncSession, engagement: dict[str, Any], upload: Any, pipel
         engagement = await engagement_service.get_engagement(db, str(engagement_id)) or engagement
     row = (await db.execute(_ITEMS_STAMP, {"engagement_id": engagement_id})).one()
     key = str(engagement_id)
+    settings = engagement.get("settings")
+    if isinstance(settings, dict) and any(k in settings for k in _UNREAD_SETTINGS):
+        engagement = {**engagement, "settings": {k: v for k, v in settings.items() if k not in _UNREAD_SETTINGS}}
     return digest([engagement, f"{row.n}:{row.top}:{row.digest}", *(read(key) for read in stamps if read is not None)])
