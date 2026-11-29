@@ -448,3 +448,60 @@ def test_rls_hides_another_orgs_comments_from_the_app_role() -> None:
     assert asyncio.run(count(ORG_A)) == 1
     assert asyncio.run(count(uuid.UUID("bbbbbbbb-0000-0000-0000-0000000000e1"))) == 0
     assert asyncio.run(count(uuid.uuid4())) == 0
+
+
+# --- review follow-ups ------------------------------------------------------------------
+
+def raw(method: str, path: str, token: str, body: str) -> Any:
+    """A request with the JSON text exactly as given (httpx's json= cannot encode a lone surrogate)."""
+
+    from backend.app.core import db
+    from backend.app.services.sessions import SESSION_COOKIE
+    from backend.tests.db.test_engagements import ORIGIN, _app, httpx
+
+    async def go() -> Any:
+        engine = db.create_engine(APP_URL or "", pool_size=2, max_overflow=0)
+        try:
+            transport = httpx.ASGITransport(app=_app(engine))
+            async with httpx.AsyncClient(transport=transport, base_url="https://testserver",
+                                         cookies={SESSION_COOKIE: token}) as client:
+                return await client.request(method, path, content=body.encode(),
+                                            headers={"Origin": ORIGIN, "Content-Type": "application/json"})
+        finally:
+            await engine.dispose()
+
+    return asyncio.run(go())
+
+
+def test_a_lone_surrogate_is_422_not_500() -> None:
+    engagement = create()["id"]
+    bad_body = raw("POST", url(engagement), "a_member",
+                   '{"target_type": "page", "target_key": "k", "body": "a\\ud800b"}')
+    assert bad_body.status_code == 422 and bad_body.json() == {"detail": "invalid_body"}
+    bad_key = raw("POST", url(engagement), "a_member",
+                  '{"target_type": "page", "target_key": "a\\ud800b", "body": "x"}')
+    assert bad_key.status_code == 422 and bad_key.json() == {"detail": "invalid_target_key"}
+    made = comment(engagement)
+    edited = raw("PATCH", url(engagement, made["id"]), "a_member", '{"body": "x\\udfffy"}')
+    assert edited.status_code == 422 and edited.json() == {"detail": "invalid_body"}
+    assert asyncio.run(_admin("SELECT count(*) AS n FROM engagement_comments"))[0]["n"] == 1
+
+
+def test_whitespace_around_a_full_body_is_fine_but_the_raw_size_is_bounded() -> None:
+    engagement = create()["id"]
+    assert add(engagement, body=" " * 6000 + "x" * 5000 + " " * 6000).status_code == 201
+    huge = add(engagement, body="x" * 70000, target_key="huge")
+    assert huge.status_code == 422 and huge.json() == {"detail": "invalid_body"}
+
+
+def test_the_list_limit_drops_the_oldest_never_the_newest() -> None:
+    engagement = create()["id"]
+    made = [comment(engagement, body=f"note {i}", target_key="k")["id"] for i in range(5)]
+    call("DELETE", url(engagement, made[0]), "a_member")
+    full = call("GET", url(engagement), "a_member").json()
+    assert full["truncated"] is False and full["total"] == 4 and len(full["items"]) == 5
+    cut = call("GET", f"{url(engagement)}?limit=3", "a_member").json()
+    assert cut["truncated"] is True and cut["total"] == 4
+    assert [c["id"] for c in cut["items"]] == made[2:]  # the latest three, still oldest first
+    exact = call("GET", f"{url(engagement)}?limit=5", "a_member").json()
+    assert exact["truncated"] is False

@@ -21,7 +21,6 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.auth import CurrentUser
-from backend.app.services import engagement_service
 from backend.app.services.audit_log import write_audit_event
 from backend.app.services.request_service import actor_of
 
@@ -38,6 +37,7 @@ MAX_BODY = 5000
 MAX_KEY = 200
 DOUBLE_SUBMIT_SECONDS = 10
 MAX_LIST = 1000
+MAX_RAW_BODY = 64 * 1024  # abuse bound on the untrimmed text; the real limit is MAX_BODY after the trim
 # A safe charset only; ".." is refused on top of it so a key can never read as a path going up.
 TARGET_KEY = re.compile(r"[A-Za-z0-9_:.\-/]{1,200}")
 
@@ -62,6 +62,16 @@ def _uuid(value: str, code: str) -> uuid.UUID:
 
 # --- validation ----------------------------------------------------------------------
 
+def _encodable(value: str) -> bool:
+    """False for text with a lone surrogate (JSON "\\ud800"): it passes the JSON parser but cannot be stored."""
+
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def check_target_type(value: Any) -> str:
     if not isinstance(value, str) or value not in TARGET_TYPES:
         raise CommentError(422, "invalid_target_type")
@@ -69,7 +79,7 @@ def check_target_type(value: Any) -> str:
 
 
 def check_target_key(value: Any) -> str:
-    if not isinstance(value, str) or not TARGET_KEY.fullmatch(value) or ".." in value:
+    if not isinstance(value, str) or not TARGET_KEY.fullmatch(value) or ".." in value or not _encodable(value):
         raise CommentError(422, "invalid_target_key")
     return value
 
@@ -77,7 +87,7 @@ def check_target_key(value: Any) -> str:
 def clean_body(value: Any) -> str:
     """The text trimmed: 1-5000 characters (code points), no NUL (Postgres cannot store it)."""
 
-    if not isinstance(value, str) or "\x00" in value or len(value) > MAX_BODY + 4 * 1024:
+    if not isinstance(value, str) or "\x00" in value or len(value) > MAX_RAW_BODY or not _encodable(value):
         raise CommentError(422, "invalid_body")
     body = value.strip()
     if not body or len(body) > MAX_BODY:
@@ -113,20 +123,6 @@ async def validate_target(
     if kind == "document":
         await _document_in_engagement(engagement, key, user)
     return kind, key
-
-
-# --- engagement ----------------------------------------------------------------------
-
-async def open_engagement(db: AsyncSession, engagement_id: str, user: CurrentUser, *, write: bool) -> dict[str, Any]:
-    """The engagement, or 404 (not found, or another org's). A write to an archived one is 409."""
-
-    row = await engagement_service.get_engagement(db, engagement_id)
-    # RLS already hides other orgs' rows; the check below is the belt to its braces.
-    if row is None or (not user.is_provider and str(row["org_id"]) != str(user.org_id)):
-        raise CommentError(404, "engagement_not_found")
-    if write and row["status"] != "active":
-        raise CommentError(409, "engagement_archived")
-    return row
 
 
 # --- shaping -------------------------------------------------------------------------
@@ -185,21 +181,29 @@ async def _load(db: AsyncSession, engagement_id: uuid.UUID, comment_id: str, *, 
 
 async def list_comments(
     db: AsyncSession, engagement: Mapping[str, Any], *, target_type: str | None, target_key: str | None, limit: int
-) -> list[dict[str, Any]]:
+) -> dict[str, Any]:
+    """The latest ``limit`` comments, oldest first. ``truncated`` says older ones were left out (the newest are
+    never dropped); ``total`` counts the live comments that match, whatever the limit."""
+
     where = ["engagement_id = :eid"]
-    params: dict[str, Any] = {"eid": engagement["id"], "limit": max(1, min(limit, MAX_LIST))}
+    params: dict[str, Any] = {"eid": engagement["id"]}
     if target_type is not None:
         where.append("target_type = :tt")
         params["tt"] = check_target_type(target_type)
     if target_key is not None:
         where.append("target_key = :tk")
         params["tk"] = check_target_key(target_key)
+    clause = " AND ".join(where)
+    counts = (await db.execute(
+        text(f"SELECT count(*) AS n, count(*) FILTER (WHERE deleted_at IS NULL) AS live "
+             f"FROM engagement_comments WHERE {clause}"), params)).mappings().one()
     rows = await db.execute(
-        text(f"SELECT {_COLUMNS} FROM engagement_comments WHERE {' AND '.join(where)} "
-             "ORDER BY created_at, id LIMIT :limit"),
-        params,
+        text(f"SELECT * FROM (SELECT {_COLUMNS} FROM engagement_comments WHERE {clause} "
+             "ORDER BY created_at DESC, id DESC LIMIT :limit) latest ORDER BY created_at, id"),
+        {**params, "limit": max(1, min(limit, MAX_LIST))},
     )
-    return [_shape(dict(r)) for r in rows.mappings()]
+    return {"items": [_shape(dict(r)) for r in rows.mappings()], "total": counts["live"],
+            "truncated": counts["n"] > max(1, min(limit, MAX_LIST))}
 
 
 async def summary(db: AsyncSession, engagement: Mapping[str, Any]) -> list[dict[str, Any]]:

@@ -22,6 +22,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.app.api.engagements import _visible, require_open_engagement
 from backend.app.api.s1_access import s1_reader, s1_writer
 from backend.app.core.auth import CurrentUser
 from backend.app.core.db import get_db_session
@@ -64,6 +65,8 @@ class CommentResponse(BaseModel):
 
 class CommentListResponse(BaseModel):
     items: list[CommentResponse]
+    total: int  # live (not deleted) comments matching the filters, whatever the limit
+    truncated: bool  # older comments were left out by the limit; the newest are always returned
 
 
 class SummaryItem(BaseModel):
@@ -94,6 +97,22 @@ def _fail(exc: CommentError) -> HTTPException:
     return HTTPException(status_code=exc.status, detail=exc.code)
 
 
+async def _engagement(db: AsyncSession, engagement_id: str, user: CurrentUser, *, write: bool) -> dict[str, Any]:
+    """The shared engagement guards (``engagements._visible`` / ``require_open_engagement``), so whatever they
+    check (org, later the engagement's own team) applies here too; their refusals get this module's codes."""
+
+    try:
+        if write:
+            return await require_open_engagement(engagement_id, user, db)
+        return await _visible(db, engagement_id, user)
+    except HTTPException as exc:
+        if exc.status_code == 404:
+            raise HTTPException(status_code=404, detail="engagement_not_found") from exc
+        if exc.status_code == 409:
+            raise HTTPException(status_code=409, detail="engagement_archived") from exc
+        raise
+
+
 def _meta(request: Request) -> dict[str, Any]:
     return {
         "request_id": getattr(request.state, "request_id", None),
@@ -112,12 +131,13 @@ async def list_comments(
     db: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> CommentListResponse:
     try:
-        engagement = await comments.open_engagement(db, engagement_id, user, write=False)
-        items = await comments.list_comments(db, engagement, target_type=target_type, target_key=target_key,
+        engagement = await _engagement(db, engagement_id, user, write=False)
+        found = await comments.list_comments(db, engagement, target_type=target_type, target_key=target_key,
                                              limit=limit)
     except CommentError as exc:
         raise _fail(exc) from exc
-    return CommentListResponse(items=[CommentResponse(**item) for item in items])
+    return CommentListResponse(items=[CommentResponse(**item) for item in found["items"]], total=found["total"],
+                               truncated=found["truncated"])
 
 
 @router.get("/engagements/{engagement_id}/comments/summary", response_model=SummaryResponse)
@@ -127,7 +147,7 @@ async def comment_summary(
     db: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> SummaryResponse:
     try:
-        engagement = await comments.open_engagement(db, engagement_id, user, write=False)
+        engagement = await _engagement(db, engagement_id, user, write=False)
         items = await comments.summary(db, engagement)
     except CommentError as exc:
         raise _fail(exc) from exc
@@ -144,7 +164,7 @@ async def add_comment(
     db: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> CommentResponse:
     try:
-        engagement = await comments.open_engagement(db, engagement_id, user, write=True)
+        engagement = await _engagement(db, engagement_id, user, write=True)
         item, created = await comments.create(
             db, engagement, user, target_type=payload.target_type, target_key=payload.target_key,
             body=payload.body, meta=_meta(request))
@@ -165,7 +185,7 @@ async def edit_comment(
     db: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> CommentResponse:
     try:
-        engagement = await comments.open_engagement(db, engagement_id, user, write=True)
+        engagement = await _engagement(db, engagement_id, user, write=True)
         item = await comments.edit(db, engagement, user, comment_id, body=payload.body, meta=_meta(request))
     except CommentError as exc:
         raise _fail(exc) from exc
@@ -181,7 +201,7 @@ async def delete_comment(
     db: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> CommentResponse:
     try:
-        engagement = await comments.open_engagement(db, engagement_id, user, write=True)
+        engagement = await _engagement(db, engagement_id, user, write=True)
         item = await comments.delete(db, engagement, user, comment_id, meta=_meta(request))
     except CommentError as exc:
         raise _fail(exc) from exc
@@ -196,7 +216,7 @@ async def comment_versions(
     db: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> VersionListResponse:
     try:
-        engagement = await comments.open_engagement(db, engagement_id, user, write=False)
+        engagement = await _engagement(db, engagement_id, user, write=False)
         result = await comments.versions(db, engagement, comment_id)
     except CommentError as exc:
         raise _fail(exc) from exc
