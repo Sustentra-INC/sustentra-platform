@@ -81,7 +81,18 @@ def world(monkeypatch: pytest.MonkeyPatch, uploads: Any) -> FakeStore:
     pipeline = FakePipeline()
     documents_api.configure_services(pipeline_service=pipeline)  # type: ignore[arg-type]
     fake.pipeline = pipeline  # type: ignore[attr-defined]
+    fake.uploads = uploads  # type: ignore[attr-defined]
     return fake
+
+
+def register(world: FakeStore, document_id: str, engagement: str, name: str) -> None:
+    """A fake-store document is also a stored document of the engagement, as every real one is."""
+
+    world.uploads._document_repository.save({  # type: ignore[attr-defined]
+        "document_id": document_id, "engagement_id": engagement, "evidence_id": None, "file_name": name,
+        "mime_type": "application/pdf", "storage_uri": "x/x.pdf", "document_role": "source_evidence",
+        "document_type": None, "uploaded_by": "a", "uploaded_at": "2025-01-01T00:00:00+00:00",
+        "processing_status": "completed", "org_id": str(ORG_A), "batch_id": None, "client_upload_id": None})
 
 
 def ai(monkeypatch: pytest.MonkeyPatch, on: bool) -> None:
@@ -89,9 +100,10 @@ def ai(monkeypatch: pytest.MonkeyPatch, on: bool) -> None:
 
 
 def engagement_with_gas(world: FakeStore, token: str = "a_member") -> str:
-    engagement = create(token)["id"]
+    engagement = create(token, reporting_period_start="2025-01-01", reporting_period_end="2025-12-31")["id"]
     world.add_document("D0", "CT-S1-FUELQTY", [_gas(plant="Kent Cannery")], engagement_id=engagement, org_id=str(ORG_A))
     world.documents[-1]["file_name"] = "scan_0417.pdf"
+    register(world, "D0", engagement, "scan_0417.pdf")
     return engagement
 
 
@@ -147,6 +159,19 @@ def give_values(world: FakeStore, document_id: str, engagement: str, decision: s
     world.documents[:] = [d for d in world.documents if d["document_id"] != document_id]
     world.add_document(document_id, "CT-S1-FUELQTY", [_gas(plant="Kent Cannery")], engagement_id=engagement,
                        org_id=str(ORG_A), decision=decision)
+
+
+def created(engagement: str) -> list[dict]:
+    """The documents the save and replace actions stored (not the registered fake ones)."""
+
+    return [d for d in documents_api.current_upload_service().list_documents(engagement)
+            if d["document_id"] not in ("D0", "D1", "X1", "WB")]
+
+
+def totals(result: dict) -> list[Any]:
+    """Each line's key and what it adds up to, without which document supplied it."""
+
+    return [(ln["key"], ln["step1"]["total"]) for ln in result["calculation_lines"]]
 
 
 def audit(event: str) -> list[Any]:
@@ -239,7 +264,7 @@ def test_save_into_a_line_files_the_new_document_records_where_it_came_from_and_
     assert row["fromRequest"]["action"] == "saved" and row["fromRequest"]["fileId"] == file_id
     again = save(engagement, reply, file_id, {"folder_key": "stationary:general"})  # a double submit, even another folder
     assert again.status_code == 200 and again.json()["already_saved"] is True and again.json()["document_id"] == new_id
-    assert len(documents_api.current_upload_service().list_documents(engagement)) == 1
+    assert len(created(engagement)) == 1
     [event] = audit("request_file_saved")
     metadata = json.loads(event["metadata"])
     assert metadata["document_id"] == new_id and metadata["file_id"] == file_id and "modesto" not in event["metadata"]
@@ -263,7 +288,7 @@ def test_save_into_general_into_a_new_folder_and_a_bad_folder(world: FakeStore) 
         assert refused.status_code == 422, (bad, refused.text)
         assert refused.json()["detail"] in ("invalid_folder", "invalid_body", "new_folder_not_allowed")
     assert save(engagement, reply, file_id, [1]).status_code == 422
-    assert documents_api.current_upload_service().list_documents(engagement) == []
+    assert created(engagement) == []
     for label, code in (("   ", "invalid_folder_label"), ("x" * 121, "invalid_folder_label"), ("a\x07b", "invalid_folder_label")):
         refused = save(engagement, reply, file_id, {"folder_key": "block:summary", "new_folder_label": label})
         assert refused.status_code == 422 and refused.json()["detail"] == code, (label, refused.text)
@@ -295,7 +320,7 @@ def test_save_refuses_other_orgs_archived_engagements_deleted_replies_and_reader
     assert call("PATCH", f"{BASE}/{engagement}", "a_member", {"status": "archived"}).status_code == 200
     refused = save(engagement, reply2, file2, {"folder_key": GAS_KENT})
     assert refused.status_code == 409 and refused.json()["detail"] == "engagement_archived"
-    assert documents_api.current_upload_service().list_documents(engagement) == []
+    assert created(engagement) == []
 
 
 def test_a_file_whose_bytes_are_not_what_its_name_says_is_refused_by_the_upload_checks(world: FakeStore, uploads) -> None:
@@ -315,7 +340,7 @@ def test_a_file_whose_bytes_are_not_what_its_name_says_is_refused_by_the_upload_
                        hashlib.sha256(hostile).hexdigest(), file_id))
     refused = save(engagement, reply, file_id, {"folder_key": GAS_KENT})
     assert refused.status_code == 415 and refused.json()["detail"] == "unsupported_type"
-    assert uploads.list_documents(engagement) == []
+    assert created(engagement) == []
 
 
 # --- replace ---------------------------------------------------------------------------------------
@@ -336,13 +361,13 @@ def test_replace_supersedes_the_old_document_and_its_values_leave_the_totals(wor
     assert decisions[new_id]["placements"] == [{"from": "*", "to": GAS_KENT}]
     assert decisions[new_id]["origin"]["replaced_document_id"] == "D0"
     after = recalculate(world, engagement)  # the very recalculation the reviewer's own "supersedes" feeds
-    assert after["comparisons"] != before["comparisons"] and not after["calculation_lines"]
+    assert totals(before) and totals(after) == []
     assert any(d.get("document_id") == "D0" for d in after["excluded"])
     # the new document's values are unreviewed: they count only once accepted, and then the totals are back
     give_values(world, new_id, engagement, None)
-    assert recalculate(world, engagement)["comparisons"] == after["comparisons"]
+    assert totals(recalculate(world, engagement)) == []
     give_values(world, new_id, engagement, "accepted")
-    assert recalculate(world, engagement)["comparisons"] == before["comparisons"]
+    assert totals(recalculate(world, engagement)) == totals(before)
     # the old one stays on record, struck through where it sat
     body_tree = tree(engagement)
     entry = next(e for e in body_tree["set_aside"] if e["document_id"] == "D0")
@@ -368,6 +393,7 @@ def test_replace_refuses_a_second_replace_another_engagement_a_kind_mismatch_and
     assert twice.status_code == 409 and twice.json()["detail"] == "already_superseded"
     other = create()["id"]
     world.add_document("X1", "CT-S1-FUELQTY", [_gas()], engagement_id=other, org_id=str(ORG_A))
+    register(world, "X1", other, "x1.pdf")
     for document_id in ("X1", "nope", "../etc", None, 7, "x" * 500):
         refused = replace(engagement, reply2, file2, document_id)
         assert refused.status_code == 404 and refused.json()["detail"] == "document_not_found", document_id
@@ -377,11 +403,12 @@ def test_replace_refuses_a_second_replace_another_engagement_a_kind_mismatch_and
     world.add_document("WB", "CT-GHG-WORKBOOK", [{"reported_total": (500, "t")}], engagement_id=engagement,
                        org_id=str(ORG_A))
     world.add_document("D1", "CT-S1-FUELQTY", [_gas(plant="Kent Cannery")], engagement_id=engagement, org_id=str(ORG_A))
+    register(world, "D1", engagement, "d1.pdf")
     reply3, file3 = reply_file(engagement, "ASK-2", "workbook.pdf")
     mismatch = replace(engagement, reply3, file3, "D1") if False else call(
         "POST", url(engagement, reply3, file3, "replace", "ASK-2"), "a_member", {"document_id": "D1"})
     assert mismatch.status_code == 409 and mismatch.json()["detail"] == "kind_mismatch"
-    assert len(documents_api.current_upload_service().list_documents(engagement)) == 1  # only the first replace stored one
+    assert len(created(engagement)) == 1  # only the first replace stored one
 
 
 # --- arrivals and the red dots -----------------------------------------------------------------------
