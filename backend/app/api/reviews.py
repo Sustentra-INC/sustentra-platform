@@ -15,7 +15,10 @@ from backend.app.api.s1_access import (
 )
 from backend.app.core.auth import CurrentUser
 
+from sqlalchemy.exc import DBAPIError
+
 from backend.app.repositories import s1_stores
+from backend.app.repositories.s1_postgres import is_lock_timeout
 from backend.app.services.audit_log import write_audit_event_in_own_transaction
 from backend.app.services.review_decision_service import AuditContext, ReviewDecisionService
 from backend.app.services.reviewed_evidence import mark_review_targets, reviews_for_latest_type
@@ -146,6 +149,10 @@ def review_field(
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except DBAPIError as exc:
+        if is_lock_timeout(exc):  # another save of this document held its lock for 20 s: nothing was saved
+            raise HTTPException(status_code=409, detail="busy_try_again") from None
+        raise
 
 
 @router.get("/evidence/{evidence_id}/reviews")

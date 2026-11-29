@@ -25,6 +25,7 @@ from .api import (
     processing_runs,
     recalculation,
     requests,
+    review_bulk,
     workpaper_items,
     reviews,
 )
@@ -49,6 +50,7 @@ S1_ROUTERS = (
     evidence.router,
     methodology.router,
     reviews.router,
+    review_bulk.router,
     recalculation.router,
     calculation_line_review.router,
     engagement_comments.router,

@@ -335,6 +335,42 @@ A decision that does not apply leaves the item unreviewed for every purpose; it 
   status counts stored decisions.
 - A decision with no candidate snapshot applies by candidate id only on a single-record document.
 
+### GET /v1/engagements/{engagement_id}/documents/{document_id}/accept-all/preview[?include_flagged=false&field_keys=<id>&field_keys=<id>]
+Exactly what the POST below would do now, writing nothing. Any reader (`org_admin`, `org_member`, `provider_admin`).
+Same refusals as the POST. The UI uses `would_accept` as the "Accept all N" label and sends it as `expected_count`.
+```
+{ would_accept: n, fields: [candidate_id], skipped: [{field, reason, warning_codes?}], document_id }
+```
+
+### POST /v1/engagements/{engagement_id}/documents/{document_id}/accept-all
+Accept, as shown, every value of one document that the review screen lists and that has no decision yet: exactly
+as if the preparer had clicked Accept on each (same candidate, same `accepted` record, same
+`review_value_accepted` audit event per value), plus one summary event `review_values_bulk_accepted`
+(`target_type` "engagement", metadata `{document_id, engagement_id, count, include_flagged}`; ids and counts only).
+`org_admin` / `org_member` of the engagement's org only (`provider_admin` 403, signed out 401).
+
+```
+request:  { include_flagged?: false, field_keys?: [candidate_id] | null, expected_count?: int >= 0 | null }
+response: { accepted: n, accepted_fields: [candidate_id], document_id,
+            skipped: [{field: candidate_id, reason, warning_codes?: [flag]}] }
+```
+`reason`: `already_decided` (any decision except needs-more-evidence, and an accept/edit a re-read left standing),
+`awaiting_evidence` (needs_more_evidence: a client request is pending, never overridden), `flagged` (with
+`warning_codes`; the review screen's rule: a `validation_flags` entry that is not `field_not_found` /
+`unit_converted` / `biofuel_blend`, or flags that are not a list or object (`invalid_flags`); lifted by
+`include_flagged`), `ai_reading` (`ai_suggested` / `ai_conflict`: Sustentra's AI readings are NEVER bulk-accepted,
+not lifted by `include_flagged`), `empty` (no value read), `not_selected` (not in `field_keys`), `invalid` (a value a
+click on Accept would refuse: missing keys, a candidate id that does not match its evidence, document and field, a
+source reference that is not an object, or a value no decision can hold; left, never coerced). `field_keys` takes
+candidate ids (the screen's `candidate:<id>` key too); `[]` selects nothing. `expected_count` is compared with the
+number of values this request would accept.
+Errors: 409 `{"detail": "count_changed", "current_count": n}` (nothing accepted), 409 `document_set_aside`,
+409 `reference_document` (Block 1), 409 `document_processing`, 409 `engagement_archived`, 404 `engagement_not_found` (another org's engagement; through the shared guards) or 404 for an unknown document, 422 for a bad body. One transaction under the engagement's row lock and, inside it, the
+document's advisory lock that the single Accept (`PUT .../review`) takes too: the decisions are read after that lock,
+so an edit that committed first is seen and one that arrives later waits and is the later decision. A second
+submit accepts 0 (everything `already_decided`, 200, no summary event).
+A wait for the document's lock that runs past 20 s is 409 `busy_try_again` (nothing saved; try again), on this route and on `PUT /v1/evidence/{id}/fields/{field}/review`. Only that error is mapped.
+
 ### GET /v1/engagements/{engagement_id}/approved-evidence
 Return evidence records and approved fields only.
 

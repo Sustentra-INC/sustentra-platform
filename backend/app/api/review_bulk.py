@@ -1,0 +1,228 @@
+"""Accept all on one document (BE-4).
+
+* POST /v1/engagements/{id}/documents/{document_id}/accept-all           accept every value of the document with no decision yet
+* GET  /v1/engagements/{id}/documents/{document_id}/accept-all/preview   what that POST would do now, writing nothing
+
+The POST is writers only (``s1_writer``), the preview any reader. The preparer first handles the bad values (edits
+them, leaves a comment or an inquiry), then accepts the rest of the document in one go. It is exactly the Accept
+click on each value: the same candidate, the same record and the same audit event per value as
+``PUT /v1/evidence/{id}/fields/{field}/review`` (``ReviewDecisionService``), plus one summary event,
+``review_values_bulk_accepted``.
+
+Which values: the ones the document-review screen shows (``services/review_bulk_service.py``). Refused: a document
+set aside (409 ``document_set_aside``), a Block 1 reference document (409 ``reference_document``), a document still
+being read (409 ``document_processing``), an archived engagement (409 ``engagement_archived``), another org's
+engagement or document (404).
+
+Under the engagement's row lock, and, in the one transaction that adds the decisions, under the document's advisory
+lock that the single Accept takes too: the decisions are read after that lock is held, so a single Accept or edit
+that committed first is seen and one that comes after waits and is the later decision. A second submit accepts 0.
+No ``from __future__ import annotations``: FastAPI resolves these at runtime.
+"""
+
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from backend.app.api import documents as documents_api
+from backend.app.api import evidence_tree as tree_api
+from backend.app.api import reviews as reviews_api
+from backend.app.api.engagements import _visible, require_open_engagement
+from backend.app.api.s1_access import org_of, require_evidence, s1_reader, s1_writer, visible
+from backend.app.core.auth import CurrentUser
+from backend.app.core.db import get_db_session
+from backend.app.repositories.s1_postgres import EvidenceOwnedElsewhere, is_lock_timeout
+from backend.app.services import calculation_lines as cl
+from backend.app.services import engagement_service
+from backend.app.services.review_bulk_service import Plan, plan_accept_all
+from backend.app.services.review_decision_service import AuditContext, CountChanged
+
+router = APIRouter(prefix="/v1", tags=["reviews"])
+
+BULK_ACCEPTED = "review_values_bulk_accepted"
+# A document in one of these states is being read: its values are about to be replaced.
+READING_STATES = frozenset({"queued", "in_progress"})
+MAX_FIELD_KEYS = 20000
+MAX_KEY_LENGTH = 600
+FieldKey = Annotated[str, Field(max_length=MAX_KEY_LENGTH)]
+
+
+class AcceptAllRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # Also accept the values a warning flagged (unit unclear, estimated read, ...): the preparer chose to.
+    # Sustentra's AI readings are never accepted in bulk, whatever this says.
+    include_flagged: bool = False
+    # Only these values (candidate ids, as listed by GET /documents/{id}/extraction-result/latest; the review
+    # screen's ``candidate:<id>`` key works too). Null: every value of the document.
+    field_keys: list[FieldKey] | None = Field(default=None, max_length=MAX_FIELD_KEYS)
+    # The number of values the preparer saw being accepted (the preview's ``would_accept``). When the document has
+    # changed and it is another number, nothing is accepted (409 ``count_changed``).
+    expected_count: int | None = Field(default=None, ge=0, le=10_000_000)
+
+
+def _refuse(status: int, code: str) -> HTTPException:
+    return HTTPException(status_code=status, detail=code)
+
+
+async def _visible_engagement(db: AsyncSession, engagement_id: str, user: CurrentUser, *,
+                              writing: bool) -> dict[str, Any]:
+    """The engagement through the shared guards (``require_open_engagement`` for the POST, ``_visible`` for the
+    preview: every engagement route goes through them), their errors as codes: 404 ``engagement_not_found``
+    (another org's too), 409 ``engagement_archived``."""
+
+    try:
+        if writing:
+            return await require_open_engagement(engagement_id, user, db)
+        row = await _visible(db, engagement_id, user)
+    except HTTPException as exc:
+        if exc.status_code == 404:
+            raise _refuse(404, "engagement_not_found") from None
+        if exc.status_code == 409:
+            raise _refuse(409, "engagement_archived") from None
+        raise
+    if row["status"] != "active":
+        raise _refuse(409, "engagement_archived")
+    return row
+
+
+async def _lock_engagement(db: AsyncSession, engagement_id: str) -> dict[str, Any]:
+    """The engagement under its row lock, as it stands now (the lock every Evidence write takes)."""
+
+    try:
+        row = await engagement_service.lock_engagement(db, engagement_id)
+    except DBAPIError as exc:
+        if is_lock_timeout(exc):
+            raise _refuse(409, "busy_try_again") from None
+        raise
+    if row is None:
+        raise _refuse(404, "engagement_not_found")
+    if row["status"] != "active":
+        raise _refuse(409, "engagement_archived")
+    return row
+
+
+async def _checked_document(db: AsyncSession, engagement: dict[str, Any], user: CurrentUser,
+                            document_id: str) -> tuple[Any, list[dict[str, Any]]]:
+    """The document where it stands on the Evidence page (the one definition of set aside and of Block 1), refused
+    when accept-all may not touch it, and its extraction results."""
+
+    service = tree_api._service()
+    stamp = await service.cache_stamp(db, engagement)
+    loaded, _decisions = await tree_api.loaded_for(db, engagement, user, service, stamp)
+    state = next((d for d in loaded.docs if d.document_id == document_id), None)
+    aside = next((d for d in loaded.aside if d.document_id == document_id), None)
+    if state is None and aside is None:  # not this engagement's, or not visible to the caller's org
+        raise HTTPException(status_code=404, detail="Document not found.")
+    if aside is not None:
+        raise _refuse(409, "document_set_aside")
+    assert state is not None
+    if cl.in_summary_block(state.slots):
+        raise _refuse(409, "reference_document")
+    if str(state.document.get("processing_status") or "").lower() in READING_STATES:
+        raise _refuse(409, "document_processing")
+    evidence_id = str(state.document.get("evidence_id") or "")
+    if evidence_id:
+        require_evidence(evidence_id, user)
+    results = visible(documents_api.current_pipeline_service().list_extraction_results_by_document(document_id), user)
+    return state, results
+
+
+def _plan(state: Any, results: list[dict[str, Any]], decisions: list[dict[str, Any]], user: CurrentUser,
+          include_flagged: bool, field_keys: list[str] | None) -> Plan:
+    return plan_accept_all(
+        results, visible(decisions, user), include_flagged=include_flagged, field_keys=field_keys,
+        document_id=state.document_id, evidence_id=str(state.document.get("evidence_id") or "") or None)
+
+
+@router.get("/engagements/{engagement_id}/documents/{document_id}/accept-all/preview")
+async def accept_all_preview(
+    engagement_id: str,
+    document_id: str,
+    include_flagged: bool = False,
+    field_keys: Annotated[list[FieldKey] | None, Query(max_length=MAX_FIELD_KEYS)] = None,
+    user: CurrentUser = Depends(s1_reader),
+    db: AsyncSession = Depends(get_db_session, scope="function"),
+) -> dict[str, Any]:
+    """Exactly what the POST would do now, writing nothing: its ``would_accept`` is the "Accept all N" label and
+    the POST's ``expected_count``. Same refusals as the POST. ``field_keys`` is repeated (``?field_keys=a&field_keys=b``)."""
+
+    engagement = await _visible_engagement(db, engagement_id, user, writing=False)
+    state, results = await _checked_document(db, engagement, user, document_id)
+    plan = _plan(state, results, reviews_api.current_service().list_by_document(document_id), user,
+                 include_flagged, field_keys)
+    # a value whose record cannot be built is left by the POST as ``invalid``: the preview says so too
+    service = reviews_api.current_service()
+    records, unbuildable = service.prepare_accepts(plan.accept, user.email or "preview", None)
+    skipped = [*plan.skipped, *({"field": str(c.get("candidate_id") or ""), "reason": "invalid"} for c, _ in unbuildable)]
+    return {"would_accept": len(records), "fields": [r["candidate_id"] for r in records], "skipped": skipped,
+            "document_id": document_id}
+
+
+@router.post("/engagements/{engagement_id}/documents/{document_id}/accept-all")
+async def accept_all(
+    engagement_id: str,
+    document_id: str,
+    body: AcceptAllRequest,
+    request: Request,
+    user: CurrentUser = Depends(s1_writer),
+    db: AsyncSession = Depends(get_db_session, scope="function"),
+) -> Any:
+    await _visible_engagement(db, engagement_id, user, writing=True)
+    engagement = await _lock_engagement(db, engagement_id)
+    state, results = await _checked_document(db, engagement, user, document_id)
+
+    context = AuditContext(
+        org_id=org_of(user),
+        actor_user_id=user.id,
+        actor_role=user.role,
+        engagement_id=str(engagement["id"]),
+        pipeline_run_id=str(results[-1]["pipeline_run_id"]) if results and results[-1].get("pipeline_run_id") else None,
+        request_id=getattr(request.state, "request_id", None),
+        ip_address=request.client.host if request.client else None,
+        user_agent=request.headers.get("user-agent"),
+    )
+
+    def summary_for(count: int) -> dict[str, Any]:
+        return {
+            "event_type": BULK_ACCEPTED,
+            "org_id": context.org_id,
+            "actor_user_id": user.id,
+            "actor_role": user.role,
+            "target_type": "engagement",
+            "target_id": str(engagement["id"]),
+            "request_id": context.request_id,
+            "ip_address": context.ip_address,
+            "user_agent": context.user_agent,
+            # ids and counts only: never a value, a unit or a file name
+            "metadata": {"document_id": document_id, "engagement_id": str(engagement["id"]), "count": count,
+                         "include_flagged": body.include_flagged},
+        }
+
+    def plan(decisions: list[dict[str, Any]]) -> Plan:
+        # called with the decisions as read under the document's lock
+        return _plan(state, results, decisions, user, body.include_flagged, body.field_keys)
+
+    try:
+        records, skipped = reviews_api.current_service().accept_document(
+            document_id, reviewer_id=user.email, org_id=org_of(user), audit=context, plan=plan,
+            summary_for=summary_for, expected_count=body.expected_count)
+    except CountChanged as changed:
+        return JSONResponse(status_code=409, content={"detail": "count_changed", "current_count": changed.current})
+    except EvidenceOwnedElsewhere:
+        raise HTTPException(status_code=404, detail="Document not found.") from None
+    except DBAPIError as exc:
+        if is_lock_timeout(exc):  # the document's lock was held for 20 s: nothing was saved
+            raise _refuse(409, "busy_try_again") from None
+        raise
+
+    return {
+        "accepted": len(records),
+        "accepted_fields": [r["candidate_id"] for r in records],
+        "skipped": skipped,
+        "document_id": document_id,
+    }

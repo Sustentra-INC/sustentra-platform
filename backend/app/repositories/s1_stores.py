@@ -49,6 +49,31 @@ class MirroredRepository:
             logger.exception("S1 mirror write to %s failed", getattr(self._mirror, "path", "the JSONL file"))
         return saved
 
+    def save_many(self, records: list[Any], **kwargs: Any) -> list[dict]:
+        saved = self._primary.save_many(records, **kwargs)
+        for record in saved:
+            try:
+                self._mirror.save(record)
+            except Exception:
+                logger.exception("S1 mirror write to %s failed", getattr(self._mirror, "path", "the JSONL file"))
+        return saved
+
+    def run_locked(self, document_id: str, decide: Callable[[list[dict]], tuple[list[dict], list[dict], Any]]) -> Any:
+        added: list[dict] = []
+
+        def tracked(decisions: list[dict]) -> tuple[list[dict], list[dict], Any]:
+            records, events, answer = decide(decisions)
+            added.extend(records)
+            return records, events, answer
+
+        answer = self._primary.run_locked(document_id, tracked)
+        for record in added:
+            try:
+                self._mirror.save(record)
+            except Exception:
+                logger.exception("S1 mirror write to %s failed", getattr(self._mirror, "path", "the JSONL file"))
+        return answer
+
     def update_processing_status(self, document_id: str, processing_status: str) -> dict:
         existing = self._primary.get_by_id(document_id)
         if existing is None:

@@ -18,6 +18,7 @@ from uuid import UUID, uuid4
 
 from backend.app.domain.review import ReviewDecision
 from backend.app.repositories.review_repository import InMemoryReviewDecisionRepository
+from backend.app.services.review_bulk_service import INVALID
 
 logger = logging.getLogger("sustentra.review_audit")
 
@@ -30,6 +31,14 @@ AUDIT_EVENT_TYPES = {
     "rejected": "review_value_rejected",
     "needs_more_evidence": "review_value_more_evidence_requested",
 }
+
+
+class CountChanged(Exception):
+    """accept-all was asked for a number of values and the document holds another number now."""
+
+    def __init__(self, current: int) -> None:
+        super().__init__(f"{current} values would be accepted")
+        self.current = current
 
 
 @dataclass(frozen=True)
@@ -120,6 +129,92 @@ class ReviewDecisionService:
         org_id: str | None = None,
         audit: AuditContext | None = None,
     ) -> dict:
+        data = self._decision_record(candidate, decision, reviewer_id, reviewed_value, reviewed_unit, reviewer_note, org_id)
+        if audit is None:
+            return self._repository.save(data)
+        event = audit_event_for(data, audit)
+        if getattr(self._repository, "audits_atomically", False):
+            # Postgres: decision and event commit together; if either fails neither is saved and the
+            # caller gets the error, so a decision is never reported as saved without its event.
+            return self._repository.save(data, audit=event)
+        # Files: the decision is saved first (it must never be lost or reported lost because of the
+        # event), then the event. A failed event is logged as an error, with the ids to repair it.
+        saved = self._repository.save(data)
+        self._write_audit_after(saved, event)
+        return saved
+
+    def prepare_accepts(
+        self, candidates: list[dict], reviewer_id: str, org_id: str | None
+    ) -> tuple[list[dict], list[tuple[dict, str]]]:
+        """The records of "accepted" for each candidate, built exactly as ``submit_decision`` builds them, none
+        saved. Returns (records, rejected): a candidate the record cannot be built from is not an error here, it is
+        returned with the reason, so one bad value never stops the others."""
+
+        records: list[dict] = []
+        rejected: list[tuple[dict, str]] = []
+        for candidate in candidates:
+            try:
+                records.append(
+                    self._decision_record(candidate, "accepted", reviewer_id, None, None, None, org_id)
+                )
+            except ValueError as exc:  # pydantic's ValidationError is one
+                rejected.append((candidate, str(exc)))
+        return records, rejected
+
+    def accept_document(
+        self,
+        document_id: str,
+        *,
+        reviewer_id: str,
+        org_id: str | None,
+        audit: AuditContext,
+        plan: Callable[[list[dict]], Any],
+        summary_for: Callable[[int], dict[str, Any]],
+        expected_count: int | None = None,
+    ) -> tuple[list[dict], list[dict[str, Any]]]:
+        """Accept every value ``plan`` picks, as one unit under the document's lock.
+
+        ``plan(decisions)`` is given the document's decisions as read UNDER the lock and returns the values to accept
+        (``.accept``: candidates) and those left (``.skipped``). So a single Accept that committed first is seen, and
+        one that comes after waits and is the later decision: nothing is overridden. The records are those of
+        ``submit_decision``, each with its event, then ``summary_for(count)``; on Postgres all in one transaction.
+        Raises ``CountChanged`` (nothing saved) when ``expected_count`` is given and is not the number accepted.
+        Returns (records saved, skipped)."""
+
+        written: list[dict[str, Any]] = []
+
+        def decide(decisions: list[dict]) -> tuple[list[dict], list[dict[str, Any]], Any]:
+            planned = plan(decisions)
+            records, unbuildable = self.prepare_accepts(planned.accept, reviewer_id, org_id)
+            skipped = [*planned.skipped,
+                       *({"field": str(c.get("candidate_id") or ""), "reason": INVALID} for c, _ in unbuildable)]
+            if expected_count is not None and expected_count != len(records):
+                raise CountChanged(len(records))
+            events = [audit_event_for(record, audit) for record in records]
+            if records:
+                events.append(summary_for(len(records)))
+            written[:] = events
+            return records, events, (records, skipped)
+
+        records, skipped = self._repository.run_locked(document_id, decide)
+        if records and not getattr(self._repository, "audits_atomically", False):
+            for record, event in zip(records, written):
+                self._write_audit_after(record, event)
+            self._write_audit_after({}, written[-1])
+        return records, skipped
+
+    def _decision_record(
+        self,
+        candidate: dict,
+        decision: str,
+        reviewer_id: str,
+        reviewed_value: str | float | int | bool | None,
+        reviewed_unit: str | None,
+        reviewer_note: str | None,
+        org_id: str | None,
+    ) -> dict:
+        """The validated record of one decision (not yet saved): the one place a decision's record is built."""
+
         self._validate_candidate(candidate)
 
         if decision not in VALID_DECISIONS:
@@ -152,19 +247,7 @@ class ReviewDecisionService:
 
         # Validate against the strict domain model before persisting.
         model = ReviewDecision(**record)
-        data = model.model_dump()
-        if audit is None:
-            return self._repository.save(data)
-        event = audit_event_for(data, audit)
-        if getattr(self._repository, "audits_atomically", False):
-            # Postgres: decision and event commit together; if either fails neither is saved and the
-            # caller gets the error, so a decision is never reported as saved without its event.
-            return self._repository.save(data, audit=event)
-        # Files: the decision is saved first (it must never be lost or reported lost because of the
-        # event), then the event. A failed event is logged as an error, with the ids to repair it.
-        saved = self._repository.save(data)
-        self._write_audit_after(saved, event)
-        return saved
+        return model.model_dump()
 
     def _write_audit_after(self, saved: dict, event: dict[str, Any]) -> None:
         try:

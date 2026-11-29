@@ -121,6 +121,27 @@ def upload_lock(key: str, engine: Engine | None = None):  # noqa: ANN201 - a con
     return held()
 
 
+LOCK_NOT_AVAILABLE = "55P03"  # SQLSTATE of a lock wait that ran past lock_timeout
+
+
+def is_lock_timeout(exc: BaseException) -> bool:
+    """Whether a database error is exactly "lock not available" (a lock wait past ``lock_timeout``): nothing else."""
+
+    orig = getattr(exc, "orig", exc)
+    for error in (orig, getattr(orig, "__cause__", None)):
+        if error is not None and LOCK_NOT_AVAILABLE in (getattr(error, "pgcode", None), getattr(error, "sqlstate", None)):
+            return True
+    return False
+
+
+def advisory_lock(connection: Any, key: str) -> None:
+    """Wait for the transaction-level advisory lock ``key`` (released when the transaction ends). Never waits for
+    ever: past 20 s the statement fails and the request is retried by hand."""
+
+    connection.execute(text("SELECT set_config('lock_timeout', '20s', true)"))
+    connection.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"), {"key": key})
+
+
 class S1Table:
     """One S1 store table. ``unique`` names the column whose row a save replaces (documents
     keep one row per document); without it every save adds a row."""
@@ -144,9 +165,12 @@ class S1Table:
     def _transaction(self):  # noqa: ANN202 - a context manager yielding a Connection
         return tenant_transaction(current_scope(), self._engine or get_sync_engine())
 
-    def insert(self, record: dict[str, Any], *, also: Callable[[Any], None] | None = None) -> None:
+    def insert(
+        self, record: dict[str, Any], *, also: Callable[[Any], None] | None = None, lock_key: str | None = None
+    ) -> None:
         """Add the record. ``also`` runs on the same connection, in the same transaction, after the
-        insert: if it raises, the record is not saved either."""
+        insert: if it raises, the record is not saved either. ``lock_key``: take that advisory lock first
+        (held to the end of the transaction), so writers of the same key run one after the other."""
 
         names = ("org_id", *self._columns, "record")
         params: dict[str, Any] = {name: _column_value(record.get(name)) for name in self._columns}
@@ -159,11 +183,64 @@ class S1Table:
             statement += f" ON CONFLICT ({self._unique}) DO UPDATE SET {updates}, updated_at = now()"
         evidence_id = record.get("evidence_id") if "evidence_id" in self._columns else None
         with self._transaction() as connection:
+            if lock_key is not None:
+                advisory_lock(connection, lock_key)
             if evidence_id not in (None, ""):
                 _claim_evidence(connection, str(evidence_id), params["org_id"])
             connection.execute(text(statement), params)
             if also is not None:
                 also(connection)
+
+    @contextmanager
+    def locked(self, key: str):  # noqa: ANN201 - a context manager yielding the Connection
+        """One transaction holding the advisory lock ``key`` to its end. Read with ``select_on`` and write with
+        ``insert_many_on`` on the yielded connection: what is read under the lock is what the write is based on."""
+
+        with self._transaction() as connection:
+            advisory_lock(connection, key)
+            yield connection
+
+    def select_on(self, connection: Any, **where: Any) -> list[dict[str, Any]]:
+        """``select`` on a connection the caller holds (inside ``locked``)."""
+
+        return self._query(where, "ORDER BY seq", connection)
+
+    def insert_many(self, records: list[dict[str, Any]], *, also: Callable[[Any], None] | None = None) -> None:
+        """Add every record in ONE transaction (one statement run once for all of them, not one round trip each).
+        As ``insert``, each record's evidence is claimed first; ``also`` runs on the same connection afterwards, and
+        if it raises, no record is saved. Only for tables that add a row per save (no ``unique`` column)."""
+
+        with self._transaction() as connection:
+            self.insert_many_on(connection, records, also=also)
+
+    def insert_many_on(
+        self, connection: Any, records: list[dict[str, Any]], *, also: Callable[[Any], None] | None = None
+    ) -> None:
+        """``insert_many`` on a connection the caller holds (inside ``locked``)."""
+
+        if self._unique:
+            raise ValueError(f"{self._name} replaces rows by {self._unique}: insert_many adds rows only")
+        if not records:
+            return
+        names = ("org_id", *self._columns, "record")
+        values = ", ".join("CAST(:record AS jsonb)" if n == "record" else f":{n}" for n in names)
+        statement = f"INSERT INTO {self._name} ({', '.join(names)}) VALUES ({values})"
+        rows = []
+        for record in records:
+            params: dict[str, Any] = {name: _column_value(record.get(name)) for name in self._columns}
+            params["org_id"] = _org_id(record)
+            params["record"] = json.dumps(record, ensure_ascii=False)
+            rows.append(params)
+        if "evidence_id" in self._columns:
+            claimed: set[tuple[str, Any]] = set()
+            for record, params in zip(records, rows):
+                evidence_id = record.get("evidence_id")
+                if evidence_id not in (None, "") and (str(evidence_id), params["org_id"]) not in claimed:
+                    _claim_evidence(connection, str(evidence_id), params["org_id"])
+                    claimed.add((str(evidence_id), params["org_id"]))
+        connection.execute(text(statement), rows)
+        if also is not None:
+            also(connection)
 
     def select(self, **where: Any) -> list[dict[str, Any]]:
         """Records matching every ``column=value``, oldest first."""
@@ -254,7 +331,7 @@ class S1Table:
             row = connection.execute(text(statement), params).first()
         return row.record if row is not None else None
 
-    def _query(self, where: dict[str, Any], tail: str) -> list[dict[str, Any]]:
+    def _query(self, where: dict[str, Any], tail: str, connection: Any = None) -> list[dict[str, Any]]:
         unknown = set(where) - set(self._columns)
         if unknown:
             raise ValueError(f"{self._name} has no filter column {sorted(unknown)}")
@@ -263,5 +340,7 @@ class S1Table:
             f"{column} IS NULL" if value is None else f"{column} = :{column}" for column, value in params.items()
         )
         statement = f"SELECT record FROM {self._name}{' WHERE ' + clause if clause else ''} {tail}"
-        with self._transaction() as connection:
+        if connection is not None:
             return [row.record for row in connection.execute(text(statement), params)]
+        with self._transaction() as own:
+            return [row.record for row in own.execute(text(statement), params)]
