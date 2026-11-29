@@ -171,9 +171,9 @@ def _moment(raw: str, *, end: bool) -> datetime:
             day = date.fromisoformat(value)
             return datetime.combine(day + timedelta(days=1) if end else day, time.min, tzinfo=UTC)
         stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError:
+        return stamp.astimezone(UTC) if stamp.tzinfo else stamp.replace(tzinfo=UTC)
+    except (ValueError, OverflowError):  # 9999-12-31 + 1 day, or an offset that leaves the calendar
         raise ActivityError("invalid_date") from None
-    return stamp if stamp.tzinfo else stamp.replace(tzinfo=UTC)
 
 
 def parse_filters(*, types: str | None, user_id: str | None, from_: str | None, to: str | None,

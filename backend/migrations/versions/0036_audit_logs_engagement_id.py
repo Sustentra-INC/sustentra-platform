@@ -10,7 +10,7 @@ that reads whichever one is there, so:
 
 The partial index serves one page of one engagement's feed: ``WHERE engagement_id = :e ORDER BY created_at DESC,
 id DESC`` (an event_type or actor filter is a cheap residual filter on one engagement's rows). Adding a stored
-generated column rewrites the table once, under a short ACCESS EXCLUSIVE lock; the index is built CONCURRENTLY
+generated column rewrites the table and rebuilds its indexes under ACCESS EXCLUSIVE for the duration (lock_timeout 10s); the index is built CONCURRENTLY
 afterwards. Events that no engagement owns (logins, org and user changes) keep NULL.
 
 Revision ID: 0036_audit_logs_engagement_id
@@ -34,6 +34,8 @@ UUID_RE = "'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-f
 
 
 def upgrade() -> None:
+    # Fail fast instead of queueing every audited request behind the table lock.
+    op.execute("SET LOCAL lock_timeout = '10s'")
     op.execute(
         f"""
         ALTER TABLE audit_logs ADD COLUMN IF NOT EXISTS engagement_id uuid

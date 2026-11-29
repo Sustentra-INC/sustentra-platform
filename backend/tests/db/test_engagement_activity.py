@@ -339,6 +339,10 @@ def test_bad_filters_are_structured_422s() -> None:
         "?from=yesterday": "invalid_date",
         "?to=2025-13-45": "invalid_date",
         "?from=2030-08-21&to=2030-08-01": "invalid_date_range",
+        "?to=9999-12-31": "invalid_date",
+        "?from=9999-12-31&to=9999-12-31": "invalid_date",
+        "?to=9999-12-31T23:59:59-05:00": "invalid_date",
+        "?from=0001-01-01T00:00:00%2B14:00": "invalid_date",
         "?target_type=spaceship": "invalid_target_type",
         "?target_id=x": "invalid_target_type",
         "?types=" + ",".join(f"t{n}" for n in range(60)): "invalid_types",
@@ -346,6 +350,7 @@ def test_bad_filters_are_structured_422s() -> None:
     for query, code in bad.items():
         response = feed(eng, query)
         assert response.status_code == 422 and response.json() == {"detail": code}, query
+    assert feed(eng, "?from=0001-01-01&to=9999-12-30").status_code == 200  # the widest range that is valid
     # hostile text is data, not SQL, and unicode is fine
     assert feed(eng, "?types=%27%3B%20DROP%20TABLE%20audit_logs%3B--").json()["items"] == []
     assert feed(eng, "?target_type=document&target_id=%E2%80%AE%F0%9F%92%A5%27").json()["items"] == []
