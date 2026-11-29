@@ -230,6 +230,8 @@ def _reread_for(loaded: Loaded, doc: DocState, target: str) -> dict[str, str] | 
 def _place_label(loaded: Loaded, key: str) -> str:
     if key in BLOCK_NAMES:
         return BLOCK_NAMES[key]
+    if key in cl.GENERAL_TARGETS:
+        return f"{cl.CATEGORY_LABEL[key.removesuffix(cl.GENERAL_SUFFIX)]} · {cl.GENERAL_LABEL}"
     line = next((ln for ln in loaded.lines if ln.key == key), None)
     if line is None:
         return key
@@ -282,6 +284,9 @@ async def create_line(
         entry = cl.normalize_line(wanted)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if entry["level2"] == "general" or cl.folder_name_key(entry["level2_label"]) == cl.folder_name_key(cl.GENERAL_LABEL):
+        raise _refuse(409, "name_reserved", f"'{cl.GENERAL_LABEL}' is the name of each category's General folder. "
+                                            "Use another name for the fuel.")
     if entry["key"] in {line.get("key") for line in stored}:
         raise HTTPException(status_code=409, detail="That line already exists. Use the existing line.")
     if len(stored) >= cl.MAX_EVIDENCE_LINES:
@@ -442,6 +447,9 @@ async def rename_fuel(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     old = group[0].level2_label
     names = cl.stored_level2_names(engagement.get("settings"))
+    if cl.folder_name_key(name) == cl.folder_name_key(cl.GENERAL_LABEL) and name != old:
+        raise _refuse(409, "name_reserved", f"'{cl.GENERAL_LABEL}' is the name of each category's General folder. "
+                                            "Use another name for the fuel.")
     if name == old:  # nothing to write, nothing to log
         return {"level2": {"category": category, "level2": level2, "label": old}, "evidenceLevel2Names": names}
     if any(ln.category == category and ln.level2 != level2 and cl.folder_name_key(ln.level2_label) == cl.folder_name_key(name)

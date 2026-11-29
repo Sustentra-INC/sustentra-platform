@@ -279,12 +279,20 @@ class EvidenceTreeService:
                         level2["created_by"], level2["created_at"] = first.created_by, first.created_at
                         level2["created_by_name"] = (
                             (creator_names or {}).get(str(first.created_by)) if first.created_by else None)
+                general_key = cl.general_target(category)
                 categories.append({
-                    "category": category, "label": label, "counts": counts_of([ln.key for ln in in_category]),
+                    "category": category, "label": label,
+                    "counts": counts_of([*(ln.key for ln in in_category), general_key]),
                     "level2s": [{k: level2[k] for k in ("level2", "label", "counts", "lines", "created_by_user", "created_by",
                                              "created_at", "created_by_name") if k in level2}
-                                for level2 in level2s.values()]})
+                                for level2 in level2s.values()],
+                    # The General folder: always there, last, and not a calculation line (its documents feed no
+                    # calculation until they are moved onto a line). Its values are reviewed like any other.
+                    "general": {"key": general_key, "label": cl.GENERAL_LABEL, "kind": "general",
+                                "feedsCalculation": False, "counts": counts_of([general_key]),
+                                "documents": documents(general_key)}})
             in_scope = [ln.key for ln in shown_lines if cl.CATEGORY_SCOPE[ln.category] == scope]
+            in_scope += [cl.general_target(c) for c, _, owner in cl.CATEGORIES if owner == scope]
             scopes.append({"scope": scope, "label": scope_label, "categories": categories,
                            "counts": counts_of(in_scope)})
         folders = cl.stored_folders(engagement.get("settings"))

@@ -51,7 +51,6 @@ BLOCK_SUMMARY = "block:summary"  # Block 1: Summary documents and workbook
 BLOCK_UNASSIGNED = "block:unassigned"  # Block 2: Unassigned documents
 SUPPORTING_UNASSIGNED = "supporting:unassigned"  # Block 3: Unassigned supporting evidence
 ALL_PLACES = "*"  # a move's ``from`` that means every place the document is in (see ``apply_placements``)
-FIXED_TARGETS = frozenset({BLOCK_SUMMARY, BLOCK_UNASSIGNED, SUPPORTING_UNASSIGNED})
 
 SCOPES: tuple[tuple[str, str], ...] = (("s1", "Scope 1"), ("s2", "Scope 2"), ("biogenic", "Biogenic"))
 CATEGORIES: tuple[tuple[str, str, str], ...] = (  # (key, label, scope)
@@ -63,6 +62,22 @@ CATEGORIES: tuple[tuple[str, str, str], ...] = (  # (key, label, scope)
     ("contractual", "Contractual instruments", "s2"),
     ("biogenic", "Biogenic CO₂", "biogenic"),
 )
+# The General folder of each emission category (no specific fuel or gas): a fixed place under the category, always there,
+# listed last. A document filed there is a supporting document like any other (its values are reviewed), but it is not a
+# calculation line: nothing in it feeds a calculation until it is moved onto a line. A value counts only when its document
+# is on a line, so a document moved from a line into General stops counting in its category until it is moved back. The
+# recalculation says so (an open item naming General and the documents) and reports its records under ``unplaced``
+# ("moved_to_another_place"): nothing is dropped without a trace.
+GENERAL_LABEL = "General"
+GENERAL_SUFFIX = ":general"
+
+
+def general_target(category: str) -> str:
+    return f"{category}{GENERAL_SUFFIX}"
+
+
+GENERAL_TARGETS = frozenset(general_target(key) for key, _, _ in CATEGORIES)
+FIXED_TARGETS = frozenset({BLOCK_SUMMARY, BLOCK_UNASSIGNED, SUPPORTING_UNASSIGNED}) | GENERAL_TARGETS
 CATEGORY_LABEL = {key: label for key, label, _ in CATEGORIES}
 CATEGORY_SCOPE = {key: scope for key, _, scope in CATEGORIES}
 ANCHOR_KINDS = ("facility", "vehicle_group", "company")
