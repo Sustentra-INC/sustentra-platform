@@ -61,6 +61,11 @@ class Record:
     index: int
     items: dict[str, Item]
     nulls: dict[str, Item]
+    locate: dict[str, Item] | None = None  # what finds the record (dates, ids); None: ``items`` do
+
+    @property
+    def located_by(self) -> dict[str, Item]:
+        return self.items if self.locate is None else self.locate
 
     def get(self, fields: tuple[str, ...]) -> Item | None:
         for name in fields:
@@ -75,7 +80,7 @@ class Record:
         return None
 
     def day(self, name: str) -> date | None:
-        item = self.items.get(name)
+        item = self.located_by.get(name)
         return parse_date(item.value if item and item.value is not None else (item.raw if item else None))
 
     @property
@@ -84,29 +89,39 @@ class Record:
 
     @property
     def id_tokens(self) -> set[str]:
-        tokens = {norm_id(self.items[f].value if self.items[f].value is not None else self.items[f].raw)
-                  for f in ID_FIELDS if f in self.items}
-        keys = {norm_id(i.record_key) for i in self.items.values() if i.record_key}
-        gas = {norm_refrigerant(self.items["refrigerant_type"].value)} if "refrigerant_type" in self.items else set()
+        found = self.located_by
+        tokens = {norm_id(found[f].value if found[f].value is not None else found[f].raw)
+                  for f in ID_FIELDS if f in found}
+        keys = {norm_id(i.record_key) for i in found.values() if i.record_key}
+        gas = {norm_refrigerant(found["refrigerant_type"].value)} if "refrigerant_type" in found else set()
         return {t for t in tokens if t} | keys | gas
+
+
+def _best_by_field(items: list[Item]) -> tuple[dict[str, Item], dict[str, Item]]:
+    found: dict[str, Item] = {}
+    nulls: dict[str, Item] = {}
+    for item in items:
+        if item.has_value:
+            best = found.get(item.field)
+            if best is None or (item.confidence or 0) > (best.confidence or 0):
+                found[item.field] = item
+        else:
+            nulls.setdefault(item.field, item)
+    return found, nulls
 
 
 def records_of(doc: ExtractedDoc) -> list[Record]:
     grouped: dict[int, list[Item]] = defaultdict(list)
     for item in doc.items:
         grouped[item.record if item.record is not None else 0].append(item)
+    located: dict[int, list[Item]] = defaultdict(list)
+    for item in doc.locators:
+        located[item.record if item.record is not None else 0].append(item)
     out: list[Record] = []
-    for index in sorted(grouped):
-        items: dict[str, Item] = {}
-        nulls: dict[str, Item] = {}
-        for item in grouped[index]:
-            if item.has_value:
-                best = items.get(item.field)
-                if best is None or (item.confidence or 0) > (best.confidence or 0):
-                    items[item.field] = item
-            else:
-                nulls.setdefault(item.field, item)
-        out.append(Record(index, items, nulls))
+    for index in sorted({*grouped, *located}):
+        items, nulls = _best_by_field(grouped.get(index, []))
+        locate = _best_by_field(located[index])[0] if doc.locators else None
+        out.append(Record(index, items, nulls, locate))
     return out
 
 

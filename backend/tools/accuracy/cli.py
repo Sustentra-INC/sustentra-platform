@@ -5,6 +5,7 @@
     python -m backend.tools.accuracy --set NAME DOCS_DIR KEY_CSV   # any other set (repeatable)
     python -m backend.tools.accuracy --ai-record DIR      # real Claude, replies saved (needs credentials)
     python -m backend.tools.accuracy --ai-replay DIR      # recorded replies, no network, deterministic
+    python -m backend.tools.accuracy --ai-independent --ai-record DIR   # AI reads alone, scored against the extractor
     python -m backend.tools.accuracy --sort-misses        # also sort the misses on multi-record files (counts)
     python -m backend.tools.accuracy --write-baseline backend/tests/data/accuracy-baseline.json
 
@@ -22,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from backend.app.services.pipeline_orchestration_service import PipelineOrchestrationService
+from backend.tools.accuracy import independent
 from backend.tools.accuracy.ai_replay import RecordingClaude, ReplayClaude
 from backend.tools.accuracy.keys import KeyCell, read_key
 from backend.tools.accuracy.misses import keyed_multi_record, record_fields, render_sort, sort_misses
@@ -93,14 +95,44 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     mode.add_argument("--rules-only", action="store_true", help="rule readers only: free, offline, deterministic (default)")
     mode.add_argument("--ai-replay", type=Path, metavar="DIR", help="AI on, answered from replies recorded in DIR")
     mode.add_argument("--ai-record", type=Path, metavar="DIR", help="AI on, real Claude; replies saved to DIR")
+    parser.add_argument("--ai-independent", action="store_true",
+                        help="score the AI's independent whole-document read against the extractor (needs --ai-record or --ai-replay)")
     parser.add_argument("--sort-misses", action="store_true",
                         help="sort each miss on a multi-record file: not_printed, printed_missed or elsewhere (counts)")
     parser.add_argument("--write-baseline", type=Path, metavar="FILE", help="write aggregate counts only to FILE")
     return parser.parse_args(argv)
 
 
+def run_independent(args: argparse.Namespace, sets: list[tuple[str, Path, Path]], client: ReplayClaude | RecordingClaude,
+                    mode: str) -> int:
+    rules, _ = build_service(None)
+    ai, ledger, timer, clock = independent.build_ai(client)
+    summaries = {name: independent.run_set(name, docs, key, rules, ai, ledger, timer, clock) for name, docs, key in sets}
+    args.out.mkdir(parents=True, exist_ok=True)
+    payload = {"mode": f"{mode}+independent", "ai_mode": independent.AI_MODE,
+               "ai_mode_note": independent.AI_MODE_NOTE, "reason_per_value": independent.reason_per_value(), "sets": summaries}
+    (args.out / "independent_scores.json").write_text(json.dumps(payload, indent=1, sort_keys=True), encoding="utf-8")
+    markdown = independent.render_markdown(summaries, mode)
+    (args.out / "independent_report.md").write_text(markdown, encoding="utf-8")
+    print(markdown)
+    print(f"Reports written to {args.out}")
+    misses = client.misses if isinstance(client, ReplayClaude) else None
+    if misses:
+        print(f"{len(misses)} AI request(s) had no recorded reply: re-record with --ai-record {args.ai_replay}", file=sys.stderr)
+        return 2
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+    if args.ai_independent and args.ai_record is None and args.ai_replay is None:
+        print("--ai-independent needs --ai-record DIR (real AI, replies saved) or --ai-replay DIR (recorded replies)",
+              file=sys.stderr)
+        return 2
+    if args.ai_independent and (args.write_baseline or args.sort_misses):
+        print("--ai-independent writes its own report; it cannot be combined with --write-baseline or --sort-misses",
+              file=sys.stderr)
+        return 2
     sets = [(n, Path(d), Path(k)) for n, d, k in args.sets] if args.sets else discover_sets(args.downloads)
     if args.only:
         sets = [s for s in sets if s[0] in args.only]
@@ -128,6 +160,10 @@ def main(argv: list[str] | None = None) -> int:
             mode = "ai-replay"
         else:
             from backend.app.adapters.llm.factory import get_llm
+            if settings.ai_provider == "anthropic" and settings.anthropic_api_key is None:  # presence only: never read
+                print("cannot record: ANTHROPIC_API_KEY is not set in this terminal. Run  read -rs ANTHROPIC_API_KEY "
+                      "&& export ANTHROPIC_API_KEY  first (paste the key at the hidden prompt).", file=sys.stderr)
+                return 2
             real = get_llm(settings.model_copy(update={"ai_suggestions_enabled": True}))
             if real is None:
                 print("cannot record: no AI credentials configured (ANTHROPIC_API_KEY / Bedrock)", file=sys.stderr)
@@ -136,6 +172,9 @@ def main(argv: list[str] | None = None) -> int:
             client = RecordingClaude(real, args.ai_record)
             mode = "ai-record"
 
+    if args.ai_independent:
+        assert client is not None
+        return run_independent(args, sets, client, mode)
     service, org_id = build_service(client)
     summaries = {name: score_set(name, docs, key, service, org_id, sort=args.sort_misses) for name, docs, key in sets}
 

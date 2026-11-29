@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import time
 import uuid
 from collections.abc import Iterable
 from dataclasses import asdict
@@ -84,9 +85,13 @@ class RecordingClaude(LlmClient):
         return self._inner.model
 
     def structured(self, *, system: str, content: Any, output_type: type[ModelT], max_tokens: int) -> StructuredReply[ModelT]:
+        began = time.monotonic()
         reply = self._inner.structured(system=system, content=content, output_type=output_type, max_tokens=max_tokens)
+        elapsed = round(time.monotonic() - began, 3)
         key = request_key(self._inner.model, system, _plain(content), output_type)
-        (self._dir / f"{key}.json").write_text(json.dumps(_dump(reply), indent=1, sort_keys=True), encoding="utf-8")
+        # ``duration_s`` is extra: replay ignores it except to report how long the call took when it was recorded.
+        (self._dir / f"{key}.json").write_text(
+            json.dumps({**_dump(reply), "duration_s": elapsed}, indent=1, sort_keys=True), encoding="utf-8")
         self.recorded += 1
         return reply
 
@@ -100,6 +105,7 @@ class ReplayClaude(LlmClient):
         self._provider: AiProvider = provider
         self.misses: list[str] = []
         self.replayed = 0
+        self.last_duration_s = 0.0  # how long the last replayed call took when recorded (0 when not recorded)
 
     @property
     def provider(self) -> AiProvider:
@@ -116,7 +122,9 @@ class ReplayClaude(LlmClient):
             self.misses.append(key[:12])
             raise LookupError(f"no recorded AI reply for request {key[:12]}: re-record with --ai-record")
         self.replayed += 1
-        return _load(json.loads(path.read_text(encoding="utf-8")), output_type)
+        data = json.loads(path.read_text(encoding="utf-8"))
+        self.last_duration_s = float(data.get("duration_s") or 0.0)
+        return _load(data, output_type)
 
 
 def _plain(content: str | Iterable[Any]) -> Any:
