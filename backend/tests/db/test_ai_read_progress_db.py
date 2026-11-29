@@ -1,0 +1,235 @@
+"""Migration 0038 on the real database, as ``app_user``: the saved progress of Sustentra's AI reads (``s1_ai_reads``)
+isolated per organization by RLS, the claim and commit fences under real concurrency, the checks that keep a row
+honest, and a long document read across several passes on the real store (no live AI call: a fake client).
+
+Needs TEST_DATABASE_URL (owner, for seeding) and TEST_APP_DATABASE_URL (app_user); skipped locally without them."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import threading
+import uuid
+from collections.abc import Awaitable, Callable, Iterator
+from typing import Any
+
+import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.engine import Engine
+
+from backend.app.core.db import to_sync_url
+from backend.app.core.s1_scope import S1Scope, scoped
+from backend.app.repositories.ai_read_repository import AiReadRepository
+from backend.app.services import ai_read_progress as arp
+from backend.app.services.ai_extraction import AiExtraction
+from backend.tests.services.test_ai_extraction import TARGETS, TYPE, candidate, result, settings
+from backend.tests.services.test_resume_long_reads import LINES, Scripted, answer
+from backend.tests.services.test_whole_document_reads import Ledger, parsed
+
+asyncpg = pytest.importorskip("asyncpg")
+
+ADMIN_URL = os.environ.get("TEST_DATABASE_URL")
+APP_URL = os.environ.get("TEST_APP_DATABASE_URL")
+
+pytestmark = pytest.mark.skipif(
+    not (ADMIN_URL and APP_URL), reason="TEST_DATABASE_URL / TEST_APP_DATABASE_URL not set"
+)
+
+ORG_A = uuid.UUID("aaaaaaaa-0000-0000-0000-0000000038a1")
+ORG_B = uuid.UUID("bbbbbbbb-0000-0000-0000-0000000038b2")
+
+
+def run(fn: Callable[..., Awaitable[Any]], *args: Any) -> Any:
+    return asyncio.run(fn(*args))
+
+
+async def _admin(sql: str, *args: Any) -> Any:
+    conn = await asyncpg.connect(ADMIN_URL)
+    try:
+        return await conn.fetch(sql, *args)
+    finally:
+        await conn.close()
+
+
+async def _seed() -> None:
+    await _admin("TRUNCATE users, organizations CASCADE")  # cascades to s1_ai_reads
+    await _admin("INSERT INTO organizations (id, name, slug) VALUES ($1, 'Org A', 'reads-org-a'), "
+                 "($2, 'Org B', 'reads-org-b')", ORG_A, ORG_B)
+
+
+@pytest.fixture(autouse=True)
+def seeded() -> None:
+    run(_seed)
+
+
+@pytest.fixture
+def engine() -> Iterator[Engine]:
+    engine = create_engine(to_sync_url(APP_URL or ""), pool_size=6, max_overflow=0)
+    try:
+        yield engine
+    finally:
+        engine.dispose()
+
+
+def open_read(repo: AiReadRepository, org: uuid.UUID = ORG_A, run_id: str = "RUN-1", total: int = 6,
+              feature: str = "extraction", digest: str = "d", document: str = "DOC-1") -> Any:
+    return repo.open(org_id=str(org), engagement_id="ENG-1", run_id=run_id, document_id=document, feature=feature,
+                     digest=digest, parts_total=total, header="Document header")
+
+
+def test_a_read_is_opened_once_and_its_header_and_parts_are_kept(engine: Engine) -> None:
+    repo = AiReadRepository(engine)
+    first = open_read(repo)
+    assert (first.parts_done, first.status, first.passes, first.header) == (0, "reading", 1, "Document header")
+    assert repo.claim_part(first, 1, "w1", 60)
+    assert repo.commit_part(first, 1, "w1", {"found": [{"field": "a", "n": 1}], "dropped": {"x": 2}}, 4_000)
+    again = open_read(repo)
+    assert (again.parts_done, again.passes, again.cost_microusd) == (1, 2, 4_000)
+    assert again.parts == ({"found": [{"field": "a", "n": 1}], "dropped": {"x": 2}},)
+
+
+def test_only_the_next_part_can_be_claimed_and_a_live_claim_blocks_others(engine: Engine) -> None:
+    repo = AiReadRepository(engine)
+    state = open_read(repo)
+    assert not repo.claim_part(state, 2, "w1", 60)  # not the next part
+    assert repo.claim_part(state, 1, "w1", 60)
+    assert not repo.claim_part(state, 1, "w2", 60)  # held by w1
+    assert repo.claim_part(state, 1, "w1", 60)  # the holder may take it again
+    assert not repo.commit_part(state, 1, "w2", {}, 0)  # fenced: not w2's
+    assert repo.commit_part(state, 1, "w1", {}, 0)
+    assert not repo.commit_part(state, 1, "w1", {}, 0)  # kept once
+    assert repo.claim_part(state, 2, "w2", 60)
+
+
+def test_a_claim_that_ran_out_is_free_for_the_next_pass(engine: Engine) -> None:
+    repo = AiReadRepository(engine)
+    state = open_read(repo)
+    assert repo.claim_part(state, 1, "dead", 0.2)
+    assert not repo.claim_part(state, 1, "alive", 60)
+    run(_admin, "UPDATE s1_ai_reads SET claim_expires_at = now() - interval '1 second'")  # its lease ran out
+    assert repo.claim_part(state, 1, "alive", 60)
+    assert not repo.commit_part(state, 1, "dead", {}, 0)  # the dead pass can no longer commit
+    assert repo.commit_part(state, 1, "alive", {}, 0)
+
+
+def test_many_workers_racing_for_a_part_exactly_one_wins(engine: Engine) -> None:
+    repo = AiReadRepository(engine)
+    state = open_read(repo)
+    barrier, wins = threading.Barrier(6), []
+
+    def worker(n: int) -> None:
+        barrier.wait()
+        if repo.claim_part(state, 1, f"w{n}", 60):
+            wins.append(n)
+
+    threads = [threading.Thread(target=worker, args=(n,)) for n in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=30)
+    assert len(wins) == 1
+
+
+def test_the_last_commit_completes_the_read_and_finish_never_changes_an_ended_one(engine: Engine) -> None:
+    repo = AiReadRepository(engine)
+    state = open_read(repo, total=2)
+    for index in (1, 2):
+        assert repo.claim_part(state, index, "w", 60) and repo.commit_part(state, index, "w", {}, 1)
+    done = open_read(repo, total=2)
+    assert (done.status, done.parts_done) == ("complete", 2)
+    assert not repo.finish(done, "w", "stopped", "limit")  # already complete
+    other = open_read(repo, run_id="RUN-2", total=5)
+    assert repo.finish(other, "w", "stopped", "limit")
+    assert open_read(repo, run_id="RUN-2", total=5).stop_reason == "limit"
+    assert not repo.claim_part(other, 1, "w", 60)  # a stopped read is never claimed again
+
+
+def test_a_changed_input_starts_the_read_again(engine: Engine) -> None:
+    repo = AiReadRepository(engine)
+    state = open_read(repo)
+    assert repo.claim_part(state, 1, "w", 60) and repo.commit_part(state, 1, "w", {"found": []}, 5)
+    changed = open_read(repo, digest="another text")
+    assert (changed.parts_done, changed.parts, changed.cost_microusd, changed.status) == (0, (), 0, "reading")
+    resized = open_read(repo, digest="another text", total=9)
+    assert (resized.parts_done, resized.parts_total) == (0, 9)
+
+
+def test_the_run_ending_closes_its_open_reads(engine: Engine) -> None:
+    repo = AiReadRepository(engine)
+    open_read(repo, feature="routing", total=2)
+    open_read(repo, feature="extraction", total=6)
+    assert repo.end_reading(str(ORG_A), "RUN-1", "ended") == 2
+    assert repo.end_reading(str(ORG_A), "RUN-1", "ended") == 0
+    assert repo.end_reading(str(ORG_B), "RUN-1", "ended") == 0  # another organization's call changes nothing
+
+
+def test_another_organization_sees_and_changes_nothing(engine: Engine) -> None:
+    repo = AiReadRepository(engine)
+    open_read(repo, org=ORG_A)
+    with scoped(S1Scope.tenant(ORG_B)):
+        assert repo.summaries_by_runs(["RUN-1"]) == {}
+        assert repo.summaries_by_documents(["DOC-1"]) == {}
+    with scoped(S1Scope.tenant(ORG_A)):
+        assert [s.run_id for s in repo.summaries_by_runs(["RUN-1"])["RUN-1"]] == ["RUN-1"]
+        assert "DOC-1" in repo.summaries_by_documents(["DOC-1"])
+    foreign = open_read(repo, org=ORG_A)
+    from dataclasses import replace
+
+    other_org = replace(foreign, org_id=str(ORG_B))  # a caller of another organization naming this run
+    assert not repo.claim_part(other_org, 1, "w", 60)
+    assert repo.claim_part(foreign, 1, "w", 60)
+
+
+def test_the_database_refuses_a_row_that_says_more_than_it_has(engine: Engine) -> None:
+    repo = AiReadRepository(engine)
+    open_read(repo)
+    for statement in ("UPDATE s1_ai_reads SET parts_done = 3",  # more parts done than kept
+                      "UPDATE s1_ai_reads SET status = 'stopped'",  # stopped with no reason
+                      "UPDATE s1_ai_reads SET status = 'bogus'",
+                      "UPDATE s1_ai_reads SET feature = 'other'"):
+        with pytest.raises(asyncpg.exceptions.CheckViolationError):
+            run(_admin, statement)
+
+
+def test_the_app_role_cannot_delete_or_truncate_progress(engine: Engine) -> None:
+    open_read(AiReadRepository(engine))
+
+    async def delete(conn: Any) -> None:
+        await conn.execute("DELETE FROM s1_ai_reads")
+
+    async def as_app() -> None:
+        conn = await asyncpg.connect(APP_URL)
+        try:
+            async with conn.transaction():
+                await conn.execute("SELECT set_config('app.tenant_id', $1, true)", str(ORG_A))
+                await delete(conn)
+        finally:
+            await conn.close()
+
+    with pytest.raises(asyncpg.exceptions.InsufficientPrivilegeError):
+        run(as_app)
+
+
+def test_a_long_document_is_read_across_passes_on_the_real_store(engine: Engine) -> None:
+    repo, ledger = AiReadRepository(engine), Ledger()
+    scope = arp.ReadScope(repo, str(ORG_A), "ENG-1", "RUN-1", "DOC-1")
+    single = AiExtraction(settings=settings(ai_window_pages=5), client_factory=lambda s: Scripted(answer),
+                          ledger=Ledger(), clock=lambda: 0.0).assist(
+        parser_output=parsed(LINES), extraction_result=result(candidate("activity_quantity")),
+        extraction_targets=TARGETS, canonical_type_id=TYPE, file_name="bundle.pdf", org_id=str(ORG_A),
+        engagement_id="ENG-1", started=0.0)
+    calls = 0
+    for _ in range(10):
+        claude = Scripted(answer)
+        service = AiExtraction(settings=settings(ai_window_pages=5), client_factory=lambda s: claude, ledger=ledger,
+                               clock=lambda: 0.0 if len(claude.calls) < 2 else 10_000.0)
+        outcome = service.assist(parser_output=parsed(LINES), extraction_result=result(candidate("activity_quantity")),
+                                 extraction_targets=TARGETS, canonical_type_id=TYPE, file_name="bundle.pdf",
+                                 org_id=str(ORG_A), engagement_id="ENG-1", started=0.0, progress=scope)
+        calls += len(claude.calls)
+        if not outcome.reading:
+            break
+    assert calls == 6 and len(ledger.rows) == 6
+    assert outcome.result == single.result and outcome.warnings == single.warnings  # JSON round trip included
+    row = run(_admin, "SELECT status, parts_done, parts_total, passes FROM s1_ai_reads WHERE run_id = 'RUN-1'")[0]
+    assert (row["status"], row["parts_done"], row["parts_total"], row["passes"]) == ("complete", 6, 6, 3)

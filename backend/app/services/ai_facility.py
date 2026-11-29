@@ -38,6 +38,7 @@ import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, model_validator
@@ -47,7 +48,7 @@ from backend.app.adapters.llm.base import LlmClient
 from backend.app.core.config import Settings, get_settings
 from backend.app.core.db import tenant_transaction
 from backend.app.core.s1_scope import S1Scope
-from backend.app.services import ai_read_cache
+from backend.app.services import ai_read_cache, ai_read_progress
 from backend.app.services import document_parts as dp
 from backend.app.services.ai_reason import NO_REASON, clean_reason
 from backend.app.services.ai_locator import DocumentLine, NotLocated, document_lines, locate_quote, norm
@@ -246,16 +247,19 @@ class AiFacility:
     def suggest(self, *, parser_output: Mapping[str, Any], extraction_result: Mapping[str, Any],
                 canonical_type_id: str | None, file_name: str, org_id: str | None,
                 engagement_id: str, document_id: str | None = None,
-                warnings: list[str] | None = None, deadline: dp.Deadline | None = None) -> FacilitySuggestion | None:
+                warnings: list[str] | None = None, deadline: dp.Deadline | None = None,
+                progress: ai_read_progress.ReadScope | None = None) -> FacilitySuggestion | None:
         """A verified suggestion, or None. Never raises. A read stopped in the document adds its
-        ``ai_read_in_part`` warning to ``warnings``."""
+        ``ai_read_in_part`` warning to ``warnings``. ``progress``: the run's saved-progress scope (the reader): a
+        read out of time keeps its parts and goes on in the next pass, adding ``ai_reading`` instead (RD-1)."""
 
         settings = self.settings
         if not settings.ai_suggestions_enabled or not org_id or extraction_result.get("halt_reason"):
             return None
         try:
             return self._suggest(settings, parser_output, extraction_result, canonical_type_id, file_name, org_id,
-                                 engagement_id, document_id, warnings if warnings is not None else [], deadline)
+                                 engagement_id, document_id, warnings if warnings is not None else [], deadline,
+                                 progress)
         except Exception as exc:  # the pipeline goes on without it; the type only is logged
             logger.warning("ai facility: failed (%s)", type(exc).__name__)
             return None
@@ -263,7 +267,8 @@ class AiFacility:
     def _suggest(self, settings: Settings, parser_output: Mapping[str, Any], extraction_result: Mapping[str, Any],
                  canonical_type_id: str | None, file_name: str, org_text: str,
                  engagement_id: str, document_id: str | None, warnings: list[str],
-                 deadline: dp.Deadline | None = None) -> FacilitySuggestion | None:
+                 deadline: dp.Deadline | None = None,
+                 progress: ai_read_progress.ReadScope | None = None) -> FacilitySuggestion | None:
         facilities, company = self._facilities_for(org_text, engagement_id)
         decided = self._decided_for(org_text, engagement_id, document_id) if document_id else None
         if not needs_facility(canonical_type_id, extraction_result.get("items") or [], facilities, company, decided):
@@ -281,26 +286,53 @@ class AiFacility:
         org_id = uuid.UUID(org_text)
         ledger = self._ledger or DbLedger(feature=FEATURE)
         spend = dp.Spend(ledger, org_id, settings.ai_monthly_cap_usd)
-        if spend.reached(fresh=False):
-            return None
+        capped = spend.reached(fresh=False)
         try:
             engagement_uuid: uuid.UUID | None = uuid.UUID(engagement_id)
         except ValueError:
             engagement_uuid = None
         document = document_id or str(parser_output.get("document_id") or "") or None
-        # A document with no text is still asked once, with its file name only.
-        parts = dp.iter_parts(lines, max_chars=dp.part_chars(settings.ai_part_tokens, RESERVED_TOKENS)) if lines \
-            else iter([dp.Part(1, (), 0, 0, 0)])
+        max_chars = dp.part_chars(settings.ai_part_tokens, RESERVED_TOKENS)
+
+        def make_parts() -> Any:
+            # A document with no text is still asked once, with its file name only.
+            return dp.iter_parts(lines, max_chars=max_chars) if lines else iter([dp.Part(1, (), 0, 0, 0)])
+
+        log = ai_read_progress.open_log(progress, ai_read_progress.FACILITY,
+                                        ai_read_cache.digest(FEATURE, settings, ["parts", shown, max_chars]),
+                                        sum(1 for _ in make_parts()))
+        if capped and (log is None or log.done_at_open == 0):
+            if log is not None:
+                log.stop(ai_read_progress.LIMIT)
+            return None
         candidates: list[tuple[FacilitySuggestion, Any]] = []  # each part's verified site, with its reply
         not_read: str | None = None
         reason = dp.LIMIT_REASON
         read = 0
-        for part in parts:
-            if read and spend.reached():
-                not_read = dp.not_read(lines, part)
+        reading = False
+        busy = False
+        for part in make_parts():
+            if log is not None and part.index <= log.done_at_open:  # read by an earlier pass: not asked again
+                saved = _saved_candidate(log.parts[part.index - 1])
+                if saved is not None:
+                    candidates.append(saved)
+                read += 1
+                continue
+            if log is not None and log.closed:  # an earlier pass ended the read (the limit, a failed call)
+                not_read = dp.not_read(lines, part) if lines else None
+                reason = dp.STOP_REASONS.get(str(log.stop_reason), dp.LIMIT_REASON)
+                break
+            if (read and spend.reached()) or (not read and capped):
+                not_read = dp.not_read(lines, part) if lines else None
+                if log is not None:
+                    log.stop(ai_read_progress.LIMIT)
                 break
             if deadline is not None and not deadline.allows(CALL_WORST_CASE_S):
                 not_read, reason = (dp.not_read(lines, part) if lines else None), dp.TIME_REASON  # inline: the upload
+                reading = log is not None  # a read that is kept goes on in the next pass instead
+                break
+            if log is not None and not log.claim(part.index):  # another worker holds this part
+                not_read, reading, busy = (dp.not_read(lines, part) if lines else None), True, True
                 break
             try:
                 reply = client.structured(system=system_prompt(), content=render(facilities, file_name, part.lines),
@@ -308,6 +340,8 @@ class AiFacility:
             except Exception as exc:  # network, auth, rate limit: no reply, nothing to record
                 logger.warning("ai facility: Claude call failed (%s)", type(exc).__name__)
                 not_read, reason = (dp.not_read(lines, part) if lines else None), dp.FAILED_REASON
+                if log is not None:
+                    log.stop(ai_read_progress.FAILED)
                 break
             ledger.record(org_id=org_id, engagement_id=engagement_uuid, provider=client.provider, reply=reply,
                           document_id=document)
@@ -317,18 +351,48 @@ class AiFacility:
                         len(part.lines), reply.cost_microusd)
             if reply.outcome != "ok" or reply.output is None:
                 not_read, reason = (dp.not_read(lines, part) if lines else None), dp.FAILED_REASON
+                if log is not None:
+                    log.stop(ai_read_progress.FAILED)
                 break
             # The quote is found in this part, and "points two ways" looks at this part: across parts, every site
             # read is kept as a candidate (``decide``), so the reviewer sees all of them.
             found = verified(reply.output, facilities, file_name, part.lines, company)
+            if log is not None and not log.commit(part.index, _pack_candidate(found, reply),
+                                                  int(getattr(reply, "cost_microusd", 0) or 0)):
+                not_read, reading, busy = (dp.not_read(lines, part) if lines else None), True, True  # claim lost
+                break
             if found is not None:
                 candidates.append((found, reply))
+        if reading:  # the decision waits for the rest of the read: the next pass makes it
+            warnings.append(dp.reading(not_read or "the rest of the document", busy=busy))
+            return None
         if not_read is not None:  # stopped in the document (or, out of time, before it): said, never silent
             warnings.append(dp.read_in_part(not_read, reason))
         verdict = decide(candidates, not_read)
         if not_read is None and read:  # a whole read is kept for the document the same text becomes
             ai_read_cache.store(org_text, FEATURE, key, verdict.as_record() if verdict else {"none": True})
         return verdict
+
+
+def _pack_candidate(found: FacilitySuggestion | None, reply: Any) -> dict[str, Any]:
+    """One part's verified site (or none) as saved progress, with what ``decide`` takes from the reply."""
+
+    return {"found": None if found is None else {
+                "facility_id": found.facility_id, "quote": found.quote, "source": found.source,
+                "page_number": found.page_number},
+            "reason": str(getattr(reply.output, "reason", "") or ""), "model": reply.model or None}
+
+
+def _saved_candidate(entry: Mapping[str, Any]) -> tuple[FacilitySuggestion, Any] | None:
+    data = entry.get("found")
+    if not isinstance(data, Mapping):
+        return None
+    page = data.get("page_number")
+    found = FacilitySuggestion(str(data["facility_id"]), str(data.get("quote") or ""),
+                               "line" if data.get("source") == "line" else "file_name",
+                               page if isinstance(page, int) else None)
+    return found, SimpleNamespace(output=SimpleNamespace(reason=str(entry.get("reason") or "")),
+                                  model=entry.get("model"))
 
 
 def _from_record(record: Mapping[str, Any]) -> FacilitySuggestion:

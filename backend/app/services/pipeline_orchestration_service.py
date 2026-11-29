@@ -21,6 +21,7 @@ from backend.app.repositories.extraction_result_repository import InMemoryExtrac
 from backend.app.services.ai_extraction import AiExtraction
 from backend.app.services.ai_facility import AiFacility
 from backend.app.core.config import get_settings
+from backend.app.services import ai_read_progress
 from backend.app.services import document_parts as dp
 from backend.app.services.ai_routing import AiRouting, RoutingResult
 from backend.app.services.document_parts import READ_IN_PART
@@ -129,6 +130,7 @@ class PipelineOrchestrationService:
         ai_routing: Any | None = None,
         ai_extraction: Any | None = None,
         ai_facility: Any | None = None,
+        ai_progress_store: Any | None = None,
     ) -> None:
         # Claude routing (system 1): a no-op unless AI_SUGGESTIONS_ENABLED and the gate allow it.
         self._ai_routing = ai_routing or AiRouting()
@@ -136,6 +138,9 @@ class PipelineOrchestrationService:
         self._ai_extraction = ai_extraction or AiExtraction()
         # Claude's facility suggestion for a bill that names none (EXT-026): a suggestion only, never a placement.
         self._ai_facility = ai_facility or AiFacility()
+        # Where a queued read keeps the progress of its AI reads, so a long document is read across reader passes (RD-1).
+        # None: the default store (Postgres, when S1_STORE is not jsonl).
+        self._ai_progress_store = ai_progress_store
         self._parser_service = parser_service or ParserService()
         self._classification_service = classification_service or ClassificationService()
 
@@ -165,6 +170,25 @@ class PipelineOrchestrationService:
     @staticmethod
     def _default_id_factory(prefix: str, seed: str) -> str:
         return f"{prefix}::{seed}::{uuid4().hex[:12]}"
+
+    @property
+    def progress_store(self) -> Any:
+        """The store the AI reads keep their progress in (None: nothing is kept and every read is one pass)."""
+
+        return self._ai_progress_store if self._ai_progress_store is not None else ai_read_progress.default_store()
+
+    def _read_scope(self, org_id: str | None, engagement_id: str, processing_run_id: str, document_id: str,
+                    persist_run: bool) -> ai_read_progress.ReadScope | None:
+        """Where this read keeps the progress of its AI reads: only the background reader (queued) resumes, and only
+        a read that is recorded (``persist_run``) with an organization and a store to keep it in."""
+
+        settings = getattr(self._ai_routing, "settings", None) or get_settings()
+        if not org_id or not persist_run or not ai_read_progress.resumable(settings):
+            return None
+        store = self.progress_store
+        if store is None:
+            return None
+        return ai_read_progress.ReadScope(store, str(org_id), str(engagement_id), processing_run_id, document_id)
 
     def process_local_document(
         self,
@@ -212,6 +236,8 @@ class PipelineOrchestrationService:
         # One time budget for the run's AI reads (type, values, facility), counted from its start.
         ai_deadline = dp.deadline_for(getattr(self._ai_routing, "settings", None) or get_settings(), started,
                                       time.monotonic)
+        read_scope = self._read_scope(org_id, engagement_id, resolved_processing_run_id, resolved_document_id,
+                                      persist_run)
         created_at = self._clock()
         stage_statuses = PipelineStageStatuses()
         warnings: list[str] = []
@@ -493,7 +519,7 @@ class PipelineOrchestrationService:
                 else:
                     routed = (
                         self._route(parser_output, org_id, engagement_id, include_optional, include_deprecated,
-                                    deadline=ai_deadline)
+                                    deadline=ai_deadline, progress=read_scope)
                         if classification_status in AI_ROUTING_STATUSES
                         else None
                     )
@@ -512,6 +538,11 @@ class PipelineOrchestrationService:
                             f"Sustentra's AI suggested {canonical_type_id} from the document; the rules could not place "
                             "this document. Confirm the type."
                         )
+                    elif routed is not None and routed.reading:
+                        # Sustentra's AI is still reading the document to name its type (a long one, read across
+                        # reader passes): nothing is decided or halted yet; the run says so and the next pass goes on.
+                        canonical_type_id = None
+                        canonical_type_source = "none"
                     else:
                         canonical_type_id = None
                         canonical_type_source = "none"
@@ -596,6 +627,7 @@ class PipelineOrchestrationService:
                     "classification_result": classification_result,
                     "extraction_targets": extraction_targets,
                     "extraction_result": extraction_result,
+                    **self._reading_marker(warnings, halt_reason),
                 }
 
             if extraction_targets:
@@ -634,22 +666,25 @@ class PipelineOrchestrationService:
                         gap_targets=lambda: self._get_target_service().get_targets_for_canonical_type(
                             canonical_type_id, include_deprecated=include_deprecated, include_ai_only=True
                         ),
+                        progress=read_scope,
                     )
                     extraction_result = assist.result
                     warnings.extend(assist.warnings)
                     warnings.extend(str(note) for note in extraction_result.get("notes") or [])
-                    suggestion = self._ai_facility.suggest(
+                    # The facility read waits while the values are still being read (what it looks at is the values'
+                    # result): the next pass makes it.
+                    suggestion = None if getattr(assist, "reading", False) else self._ai_facility.suggest(
                         parser_output=parser_output, extraction_result=extraction_result,
                         canonical_type_id=canonical_type_id, file_name=resolved_file_name, org_id=org_id,
                         engagement_id=engagement_id, document_id=resolved_document_id, warnings=warnings,
-                        deadline=ai_deadline)
+                        deadline=ai_deadline, **({"progress": read_scope} if read_scope is not None else {}))
                     if suggestion is not None:
                         extraction_result = {**extraction_result, "facility_suggestion": suggestion.as_record()}
             else:
                 stage_statuses.candidate_generation = "skipped"
                 overall_status = "partial"
-            if overall_status == "completed" and any(str(w).startswith(READ_IN_PART) for w in warnings):
-                overall_status = "partial"  # an AI read (type, values, facility) stopped in the document
+            if overall_status == "completed" and any(str(w).startswith((READ_IN_PART, dp.READING)) for w in warnings):
+                overall_status = "partial"  # an AI read (type, values, facility) stopped in the document, or goes on
 
             run = self._build_pipeline_run(
                 pipeline_run_id=resolved_pipeline_run_id,
@@ -680,6 +715,7 @@ class PipelineOrchestrationService:
                 "classification_result": classification_result,
                 "extraction_targets": extraction_targets,
                 "extraction_result": extraction_result,
+                **self._reading_marker(warnings, halt_reason),
             }
         except Exception as exc:
             errors.append(f"Pipeline orchestration failed: {exc}")
@@ -1085,8 +1121,20 @@ class PipelineOrchestrationService:
             del dumped["ai_routing"]  # a run Claude did not read is stored exactly as before
         return dumped
 
+    @staticmethod
+    def _reading_marker(warnings: list[str], halt_reason: dict[str, str] | None) -> dict[str, bool]:
+        """``{"ai_reading": True}`` when an AI read of the document stopped for time and its progress is kept, so
+        the reader's next pass goes on (the run is queued again, no attempt used). Never with a halt: a halted
+        document has nothing more to read."""
+
+        if halt_reason is None and any(str(w).startswith(dp.READING) for w in warnings):
+            return {"ai_reading": True,
+                    **({"ai_busy": True} if any(dp.BUSY_NOTE in str(w) for w in warnings) else {})}
+        return {}
+
     def _route(self, parser_output: dict, org_id: str | None, engagement_id: str, include_optional: bool,
-               include_deprecated: bool, quick: bool = False, deadline: Any = None) -> RoutingResult:
+               include_deprecated: bool, quick: bool = False, deadline: Any = None,
+               progress: Any = None) -> RoutingResult:
         """Claude's suggestion for the document's type (a no-op, ``off``, when AI is not enabled)."""
 
         def has_targets(type_id: str) -> bool:
@@ -1096,6 +1144,8 @@ class PipelineOrchestrationService:
         extra: dict[str, Any] = {"quick": True} if quick else {}  # only the optional double-check asks for the quick client
         if deadline is not None:
             extra["deadline"] = deadline
+        if progress is not None and not quick:
+            extra["progress"] = progress
         result: RoutingResult = self._ai_routing.suggest(
             parser_output, org_id=org_id, engagement_id=engagement_id, has_targets=has_targets, **extra)
         return result
