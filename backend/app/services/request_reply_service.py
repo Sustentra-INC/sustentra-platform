@@ -64,11 +64,13 @@ class Author:
 def author_for(user: CurrentUser, engagement: Mapping[str, Any]) -> Author:
     """Who a reply from ``user`` on ``engagement`` is written as, or the refusal. The one place that decides who may post
     (the routes already required the s1 writer role and an open engagement of the caller's organization). The client
-    role (BE-8) is added here: a client user posts as ``client`` on the engagements they are a client of."""
+    role (BE-8) is the second branch: a client user posts as ``client``. That the engagement is one they hold a live
+    client membership of is checked before this runs (the portal's guard, and ``engagements._visible``)."""
 
     if user.org_id is None or str(user.org_id) != str(engagement["org_id"]):
         raise ReplyError(403, "forbidden")  # a provider admin reads; support never speaks for a team
-    return Author(kind=rs.TEAM, user_id=user.id, name=actor_of(user).name[:200])
+    kind = rs.CLIENT if user.role == "client" else rs.TEAM
+    return Author(kind=kind, user_id=user.id, name=actor_of(user).name[:200])
 
 
 # --- validation ----------------------------------------------------------------------

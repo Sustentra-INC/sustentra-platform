@@ -162,6 +162,8 @@ async def change_role(db: AsyncSession, actor: Actor, org_id: str, user_id: str,
     org = await _org(db, org_id)
     admins = await _lock_active_admins(db, org["id"])
     user = await _user(db, org["id"], user_id, lock=True)
+    if user["role"] == "client":  # BE-8: a client user is a client: invite them again as a team user, never promote
+        raise HTTPException(status_code=409, detail="A client user's role cannot be changed.")
     if user["role"] == role:
         return user
     if user["role"] == "org_admin":  # a demotion

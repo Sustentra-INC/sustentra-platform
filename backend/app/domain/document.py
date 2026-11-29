@@ -24,3 +24,6 @@ class Document(BaseModel):
     # after a dropped connection finds this document instead of storing a second copy. None = an
     # older client (or a document made some other way).
     client_upload_id: str | None = None
+    # BE-8: the file came through the client portal (a client user uploaded it), not from the audit team.
+    # Set by the server from the signed-in user's role, never from a request field.
+    uploaded_by_client: bool = False

@@ -24,7 +24,7 @@ from backend.app.api.engagement_access import require_engagement_access
 from backend.app.api.s1_access import s1_reader, s1_writer
 from backend.app.core.auth import CurrentUser
 from backend.app.core.db import get_db_session
-from backend.app.services import engagement_member_service, engagement_service
+from backend.app.services import client_portal_service, engagement_member_service, engagement_service
 from backend.app.services.calculation_lines import assign_group_ids, check_new_lines
 from backend.app.services.engagement_recalculation_service import (
     setup_facilities,
@@ -157,6 +157,14 @@ def _out(row: dict[str, Any]) -> "EngagementResponse":
     """The engagement as the API answers: old settings shapes read as the new ones (BE-1)."""
 
     return EngagementResponse(**{**row, "settings": present_settings(row.get("settings"), row["id"])})
+
+
+async def _out_with_portal(db: AsyncSession, row: dict[str, Any]) -> "EngagementResponse":
+    """``_out`` plus each client contact's derived ``portal`` status (BE-8): read from the memberships, never stored."""
+
+    out = _out(row)
+    await client_portal_service.attach_portal(db, {"id": out.id, "settings": out.settings})
+    return out
 
 
 class EngagementResponse(BaseModel):
@@ -303,7 +311,7 @@ async def list_engagements(
     rows = await engagement_service.list_engagements(
         db, include_archived=include_archived, org_id=scope,
         member_user_id=user.id if user.role == "org_member" else None)
-    return EngagementListResponse(items=[_out(row) for row in rows])
+    return EngagementListResponse(items=[await _out_with_portal(db, row) for row in rows])
 
 
 @router.post("/engagements", response_model=EngagementResponse, status_code=201)
@@ -345,7 +353,7 @@ async def get_engagement(
     user: CurrentUser = Depends(s1_reader),
     db: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> EngagementResponse:
-    return _out(await _visible(db, engagement_id, user))
+    return await _out_with_portal(db, await _visible(db, engagement_id, user))
 
 
 @router.patch("/engagements/{engagement_id}", response_model=EngagementResponse)
@@ -372,7 +380,7 @@ async def update_engagement(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     if not changes:
-        return _out(current)
+        return await _out_with_portal(db, current)
     if "settings" in changes:
         changes["settings"] = await _prepare_settings(db, changes["settings"], current["org_id"],
                                                       current.get("settings"), current["id"])
@@ -381,4 +389,4 @@ async def update_engagement(
     event = "engagement_archived" if changes.get("status") == "archived" else "engagement_updated"
     changed = _changed_keys(current.get("settings"), row.get("settings")) if "settings" in changes else []
     await _audit(db, request, user, event, row, sorted(changes), changed)
-    return _out(row)
+    return await _out_with_portal(db, row)

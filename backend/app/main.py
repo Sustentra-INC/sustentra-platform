@@ -11,6 +11,7 @@ from .services import auto_read
 from .api import (
     assistant,
     calculation_line_review,
+    client_contacts,
     document_batches,
     documents,
     engagement_comments,
@@ -24,6 +25,7 @@ from .api import (
     methodology_assistant,
     methodology_review,
     pipeline,
+    portal,
     processing_runs,
     recalculation,
     request_categories,
@@ -49,6 +51,8 @@ APP_TITLE = "Sustentra Evidence Extraction API"
 S1_ROUTERS = (
     engagements.router,
     engagement_members.router,  # BE-9
+    client_contacts.router,  # BE-8: invite / resend / revoke a client contact's portal access
+    portal.router,  # BE-8: the client portal (the only routes a client user may call)
     documents.router,
     document_batches.router,
     processing_runs.router,

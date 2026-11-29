@@ -176,6 +176,23 @@ async def add_reply(
     user: CurrentUser = Depends(s1_writer),
     db: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> dict[str, Any]:
+    return await create_reply(engagement_id, ask_id, request, response, body, files, idempotency_key, user, db)
+
+
+async def create_reply(
+    engagement_id: str,
+    ask_id: str,
+    request: Request,
+    response: Response,
+    body: str,
+    files: list[UploadFile] | None,
+    idempotency_key: str | None,
+    user: CurrentUser,
+    db: AsyncSession,
+) -> dict[str, Any]:
+    """The reply flow itself, shared by the team's route and the client portal's (BE-8): same limits, same
+    validation, same idempotency, same cleanup. Who the reply is written as is ``replies.author_for``."""
+
     stored: list[StoredFile] = []
     try:
         engagement = await _engagement(db, engagement_id, user, write=True)

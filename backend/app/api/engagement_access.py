@@ -13,6 +13,11 @@ This module is the one place that rule lives:
   ``{approved_evidence_id}``) is checked before the endpoint runs. A route added to one of those
   routers, or to any router that declares the guard, inherits it. A test walks the route table and
   fails for a route that names such a parameter without it.
+* BE-8, the client role: ``engagement_guard`` first refuses a ``client`` user on every route that is not marked
+  ``allows_client`` (``core.auth``): 404, whatever the route. The routes that are marked (the portal's) get the
+  client's own rule: a live ``access = 'client'`` membership of the engagement in the path (``accessible_ids``),
+  checked on every request, so revoking takes effect on the next call. A client never resolves a document or
+  evidence id: those params are refused for the role.
 * ``require_engagement_access`` is the same rule for an engagement id that is not in the path (a
   request body, a task), and ``engagements._visible`` calls it, so every lookup of an engagement
   row follows the rule too.
@@ -29,7 +34,7 @@ from fastapi import Depends, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.core.auth import CurrentUser, get_current_user
+from backend.app.core.auth import CLIENT_ROLE, CurrentUser, get_current_user, refuse_client
 from backend.app.core.db import get_db_session
 from backend.app.core.s1_scope import bind_s1_scope
 from backend.app.services import engagement_member_service
@@ -45,9 +50,9 @@ ENGAGEMENT_NOT_FOUND = "Engagement not found."
 
 
 def restricted(user: CurrentUser) -> bool:
-    """Only org members are limited to their engagements."""
+    """Org members (team memberships) and clients (client memberships) are limited to their engagements."""
 
-    return user.role == "org_member"
+    return user.role in ("org_member", CLIENT_ROLE)
 
 
 async def accessible_ids(db: AsyncSession, user: CurrentUser, engagement_ids: set[str]) -> bool:
@@ -65,7 +70,9 @@ async def accessible_ids(db: AsyncSession, user: CurrentUser, engagement_ids: se
     missing = wanted - confirmed
     if not missing:
         return True
-    own = await engagement_member_service.member_engagement_ids(db, user.id, sorted(missing))
+    lookup = (engagement_member_service.client_engagement_ids if user.role == CLIENT_ROLE
+              else engagement_member_service.member_engagement_ids)
+    own = await lookup(db, user.id, sorted(missing))
     confirmed |= own
     return missing <= own
 
@@ -190,6 +197,8 @@ async def enforce(db: AsyncSession, user: CurrentUser, param: str, value: str) -
         if not await accessible_ids(db, user, {value}):
             raise refusal
         return
+    if user.role == CLIENT_ROLE:  # a client reaches records only through the portal's own routes: fail closed
+        raise refusal
     try:
         # The stores are synchronous (and may use their own connections): off the event loop. The
         # context copy carries the S1 scope that bind_s1_scope set.
@@ -214,6 +223,7 @@ async def engagement_guard(
     """Router dependency: the engagement (or the record's engagement) named in the path must be one the
     caller may see. Runs before the endpoint, so a refused request reads and writes nothing."""
 
+    refuse_client(request, user)  # BE-8: before anything else, and before the endpoint's own checks
     endpoint = request.scope.get("endpoint")
     _coded.set(getattr(endpoint, "__module__", None) in CODED_ROUTER_MODULES)
     # In the path, and in the query string (``?document_id=``): a route that takes an id either way is guarded.
@@ -241,6 +251,7 @@ def body_guard(param: str, extract: Callable[[dict[str, Any]], object]) -> Calla
         db: AsyncSession = Depends(get_db_session, scope="function"),
         _scope: None = Depends(bind_s1_scope),
     ) -> None:
+        refuse_client(request, user)
         endpoint = request.scope.get("endpoint")
         _coded.set(getattr(endpoint, "__module__", None) in CODED_ROUTER_MODULES)
         try:

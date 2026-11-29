@@ -368,6 +368,7 @@ class EvidenceTreeService:
         families = {cl.record_family(r.canonical_type_id) for r in records}
         return {
             "document_id": doc.document_id, "file_name": doc.document.get("file_name"),
+            "uploaded_by_client": bool(doc.document.get("uploaded_by_client")),  # BE-8: came through the portal
             "period_start": min(starts).isoformat() if starts else None,
             "period_end": max(ends).isoformat() if ends else None,
             "facility_id": facility_id, "facility_name": facility_name,

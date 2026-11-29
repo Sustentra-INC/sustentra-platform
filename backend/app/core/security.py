@@ -31,13 +31,19 @@ BODY_METHODS = frozenset({"POST", "PUT", "PATCH"})
 MULTIPART_PATHS = (
     re.compile(r"^/api/v1/engagements/[^/]+/documents/upload$"),
     re.compile(r"^/api/v1/engagements/[^/]+/requests/[^/]+/replies$"),  # BE-6: a reply with files
+    re.compile(r"^/api/v1/portal/engagements/[^/]+/requests/[^/]+/replies$"),  # BE-8: the client's reply
+    re.compile(r"^/api/v1/portal/engagements/[^/]+/uploads$"),  # BE-8: the client's general upload
 )
 # Upload routes whose body size is capped (the legacy dev-only /v1 mount included).
 UPLOAD_PATHS = re.compile(
     r"^(?:/api)?/v1/engagements/[^/]+/(?:documents/upload|requests/[^/]+/replies)$"
+    r"|^(?:/api)?/v1/portal/engagements/[^/]+/(?:requests/[^/]+/replies|uploads)$"
 )
 # The reply-with-files route answers an over-size body in its own code (``file_too_large``), like its per-file check.
-REPLY_UPLOAD_PATHS = re.compile(r"^(?:/api)?/v1/engagements/[^/]+/requests/[^/]+/replies$")
+REPLY_UPLOAD_PATHS = re.compile(
+    r"^(?:/api)?/v1/engagements/[^/]+/requests/[^/]+/replies$"
+    r"|^(?:/api)?/v1/portal/engagements/[^/]+/(?:requests/[^/]+/replies|uploads)$"  # BE-8: the portal's, same code
+)
 # Room for the multipart envelope (boundaries, part headers, small form fields).
 MULTIPART_OVERHEAD_BYTES = 1024 * 1024
 

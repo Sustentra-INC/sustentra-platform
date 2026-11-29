@@ -81,6 +81,7 @@ def test_0018_down_and_up_returns_a_parked_run_to_the_queue() -> None:
             "0032_engagement_members",
             "0033_engagement_signoffs",
             "0034_request_replies",
+            "0037_client_portal",
         )
         fetch("TRUNCATE s1_processing_runs")
         fetch("TRUNCATE users, organizations CASCADE")
