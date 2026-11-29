@@ -100,6 +100,10 @@ export interface EvidenceItem {
   arrivedSinceLastVisit?: boolean;
   /** For "partially extracted": the required fields the extractor did not find. */
   missingFields?: string[];
+  /** Saved from a request's reply file (W-07): the request it answers. W-08 shows it as "New from request". */
+  fromRequestId?: string;
+  /** Demo only: the Supporting documents folder it was saved to (the demo's placement moves don't survive a refresh). */
+  requestPlacement?: string;
   /**
    * Backend mode only: the document is waiting to be read or being read, so the row says
    * "Reading…". Set while its processing run is active; never stored.

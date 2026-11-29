@@ -204,6 +204,7 @@
   --weight-bold:    700;   /* page titles, big numbers */
 
   --leading-tight: 1.35;   /* table rows, chips */
+  --leading-title-tight: 1.15;  /* page title beside its state chip */
   --leading-body:  1.6;    /* prose, explanations, statute text */
   --leading-prose: 1.5;    /* short definitions in cards */
   --measure-prose: 72ch;   /* comfortable line length for intro paragraphs */
@@ -347,13 +348,28 @@
   --dash-row-min-h:      56px; /* queue row */
 
   /* Coverage & requests: header review card */
-  --cr-review-icon-box: 22px; /* leading icon box */
   --chip-action-h:      34px; /* action chip inside a card link */
   --cr-rule-icon-col:   22px; /* checks list: icon column */
   --cr-search-w:       200px; /* requests search field */
+  --req-col-handle:    40px;  /* requests: drag handle column */
+  --req-col-status:   176px;  /* requests: status column (fits "Awaiting your review") */
+  --req-col-replies:   88px;  /* requests: replies column */
+  --req-col-last:     120px;  /* requests: last activity column */
+  --req-col-actions:   56px;  /* requests: row menu */
+  --reqtree-indent:    24px;  /* requests: one level of the tree */
+  --req-rename-w:     280px;  /* requests: inline rename field */
+  --reqthread-file-min: 180px; /* request thread: file name before its buttons wrap */
+  --filepop-w:         500px;  /* Save to / Replace popover */
+  --filepop-max-h:     560px;  /* Save to / Replace popover, before it scrolls */
+  --reqpreview-w:      760px;  /* reply file preview panel */
+  --reqpreview-frame-min: 480px; /* reply file preview: the PDF's height at least */
+  /* Supporting documents after a save or replace from Requests (W-08) */
+  --arrival-row-bg: color-mix(in srgb, var(--state-blocking-bg) 45%, var(--sf-card));  /* new-from-request row */
+  --arrival-banner-line: var(--state-blocking-line);
+  /* Internal notes popover (W-09) */
+  --notepop-w:          380px;  /* notes popover width */
+  --notepop-list-max-h: 320px;  /* notes list, before it scrolls */
   --cr-req-table-min-w: 720px; /* requests table: scrolls inside its card below this */
-  --cr-req-col-state:  124px; /* requests: state pill column (fits "Requested · #NN") */
-  --cr-req-col-actions: 112px; /* requests: Resolve + row menu */
   --sch-row-action-h:   30px; /* small row action buttons */
   --cr-resolve-field-basis: 260px; /* resolve panel field flex basis */
   --xr-panel-min:   320px;   /* review panel minimum (flex clamp lower bound) */
@@ -386,11 +402,14 @@
   --setup-card-pad: 24px;           /* card padding */
   --setup-card-gap-x: 40px;         /* section title column to fields */
   --setup-grid-gap-x: 16px;         /* between field columns */
+  --setup-head-pad: 8px 4px 4px;    /* page title row */
+  --setup-field-pad-x: 12px;        /* inside fields, dropdowns and the date field */
+  --setup-avatar: 40px;             /* person avatar in contact and team rows */
+  --setup-initial-w: 96px;          /* team row: Initial column */
+  --setup-initial-w-narrow: 72px;   /* team row: Initial column below 1000px */
+  --setup-materiality-w: 140px;     /* materiality field */
   --fac-name-min: 140px;            /* facility name input: min flex basis before wrapping */
   --fac-addr-min: 240px;            /* facility address wrapper: min flex basis before wrapping */
-  --contact-fields-min: 360px;      /* contact panel: fields area min flex basis */
-  --contact-field-min: 160px;       /* contact panel: field grid column min */
-  --team-card-min: 176px;           /* team member card: grid column min */
   --avatar-team: 38px;              /* team member avatar diameter */
   /* In-scope data points table */
   --dot-sm: 7px;              /* small inline dot: scope chip, evidence indicator */

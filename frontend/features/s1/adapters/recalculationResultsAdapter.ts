@@ -172,7 +172,7 @@ function sentence(text: string): string {
 const NOT_IN_SCOPE: ResultState = {
   tone: "na",
   label: "Not in scope",
-  detail: "Setup leaves this data point out of the engagement, so it is shown but not compared.",
+  detail: "Engagement setup leaves this data point out of the engagement, so it is shown but not compared.",
 };
 
 /** What holds a source open: records awaiting review, questions under Recalculation inputs, gaps. */

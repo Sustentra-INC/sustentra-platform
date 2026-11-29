@@ -627,7 +627,7 @@ describe("the supporting schedule", () => {
     expect(screen.getByText("Supporting schedule")).toBeInTheDocument();
     expect(screen.getByText("Reporting year 2025")).toBeInTheDocument();
     const crumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
-    expect(crumbs).toHaveTextContent("Evidence/Scope 1/Stationary combustion/Natural gas/Kent");
+    expect(crumbs).toHaveTextContent("Supporting documents/Scope 1/Stationary combustion/Natural gas/Kent");
     // Every status has a word, not only a colour: a count pill per state present, and the period type.
     const counts = screen.getByRole("list", { name: "Coverage counts" });
     for (const word of ["1 counted", "1 in part", "1 not reviewed", "1 no document"]) expect(within(counts).getByText(word)).toBeInTheDocument();
@@ -751,7 +751,7 @@ describe("the supporting schedule", () => {
     const props = renderSchedule();
     fireEvent.click(await screen.findByRole("button", { name: "Open calculation line" }));
     expect(props.onOpenCalculationLine).toHaveBeenCalledWith(KENT.key);
-    fireEvent.click(screen.getAllByRole("button", { name: /Back to Evidence|^Evidence$/ })[0]);
+    fireEvent.click(screen.getAllByRole("button", { name: /Back to Supporting documents|^Supporting documents$/ })[0]);
     expect(props.onBack).toHaveBeenCalled();
   });
 

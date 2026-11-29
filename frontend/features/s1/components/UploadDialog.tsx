@@ -97,10 +97,10 @@ export function UploadDialog({
   const notUploaded = tasks.filter((t) => t.stage === "not_uploaded").length;
   const doneHint =
     notUploaded === 0
-      ? "Done. Each file is a row in Evidence."
+      ? "Done. Each file is a row in Supporting documents."
       : notUploaded === tasks.length && added.length === 0
         ? "Nothing was uploaded."
-        : "Done. Each uploaded file is a row in Evidence.";
+        : "Done. Each uploaded file is a row in Supporting documents.";
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -291,7 +291,7 @@ export function UploadDialog({
                   onClose();
                 }}
               >
-                Go to Evidence
+                Go to Supporting documents
               </button>
             ) : null}
           </span>
@@ -348,7 +348,7 @@ function UploadProgress({ tasks, items }: { tasks: UploadTask[]; items: Evidence
             t.stage === "waiting" ? "Waiting to upload"
             : t.stage === "uploading" ? "Uploading"
             : t.stage === "reading" ? "Reading…"
-            : t.stage === "done" ? (blocked ? "Needs your attention in Evidence" : "Done")
+            : t.stage === "done" ? (blocked ? "Needs your attention in Supporting documents" : "Done")
             : t.stage === "not_uploaded" ? "Not uploaded"
             : "Failed";
 
@@ -369,7 +369,7 @@ function UploadProgress({ tasks, items }: { tasks: UploadTask[]; items: Evidence
               {t.error || blocked ? (
                 <span className="s1-upq__error">
                   {blocked
-                    ? (ev?.haltReason ?? "Could not be read.") + " Set its type in Evidence to read it again."
+                    ? (ev?.haltReason ?? "Could not be read.") + " Set its type in Supporting documents to read it again."
                     : t.error}
                 </span>
               ) : null}

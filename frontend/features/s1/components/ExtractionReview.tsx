@@ -2,7 +2,7 @@
 
 import { Highlighter, Plus } from "lucide-react";
 import { IconChevronDown, IconInfo } from "./icons";
-import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 
 import { withRequestsFromAsks } from "../adapters/reviewValueAdapter";
 import type { EngagementConfig, EvidenceItem } from "../types";
@@ -15,6 +15,8 @@ import { andThen, useStillOpen, type MaybePromise } from "../requests/maybePromi
 import type { AskDraft } from "../requests/requestsStore";
 import { AddToRequestsModal, type AddToRequestsTarget } from "./AddToRequestsModal";
 import { readablePeriod } from "../utils/formatPeriod";
+import { valueCards } from "../utils/valueCards";
+import { Dialog } from "./Dialog";
 import type { HighlightEntry } from "./demo/DemoDocument";
 
 /**
@@ -141,6 +143,11 @@ export function ExtractionReview({
   const valuesPane = useRef<HTMLDivElement>(null);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(initial.rootKey ? [initial.rootKey] : []));
   const [modalTarget, setModalTarget] = useState<AddToRequestsTarget | null>(null);
+  // "Accept all" (W-11): the document waiting for its confirm, and live mode's progress.
+  const [confirmAll, setConfirmAll] = useState<string | null>(null);
+  const [bulk, setBulk] = useState<{ documentId: string; done: number; total: number } | null>(null);
+  // Where focus goes when the confirm closes: back to the button on Cancel, the values panel once accepted.
+  const acceptAllReturn = useRef<HTMLElement | null>(null);
   // The values a request is for: every data point of the reading.
   const [requestIds, setRequestIds] = useState<string[]>([]);
   const modalTargetOpen = useStillOpen(modalTarget);
@@ -170,7 +177,7 @@ export function ExtractionReview({
   // Counted by card: values that share one reading are one card.
   const counts = useMemo(() => {
     const c = { to_review: 0, accepted: 0, corrected: 0, requested: 0 };
-    readings(nodeValues).forEach((vs) => (c[vs[0].reviewState] += 1));
+    valueCards(nodeValues).forEach((vs) => (c[vs[0].reviewState] += 1));
     return c;
   }, [nodeValues]);
 
@@ -241,32 +248,32 @@ export function ExtractionReview({
     return () => window.cancelAnimationFrame(frame);
   }, [scrollTo]);
 
+  /** A value as Accept leaves it: one Accept and "Accept all" record exactly the same. */
+  function accepted(x: ReviewValue, at: string, batch?: ValueRecordEntry["batch"]): ReviewValue {
+    return {
+      ...x,
+      reviewState: "accepted",
+      record: [
+        ...x.record,
+        {
+          kind: "human",
+          actor: reviewerName,
+          at,
+          action: "accepted as read",
+          // Carry the S1->S2 handoff id: Accept is what mints the
+          // MethodologyValue keyed on this methodology field.
+          reason: x.methodologyFieldId ? `mints methodology value ${x.methodologyFieldId}` : undefined,
+          ...(batch ? { batch } : {}),
+        },
+      ],
+    };
+  }
+
   /** Accept one reading: every data point it feeds. */
   function accept(vs: ReviewValue[]) {
     const now = new Date().toISOString();
     const ids = new Set(vs.map((v) => v.id));
-    onValuesChange((cur) =>
-      cur.map((x) =>
-        ids.has(x.id)
-          ? {
-              ...x,
-              reviewState: "accepted",
-              record: [
-                ...x.record,
-                {
-                  kind: "human",
-                  actor: reviewerName,
-                  at: now,
-                  action: "accepted as read",
-                  // Carry the S1->S2 handoff id: Accept is what mints the
-                  // MethodologyValue keyed on this methodology field.
-                  reason: x.methodologyFieldId ? `mints methodology value ${x.methodologyFieldId}` : undefined,
-                },
-              ],
-            }
-          : x
-      )
-    );
+    onValuesChange((cur) => cur.map((x) => (ids.has(x.id) ? accepted(x, now) : x)));
     flash("Accepted · number, unit, field, facility and period confirmed");
     advanceFrom(ids);
     for (const v of vs) {
@@ -317,45 +324,47 @@ export function ExtractionReview({
     }
   }
 
-  /** Accept every value of one document still to review, saving up to six at a time. */
-  function acceptAll(documentId: string) {
-    // Values not found on the document need the reviewer to enter them; they are never "accepted".
-    const pending = items.filter(
-      (x) => x.documentId === documentId && x.reviewState === "to_review" && !x.withdrawn && !x.missing && !needsOwnAccept(x)
-    );
-    if (pending.length === 0) return;
+  /** The cards of one document "Accept all" takes, and those that need a look first (W-11). */
+  function acceptAllOf(documentId: string) {
+    const open = items.filter((x) => x.documentId === documentId && x.reviewState === "to_review" && !x.withdrawn);
+    return { eligible: valueCards(open.filter((x) => !needsALook(x))), flagged: valueCards(open.filter(needsALook)) };
+  }
+
+  /**
+   * Accept every remaining card of one document, each exactly as its own Accept would. The demo
+   * accepts them at once; live mode saves them one at a time, each card turning accepted once
+   * saved, and stops at the first error.
+   * TODO(backend): a bulk accept endpoint, see W-12.
+   */
+  async function acceptAll(documentId: string) {
+    const cards = acceptAllOf(documentId).eligible;
+    if (cards.length === 0) return;
+    const batchId = `accept-all-${Date.now().toString(36)}`;
     const now = new Date().toISOString();
-    const ids = new Set(pending.map((x) => x.id));
-    onValuesChange((cur) =>
-      cur.map((x) =>
-        ids.has(x.id)
-          ? {
-              ...x,
-              reviewState: "accepted",
-              record: [...x.record, { kind: "human", actor: reviewerName, at: now, action: "accepted as read (accept all)" }],
-            }
-          : x
-      )
-    );
-    flash(`Accepted ${pending.length} value${pending.length === 1 ? "" : "s"} from this document`);
-    if (!onPersistAccept) return;
-    const failed: ReviewValue[] = [];
-    const queue = [...pending];
-    const worker = async () => {
-      for (let next = queue.shift(); next; next = queue.shift()) {
-        try {
-          await onPersistAccept(next);
-        } catch {
-          failed.push(next);
-        }
-      }
+    const take = (some: ReviewValue[][]) => {
+      const card = new Map(some.flatMap((c) => c.map((x) => [x.id, c[0].id] as const)));
+      onValuesChange((cur) => cur.map((x) => (card.has(x.id) ? accepted(x, now, { id: batchId, card: card.get(x.id)! }) : x)));
     };
-    void Promise.all(Array.from({ length: Math.min(6, queue.length) }, worker)).then(() => {
-      if (failed.length === 0) return;
-      const back = new Map(failed.map((x) => [x.id, x]));
-      onValuesChange((cur) => cur.map((x) => back.get(x.id) ?? x));
-      flash(`${failed.length} of ${pending.length} were not saved and are back to review.`);
-    });
+    const total = cards.length;
+    const word = (n: number) => `${n} ${n === 1 ? "value" : "values"}`;
+    if (!onPersistAccept) {
+      take(cards);
+      flash(`Accepted ${word(total)} from this document`);
+      return;
+    }
+    for (let i = 0; i < total; i += 1) {
+      setBulk({ documentId, done: i, total });
+      try {
+        for (const v of cards[i]) await onPersistAccept(v);
+      } catch (error) {
+        setBulk(null);
+        flash(`Stopped after ${word(i)} of ${total}. ${error instanceof Error ? error.message : ""}`.trim());
+        return;
+      }
+      take([cards[i]]);
+    }
+    setBulk(null);
+    flash(`Accepted ${word(total)} from this document`);
   }
 
   function advanceFrom(done: Set<string>) {
@@ -507,7 +516,7 @@ export function ExtractionReview({
 
   // The cards as listed, so arrow keys can move through them.
   const groups = groupValues(filtered).map((group) => {
-    const cards = readings(group.values);
+    const cards = valueCards(group.values);
     const capped = cards.slice(0, REVIEW_CAP);
     // A value picked on the document beyond the cap still gets its card.
     const picked = cards.find((vs) => vs.some((x) => x.id === selectedId));
@@ -603,7 +612,7 @@ export function ExtractionReview({
         </aside>
 
         {/* Values */}
-        <div className="s1-xr-values" ref={valuesPane} onKeyDown={onListKey}>
+        <div className="s1-xr-values" ref={valuesPane} tabIndex={-1} onKeyDown={onListKey}>
           <div className="s1-xr-vhead">
             <div className="s1-xr-vhead__top">
               <div className="s1-xr-vhead__title">
@@ -675,23 +684,33 @@ export function ExtractionReview({
                     ) : null}
                     {(() => {
                       const docId = group.values[0]?.documentId;
+                      if (!docId) return null;
                       // Counted by card, like the list: one reading is one accept.
-                      const open = items.filter(
-                        (x) => x.documentId === docId && x.reviewState === "to_review" && !x.withdrawn && !x.missing
-                      );
-                      const left = readings(open.filter((x) => !needsOwnAccept(x))).length;
-                      // Claude's readings (and both sides of a conflict) are accepted one by one, against the page.
-                      const skipped = readings(open.filter(needsOwnAccept)).length;
-                      return docId ? (
-                        <>
-                          {left > 1 ? (
-                            <button className="s1-button s1-button--compact s1-xr-acceptall" type="button" onClick={() => acceptAll(docId)}>
-                              Accept all {left}
+                      const { eligible, flagged } = acceptAllOf(docId);
+                      const running = bulk?.documentId === docId ? bulk : null;
+                      if (!eligible.length && !flagged.length) return null;
+                      return (
+                        <span className="s1-xr-acceptall">
+                          {eligible.length || running ? (
+                            <button
+                              className="s1-button s1-button--compact"
+                              type="button"
+                              disabled={Boolean(bulk)}
+                              onClick={(e) => {
+                                acceptAllReturn.current = e.currentTarget;
+                                setConfirmAll(docId);
+                              }}
+                            >
+                              {running ? `Accepting ${running.done + 1} of ${running.total}…` : `Accept all (${eligible.length})`}
                             </button>
                           ) : null}
-                          {skipped > 0 ? <span className="s1-muted">{AI_VALUE.needIndividual(skipped)}</span> : null}
-                        </>
-                      ) : null;
+                          {flagged.length ? (
+                            <button className="s1-linklike s1-xr-acceptall__look" type="button" onClick={() => focusValue(flagged[0][0])}>
+                              {flagged.length} {flagged.length === 1 ? "value needs" : "values need"} a look first
+                            </button>
+                          ) : null}
+                        </span>
+                      );
                     })()}
                   </div>
                   {(() => {
@@ -757,6 +776,21 @@ export function ExtractionReview({
           <SourcePane value={selected} realPage={realPage} />
         </aside>
       </div>
+
+      {confirmAll ? (
+        <AcceptAllDialog
+          fileName={items.find((x) => x.documentId === confirmAll)?.filename ?? "this document"}
+          {...acceptAllOf(confirmAll)}
+          returnFocusTo={acceptAllReturn}
+          onCancel={() => setConfirmAll(null)}
+          onConfirm={() => {
+            acceptAllReturn.current = valuesPane.current;
+            const documentId = confirmAll;
+            setConfirmAll(null);
+            void acceptAll(documentId);
+          }}
+        />
+      ) : null}
 
       {modalTarget ? (
         <AddToRequestsModal
@@ -848,7 +882,7 @@ function AddValueForm({
  *  highlight a figure the reading missed. */
 function DocumentKey({ values, highlight }: { values: ReviewValue[]; highlight?: { on: boolean; toggle: () => void } }) {
   const missing = values.filter((v) => v.missing || v.value === "not found").length;
-  const read = readings(values.filter((v) => !(v.missing || v.value === "not found"))).length;
+  const read = valueCards(values.filter((v) => !(v.missing || v.value === "not found"))).length;
   return (
     <div className="s1-xr-key" role="group" aria-label="Highlights on the document">
       <div className="s1-xr-key__top">
@@ -1068,9 +1102,62 @@ function pageMarks(items: ReviewValue[], documentId: string): PageMark[] {
 }
 
 /** What a content view (workbook, CSV, Word) needs to select values from the file. */
-/** A value Claude read (or one of two it read for a field) is never swept in by "Accept all". */
-function needsOwnAccept(v: ReviewValue): boolean {
-  return Boolean(v.ai?.suggested || v.ai?.conflict);
+/** "Accept N values?": what Accept all takes and what it leaves (W-11). */
+function AcceptAllDialog({
+  fileName,
+  eligible,
+  flagged,
+  returnFocusTo,
+  onCancel,
+  onConfirm,
+}: {
+  fileName: string;
+  eligible: ReviewValue[][];
+  flagged: ReviewValue[][];
+  returnFocusTo: RefObject<HTMLElement | null>;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const n = eligible.length;
+  const values = `${n} ${n === 1 ? "value" : "values"}`;
+  const listed = eligible.slice(0, 3);
+  return (
+    <Dialog title={`Accept ${values}?`} onClose={onCancel} returnFocusTo={returnFocusTo}>
+      <p className="s1-modal__note">
+        This accepts every remaining value in {fileName} as read and signs them off as preparer.
+        {flagged.length ? ` Values that need a look first (${flagged.length}) are left for you.` : ""}
+      </p>
+      <ul className="s1-xr-acceptall__list">
+        {listed.map((card) => (
+          <li key={card[0].id}>
+            <span>{card[0].whatItIs}</span>
+            <span className="s1-num">
+              {shown(card[0]).value}
+              {shown(card[0]).unit ? ` ${shown(card[0]).unit}` : ""}
+            </span>
+          </li>
+        ))}
+        {n > listed.length ? <li className="s1-muted">and {n - listed.length} more</li> : null}
+      </ul>
+      <div className="s1-modal__actions">
+        <button className="s1-button s1-button--pri" type="button" onClick={onConfirm}>
+          Accept {values}
+        </button>
+        <button className="s1-button" type="button" onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
+    </Dialog>
+  );
+}
+
+/**
+ * A value a person has to look at before it can be accepted, so "Accept all" leaves it: one
+ * Claude suggested, one with a conflicting or disagreeing reading by Claude, or one the
+ * extractor did not find on the document (it needs entering, not accepting).
+ */
+function needsALook(v: ReviewValue): boolean {
+  return Boolean(v.missing || v.ai?.suggested || v.ai?.conflict || v.ai?.disagrees);
 }
 
 export interface SourcePick {
@@ -1408,26 +1495,6 @@ function nodeHeaderLabel(key: string, engagement: EngagementConfig): string {
   return engagement.facilities.find((f) => f.facilityId === fid)?.name ?? "Facility";
 }
 
-/**
- * One reading of a document can feed several data points: an electricity bill's kWh is
- * both Scope 2 location-based and market-based. Values with the same figure, from the same
- * spot, in the same review state are one card, reviewed together.
- */
-function readingKey(v: ReviewValue): string {
-  const at = v.span ? `${v.span.page}:${v.span.x.toFixed(3)},${v.span.y.toFixed(3)}` : (v.docAnchor ?? "");
-  return [v.documentId, v.whatItIs, v.value, v.unit, v.page, v.period, at, v.reviewState, v.missing ? "missing" : "", v.withdrawn ? "withdrawn" : ""].join("|");
-}
-
-function readings(values: ReviewValue[]): ReviewValue[][] {
-  const map = new Map<string, ReviewValue[]>();
-  for (const v of values) {
-    const key = readingKey(v);
-    const same = map.get(key);
-    if (same) same.push(v);
-    else map.set(key, [v]);
-  }
-  return [...map.values()];
-}
 
 /** The scopes a reading feeds, as chips: location- and market-based share one, whether they
  *  come as two values (the demo) or one value placed in both (a backend quantity). */

@@ -8,6 +8,8 @@
  * model looks up what it needs through read-only tools and cites what it used.
  */
 
+import { SHOW_COVERAGE } from "../constants/features";
+
 export const ASSISTANT_MODEL = "claude-sonnet-5-5";
 /** Per step: an answer, or the next tool calls. */
 export const ASSISTANT_MAX_TOKENS = 1200;
@@ -18,14 +20,14 @@ export const ASSISTANT_MAX_BODY_BYTES = 400_000;
 
 export const PAGE_LABEL: Record<string, string> = {
   dashboard: "Dashboard",
-  setup: "Setup",
+  setup: "Engagement setup",
   upload: "Upload",
-  evidence: "Evidence",
-  requests: "Coverage & requests",
-  coverage: "Coverage & requests",
+  evidence: "Supporting documents",
+  requests: "Requests",
+  coverage: "Requests",
   methodology: "Methodology review",
-  results: "Verification results",
-  output: "Output",
+  results: "Verification",
+  output: "Findings and conclusions",
 };
 
 export function systemPrompt(page: string | null): string {
@@ -65,7 +67,22 @@ export interface ToolSpec {
 
 const text = (description: string) => ({ type: "string", description });
 
-export const ASSISTANT_TOOLS: ToolSpec[] = [
+/** Topics lookup_reference can answer; coverage only while coverage checks are shown. */
+const REFERENCE_TOPICS = [
+  "sb253",
+  "ghg_protocol_scopes",
+  "scope2_methods",
+  "materiality",
+  "limited_assurance",
+  "emission_factors",
+  "refrigerants",
+  ...(SHOW_COVERAGE ? ["coverage"] : []),
+  "review_states",
+  "requests",
+  "sustentra_workflow",
+];
+
+const ALL_TOOLS: ToolSpec[] = [
   {
     name: "get_engagement",
     description:
@@ -121,7 +138,7 @@ export const ASSISTANT_TOOLS: ToolSpec[] = [
   {
     name: "get_results",
     description:
-      "Verification results: per box (Scope 1, Scope 2 location-based, Scope 2 market-based, biogenic) each " +
+      "Verification: per box (Scope 1, Scope 2 location-based, Scope 2 market-based, biogenic) each " +
       "reported line with reported and recomputed tCO2e, the difference, share and % material, and per facility " +
       "the cause of any difference and whether it was examined.",
     input_schema: { type: "object", properties: {} },
@@ -134,12 +151,13 @@ export const ASSISTANT_TOOLS: ToolSpec[] = [
   {
     name: "lookup_reference",
     description:
-      "Reference material on regulations, methods and how Sustentra works. Topics: sb253, ghg_protocol_scopes, " +
-      "scope2_methods, materiality, limited_assurance, emission_factors, refrigerants, coverage, review_states, " +
-      "requests, sustentra_workflow.",
+      `Reference material on regulations, methods and how Sustentra works. Topics: ${REFERENCE_TOPICS.join(", ")}.`,
     input_schema: { type: "object", properties: { topic: text("One of the topics listed.") }, required: ["topic"] },
   },
 ];
+
+/** The tools the model gets. get_coverage only while coverage checks are shown (constants/features.ts). */
+export const ASSISTANT_TOOLS: ToolSpec[] = ALL_TOOLS.filter((tool) => SHOW_COVERAGE || tool.name !== "get_coverage");
 
 export const TOOL_NAMES = new Set(ASSISTANT_TOOLS.map((tool) => tool.name));
 

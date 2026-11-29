@@ -291,6 +291,20 @@ export function IconMore(props: IconProps) {
   );
 }
 
+/** Drag handle: two columns of three dots (Requests rows). */
+export function IconGrip(props: IconProps) {
+  return (
+    <Root {...props} fill="currentColor">
+      <circle cx="9" cy="6" r="1.6" />
+      <circle cx="15" cy="6" r="1.6" />
+      <circle cx="9" cy="12" r="1.6" />
+      <circle cx="15" cy="12" r="1.6" />
+      <circle cx="9" cy="18" r="1.6" />
+      <circle cx="15" cy="18" r="1.6" />
+    </Root>
+  );
+}
+
 export function IconClose(props: IconProps) {
   return (
     <Root {...props} stroke="currentColor" strokeWidth="2" strokeLinecap="round">

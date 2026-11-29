@@ -166,7 +166,7 @@ describe("the live statement", () => {
     renderOutput(LIVE, { boundaryApproach: "" });
     const item = (await screen.findByText("Boundary approach")).parentElement as HTMLElement;
     expect(item.textContent).toContain("Not set");
-    expect(item.textContent).not.toContain("Setup");
+    expect(item.textContent).not.toContain("Engagement setup");
   });
 
   it("renders as the demo's document: draft band, real Excel download, recalculated figures, honest sign-off", async () => {

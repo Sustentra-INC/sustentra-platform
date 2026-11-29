@@ -20,6 +20,8 @@ import {
   type PrefillResult,
 } from "../api/methodologyReview";
 import { InfoTip } from "./InfoTip";
+import { NoteButton } from "./Notes";
+import { SignOffControl } from "./SignOff";
 
 /**
  * Methodology review in backend mode: what the client's reports state about the inventory
@@ -201,6 +203,7 @@ function ValueEditor({
 
 function FieldRow({
   engagementId,
+  groupLabel,
   def,
   record,
   busy,
@@ -208,6 +211,8 @@ function FieldRow({
   onOpenDocument,
 }: {
   engagementId: string;
+  /** The card it sits in: internal notes name a field "<group> › <field>". */
+  groupLabel: string;
   def: CatalogField;
   record: MethodologyRecord;
   busy: boolean;
@@ -239,6 +244,9 @@ function FieldRow({
           </span>
         ) : null}
         {status === "rejected" && decision?.reason ? <span className="s1-mr-muted">Reason: {decision.reason}</span> : null}
+        <span className="s1-mb-notes">
+          <NoteButton target={{ screen: "methodology", key: `field:${def.fieldId}` }} name={`${groupLabel} › ${def.label}`} />
+        </span>
       </div>
 
       {suggestion ? (
@@ -453,6 +461,7 @@ export function BackendMethodologyReview({
             {prefilling ? "Reading the reports…" : "Read the client's reports with Claude"}
           </button>
           {aiOff ? <span className="s1-mb-ai">{aiOff}</span> : null}
+          <SignOffControl target="methodology:page" name="Methodology review" />
         </span>
       </header>
 
@@ -506,10 +515,13 @@ export function BackendMethodologyReview({
         <section key={group} className="s1-mr-card">
           <div className="s1-mr-card__head">
             <h3 className="s1-mr-card__title">{label}</h3>
+            <span className="s1-mr-card__notes">
+              <NoteButton target={{ screen: "methodology", key: `group:${group}` }} name={label} />
+            </span>
           </div>
           <ul className="s1-mb-list">
             {defs.map((def) => (
-              <FieldRow key={def.fieldId} engagementId={engagementId} def={def} record={records.get(def.fieldId)!} busy={busy} onAct={(run) => void act(run)} onOpenDocument={onOpenDocument} />
+              <FieldRow key={def.fieldId} engagementId={engagementId} groupLabel={label} def={def} record={records.get(def.fieldId)!} busy={busy} onAct={(run) => void act(run)} onOpenDocument={onOpenDocument} />
             ))}
           </ul>
         </section>

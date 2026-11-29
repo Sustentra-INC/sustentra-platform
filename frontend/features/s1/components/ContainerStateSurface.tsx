@@ -99,7 +99,7 @@ export function ContainerStateSurface({
   if (state === "error_degraded") {
     return (
       <section className="s1-panel">
-        <h2>Evidence table degraded</h2>
+        <h2>Supporting documents table degraded</h2>
         <p>Document rows are still available. Relationship metadata is not available.</p>
         {children}
       </section>

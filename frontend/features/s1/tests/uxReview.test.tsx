@@ -9,6 +9,12 @@ import { engagementConfig } from "../fixtures/engagementConfig";
 import { manufacturerEvidence } from "../fixtures/evidence/manufacturerEvidence";
 import { dashboardFigures, engagementActivity, type DashboardFigures } from "../utils/engagementActivity";
 
+// These tests cover the coverage checks themselves: run them with coverage shown (constants/features.ts).
+vi.mock("../constants/features", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../constants/features")>()),
+  SHOW_COVERAGE: true,
+}));
+
 const FIGURES: DashboardFigures = {
   documents: 152,
   documentsReadable: 141,
@@ -134,8 +140,8 @@ describe("activity log", () => {
   });
 });
 
-describe("coverage & requests: a request's state on one line", () => {
-  it("fits the chip to its words, offers Resolve, and keeps the rest in the row menu", async () => {
+describe("requests: a request's status on one line", () => {
+  it("shows the status pill and keeps every action in the row menu", async () => {
     const { EvidenceRequests } = await import("../components/EvidenceRequests");
     const { coverageRules } = await import("../fixtures/verification/coverageRules");
     const { seedAsks } = await import("../fixtures/requests/seedAsks");
@@ -145,8 +151,6 @@ describe("coverage & requests: a request's state on one line", () => {
         engagement={engagementConfig}
         asks={seedAsks}
         coverage={{ rules: coverageRules }}
-        valuesToReview={0}
-        onReview={vi.fn()}
         onSaveAsk={vi.fn()}
         onSend={vi.fn(() => 1)}
         onResolve={vi.fn()}
@@ -158,31 +162,29 @@ describe("coverage & requests: a request's state on one line", () => {
     );
     const requested = seedAsks.find((a) => a.state === "requested")!;
     const row = screen.getByRole("button", { name: requested.source.itemLabel }).closest("tr") as HTMLElement;
-    expect(row.querySelector(".s1-req-state__label")?.textContent).toBe(`Requested · #${requested.requestNumber}`);
-    expect(within(row).getByRole("button", { name: "Resolve" })).toBeInTheDocument();
-    // No loose links: Withdraw and History live in the menu.
+    expect(row.querySelector(".s1-req-state__label")?.textContent).toBe("Awaiting client");
+    expect(row.querySelector(".s1-req-state__label")).toHaveAttribute("title", `Request ${requested.requestNumber}`);
+    // No loose buttons: moving, Withdraw and History live in the menu; closing is in the open thread.
+    expect(within(row).queryByRole("button", { name: "Resolve" })).toBeNull();
     expect(within(row).queryByRole("button", { name: "Withdraw" })).toBeNull();
     fireEvent.click(within(row).getByRole("button", { name: `Actions for ${requested.source.itemLabel}` }));
     const menu = screen.getByRole("menu");
-    expect(within(menu).getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Withdraw", "History"]);
+    expect(within(menu).getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Move to…", "Withdraw", "History"]);
     fireEvent.click(within(menu).getByRole("menuitem", { name: "History" }));
     expect(screen.queryByRole("menu")).toBeNull();
   });
 });
 
 describe("coverage & requests: one page", () => {
-  it("leads with the values waiting for review, filters checks, and turns a missing check into a request", async () => {
+  it("filters checks, and turns a missing check into a request", async () => {
     const { EvidenceRequests } = await import("../components/EvidenceRequests");
     const { coverageRules } = await import("../fixtures/verification/coverageRules");
-    const onReview = vi.fn();
     const onSaveAsk = vi.fn();
     render(
       <EvidenceRequests
         engagement={{ ...engagementConfig, engagementTeam: [{ name: "M. Osei", login: "mosei" }], signedInLogin: "mosei" }}
         asks={[]}
         coverage={{ rules: coverageRules }}
-        valuesToReview={14}
-        onReview={onReview}
         onSaveAsk={onSaveAsk}
         onSend={vi.fn(() => 1)}
         onResolve={vi.fn()}
@@ -192,9 +194,6 @@ describe("coverage & requests: one page", () => {
         onOpenSource={vi.fn()}
       />
     );
-
-    fireEvent.click(screen.getByRole("button", { name: /14 values waiting for review/ }));
-    expect(onReview).toHaveBeenCalled();
 
     // Opens on the checks missing their inputs; a filter shows another state.
     const missing = coverageRules.filter((r) => r.status === "inputs_missing");

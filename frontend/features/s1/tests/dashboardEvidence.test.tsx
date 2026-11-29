@@ -26,6 +26,12 @@ import { dashboardFigures } from "../utils/engagementActivity";
 import { testedExaminationKeys } from "../utils/verificationTable";
 import workbookExample from "./fixtures/recalculationWorkbookExample.json";
 
+// These tests cover the coverage checks themselves: run them with coverage shown (constants/features.ts).
+vi.mock("../constants/features", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../constants/features")>()),
+  SHOW_COVERAGE: true,
+}));
+
 /** Claire's workbook example: reviewed gas and electricity bills, reported totals entered. */
 const RESULT = workbookExample as unknown as Recalculation;
 
@@ -134,7 +140,7 @@ describe("dashboard evidence figures: live coverage", () => {
     expect(screen.getByText("Reporting period needs a start and an end date")).toBeInTheDocument();
     expect(attentionRows()).toHaveLength(0);
     expect(screen.queryByText(/missing evidence/)).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Open Setup" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open Engagement setup" }));
     expect(onNavigate).toHaveBeenCalledWith("setup");
   });
 
