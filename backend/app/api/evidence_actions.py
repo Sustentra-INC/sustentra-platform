@@ -61,6 +61,7 @@ BLOCK_NAMES = {
     cl.BLOCK_SUMMARY: "Summary documents and workbook",
     cl.BLOCK_UNASSIGNED: "Unassigned documents",
     cl.SUPPORTING_UNASSIGNED: "Unassigned supporting evidence",
+    cl.CLIENT_UPLOADS: cl.CLIENT_UPLOADS_LABEL,
 }
 # A document in one of these states is already being read: moving it asks for no new read.
 NO_REREAD_STATES = frozenset({"queued", "in_progress"})

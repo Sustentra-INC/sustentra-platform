@@ -172,7 +172,7 @@ async def lock_org_and_check_seat(db: AsyncSession, oid: uuid.UUID, *, check_sea
         raise _ORG_NOT_FOUND
     if not check_seat:
         return
-    used = (await db.execute(text(f"SELECT count(*) FROM users WHERE org_id = :org_id AND status IN ({_SEATED})"),
+    used = (await db.execute(text(f"SELECT count(*) FROM users WHERE org_id = :org_id AND role <> 'client' AND status IN ({_SEATED})"),
                              {"org_id": oid})).scalar_one()
     if used >= org["max_users"]:
         raise HTTPException(

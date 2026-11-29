@@ -50,7 +50,7 @@ async def portal_user(user: CurrentUser = Depends(get_current_user)) -> CurrentU
     that is not there."""
 
     if user.role != "client":
-        raise HTTPException(status_code=404, detail=CLIENT_REFUSED_DETAIL)
+        raise HTTPException(status_code=404, detail=CLIENT_REFUSED_DETAIL)  # the role denial's code: see core.auth
     return user
 
 
@@ -109,7 +109,9 @@ async def add_reply(
 ) -> dict[str, Any]:
     engagement = await _engagement(db, engagement_id, user, write=True)
     try:
-        await portal.sent_request_or_404(db, engagement, ask_id)  # a draft is not there for a client
+        ask = await portal.sent_request_or_404(db, engagement, ask_id)  # a draft is not there for a client
+        if ask.get("state") == "withdrawn":  # a resolved request still takes a reply (as for the team); a withdrawn one does not
+            raise PortalError(409, "request_withdrawn")
     except PortalError as exc:
         raise portal.http_error(exc) from exc
     reply = await rr.create_reply(engagement_id, ask_id, request, response, body, files, idempotency_key, user, db)
@@ -177,33 +179,51 @@ async def _gate(db: AsyncSession, engagement_id: str, ask_id: str, user: Current
 
 # --- a general upload --------------------------------------------------------------------------
 def _store_document(engagement: dict[str, Any], user: CurrentUser, content: bytes, checked: Any,
-                    client_upload_id: str | None) -> dict[str, Any]:
+                    client_upload_id: str | None) -> tuple[dict[str, Any], bool]:
     """Runs in a worker thread (the document stores are synchronous, and read the S1 scope bound for the request):
-    one file becomes a document tagged ``uploaded_by_client``, and is queued for the normal reading."""
+    one file becomes a document tagged ``uploaded_by_client``, and is queued for the normal reading. Returns
+    (the document, whether it was made now: False for a replayed upload id)."""
 
     service = documents_api.current_upload_service()
     engagement_id, org_id = str(engagement["id"]), str(engagement["org_id"])
     guard = (service.upload_guard(org_id=org_id, engagement_id=engagement_id, client_upload_id=client_upload_id)
              if client_upload_id else None)
 
-    def store() -> dict[str, Any]:
+    def store() -> tuple[dict[str, Any], bool]:
         if client_upload_id:
             existing = service.find_by_client_upload_id(
                 engagement_id=engagement_id, org_id=org_id, client_upload_id=client_upload_id)
             if existing is not None:
-                return existing  # the same upload id is the same upload: not a second copy
+                return existing, False  # the same upload id is the same upload: not a second copy
         document = service.upload_document(
             engagement_id=engagement_id, file_name=checked.file_name, content=content, mime_type=checked.content_type,
             document_role="source_evidence", uploaded_by=user.email, org_id=org_id,
             client_upload_id=client_upload_id, uploaded_by_client=True)
         if get_settings().s1_processing == "queued":
-            return documents_api._queue_first_read(document, user)  # the normal reading
-        return document
+            return documents_api._queue_first_read(document, user), True  # the normal reading
+        return document, True
 
     if guard is None:
         return store()
     with guard:
         return store()
+
+
+def _discard_documents(documents: list[dict[str, Any]]) -> None:
+    """Best effort, after a failed upload: remove the bytes of the files already stored in this request, and mark
+    their records failed where the byte store cannot take a document's bytes away (the Postgres store removes
+    only request-reply files). Never raises."""
+
+    service = documents_api.current_upload_service()
+    for document in documents:
+        try:
+            service.storage_service.delete_upload(str(document.get("storage_uri")))
+        except Exception:
+            logger.exception("portal upload: could not remove stored bytes of %s", document.get("document_id"))
+        try:
+            service.update_processing_status(str(document["document_id"]), "failed")
+        except Exception:
+            logger.exception("portal upload: could not mark %s failed", document.get("document_id"))
 
 
 def _upload_view(document: dict[str, Any], checked: Any) -> dict[str, Any]:
@@ -231,21 +251,33 @@ async def upload_documents(
             raise PortalError(422, "too_many_files")
         max_bytes = int(request.app.state.max_upload_bytes)
         checked = [await rr._checked(upload, max_bytes) for upload in uploads]  # all of them, before any is stored
+        await portal.check_upload_rate(db, user, len(checked))
     except PortalError as exc:
         raise portal.http_error(exc) from exc
     except UploadRejected as exc:
         raise HTTPException(status_code=exc.status, detail=exc.code) from exc
     items: list[dict[str, Any]] = []
+    made: list[dict[str, Any]] = []
     for index, (content, info) in enumerate(checked):
         derived = str(uuid.uuid5(uuid.UUID(upload_id), str(index))) if upload_id else None
         try:
-            document = await run_in_threadpool(_store_document, engagement, user, content, info, derived)
+            document, created = await run_in_threadpool(_store_document, engagement, user, content, info, derived)
         except ValueError as exc:  # the upload service refused it (a blank name after cleaning, ...)
+            await run_in_threadpool(_discard_documents, made)
             raise HTTPException(status_code=422, detail="invalid_file") from exc
+        except Exception as exc:  # the byte or record store failed: undo this request's files, answer 503
+            logger.exception("portal upload failed after %d of %d files", len(made), len(checked))
+            await run_in_threadpool(_discard_documents, made)
+            raise HTTPException(status_code=503, detail="upload_failed") from exc
+        if created:
+            made.append(document)
         items.append(_upload_view(document, info))
-    await portal.record_client_event(db, "client_upload", engagement, user, rr._meta(request), {
-        "document_ids": [i["id"] for i in items], "file_count": len(items)})
-    await portal.on_client_activity(db, engagement, user, kind="upload")
+    if made:  # a replayed upload id changes nothing: no second placement, no second event, no second hook
+        for document in made:
+            await portal.file_in_client_inbox(db, engagement, user, str(document["document_id"]))
+        await portal.record_client_event(db, "client_upload", engagement, user, rr._meta(request), {
+            "document_ids": [str(d["document_id"]) for d in made], "file_count": len(made)})
+        await portal.on_client_activity(db, engagement, user, kind="upload")
     return {"items": items}
 
 

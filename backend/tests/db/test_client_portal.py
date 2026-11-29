@@ -85,7 +85,7 @@ def _app(engine: Any) -> Any:
 
 async def _send(method: str, path: str, token: str | None, *, body: Any = None, data: dict[str, str] | None = None,
                 files: list[tuple[str, bytes, str]] | None = None, headers: dict[str, str] | None = None,
-                multipart: bool = False) -> Any:
+                multipart: bool = False, file_field: str = "files") -> Any:
     engine = db.create_engine(APP_URL or "", pool_size=2, max_overflow=0)
     try:
         transport = httpx.ASGITransport(app=_app(engine))
@@ -93,7 +93,7 @@ async def _send(method: str, path: str, token: str | None, *, body: Any = None, 
             kwargs: dict[str, Any] = {}
             if multipart or files is not None or data is not None:
                 parts: list[Any] = [(name, (None, value)) for name, value in (data or {}).items()]
-                parts += [("files", f) for f in files or []]
+                parts += [(file_field, f) for f in files or []]
                 kwargs["files"] = parts or [("note", (None, ""))]
             elif body is not None:
                 kwargs["json"] = body
@@ -405,15 +405,50 @@ def test_revoking_takes_effect_on_the_next_request_and_a_contact_can_be_invited_
     assert portal_requests(engagement, session_for(DANA["email"], "second-session")).status_code == 200
 
 
-def test_revoking_a_removed_contact_or_an_edited_email_still_works() -> None:
+def test_removing_a_contact_from_setup_revokes_its_access_and_ends_the_sessions() -> None:
     engagement, ids = engagement_with_contacts()
     contact = ids[DANA["email"]]
     token = invited_client(engagement, contact)
-    # the contact is removed from Setup: the id still revokes
+    assert portal_requests(engagement, token).status_code == 200
     patched = req("PATCH", f"{BASE}/{engagement}", "a_member", body={"settings": {"clientContacts": [SAM]}})
     assert patched.status_code == 200, patched.text
-    assert req("DELETE", invite_url(engagement, contact, "access")).status_code == 204
     assert portal_requests(engagement, token).status_code in (401, 404)
+    assert req("GET", "/api/v1/auth/me", token).status_code == 401  # it was the client's last engagement
+    assert rows("SELECT count(*) AS n FROM engagement_members WHERE access = 'client' AND removed_at IS NULL"
+                )[0]["n"] == 0
+    event = rows("SELECT metadata::text AS m FROM audit_logs WHERE event_type = 'client_access_revoked'")
+    assert len(event) == 1 and json.loads(event[0]["m"])["reason"] == "contact_removed"
+    # the id still revokes (already revoked: a no-op), and an unrelated save revokes nobody
+    assert req("DELETE", invite_url(engagement, contact, "access")).status_code == 204
+    assert req("PATCH", f"{BASE}/{engagement}", "a_member", body={"name": "Renamed"}).status_code == 200
+    assert audit_count("client_access_revoked") == 1
+
+
+def accept_invite_for(email: str) -> str:
+    accepted = req("POST", "/api/v1/auth/invite/accept", None, body={"token": token_from(email), "password": PASSWORD})
+    assert accepted.status_code == 200, accepted.text
+    return session_for(email)
+
+
+def test_changing_a_contacts_email_revokes_its_access_and_a_new_invite_goes_to_the_new_address() -> None:
+    engagement, ids = engagement_with_contacts(contacts=[DANA])
+    contact = ids[DANA["email"]]
+    token = invited_client(engagement, contact)
+    patched = req("PATCH", f"{BASE}/{engagement}", "a_member", body={"settings": {"clientContacts": [
+        {"id": contact, "name": "Dana Reyes", "email": "dana.new@client.test"}]}})
+    assert patched.status_code == 200, patched.text
+    assert portal_requests(engagement, token).status_code in (401, 404)
+    assert patched.json()["settings"]["clientContacts"][0]["portal"]["status"] == "revoked"
+    event = rows("SELECT metadata::text AS m FROM audit_logs WHERE event_type = 'client_access_revoked'")
+    assert json.loads(event[0]["m"])["reason"] == "contact_email_changed"
+    again = req("POST", invite_url(engagement, contact))
+    assert again.status_code == 201 and INVITES[-1][0] == "dana.new@client.test"
+    new_token = accept_invite_for("dana.new@client.test")
+    # a save that leaves the email alone (the name changes) keeps the access
+    kept = req("PATCH", f"{BASE}/{engagement}", "a_member", body={"settings": {"clientContacts": [
+        {"id": contact, "name": "Dana R.", "email": "dana.new@client.test"}]}})
+    assert kept.status_code == 200 and portal_requests(engagement, new_token).status_code == 200
+    assert audit_count("client_access_revoked") == 1
 
 
 def test_revoking_one_engagement_is_a_404_on_the_next_request_while_the_session_lives_on() -> None:
@@ -432,19 +467,6 @@ def test_revoking_one_engagement_is_a_404_on_the_next_request_while_the_session_
                ).status_code == 404
     assert portal_requests(second, token).status_code == 200
     assert [i["id"] for i in req("GET", f"{PORTAL}/engagements", token).json()["items"]] == [second]
-
-
-def test_a_contact_whose_email_changed_must_be_revoked_before_a_new_invite() -> None:
-    engagement, ids = engagement_with_contacts(contacts=[DANA])
-    contact = ids[DANA["email"]]
-    invited_client(engagement, contact)
-    patched = req("PATCH", f"{BASE}/{engagement}", "a_member", body={"settings": {"clientContacts": [
-        {"id": contact, "name": "Dana Reyes", "email": "dana.new@client.test"}]}})
-    assert patched.status_code == 200, patched.text
-    refused = req("POST", invite_url(engagement, contact))
-    assert (refused.status_code, refused.json()) == (409, {"detail": "portal_access_for_other_email"})
-    assert req("DELETE", invite_url(engagement, contact, "access")).status_code == 204
-    assert req("POST", invite_url(engagement, contact)).status_code == 201
 
 
 def test_a_team_users_email_cannot_become_a_client() -> None:
@@ -543,34 +565,49 @@ def test_a_team_user_and_a_provider_get_404_from_the_portal() -> None:
     for token in ("a_member", "a_admin", "provider", "b_member"):
         for url in (f"{PORTAL}/engagements", f"{PORTAL}/engagements/{engagement}/requests",
                     f"{PORTAL}/engagements/{engagement}/requests/ASK-1/thread"):
-            assert req("GET", url, token).status_code == 404, (token, url)
+            assert req("GET", url, token).json() in ({"detail": "not_found"}, {"detail": "engagement_not_found"}), (
+                token, url)  # the second: the guard's own answer for another org's member
         assert req("POST", f"{PORTAL}/engagements/{engagement}/uploads", token, files=[pdf_file()]).status_code == 404
     assert req("GET", f"{PORTAL}/engagements", None).status_code == 401
 
 
 def test_every_route_of_the_app_is_a_404_for_a_real_client_session_unless_it_is_the_portals() -> None:
     """The route table, against Postgres, with a session a sign-in made: every route that is not one of the portal's,
-    /auth/me or /auth/logout, or a public route that takes no session, answers 404 for a client."""
+    /auth/me or /auth/logout, or a public route that takes no session, answers 404 ``not_found`` (the role denial's
+    code, used nowhere else) for a client. Every id in the URL is a real one of this engagement and org, so a 404
+    cannot be a lookup that found nothing: the same URLs are shown to work for a team member."""
 
     engagement, ids = engagement_with_contacts()
     raise_and_send(engagement, "ASK-1")
     token = invited_client(engagement, ids[DANA["email"]])
+    reply = req("POST", f"{BASE}/{engagement}/requests/ASK-1/replies", "a_member", data={"body": "team"},
+                files=[pdf_file()]).json()
+    document = req("POST", f"{BASE}/{engagement}/documents/upload", "a_member", files=[pdf_file("team.pdf")],
+                   file_field="file")
+    assert document.status_code == 200, document.text
+    real = {"org_id": str(ORG_A), "user_id": str(A_MEMBER), "engagement_id": engagement, "ask_id": "ASK-1",
+            "contact_id": ids[DANA["email"]], "reply_id": reply["id"], "file_id": reply["files"][0]["id"],
+            "document_id": document.json()["document_id"], "evidence_id": document.json()["evidence_id"]}
     application = create_app(Settings(environment="test", git_sha="t", ALLOWED_ORIGINS=ORIGIN))  # type: ignore[call-arg]
-    client_id = rows("SELECT id FROM users WHERE email = $1", DANA["email"])[0]["id"]
     seen = 0
+    team_ok = 0
     for path, operations in application.openapi()["paths"].items():
         if _is_public(path) or path.startswith(("/api/v1/portal", "/v1/portal")) or path in (
                 "/api/v1/auth/me", "/api/v1/auth/logout"):
             continue
-        url = re.sub(r"\{(\w+)(?::\w+)?\}", lambda m: str(client_id) if m.group(1) in ("org_id", "user_id")
-                     else (engagement if m.group(1) == "engagement_id" else "x"), path)
+        url = re.sub(r"\{(\w+)(?::\w+)?\}", lambda m: real.get(m.group(1), "x"), path)
         for method in operations:
             if method.upper() not in ("GET", "POST", "PUT", "PATCH", "DELETE"):
                 continue
             response = req(method.upper(), url, token, body={})
             seen += 1
-            assert response.status_code == 404, (method, path, response.status_code, response.text[:200])
-    assert seen > 150
+            assert (response.status_code, response.json()) == (404, {"detail": "not_found"}), (
+                method, path, response.status_code, response.text[:200])
+            if method.upper() == "GET" and path.startswith("/api/v1/engagements/{engagement_id}") and (
+                    path.count("{") == 1 or path.endswith(("/documents", "/members"))):
+                assert req("GET", url, "a_member").status_code == 200, path  # the ids are real
+                team_ok += 1
+    assert seen > 150 and team_ok >= 3
     # the session survived every refusal (a refused route does not end it)
     assert req("GET", "/api/v1/auth/me", token).status_code == 200
 

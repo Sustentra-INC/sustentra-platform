@@ -29,7 +29,7 @@ CLIENT_ROLE = "client"
 _UNAUTHENTICATED = HTTPException(status_code=401, detail="Not authenticated")
 _FORBIDDEN = HTTPException(status_code=403, detail="Forbidden")
 # What a client user gets from every route that is not theirs: the answer for a route that does not exist.
-CLIENT_REFUSED_DETAIL = "Not found"
+CLIENT_REFUSED_DETAIL = "not_found"
 
 
 def allows_client(endpoint: Callable[..., object]) -> Callable[..., object]:

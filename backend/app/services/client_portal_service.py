@@ -25,7 +25,7 @@ from __future__ import annotations
 import re
 import uuid
 from collections.abc import Mapping, Sequence
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi import HTTPException
@@ -48,6 +48,24 @@ CLIENT = "client"
 SYSTEM_LINE = "Saved by the audit team"
 _EMAIL = re.compile(r"^[^@\s,;<>\"'\\\x00-\x1f\x7f]+@[^@\s,;<>\"'\\\x00-\x1f\x7f]+\.[^@\s,;<>\"'\\\x00-\x1f\x7f]+\Z")
 _SENT_STATES = (rs.REQUESTED, rs.RESOLVED, rs.WITHDRAWN)
+MAX_CLIENT_USERS = 200  # active + invited client users per org; they take no paid team seat
+UPLOADS_PER_HOUR = 50  # files one client may upload through the portal per hour
+
+
+def was_sent(ask: Mapping[str, Any]) -> bool:
+    """Whether the request was ever SENT to the client: it carries a request number, or its history has a ``sent``
+    event. This, not the state, is what makes a request visible: a draft withdrawn before it was sent has the state
+    ``withdrawn`` but was never sent, and the client must never see it."""
+
+    number = ask.get("requestNumber")
+    if isinstance(number, int) and not isinstance(number, bool):
+        return True
+    history = ask.get("history")
+    return isinstance(history, list) and any(isinstance(e, Mapping) and e.get("kind") == "sent" for e in history)
+
+
+def client_visible(ask: Mapping[str, Any]) -> bool:
+    return isinstance(ask, Mapping) and ask.get("state") in _SENT_STATES and was_sent(ask)
 
 
 class PortalError(Exception):
@@ -146,7 +164,7 @@ async def invite(db: AsyncSession, engagement: Mapping[str, Any], contact_id: st
     new_user = False
     if existing is None:
         await invite_service.enforce_invite_quota(db, actor, str(org_id), 1)
-        await invite_service.lock_org_and_check_seat(db, org_id)
+        await _check_client_cap(db, org_id)
         first, last = _split_name(contact.get("name"))
         user_id, _expires, pending = await invite_service.create_invited_user(
             db, actor, org_id, email=email, role=CLIENT, first_name=first, last_name=last, source="client_contact")
@@ -162,6 +180,16 @@ async def invite(db: AsyncSession, engagement: Mapping[str, Any], contact_id: st
                      metadata={"contact_id": contact_id, "user_id": str(user_id), "new_user": new_user})
     statuses = await portal_statuses(db, engagement_id, [contact_id])
     return statuses[contact_id], pending if added else None
+
+
+async def _check_client_cap(db: AsyncSession, org_id: Any) -> None:
+    """A separate cap for client users (they take no paid team seat): 422 ``client_limit_reached``."""
+
+    used = (await db.execute(
+        text("SELECT count(*) FROM users WHERE org_id = :org AND role = 'client' AND status IN ('invited', 'active')"),
+        {"org": org_id})).scalar_one()
+    if used >= MAX_CLIENT_USERS:
+        raise PortalError(422, "client_limit_reached")
 
 
 async def _link_for(db: AsyncSession, actor: invite_service.Actor, org_id: Any,
@@ -195,11 +223,13 @@ async def resend(db: AsyncSession, engagement: Mapping[str, Any], contact_id: st
 
 
 async def revoke(db: AsyncSession, engagement: Mapping[str, Any], contact_id: str, actor_user: CurrentUser,
-                 meta: Mapping[str, Any]) -> bool:
+                 meta: Mapping[str, Any], *, reason: str = "admin", strict: bool = True) -> bool:
     """Remove the contact's access to this engagement. True when something was removed. A contact that was never
     given access is 404 ``no_portal_access``; one already revoked is a no-op (False). Works for a contact that has
     since been removed from Setup (the id is the key). When the client user has no engagement left, their sessions
-    end and an unaccepted invite link stops working."""
+    end and an unaccepted invite link stops working. ``reason`` is recorded on the audit event (``admin``, or
+    ``contact_removed`` / ``contact_email_changed`` from the Setup save); ``strict=False``: a contact that was never
+    given access is not an error."""
 
     engagement_id = engagement["id"]
     await engagement_service_lock(db, engagement_id)
@@ -212,7 +242,7 @@ async def revoke(db: AsyncSession, engagement: Mapping[str, Any], contact_id: st
         ever = (await db.execute(
             text("SELECT 1 FROM engagement_members WHERE engagement_id = :eid AND access = 'client' "
                  "AND contact_id = :cid LIMIT 1"), {"eid": engagement_id, "cid": contact_id})).first()
-        if ever is None:
+        if ever is None and strict:
             raise PortalError(404, "no_portal_access")
         return False
     for (user_id,) in removed:
@@ -226,8 +256,36 @@ async def revoke(db: AsyncSession, engagement: Mapping[str, Any], contact_id: st
                                   "WHERE user_id = :uid AND type = 'invite' AND consumed_at IS NULL"), {"uid": user_id})
         await _audit(db, "client_access_revoked", org_id=engagement["org_id"], actor=actor_of(actor_user, meta),
                      engagement_id=engagement_id,
-                     metadata={"contact_id": contact_id, "user_id": str(user_id), "sessions_revoked": sessions})
+                     metadata={"contact_id": contact_id, "user_id": str(user_id), "sessions_revoked": sessions,
+                               "reason": reason})
     return True
+
+
+def _emails_by_contact(settings: Mapping[str, Any] | None, engagement_id: Any) -> dict[str, str]:
+    shown = present_settings(dict(settings) if isinstance(settings, Mapping) else None, engagement_id) or {}
+    return {c["id"]: str(c.get("email") or "").strip().lower() for c in shown.get("clientContacts") or []
+            if isinstance(c, dict) and isinstance(c.get("id"), str)}
+
+
+async def revoke_changed_contacts(db: AsyncSession, engagement: Mapping[str, Any], before: Mapping[str, Any] | None,
+                                  after: Mapping[str, Any] | None, actor_user: CurrentUser,
+                                  meta: Mapping[str, Any]) -> list[str]:
+    """The Setup save hook: a contact that was removed, or whose email changed, loses its client access at once
+    (and the client's sessions end if it was their last engagement). Returns the contact ids revoked."""
+
+    old = _emails_by_contact(before, engagement["id"])
+    new = _emails_by_contact(after, engagement["id"])
+    revoked: list[str] = []
+    for contact_id, email in old.items():
+        if contact_id not in new:
+            reason = "contact_removed"
+        elif new[contact_id] != email:
+            reason = "contact_email_changed"
+        else:
+            continue
+        if await revoke(db, engagement, contact_id, actor_user, meta, reason=reason, strict=False):
+            revoked.append(contact_id)
+    return revoked
 
 
 async def engagement_service_lock(db: AsyncSession, engagement_id: Any) -> None:
@@ -366,7 +424,7 @@ async def requests_of(db: AsyncSession, engagement: Mapping[str, Any]) -> list[d
     they were raised."""
 
     items = await workpaper_item_service.list_items(db, engagement["id"], replies.KIND)
-    sent = [i["payload"] for i in items if isinstance(i["payload"], dict) and i["payload"].get("state") in _SENT_STATES
+    sent = [i["payload"] for i in items if isinstance(i["payload"], dict) and client_visible(i["payload"])
             and isinstance(i["payload"].get("id"), str)]
     activity = await replies.activity(db, engagement["id"], [str(a["id"]) for a in sent])
     labels = _category_labels(engagement.get("settings"))
@@ -403,7 +461,7 @@ async def thread_of(db: AsyncSession, engagement: Mapping[str, Any], ask_id: str
         ask, found = await replies.thread(db, engagement, ask_id)
     except replies.ReplyError as exc:
         raise PortalError(exc.status, exc.code) from exc
-    if ask.get("state") not in _SENT_STATES:
+    if not client_visible(ask):
         raise PortalError(404, "request_not_found")
     activity = (await replies.activity(db, engagement["id"], [ask_id])).get(ask_id)
     view = _request_view(ask, activity)
@@ -411,15 +469,50 @@ async def thread_of(db: AsyncSession, engagement: Mapping[str, Any], ask_id: str
     return {"request": view, "replies": visible}
 
 
-async def sent_request_or_404(db: AsyncSession, engagement: Mapping[str, Any], ask_id: str) -> None:
-    """The reply routes' gate: the request exists in this engagement and has been sent."""
+async def sent_request_or_404(db: AsyncSession, engagement: Mapping[str, Any], ask_id: str) -> dict[str, Any]:
+    """The routes' gate: the request exists in this engagement and was sent to the client (a draft, including one
+    withdrawn before it was sent, is 404 ``request_not_found``). Returns the request."""
 
     try:
         ask = await replies.load_ask(db, engagement, ask_id)
     except replies.ReplyError as exc:
         raise PortalError(exc.status, exc.code) from exc
-    if ask.get("state") not in _SENT_STATES:
+    if not client_visible(ask):
         raise PortalError(404, "request_not_found")
+    return ask
+
+
+# --- uploads --------------------------------------------------------------------------------
+
+async def check_upload_rate(db: AsyncSession, user: CurrentUser, count: int) -> None:
+    """429 ``too_many_uploads`` (with ``Retry-After``) when ``count`` more files would pass 50 per client per
+    hour. Counted from the audit trail (``client_upload`` events carry ``file_count``), serialized per client."""
+
+    await db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"), {"k": f"client-upload:{user.id}"})
+    row = (await db.execute(
+        text("SELECT COALESCE(sum((metadata->>'file_count')::int), 0) AS n, min(created_at) AS oldest "
+             "FROM audit_logs WHERE event_type = 'client_upload' AND actor_user_id = :uid "
+             "AND created_at > now() - interval '1 hour'"), {"uid": user.id})).mappings().one()
+    if int(row["n"]) + count > UPLOADS_PER_HOUR:
+        wait = 3600
+        if row["oldest"] is not None:
+            wait = max(1, int((row["oldest"] + timedelta(hours=1) - datetime.now(UTC)).total_seconds()) + 1)
+        raise HTTPException(status_code=429, detail="too_many_uploads", headers={"Retry-After": str(wait)})
+
+
+async def file_in_client_inbox(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUser,
+                               document_id: str) -> None:
+    """File an uploaded document in the Evidence tree's "Uploaded by client" folder (Supporting documents). It is
+    saved the way a reviewer's move is (a document decision with a placement ``* -> supporting:client_uploads``), so
+    whatever the reading finds, its records stay there, feed no calculation, and are reviewed like any other until
+    someone moves the document onto a line."""
+
+    from backend.app.services import calculation_lines as cl
+
+    await workpaper_item_service.save_item(
+        db, org_id=engagement["org_id"], engagement_id=engagement["id"], kind="document", item_key=document_id,
+        payload={"documentId": document_id, "placements": [{"from": cl.ALL_PLACES, "to": cl.CLIENT_UPLOADS}]},
+        user_id=user.id)
 
 
 # --- hooks and events ----------------------------------------------------------------------

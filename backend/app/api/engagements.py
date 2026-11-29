@@ -389,4 +389,10 @@ async def update_engagement(
     event = "engagement_archived" if changes.get("status") == "archived" else "engagement_updated"
     changed = _changed_keys(current.get("settings"), row.get("settings")) if "settings" in changes else []
     await _audit(db, request, user, event, row, sorted(changes), changed)
+    if "settings" in changes:  # BE-8: a contact removed from Setup, or given another email, loses its portal access
+        await client_portal_service.revoke_changed_contacts(
+            db, row, current.get("settings"), row.get("settings"), user,
+            {"request_id": getattr(request.state, "request_id", None),
+             "ip_address": request.client.host if request.client else None,
+             "user_agent": request.headers.get("user-agent")})
     return await _out_with_portal(db, row)

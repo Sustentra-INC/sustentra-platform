@@ -91,7 +91,7 @@ async def _org(db: AsyncSession, org_id: str) -> dict[str, Any]:
     row = (await db.execute(
         text(f"""
             SELECT o.id, o.max_users,
-                   (SELECT count(*) FROM users u WHERE u.org_id = o.id AND u.status IN ({_SEATED})) AS seats_used
+                   (SELECT count(*) FROM users u WHERE u.org_id = o.id AND u.role <> 'client' AND u.status IN ({_SEATED})) AS seats_used
               FROM organizations o WHERE o.id = :id
         """),
         {"id": oid},
