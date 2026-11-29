@@ -24,20 +24,20 @@ export interface NotesContextValue {
 
 export const NotesContext = createContext<NotesContextValue | null>(null);
 
-/** The note icon: muted with "Add a note", accent with a count once there are notes. */
+/** The note icon: muted with "Add an internal note", accent with a count once there are notes. */
 export function NoteButton({ target, name }: { target: NoteTarget; name: string }) {
   const notes = useContext(NotesContext);
   // The open popover's anchor: this button.
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   if (!notes) return null;
   const count = visibleNotes(notes.threads, target).length;
-  const label = count ? `${count} ${count === 1 ? "note" : "notes"}` : "Add a note";
+  const label = count ? `${count} internal ${count === 1 ? "note" : "notes"}` : "Add an internal note";
   return (
     <>
       <button
         type="button"
         className={`s1-button s1-button--icon s1-notebtn${count ? " has-notes" : ""}`}
-        aria-label={count ? `${label} on ${name}` : `Add a note on ${name}`}
+        aria-label={`${label} on ${name}`}
         title={label}
         aria-haspopup="dialog"
         aria-expanded={Boolean(anchor)}
@@ -51,7 +51,7 @@ export function NoteButton({ target, name }: { target: NoteTarget; name: string 
         {count ? <CountBadge>{count}</CountBadge> : null}
       </button>
       {anchor ? (
-        <AnchoredPopover anchor={anchor} label={`Notes · ${name}`} onClose={() => setAnchor(null)} className="s1-notepop" focusSelector="textarea">
+        <AnchoredPopover anchor={anchor} label={`Internal notes · ${name}`} onClose={() => setAnchor(null)} className="s1-notepop" focusSelector="textarea">
           <NotesPanel target={target} name={name} value={notes} />
         </AnchoredPopover>
       ) : null}
@@ -71,11 +71,11 @@ function NotesPanel({ target, name, value }: { target: NoteTarget; name: string;
   return (
     <>
       <div className="s1-filepop__head">
-        <span className="s1-filepop__title">Notes · {name}</span>
-        <span className="s1-muted">Internal. Not included in the audit file.</span>
+        <span className="s1-filepop__title">Internal notes · {name}</span>
+        <span className="s1-muted">Team only. Not included in the audit file.</span>
       </div>
       {notes.length ? (
-        <ul className="s1-notepop__list" aria-label="Notes">
+        <ul className="s1-notepop__list" aria-label="Internal notes">
           {notes.map((note) => (
             <NoteItem key={note.id} note={note} mine={isAuthor(note, me)} target={target} onChange={onChange} />
           ))}
@@ -84,8 +84,8 @@ function NotesPanel({ target, name, value }: { target: NoteTarget; name: string;
       <div className="s1-notepop__add">
         <textarea
           className="s1-textarea s1-notepop__text"
-          aria-label={`Add a note on ${name}`}
-          placeholder="Add a note"
+          aria-label={`Add an internal note on ${name}`}
+          placeholder="Add an internal note"
           rows={2}
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
@@ -122,7 +122,7 @@ function NoteItem({ note, mine, target, onChange }: { note: Note; mine: boolean;
           <div className="s1-notepop__add">
             <textarea
               className="s1-textarea s1-notepop__text"
-              aria-label="Edit note"
+              aria-label="Edit internal note"
               rows={2}
               autoFocus
               value={draft}

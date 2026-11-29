@@ -72,12 +72,12 @@ describe("the note icon and its popover", () => {
         <NoteButton target={BOUNDARY} name="Organizational boundary" />
       </WithNotes>
     );
-    const icon = screen.getByRole("button", { name: "Add a note on Organizational boundary" });
-    expect(icon).toHaveAttribute("title", "Add a note");
+    const icon = screen.getByRole("button", { name: "Add an internal note on Organizational boundary" });
+    expect(icon).toHaveAttribute("title", "Add an internal note");
     fireEvent.click(icon);
-    const pop = screen.getByRole("dialog", { name: "Notes · Organizational boundary" });
-    expect(pop).toHaveTextContent("Internal. Not included in the audit file.");
-    const box = within(pop).getByRole("textbox", { name: "Add a note on Organizational boundary" });
+    const pop = screen.getByRole("dialog", { name: "Internal notes · Organizational boundary" });
+    expect(pop).toHaveTextContent("Team only. Not included in the audit file.");
+    const box = within(pop).getByRole("textbox", { name: "Add an internal note on Organizational boundary" });
     expect(box).toHaveFocus();
     expect(within(pop).getByRole("button", { name: "Add note" })).toBeDisabled();
 
@@ -86,7 +86,8 @@ describe("the note icon and its popover", () => {
     expect(within(pop).getByText("Check the JV exclusion.")).toBeInTheDocument();
     expect(within(pop).getByText("M. Osei")).toBeInTheDocument();
     expect(box).toHaveValue("");
-    const counted = screen.getByRole("button", { name: "1 note on Organizational boundary" });
+    const counted = screen.getByRole("button", { name: "1 internal note on Organizational boundary" });
+    expect(counted).toHaveAttribute("title", "1 internal note");
     expect(counted).toHaveClass("has-notes");
     expect(counted).toHaveTextContent("1");
 
@@ -103,14 +104,14 @@ describe("the note icon and its popover", () => {
         <NoteButton target={BOUNDARY} name="Organizational boundary" />
       </WithNotes>
     );
-    fireEvent.click(screen.getByRole("button", { name: "2 notes on Organizational boundary" }));
+    fireEvent.click(screen.getByRole("button", { name: "2 internal notes on Organizational boundary" }));
     const pop = screen.getByRole("dialog");
     const [mine, theirs] = within(pop).getAllByRole("listitem");
     expect(within(theirs).queryByRole("button", { name: "Edit" })).toBeNull();
     expect(within(theirs).queryByRole("button", { name: "Delete" })).toBeNull();
 
     fireEvent.click(within(mine).getByRole("button", { name: "Edit" }));
-    fireEvent.change(within(mine).getByRole("textbox", { name: "Edit note" }), { target: { value: "Mine, corrected." } });
+    fireEvent.change(within(mine).getByRole("textbox", { name: "Edit internal note" }), { target: { value: "Mine, corrected." } });
     fireEvent.click(within(mine).getByRole("button", { name: "Save" }));
     expect(within(mine).getByText("Mine, corrected.")).toBeInTheDocument();
     expect(within(mine).getByText("· edited")).toBeInTheDocument();
@@ -119,7 +120,7 @@ describe("the note icon and its popover", () => {
     const confirm = within(mine).getByRole("group", { name: "Delete this note?" });
     fireEvent.click(within(confirm).getByRole("button", { name: "Delete" }));
     expect(within(pop).getAllByRole("listitem")).toHaveLength(1);
-    expect(screen.getByRole("button", { name: "1 note on Organizational boundary" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "1 internal note on Organizational boundary" })).toBeInTheDocument();
   });
 });
 
@@ -144,19 +145,19 @@ describe("notes on Verification", () => {
         <BackendVerificationResults engagement={ENGAGEMENT} store={store.current} onSaveInputs={async () => {}} onError={() => false} />
       </WithNotes>
     );
-    const scope1 = await screen.findByRole("button", { name: "Add a note on Scope 1" });
+    const scope1 = await screen.findByRole("button", { name: "Add an internal note on Scope 1" });
     for (const name of ["Scope 2, location-based", "Scope 2, market-based", "Biogenic CO₂", "Scope 1 › Stationary combustion"]) {
-      expect(screen.getByRole("button", { name: `Add a note on ${name}` })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: `Add an internal note on ${name}` })).toBeInTheDocument();
     }
     // The first panel is open: one icon per calculation line.
     const region = screen.getByRole("region", { name: "Calculation by line" });
-    const lineIcons = within(region).getAllByRole("button", { name: /^Add a note on (?!Scope)/ });
+    const lineIcons = within(region).getAllByRole("button", { name: /^Add an internal note on (?!Scope)/ });
     expect(lineIcons.length).toBeGreaterThan(0);
 
     const head = scope1.parentElement!.querySelector<HTMLButtonElement>(".s1-vw-box__head")!;
     const folded = head.getAttribute("aria-expanded");
     act(() => fireEvent.click(scope1));
     expect(head.getAttribute("aria-expanded")).toBe(folded);
-    expect(screen.getByRole("dialog", { name: "Notes · Scope 1" })).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Internal notes · Scope 1" })).toBeInTheDocument();
   });
 });

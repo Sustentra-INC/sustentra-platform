@@ -202,6 +202,7 @@ function ValueEditor({
 
 function FieldRow({
   engagementId,
+  groupLabel,
   def,
   record,
   busy,
@@ -209,6 +210,8 @@ function FieldRow({
   onOpenDocument,
 }: {
   engagementId: string;
+  /** The card it sits in: internal notes name a field "<group> › <field>". */
+  groupLabel: string;
   def: CatalogField;
   record: MethodologyRecord;
   busy: boolean;
@@ -241,7 +244,7 @@ function FieldRow({
         ) : null}
         {status === "rejected" && decision?.reason ? <span className="s1-mr-muted">Reason: {decision.reason}</span> : null}
         <span className="s1-mb-notes">
-          <NoteButton target={{ screen: "methodology", key: `field:${def.fieldId}` }} name={def.label} />
+          <NoteButton target={{ screen: "methodology", key: `field:${def.fieldId}` }} name={`${groupLabel} › ${def.label}`} />
         </span>
       </div>
 
@@ -516,7 +519,7 @@ export function BackendMethodologyReview({
           </div>
           <ul className="s1-mb-list">
             {defs.map((def) => (
-              <FieldRow key={def.fieldId} engagementId={engagementId} def={def} record={records.get(def.fieldId)!} busy={busy} onAct={(run) => void act(run)} onOpenDocument={onOpenDocument} />
+              <FieldRow key={def.fieldId} engagementId={engagementId} groupLabel={label} def={def} record={records.get(def.fieldId)!} busy={busy} onAct={(run) => void act(run)} onOpenDocument={onOpenDocument} />
             ))}
           </ul>
         </section>
