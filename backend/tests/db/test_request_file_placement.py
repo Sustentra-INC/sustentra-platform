@@ -227,10 +227,82 @@ def test_the_read_is_cached_per_file_and_a_failing_read_still_answers(world: Fak
     failed = suggestions(engagement, reply, file_id)
     assert failed.status_code == 200 and failed.json()["folder"]["reason"] == "Based on where the request sits"
     assert failed.json()["replace"]["document_id"] == "D0"  # the source document is a structural signal
+    assert failed.json()["ai_pending"] is False
     world.pipeline.mode = "ok"  # type: ignore[attr-defined]
+    again = suggestions(engagement, reply, file_id).json()  # a failure is kept and not tried again for 10 minutes
+    assert world.pipeline.calls == 1 and again["folder"]["reason"] == "Based on where the request sits"  # type: ignore[attr-defined]
+    row = asyncio.run(_admin("SELECT read_error, read_failed_at, read_result FROM request_reply_files WHERE id = $1::uuid",
+                             file_id))[0]
+    assert row["read_error"] == "RuntimeError" and row["read_failed_at"] and row["read_result"] is None
+    asyncio.run(_admin("UPDATE request_reply_files SET read_failed_at = now() - interval '11 minutes' "
+                       "WHERE id = $1::uuid", file_id))
     first = suggestions(engagement, reply, file_id).json()
     second = suggestions(engagement, reply, file_id).json()
     assert first == second and world.pipeline.calls == 2  # type: ignore[attr-defined]  # one failed, one stored, none after
+    assert first["folder"]["reason"].startswith("The request sits under")
+
+
+def test_one_worker_reads_a_file_the_others_wait_and_the_read_holds_no_connection(world: FakeStore, monkeypatch) -> None:
+    ai(monkeypatch, False)
+    engagement = engagement_with_gas(world)
+    raise_request(engagement)
+    reply, file_id = reply_file(engagement)
+    idle: list[int] = []
+    original = world.pipeline.process_local_document  # type: ignore[attr-defined]
+
+    def watching(**kw: Any) -> dict[str, Any]:
+        rows = asyncio.run(_admin("SELECT count(*) AS n FROM pg_stat_activity WHERE usename = 'app_user' "
+                                  "AND state LIKE 'idle in transaction%'"))
+        idle.append(rows[0]["n"])  # the request's own connection must be back in the pool while it reads
+        return original(**kw)
+
+    world.pipeline.process_local_document = watching  # type: ignore[attr-defined]
+    # another worker holds the claim: this one answers the structural suggestion and says the read is pending
+    asyncio.run(_admin("UPDATE request_reply_files SET read_started_at = now() WHERE id = $1::uuid", file_id))
+    waiting = suggestions(engagement, reply, file_id).json()
+    assert waiting["ai_pending"] is True and idle == [] and waiting["folder"]["reason"] == "Based on where the request sits"
+    # a claim that ran out (a worker that stopped) is free: one read happens, outside any open transaction
+    asyncio.run(_admin("UPDATE request_reply_files SET read_started_at = now() - interval '3 minutes' "
+                       "WHERE id = $1::uuid", file_id))
+    done = suggestions(engagement, reply, file_id).json()
+    assert idle == [0] and done["ai_pending"] is False and done["folder"]["reason"].startswith("The request sits under")
+    assert suggestions(engagement, reply, file_id).json() == done and len(idle) == 1
+
+
+def test_the_ai_is_paid_once_for_the_suggestion_read_and_the_documents_first_read(tmp_path: Any) -> None:
+    import contextvars
+
+    from backend.app.services import ai_read_cache
+    from backend.tests.services.test_ai_routing import LETTER, FakeClaude, pipeline, router, said
+    from backend.tests.services.test_pipeline_orchestration_service import _write_temp_text_file
+
+    claude = FakeClaude(said("CT-S1-REFRSVC", "Refrigerant charge log and top-up record"))
+    routing, _ledger = router(claude)
+    path = _write_temp_text_file(tmp_path)
+
+    def read(service: Any) -> dict[str, Any]:
+        return service.process_local_document(local_file_path=path, engagement_id="ENG-1", org_id=str(ORG_A),
+                                              persist_run=False)["pipeline_run"]
+
+    def suggestion_read() -> dict[str, Any]:
+        ai_read_cache.WRITE.set(True)  # what the suggestion read does in its worker thread
+        return read(pipeline(routing, lines=LETTER))
+
+    first = contextvars.copy_context().run(suggestion_read)
+    second = read(pipeline(routing, lines=LETTER))  # the document's own first read: an ordinary read
+    assert len(claude.calls) == 1  # the AI routing was paid for once
+    assert (first["canonical_type_id"], first["canonical_type_source"]) == ("CT-S1-REFRSVC", "ai")
+    assert (second["canonical_type_id"], second["canonical_type_source"]) == ("CT-S1-REFRSVC", "ai")
+    third = read(pipeline(routing, lines=LETTER[:2]))  # other text is another key: the AI is asked
+    assert third and len(claude.calls) == 2
+    # an ordinary read never writes the cache: a reviewer's read again still reads again
+    other = FakeClaude(said("CT-S1-REFRSVC", "Meridian Cold Storage - Facility Statement", "L1"))
+    routing2, _ = router(other)
+    read(pipeline(routing2, lines=LETTER[:1]))
+    read(pipeline(routing2, lines=LETTER[:1]))
+    assert len(other.calls) == 2
+    rows = asyncio.run(_admin("SELECT feature FROM ai_read_cache WHERE org_id = $1", ORG_A))
+    assert [r["feature"] for r in rows] == ["routing"]
 
 
 def test_suggestions_are_not_reachable_from_another_org_or_with_a_wrong_id(world: FakeStore, monkeypatch) -> None:
@@ -262,8 +334,12 @@ def test_save_into_a_line_files_the_new_document_records_where_it_came_from_and_
     assert decision["origin"]["saved_by"] and decision["origin"]["saved_at"]
     row = next(d for d in kent_line(tree(engagement))["documents"] if d["document_id"] == new_id)
     assert row["fromRequest"]["action"] == "saved" and row["fromRequest"]["fileId"] == file_id
-    again = save(engagement, reply, file_id, {"folder_key": "stationary:general"})  # a double submit, even another folder
+    again = save(engagement, reply, file_id, {"folder_key": GAS_KENT})  # a double submit: the same call again
     assert again.status_code == 200 and again.json()["already_saved"] is True and again.json()["document_id"] == new_id
+    assert again.json()["folder_path"] == KENT_PATH and again.json()["folder_key"] == GAS_KENT
+    elsewhere = save(engagement, reply, file_id, {"folder_key": "stationary:general"})  # another folder is not a repeat
+    assert elsewhere.status_code == 409 and elsewhere.json() == {
+        "detail": "already_placed", "action": "saved", "document_id": new_id}
     assert len(created(engagement)) == 1
     [event] = audit("request_file_saved")
     metadata = json.loads(event["metadata"])
@@ -381,6 +457,14 @@ def test_replace_supersedes_the_old_document_and_its_values_leave_the_totals(wor
     # idempotent: the same file again changes nothing
     again = replace(engagement, reply, file_id, "D0")
     assert again.status_code == 200 and again.json()["already_saved"] is True and again.json()["document_id"] == new_id
+    assert again.json()["old_accepted_values_set_aside"] == body["old_accepted_values_set_aside"] > 0
+    assert again.json()["replaced_document_id"] == "D0" and again.json()["folder_path"] == KENT_PATH
+    assert again.json()["folder_key"] == GAS_KENT
+    # a save of a file already replaced is refused: the file is one document, never two
+    saved = save(engagement, reply, file_id, {"folder_key": GAS_KENT})
+    assert saved.status_code == 409 and saved.json() == {
+        "detail": "already_placed", "action": "replaced", "document_id": new_id}
+    assert len(created(engagement)) == 1
 
 
 def test_replace_refuses_a_second_replace_another_engagement_a_kind_mismatch_and_nonsense(world: FakeStore) -> None:
@@ -418,12 +502,15 @@ def test_arrivals_dots_dismissal_per_user_and_clearing_after_accept(world: FakeS
     reply, file_id = reply_file(engagement)
     assert tree(engagement, tail="evidence/arrivals")["arrivals"] == []
     new_id = save(engagement, reply, file_id, {"folder_key": GAS_KENT}).json()["document_id"]
-    assert tree(engagement, tail="evidence/arrivals")["arrivals"] == []  # no values to accept yet
+    [reading_now] = tree(engagement, tail="evidence/arrivals")["arrivals"]  # just saved, not read: already an arrival
+    assert reading_now["document_id"] == new_id and reading_now["reading"] is True
+    assert reading_now["values_to_accept"] is None and reading_now["folder_path"] == KENT_PATH
     give_values(world, new_id, engagement, None)
     waiting = len(_gas(plant="Kent Cannery"))
     found = tree(engagement, tail="evidence/arrivals")
     [entry] = found["arrivals"]
     assert entry["document_id"] == new_id and entry["action"] == "saved" and entry["values_to_accept"] == waiting
+    assert entry["reading"] is False
     assert entry["folder_path"] == KENT_PATH and entry["by"] and entry["at"] and entry["replaced_document"] is None
     assert found["count"] == 1 and found["dismissed_at"] is None
     body = tree(engagement)
@@ -472,3 +559,21 @@ def test_the_generic_document_save_keeps_the_origin_and_the_supersedes(world: Fa
     kept = decisions_of(engagement)[new_id]
     assert kept["note"] == "checked" and kept["origin"]["file_id"] == file_id
     assert kept["relationships"] == [{"kind": "supersedes", "otherDocumentId": "D0", "origin": "request_reply"}]
+
+
+def test_a_replace_after_a_save_and_a_save_after_a_replace_are_both_refused(world: FakeStore) -> None:
+    engagement = engagement_with_gas(world)
+    raise_request(engagement)
+    reply, file_id = reply_file(engagement)
+    new_id = save(engagement, reply, file_id, {"folder_key": GAS_KENT}).json()["document_id"]
+    replaced = replace(engagement, reply, file_id, "D0")  # would count the file twice: the saved one and the replacement
+    assert replaced.status_code == 409 and replaced.json() == {
+        "detail": "already_placed", "action": "saved", "document_id": new_id}
+    assert "relationships" not in decisions_of(engagement)[new_id]
+    assert len(created(engagement)) == 1 and not audit("request_file_replaced")
+    reply2, file2 = reply_file(engagement, name="other.pdf")
+    other = replace(engagement, reply2, file2, "D0").json()["document_id"]
+    refused = save(engagement, reply2, file2, {"folder_key": GAS_KENT})
+    assert refused.status_code == 409 and refused.json()["action"] == "replaced" and refused.json()["document_id"] == other
+    again = replace(engagement, reply2, file2, "D1")  # the same action on another document is no repeat either
+    assert again.status_code == 409 and again.json()["detail"] == "already_placed"

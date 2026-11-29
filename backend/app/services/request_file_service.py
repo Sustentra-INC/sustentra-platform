@@ -38,6 +38,7 @@ BLOCK_LABEL = rts.BLOCK_LABEL
 UNASSIGNED_LABELS = {cl.BLOCK_UNASSIGNED: "Unassigned documents", cl.SUPPORTING_UNASSIGNED: "Unassigned supporting evidence"}
 FOLDER_PREFIX = "folder:"
 MAX_DOCUMENTS = 50
+READING_STATES = frozenset({"not_started", "queued", "in_progress"})  # the document has no read to show yet
 STRUCTURAL_REASON = "Based on where the request sits"
 AI = "Sustentra's AI"
 
@@ -407,10 +408,14 @@ def suggestions(*, loaded: Loaded, settings: Mapping[str, Any] | None, decisions
 
 # --- what a save or a replace writes --------------------------------------------------------------
 def origin_record(action: str, *, ask_id: str, reply_id: str, file_id: str, user_id: str, user_name: str, at: str,
-                  replaced_document_id: str | None = None) -> dict[str, Any]:
+                  folder_key: str, folder_name: str | None = None, replaced_document_id: str | None = None,
+                  old_accepted_values_set_aside: int | None = None) -> dict[str, Any]:
     return {"kind": ro.ORIGIN_KIND, "action": action, "ask_id": ask_id, "reply_id": reply_id, "file_id": file_id,
-            "saved_by": user_id, "saved_by_name": user_name, "saved_at": at,
-            **({"replaced_document_id": replaced_document_id} if replaced_document_id else {})}
+            "saved_by": user_id, "saved_by_name": user_name, "saved_at": at, "folder_key": folder_key,
+            **({"folder_name": folder_name} if folder_name else {}),
+            **({"replaced_document_id": replaced_document_id} if replaced_document_id else {}),
+            **({"old_accepted_values_set_aside": old_accepted_values_set_aside}
+               if old_accepted_values_set_aside is not None else {})}
 
 
 def placement_payload(existing: Mapping[str, Any], document_id: str, folder: Folder, origin: dict[str, Any],
@@ -476,7 +481,9 @@ def arrivals(loaded: Loaded, settings: Mapping[str, Any] | None, decisions: Mapp
         at = parse_time(origin["saved_at"]) if origin else None
         if origin is None or at is None:
             continue
-        waiting = 0 if cl.in_summary_block(doc.slots) else cl.tally(doc.records)["to_review"]
+        # Just saved and not read yet: it is an arrival already (its values are not known), so the banner appears now.
+        still_reading = not doc.records and str(doc.document.get("processing_status") or "").lower() in READING_STATES
+        waiting = None if still_reading else (0 if cl.in_summary_block(doc.slots) else cl.tally(doc.records)["to_review"])
         if waiting == 0 or (since and at <= since) or (dismissed_at and at <= dismissed_at):
             continue
         old_id = origin.get("replaced_document_id")
@@ -485,7 +492,7 @@ def arrivals(loaded: Loaded, settings: Mapping[str, Any] | None, decisions: Mapp
             "replaced_document": {"document_id": old_id, "file_name": names.get(old_id)} if old_id else None,
             "folder_path": path_of(doc.slots, folders, decisions.get(doc.document_id)),
             "by": origin.get("saved_by_name"), "by_user_id": origin.get("saved_by"), "at": origin["saved_at"],
-            "values_to_accept": waiting, "ask_id": origin["ask_id"], "reply_id": origin["reply_id"],
+            "values_to_accept": waiting, "reading": still_reading, "ask_id": origin["ask_id"], "reply_id": origin["reply_id"],
             "file_id": origin["file_id"]}))
     found.sort(key=lambda pair: pair[0], reverse=True)
     return [entry for _, entry in found]

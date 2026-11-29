@@ -1,8 +1,12 @@
 """Saving or replacing a request reply's file into Supporting documents (BE-7).
 
 * ``request_reply_files.read_result`` / ``read_at``: the one cheap read of the file made for the placement suggestion
-  (type, facility, period; Sustentra's AI only when it is on and under its cap), kept per file so it is read once. The
-  app role may update only these two columns of a file (the file itself stays immutable).
+  (type, facility, period; Sustentra's AI only when it is on and under its cap), kept per file so it is read once.
+  ``read_started_at`` is the claim a worker takes before it reads (one worker pays, the others answer without the read;
+  a claim older than 2 minutes is free), ``read_error`` / ``read_failed_at`` a failed read, not retried for 10 minutes.
+  The app role may update only these columns of a file (the file itself stays immutable).
+* ``ai_read_cache``: what Sustentra's AI answered for a document's text (type, facility, values), by a digest of what it
+  was shown. Written by the suggestion read only; the document's own first read finds it, so the AI is paid for once.
 * ``request_replies.author_kind`` also allows ``system``: the line the thread shows when a file is saved or replaces
   a document ("Saved to <path> by <name>"). A system line has no author user and is never deleted by anyone.
 * ``evidence_arrival_dismissals``: when a user dismissed the "documents arrived from requests" banner on an engagement,
@@ -31,14 +35,19 @@ TENANT_PREDICATE = (
     "OR current_setting('app.is_provider', true) = 'true'"
 )
 DISMISSALS = "evidence_arrival_dismissals"
+CACHE = "ai_read_cache"
 
 
 def upgrade() -> None:
     op.add_column("request_reply_files", sa.Column("read_result", postgresql.JSONB(), nullable=True))
     op.add_column("request_reply_files", sa.Column("read_at", sa.DateTime(timezone=True), nullable=True))
+    op.add_column("request_reply_files", sa.Column("read_started_at", sa.DateTime(timezone=True), nullable=True))
+    op.add_column("request_reply_files", sa.Column("read_failed_at", sa.DateTime(timezone=True), nullable=True))
+    op.add_column("request_reply_files", sa.Column("read_error", sa.Text(), nullable=True))
     op.execute("CREATE POLICY request_reply_files_update ON request_reply_files FOR UPDATE "
                f"USING ({TENANT_PREDICATE}) WITH CHECK ({TENANT_PREDICATE})")
-    op.execute("GRANT UPDATE (read_result, read_at) ON request_reply_files TO app_user")
+    op.execute("GRANT UPDATE (read_result, read_at, read_started_at, read_failed_at, read_error) "
+               "ON request_reply_files TO app_user")
 
     op.execute("ALTER TABLE request_replies DROP CONSTRAINT ck_request_replies_author_kind")
     op.execute("ALTER TABLE request_replies ADD CONSTRAINT ck_request_replies_author_kind "
@@ -64,8 +73,28 @@ def upgrade() -> None:
     op.execute(f"GRANT SELECT, INSERT, UPDATE ON {DISMISSALS} TO app_user")
     op.execute(f"REVOKE DELETE, TRUNCATE ON {DISMISSALS} FROM app_user")
 
+    op.create_table(
+        CACHE,
+        sa.Column("org_id", postgresql.UUID(as_uuid=True),
+                  sa.ForeignKey("organizations.id", ondelete="RESTRICT", name=f"fk_{CACHE}_org_id"), nullable=False),
+        sa.Column("feature", sa.Text(), nullable=False),
+        sa.Column("digest", sa.Text(), nullable=False),
+        sa.Column("payload", postgresql.JSONB(), nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.text("now()")),
+        sa.PrimaryKeyConstraint("org_id", "feature", "digest", name=f"pk_{CACHE}"),
+        sa.CheckConstraint("feature IN ('routing', 'facility', 'extraction')", name=f"ck_{CACHE}_feature"),
+    )
+    op.execute(f"ALTER TABLE {CACHE} ENABLE ROW LEVEL SECURITY")
+    op.execute(f"ALTER TABLE {CACHE} FORCE ROW LEVEL SECURITY")
+    op.execute(f"CREATE POLICY {CACHE}_tenant_isolation ON {CACHE} FOR ALL "
+               f"USING ({TENANT_PREDICATE}) WITH CHECK ({TENANT_PREDICATE})")
+    op.execute(f"GRANT SELECT, INSERT ON {CACHE} TO app_user")
+    op.execute(f"REVOKE UPDATE, DELETE, TRUNCATE ON {CACHE} FROM app_user")
+
 
 def downgrade() -> None:
+    op.execute(f"DROP POLICY IF EXISTS {CACHE}_tenant_isolation ON {CACHE}")
+    op.drop_table(CACHE)
     op.execute(f"DROP POLICY IF EXISTS {DISMISSALS}_tenant_isolation ON {DISMISSALS}")
     op.drop_table(DISMISSALS)
     op.execute("DELETE FROM request_replies WHERE author_kind = 'system'")
@@ -73,6 +102,10 @@ def downgrade() -> None:
     op.execute("ALTER TABLE request_replies ADD CONSTRAINT ck_request_replies_author_kind "
                "CHECK (author_kind IN ('team', 'client'))")
     op.execute("DROP POLICY IF EXISTS request_reply_files_update ON request_reply_files")
-    op.execute("REVOKE UPDATE (read_result, read_at) ON request_reply_files FROM app_user")
+    op.execute("REVOKE UPDATE (read_result, read_at, read_started_at, read_failed_at, read_error) "
+               "ON request_reply_files FROM app_user")
+    op.drop_column("request_reply_files", "read_error")
+    op.drop_column("request_reply_files", "read_failed_at")
+    op.drop_column("request_reply_files", "read_started_at")
     op.drop_column("request_reply_files", "read_at")
     op.drop_column("request_reply_files", "read_result")

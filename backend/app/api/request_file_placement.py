@@ -22,15 +22,16 @@ from typing import Any
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import JSONResponse
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from backend.app.api import documents as documents_api
 from backend.app.api import evidence_tree as tree_api
 from backend.app.api.request_replies import _engagement, _meta, _path_of, _storage
 from backend.app.api.s1_access import can_see, s1_reader, s1_writer
 from backend.app.core.auth import CurrentUser
-from backend.app.core.db import get_db_session
+from backend.app.core.db import get_db_session, get_sessionmaker_dependency
 from backend.app.services import calculation_lines as cl
 from backend.app.services import engagement_service, workpaper_item_service
 from backend.app.services import request_file_read as reading
@@ -96,6 +97,7 @@ async def placement_suggestions(
     request: Request,
     user: CurrentUser = Depends(s1_reader),
     db: AsyncSession = Depends(get_db_session, scope="function"),
+    sessions: async_sessionmaker[AsyncSession] = Depends(get_sessionmaker_dependency),
 ) -> dict[str, Any]:
     try:
         engagement, ask, file = await _context(db, request, engagement_id, ask_id, reply_id, file_id, user, write=False)
@@ -103,12 +105,24 @@ async def placement_suggestions(
         raise _fail(exc) from exc
     service, loaded, decisions = await _loaded(db, engagement, user)
     allowed = await reading.ai_allowed(db, engagement["org_id"])
-    try:
-        path = await run_in_threadpool(_path_of, _storage(), engagement, str(file["storage_key"]))
-    except ReplyError:
-        path = None  # the bytes are gone: the suggestion still comes from where the request sits
-    stored, _ = await reading.read_once(db, file=file, engagement=engagement, path=path,
-                                        pipeline=documents_api.current_pipeline_service(), allowed=allowed)
+    stored = reading.cached(file)
+    ai_pending = False
+    if stored is None:
+        stored = reading.take_late(file)  # a read that outlived its ask in this process: keep it now
+        if stored is not None:
+            await reading.finish(sessions, file, engagement, stored, None)
+    if stored is None:
+        try:
+            path = await run_in_threadpool(_path_of, _storage(), engagement, str(file["storage_key"]))
+        except ReplyError:
+            path = None  # the bytes are gone: the suggestion still comes from where the request sits
+        if path is not None and await reading.claim(db, file, engagement):
+            await db.commit()  # the read holds no connection: it runs on its own, outside this transaction
+            stored, error = await reading.run(file, engagement, path, documents_api.current_pipeline_service(), allowed)
+            await reading.finish(sessions, file, engagement, stored, error)
+            ai_pending = stored is None and error == "timeout"
+        elif path is not None:
+            ai_pending = await reading.pending(db, file, engagement)  # another worker pays for the read
     facts = None
     if stored is not None:
         try:
@@ -117,7 +131,8 @@ async def placement_suggestions(
                                    ai_allowed=allowed)
         except Exception:  # a read that cannot be turned into facts is no read: the structural suggestion
             facts = None
-    return rfs.suggestions(loaded=loaded, settings=engagement.get("settings"), decisions=decisions, ask=ask, facts=facts)
+    answer = rfs.suggestions(loaded=loaded, settings=engagement.get("settings"), decisions=decisions, ask=ask, facts=facts)
+    return {**answer, "ai_pending": ai_pending}
 
 
 # --- save and replace ---------------------------------------------------------------------------
@@ -125,21 +140,59 @@ def _upload_id(file_id: Any) -> str:
     return str(uuid.uuid5(UPLOAD_NAMESPACE, str(file_id)))
 
 
-async def _existing(db: AsyncSession, engagement: dict[str, Any], user: CurrentUser, file: dict[str, Any],
-                    decisions: dict[str, dict[str, Any]], folders: list[rfs.Folder]) -> dict[str, Any] | None:
-    """The answer for a file that was already saved or replaced: its document, not a second one."""
+class AlreadyPlaced(Exception):
+    """The file was already saved or replaced, differently from this call: 409 ``already_placed``."""
+
+    def __init__(self, action: str, document_id: str) -> None:
+        super().__init__("already_placed")
+        self.action, self.document_id = action, document_id
+
+
+def _conflict(exc: AlreadyPlaced) -> JSONResponse:
+    return JSONResponse(status_code=409, content={"detail": "already_placed", "action": exc.action,
+                                                  "document_id": exc.document_id})
+
+
+def _identical(origin: dict[str, Any], action: str, fields: dict[str, Any]) -> bool:
+    """Whether this call is the one that already happened (the only repeat that is answered 200)."""
+
+    if origin["action"] != action:
+        return False
+    if action == ro.REPLACED:
+        return fields.get("document_id") == origin.get("replaced_document_id")
+    label = fields.get("new_folder_label")
+    if label is not None:
+        try:
+            wanted = cl.folder_name_key(cl.clean_folder_name(label))
+        except ValueError:
+            return False
+        return fields.get("folder_key") == cl.BLOCK_SUMMARY and wanted == cl.folder_name_key(str(origin.get("folder_name") or "\0"))
+    return fields.get("folder_key") == origin.get("folder_key")
+
+
+async def _repeat(user: CurrentUser, file: dict[str, Any], decisions: dict[str, dict[str, Any]], loaded: Any,
+                  folders: list[rfs.Folder], action: str, fields: dict[str, Any]) -> dict[str, Any] | None:
+    """What a second call for a file already saved or replaced answers: the same call again is the document that is
+    already there (200, ``already_saved``), anything else is ``AlreadyPlaced`` (a replace after a save, a save after a
+    replace, another folder or another document): the file is one document, never two, so its values count once."""
 
     found = ro.document_of_file(decisions, str(file["id"]))
     if found is None:
         return None
     document_id, origin = found
+    if not _identical(origin, action, fields):
+        raise AlreadyPlaced(origin["action"], document_id)
     document = await run_in_threadpool(documents_api.current_upload_service().get_document, document_id)
     if document is None or not can_see(document, user):
         return None
-    slots: list[cl.Slot] = []
-    path = rfs.path_of(slots, folders, decisions.get(document_id))
+    now = next((d for d in loaded.docs if d.document_id == document_id), None)
+    path = rfs.path_of(now.slots, folders, decisions.get(document_id)) if now is not None and now.slots else []
+    folder = next((f for f in folders if f.key == origin.get("folder_key")), None)
     return {"document_id": document_id, "document": document, "already_saved": True, "action": origin["action"],
-            "folder_path": path, "replaced_document_id": origin.get("replaced_document_id")}
+            "folder_key": origin.get("folder_key"), "folder_path": path or (list(folder.path) if folder else []),
+            **({"replaced_document_id": origin["replaced_document_id"],
+                "old_accepted_values_set_aside": int(origin.get("old_accepted_values_set_aside") or 0)}
+               if origin.get("replaced_document_id") else {})}
 
 
 async def _create_folder(db: AsyncSession, engagement: dict[str, Any], user: CurrentUser, parent: rfs.Folder,
@@ -188,7 +241,7 @@ async def _place(db: AsyncSession, request: Request, response: Response, engagem
         engagement = await engagement_service.lock_engagement(db, engagement_id) or engagement  # writers take turns
         _service, loaded, decisions = await _loaded(db, engagement, user)
         folders = rfs.folders_of(loaded, engagement.get("settings"))
-        again = await _existing(db, engagement, user, file, decisions, folders)
+        again = await _repeat(user, file, decisions, loaded, folders, action, fields)
         if again is not None:
             return again
         old = old_decision = None
@@ -216,9 +269,12 @@ async def _place(db: AsyncSession, request: Request, response: Response, engagem
         document_id = str(document["document_id"])
         at = _now()
         by = rs.actor_of(user).name
+        set_aside = rfs.document_summary(old, loaded, folders, old_decision)["accepted_values"] if old is not None else 0
         origin = rfs.origin_record(action, ask_id=ask_id, reply_id=reply_id, file_id=str(file["id"]),
-                                   user_id=str(user.id), user_name=by, at=at,
-                                   replaced_document_id=str(old.document_id) if old is not None else None)
+                                   user_id=str(user.id), user_name=by, at=at, folder_key=folder.key,
+                                   folder_name=created_folder["name"] if created_folder else None,
+                                   replaced_document_id=str(old.document_id) if old is not None else None,
+                                   old_accepted_values_set_aside=set_aside if old is not None else None)
         payload = rfs.placement_payload(decisions.get(document_id) or {}, document_id, folder, origin,
                                         supersedes=str(old.document_id) if old is not None else None)
         if workpaper_item_service.payload_size(payload) > workpaper_item_service.MAX_PAYLOAD_BYTES:
@@ -226,8 +282,6 @@ async def _place(db: AsyncSession, request: Request, response: Response, engagem
         await workpaper_item_service.save_item(
             db, org_id=engagement["org_id"], engagement_id=engagement["id"], kind="document", item_key=document_id,
             payload=payload, user_id=user.id)
-        # What the old document's accepted values were worth, before it left the totals: the page says "2 values stop counting".
-        set_aside = rfs.document_summary(old, loaded, folders, old_decision)["accepted_values"] if old is not None else 0
         replaced_name = str(old.document.get("file_name") or "") if old is not None else None
         path_labels = list(folder.path)
         if old is not None and created_folder is None:
@@ -306,8 +360,11 @@ async def save_file(
     body: Any = Body(None),
     user: CurrentUser = Depends(s1_writer),
     db: AsyncSession = Depends(get_db_session, scope="function"),
-) -> dict[str, Any]:
-    result = await _place(db, request, response, engagement_id, ask_id, reply_id, file_id, user, ro.SAVED, body)
+) -> Any:
+    try:
+        result = await _place(db, request, response, engagement_id, ask_id, reply_id, file_id, user, ro.SAVED, body)
+    except AlreadyPlaced as exc:
+        return _conflict(exc)
     if result["already_saved"]:
         response.status_code = 200
     return result
@@ -325,8 +382,11 @@ async def replace_file(
     body: Any = Body(None),
     user: CurrentUser = Depends(s1_writer),
     db: AsyncSession = Depends(get_db_session, scope="function"),
-) -> dict[str, Any]:
-    result = await _place(db, request, response, engagement_id, ask_id, reply_id, file_id, user, ro.REPLACED, body)
+) -> Any:
+    try:
+        result = await _place(db, request, response, engagement_id, ask_id, reply_id, file_id, user, ro.REPLACED, body)
+    except AlreadyPlaced as exc:
+        return _conflict(exc)
     if result["already_saved"]:
         response.status_code = 200
     return result
