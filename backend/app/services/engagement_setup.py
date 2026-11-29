@@ -183,6 +183,8 @@ def _apply_contacts(out: dict[str, Any], stored: dict[str, Any], engagement_id: 
         first = contacts[0]
         if _comparable(incoming) != _comparable(_mirror(first)):
             merged = _validate_contact({**_mirror(first), **incoming, "id": first["id"]}, set())
+            if any(str(c.get("email") or "").strip().lower() == merged["email"] for c in contacts[1:]):
+                raise SetupSettingsError("contact_email_duplicate")
             for key in _CONTACT_OPTIONAL:  # fields the old UI cleared are cleared
                 if key not in incoming or not incoming.get(key):
                     merged.pop(key, None)

@@ -128,6 +128,9 @@ def test_old_ui_save_keeps_the_contact_list() -> None:
     old = _patch(eng_id, {"clientContact": edited}).json()["settings"]
     assert [c["id"] for c in old["clientContacts"]] == ids and len(old["clientContacts"]) == 2
     assert old["clientContacts"][0]["name"] == "Contact 1 renamed"
+    # Old UI: entry 0 may not take contact 2's email.
+    clash = _patch(eng_id, {"clientContact": {"name": "X", "email": "C2@client.test"}})
+    assert clash.status_code == 422 and clash.json()["detail"] == "contact_email_duplicate"
     # Old UI sends neither key.
     none = _patch(eng_id, {"dataScope": "x"}).json()["settings"]
     assert [c["id"] for c in none["clientContacts"]] == ids and none["clientContact"]["email"] == "c1@client.test"
