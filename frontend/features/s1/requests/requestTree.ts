@@ -1,5 +1,6 @@
 import type { EvidenceTree, TreeDocRow } from "../api/evidenceTree";
 import type { Ask } from "../types/requests";
+import { awaitsReview, isClosed, type RequestThread } from "./threads";
 import { RESULT_BOXES } from "../utils/verificationTable";
 
 /**
@@ -72,13 +73,14 @@ export const STATUS_LABEL: Record<AskStatus, string> = {
   closed: "Closed",
 };
 
-/** Today's states on Requests' words. Withdrawn requests are not listed (null). Nothing reaches
- *  "Awaiting your review" until replies exist (W-05). */
-export function askStatus(ask: Ask): AskStatus | null {
+/** Today's states on Requests' words, with the thread (W-05): the client writing last makes it
+ *  "Awaiting your review"; a reopened request waits on the client again. Withdrawn requests are
+ *  not listed (null). */
+export function askStatus(ask: Ask, thread?: RequestThread): AskStatus | null {
+  if (ask.state === "withdrawn") return null;
   if (ask.state === "not_yet_sent") return "not_yet_sent";
-  if (ask.state === "requested") return "awaiting_client";
-  if (ask.state === "resolved") return "closed";
-  return null;
+  if (isClosed(ask, thread)) return "closed";
+  return awaitsReview(thread) ? "awaiting_review" : "awaiting_client";
 }
 
 export const isOpenStatus = (s: AskStatus | null) => s === "not_yet_sent" || s === "awaiting_client" || s === "awaiting_review";

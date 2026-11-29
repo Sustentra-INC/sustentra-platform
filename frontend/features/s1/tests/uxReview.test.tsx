@@ -164,12 +164,12 @@ describe("requests: a request's status on one line", () => {
     const row = screen.getByRole("button", { name: requested.source.itemLabel }).closest("tr") as HTMLElement;
     expect(row.querySelector(".s1-req-state__label")?.textContent).toBe("Awaiting client");
     expect(row.querySelector(".s1-req-state__label")).toHaveAttribute("title", `Request ${requested.requestNumber}`);
-    // No loose buttons: closing, moving, Withdraw and History live in the menu.
+    // No loose buttons: moving, Withdraw and History live in the menu; closing is in the open thread.
     expect(within(row).queryByRole("button", { name: "Resolve" })).toBeNull();
     expect(within(row).queryByRole("button", { name: "Withdraw" })).toBeNull();
     fireEvent.click(within(row).getByRole("button", { name: `Actions for ${requested.source.itemLabel}` }));
     const menu = screen.getByRole("menu");
-    expect(within(menu).getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Move to…", "Close request", "Withdraw", "History"]);
+    expect(within(menu).getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Move to…", "Withdraw", "History"]);
     fireEvent.click(within(menu).getByRole("menuitem", { name: "History" }));
     expect(screen.queryByRole("menu")).toBeNull();
   });

@@ -104,6 +104,8 @@ import { setDemoEngagement } from "../demo-backend/state";
 import { getEvidenceTree, saveDocumentPlacement, type EvidenceLineSetting, type Placement } from "../api/evidenceTree";
 import { getMethodologyReview } from "../api/methodologyReview";
 import { askStatus, EMPTY_LAYOUT, type RequestLayout, type RequestSources } from "../requests/requestTree";
+import { SEED_THREADS, type RequestThreads } from "../requests/threads";
+import { clearDemoFiles } from "../requests/threadFiles";
 import { resultsViewForLine, scheduleViewForLine } from "./lineLinks";
 import { ActivityDrawer } from "../components/ActivityDrawer";
 import { useBackendCoverage } from "../components/useBackendCoverage";
@@ -268,7 +270,13 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   // TODO(backend): store request categories and moves, see W-12. Live mode keeps them in this state only.
   const [requestLayouts, setRequestLayouts] = useState<Record<string, RequestLayout>>(() => persisted?.requestLayouts ?? {});
   const requestLayout = requestLayouts[engagement.engagementId] ?? EMPTY_LAYOUT;
-  const awaitingReview = requests.asks.filter((a) => askStatus(a) === "awaiting_review").length;
+  // Request threads (W-05), per engagement. The demo starts with one client reply and saves them with its state.
+  // TODO(backend): store request threads, see W-12. Live mode keeps them in this state only.
+  const [requestThreads, setRequestThreads] = useState<Record<string, RequestThreads>>(
+    () => persisted?.requestThreads ?? (dataMode === "fixture" ? { [engagementConfig.engagementId]: SEED_THREADS } : {})
+  );
+  const threadsHere = requestThreads[engagement.engagementId] ?? {};
+  const awaitingReview = requests.asks.filter((a) => askStatus(a, threadsHere[a.id]) === "awaiting_review").length;
 
   // Findings and examination states are saved per engagement (backend mode). Requests are not:
   // the server's request actions keep them.
@@ -311,6 +319,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       findings: verification.findings,
       methodology,
       requestLayouts,
+      requestThreads,
     });
   }, [
     dataMode,
@@ -324,12 +333,16 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     verification.findings,
     methodology,
     requestLayouts,
+    requestThreads,
   ]);
 
 
   function resetDemo() {
     clearDemoState();
-    if (typeof window !== "undefined") window.location.reload();
+    // Files attached to request replies live in the browser too; reload once they are gone.
+    void clearDemoFiles().finally(() => {
+      if (typeof window !== "undefined") window.location.reload();
+    });
   }
 
   // The scripted "upload one invoice" beat: add the prepared doc + values, play
@@ -1147,6 +1160,9 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             sources={requestSources}
             layout={requestLayout}
             onLayoutChange={(next) => setRequestLayouts((cur) => ({ ...cur, [engagement.engagementId]: next }))}
+            threads={threadsHere}
+            onThreadsChange={(next) => setRequestThreads((cur) => ({ ...cur, [engagement.engagementId]: next }))}
+            keepFilesInBrowser={dataMode === "fixture"}
             onSaveAsk={requests.saveAsk}
             onSend={(ids, lineNumbers) => andThen(requests.sendAsks(ids, lineNumbers), (sent) => sent.requestNumber)}
             onResolve={requests.resolveAsk}

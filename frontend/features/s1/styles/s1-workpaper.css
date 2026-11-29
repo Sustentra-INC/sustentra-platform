@@ -4136,6 +4136,37 @@ textarea.s1-req-message { width: 100%; box-sizing: border-box; font-variant-nume
   .s1-reqtree :is(.s1-reqtree-c-replies, .s1-reqtree-c-last) > span { display: none; }
   .s1-reqtree-inline { display: inline; }
 }
+/* Requests (W-05): the open request is a bordered card, the row as its header and the thread under it. */
+.s1-reqtree-title { padding: 0; border: 0; background: none; font: inherit; font-size: var(--text-md); font-weight: var(--weight-strong); color: var(--ink); text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.s1-reqtree-title:hover { color: var(--accent); }
+.s1-reqtree-title:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); border-radius: var(--r-sm); }
+.s1-req-row { cursor: pointer; }
+.s1-reqtree-new { display: inline-flex; align-items: center; gap: var(--sp-1); color: var(--accent); font-weight: var(--weight-strong); }
+.s1-cr-reqs .s1-reqtree tr.is-open > td { background: var(--accent-softer); border-top: var(--hairline-width) solid var(--accent-line); }
+.s1-cr-reqs .s1-reqtree tr.is-open > td:first-child { box-shadow: inset var(--hairline-width) 0 0 var(--accent-line); }
+.s1-cr-reqs .s1-reqtree tr.is-open > td:last-child { box-shadow: inset calc(var(--hairline-width) * -1) 0 0 var(--accent-line); }
+.s1-cr-reqs .s1-reqtree tr.s1-reqthread-row > td { padding: 0; border-top: 0; box-shadow: inset var(--hairline-width) 0 0 var(--accent-line), inset calc(var(--hairline-width) * -1) 0 0 var(--accent-line), inset 0 calc(var(--hairline-width) * -1) 0 var(--accent-line); background: var(--sf-card); cursor: default; }
+.s1-cr-reqs .s1-reqtree tbody tr.s1-reqthread-row:hover { background: none; }
+.s1-reqthread { display: flex; flex-direction: column; }
+.s1-reqthread__messages { list-style: none; margin: 0; padding: var(--sp-2-5) var(--sp-2-5) var(--sp-1); display: flex; flex-direction: column; gap: var(--sp-1); }
+.s1-reqthread__msg { display: flex; gap: var(--sp-3-5); padding: var(--sp-3-5) var(--sp-4-5); border-radius: var(--r-card); }
+.s1-reqthread__msg.is-internal { background: var(--state-open-bg); box-shadow: inset 0 0 0 var(--hairline-width) var(--state-open-line); }
+.s1-reqthread__body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--sp-1-5); }
+.s1-reqthread__who { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1-5) var(--sp-2-5); font-size: var(--text-sm); }
+.s1-reqthread__who strong { font-size: var(--text-base); font-weight: var(--weight-strong); color: var(--ink); }
+.s1-reqthread__text { margin: 0; font-size: var(--text-md); line-height: var(--leading-prose); color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
+.s1-reqthread__raised { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1-5); align-self: flex-start; padding: var(--sp-1-5) var(--sp-2-5); border-radius: var(--r-md); background: var(--sf-sunken); box-shadow: inset 0 0 0 var(--hairline-width) var(--line); font-size: var(--text-sm); }
+.s1-reqthread__file { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2-5) var(--sp-3); padding: var(--sp-2-5) var(--sp-2-5) var(--sp-2-5) var(--sp-3); border-radius: var(--r-card-sm); background: var(--sf-card); box-shadow: inset 0 0 0 var(--hairline-width) var(--line-strong); }
+.s1-reqthread__file-name { flex: 1 1 var(--reqthread-file-min); min-width: 0; display: flex; flex-direction: column; gap: var(--sp-half); font-size: var(--text-sm); }
+.s1-reqthread__file-name strong { font-size: var(--text-base); font-weight: var(--weight-strong); color: var(--ink); overflow-wrap: anywhere; }
+.s1-reqthread__file-actions { display: flex; flex-wrap: wrap; gap: var(--sp-1-5); margin-left: auto; }
+.s1-reqthread__composer { display: flex; flex-direction: column; gap: var(--sp-2-5); padding: var(--sp-3-5) var(--sp-4-5) var(--sp-4-5); border-top: var(--hairline-width) solid var(--line); }
+.s1-reqthread__pending { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-1-5); }
+.s1-reqthread__hint { margin: 0; font-size: var(--text-sm); }
+.s1-reqthread__bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2-5); }
+.s1-reqthread__bar-left, .s1-reqthread__bar-right { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2-5) var(--sp-3-5); }
+.s1-reqthread__note { display: inline-flex; align-items: center; gap: var(--sp-1-5); font-size: var(--text-base); color: var(--ink-2); cursor: pointer; }
+.s1-reqthread__closed { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2-5); padding: var(--sp-3-5) var(--sp-4-5); border-top: var(--hairline-width) solid var(--line); font-size: var(--text-base); }
 
 /* ===================================================================
    Extraction review: add a value the reading missed; values and pages of a

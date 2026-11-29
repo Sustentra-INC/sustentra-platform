@@ -1005,11 +1005,14 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
                   <div
                     class="s1-reqtree-request"
                   >
-                    <span
+                    <button
+                      aria-expanded="false"
                       class="s1-reqtree-title"
+                      data-thread-for="ASK-SEED-2"
+                      type="button"
                     >
                       kent_gas_sep_2025.pdf · Kent Cannery · Sep 2025: the service period end date was not found · please confirm it.
-                    </span>
+                    </button>
                     <span
                       class="s1-req-meta"
                     >
@@ -1156,11 +1159,14 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
                   <div
                     class="s1-reqtree-request"
                   >
-                    <span
+                    <button
+                      aria-expanded="false"
                       class="s1-reqtree-title"
+                      data-thread-for="ASK-SEED-1"
+                      type="button"
                     >
                       scan_0417.pdf · Modesto Bottling · Aug 2025: the scan is unreadable · please re-send a legible copy.
-                    </span>
+                    </button>
                     <span
                       class="s1-req-meta"
                     >

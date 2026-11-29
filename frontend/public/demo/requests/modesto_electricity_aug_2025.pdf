@@ -1,0 +1,89 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R 7 0 R] /Count 2 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 6 0 R >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>
+endobj
+6 0 obj
+<< /Length 1547 >>
+stream
+BT /F2 16 Tf 50 790 Td (Valley Electric Utility) Tj ET
+BT /F1 9 Tf 50 772 Td (Commercial electricity statement) Tj ET
+BT /F1 9 Tf 380 790 Td (Account 4471-0928-3) Tj ET
+BT /F1 9 Tf 380 777 Td (Statement date Sep 5, 2025) Tj ET
+BT /F2 10 Tf 50 735 Td (Cascade Provisions Co. - Modesto Bottling) Tj ET
+BT /F1 10 Tf 50 721 Td (88 Orchard Park Dr, Modesto, CA 95354) Tj ET
+BT /F2 11 Tf 50 685 Td (Service summary: Aug 1, 2025 - Aug 31, 2025 \(31 days\)) Tj ET
+BT /F1 10 Tf 50 662 Td (Meter) Tj ET
+BT /F1 10 Tf 380 662 Td (E-7730214) Tj ET
+BT /F1 10 Tf 50 646 Td (Rate schedule) Tj ET
+BT /F1 10 Tf 380 646 Td (Medium general service) Tj ET
+BT /F1 10 Tf 50 630 Td (Previous read \(Aug 1\)) Tj ET
+BT /F1 10 Tf 380 630 Td (1,284,610) Tj ET
+BT /F1 10 Tf 50 614 Td (Current read \(Aug 31\)) Tj ET
+BT /F1 10 Tf 380 614 Td (1,433,410) Tj ET
+BT /F2 10 Tf 50 594 Td (Total usage) Tj ET
+BT /F2 10 Tf 380 594 Td (148,800 kWh) Tj ET
+BT /F1 10 Tf 50 578 Td (Peak demand) Tj ET
+BT /F1 10 Tf 380 578 Td (412 kW) Tj ET
+BT /F2 11 Tf 50 545 Td (Charges) Tj ET
+BT /F1 10 Tf 50 525 Td (Energy charges) Tj ET
+BT /F1 10 Tf 380 525 Td ($17,856.00) Tj ET
+BT /F1 10 Tf 50 509 Td (Demand charges) Tj ET
+BT /F1 10 Tf 380 509 Td ($5,356.00) Tj ET
+BT /F1 10 Tf 50 493 Td (Taxes and fees) Tj ET
+BT /F1 10 Tf 380 493 Td ($1,021.42) Tj ET
+BT /F2 10 Tf 50 473 Td (Total amount due) Tj ET
+BT /F2 10 Tf 380 473 Td ($24,233.42) Tj ET
+BT /F1 8 Tf 50 430 Td (Portal copy. Valley Electric Utility is a sample utility used for demonstration.) Tj ET
+0.85 g 50 700 495 1 re f
+50 560 495 1 re f
+endstream
+endobj
+7 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 8 0 R >>
+endobj
+8 0 obj
+<< /Length 549 >>
+stream
+BT /F2 12 Tf 50 790 Td (Usage history) Tj ET
+BT /F1 10 Tf 50 765 Td (Mar 2025) Tj ET
+BT /F1 10 Tf 380 765 Td (139,200 kWh) Tj ET
+BT /F1 10 Tf 50 749 Td (Apr 2025) Tj ET
+BT /F1 10 Tf 380 749 Td (141,050 kWh) Tj ET
+BT /F1 10 Tf 50 733 Td (May 2025) Tj ET
+BT /F1 10 Tf 380 733 Td (144,900 kWh) Tj ET
+BT /F1 10 Tf 50 717 Td (Jun 2025) Tj ET
+BT /F1 10 Tf 380 717 Td (152,300 kWh) Tj ET
+BT /F1 10 Tf 50 701 Td (Jul 2025) Tj ET
+BT /F1 10 Tf 380 701 Td (155,700 kWh) Tj ET
+BT /F1 10 Tf 50 685 Td (Aug 2025) Tj ET
+BT /F1 10 Tf 380 685 Td (148,800 kWh) Tj ET
+endstream
+endobj
+xref
+0 9
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000121 00000 n 
+0000000257 00000 n 
+0000000327 00000 n 
+0000000402 00000 n 
+0000002000 00000 n 
+0000002136 00000 n 
+trailer
+<< /Size 9 /Root 1 0 R >>
+startxref
+2735
+%%EOF

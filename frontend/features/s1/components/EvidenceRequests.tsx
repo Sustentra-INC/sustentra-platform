@@ -1,6 +1,6 @@
 "use client";
 
-import { IconActivity, IconChevronRight, IconGrip, IconPlus, IconSearch, IconSend, IconTrash } from "./icons";
+import { IconActivity, IconChevronRight, IconClose, IconCloudUpload, IconDownload, IconGrip, IconPlus, IconSearch, IconSend, IconTrash } from "./icons";
 import { Fragment, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { andThen, NOT_SAVED_TITLE, problemText, settle, useStillOpen, type MaybePromise } from "../requests/maybePromise";
@@ -27,6 +27,23 @@ import {
   type UserCategory,
 } from "../requests/requestTree";
 import type { AskDraft } from "../requests/requestsStore";
+import { downloadFile, keepFile } from "../requests/threadFiles";
+import {
+  attachProblem,
+  ATTACH_TYPES,
+  closedBy,
+  EMPTY_THREAD,
+  fileMeta,
+  lastActivity,
+  newReply,
+  replyCounts,
+  type RequestThread,
+  type RequestThreads,
+  type ThreadAuthor,
+  type ThreadFile,
+  type ThreadMessage,
+} from "../requests/threads";
+import { avatarTone, initials } from "../utils/personAvatar";
 import { whoActed } from "../requests/whoActed";
 import type { EngagementConfig } from "../types";
 import type { Ask, AskState, RequestType } from "../types/requests";
@@ -91,6 +108,9 @@ export function EvidenceRequests({
   sources,
   layout: layoutProp,
   onLayoutChange,
+  threads: threadsProp,
+  onThreadsChange,
+  keepFilesInBrowser = false,
   onSaveAsk,
   onSend,
   onResolve,
@@ -109,6 +129,11 @@ export function EvidenceRequests({
   /** User categories and moves. Without onLayoutChange the page keeps its own. */
   layout?: RequestLayout;
   onLayoutChange?: (next: RequestLayout) => void;
+  /** Replies, notes and their files, per request (W-05). Without onThreadsChange the page keeps its own. */
+  threads?: RequestThreads;
+  onThreadsChange?: (next: RequestThreads) => void;
+  /** The demo: attached files are kept in the browser so they survive a refresh. */
+  keepFilesInBrowser?: boolean;
   /** Raise a request. The changes below may answer at once (the demo) or after the server
    *  has: the screen waits, and says so if one fails. */
   onSaveAsk: (draft: AskDraft) => MaybePromise<unknown>;
@@ -123,6 +148,15 @@ export function EvidenceRequests({
   serverRecordsActor?: boolean;
 }) {
   const [ownLayout, setOwnLayout] = useState<RequestLayout>(EMPTY_LAYOUT);
+  const [ownThreads, setOwnThreads] = useState<RequestThreads>({});
+  const threads = threadsProp ?? ownThreads;
+  const threadOf = (id: string): RequestThread | undefined => threads[id];
+  const patchThread = (id: string, patch: (t: RequestThread) => RequestThread) => {
+    const next = { ...threads, [id]: patch(threads[id] ?? EMPTY_THREAD) };
+    if (onThreadsChange) onThreadsChange(next);
+    else setOwnThreads(next);
+  };
+  const [openThread, setOpenThread] = useState<string | null>(null);
   const layout = layoutProp ?? ownLayout;
   const setLayout = (next: RequestLayout) => (onLayoutChange ? onLayoutChange(next) : setOwnLayout(next));
 
@@ -134,7 +168,6 @@ export function EvidenceRequests({
   const [expanded, setExpanded] = useState<string[]>([]);
   // The send window, as one opening of it: a new object each time it opens.
   const [sendWindow, setSendWindow] = useState<{ ids: string[] } | null>(null);
-  const [resolveFor, setResolveFor] = useState<string | null>(null);
   const [withdrawFor, setWithdrawFor] = useState<string | null>(null);
   const [editFor, setEditFor] = useState<string | null>(null);
   const [renameFor, setRenameFor] = useState<string | null>(null);
@@ -187,7 +220,7 @@ export function EvidenceRequests({
   const placement = useMemo(() => placeAsks(asks, sources ?? {}, layout, index), [asks, sources, layout, index]);
   const homes = useMemo(() => documentHomes(sources?.tree), [sources]);
 
-  const listed = useMemo(() => asks.filter((a) => askStatus(a) !== null), [asks]);
+  const listed = useMemo(() => asks.filter((a) => askStatus(a, threads[a.id]) !== null), [asks, threads]);
   const tabOf = (a: Ask): RequestTab => index.get(placement.get(a.id) ?? "")?.tab ?? "documents";
   const inTab = listed.filter((a) => tabOf(a) === tab);
   const q = search.trim().toLowerCase();
@@ -196,8 +229,9 @@ export function EvidenceRequests({
     !q ||
     a.whatIsNeeded.toLowerCase().includes(q) ||
     a.source.itemLabel.toLowerCase().includes(q) ||
-    (fileOf(a) ?? "").toLowerCase().includes(q);
-  const visible = inTab.filter((a) => (filter ? askStatus(a) === filter : true) && matches(a));
+    (fileOf(a) ?? "").toLowerCase().includes(q) ||
+    (threadOf(a.id)?.messages ?? []).some((m) => m.files.some((f) => f.name.toLowerCase().includes(q)));
+  const visible = inTab.filter((a) => (filter ? askStatus(a, threadOf(a.id)) === filter : true) && matches(a));
   const narrowed = filter !== null || q !== "";
 
   const sortAsks = (list: Ask[]) => [...list].sort((a, b) => STATE_ORDER[a.state] - STATE_ORDER[b.state] || a.raisedAt.localeCompare(b.raisedAt));
@@ -213,8 +247,8 @@ export function EvidenceRequests({
   const allByFolder = inFolder(inTab);
   const subtree = (n: GroupNode, by: Map<string, Ask[]>): Ask[] => [...(by.get(n.key) ?? []), ...n.children.flatMap((c) => subtree(c, by))];
 
-  const statusCount = (list: Ask[], s: AskStatus) => list.filter((a) => askStatus(a) === s).length;
-  const openIn = (list: Ask[]) => list.filter((a) => isOpenStatus(askStatus(a))).length;
+  const statusCount = (list: Ask[], s: AskStatus) => list.filter((a) => askStatus(a, threadOf(a.id)) === s).length;
+  const openIn = (list: Ask[]) => list.filter((a) => isOpenStatus(askStatus(a, threadOf(a.id)))).length;
   const notYetSent = sortAsks(inTab.filter((a) => a.state === "not_yet_sent"));
 
   const isOpen = (n: GroupNode) =>
@@ -343,8 +377,22 @@ export function EvidenceRequests({
   }
 
   function requestRows(ask: Ask, depth: number): ReactNode[] {
-    const status = askStatus(ask)!;
+    const thread = threadOf(ask.id);
+    const status = askStatus(ask, thread)!;
     const file = fileOf(ask);
+    const open = openThread === ask.id;
+    const counts = replyCounts(thread);
+    const replies = `${counts.replies}${counts.files ? ` · ${counts.files} ${counts.files === 1 ? "file" : "files"}` : ""}`;
+    const fresh = newReply(thread);
+    const toggleThread = () => {
+      if (open) {
+        setOpenThread(null);
+        return;
+      }
+      setOpenThread(ask.id);
+      // Opening the thread reads what the client sent.
+      if (fresh) patchThread(ask.id, (t) => ({ ...t, seenAt: new Date().toISOString() }));
+    };
     const menu: ActionMenuEntry[] = [
       ...(ask.state === "not_yet_sent"
         ? [
@@ -353,31 +401,17 @@ export function EvidenceRequests({
           ]
         : []),
       { label: "Move to…", action: () => setMoveFor(ask) },
-      ...(status === "awaiting_client" || status === "awaiting_review"
-        ? [
-            {
-              label: "Close request",
-              action: () => {
-                setResolveFor(ask.id);
-                setWithdrawFor(null);
-              },
-            },
-          ]
-        : []),
       ...(ask.state === "not_yet_sent" || ask.state === "requested"
         ? [
             {
               label: "Withdraw",
-              action: () => {
-                setWithdrawFor(ask.id);
-                setResolveFor(null);
-              },
+              action: () => setWithdrawFor(ask.id),
               icon: <IconTrash size={16} />,
               danger: true,
             },
           ]
         : []),
-      ...(ask.state === "resolved"
+      ...(status === "closed"
         ? [
             {
               label: "Raise follow-up",
@@ -396,9 +430,23 @@ export function EvidenceRequests({
         separator: true,
       },
     ];
-    const last = ask.history.length ? ask.history[ask.history.length - 1].at : ask.raisedAt;
+    const last = lastActivity(ask, thread);
     const rows: ReactNode[] = [
-      <tr key={ask.id} className={`s1-req-row s1-req-row--${ask.state}${dragging === ask.id ? " is-dragging" : ""}`}>
+      <tr
+        key={ask.id}
+        className={`s1-req-row s1-req-row--${status === "closed" ? "resolved" : ask.state === "resolved" ? "requested" : ask.state}${dragging === ask.id ? " is-dragging" : ""}${open ? " is-open" : ""}`}
+        onClick={(e) => {
+          // The row opens its thread; its buttons, links, fields and handle do their own thing.
+          if ((e.target as HTMLElement).closest("button, a, input, textarea, [draggable], [role='menu']")) return;
+          toggleThread();
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Escape" && open) {
+            e.stopPropagation();
+            setOpenThread(null);
+          }
+        }}
+      >
         <td className="s1-reqtree-handle">
           <span
             draggable
@@ -434,8 +482,21 @@ export function EvidenceRequests({
                   }}
                 />
               ) : (
-                <span className="s1-reqtree-title">{ask.whatIsNeeded}</span>
+                <button
+                  className="s1-reqtree-title"
+                  type="button"
+                  aria-expanded={open}
+                  data-thread-for={ask.id}
+                  onClick={toggleThread}
+                >
+                  {ask.whatIsNeeded}
+                </button>
               )}
+              {open ? (
+                <span className="s1-req-meta">
+                  {[breadcrumb(placement.get(ask.id) ?? "", index), ask.source.facilityName].filter(Boolean).join(" · ")}
+                </span>
+              ) : (
               <span className="s1-req-meta">
                 {file ? (
                   <>
@@ -451,8 +512,18 @@ export function EvidenceRequests({
                 )}
                 {` · ${ask.raisedByName} · ${shortDate(ask.raisedAt)}`}
                 {ask.linkedFromAskId ? " · Follow-up" : ""}
-                <span className="s1-reqtree-inline">{` · Replies 1 · ${shortDate(last)}`}</span>
+                {fresh ? (
+                  <>
+                    {" · "}
+                    <span className="s1-reqtree-new">
+                      <span className="s1-cr-checkfilter__dot s1-cr-checkfilter__dot--progress" aria-hidden />
+                      {fresh.files ? "New reply with file" : "New reply"}
+                    </span>
+                  </>
+                ) : null}
+                <span className="s1-reqtree-inline">{` · Replies ${replies} · ${shortDate(last)}`}</span>
               </span>
+              )}
             </div>
           </div>
         </td>
@@ -460,7 +531,7 @@ export function EvidenceRequests({
           <StateCell ask={ask} status={status} serverRecordsActor={serverRecordsActor} />
         </td>
         <td className="s1-num s1-reqtree-c-replies">
-          <span>1</span>
+          <span>{replies}</span>
         </td>
         <td className="s1-num s1-reqtree-c-last">
           <span>{shortDate(last)}</span>
@@ -475,23 +546,44 @@ export function EvidenceRequests({
         </td>
       </tr>,
     ];
-    if (resolveFor === ask.id) {
+    if (open) {
       rows.push(
-        <tr key={`${ask.id}-resolve`} className="s1-req-subrow s1-req-subrow--resolve">
+        <tr key={`${ask.id}-thread`} className="s1-reqthread-row">
           <td colSpan={6}>
-            <ResolveBox
+            <RequestThreadPanel
+              ask={ask}
+              thread={thread}
+              status={status}
+              engagement={engagement}
+              file={file}
               pending={pendingIds.includes(ask.id)}
-              onCancel={() => setResolveFor(null)}
-              onResolve={(link, note) =>
+              keepFilesInBrowser={keepFilesInBrowser}
+              onOpenSource={() => onOpenSource(ask)}
+              onCollapse={() => {
+                setOpenThread(null);
+                requestAnimationFrame(() =>
+                  document.querySelector<HTMLButtonElement>(`[data-thread-for="${CSS.escape(ask.id)}"]`)?.focus()
+                );
+              }}
+              onAdd={(message) => patchThread(ask.id, (t) => ({ ...t, messages: [...t.messages, message] }))}
+              onClose={(by) => {
+                if (ask.state === "resolved") {
+                  // Reopened here: the request itself is still resolved, so the close is the thread's.
+                  // TODO(backend): reopen and close again on the server, see W-12.
+                  patchThread(ask.id, (t) => ({ ...t, closedAt: new Date().toISOString(), closedBy: by }));
+                  flash(`Closed: ${ask.source.itemLabel}`);
+                  return;
+                }
                 changeRequest(
                   ask.id,
-                  () => onResolve(ask.id, { link, note }),
-                  () => {
-                    setResolveFor((cur) => (cur === ask.id ? null : cur));
-                    flash(`Closed: ${ask.source.itemLabel}`);
-                  }
-                )
-              }
+                  () => onResolve(ask.id, { link: null, note: null }),
+                  () => flash(`Closed: ${ask.source.itemLabel}`)
+                );
+              }}
+              onReopen={() => {
+                patchThread(ask.id, (t) => ({ ...t, reopenedAt: new Date().toISOString() }));
+                flash(`Reopened: ${ask.source.itemLabel}`);
+              }}
             />
           </td>
         </tr>
@@ -1003,52 +1095,6 @@ function StateCell({ ask, status, serverRecordsActor }: { ask: Ask; status: AskS
   );
 }
 
-function ResolveBox({
-  pending,
-  onCancel,
-  onResolve,
-}: {
-  pending: boolean;
-  onCancel: () => void;
-  onResolve: (link: string | null, note: string | null) => void;
-}) {
-  const [link, setLink] = useState("");
-  const [note, setNote] = useState("");
-  return (
-    <div
-      className="s1-req-box s1-req-box--resolve"
-      onKeyDown={(e) => {
-        if (e.key === "Escape") {
-          e.stopPropagation();
-          onCancel();
-        }
-      }}
-    >
-      <strong className="s1-req-box__title">Resolve this request</strong>
-      <label className="s1-req-box__field">
-        <span className="s1-field-label">
-          What answered it <span className="s1-optional">(optional)</span>
-        </span>
-        <input className="s1-input" value={link} autoFocus onChange={(e) => setLink(e.target.value)} placeholder="e.g. the re-sent file, or the client's reply" />
-      </label>
-      <label className="s1-req-box__field">
-        <span className="s1-field-label">
-          Note <span className="s1-optional">(optional)</span>
-        </span>
-        <input className="s1-input" value={note} onChange={(e) => setNote(e.target.value)} />
-      </label>
-      <div className="s1-req-box__actions">
-        <button className="s1-button s1-req-box__cancel" type="button" onClick={onCancel}>
-          Cancel
-        </button>
-        <button className="s1-button s1-button--pri" type="button" disabled={pending} onClick={() => onResolve(link.trim() || null, note.trim() || null)}>
-          Mark resolved
-        </button>
-      </div>
-    </div>
-  );
-}
-
 function WithdrawBox({
   pending,
   onCancel,
@@ -1316,4 +1362,330 @@ function shortDate(iso: string): string {
   if (diff === 0) return `Today ${d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`;
   if (diff === 1) return "Yesterday";
   return d.toLocaleDateString(undefined, { month: "short", day: "numeric", ...(d.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }) });
+}
+
+/** A folder's path for the open request's sub-line, from its emission category down
+ *  ("Purchased energy › Electricity"): the scope headings are left out. */
+function breadcrumb(key: string, index: Map<string, GroupNode>): string {
+  const parts: string[] = [];
+  let cur = index.get(key) ?? null;
+  while (cur) {
+    if (cur.kind !== "heading") parts.unshift(cur.label);
+    cur = cur.parent ? index.get(cur.parent) ?? null : null;
+  }
+  return parts.join(" › ");
+}
+
+/* ================================ the thread ================================ */
+
+let messageSeq = 0;
+const newMessageId = () => `MSG-${Date.now().toString(36)}-${(messageSeq += 1)}`;
+const fileExt = (name: string) => {
+  const ext = (name.split(".").pop() ?? "file").toLowerCase();
+  return ext === "jpeg" ? "jpg" : ext === "xls" ? "xlsx" : ext;
+};
+
+/** The signed-in team member, as a thread author. */
+function teamAuthor(engagement: EngagementConfig): ThreadAuthor {
+  const me = (engagement.engagementTeam ?? []).find((m) => m.login === engagement.signedInLogin);
+  const name = me?.name ?? engagement.signedInName ?? "You";
+  return { name, initials: me?.initial || initials(name), role: "team", title: me?.title || "Verifier" };
+}
+
+/** The open request (Claire's artboard 2): the request, every reply and note, then the composer. */
+function RequestThreadPanel({
+  ask,
+  thread,
+  status,
+  engagement,
+  file,
+  pending,
+  keepFilesInBrowser,
+  onOpenSource,
+  onCollapse,
+  onAdd,
+  onClose,
+  onReopen,
+}: {
+  ask: Ask;
+  thread: RequestThread | undefined;
+  status: AskStatus;
+  engagement: EngagementConfig;
+  /** The document the request was raised on. */
+  file: string | null;
+  pending: boolean;
+  keepFilesInBrowser: boolean;
+  onOpenSource: () => void;
+  onCollapse: () => void;
+  onAdd: (message: ThreadMessage) => void;
+  onClose: (by: string) => void;
+  onReopen: () => void;
+}) {
+  const me = teamAuthor(engagement);
+  const raiser = (engagement.engagementTeam ?? []).find((m) => m.login === ask.raisedByLogin);
+  const original: ThreadMessage = {
+    id: `${ask.id}-request`,
+    author: {
+      name: ask.raisedByName,
+      initials: raiser?.initial || initials(ask.raisedByName),
+      role: "team",
+      title: raiser?.title || "Verifier",
+    },
+    at: ask.raisedAt,
+    text: ask.whatIsNeeded,
+    internal: false,
+    files: [],
+  };
+  const closed = closedBy(ask, thread);
+  const notSent = ask.state === "not_yet_sent";
+  const firstName = (engagement.clientContact?.name || "the client").split(" ")[0];
+
+  return (
+    <div
+      className="s1-reqthread"
+      role="region"
+      aria-label={`Thread: ${ask.source.itemLabel}`}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          e.stopPropagation();
+          onCollapse();
+        }
+      }}
+    >
+      <ol className="s1-reqthread__messages">
+        <Message message={original}>
+          {file ? (
+            <span className="s1-reqthread__raised">
+              <span aria-hidden className={`s1-et-doc-tag s1-batch__tag--${fileExt(file)}`}>{fileExt(file).toUpperCase()}</span>
+              <button className="s1-doc-link" type="button" onClick={onOpenSource}>
+                {file}
+              </button>
+              <span className="s1-muted">· Raised on this document</span>
+            </span>
+          ) : null}
+        </Message>
+        {(thread?.messages ?? []).map((m) => (
+          <Message key={m.id} message={m} />
+        ))}
+      </ol>
+      {status === "closed" ? (
+        <div className="s1-reqthread__closed">
+          <span className="s1-muted">{closed ? `Closed by ${closed.by} · ${longDate(closed.at)}` : "Closed"}</span>
+          <button className="s1-button" type="button" onClick={onReopen}>
+            Reopen
+          </button>
+        </div>
+      ) : (
+        <Composer
+          key={ask.id}
+          me={me}
+          firstName={firstName}
+          notesOnly={notSent}
+          pending={pending}
+          keepFilesInBrowser={keepFilesInBrowser}
+          onAdd={onAdd}
+          onClose={notSent ? null : () => onClose(me.name)}
+        />
+      )}
+    </div>
+  );
+}
+
+function Message({ message, children }: { message: ThreadMessage; children?: ReactNode }) {
+  const { author } = message;
+  return (
+    <li className={`s1-reqthread__msg${message.internal ? " is-internal" : ""}`}>
+      <span className={`s1-team-avatar s1-team-avatar--md s1-team-avatar--${avatarTone(author.name)}`} aria-hidden="true">
+        {author.initials}
+      </span>
+      <div className="s1-reqthread__body">
+        <div className="s1-reqthread__who">
+          <strong>{author.name}</strong>
+          {message.internal ? (
+            <span className="s1-chip">Internal note · client can&rsquo;t see</span>
+          ) : author.role === "client" ? (
+            <>
+              <span className="s1-chip">Client</span>
+              {author.company ? <span className="s1-muted">{author.company}</span> : null}
+            </>
+          ) : (
+            <span className="s1-muted">{author.title}</span>
+          )}
+          <span className="s1-muted">{longDate(message.at)}</span>
+        </div>
+        {message.text ? <p className="s1-reqthread__text">{message.text}</p> : null}
+        {children}
+        {message.files.map((f) => (
+          <FileRow key={f.id} file={f} />
+        ))}
+      </div>
+    </li>
+  );
+}
+
+/** A file on a message: type, name, "PDF · 284 KB" and Download. (Preview, Save to and Replace come in W-07.) */
+function FileRow({ file }: { file: ThreadFile }) {
+  const [gone, setGone] = useState(false);
+  const ext = fileExt(file.name);
+  return (
+    <div className="s1-reqthread__file">
+      <span aria-hidden className={`s1-et-doc-tag s1-batch__tag--${ext}`}>{ext.toUpperCase()}</span>
+      <span className="s1-reqthread__file-name">
+        <strong>{file.name}</strong>
+        <span className="s1-muted">{gone ? "No longer available in this browser" : fileMeta(file)}</span>
+      </span>
+      <span className="s1-reqthread__file-actions">
+        <button
+          className="s1-button s1-button--compact"
+          type="button"
+          disabled={gone}
+          aria-label={`Download ${file.name}`}
+          onClick={() => void downloadFile(file).then((ok) => setGone(!ok))}
+        >
+          <IconDownload size={15} aria-hidden /> Download
+        </button>
+      </span>
+    </div>
+  );
+}
+
+function Composer({
+  me,
+  firstName,
+  notesOnly,
+  pending,
+  keepFilesInBrowser,
+  onAdd,
+  onClose,
+}: {
+  me: ThreadAuthor;
+  firstName: string;
+  /** Not yet sent: only internal notes. */
+  notesOnly: boolean;
+  pending: boolean;
+  keepFilesInBrowser: boolean;
+  onAdd: (message: ThreadMessage) => void;
+  onClose: (() => void) | null;
+}) {
+  const [text, setText] = useState("");
+  const [internal, setInternal] = useState(notesOnly);
+  const [files, setFiles] = useState<File[]>([]);
+  const [problem, setProblem] = useState<string | null>(null);
+  const picker = useRef<HTMLInputElement>(null);
+  const isNote = notesOnly || internal;
+
+  const send = () => {
+    if (!text.trim() && files.length === 0) return;
+    const attached: ThreadFile[] = files.map((f) => ({
+      id: `FILE-${Date.now().toString(36)}-${(messageSeq += 1)}`,
+      name: f.name,
+      type: f.type || ATTACH_TYPES[f.name.split(".").pop()?.toLowerCase() ?? ""] || "application/octet-stream",
+      size: f.size,
+      url: null,
+    }));
+    attached.forEach((a, i) => void keepFile(a.id, files[i], keepFilesInBrowser));
+    onAdd({ id: newMessageId(), author: me, at: new Date().toISOString(), text: text.trim(), internal: isNote, files: attached });
+    setText("");
+    setFiles([]);
+    setProblem(null);
+    if (!notesOnly) setInternal(false);
+  };
+
+  return (
+    <div className="s1-reqthread__composer">
+      <textarea
+        className="s1-textarea"
+        rows={3}
+        aria-label="Reply"
+        placeholder={`Reply to ${firstName}, or write an internal note`}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+      />
+      {files.length ? (
+        <ul className="s1-reqthread__pending" aria-label="Files to send">
+          {files.map((f, i) => (
+            <li key={`${f.name}-${i}`} className="s1-reqthread__file">
+              <span aria-hidden className={`s1-et-doc-tag s1-batch__tag--${fileExt(f.name)}`}>{fileExt(f.name).toUpperCase()}</span>
+              <span className="s1-reqthread__file-name">
+                <strong>{f.name}</strong>
+                <span className="s1-muted">{fileMeta(f)}</span>
+              </span>
+              <span className="s1-reqthread__file-actions">
+                <button
+                  className="s1-button s1-button--icon"
+                  type="button"
+                  aria-label={`Remove ${f.name}`}
+                  onClick={() => setFiles((cur) => cur.filter((_, j) => j !== i))}
+                >
+                  <IconClose size={14} aria-hidden />
+                </button>
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {problem ? (
+        <p className="s1-field-error" role="alert">
+          {problem}
+        </p>
+      ) : null}
+      {notesOnly ? <p className="s1-muted s1-reqthread__hint">Send the request to the client first to reply to them.</p> : null}
+      <div className="s1-reqthread__bar">
+        <div className="s1-reqthread__bar-left">
+          <input
+            ref={picker}
+            className="s1-file-input"
+            type="file"
+            multiple
+            tabIndex={-1}
+            aria-hidden="true"
+            accept=".pdf,.xlsx,.xls,.csv,.png,.jpg,.jpeg"
+            onChange={(e) => {
+              const picked = [...(e.target.files ?? [])];
+              e.target.value = "";
+              const bad = picked.map(attachProblem).find(Boolean) ?? null;
+              setProblem(bad);
+              setFiles((cur) => [...cur, ...picked.filter((f) => !attachProblem(f))]);
+            }}
+          />
+          <button className="s1-button s1-button--soft s1-button--compact" type="button" onClick={() => picker.current?.click()}>
+            <IconCloudUpload size={15} aria-hidden /> Attach file
+          </button>
+          <label className="s1-reqthread__note">
+            <input
+              className="s1-checkbox"
+              type="checkbox"
+              checked={isNote}
+              disabled={notesOnly}
+              onChange={(e) => setInternal(e.target.checked)}
+            />
+            Internal note
+          </label>
+        </div>
+        <div className="s1-reqthread__bar-right">
+          {onClose ? (
+            <button className="s1-button" type="button" disabled={pending} onClick={onClose}>
+              Close request
+            </button>
+          ) : null}
+          <button className="s1-button s1-button--pri" type="button" disabled={!text.trim() && files.length === 0} onClick={send}>
+            <IconSend size={14} aria-hidden /> Send reply
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** A message's date and time: "Sep 16, 2025, 3:40 PM", the year only when it is not this one. */
+function longDate(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString(undefined, {
+    ...(d.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }),
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
 }

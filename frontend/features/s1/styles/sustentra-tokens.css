@@ -358,6 +358,7 @@
   --req-col-actions:   56px;  /* requests: row menu */
   --reqtree-indent:    24px;  /* requests: one level of the tree */
   --req-rename-w:     280px;  /* requests: inline rename field */
+  --reqthread-file-min: 180px; /* request thread: file name before its buttons wrap */
   --cr-req-table-min-w: 720px; /* requests table: scrolls inside its card below this */
   --sch-row-action-h:   30px; /* small row action buttons */
   --cr-resolve-field-basis: 260px; /* resolve panel field flex basis */

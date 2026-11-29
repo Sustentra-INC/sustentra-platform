@@ -93,9 +93,10 @@ function rowAction(label: string, item: string) {
   fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: item }));
 }
 
+/** Opens a request's thread and gives its "Close request" button. */
 function openResolve(label = SCAN) {
-  rowAction(label, "Close request");
-  return within(openBox()!).getByRole("button", { name: "Mark resolved" });
+  fireEvent.click(rowOf(label).querySelector("[data-thread-for]")!);
+  return within(screen.getByRole("region", { name: `Thread: ${label}` })).getByRole("button", { name: "Close request" });
 }
 
 function openWithdraw(reason: string, label = SCAN) {
@@ -174,7 +175,6 @@ describe("fixture timing is unchanged", () => {
     fireEvent.click(openResolve());
 
     expect(screen.getByText(`Closed: ${SCAN}`)).toBeInTheDocument();
-    expect(openBox()).toBeNull();
     expect(view.onResolve).toHaveBeenCalledTimes(1);
     expect(view.onResolve).toHaveBeenCalledWith("ASK-SEED-1", { link: null, note: null });
     expect(screen.queryByRole("alert")).toBeNull();
@@ -299,7 +299,7 @@ describe("the Add to requests window: who raised it", () => {
 });
 
 describe("Coverage & requests waits for the server", () => {
-  it("keeps the resolve box open and its button off until the server answers, then closes it", async () => {
+  it("keeps Close request off until the server answers, then says it is closed", async () => {
     const saving = deferred();
     const onResolve = vi.fn(() => saving.promise);
     renderRequests({ onResolve });
@@ -307,12 +307,11 @@ describe("Coverage & requests waits for the server", () => {
     fireEvent.click(confirm);
 
     expect(onResolve).toHaveBeenCalledWith("ASK-SEED-1", { link: null, note: null });
-    expect(openBox()).not.toBeNull();
     expect(confirm).toBeDisabled();
     expect(screen.queryByText(`Closed: ${SCAN}`)).toBeNull();
 
     await act(async () => saving.resolve());
-    expect(openBox()).toBeNull();
+    expect(confirm).toBeEnabled();
     expect(screen.getByText(`Closed: ${SCAN}`)).toBeInTheDocument();
     expect(screen.queryByRole("alert")).toBeNull();
   });
@@ -342,7 +341,7 @@ describe("Coverage & requests waits for the server", () => {
     expect(screen.getByText("Withdrawn")).toBeInTheDocument();
   });
 
-  it("does not close the resolve box of another request when an earlier resolve answers late", async () => {
+  it("does not close another request's thread when an earlier close answers late", async () => {
     const first = deferred();
     const onResolve = vi.fn(() => first.promise);
     renderRequests({ onResolve }, [seedAsks[0], secondRequested]);
@@ -351,10 +350,10 @@ describe("Coverage & requests waits for the server", () => {
 
     // The person moves on to the other request while the first is on its way.
     openResolve(SECOND);
-    expect(openBox()).not.toBeNull();
+    expect(screen.getByRole("region", { name: `Thread: ${SECOND}` })).toBeInTheDocument();
 
     await act(async () => first.resolve());
-    expect(openBox()).not.toBeNull();
+    expect(screen.getByRole("region", { name: `Thread: ${SECOND}` })).toBeInTheDocument();
     expect(screen.getByText(`Closed: ${SCAN}`)).toBeInTheDocument();
     expect(onResolve).toHaveBeenCalledTimes(1);
   });
