@@ -299,16 +299,11 @@ async def list_engagements(
     db: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> EngagementListResponse:
     scope = org_id if user.is_provider else user.org_id
-<<<<<<< HEAD
-    rows = await engagement_service.list_engagements(db, include_archived=include_archived, org_id=scope)
-    return EngagementListResponse(items=[_out(row) for row in rows])
-=======
     # BE-9: an org member's list holds only their engagements (one query, no per-row lookups).
     rows = await engagement_service.list_engagements(
         db, include_archived=include_archived, org_id=scope,
         member_user_id=user.id if user.role == "org_member" else None)
-    return EngagementListResponse(items=[EngagementResponse(**row) for row in rows])
->>>>>>> 4934caa0 (feat(be9): engagement access, org members see only the engagements they are on)
+    return EngagementListResponse(items=[_out(row) for row in rows])
 
 
 @router.post("/engagements", response_model=EngagementResponse, status_code=201)
@@ -331,12 +326,8 @@ async def create_engagement(
         reporting_period_end=payload.reporting_period_end,
         settings=settings,
     )
-<<<<<<< HEAD
     await _audit(db, request, user, "engagement_created", row, sorted(payload.model_fields_set),
                  sorted(settings))
-    return _out(row)
-=======
-    await _audit(db, request, user, "engagement_created", row, sorted(payload.model_fields_set))
     if user.role == "org_member":  # BE-9: the creator can see what they made
         await engagement_member_service.add_member(
             db, org_id=user.org_id, engagement_id=row["id"], user_id=user.id, added_by=user.id)
@@ -345,8 +336,7 @@ async def create_engagement(
             target_type="engagement", target_id=str(row["id"]), request_id=getattr(request.state, "request_id", None),
             ip_address=request.client.host if request.client else None, user_agent=request.headers.get("user-agent"),
             metadata={"user_id": str(user.id), "access": "member", "reason": "creator"})
-    return EngagementResponse(**row)
->>>>>>> 4934caa0 (feat(be9): engagement access, org members see only the engagements they are on)
+    return _out(row)
 
 
 @router.get("/engagements/{engagement_id}", response_model=EngagementResponse)
