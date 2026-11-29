@@ -17,7 +17,7 @@ import { manufacturerValues } from "../fixtures/extraction/manufacturerValues";
 import type { EngagementConfig, FacilityOption } from "../types/engagement";
 import type { EvidenceLineSetting } from "../api/evidenceTree";
 import type { EvidenceItem } from "../types/evidence";
-import { demoDecisions, demoEngagement } from "./state";
+import { demoAddedDocuments, demoDecisions, demoEngagement } from "./state";
 
 export const BLOCK_SUMMARY = "block:summary";
 export const BLOCK_UNASSIGNED = "block:unassigned";
@@ -153,7 +153,7 @@ interface Built { records: ModelRecord[]; setAside: SetAside[] }
 
 function valuesByDocument() {
   const byDoc = new Map<string, typeof manufacturerValues>();
-  for (const v of manufacturerValues) byDoc.set(v.documentId, [...(byDoc.get(v.documentId) ?? []), v]);
+  for (const v of [...manufacturerValues, ...demoAddedDocuments().values]) byDoc.set(v.documentId, [...(byDoc.get(v.documentId) ?? []), v]);
   return byDoc;
 }
 
@@ -165,7 +165,10 @@ export function buildRecords(facilities: FacilityOption[]): Built {
   const address = (id: string | null) => facilities.find((f) => f.facilityId === id)?.address ?? null;
   const facName = (id: string | null) => facilities.find((f) => f.facilityId === id)?.name ?? null;
 
-  const docs = manufacturerEvidence.filter((d: EvidenceItem) => d.evidenceClass === "main");
+  // The fixture documents, then those saved from Requests (W-07), which may supersede a fixture one.
+  const added = demoAddedDocuments().items;
+  const supersededBy = new Map(added.flatMap((d) => d.relationships.filter((r) => r.kind === "supersedes").map((r) => [r.otherDocumentId, d.documentId] as const)));
+  const docs = [...manufacturerEvidence, ...added].filter((d: EvidenceItem) => d.evidenceClass === "main");
   const fileOf = new Map(docs.map((d) => [d.documentId, d.filename]));
   for (const doc of docs) {
     const decision = decisions.get(doc.documentId);
@@ -175,9 +178,9 @@ export function buildRecords(facilities: FacilityOption[]): Built {
       setAside.push({ document_id: doc.documentId, file_name: doc.filename, reason: `Withdrawn by the reviewer${why}` });
       continue;
     }
-    const rel = doc.relationships.find((r) => r.kind === "superseded_by");
-    if (rel) {
-      setAside.push({ document_id: doc.documentId, file_name: doc.filename, reason: `Superseded by ${fileOf.get(rel.otherDocumentId) ?? rel.otherDocumentId}.` });
+    const newer = doc.relationships.find((r) => r.kind === "superseded_by")?.otherDocumentId ?? supersededBy.get(doc.documentId);
+    if (newer) {
+      setAside.push({ document_id: doc.documentId, file_name: doc.filename, reason: `Superseded by ${fileOf.get(newer) ?? newer}.` });
       continue;
     }
     if (doc.documentId === "DOC-DUPE-B") {
@@ -200,6 +203,8 @@ export function buildRecords(facilities: FacilityOption[]): Built {
     else if (type?.startsWith("Refrigerant") && facilityId) { kind = "refrigerant"; unit = "kg"; target = lineKey("s1", "fugitive", "r-404a", "facility", facilityId); }
     else if (type === "Renewable energy certificate or retirement statement" || type === "Power purchase agreement or supplier contract") target = lineKey("s2", "contractual", "renewable-energy-certificates", "company", "company");
     else if (type === "Supplier-specific factor documentation") target = lineKey("s2", "contractual", "supplier-specific-factors", "company", "company");
+
+    if (doc.requestPlacement) target = doc.requestPlacement;
 
     const own = byDoc.get(doc.documentId) ?? [];
     const read = own.find((v) => /consumed|added on service/i.test(v.whatItIs) && (v.scope !== "scope2_market"));

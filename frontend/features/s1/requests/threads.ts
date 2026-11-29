@@ -39,6 +39,22 @@ export interface ThreadMessage {
   /** An internal note: the client can't see it. */
   internal: boolean;
   files: ThreadFile[];
+  /** A line the app adds when a file is saved or replaced (W-07): small and muted, not a reply. */
+  system?: boolean;
+}
+
+/** What was done with a reply file (W-07). */
+export interface FileAction {
+  kind: "saved" | "replaced";
+  /** False in live mode: uploaded, and filed by the backend once it reads it (the folder isn't sent). */
+  filed: boolean;
+  documentId: string;
+  /** Saved: the Supporting documents folder, as a path. */
+  path?: string;
+  /** Replaced: the document it took the place of. */
+  oldFile?: string;
+  at: string;
+  by: string;
 }
 
 export interface RequestThread {
@@ -53,6 +69,10 @@ export interface RequestThread {
   /** Closed again after a reopen (the request's own resolution is the first close). */
   closedAt?: string | null;
   closedBy?: string | null;
+  /** Per reply file id: saved to Supporting documents, or replaced a document there. */
+  fileActions?: Record<string, FileAction>;
+  /** The document that answers the request: the last file saved or replaced. Closing records it. */
+  answer?: { fileName: string; documentId: string } | null;
 }
 
 export type RequestThreads = Record<string, RequestThread>;
@@ -77,7 +97,7 @@ export function closedBy(ask: Ask, thread: RequestThread | undefined): { by: str
 
 /** The last message the client can see, or null. */
 export function lastVisible(thread: RequestThread | undefined): ThreadMessage | null {
-  const visible = (thread?.messages ?? []).filter((m) => !m.internal);
+  const visible = (thread?.messages ?? []).filter((m) => !m.internal && !m.system);
   return visible.length ? visible[visible.length - 1] : null;
 }
 
@@ -89,13 +109,13 @@ export function awaitsReview(thread: RequestThread | undefined): boolean {
 
 /** A client message the team has not opened yet. */
 export function newReply(thread: RequestThread | undefined): { files: boolean } | null {
-  const fresh = (thread?.messages ?? []).filter((m) => m.author.role === "client" && later(m.at, thread?.seenAt));
+  const fresh = (thread?.messages ?? []).filter((m) => m.author.role === "client" && !m.system && later(m.at, thread?.seenAt));
   return fresh.length ? { files: fresh.some((m) => m.files.length > 0) } : null;
 }
 
 /** Messages the client sees, the request itself included; and their files (not the raised-on document). */
 export function replyCounts(thread: RequestThread | undefined): { replies: number; files: number } {
-  const visible = (thread?.messages ?? []).filter((m) => !m.internal);
+  const visible = (thread?.messages ?? []).filter((m) => !m.internal && !m.system);
   const files = (thread?.requestFiles?.length ?? 0) + visible.reduce((n, m) => n + m.files.length, 0);
   return { replies: 1 + visible.length, files };
 }

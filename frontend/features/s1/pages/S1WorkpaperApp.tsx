@@ -100,12 +100,14 @@ import type {
 import type { SessionAuditEntry } from "../utils/auditIntent";
 import { dashboardFigures, engagementActivity } from "../utils/engagementActivity";
 import { SupportingSchedule } from "../components/SupportingSchedule";
-import { setDemoEngagement } from "../demo-backend/state";
+import { setDemoAddedDocuments, setDemoEngagement } from "../demo-backend/state";
+import { REPLY_FILE_DOCUMENTS } from "../fixtures/requests/replyFileDocuments";
+import type { ReplyFileSave } from "../components/EvidenceRequests";
 import { getEvidenceTree, saveDocumentPlacement, type EvidenceLineSetting, type Placement } from "../api/evidenceTree";
 import { getMethodologyReview } from "../api/methodologyReview";
 import { askStatus, EMPTY_LAYOUT, type RequestLayout, type RequestSources } from "../requests/requestTree";
 import { SEED_THREADS, type RequestThreads } from "../requests/threads";
-import { clearDemoFiles } from "../requests/threadFiles";
+import { clearDemoFiles, fileBlob } from "../requests/threadFiles";
 import { resultsViewForLine, scheduleViewForLine } from "./lineLinks";
 import { ActivityDrawer } from "../components/ActivityDrawer";
 import { useBackendCoverage } from "../components/useBackendCoverage";
@@ -211,6 +213,13 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   // saved decisions per document, laid over the machine's view of the evidence.
   const [workspaceFields, setWorkspaceFields] = useState<ExtractedField[]>([]);
   const [documentDecisions, setDocumentDecisions] = useState<Record<string, DocumentDecision>>({});
+  // Demo: the documents saved from Requests (W-07) reach the demo backend's Supporting documents
+  // tree with their values as the app holds them. Set while rendering, before any screen asks for the tree.
+  if (dataMode === "fixture") {
+    const fromRequests = evidenceItems.filter((d) => d.fromRequestId);
+    const ids = new Set(fromRequests.map((d) => d.documentId));
+    setDemoAddedDocuments(fromRequests, reviewValues.filter((v) => ids.has(v.documentId)));
+  }
   const decisionsRef = useRef(documentDecisions);
   useEffect(() => {
     decisionsRef.current = documentDecisions;
@@ -724,6 +733,58 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     else if (key === "evidence") setActiveView({ name: "evidence" });
   }
 
+  /**
+   * A reply file saved to Supporting documents, or replacing a document there (W-07). The demo adds
+   * it as a document in the chosen folder, with values only for the seeded client file. Live mode
+   * uploads it through the normal upload and saves the supersede decision for a replace; the folder
+   * isn't sent (the backend files a document when it reads it).
+   */
+  async function saveReplyFile(save: ReplyFileSave): Promise<{ documentId: string; filed: boolean }> {
+    if (dataMode === "fixture") {
+      const fixture = REPLY_FILE_DOCUMENTS[save.file.name];
+      const id = `DOC-REQ-${Date.now().toString(36)}`;
+      const base = makeUploadItem(new File([], save.file.name));
+      const item: EvidenceItem = {
+        ...base,
+        documentId: id,
+        downloadUrl: save.file.url ?? `#/${id}`,
+        // A file the demo can't read lands like an upload that couldn't be read: no type, no values.
+        processingState: fixture ? "extracted" : "ingested",
+        ...(fixture?.item ?? {}),
+        relationships: save.replaces ? [{ kind: "supersedes", otherDocumentId: save.replaces.documentId }] : [],
+        fromRequestId: save.askId,
+        requestPlacement: save.target ?? undefined,
+      };
+      setEvidenceItems((cur) => [
+        item,
+        ...cur.map((d) =>
+          d.documentId === save.replaces?.documentId
+            ? { ...d, relationships: [...d.relationships, { kind: "superseded_by" as const, otherDocumentId: id }] }
+            : d
+        ),
+      ]);
+      if (fixture) setReviewValues((cur) => [...cur, ...fixture.values(id, save.file.name)]);
+      return { documentId: id, filed: true };
+    }
+    const blob = await fileBlob(save.file);
+    if (!blob) throw new Error("This file is no longer available in this browser. Ask for it again, or upload it on Upload.");
+    const uploaded = await uploadDocumentWithProgress(engagement.engagementId, new File([blob], save.file.name, { type: save.file.type }), () => {});
+    if (save.replaces) {
+      // The real supersede decision: the new document supersedes the old one, which is set aside.
+      const replaced = save.replaces.documentId;
+      setDocumentDecisions((cur) => ({
+        ...cur,
+        [uploaded.document_id]: {
+          ...(cur[uploaded.document_id] ?? { documentId: uploaded.document_id }),
+          relationships: [{ kind: "supersedes", otherDocumentId: replaced }],
+        },
+      }));
+    }
+    // TODO(backend): accept a placement on upload, so the folder chosen on Requests is kept; see W-12.
+    void refreshBackendWorkspace("populated");
+    return { documentId: uploaded.document_id, filed: false };
+  }
+
   // Follow-up: a problem that came back becomes a new ask linked to the old one.
   function raiseFollowUp(fromAsk: (typeof requests.asks)[number]) {
     return requests.saveAsk({
@@ -1163,6 +1224,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             threads={threadsHere}
             onThreadsChange={(next) => setRequestThreads((cur) => ({ ...cur, [engagement.engagementId]: next }))}
             keepFilesInBrowser={dataMode === "fixture"}
+            onSaveReplyFile={saveReplyFile}
             onSaveAsk={requests.saveAsk}
             onSend={(ids, lineNumbers) => andThen(requests.sendAsks(ids, lineNumbers), (sent) => sent.requestNumber)}
             onResolve={requests.resolveAsk}

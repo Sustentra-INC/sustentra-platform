@@ -1,7 +1,8 @@
 "use client";
 
-import { IconActivity, IconChevronRight, IconClose, IconCloudUpload, IconDownload, IconGrip, IconPlus, IconSearch, IconSend, IconTrash } from "./icons";
-import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { IconActivity, IconChevronDown, IconChevronRight, IconClose, IconCloudUpload, IconDownload, IconEvidence, IconGrip, IconPlus, IconSearch, IconSend, IconSparkle, IconSwitch, IconTrash } from "./icons";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 
 import { andThen, NOT_SAVED_TITLE, problemText, settle, useStillOpen, type MaybePromise } from "../requests/maybePromise";
 import {
@@ -27,7 +28,8 @@ import {
   type UserCategory,
 } from "../requests/requestTree";
 import type { AskDraft } from "../requests/requestsStore";
-import { downloadFile, keepFile } from "../requests/threadFiles";
+import { downloadFile, fileBlob, keepFile, pdfPageCount } from "../requests/threadFiles";
+import { matchScore, replaceCandidates, saveTargets, suggestFolder, suggestReplacement, type ReplaceCandidate, type SaveTarget } from "../requests/fileTargets";
 import {
   attachProblem,
   ATTACH_TYPES,
@@ -37,6 +39,7 @@ import {
   lastActivity,
   newReply,
   replyCounts,
+  type FileAction,
   type RequestThread,
   type RequestThreads,
   type ThreadAuthor,
@@ -88,6 +91,16 @@ const FILTER_WORDS: Record<string, string> = {
   closed: "closed",
 };
 
+/** A reply file to add to Supporting documents (W-07). */
+export interface ReplyFileSave {
+  askId: string;
+  file: ThreadFile;
+  /** The Supporting documents placement (a line's key or a block). The demo places it there. */
+  target: string | null;
+  /** Replace: the document it takes the place of, set aside as superseded. */
+  replaces: { documentId: string; fileName: string } | null;
+}
+
 let categorySeq = 0;
 const newCategoryId = () => `cat-${Date.now().toString(36)}-${(categorySeq += 1)}`;
 
@@ -101,6 +114,7 @@ export function EvidenceRequests({
   threads: threadsProp,
   onThreadsChange,
   keepFilesInBrowser = false,
+  onSaveReplyFile,
   onSaveAsk,
   onSend,
   onResolve,
@@ -124,6 +138,8 @@ export function EvidenceRequests({
   onThreadsChange?: (next: RequestThreads) => void;
   /** The demo: attached files are kept in the browser so they survive a refresh. */
   keepFilesInBrowser?: boolean;
+  /** Save a reply file to Supporting documents, or replace a document there with it (W-07). */
+  onSaveReplyFile?: (save: ReplyFileSave) => MaybePromise<{ documentId: string; filed: boolean }>;
   /** Raise a request. The changes below may answer at once (the demo) or after the server
    *  has: the screen waits, and says so if one fails. */
   onSaveAsk: (draft: AskDraft) => MaybePromise<unknown>;
@@ -147,6 +163,10 @@ export function EvidenceRequests({
     else setOwnThreads(next);
   };
   const [openThread, setOpenThread] = useState<string | null>(null);
+  // W-07: the reply file being previewed, the Save to / Replace popover open on a file, and a file on its way.
+  const [preview, setPreview] = useState<{ askId: string; fileId: string } | null>(null);
+  const [filePop, setFilePop] = useState<{ askId: string; fileId: string; kind: "save" | "replace"; anchor: HTMLElement } | null>(null);
+  const [filePending, setFilePending] = useState<string | null>(null);
   // The folder last opened or closed in the tree: New request's default category.
   const [lastFolder, setLastFolder] = useState<string | null>(null);
   const newRequestButton = useRef<HTMLButtonElement>(null);
@@ -221,7 +241,11 @@ export function EvidenceRequests({
 
   const roots = useMemo(() => buildGroups(sources ?? {}, layout), [sources, layout]);
   const index = useMemo(() => indexGroups(roots), [roots]);
-  const placement = useMemo(() => placeAsks(asks, sources ?? {}, layout, index), [asks, sources, layout, index]);
+  const answers = useMemo(
+    () => Object.fromEntries(Object.entries(threads).flatMap(([id, t]) => (t.answer ? [[id, t.answer.documentId]] : []))),
+    [threads]
+  );
+  const placement = useMemo(() => placeAsks(asks, sources ?? {}, layout, index, answers), [asks, sources, layout, index, answers]);
   const homes = useMemo(() => documentHomes(sources?.tree), [sources]);
 
   const listed = useMemo(() => asks.filter((a) => askStatus(a, threads[a.id]) !== null), [asks, threads]);
@@ -568,6 +592,7 @@ export function EvidenceRequests({
               pending={pendingIds.includes(ask.id)}
               keepFilesInBrowser={keepFilesInBrowser}
               onOpenSource={() => onOpenSource(ask)}
+              renderFile={(message, f) => fileRowFor(ask, thread, message, f)}
               onCollapse={() => {
                 setOpenThread(null);
                 requestAnimationFrame(() =>
@@ -585,7 +610,8 @@ export function EvidenceRequests({
                 }
                 changeRequest(
                   ask.id,
-                  () => onResolve(ask.id, { link: null, note: null }),
+                  // A file saved or replaced from the thread answers the request.
+                  () => onResolve(ask.id, { link: thread?.answer?.fileName ?? null, note: null }),
                   () => flash(`Closed: ${ask.source.itemLabel}`)
                 );
               }}
@@ -631,6 +657,90 @@ export function EvidenceRequests({
     }
     return rows;
   }
+
+  /* ------------------------------------------------------------ reply files (W-07) */
+
+  const targets = useMemo(() => saveTargets(sources?.tree), [sources]);
+  const candidates = useMemo(() => replaceCandidates(sources?.tree), [sources]);
+
+  /** A file in a request's thread, with the message it came on. */
+  const findFile = (askId: string, fileId: string) => {
+    const ask = asks.find((a) => a.id === askId);
+    const thread = threadOf(askId);
+    if (!ask) return null;
+    const own = (thread?.requestFiles ?? []).find((f) => f.id === fileId);
+    if (own) return { ask, thread, file: own, from: ask.raisedByName, at: ask.raisedAt };
+    for (const m of thread?.messages ?? []) {
+      const f = m.files.find((x) => x.id === fileId);
+      if (f) return { ask, thread, file: f, from: m.author.name, at: m.at };
+    }
+    return null;
+  };
+
+  /** Save to or Replace: the file becomes a document, the row and the thread say so, and it answers the request. */
+  function fileTo(ask: Ask, file: ThreadFile, kind: "save" | "replace", target: SaveTarget | null, old: ReplaceCandidate | null) {
+    if (!onSaveReplyFile) return;
+    const me = teamAuthor(engagement);
+    setFilePending(file.id);
+    setProblem(null);
+    settle(
+      () =>
+        onSaveReplyFile({
+          askId: ask.id,
+          file,
+          target: kind === "save" ? target?.key ?? null : old?.target ?? null,
+          replaces: old ? { documentId: old.documentId, fileName: old.fileName } : null,
+        }),
+      ({ documentId, filed }) => {
+        setFilePending(null);
+        setFilePop(null);
+        const at = new Date().toISOString();
+        const path = target?.path.join(" › ");
+        const action: FileAction =
+          kind === "save"
+            ? { kind: "saved", filed, documentId, path, at, by: me.name }
+            : { kind: "replaced", filed, documentId, oldFile: old?.fileName, at, by: me.name };
+        const text = !filed
+          ? `${file.name} ${kind === "replace" ? `replaced ${old?.fileName}` : "uploaded to Supporting documents"} by ${me.name}. It'll be filed once it's read.`
+          : kind === "save"
+            ? `${file.name} saved to ${path} by ${me.name}`
+            : `${file.name} replaced ${old?.fileName} by ${me.name}`;
+        patchThread(ask.id, (t) => ({
+          ...t,
+          fileActions: { ...(t.fileActions ?? {}), [file.id]: action },
+          answer: { fileName: file.name, documentId },
+          messages: [...t.messages, { id: newMessageId(), author: me, at, text, internal: false, files: [], system: true }],
+        }));
+        flash(kind === "save" ? (filed ? `Saved to ${target?.path.at(-1)}` : "Uploaded to Supporting documents") : `Replaced ${old?.fileName}`);
+      },
+      (error) => {
+        setFilePending(null);
+        showProblem(error);
+      }
+    );
+  }
+
+  function fileRowFor(ask: Ask, thread: RequestThread | undefined, message: ThreadMessage, file: ThreadFile): ReactNode {
+    // Internal-note files stay in the thread; every other reply file can go to Supporting documents.
+    if (message.internal) return <FileRow file={file} />;
+    return (
+      <FileRow
+        file={file}
+        actions={{
+          selected: preview?.fileId === file.id,
+          done: thread?.fileActions?.[file.id] ?? null,
+          busy: filePending === file.id,
+          canFile: Boolean(onSaveReplyFile) && targets.length > 0,
+          onPreview: () => setPreview({ askId: ask.id, fileId: file.id }),
+          onSave: (anchor) => setFilePop({ askId: ask.id, fileId: file.id, kind: "save", anchor }),
+          onReplace: (anchor) => setFilePop({ askId: ask.id, fileId: file.id, kind: "replace", anchor }),
+        }}
+      />
+    );
+  }
+
+  const popFile = filePop ? findFile(filePop.askId, filePop.fileId) : null;
+  const previewFile = preview ? findFile(preview.askId, preview.fileId) : null;
 
   const rows = roots[tab].flatMap((n) => groupRows(n, 0));
   const tabLabel = (t: RequestTab) => REQUEST_TABS.find((x) => x.tab === t)!.label;
@@ -921,6 +1031,62 @@ export function EvidenceRequests({
           }}
           onCopied={() => flash("Message copied")}
         />
+      ) : null}
+
+      {previewFile ? (
+        <PreviewPanel
+          file={previewFile.file}
+          from={`From ${previewFile.from} · ${longDate(previewFile.at)}`}
+          status={(() => {
+            const done = previewFile.thread?.fileActions?.[previewFile.file.id];
+            return done ? actionLine(done) : "Not saved to Supporting documents yet";
+          })()}
+          canFile={Boolean(onSaveReplyFile) && targets.length > 0 && !previewFile.thread?.fileActions?.[previewFile.file.id]}
+          busy={filePending === previewFile.file.id}
+          onClose={() => {
+            const id = previewFile.file.id;
+            setPreview(null);
+            setFilePop(null);
+            requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-preview-for="${CSS.escape(id)}"]`)?.focus());
+          }}
+          onSave={(anchor) => setFilePop({ askId: previewFile.ask.id, fileId: previewFile.file.id, kind: "save", anchor })}
+          onReplace={(anchor) => setFilePop({ askId: previewFile.ask.id, fileId: previewFile.file.id, kind: "replace", anchor })}
+        />
+      ) : null}
+
+      {filePop && popFile ? (
+        <FilePopover
+          key={`${filePop.fileId}-${filePop.kind}`}
+          anchor={filePop.anchor}
+          label={filePop.kind === "save" ? "Save to Supporting documents" : "Replace an existing document"}
+          onClose={() => setFilePop(null)}
+        >
+          {filePop.kind === "save" ? (
+            <SaveChoices
+              fileName={popFile.file.name}
+              targets={targets}
+              suggestion={suggestFolder(
+                targets,
+                placement.get(popFile.ask.id) ?? "",
+                breadcrumb(placement.get(popFile.ask.id) ?? "", index),
+                popFile.ask.whatIsNeeded,
+                popFile.file.name
+              )}
+              busy={filePending === popFile.file.id}
+              onCancel={() => setFilePop(null)}
+              onSave={(target) => fileTo(popFile.ask, popFile.file, "save", target, null)}
+            />
+          ) : (
+            <ReplaceChoices
+              fileName={popFile.file.name}
+              candidates={candidates}
+              suggestion={suggestReplacement(candidates, popFile.ask.source.documentId ?? null, popFile.file.name)}
+              busy={filePending === popFile.file.id}
+              onCancel={() => setFilePop(null)}
+              onReplace={(doc) => fileTo(popFile.ask, popFile.file, "replace", null, doc)}
+            />
+          )}
+        </FilePopover>
       ) : null}
 
       {toast ? <div className="s1-ws-toast">{toast}</div> : null}
@@ -1626,6 +1792,7 @@ function RequestThreadPanel({
   pending,
   keepFilesInBrowser,
   onOpenSource,
+  renderFile,
   onCollapse,
   onAdd,
   onClose,
@@ -1640,6 +1807,8 @@ function RequestThreadPanel({
   pending: boolean;
   keepFilesInBrowser: boolean;
   onOpenSource: () => void;
+  /** A message's file row, with its actions. */
+  renderFile: (message: ThreadMessage, file: ThreadFile) => ReactNode;
   onCollapse: () => void;
   onAdd: (message: ThreadMessage) => void;
   onClose: (by: string) => void;
@@ -1677,7 +1846,7 @@ function RequestThreadPanel({
       }}
     >
       <ol className="s1-reqthread__messages">
-        <Message message={original}>
+        <Message message={original} renderFile={renderFile}>
           {file ? (
             <span className="s1-reqthread__raised">
               <span aria-hidden className={`s1-et-doc-tag s1-batch__tag--${fileExt(file)}`}>{fileExt(file).toUpperCase()}</span>
@@ -1689,7 +1858,7 @@ function RequestThreadPanel({
           ) : null}
         </Message>
         {(thread?.messages ?? []).map((m) => (
-          <Message key={m.id} message={m} />
+          <Message key={m.id} message={m} renderFile={renderFile} />
         ))}
       </ol>
       {status === "closed" ? (
@@ -1715,8 +1884,26 @@ function RequestThreadPanel({
   );
 }
 
-function Message({ message, children }: { message: ThreadMessage; children?: ReactNode }) {
+function Message({
+  message,
+  renderFile,
+  children,
+}: {
+  message: ThreadMessage;
+  renderFile: (message: ThreadMessage, file: ThreadFile) => ReactNode;
+  children?: ReactNode;
+}) {
   const { author } = message;
+  if (message.system) {
+    // "modesto_electricity_aug_2025.pdf saved to … by M. Osei": a line, not a message.
+    return (
+      <li className="s1-reqthread__system">
+        <span className="s1-muted">
+          {message.text} · {longDate(message.at)}
+        </span>
+      </li>
+    );
+  }
   return (
     <li className={`s1-reqthread__msg${message.internal ? " is-internal" : ""}`}>
       <span className={`s1-team-avatar s1-team-avatar--md s1-team-avatar--${avatarTone(author.name)}`} aria-hidden="true">
@@ -1740,25 +1927,61 @@ function Message({ message, children }: { message: ThreadMessage; children?: Rea
         {message.text ? <p className="s1-reqthread__text">{message.text}</p> : null}
         {children}
         {message.files.map((f) => (
-          <FileRow key={f.id} file={f} />
+          <Fragment key={f.id}>{renderFile(message, f)}</Fragment>
         ))}
       </div>
     </li>
   );
 }
 
-/** A file on a message: type, name, "PDF · 284 KB" and Download. (Preview, Save to and Replace come in W-07.) */
-function FileRow({ file }: { file: ThreadFile }) {
+/** What a reply file's Save to / Replace did, as its row says it. */
+function actionLine(action: FileAction): string {
+  const later = action.filed ? "" : ". It'll be filed once it's read.";
+  if (action.kind === "replaced") return `Replaced ${action.oldFile ?? "a document"}${later}`;
+  return action.filed ? `Saved to ${action.path ?? "Supporting documents"}` : "Uploaded. It'll be filed once it's read.";
+}
+
+/** A file on a message: type, name, "PDF · 284 KB", then Preview, Download, Save to… and Replace…
+ *  (W-07; not on internal-note files). Once saved or replaced, the row says where and the two are off. */
+function FileRow({
+  file,
+  actions,
+}: {
+  file: ThreadFile;
+  actions?: {
+    selected: boolean;
+    done: FileAction | null;
+    busy: boolean;
+    /** False while Supporting documents hasn't loaded, or nothing can take the file. */
+    canFile: boolean;
+    onPreview: () => void;
+    onSave: (anchor: HTMLElement) => void;
+    onReplace: (anchor: HTMLElement) => void;
+  } | null;
+}) {
   const [gone, setGone] = useState(false);
   const ext = fileExt(file.name);
+  const off = !actions || Boolean(actions.done) || actions.busy || !actions.canFile;
   return (
-    <div className="s1-reqthread__file">
+    <div className={`s1-reqthread__file${actions?.selected ? " is-selected" : ""}`}>
       <span aria-hidden className={`s1-et-doc-tag s1-batch__tag--${ext}`}>{ext.toUpperCase()}</span>
       <span className="s1-reqthread__file-name">
         <strong>{file.name}</strong>
         <span className="s1-muted">{gone ? "No longer available in this browser" : fileMeta(file)}</span>
       </span>
       <span className="s1-reqthread__file-actions">
+        {actions ? (
+          <button
+            className="s1-button s1-button--compact"
+            type="button"
+            disabled={gone}
+            data-preview-for={file.id}
+            aria-label={`Preview ${file.name}`}
+            onClick={actions.onPreview}
+          >
+            <IconEvidence size={15} aria-hidden /> Preview
+          </button>
+        ) : null}
         <button
           className="s1-button s1-button--compact"
           type="button"
@@ -1768,7 +1991,399 @@ function FileRow({ file }: { file: ThreadFile }) {
         >
           <IconDownload size={15} aria-hidden /> Download
         </button>
+        {actions ? (
+          <>
+            <button
+              className="s1-button s1-button--compact"
+              type="button"
+              aria-haspopup="dialog"
+              aria-label={`Save ${file.name} to Supporting documents`}
+              disabled={off || gone}
+              onClick={(e) => actions.onSave(e.currentTarget)}
+            >
+              Save to… <IconChevronDown size={14} aria-hidden />
+            </button>
+            <button
+              className="s1-button s1-button--compact"
+              type="button"
+              aria-haspopup="dialog"
+              aria-label={`Replace a document with ${file.name}`}
+              disabled={off || gone}
+              onClick={(e) => actions.onReplace(e.currentTarget)}
+            >
+              Replace… <IconChevronDown size={14} aria-hidden />
+            </button>
+          </>
+        ) : null}
       </span>
+      {actions?.done ? <span className="s1-reqthread__file-status s1-muted">{actionLine(actions.done)}</span> : null}
+    </div>
+  );
+}
+
+/* ============================ Save to / Replace (W-07) ============================ */
+
+/** A popover anchored to its button, styled as the Dropdown's panel. Escape or a click outside
+ *  closes it and gives focus back to the button. */
+function FilePopover({ anchor, label, onClose, children }: { anchor: HTMLElement; label: string; onClose: () => void; children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [place, setPlace] = useState<{ top: number; left: number } | null>(null);
+  const close = useRef(onClose);
+  useEffect(() => {
+    close.current = onClose;
+  });
+  useLayoutEffect(() => {
+    const measure = () => {
+      const a = anchor.getBoundingClientRect();
+      const width = box.current?.offsetWidth ?? 0;
+      const height = box.current?.offsetHeight ?? 0;
+      const left = Math.max(8, Math.min(a.right - width, window.innerWidth - width - 8));
+      // Under the button; above it when there is no room; else as low as still fits on screen.
+      const below = a.bottom + 4;
+      const above = a.top - height - 4;
+      const top = below + height <= window.innerHeight ? below : above > 0 ? above : Math.max(8, window.innerHeight - height - 8);
+      setPlace({ top, left });
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    window.addEventListener("scroll", measure, true);
+    return () => {
+      window.removeEventListener("resize", measure);
+      window.removeEventListener("scroll", measure, true);
+    };
+  }, [anchor]);
+  useEffect(() => {
+    box.current?.querySelector<HTMLElement>('[aria-checked="true"], input, button')?.focus();
+    const onDown = (e: PointerEvent) => {
+      if (!box.current?.contains(e.target as Node) && !anchor.contains(e.target as Node)) close.current();
+    };
+    document.addEventListener("pointerdown", onDown);
+    return () => {
+      document.removeEventListener("pointerdown", onDown);
+      if (anchor.isConnected) anchor.focus();
+    };
+  }, [anchor]);
+  return createPortal(
+    <div
+      ref={box}
+      className="s1-dd__panel s1-filepop"
+      role="dialog"
+      aria-label={label}
+      style={{ top: place?.top ?? -9999, left: place?.left ?? -9999 }}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          e.stopPropagation();
+          close.current();
+        }
+      }}
+    >
+      {children}
+    </div>,
+    document.body
+  );
+}
+
+/** "Scope 1 › Stationary combustion › Natural gas › **Modesto Bottling**". */
+function PathText({ parts }: { parts: string[] }) {
+  return (
+    <span className="s1-filepop__path">
+      {parts.slice(0, -1).map((p) => `${p} › `).join("")}
+      <strong>{parts[parts.length - 1]}</strong>
+    </span>
+  );
+}
+
+/** One choice in a popover's list, picked like a radio button. */
+function Choice({ on, onPick, children }: { on: boolean; onPick: () => void; children: ReactNode }) {
+  return (
+    <button type="button" role="radio" aria-checked={on} className={`s1-dd__opt s1-filepop__opt${on ? " is-on" : ""}`} onClick={onPick}>
+      {children}
+    </button>
+  );
+}
+
+function Suggestion({ on, label, onPick, reason, children }: { on: boolean; label: string; onPick: () => void; reason: string; children: ReactNode }) {
+  return (
+    <button type="button" role="radio" aria-checked={on} className={`s1-filepop__suggest${on ? " is-on" : ""}`} onClick={onPick}>
+      <span className="s1-filepop__suggest-label">
+        <IconSparkle size={14} aria-hidden /> {label}
+      </span>
+      {children}
+      <span className="s1-muted">{reason}</span>
+    </button>
+  );
+}
+
+function SaveChoices({
+  fileName,
+  targets,
+  suggestion,
+  busy,
+  onCancel,
+  onSave,
+}: {
+  fileName: string;
+  targets: SaveTarget[];
+  suggestion: { target: SaveTarget; reason: string } | null;
+  busy: boolean;
+  onCancel: () => void;
+  onSave: (target: SaveTarget) => void;
+}) {
+  const [chosen, setChosen] = useState<string>(suggestion?.target.key ?? targets[0]?.key ?? "");
+  const [q, setQ] = useState("");
+  const others = targets.filter((t) => t.key !== suggestion?.target.key && t.path.join(" ").toLowerCase().includes(q.trim().toLowerCase()));
+  const target = targets.find((t) => t.key === chosen);
+  return (
+    <>
+      <div className="s1-filepop__head">
+        <strong className="s1-filepop__title">Save to Supporting documents</strong>
+        <span className="s1-muted">{fileName} will be added as a new document.</span>
+      </div>
+      <div className="s1-filepop__body" role="radiogroup" aria-label="Folder">
+        {suggestion ? (
+          <Suggestion on={chosen === suggestion.target.key} label="Suggested folder" reason={suggestion.reason} onPick={() => setChosen(suggestion.target.key)}>
+            <PathText parts={suggestion.target.path} />
+          </Suggestion>
+        ) : null}
+        <span className="s1-filepop__label">Choose another folder</span>
+        {targets.length > 8 ? (
+          <label className="s1-search">
+            <IconSearch size={15} aria-hidden />
+            <input type="search" placeholder="Search folders" aria-label="Search folders" value={q} onChange={(e) => setQ(e.target.value)} />
+          </label>
+        ) : null}
+        <div className="s1-filepop__list">
+          {others.map((t) => (
+            <Choice key={t.key} on={chosen === t.key} onPick={() => setChosen(t.key)}>
+              <PathText parts={t.path} />
+            </Choice>
+          ))}
+          {others.length === 0 ? <span className="s1-muted">No folders match.</span> : null}
+        </div>
+      </div>
+      <div className="s1-filepop__foot">
+        <span className="s1-muted">Values in this file wait for acceptance on Supporting documents.</span>
+        <span className="s1-filepop__buttons">
+          <button className="s1-button s1-button--compact" type="button" onClick={onCancel}>
+            Cancel
+          </button>
+          <button className="s1-button s1-button--pri s1-button--compact" type="button" disabled={!target || busy} onClick={() => target && onSave(target)}>
+            Save
+          </button>
+        </span>
+      </div>
+    </>
+  );
+}
+
+function ReplaceChoices({
+  fileName,
+  candidates,
+  suggestion,
+  busy,
+  onCancel,
+  onReplace,
+}: {
+  fileName: string;
+  candidates: ReplaceCandidate[];
+  suggestion: { doc: ReplaceCandidate; reason: string } | null;
+  busy: boolean;
+  onCancel: () => void;
+  onReplace: (doc: ReplaceCandidate) => void;
+}) {
+  const [chosen, setChosen] = useState<string>(suggestion?.doc.documentId ?? "");
+  const [q, setQ] = useState("");
+  const query = q.trim().toLowerCase();
+  // The closest documents first: the same facility, period or kind as the file.
+  const others = candidates
+    .filter((c) => c.documentId !== suggestion?.doc.documentId && [c.fileName, c.facility, c.period].join(" ").toLowerCase().includes(query))
+    .map((c) => ({ c, score: matchScore(c, fileName) }))
+    .sort((a, b) => b.score - a.score)
+    .map((x) => x.c);
+  const doc = candidates.find((c) => c.documentId === chosen);
+  const line = (c: ReplaceCandidate) => [c.fileName, c.facility, c.period].filter(Boolean).join(" · ");
+  return (
+    <>
+      <div className="s1-filepop__head">
+        <strong className="s1-filepop__title">Replace an existing document</strong>
+        <span className="s1-muted">{fileName} takes the place of the document you pick.</span>
+      </div>
+      <div className="s1-filepop__body" role="radiogroup" aria-label="Document">
+        {suggestion ? (
+          <Suggestion on={chosen === suggestion.doc.documentId} label="Suggested document" reason={suggestion.reason} onPick={() => setChosen(suggestion.doc.documentId)}>
+            <span className="s1-filepop__doc">
+              <span aria-hidden className={`s1-et-doc-tag s1-batch__tag--${fileExt(suggestion.doc.fileName)}`}>{fileExt(suggestion.doc.fileName).toUpperCase()}</span>
+              <span className="s1-filepop__doc-text">
+                <strong>{suggestion.doc.fileName}</strong>
+                <span className="s1-muted">
+                  {[[suggestion.doc.where, suggestion.doc.facility].filter(Boolean).join(" › "), suggestion.doc.period, `${suggestion.doc.accepted} ${suggestion.doc.accepted === 1 ? "value" : "values"} accepted`]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </span>
+              </span>
+            </span>
+          </Suggestion>
+        ) : null}
+        <span className="s1-filepop__label">Choose another document</span>
+        <div className="s1-filepop__list">
+          {others.slice(0, query ? undefined : 6).map((c) => (
+            <Choice key={c.documentId} on={chosen === c.documentId} onPick={() => setChosen(c.documentId)}>
+              <span className="s1-filepop__path">{line(c)}</span>
+            </Choice>
+          ))}
+          {others.length === 0 ? <span className="s1-muted">No documents match.</span> : null}
+        </div>
+        <label className="s1-search">
+          <IconSearch size={15} aria-hidden />
+          <input type="search" placeholder="Search all documents" aria-label="Search all documents" value={q} onChange={(e) => setQ(e.target.value)} />
+        </label>
+        {doc ? (
+          <p className="s1-filepop__info">
+            {doc.fileName} stays on record as a superseded version.{" "}
+            {doc.accepted
+              ? `Its ${doc.accepted} accepted ${doc.accepted === 1 ? "value stops" : "values stop"} counting in the recalculation until you accept values from the new file.`
+              : "It has no accepted values, so nothing in the recalculation changes until you accept values from the new file."}
+          </p>
+        ) : null}
+      </div>
+      <div className="s1-filepop__foot">
+        <span className="s1-filepop__buttons">
+          <button className="s1-button s1-button--compact" type="button" onClick={onCancel}>
+            Cancel
+          </button>
+          <button className="s1-button s1-button--pri s1-button--compact" type="button" disabled={!doc || busy} onClick={() => doc && onReplace(doc)}>
+            Replace
+          </button>
+        </span>
+      </div>
+    </>
+  );
+}
+
+/* ================================ Preview (W-07) ================================ */
+
+/** Preview of a reply file in a side panel (Claire's artboard 3): the open request stays on the left. */
+function PreviewPanel({
+  file,
+  from,
+  status,
+  canFile,
+  busy,
+  onClose,
+  onSave,
+  onReplace,
+}: {
+  file: ThreadFile;
+  /** "From Dana Whitfield · Sep 16, 2025, 9:40 AM". */
+  from: string;
+  status: string;
+  canFile: boolean;
+  busy: boolean;
+  onClose: () => void;
+  onSave: (anchor: HTMLElement) => void;
+  onReplace: (anchor: HTMLElement) => void;
+}) {
+  const ext = fileExt(file.name);
+  const kind = ext === "pdf" ? "pdf" : ext === "png" || ext === "jpg" ? "image" : ext === "csv" ? "csv" : "none";
+  const [view, setView] = useState<{ url: string | null; pages: number | null; rows: string[][] | null; missing: boolean }>({ url: null, pages: null, rows: null, missing: false });
+  useEffect(() => {
+    if (kind === "none") return;
+    let live = true;
+    let made: string | null = null;
+    void fileBlob(file).then(async (blob) => {
+      if (!live) return;
+      if (!blob) {
+        setView({ url: null, pages: null, rows: null, missing: true });
+        return;
+      }
+      if (kind === "csv") {
+        const rows = (await blob.text()).split(/\r?\n/).filter(Boolean).slice(0, 200).map((r) => r.split(","));
+        if (live) setView({ url: null, pages: null, rows, missing: false });
+        return;
+      }
+      made = URL.createObjectURL(kind === "pdf" ? new Blob([blob], { type: "application/pdf" }) : blob);
+      const pages = kind === "pdf" ? await pdfPageCount(blob) : null;
+      if (live) setView({ url: made, pages, rows: null, missing: false });
+    });
+    return () => {
+      live = false;
+      if (made) URL.revokeObjectURL(made);
+    };
+  }, [file, kind]);
+  const pagesText = view.pages ? ` · ${view.pages} ${view.pages === 1 ? "page" : "pages"}` : "";
+  return (
+    <div className="s1-modal-scrim" role="presentation" onClick={onClose}>
+      <aside
+        className="s1-req-panel s1-reqpreview"
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Preview ${file.name}`}
+        onClick={(e) => e.stopPropagation()}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            e.stopPropagation();
+            onClose();
+          }
+        }}
+      >
+        <div className="s1-reqpreview__head">
+          <span aria-hidden className={`s1-et-doc-tag s1-batch__tag--${ext}`}>{ext.toUpperCase()}</span>
+          <span className="s1-reqthread__file-name">
+            <strong>{file.name}</strong>
+            <span className="s1-muted">
+              {from}
+              {pagesText}
+            </span>
+          </span>
+          <button className="s1-button s1-button--compact" type="button" onClick={() => void downloadFile(file)}>
+            <IconDownload size={15} aria-hidden /> Download
+          </button>
+          <button className="s1-button s1-button--icon" type="button" aria-label="Close preview" autoFocus onClick={onClose}>
+            <IconClose size={15} aria-hidden />
+          </button>
+        </div>
+        <div className="s1-reqpreview__body">
+          {view.missing ? (
+            <p className="s1-muted">This file is no longer available in this browser.</p>
+          ) : kind === "none" ? (
+            <p className="s1-muted">Preview isn&rsquo;t available for this file type. Download it to open it.</p>
+          ) : kind === "csv" ? (
+            view.rows ? (
+              <div className="s1-cr-reqs__scroll">
+                <table className="s1-table">
+                  <tbody>
+                    {view.rows.map((r, i) => (
+                      <tr key={i}>
+                        {r.map((c, j) => (i === 0 ? <th key={j}>{c}</th> : <td key={j}>{c}</td>))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : null
+          ) : view.url ? (
+            kind === "pdf" ? (
+              <iframe className="s1-reqpreview__frame" title={file.name} src={view.url} />
+            ) : (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img className="s1-reqpreview__image" src={view.url} alt={file.name} />
+            )
+          ) : (
+            <p className="s1-muted">Loading the file.</p>
+          )}
+        </div>
+        <div className="s1-reqpreview__foot">
+          <span className="s1-muted">{status}</span>
+          <span className="s1-filepop__buttons">
+            <button className="s1-button s1-button--compact" type="button" aria-haspopup="dialog" disabled={!canFile || busy} onClick={(e) => onReplace(e.currentTarget)}>
+              <IconSwitch size={14} aria-hidden /> Replace… <IconChevronDown size={14} aria-hidden />
+            </button>
+            <button className="s1-button s1-button--pri s1-button--compact" type="button" aria-haspopup="dialog" disabled={!canFile || busy} onClick={(e) => onSave(e.currentTarget)}>
+              Save to… <IconChevronDown size={14} aria-hidden />
+            </button>
+          </span>
+        </div>
+      </aside>
     </div>
   );
 }

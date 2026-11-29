@@ -216,12 +216,24 @@ export function autoPlace(ask: Ask, homes: Map<string, { key: string }>, index: 
 }
 
 /** Every listed request's folder: its move if that folder still exists, else its own home. */
-export function placeAsks(asks: Ask[], sources: RequestSources, layout: RequestLayout, index: Map<string, GroupNode>): Map<string, string> {
+export function placeAsks(
+  asks: Ask[],
+  sources: RequestSources,
+  layout: RequestLayout,
+  index: Map<string, GroupNode>,
+  /** Request id to the document that answers it (a reply file saved or replaced, W-07). */
+  answers: Record<string, string> = {}
+): Map<string, string> {
   const homes = documentHomes(sources.tree);
+  const setAside = new Set((sources.tree?.set_aside ?? []).map((d) => d.document_id));
   const placed = new Map<string, string>();
   for (const ask of asks) {
     const moved = layout.moves[ask.id];
-    const auto = autoPlace(ask, homes, index);
+    // A request whose document was replaced follows the document that took its place.
+    const own = ask.source.documentId;
+    const answer = answers[ask.id];
+    const replaced = own && setAside.has(own) && answer && homes.has(answer);
+    const auto = replaced ? homes.get(answer)!.key : autoPlace(ask, homes, index);
     placed.set(ask.id, moved && index.get(moved)?.kind !== "heading" && index.has(moved) ? moved : index.has(auto) ? auto : UNASSIGNED.documents);
   }
   return placed;

@@ -95,3 +95,25 @@ export function clearDemoFiles(): Promise<void> {
     }
   });
 }
+
+/** A reply file's content: the seeded file from its address, an attached one from where it was kept. */
+export async function fileBlob(file: ThreadFile): Promise<Blob | null> {
+  if (!file.url) return readFile(file.id);
+  try {
+    const res = await fetch(file.url);
+    return res.ok ? await res.blob() : null;
+  } catch {
+    return null;
+  }
+}
+
+/** How many pages a PDF says it has, or null when that can't be read from it. */
+export async function pdfPageCount(blob: Blob): Promise<number | null> {
+  try {
+    const text = new TextDecoder("latin1").decode(await blob.arrayBuffer());
+    const pages = text.match(/\/Type\s*\/Page(?![a-zA-Z])/g)?.length ?? 0;
+    return pages > 0 ? pages : null;
+  } catch {
+    return null;
+  }
+}
