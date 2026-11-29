@@ -27,6 +27,7 @@ from backend.app.api.s1_access import s1_reader, s1_writer
 from backend.app.core.auth import CurrentUser
 from backend.app.core.db import get_db_session
 from backend.app.services import engagement_service, request_service, workpaper_item_service
+from backend.app.services import request_reply_service as replies
 from backend.app.services import request_tree_service as rts
 from backend.app.services.audit_log import write_audit_event
 from backend.app.services.workpaper_item_service import ITEM_KEY, MAX_PAYLOAD_BYTES
@@ -123,8 +124,11 @@ async def get_request_tree(
     db: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> dict[str, Any]:
     """One sub-tab's tree: ``{tab, nodes, uncategorised, openCount, closedCount}``. Each node is
-    ``{key, label, kind: system|user|general, children, requests, openCount, closedCount}`` (a user node also has
-    ``depth``). A node's counts include everything under it; its ``requests`` are the ones filed on it."""
+    ``{key, label, kind: system|user|general, children, requests, openCount, closedCount, statusCounts}`` (a user node
+    also has ``depth``). A node's counts include everything under it; its ``requests`` are the ones filed on it. BE-6:
+    each request has ``status`` / ``replyCount`` / ``fileCount`` / ``lastActivityAt`` / ``lastReplyKind`` /
+    ``hasNewClientFile``; the tab has ``statusCounts`` and ``tabCounts`` (open, closed and status counts of all
+    three sub-tabs)."""
 
     if tab not in rts.TABS:
         raise HTTPException(status_code=422, detail="invalid_tab")
@@ -132,7 +136,7 @@ async def get_request_tree(
     rows = await workpaper_item_service.list_items(db, engagement["id"], KIND)
     context = await _context(db, engagement, user) if tab == "documents" else None
     return rts.build_tree(tab, engagement.get("settings"), [r["payload"] for r in rows if isinstance(r["payload"], dict)],
-                          context)
+                          context, await replies.activity(db, engagement["id"]))
 
 
 # --- categories --------------------------------------------------------------------------------

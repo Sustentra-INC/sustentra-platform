@@ -58,7 +58,9 @@ def _item_key(value: str) -> str:
 
 AskId = Annotated[str, AfterValidator(_item_key)]
 RequestType = Literal["missing_document", "replace_document", "missing_data", "clarify", "confirm_or_restate"]
-AskOrigin = Literal["workspace_document", "review_value", "expected_item", "data_point", "methodology_row"]
+# ``requests_tab``: a free-text request raised from the Requests tab itself, with no document or value behind it.
+AskOrigin = Literal["workspace_document", "review_value", "expected_item", "data_point", "methodology_row",
+                    "requests_tab"]
 # Text a person writes: surrounding spaces removed; the required ones must not be blank.
 WhatIsNeeded = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
 ItemLabel = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]

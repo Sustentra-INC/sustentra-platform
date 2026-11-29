@@ -38,7 +38,17 @@ from typing import Any
 
 from backend.app.services import calculation_lines as cl
 from backend.app.services import methodology_review
-from backend.app.services.request_service import NOT_YET_SENT, REQUESTED, RESOLVED, WITHDRAWN
+from backend.app.services.request_service import (
+    NO_ACTIVITY,
+    NOT_YET_SENT,
+    REQUESTED,
+    RESOLVED,
+    STATUSES,
+    WITHDRAWN,
+    Activity,
+    derive_status,
+    last_activity_at,
+)
 
 TABS = ("documents", "methodology", "verification")
 SETTINGS_KEY = "requestCategories"
@@ -389,9 +399,14 @@ def key_of(ask: Mapping[str, Any]) -> str | None:
 
 
 # --- the tree ----------------------------------------------------------------------------------
-def request_summary(ask: Mapping[str, Any], key: str, context: DocumentContext | None) -> dict[str, Any]:
+def request_summary(ask: Mapping[str, Any], key: str | None, context: DocumentContext | None,
+                    activity: Activity | None = None) -> dict[str, Any]:
+    """One request as the list and the thread show it. ``activity`` (BE-6) is its replies' summary: ``status``,
+    ``replyCount``, ``fileCount``, ``lastActivityAt``, ``lastReplyKind`` and ``hasNewClientFile`` come from it."""
+
     source = source_of(ask)
     number = ask.get("requestNumber")
+    act = activity or NO_ACTIVITY
     return {
         "id": ask.get("id"),
         "title": source.get("itemLabel"),
@@ -400,20 +415,40 @@ def request_summary(ask: Mapping[str, Any], key: str, context: DocumentContext |
         "state": ask.get("state"),
         "raisedBy": ask.get("raisedByName"),
         "raisedAt": ask.get("raisedAt"),
+        "origin": source.get("origin"),
+        "documentId": source.get("documentId"),
         "fileName": context.file_name(source.get("documentId")) if context is not None else None,
         "requestNumber": number if isinstance(number, int) and not isinstance(number, bool) else None,
         "category": key,
+        "status": derive_status(ask.get("state"), act.last_reply_kind),
+        "replyCount": act.reply_count,
+        "fileCount": act.file_count,
+        "lastActivityAt": last_activity_at(ask, act),
+        "lastReplyKind": act.last_reply_kind,
+        "hasNewClientFile": act.has_new_client_file,
     }
 
 
-def _rollup(node: dict[str, Any]) -> tuple[int, int]:
+def status_counts(summaries: Iterable[Mapping[str, Any]]) -> dict[str, int]:
+    """``{all, draft, awaiting_client, awaiting_review, closed}`` over request summaries."""
+
+    counts = {"all": 0, **{status: 0 for status in STATUSES}}
+    for summary in summaries:
+        counts["all"] += 1
+        counts[summary["status"]] += 1
+    return counts
+
+
+def _rollup(node: dict[str, Any]) -> tuple[int, int, dict[str, int]]:
     opened = sum(1 for r in node["requests"] if r["state"] not in CLOSED_STATES)
     closed = len(node["requests"]) - opened
+    counts = status_counts(node["requests"])
     for child in node["children"]:
-        child_open, child_closed = _rollup(child)
+        child_open, child_closed, child_counts = _rollup(child)
         opened, closed = opened + child_open, closed + child_closed
-    node["openCount"], node["closedCount"] = opened, closed
-    return opened, closed
+        counts = {k: counts[k] + child_counts[k] for k in counts}
+    node["openCount"], node["closedCount"], node["statusCounts"] = opened, closed, counts
+    return opened, closed, counts
 
 
 def home_tab(ask: Mapping[str, Any], user_tabs: Mapping[str, str]) -> str:
@@ -439,12 +474,17 @@ def place(ask: Mapping[str, Any], tab: str, by_key: Mapping[str, Any], user_tabs
 
 
 def build_tree(tab: str, settings: Mapping[str, Any] | None, asks: Iterable[Mapping[str, Any]],
-               context: DocumentContext | None = None) -> dict[str, Any]:
+               context: DocumentContext | None = None,
+               activity: Mapping[str, Activity] | None = None) -> dict[str, Any]:
     """The tree of one sub-tab: its nodes (system, then the user's), each with its requests and its counts, and the
     root ("Uncategorised"). A node's ``openCount`` / ``closedCount`` include everything under it; ``requests`` are the
     requests filed on the node itself. ``context`` is required for ``documents`` (without it that tab has no fuels and
-    every request falls to the root)."""
+    every request falls to the root). ``activity`` is each request's replies' summary by id (BE-6): every request then
+    carries its status, reply and file counts and last activity, every node and the tab ``statusCounts``, and ``tabCounts``
+    gives the open count and status counts of all three sub-tabs (for the tab strip)."""
 
+    asks = list(asks)
+    activity = activity or {}
     stored = stored_categories(settings)
     user_tabs = {e["key"]: e["tab"] for e in stored}
     nodes = system_nodes(tab, context.lines if context is not None else None)
@@ -466,15 +506,35 @@ def build_tree(tab: str, settings: Mapping[str, Any] | None, asks: Iterable[Mapp
     for ask in asks:
         key = place(ask, tab, by_key, user_tabs, context)
         if key is not None:
-            by_key[key]["requests"].append(request_summary(ask, key, context))
+            by_key[key]["requests"].append(request_summary(ask, key, context, activity.get(str(ask.get("id")))))
 
     for node in by_key.values():
         node["requests"].sort(key=lambda r: (str(r["raisedAt"] or ""), str(r["id"])))
     total_open = total_closed = 0
     for node in (*nodes, root):
-        opened, closed = _rollup(node)
+        opened, closed, _counts = _rollup(node)
         total_open, total_closed = total_open + opened, total_closed + closed
-    return {"tab": tab, "nodes": nodes, "uncategorised": root, "openCount": total_open, "closedCount": total_closed}
+    return {"tab": tab, "nodes": nodes, "uncategorised": root, "openCount": total_open, "closedCount": total_closed,
+            "statusCounts": status_counts(r for n in by_key.values() for r in n["requests"]),
+            "tabCounts": tab_counts(asks, user_tabs, activity)}
+
+
+def tab_counts(asks: Iterable[Mapping[str, Any]], user_tabs: Mapping[str, str],
+               activity: Mapping[str, Activity]) -> dict[str, dict[str, Any]]:
+    """Per sub-tab: ``{openCount, closedCount, statusCounts}`` over every request of the engagement, each counted on
+    its one home tab (no document needed to tell it)."""
+
+    summaries: dict[str, list[dict[str, Any]]] = {tab: [] for tab in TABS}
+    for ask in asks:
+        summaries[home_tab(ask, user_tabs)].append(request_summary(ask, None, None, activity.get(str(ask.get("id")))))
+    return {
+        tab: {
+            "openCount": sum(1 for r in found if r["state"] not in CLOSED_STATES),
+            "closedCount": sum(1 for r in found if r["state"] in CLOSED_STATES),
+            "statusCounts": status_counts(found),
+        }
+        for tab, found in summaries.items()
+    }
 
 
 # --- which keys are nodes, without reading a document ---------------------------------------------

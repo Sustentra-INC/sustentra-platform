@@ -28,9 +28,14 @@ STATE_CHANGING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 BODY_METHODS = frozenset({"POST", "PUT", "PATCH"})
 
 # The only endpoints allowed to take multipart/form-data (file uploads).
-MULTIPART_PATHS = (re.compile(r"^/api/v1/engagements/[^/]+/documents/upload$"),)
+MULTIPART_PATHS = (
+    re.compile(r"^/api/v1/engagements/[^/]+/documents/upload$"),
+    re.compile(r"^/api/v1/engagements/[^/]+/requests/[^/]+/replies$"),  # BE-6: a reply with files
+)
 # Upload routes whose body size is capped (the legacy dev-only /v1 mount included).
-UPLOAD_PATHS = re.compile(r"^(?:/api)?/v1/engagements/[^/]+/documents/upload$")
+UPLOAD_PATHS = re.compile(
+    r"^(?:/api)?/v1/engagements/[^/]+/(?:documents/upload|requests/[^/]+/replies)$"
+)
 # Room for the multipart envelope (boundaries, part headers, small form fields).
 MULTIPART_OVERHEAD_BYTES = 1024 * 1024
 
