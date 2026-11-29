@@ -369,6 +369,7 @@ Errors: 409 `{"detail": "count_changed", "current_count": n}` (nothing accepted)
 document's advisory lock that the single Accept (`PUT .../review`) takes too: the decisions are read after that lock,
 so an edit that committed first is seen and one that arrives later waits and is the later decision. A second
 submit accepts 0 (everything `already_decided`, 200, no summary event).
+A wait for the document's lock that runs past 20 s is 409 `busy_try_again` (nothing saved; try again), on this route and on `PUT /v1/evidence/{id}/fields/{field}/review`. Only that error is mapped.
 
 ### GET /v1/engagements/{engagement_id}/approved-evidence
 Return evidence records and approved fields only.

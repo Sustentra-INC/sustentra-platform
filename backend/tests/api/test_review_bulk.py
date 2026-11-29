@@ -632,3 +632,52 @@ def test_the_preview_has_the_same_refusals_and_a_reader_may_ask(env: dict[str, A
     assert client.get(base.format("D")).json()["would_accept"] == 6
     env["act_as"](None)
     assert client.get(base.format("D")).status_code == 401
+
+
+# --- a lock wait that ran out is a 409, nothing else is swallowed ----------------------------------------
+class _PgError(Exception):
+    def __init__(self, pgcode: str) -> None:
+        super().__init__("db error")
+        self.pgcode = pgcode
+
+
+def _db_error(pgcode: str) -> Exception:
+    from sqlalchemy.exc import OperationalError
+
+    return OperationalError("SELECT pg_advisory_xact_lock", {}, _PgError(pgcode))  # type: ignore[arg-type]
+
+
+def test_is_lock_timeout_is_only_lock_not_available() -> None:
+    from backend.app.repositories.s1_postgres import is_lock_timeout
+
+    assert is_lock_timeout(_db_error("55P03"))
+    assert not is_lock_timeout(_db_error("40001"))  # a serialization failure
+    assert not is_lock_timeout(_db_error("23505"))  # a unique violation
+    assert not is_lock_timeout(ValueError("55P03"))
+
+
+def test_a_lock_timeout_is_a_409_busy_try_again_on_both_paths(env: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    env["add"]("D", _bill("D"))
+    service = reviews_api.current_service()
+
+    def timed_out(*args: Any, **kwargs: Any) -> None:
+        raise _db_error("55P03")
+
+    monkeypatch.setattr(service, "accept_document", timed_out)
+    response = _post(env, "D")
+    assert response.status_code == 409 and response.json() == {"detail": "busy_try_again"}
+    monkeypatch.setattr(service, "submit_decision", timed_out)
+    item = _bill("D")[0]
+    keys = ("candidate_id", "evidence_id", "document_id", "field_name", "display_label", "normalized_value", "unit",
+            "confidence", "source_reference", "validation_flags")
+    candidate = {**{k: item[k] for k in keys}, "raw_value": item["normalized_value"]}
+    put = env["client"].put(f"/v1/evidence/EV-1/fields/{item['field_name']}/review",
+                            json={"candidate": candidate, "decision": "accepted"})
+    assert put.status_code == 409 and put.json() == {"detail": "busy_try_again"}
+
+    def broken(*args: Any, **kwargs: Any) -> None:
+        raise _db_error("23505")
+
+    monkeypatch.setattr(service, "accept_document", broken)  # any other database error is not hidden
+    with pytest.raises(Exception, match="pg_advisory"):
+        _post(env, "D")

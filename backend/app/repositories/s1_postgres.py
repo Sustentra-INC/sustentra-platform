@@ -121,6 +121,19 @@ def upload_lock(key: str, engine: Engine | None = None):  # noqa: ANN201 - a con
     return held()
 
 
+LOCK_NOT_AVAILABLE = "55P03"  # SQLSTATE of a lock wait that ran past lock_timeout
+
+
+def is_lock_timeout(exc: BaseException) -> bool:
+    """Whether a database error is exactly "lock not available" (a lock wait past ``lock_timeout``): nothing else."""
+
+    orig = getattr(exc, "orig", exc)
+    for error in (orig, getattr(orig, "__cause__", None)):
+        if error is not None and LOCK_NOT_AVAILABLE in (getattr(error, "pgcode", None), getattr(error, "sqlstate", None)):
+            return True
+    return False
+
+
 def advisory_lock(connection: Any, key: str) -> None:
     """Wait for the transaction-level advisory lock ``key`` (released when the transaction ends). Never waits for
     ever: past 20 s the statement fails and the request is retried by hand."""

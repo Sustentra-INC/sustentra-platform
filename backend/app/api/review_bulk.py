@@ -25,6 +25,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.api import documents as documents_api
@@ -34,7 +35,7 @@ from backend.app.api.engagements import _visible, require_open_engagement
 from backend.app.api.s1_access import org_of, require_evidence, s1_reader, s1_writer, visible
 from backend.app.core.auth import CurrentUser
 from backend.app.core.db import get_db_session
-from backend.app.repositories.s1_postgres import EvidenceOwnedElsewhere
+from backend.app.repositories.s1_postgres import EvidenceOwnedElsewhere, is_lock_timeout
 from backend.app.services import calculation_lines as cl
 from backend.app.services import engagement_service
 from backend.app.services.review_bulk_service import Plan, plan_accept_all
@@ -92,7 +93,12 @@ async def _visible_engagement(db: AsyncSession, engagement_id: str, user: Curren
 async def _lock_engagement(db: AsyncSession, engagement_id: str) -> dict[str, Any]:
     """The engagement under its row lock, as it stands now (the lock every Evidence write takes)."""
 
-    row = await engagement_service.lock_engagement(db, engagement_id)
+    try:
+        row = await engagement_service.lock_engagement(db, engagement_id)
+    except DBAPIError as exc:
+        if is_lock_timeout(exc):
+            raise _refuse(409, "busy_try_again") from None
+        raise
     if row is None:
         raise _refuse(404, "engagement_not_found")
     if row["status"] != "active":
@@ -209,6 +215,10 @@ async def accept_all(
         return JSONResponse(status_code=409, content={"detail": "count_changed", "current_count": changed.current})
     except EvidenceOwnedElsewhere:
         raise HTTPException(status_code=404, detail="Document not found.") from None
+    except DBAPIError as exc:
+        if is_lock_timeout(exc):  # the document's lock was held for 20 s: nothing was saved
+            raise _refuse(409, "busy_try_again") from None
+        raise
 
     return {
         "accepted": len(records),
