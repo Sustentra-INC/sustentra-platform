@@ -335,6 +335,29 @@ A decision that does not apply leaves the item unreviewed for every purpose; it 
   status counts stored decisions.
 - A decision with no candidate snapshot applies by candidate id only on a single-record document.
 
+### POST /v1/engagements/{engagement_id}/documents/{document_id}/accept-all
+Accept, as shown, every value of one document that the review screen lists and that has no decision yet: exactly
+as if the preparer had clicked Accept on each (same candidate, same `accepted` record, same
+`review_value_accepted` audit event per value), plus one summary event `review_values_bulk_accepted`
+(`target_type` "engagement", metadata `{document_id, engagement_id, count, include_flagged}`; ids and counts only).
+`org_admin` / `org_member` of the engagement's org only (`provider_admin` 403, signed out 401).
+
+```
+request:  { include_flagged?: false, field_keys?: [candidate_id] | null, expected_count?: int >= 0 | null }
+response: { accepted: n, accepted_fields: [candidate_id], document_id,
+            skipped: [{field: candidate_id, reason, warning_codes?: [flag]}] }
+```
+`reason`: `already_decided` (any decision, rejected and needs-more-evidence included, and an accept/edit a re-read
+left standing), `flagged` (with `warning_codes`; the review screen's rule: a `validation_flags` entry that is not
+`field_not_found` / `unit_converted` / `biofuel_blend`, or `ai_suggested` / `ai_conflict`; lifted by
+`include_flagged`), `empty` (no value read), `not_selected` (not in `field_keys`), `invalid` (a stored value no
+decision can hold; left, never an error). `field_keys` takes candidate ids (the screen's `candidate:<id>` key too);
+`[]` selects nothing. `expected_count` is compared with the number of values this request would accept.
+Errors: 409 `count_changed` (`{"detail": "count_changed", "current_count": n}`, nothing accepted),
+409 `document_set_aside`, 409 `reference_document` (Block 1), 409 `document_processing`, 409 archived engagement,
+404 for another org's engagement or document, 422 for a bad body. One transaction under the engagement's row lock:
+a second submit accepts 0 (everything `already_decided`, 200, no summary event).
+
 ### GET /v1/engagements/{engagement_id}/approved-evidence
 Return evidence records and approved fields only.
 

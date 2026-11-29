@@ -165,6 +165,36 @@ class S1Table:
             if also is not None:
                 also(connection)
 
+    def insert_many(self, records: list[dict[str, Any]], *, also: Callable[[Any], None] | None = None) -> None:
+        """Add every record in ONE transaction (one statement run once for all of them, not one round trip each).
+        As ``insert``, each record's evidence is claimed first; ``also`` runs on the same connection afterwards, and
+        if it raises, no record is saved. Only for tables that add a row per save (no ``unique`` column)."""
+
+        if self._unique:
+            raise ValueError(f"{self._name} replaces rows by {self._unique}: insert_many adds rows only")
+        if not records:
+            return
+        names = ("org_id", *self._columns, "record")
+        values = ", ".join("CAST(:record AS jsonb)" if n == "record" else f":{n}" for n in names)
+        statement = f"INSERT INTO {self._name} ({', '.join(names)}) VALUES ({values})"
+        rows = []
+        for record in records:
+            params: dict[str, Any] = {name: _column_value(record.get(name)) for name in self._columns}
+            params["org_id"] = _org_id(record)
+            params["record"] = json.dumps(record, ensure_ascii=False)
+            rows.append(params)
+        with self._transaction() as connection:
+            if "evidence_id" in self._columns:
+                claimed: set[tuple[str, Any]] = set()
+                for record, params in zip(records, rows):
+                    evidence_id = record.get("evidence_id")
+                    if evidence_id not in (None, "") and (str(evidence_id), params["org_id"]) not in claimed:
+                        _claim_evidence(connection, str(evidence_id), params["org_id"])
+                        claimed.add((str(evidence_id), params["org_id"]))
+            connection.execute(text(statement), rows)
+            if also is not None:
+                also(connection)
+
     def select(self, **where: Any) -> list[dict[str, Any]]:
         """Records matching every ``column=value``, oldest first."""
 

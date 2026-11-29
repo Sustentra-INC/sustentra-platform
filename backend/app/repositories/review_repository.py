@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import copy
 import json
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -47,6 +48,15 @@ class _BaseReviewDecisionRepository:
         self, decision: ReviewDecision | dict, audit: dict[str, Any] | None = None
     ) -> dict:  # pragma: no cover - abstract
         raise NotImplementedError
+
+    def save_many(
+        self, decisions: Sequence[ReviewDecision | dict], audits: list[dict[str, Any]] | None = None
+    ) -> list[dict]:
+        """Save several decisions as one unit. Stores that audit atomically (Postgres) write the decisions and
+        every event in one transaction: all or nothing. The others save one by one (``audits`` is ignored, the
+        caller writes the events after, as for ``save``)."""
+
+        return [self.save(decision) for decision in decisions]
 
     def list_all(self) -> list[dict]:
         return list(self._records())
@@ -152,6 +162,21 @@ class PostgresReviewDecisionRepository(_BaseReviewDecisionRepository):
         also = None if audit is None else (lambda connection: write_audit_event_sync(connection, **audit))
         self._table.insert(record, also=also)
         return record
+
+    def save_many(
+        self, decisions: Sequence[ReviewDecision | dict], audits: list[dict[str, Any]] | None = None
+    ) -> list[dict]:
+        """Insert every decision and write every event in one transaction: neither is saved without the others."""
+
+        records = [_to_dict(decision) for decision in decisions]
+        events = list(audits or [])
+
+        def write_events(connection: Any) -> None:
+            for event in events:
+                write_audit_event_sync(connection, **event)
+
+        self._table.insert_many(records, also=write_events)
+        return records
 
     def list_by_evidence(self, evidence_id: str) -> list[dict]:
         return self._table.select(evidence_id=evidence_id)
