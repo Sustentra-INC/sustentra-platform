@@ -1,0 +1,118 @@
+# Activity log
+
+Three sources of "what happened":
+
+| Source | Route | Status |
+|---|---|---|
+| The engagement's full activity log (plain-English sentences, filters, CSV export) | `GET /api/v1/engagements/{engagement_id}/activity` and `.../activity/export.csv` | `[merging: PR #396]` |
+| Evidence page changes (lines, fuels, folders, facilities, placements) | `GET /api/v1/engagements/{engagement_id}/evidence-activity` | `[live on staging]` (documented in [supporting-documents.md](supporting-documents.md)) |
+| The whole organization's audit log (admin screen) | `GET /api/v1/orgs/{org_id}/audit-logs` | `[live on staging]` |
+
+Until PR #396 merges, build the Activity log screen from `evidence-activity` plus the request histories and reviews already on other screens (as the current frontend does), and switch to `/activity` when it is live.
+
+Audit events are **add-only** and never contain values, notes, reasons or comment text: only ids, counts and labels.
+
+---
+
+## GET /api/v1/engagements/{engagement_id}/activity  `[merging: PR #396]`
+
+Every audit event of one engagement as plain English, newest first, cursor-paginated. Also served at `/v1/...` locally; use `/api/v1`.
+
+- Who: org_admin or org_member of the engagement's org; provider_admin (read only, for support). Any other role (a client included) gets `404 engagement_not_found`, so the route does not reveal it exists. An org_member not assigned to the engagement gets `404` from the access guard, with the sentence `Engagement not found.` (this router is not on the coded list).
+- Query (all optional):
+
+| Param | Type | Notes |
+|---|---|---|
+| `cursor` | string, max 512 | opaque, from `next_cursor`. Send **the same filters** with every page |
+| `limit` | int | default 50; above 200 is clamped to 200; below 1 is `422 invalid_limit` |
+| `types` | comma-separated event types, max 50 | e.g. `request_sent,request_resolved` |
+| `user_id` | UUID | events by that user |
+| `from`, `to` | `YYYY-MM-DD` (whole UTC day, `to` inclusive) or an ISO timestamp (`to` exclusive) | |
+| `target_type` | `engagement`, `document`, `request`, `methodology_field`, `calc_line`, `folder`, `category`, `workpaper` | |
+| `target_id` | string, max 400 | needs `target_type` |
+
+- Response `200`:
+
+```json
+{
+  "items": [
+    {
+      "id": "6b0f6c0e-5a0a-4d3a-9a3e-0c1d2e3f4a5b",
+      "at": "2025-08-20T12:00:00+00:00",
+      "actor": { "name": "Claire Quinn", "initials": "CQ", "role": "org_member", "kind": "team" },
+      "event_type": "review_values_bulk_accepted",
+      "label": "Values accepted in bulk",
+      "target": { "type": "document", "id": "document::…", "name": "modesto_gas_aug_2025.pdf" },
+      "summary": "Claire Q. accepted 14 values on modesto_gas_aug_2025.pdf"
+    }
+  ],
+  "next_cursor": "MjAyNS0wOC0yMFQxMjowMDowMCswMDowMHw2YjBm..."
+}
+```
+
+  `next_cursor` is `null` on the last page. `target.name` is left out when unknown and is `"(deleted)"` when the thing is gone. `actor.kind` is `team`, `client` or `system` (automatic events: name "Sustentra's AI" or "Sustentra", role `system`). `actor.role` is the role stored on the event (`org_admin`, `org_member`, `provider_admin`, `client`, `system`). `label` comes from a fixed list; an event type not on it still shows (label from its name), never an error.
+- Errors (codes): `401`; `404 engagement_not_found`; `400 invalid_cursor`; `400 cursor_mismatch` (the cursor came from other filters or another engagement); `422 invalid_limit`, `invalid_types`, `invalid_user_id`, `invalid_date` (including dates outside the calendar such as `9999-12-31` as `to`), `invalid_date_range`, `invalid_target_type`, `invalid_target_id`; `422` with a validation array when a parameter is longer than its cap.
+- Side effects: none. Read only.
+- UI notes: the Activity log screen: filters on the left, "Export CSV" top right, "Load more" with `next_cursor`.
+
+Event labels (event type to label), for filter chips: `engagement_created` Engagement created; `engagement_updated` Setup changed; `engagement_archived` Engagement archived; `engagement_member_added` Member added; `engagement_member_removed` Member removed; `document_uploaded` Document uploaded; `document_downloaded` Document downloaded; `document_read_requested` Document read; `review_value_accepted` Value accepted; `review_value_edited` Value edited; `review_value_rejected` Value rejected; `review_value_more_evidence_requested` More evidence requested; `review_values_bulk_accepted` Values accepted in bulk; `methodology_decision` Methodology decision; `methodology_prefill` Methodology suggestions; `methodology_prefill_reused` Methodology suggestions reused; `calc_line_decision` Calculation line decision; `comment_added`, `comment_edited`, `comment_deleted` Comment added / edited / deleted; `signoff_signed` Signed off; `signoff_cancelled` Sign-off cancelled; `request_created`, `request_edited`, `request_sent`, `request_resolved`, `request_withdrawn`, `request_moved` Request created / edited / sent / resolved / withdrawn / moved; `request_reply_added`, `request_reply_deleted` Reply added / deleted; `request_file_downloaded` Request file downloaded; `request_category_created`, `request_category_renamed`, `request_category_deleted` Category created / renamed / deleted; `workpaper_item_saved` Saved; `evidence_line_created` Evidence line added; `evidence_line_renamed` Evidence line renamed; `evidence_line_deleted` Evidence line deleted; `evidence_level2_renamed` Fuel renamed; `evidence_level2_deleted` Fuel deleted; `evidence_document_moved` Document moved; `evidence_document_facility_set` Facility chosen; `evidence_folder_created` Folder created; `evidence_folder_renamed` Folder renamed; `evidence_folder_deleted` Folder deleted; `evidence_document_folder_set` Document filed; `workpaper_exported` Workpaper downloaded; `workpaper_copy_downloaded` Saved workpaper downloaded; `task_created`, `task_completed`, `task_cancelled` Task created / completed / cancelled.
+
+New events the PR starts writing (target is the engagement): `document_uploaded` (upload and metadata create; metadata `{document_id, via}`), `document_downloaded` (`GET /api/v1/documents/{document_id}/download`), `document_read_requested` (a read run is created). Not in this feed: sign-in and password events, organization and user administration, and (for now) `engagement_member_*`, `signoff_*`, `request_reply_*` and `request_file_downloaded` until the PRs that write them with the engagement as target merge.
+
+## GET /api/v1/engagements/{engagement_id}/activity/export.csv  `[merging: PR #396]`
+
+The same events and filters, streamed as CSV for the audit file.
+
+- Who, filters and errors: as above, minus `cursor` and `limit`.
+- Response `200`: `text/csv; charset=utf-8`, `Content-Disposition: attachment; filename="activity-<first 8 of the id>-<YYYYMMDD>.csv"`, `Cache-Control: private, no-store`. Streamed in chunks of 500 events, newest first. Columns: `time_utc, actor, actor_role, actor_kind, event, summary, target_type, target_id, target_name, event_id`. Cells that start with `=`, `+`, `-` or `@` are prefixed with `'` so a spreadsheet does not run them.
+- Side effects: none.
+- UI notes: use a normal browser download (a link or `window.location`), not `fetch` into memory.
+
+---
+
+## GET /api/v1/engagements/{engagement_id}/evidence-activity  `[live on staging]`
+
+See [supporting-documents.md](supporting-documents.md). Reader access, `cursor` and `limit` (1-100, default 50), `{ items, next_cursor }`. Items: `{ id, event_type, at, actor_name, ...metadata }`.
+
+---
+
+## GET /api/v1/orgs/{org_id}/audit-logs  `[live on staging]`
+
+The organization's audit log (the admin screen): sign-ins, user administration, and the events of every engagement.
+
+- Who: org_admin (own org), provider_admin (any org). org_member gets `403 {"detail": "Forbidden"}`. Another org's id: `404 {"detail": "Organization not found"}`.
+- Query (all optional):
+
+| Param | Type | Notes |
+|---|---|---|
+| `event_type` | string, `^[a-z][a-z0-9_]{1,63}$` | exact event type |
+| `user_id` | UUID | events by that user, or about that user |
+| `from_date`, `to_date` | `YYYY-MM-DD` | both inclusive, UTC; `from_date` after `to_date` is `422` |
+| `cursor` | string, max 512 | send with the same filters |
+| `limit` | int 1-100 | default 50 |
+
+- Response `200`:
+
+```json
+{
+  "items": [
+    {
+      "id": "6b0f6c0e-5a0a-4d3a-9a3e-0c1d2e3f4a5b",
+      "event_type": "user_invited",
+      "created_at": "2026-11-29T10:00:00Z",
+      "actor_user_id": "5d1c0000-0000-4000-8000-000000000009",
+      "actor_role": "org_admin",
+      "actor": "Dana Ortiz",
+      "target_type": "user",
+      "target_id": "5d1c0000-0000-4000-8000-000000000001",
+      "target": "Jane Doe",
+      "metadata": { "role": "org_member", "source": "invite" }
+    }
+  ],
+  "next_cursor": null
+}
+```
+
+  `actor` and `target` are display names (`null` when unknown; `"Sustentra"` for a provider admin; `"Unknown user"`; an automatic event shows its own actor name from its metadata). `actor_user_id` is `null` for system events. `metadata` is the event's own small object (ids and counts; never values).
+- Errors: `401`, `403`, `404 Organization not found`, `400 Invalid cursor`, `400 Cursor does not match the requested organization or filters`, `422 from_date must not be after to_date`, `422` validation array (bad `event_type` pattern, `limit` out of range).
+- Side effects: none.
