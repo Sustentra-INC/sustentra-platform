@@ -12,7 +12,10 @@
 - A reply's text is 0-10000 characters; empty only with a file (the API checks that, the files being another table).
 - ``idempotency_key`` (the ``Idempotency-Key`` header): one reply per (engagement, author, key), so a double submit
   returns the first reply.
-- A file's bytes are stored by the same byte store documents use; ``storage_key`` is its storage URI there.
+- A file's bytes are stored by the same byte store documents use; ``storage_key`` is its storage URI there. Those rows in
+  ``s1_document_files`` carry ``kind = 'request_reply'`` (documents: ``'document'``), so nothing that handles documents'
+  files mistakes them, and the app role may DELETE only those rows (the cleanup of bytes whose reply was never written);
+  document files stay undeletable for it.
 
 Revision ID: 0034_request_replies
 Revises: 0033_engagement_signoffs
@@ -34,6 +37,7 @@ depends_on: str | Sequence[str] | None = None
 
 REPLIES = "request_replies"
 FILES = "request_reply_files"
+FILE_STORE = "s1_document_files"
 
 TENANT_PREDICATE = (
     "org_id::text = current_setting('app.tenant_id', true) "
@@ -57,6 +61,17 @@ def _fk(table: str, column: str, target: str, *, nullable: bool, ondelete: str) 
 
 
 def upgrade() -> None:
+    op.execute("ALTER TABLE s1_document_files ADD COLUMN kind text NOT NULL DEFAULT 'document'")
+    op.execute("ALTER TABLE s1_document_files ADD CONSTRAINT ck_s1_document_files_kind "
+               "CHECK (kind IN ('document', 'request_reply'))")
+    op.execute(f"DROP POLICY s1_document_files_tenant_isolation ON {FILE_STORE}")
+    for command, clause in (("SELECT", f"USING ({TENANT_PREDICATE})"), ("INSERT", f"WITH CHECK ({TENANT_PREDICATE})"),
+                            ("UPDATE", f"USING ({TENANT_PREDICATE}) WITH CHECK ({TENANT_PREDICATE})")):
+        op.execute(f"CREATE POLICY {FILE_STORE}_{command.lower()} ON {FILE_STORE} FOR {command} {clause}")
+    op.execute(f"CREATE POLICY {FILE_STORE}_delete_reply_files ON {FILE_STORE} FOR DELETE "
+               f"USING (kind = 'request_reply' AND ({TENANT_PREDICATE}))")
+    op.execute(f"GRANT DELETE ON {FILE_STORE} TO app_user")
+
     op.create_table(
         REPLIES,
         _uuid_pk(),
@@ -129,6 +144,14 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.execute(f"REVOKE DELETE ON {FILE_STORE} FROM app_user")
+    op.execute(f"DELETE FROM {FILE_STORE} WHERE kind = 'request_reply'")
+    for name in ("select", "insert", "update", "delete_reply_files"):
+        op.execute(f"DROP POLICY {FILE_STORE}_{name} ON {FILE_STORE}")
+    op.execute(f"CREATE POLICY {FILE_STORE}_tenant_isolation ON {FILE_STORE} FOR ALL "
+               f"USING ({TENANT_PREDICATE}) WITH CHECK ({TENANT_PREDICATE})")
+    op.execute(f"ALTER TABLE {FILE_STORE} DROP CONSTRAINT ck_s1_document_files_kind")
+    op.execute(f"ALTER TABLE {FILE_STORE} DROP COLUMN kind")
     op.execute(f"DROP POLICY IF EXISTS {FILES}_select ON {FILES}")
     op.execute(f"DROP POLICY IF EXISTS {FILES}_insert ON {FILES}")
     op.drop_table(FILES)

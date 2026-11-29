@@ -202,3 +202,14 @@ def test_empty_big_and_unnamed_files() -> None:
         check_file("..", "application/pdf", PDF, 1024, readable)
     assert (unnamed.value.status, unnamed.value.code) == (422, "invalid_file_name")
     assert sniff_content_type("nonsense", PDF) is None
+
+
+@pytest.mark.parametrize("start", [b"MZ\x90\x00", b"MZ", b"\x7fELF\x02\x01", b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe",
+                                   b"\xca\xfe\xba\xbe", b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf", b"#!/bin/sh\n"])
+@pytest.mark.parametrize("name", ["a.pdf", "a.png", "a.docx", "a.xlsx", "a.xls", "a.csv", "a.txt", "a.eml"])
+def test_a_program_is_refused_for_every_kind_even_with_a_signature_inside(start: bytes, name: str) -> None:
+    embedded = start + b"\x00" * 16 + PDF + PNG + ZIP  # a "%PDF-" in the first KB, PNG and ZIP signatures further on
+    for content in (start + b"junk", embedded, start + PDF):
+        with pytest.raises(UploadRejected) as raised:
+            check_file(name, "application/pdf", content, 1 << 20, readable)
+        assert (raised.value.status, raised.value.code) == (415, "unsupported_type")

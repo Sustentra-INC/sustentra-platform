@@ -354,6 +354,61 @@ def test_delete_is_a_tombstone_for_the_author_only() -> None:
     assert wrong_ask.status_code == 404
 
 
+def test_a_body_over_the_cap_is_file_too_large_on_the_reply_route_only() -> None:
+    engagement = engagement_with_request()
+    huge = pdf_file("huge.pdf", PDF + b"\x00" * (MAX + 2 * 1024 * 1024))  # past the cap plus the multipart envelope
+    response = post_reply(engagement, files=[huge])
+    assert (response.status_code, response.json()) == (413, {"detail": "file_too_large"})
+    assert thread(engagement).json()["replies"] == []
+    # every other upload route keeps its sentence
+    other = asyncio.run(_multipart("POST", f"{BASE}/{engagement}/documents/upload", "a_member", None,
+                                   [huge], None))
+    assert other.status_code == 413 and other.json()["detail"].startswith("File is too large.")
+
+
+def stored_files(root: Any) -> list[Any]:
+    return [p for p in (root / "uploads").rglob("*") if p.is_file()]
+
+
+def test_bytes_are_removed_when_the_reply_is_not_written(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
+    from backend.app.services import request_reply_service as replies
+
+    engagement = engagement_with_request()
+
+    async def refuse(*args: Any, **kwargs: Any) -> Any:
+        raise replies.ReplyError(409, "boom")
+
+    monkeypatch.setattr(replies, "add_reply", refuse)
+    response = post_reply(engagement, files=[pdf_file(), pdf_file("two.pdf")])
+    assert (response.status_code, response.json()) == (409, {"detail": "boom"})
+    assert stored_files(tmp_path) == []  # both files were stored, then removed
+
+    monkeypatch.undo()
+    reply_ok(engagement, files=[pdf_file()])
+    assert len(stored_files(tmp_path)) == 1  # a written reply keeps its bytes
+
+
+def test_reply_files_are_marked_and_only_those_can_be_deleted_by_the_app_role() -> None:
+    import asyncpg
+
+    sql = ("INSERT INTO s1_document_files (storage_uri, org_id, file_name, size_bytes, sha256, content, kind) "
+           "VALUES ($1, $2, 'a.pdf', 1, repeat('a', 64), '\\x00', $3)")
+    for uri, kind in (("uploads/o/doc.pdf", "document"), ("uploads/o/reply.pdf", "request_reply")):
+        asyncio.run(_admin(sql, uri, A_ORG, kind))
+
+    async def attempt(statement: str) -> str:
+        conn = await asyncpg.connect(APP_URL)
+        try:
+            await conn.execute("SELECT set_config('app.tenant_id', $1, false)", str(A_ORG))
+            return str(await conn.execute(statement))
+        finally:
+            await conn.close()
+
+    assert asyncio.run(attempt("DELETE FROM s1_document_files")) == "DELETE 1"  # the reply's file only
+    left = asyncio.run(_admin("SELECT storage_uri, kind FROM s1_document_files"))
+    assert [(r["storage_uri"], r["kind"]) for r in left] == [("uploads/o/doc.pdf", "document")]
+
+
 def test_the_app_role_cannot_delete_or_rewrite_replies() -> None:
     engagement = engagement_with_request()
     reply_ok(engagement, files=[pdf_file()])

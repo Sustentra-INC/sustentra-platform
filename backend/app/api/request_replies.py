@@ -16,6 +16,7 @@ Replies never change the request's state.
 No ``from __future__ import annotations``: FastAPI resolves these at runtime.
 """
 
+import logging
 import uuid
 from pathlib import Path
 from typing import Any
@@ -36,6 +37,7 @@ from backend.app.services import request_tree_service as rts
 from backend.app.services.request_reply_service import ReplyError, StoredFile
 from backend.app.services.upload_validation import UploadRejected, check_file
 
+logger = logging.getLogger("sustentra.requests")
 router = APIRouter(prefix="/v1", tags=["request-replies"])
 
 _REASON_CODES = {  # the renderer's reasons, as this module's codes
@@ -139,6 +141,7 @@ def _store(storage: Any, engagement: dict[str, Any], file_id: uuid.UUID, content
         evidence_id=replies.STORE_FOLDER,
         document_id=str(file_id),
         owner=str(engagement["org_id"]),
+        kind="request_reply",  # marked in the byte store: never mistaken for a document's file
     )
     return StoredFile(
         id=file_id,
@@ -147,6 +150,16 @@ def _store(storage: Any, engagement: dict[str, Any], file_id: uuid.UUID, content
         storage_key=str(saved["storage_uri"]),
         page_count=renderer.page_count_of(checked.content_type, content),
     )
+
+
+def _discard(storage: Any, keys: list[str]) -> None:
+    """Best-effort removal of stored bytes whose reply was not written; a failure is logged, never raised."""
+
+    for key in keys:
+        try:
+            storage.delete_upload(key)
+        except Exception:
+            logger.exception("request reply: could not remove unreferenced bytes %s", key)
 
 
 @router.post("/engagements/{engagement_id}/requests/{ask_id}/replies", response_model=dict[str, Any], status_code=201)
@@ -161,6 +174,7 @@ async def add_reply(
     user: CurrentUser = Depends(s1_writer),
     db: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> dict[str, Any]:
+    stored: list[StoredFile] = []
     try:
         engagement = await _engagement(db, engagement_id, user, write=True)
         author = replies.author_for(user, engagement)
@@ -183,10 +197,15 @@ async def add_reply(
         max_bytes = int(request.app.state.max_upload_bytes)
         checked = [await _checked(upload, max_bytes) for upload in uploads]  # all of them, before any is stored
         storage = _storage()
-        stored = [await run_in_threadpool(_store, storage, engagement, replies.new_file_id(), content, info)
-                  for content, info in checked]
-        return await replies.add_reply(db, engagement, user, author, ask_id, body=text_body, files=stored, key=key,
-                                       meta=_meta(request))
+        try:
+            for content, info in checked:
+                stored.append(await run_in_threadpool(_store, storage, engagement, replies.new_file_id(), content, info))
+            return await replies.add_reply(db, engagement, user, author, ask_id, body=text_body, files=stored, key=key,
+                                           meta=_meta(request))
+        except BaseException:
+            # Nothing was written for this reply (the transaction rolls back): do not leave its bytes behind.
+            await run_in_threadpool(_discard, storage, [item.storage_key for item in stored])
+            raise
     except (ReplyError, UploadRejected) as exc:
         raise _fail(exc) from exc
 
@@ -249,7 +268,7 @@ async def download_file(
         await replies.audit_download(db, engagement, user, ask_id, file, meta=_meta(request))
     except ReplyError as exc:
         raise _fail(exc) from exc
-    return renderer.download_response(path, file["file_name"])
+    return await run_in_threadpool(renderer.download_response, path, file["file_name"])
 
 
 @router.get("/engagements/{engagement_id}/requests/{ask_id}/replies/{reply_id}/files/{file_id}/preview")
@@ -263,7 +282,7 @@ async def preview_file(
 ) -> Response:
     try:
         _engagement_row, file, path = await _served(db, engagement_id, ask_id, reply_id, file_id, user)
-        return renderer.preview_response(path, file["file_name"])
+        return await run_in_threadpool(renderer.preview_response, path, file["file_name"])
     except ReplyError as exc:
         raise _fail(exc) from exc
     except renderer.RenderError as exc:

@@ -104,6 +104,13 @@ class MirroredFileStore:
             logger.exception("S1 mirror write of %s to disk failed", result["storage_uri"])
         return result
 
+    def delete_upload(self, storage_uri: str) -> None:
+        self._primary.delete_upload(storage_uri)
+        try:
+            self._mirror.delete_upload(storage_uri)
+        except Exception:
+            logger.exception("S1 mirror delete of %s from disk failed", storage_uri)
+
     def __getattr__(self, name: str) -> Any:
         return getattr(self._primary, name)
 

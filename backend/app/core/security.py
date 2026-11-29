@@ -36,6 +36,8 @@ MULTIPART_PATHS = (
 UPLOAD_PATHS = re.compile(
     r"^(?:/api)?/v1/engagements/[^/]+/(?:documents/upload|requests/[^/]+/replies)$"
 )
+# The reply-with-files route answers an over-size body in its own code (``file_too_large``), like its per-file check.
+REPLY_UPLOAD_PATHS = re.compile(r"^(?:/api)?/v1/engagements/[^/]+/requests/[^/]+/replies$")
 # Room for the multipart envelope (boundaries, part headers, small form fields).
 MULTIPART_OVERHEAD_BYTES = 1024 * 1024
 
@@ -115,7 +117,7 @@ class UploadSizeLimitMiddleware:
 
         declared = dict(scope["headers"]).get(b"content-length")
         if declared is not None and declared.isdigit() and int(declared) > self.limit:
-            await self._reject(send)
+            await self._reject(send, scope["path"])
             return
 
         received = 0
@@ -138,7 +140,7 @@ class UploadSizeLimitMiddleware:
             if too_large:
                 if message["type"] == "http.response.start" and not started:
                     started = True
-                    await self._reject(send)
+                    await self._reject(send, scope["path"])
                 return
             if message["type"] == "http.response.start":
                 started = True
@@ -148,10 +150,11 @@ class UploadSizeLimitMiddleware:
             await self.app(scope, counting_receive, guarded_send)
         except _BodyTooLarge:
             if not started:
-                await self._reject(send)
+                await self._reject(send, scope["path"])
 
-    async def _reject(self, send: Send) -> None:
-        response = JSONResponse({"detail": upload_too_large_detail(self.max_bytes)}, status_code=413,
+    async def _reject(self, send: Send, path: str) -> None:
+        detail = "file_too_large" if REPLY_UPLOAD_PATHS.match(path) else upload_too_large_detail(self.max_bytes)
+        response = JSONResponse({"detail": detail}, status_code=413,
                                 headers={"Connection": "close"})
         await response({"type": "http"}, _empty_receive, send)
 

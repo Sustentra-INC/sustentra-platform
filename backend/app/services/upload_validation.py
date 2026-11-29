@@ -32,7 +32,10 @@ _XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 _DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 _BAD_NAME_CHARS = re.compile(r'[\\/:*?"<>|]')
 _BIDI = frozenset(chr(c) for c in (*range(0x202A, 0x202F), *range(0x2066, 0x206A), 0x200E, 0x200F, 0x061C))
-_EXECUTABLE_STARTS = (b"MZ", b"\x7fELF", b"#!", b"\xca\xfe\xba\xbe", b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe")
+# Programs: Windows (MZ), ELF, Mach-O (fat and thin, both byte orders), scripts (#!).
+_BINARY_EXECUTABLE_STARTS = (b"MZ", b"\x7fELF", b"\xca\xfe\xba\xbe", b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe",
+                             b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf")
+_EXECUTABLE_STARTS = (*_BINARY_EXECUTABLE_STARTS, b"#!")
 _TEXT_TYPES = {"csv": "text/csv", "text": "text/plain", "email": "message/rfc822"}
 # The extensions a stored file may carry, by reader. A file with none of them (a name ending .exe, or no extension, that a
 # client called application/pdf) is refused: what a download is called says what it is.
@@ -124,6 +127,9 @@ def check_file(file_name: str | None, client_type: str | None, content: bytes, m
         raise UploadRejected(422, "empty_file")
     if len(content) > max_bytes:
         raise UploadRejected(413, "file_too_large")
+    # A program is refused whatever it is named and whatever it embeds: a "%PDF-" in its first KB must not rescue it.
+    if content.startswith(_EXECUTABLE_STARTS):
+        raise UploadRejected(415, "unsupported_type")
     if not readable(name, client_type):
         raise UploadRejected(415, "unsupported_type")
     kind = ParserService.parser_kind(Path(name), client_type)

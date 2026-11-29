@@ -59,6 +59,7 @@ class PostgresFileStore:
         evidence_id: str,
         document_id: str,
         owner: str | None = None,
+        kind: str = "document",
     ) -> dict:
         """Store an upload; a name already taken for the document gets ``_1``, ``_2``…"""
 
@@ -94,8 +95,8 @@ class PostgresFileStore:
             connection.execute(
                 text(
                     "INSERT INTO s1_document_files "
-                    "(storage_uri, org_id, document_id, file_name, size_bytes, sha256, content) "
-                    "VALUES (:uri, :org_id, :document_id, :file_name, :size, :sha256, :content)"
+                    "(storage_uri, org_id, document_id, file_name, size_bytes, sha256, content, kind) "
+                    "VALUES (:uri, :org_id, :document_id, :file_name, :size, :sha256, :content, :kind)"
                 ),
                 {
                     "uri": storage_uri,
@@ -105,9 +106,21 @@ class PostgresFileStore:
                     "size": len(raw_bytes),
                     "sha256": hashlib.sha256(raw_bytes).hexdigest(),
                     "content": raw_bytes,
+                    "kind": kind,
                 },
             )
         return {"storage_uri": storage_uri, "stored_file_name": final_file_name, "size_bytes": len(raw_bytes)}
+
+    def delete_upload(self, storage_uri: str) -> None:
+        """Remove a stored request-reply file (cleanup of bytes whose reply was never written). The app role may delete
+        only those rows (policy on ``kind``); a document's file is never removed here."""
+
+        self._suffix_parts(storage_uri)
+        with self._transaction() as connection:
+            connection.execute(
+                text("DELETE FROM s1_document_files WHERE storage_uri = :uri AND kind = 'request_reply'"),
+                {"uri": storage_uri},
+            )
 
     def resolve_storage_uri(self, storage_uri: str) -> Path:
         """A local copy of the stored file; ValueError when this scope has no such file."""
