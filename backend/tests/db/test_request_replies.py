@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import uuid
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -19,6 +21,7 @@ from backend.app.api import documents as documents_api
 from backend.app.repositories.document_repository import InMemoryDocumentRepository
 from backend.app.services.document_upload_service import DocumentUploadService
 from backend.app.services.local_storage_service import LocalStorageService
+from backend.app.core.security_primitives import hash_token
 from backend.app.services.sessions import SESSION_COOKIE
 from backend.tests.db.test_engagements import (  # noqa: F401 - `seeded` is an autouse fixture
     A_MEMBER,
@@ -132,6 +135,29 @@ def reply_ok(engagement_id: str, **kw: Any) -> dict[str, Any]:
     response = post_reply(engagement_id, **kw)
     assert response.status_code == 201, response.text
     return response.json()
+
+
+A_MEMBER_2 = uuid.UUID("aaaaaaaa-4444-0000-0000-0000000000e1")
+
+
+@pytest.fixture(autouse=True)
+def second_member(seeded: None) -> None:
+    """A second org-A member (not an admin), with a session, who is on no engagement unless a test adds them."""
+
+    async def seed() -> None:
+        await _admin("INSERT INTO users (id, org_id, email, role) VALUES ($1, $2, 'two@acme.test', 'org_member')",
+                     A_MEMBER_2, A_ORG)
+        now = datetime.now(UTC)
+        await _admin("INSERT INTO sessions (user_id, org_id, token_hash, created_at, expires_at, last_seen_at) "
+                     "VALUES ($1, $2, $3, $4, $5, $4)", A_MEMBER_2, A_ORG, hash_token("a_member_2"), now,
+                     now + timedelta(days=1))
+
+    asyncio.run(seed())
+
+
+def add_member(engagement_id: str, user_id: uuid.UUID = A_MEMBER_2) -> None:
+    asyncio.run(_admin("INSERT INTO engagement_members (org_id, engagement_id, user_id) VALUES ($1, $2, $3)",
+                       A_ORG, uuid.UUID(engagement_id), user_id))
 
 
 # --- a request from the Requests tab ------------------------------------------------------------
@@ -488,6 +514,28 @@ def test_another_engagements_file_through_this_engagements_url_is_404() -> None:
     crossed = (f"{BASE}/{first}/requests/ASK-1/replies/{reply['id']}/files/{other['files'][0]['id']}/download")
     assert call("GET", crossed, "a_member").json() == {"detail": "file_not_found"}
     assert call("GET", f"{BASE}/{first}/requests/ASK-1/replies/zzz/files/zzz/download", "a_member").status_code == 404
+
+
+def test_an_org_member_who_is_not_on_the_engagement_gets_404_everywhere_until_added() -> None:
+    engagement = engagement_with_request()
+    mine = reply_ok(engagement, files=[pdf_file()])
+    base = f"{BASE}/{engagement}/requests/ASK-1"
+    gone = {"detail": "engagement_not_found"}
+    for method, url in (("GET", f"{base}/thread"), ("DELETE", f"{base}/replies/{mine['id']}"),
+                        ("GET", file_url(engagement, mine)), ("GET", file_url(engagement, mine, tail="preview")),
+                        ("GET", file_url(engagement, mine, tail="pages/1/image"))):
+        response = call(method, url, "a_member_2")
+        assert (response.status_code, response.json()) == (404, gone), (method, url)
+    outside = post_reply(engagement, token="a_member_2")
+    assert (outside.status_code, outside.json()) == (404, gone)
+    assert len(thread(engagement).json()["replies"]) == 1  # nothing was written
+
+    add_member(engagement)
+    assert call("GET", f"{base}/thread", "a_member_2").status_code == 200
+    assert call("GET", file_url(engagement, mine), "a_member_2").status_code == 200
+    theirs = post_reply(engagement, token="a_member_2")
+    assert theirs.status_code == 201 and theirs.json()["authorUserId"] == str(A_MEMBER_2)
+    assert call("DELETE", f"{base}/replies/{mine['id']}", "a_member_2").json() == {"detail": "not_author"}
 
 
 def test_roles_and_an_archived_engagement() -> None:

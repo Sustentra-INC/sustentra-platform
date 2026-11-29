@@ -26,6 +26,7 @@ from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.api import documents as documents_api
+from backend.app.api.engagement_access import register_coded_errors
 from backend.app.api.engagements import _visible, require_open_engagement
 from backend.app.api.s1_access import can_see, s1_reader, s1_writer
 from backend.app.core.auth import CurrentUser
@@ -39,6 +40,7 @@ from backend.app.services.upload_validation import UploadRejected, check_file
 
 logger = logging.getLogger("sustentra.requests")
 router = APIRouter(prefix="/v1", tags=["request-replies"])
+register_coded_errors(__name__)  # BE-9: the engagement guard answers with this router's codes
 
 _REASON_CODES = {  # the renderer's reasons, as this module's codes
     renderer.NOT_PREVIEWABLE: "preview_not_available",
