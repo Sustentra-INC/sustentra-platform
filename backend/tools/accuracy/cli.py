@@ -109,7 +109,8 @@ def run_independent(args: argparse.Namespace, sets: list[tuple[str, Path, Path]]
     ai, ledger, timer, clock = independent.build_ai(client)
     summaries = {name: independent.run_set(name, docs, key, rules, ai, ledger, timer, clock) for name, docs, key in sets}
     args.out.mkdir(parents=True, exist_ok=True)
-    payload = {"mode": f"{mode}+independent", "reason_per_value": independent.reason_per_value(), "sets": summaries}
+    payload = {"mode": f"{mode}+independent", "ai_mode": independent.AI_MODE,
+               "ai_mode_note": independent.AI_MODE_NOTE, "reason_per_value": independent.reason_per_value(), "sets": summaries}
     (args.out / "independent_scores.json").write_text(json.dumps(payload, indent=1, sort_keys=True), encoding="utf-8")
     markdown = independent.render_markdown(summaries, mode)
     (args.out / "independent_report.md").write_text(markdown, encoding="utf-8")
@@ -159,6 +160,10 @@ def main(argv: list[str] | None = None) -> int:
             mode = "ai-replay"
         else:
             from backend.app.adapters.llm.factory import get_llm
+            if settings.ai_provider == "anthropic" and settings.anthropic_api_key is None:  # presence only: never read
+                print("cannot record: ANTHROPIC_API_KEY is not set in this terminal. Run  read -rs ANTHROPIC_API_KEY "
+                      "&& export ANTHROPIC_API_KEY  first (paste the key at the hidden prompt).", file=sys.stderr)
+                return 2
             real = get_llm(settings.model_copy(update={"ai_suggestions_enabled": True}))
             if real is None:
                 print("cannot record: no AI credentials configured (ANTHROPIC_API_KEY / Bedrock)", file=sys.stderr)

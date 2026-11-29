@@ -30,6 +30,21 @@ shown no extractor value, starting from empty candidates. Both readings go throu
 tolerances. Writes `independent_scores.json` (counts, plus the document and field ids of each disagreement) and
 `independent_report.md` (counts and rates only) to `--out`.
 
+Run it without ever putting the key on a command line (paste it at the hidden prompt):
+
+    read -rs ANTHROPIC_API_KEY && export ANTHROPIC_API_KEY
+    python -m backend.tools.accuracy --ai-independent --ai-record ~/sustentra-ai-replies --out ~/sustentra-ai-independent
+    unset ANTHROPIC_API_KEY
+
+With no key set, `--ai-record` stops at once and says so (it never prints or reads the key).
+
+Honest labelling: the report says "AI values given the extractor's document type and records (record splitting and row
+selection come from the extractor)", the JSON carries `ai_mode: "independent_values_extractor_structure"`, and every
+family is also split into single-record and multi-record documents (`families_by_document_structure`). Agreement uses
+the scorer's comparison (numbers as numbers, dates as days, names normalised). Calls with no price are counted: the
+markdown then says "cost incomplete: N calls unpriced" and the USD is a lower bound. A document the spend limit stopped
+before its first call is listed as Read in part.
+
 Per set and family: extractor and AI precision/recall; **agree** (both gave a value and it agrees: both right, or the same
 wrong value); **AI only right**; **extractor only right**; **both wrong** (neither matched the key; `both_missed` of them
 gave no value); **disagreements**. Also `unmapped_ai_fields`, cost (tokens, USD, wall time, parts) per document and set,

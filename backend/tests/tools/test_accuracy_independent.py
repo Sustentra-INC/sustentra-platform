@@ -245,3 +245,63 @@ def test_a_failing_client_is_a_read_in_part_not_a_crash(tmp_path: Path) -> None:
     summary = run(tmp_path, Broken([]), docs, key)
     assert summary["read_in_part"]["count"] == 1 and summary["cost"]["usd"] == 0
     assert summary["families"]["activity_quantity"]["ai"]["missed"] == 2
+
+
+def test_agreement_uses_the_scorers_comparison() -> None:
+    assert independent.same_reading("10", "10.0") and independent.same_reading("1,000", "1000.00")
+    assert independent.same_reading("2031-03-05", "03/05/2031")
+    assert not independent.same_reading("10", "10.5") and not independent.same_reading("", "")
+    assert independent.same_reading("1000", "1000.5", total=True) and not independent.same_reading("1000", "1000.5")
+    assert independent.same_reading("Acme Power Co.", "acme power co")
+
+
+def test_reports_are_labelled_with_what_the_extractor_still_provides(tmp_path: Path) -> None:
+    docs, key = folder(tmp_path)
+    replies = tmp_path / "replies"
+    run(tmp_path, RecordingClaude(Scripted(READINGS), replies), docs, key)  # type: ignore[arg-type]
+    out = tmp_path / "out"
+    cli.main(["--ai-independent", "--ai-replay", str(replies), "--set", "S", str(docs), str(key), "--out", str(out)])
+    scores = json.loads((out / "independent_scores.json").read_text(encoding="utf-8"))
+    assert scores["ai_mode"] == scores["sets"]["S"]["ai_mode"] == "independent_values_extractor_structure"
+    split = scores["sets"]["S"]["families_by_document_structure"]
+    assert split["multi_record"]["documents"] == 1 and split["single_record"]["documents"] == 0
+    assert split["multi_record"]["families"]["activity_quantity"]["ai"]["match"] == 1
+    report = (out / "independent_report.md").read_text(encoding="utf-8")
+    assert "AI values given the extractor's document type and records (record splitting and row selection come from the extractor)" in report
+    assert "multi-record documents (1)" in report
+
+
+def test_unpriced_calls_make_the_cost_a_lower_bound(tmp_path: Path) -> None:
+    docs, key = folder(tmp_path)
+    summary = run(tmp_path, Scripted(READINGS, cost=None), docs, key)  # type: ignore[arg-type]
+    assert summary["cost"]["unpriced_calls"] == 1 and summary["cost"]["usd_is_lower_bound"] is True
+    text = independent.render_markdown({"S": summary}, "ai-replay")
+    assert "cost incomplete: 1 calls unpriced" in text and "at least" in text
+    priced = run(tmp_path, Scripted(READINGS), docs, key)
+    assert priced["cost"]["unpriced_calls"] == 0 and "incomplete" not in independent.render_markdown({"S": priced}, "x")
+
+
+def test_a_document_stopped_by_the_cap_before_its_first_call_is_read_in_part(tmp_path: Path) -> None:
+    from backend.app.core.config import get_settings
+
+    docs, key = folder(tmp_path)
+    client = Scripted(READINGS)
+    rules, _ = build_service(None)
+    ai, ledger, timer, clock = independent.build_ai(client, get_settings().model_copy(update={"ai_monthly_cap_usd": 0.0}))
+    summary = independent.run_set("S", docs, key, rules, ai, ledger, timer, clock)
+    assert client.prompts == [] and summary["read_in_part"]["count"] == 1
+    assert summary["read_in_part"]["documents"] == ["synthetic_log.csv"]
+
+
+def test_record_fails_fast_without_a_key(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                         capsys: pytest.CaptureFixture[str]) -> None:
+    from backend.app.core import config
+
+    current = config.get_settings()
+    monkeypatch.setattr(config, "get_settings",
+                        lambda: current.model_copy(update={"ai_provider": "anthropic", "anthropic_api_key": None}))
+    docs, key = folder(tmp_path)
+    code = cli.main(["--ai-independent", "--ai-record", str(tmp_path / "r"), "--set", "S", str(docs), str(key),
+                     "--out", str(tmp_path / "out")])
+    err = capsys.readouterr().err
+    assert code == 2 and "read -rs ANTHROPIC_API_KEY" in err and not (tmp_path / "out").exists()
