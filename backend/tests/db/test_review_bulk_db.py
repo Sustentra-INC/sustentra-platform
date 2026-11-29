@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 import time
 from typing import Any
 
@@ -23,7 +24,8 @@ from backend.app.core.s1_scope import S1Scope, scoped
 from backend.app.repositories.review_repository import PostgresReviewDecisionRepository
 from backend.app.services.audit_log import write_audit_event_in_own_transaction
 from backend.app.services.evidence_tree_service import EvidenceTreeService
-from backend.app.services.review_decision_service import ReviewDecisionService
+from backend.app.services.review_bulk_service import plan_accept_all
+from backend.app.services.review_decision_service import AuditContext, ReviewDecisionService
 from backend.tests.db.test_engagements import BASE, ORG_A, _admin, _call, _seed, call
 from backend.tests.services.test_calculation_lines import _gas
 from backend.tests.services.test_engagement_recalculation_service import FakeStore
@@ -61,7 +63,9 @@ def add_document(store: FakeStore, document_id: str, engagement_id: str, records
                        engagement_id=engagement_id, org_id=str(ORG_A), decision=None)
     for item in store.results[document_id][-1]["items"]:
         item["evidence_id"] = EVIDENCE
+        item["document_id"] = document_id
         item["display_label"] = item["field_name"]
+        item["candidate_id"] = f"candidate::{EVIDENCE}::{document_id}::{item['field_name']}::r{item['record_index'] or 1}"
     store.results[document_id][-1]["evidence_id"] = EVIDENCE
     store.results[document_id][-1]["pipeline_run_id"] = "RUN-1"
 
@@ -128,7 +132,8 @@ def test_another_org_an_archived_engagement_and_a_provider(store: FakeStore) -> 
     assert accept_all(engagement_id, "NO-SUCH", "a_member").status_code == 404
     assert rows("D1") == []
     assert call("PATCH", f"{BASE}/{engagement_id}", "a_member", {"status": "archived"}).status_code == 200
-    assert accept_all(engagement_id, "D1").status_code == 409
+    archived = accept_all(engagement_id, "D1")
+    assert archived.status_code == 409 and archived.json() == {"detail": "engagement_archived"}
     assert rows("D1") == [] and audit(engagement_id) == []
 
 
@@ -182,3 +187,92 @@ def test_a_failing_event_rolls_every_decision_back() -> None:
         assert len(repository.list_by_document("D")) == 5
     count = asyncio.run(_admin("SELECT count(*) AS n FROM audit_logs WHERE event_type = 'review_value_accepted'"))
     assert count[0]["n"] == 2
+
+
+# --- a single Accept or edit and accept-all, interleaved ---------------------------------------------------
+def _item(n: int) -> dict:
+    return {"candidate_id": f"candidate::{EVIDENCE}::D::f{n}::r1", "evidence_id": EVIDENCE, "document_id": "D",
+            "field_name": f"f{n}", "display_label": f"F{n}", "normalized_value": n, "unit": "kWh",
+            "validation_flags": [], "source_reference": {"page_number": 1}}
+
+
+def _bulk(service: ReviewDecisionService, results: list[dict]) -> tuple[list[dict], list[dict]]:
+    context = AuditContext(org_id=str(ORG_A), actor_user_id=None, actor_role="org_member", engagement_id="ENG-1")
+    summary = {"event_type": "review_values_bulk_accepted", "org_id": str(ORG_A), "actor_user_id": None,
+               "actor_role": None, "target_type": "engagement", "target_id": "ENG-1",
+               "metadata": {"document_id": "D"}}
+    return service.accept_document(
+        "D", reviewer_id="bulk@example.com", org_id=str(ORG_A), audit=context,
+        plan=lambda decisions: plan_accept_all(results, decisions, document_id="D", evidence_id=EVIDENCE),
+        summary_for=lambda n: {**summary, "metadata": {"document_id": "D", "count": n}})
+
+
+def _edit(service: ReviewDecisionService, item: dict) -> None:
+    candidate = {**item, "raw_value": item["normalized_value"], "confidence": None}
+    with scoped(S1Scope.tenant(ORG_A)):
+        service.submit_decision(candidate, "edited", "preparer@example.com", reviewed_value=99, reviewed_unit="kWh",
+                                org_id=str(ORG_A))
+
+
+def test_an_edit_that_arrives_while_accept_all_holds_the_lock_waits_and_is_the_later_decision() -> None:
+    items = [_item(n) for n in (1, 2, 3)]
+    results = [{"document_id": "D", "evidence_id": EVIDENCE, "items": items}]
+    service = ReviewDecisionService(repository=PostgresReviewDecisionRepository())
+    editor = threading.Thread(target=_edit, args=(service, items[0]))
+    blocked: list[bool] = []
+    real_plan = plan_accept_all
+
+    def plan_then_edit(*args: Any, **kwargs: Any) -> Any:
+        plan = real_plan(*args, **kwargs)  # decisions read under the lock: none yet, so value 1 is to be accepted
+        editor.start()
+        editor.join(0.7)
+        blocked.append(editor.is_alive())  # the edit is waiting for the lock, it did not slip in between
+        return plan
+
+    module = globals()
+    module["plan_accept_all"] = plan_then_edit
+    try:
+        with scoped(S1Scope.tenant(ORG_A)):
+            records, skipped = _bulk(service, results)
+    finally:
+        module["plan_accept_all"] = real_plan
+    editor.join(15)
+    assert blocked == [True] and not editor.is_alive()
+    assert len(records) == 3 and skipped == []
+    first = [r for r in rows("D") if r["field_name"] == "f1"]
+    assert [r["decision"] for r in first] == ["accepted", "edited"]  # the edit is the LATER decision: it wins
+    with scoped(S1Scope.tenant(ORG_A)):
+        assert service.get_latest_by_candidate(items[0]["candidate_id"])["decision"] == "edited"
+    accepted = asyncio.run(_admin(
+        "SELECT metadata->>'candidate_id' AS c, count(*) AS n FROM audit_logs WHERE event_type = 'review_value_accepted' "
+        "GROUP BY 1"))
+    assert {r["c"]: r["n"] for r in accepted} == {i["candidate_id"]: 1 for i in items}  # one accept event each
+
+
+def test_an_edit_committed_before_accept_all_reads_is_seen_and_left_alone() -> None:
+    items = [_item(n) for n in (1, 2, 3)]
+    results = [{"document_id": "D", "evidence_id": EVIDENCE, "items": items}]
+    service = ReviewDecisionService(repository=PostgresReviewDecisionRepository())
+    _edit(service, items[0])
+    with scoped(S1Scope.tenant(ORG_A)):
+        records, skipped = _bulk(service, results)
+    assert len(records) == 2 and skipped == [{"field": items[0]["candidate_id"], "reason": "already_decided"}]
+    assert [r["decision"] for r in rows("D") if r["field_name"] == "f1"] == ["edited"]
+
+
+def test_two_accept_alls_at_once_give_each_value_one_accept_event() -> None:
+    items = [_item(n) for n in range(1, 21)]
+    results = [{"document_id": "D", "evidence_id": EVIDENCE, "items": items}]
+    service = ReviewDecisionService(repository=PostgresReviewDecisionRepository())
+    out: list[int] = []
+
+    def run() -> None:
+        with scoped(S1Scope.tenant(ORG_A)):
+            out.append(len(_bulk(service, results)[0]))
+
+    threads = [threading.Thread(target=run) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(30)
+    assert sorted(out) == [0, 0, 0, 20] and len(rows("D")) == 20

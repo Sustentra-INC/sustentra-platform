@@ -335,6 +335,13 @@ A decision that does not apply leaves the item unreviewed for every purpose; it 
   status counts stored decisions.
 - A decision with no candidate snapshot applies by candidate id only on a single-record document.
 
+### GET /v1/engagements/{engagement_id}/documents/{document_id}/accept-all/preview[?include_flagged=false&field_keys=<id>&field_keys=<id>]
+Exactly what the POST below would do now, writing nothing. Any reader (`org_admin`, `org_member`, `provider_admin`).
+Same refusals as the POST. The UI uses `would_accept` as the "Accept all N" label and sends it as `expected_count`.
+```
+{ would_accept: n, fields: [candidate_id], skipped: [{field, reason, warning_codes?}], document_id }
+```
+
 ### POST /v1/engagements/{engagement_id}/documents/{document_id}/accept-all
 Accept, as shown, every value of one document that the review screen lists and that has no decision yet: exactly
 as if the preparer had clicked Accept on each (same candidate, same `accepted` record, same
@@ -347,16 +354,22 @@ request:  { include_flagged?: false, field_keys?: [candidate_id] | null, expecte
 response: { accepted: n, accepted_fields: [candidate_id], document_id,
             skipped: [{field: candidate_id, reason, warning_codes?: [flag]}] }
 ```
-`reason`: `already_decided` (any decision, rejected and needs-more-evidence included, and an accept/edit a re-read
-left standing), `flagged` (with `warning_codes`; the review screen's rule: a `validation_flags` entry that is not
-`field_not_found` / `unit_converted` / `biofuel_blend`, or `ai_suggested` / `ai_conflict`; lifted by
-`include_flagged`), `empty` (no value read), `not_selected` (not in `field_keys`), `invalid` (a stored value no
-decision can hold; left, never an error). `field_keys` takes candidate ids (the screen's `candidate:<id>` key too);
-`[]` selects nothing. `expected_count` is compared with the number of values this request would accept.
-Errors: 409 `count_changed` (`{"detail": "count_changed", "current_count": n}`, nothing accepted),
-409 `document_set_aside`, 409 `reference_document` (Block 1), 409 `document_processing`, 409 archived engagement,
-404 for another org's engagement or document, 422 for a bad body. One transaction under the engagement's row lock:
-a second submit accepts 0 (everything `already_decided`, 200, no summary event).
+`reason`: `already_decided` (any decision except needs-more-evidence, and an accept/edit a re-read left standing),
+`awaiting_evidence` (needs_more_evidence: a client request is pending, never overridden), `flagged` (with
+`warning_codes`; the review screen's rule: a `validation_flags` entry that is not `field_not_found` /
+`unit_converted` / `biofuel_blend`, or flags that are not a list or object (`invalid_flags`); lifted by
+`include_flagged`), `ai_reading` (`ai_suggested` / `ai_conflict`: Sustentra's AI readings are NEVER bulk-accepted,
+not lifted by `include_flagged`), `empty` (no value read), `not_selected` (not in `field_keys`), `invalid` (a value a
+click on Accept would refuse: missing keys, a candidate id that does not match its evidence, document and field, a
+source reference that is not an object, or a value no decision can hold; left, never coerced). `field_keys` takes
+candidate ids (the screen's `candidate:<id>` key too); `[]` selects nothing. `expected_count` is compared with the
+number of values this request would accept.
+Errors: 409 `{"detail": "count_changed", "current_count": n}` (nothing accepted), 409 `document_set_aside`,
+409 `reference_document` (Block 1), 409 `document_processing`, 409 `engagement_archived`, 404 for another org's
+engagement or document, 422 for a bad body. One transaction under the engagement's row lock and, inside it, the
+document's advisory lock that the single Accept (`PUT .../review`) takes too: the decisions are read after that lock,
+so an edit that committed first is seen and one that arrives later waits and is the later decision. A second
+submit accepts 0 (everything `already_decided`, 200, no summary event).
 
 ### GET /v1/engagements/{engagement_id}/approved-evidence
 Return evidence records and approved fields only.

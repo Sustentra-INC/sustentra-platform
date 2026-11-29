@@ -18,6 +18,7 @@ from uuid import UUID, uuid4
 
 from backend.app.domain.review import ReviewDecision
 from backend.app.repositories.review_repository import InMemoryReviewDecisionRepository
+from backend.app.services.review_bulk_service import INVALID
 
 logger = logging.getLogger("sustentra.review_audit")
 
@@ -30,6 +31,14 @@ AUDIT_EVENT_TYPES = {
     "rejected": "review_value_rejected",
     "needs_more_evidence": "review_value_more_evidence_requested",
 }
+
+
+class CountChanged(Exception):
+    """accept-all was asked for a number of values and the document holds another number now."""
+
+    def __init__(self, current: int) -> None:
+        super().__init__(f"{current} values would be accepted")
+        self.current = current
 
 
 @dataclass(frozen=True)
@@ -152,27 +161,47 @@ class ReviewDecisionService:
                 rejected.append((candidate, str(exc)))
         return records, rejected
 
-    def save_accepts(
-        self, records: list[dict], audit: AuditContext, summary_event: dict[str, Any] | None = None
-    ) -> list[dict]:
-        """Save the prepared records as one unit with each one's own event (the very event ``submit_decision``
-        writes) and then ``summary_event`` (keyword arguments of ``write_audit_event_sync``). On Postgres all of it
-        commits in one transaction or none of it does. Files: the decisions first, then the events (a failed event
-        is logged with its ids, as for a single decision)."""
+    def accept_document(
+        self,
+        document_id: str,
+        *,
+        reviewer_id: str,
+        org_id: str | None,
+        audit: AuditContext,
+        plan: Callable[[list[dict]], Any],
+        summary_for: Callable[[int], dict[str, Any]],
+        expected_count: int | None = None,
+    ) -> tuple[list[dict], list[dict[str, Any]]]:
+        """Accept every value ``plan`` picks, as one unit under the document's lock.
 
-        if not records:
-            return []
-        events = [audit_event_for(record, audit) for record in records]
-        if summary_event is not None:
-            events.append(summary_event)
-        if getattr(self._repository, "audits_atomically", False):
-            return self._repository.save_many(records, audits=events)
-        saved = self._repository.save_many(records)
-        for record, event in zip(saved, events):
-            self._write_audit_after(record, event)
-        if summary_event is not None:
-            self._write_audit_after({}, summary_event)
-        return saved
+        ``plan(decisions)`` is given the document's decisions as read UNDER the lock and returns the values to accept
+        (``.accept``: candidates) and those left (``.skipped``). So a single Accept that committed first is seen, and
+        one that comes after waits and is the later decision: nothing is overridden. The records are those of
+        ``submit_decision``, each with its event, then ``summary_for(count)``; on Postgres all in one transaction.
+        Raises ``CountChanged`` (nothing saved) when ``expected_count`` is given and is not the number accepted.
+        Returns (records saved, skipped)."""
+
+        written: list[dict[str, Any]] = []
+
+        def decide(decisions: list[dict]) -> tuple[list[dict], list[dict[str, Any]], Any]:
+            planned = plan(decisions)
+            records, unbuildable = self.prepare_accepts(planned.accept, reviewer_id, org_id)
+            skipped = [*planned.skipped,
+                       *({"field": str(c.get("candidate_id") or ""), "reason": INVALID} for c, _ in unbuildable)]
+            if expected_count is not None and expected_count != len(records):
+                raise CountChanged(len(records))
+            events = [audit_event_for(record, audit) for record in records]
+            if records:
+                events.append(summary_for(len(records)))
+            written[:] = events
+            return records, events, (records, skipped)
+
+        records, skipped = self._repository.run_locked(document_id, decide)
+        if records and not getattr(self._repository, "audits_atomically", False):
+            for record, event in zip(records, written):
+                self._write_audit_after(record, event)
+            self._write_audit_after({}, written[-1])
+        return records, skipped
 
     def _decision_record(
         self,

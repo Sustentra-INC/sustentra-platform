@@ -21,7 +21,6 @@ from backend.app.api import evidence as evidence_api
 from backend.app.api import evidence_tree as tree_api
 from backend.app.api import review_bulk
 from backend.app.api import reviews as reviews_api
-from backend.app.api.engagements import require_open_engagement
 from backend.app.core.db import get_db_session
 from backend.app.main import app
 from backend.app.repositories.document_repository import InMemoryDocumentRepository
@@ -121,7 +120,11 @@ def env(tmp_path: Path, act_as, monkeypatch: pytest.MonkeyPatch) -> Iterator[dic
     async def no_db() -> Iterator[None]:
         yield None
 
+    async def visible_engagement(db: Any, engagement_id: str, user: Any) -> dict[str, Any]:
+        return await lock(db, engagement_id)
+
     monkeypatch.setattr(review_bulk, "_lock_engagement", lock)
+    monkeypatch.setattr(review_bulk, "_visible_engagement", visible_engagement)
     monkeypatch.setattr(tree_api, "document_decisions", document_decisions)
     monkeypatch.setattr(EvidenceTreeService, "cache_stamp", no_stamp)
     app.dependency_overrides[get_db_session] = no_db
@@ -155,7 +158,6 @@ def env(tmp_path: Path, act_as, monkeypatch: pytest.MonkeyPatch) -> Iterator[dic
                "audit": audit, "decisions": decisions, "act_as": act_as}
     finally:
         app.dependency_overrides.pop(get_db_session, None)
-        app.dependency_overrides.pop(require_open_engagement, None)
         documents_api.configure_services(upload_service=originals[0], pipeline_service=originals[1],
                                          storage_service=originals[2])
         reviews_api.configure_service(originals[3])
@@ -177,7 +179,7 @@ def test_a_mixed_document_accepts_only_the_values_with_no_decision_and_no_warnin
         _item("D", "service_period_end", "2025-01-31", flags=["unit_converted"]),     # informational flag: accepted
         _item("D", "meter_number", "M-9", flags=["estimated_read"]),                  # flagged
         _item("D", "account_number", "A-1", flags=["field_not_found", "unit_missing", "unit_missing"]),
-        _item("D", "statement_date", "2025-02-01", flags=["ai_suggested"]),           # Sustentra's AI: flagged
+        _item("D", "statement_date", "2025-02-01", flags=["ai_suggested"]),           # Sustentra's AI: never in bulk
         _item("D", "supplier_name", "Acme", flags=["some_flag_added_later"]),         # unknown flag: held back
         _item("D", "service_address", "1 Main St", flags=["ai_disagrees"]),
     ]
@@ -197,7 +199,8 @@ def test_a_mixed_document_accepts_only_the_values_with_no_decision_and_no_warnin
     assert by_field["meter_number"] == {"field": "candidate::EV-1::D::meter_number::r1", "reason": "flagged",
                                         "warning_codes": ["estimated_read"]}
     assert by_field["account_number"]["warning_codes"] == ["unit_missing"]  # informational one left out, no repeats
-    assert by_field["statement_date"]["warning_codes"] == ["ai_suggested"]
+    assert by_field["statement_date"] == {"field": "candidate::EV-1::D::statement_date::r1", "reason": "ai_reading",
+                                          "warning_codes": ["ai_suggested"]}
     assert by_field["supplier_name"]["warning_codes"] == ["some_flag_added_later"]
     assert by_field["service_address"]["warning_codes"] == ["ai_disagrees"]
     assert len(body["skipped"]) == 8
@@ -242,7 +245,10 @@ def test_include_flagged_also_accepts_the_values_a_warning_held_back(env: dict[s
              _item("D", "fuel_type", "natural_gas")]
     env["add"]("D", items)
     body = _post(env, "D", {"include_flagged": True}).json()
-    assert body["accepted"] == 3 and body["skipped"] == []
+    # Sustentra's AI reading is never swept in, whatever include_flagged says
+    assert body["accepted"] == 2
+    assert body["skipped"] == [{"field": "candidate::EV-1::D::meter_number::r1", "reason": "ai_reading",
+                                "warning_codes": ["ai_suggested"]}]
     # an empty value or an earlier decision still count: include_flagged lifts the warning rule only
     env["add"]("E", [_item("E", "activity_quantity", None, flags=["estimated_read"]),
                      _item("E", "fuel_type", "gas", flags=["unit_missing"])])
@@ -259,7 +265,9 @@ def test_a_rejected_value_and_one_needing_more_evidence_count_as_decided(env: di
     env["decide"]("D", "candidate::EV-1::D::facility_name::r1", "edited")
     body = _post(env, "D").json()
     assert body["accepted"] == 3
-    assert {s["reason"] for s in body["skipped"]} == {"already_decided"} and len(body["skipped"]) == 3
+    reasons = {s["field"].split("::")[-2]: s["reason"] for s in body["skipped"]}
+    assert reasons == {"fuel_type": "already_decided", "activity_unit": "awaiting_evidence",
+                       "facility_name": "already_decided"}
     before = len(env["repository"].list_all())
     assert before == 3 + 3  # nothing of theirs was replaced: add-only, the earlier decisions are all still there
 
@@ -377,32 +385,35 @@ def test_another_orgs_document_is_a_404_and_nothing_is_written(env: dict[str, An
     assert _post(env, "NO-SUCH-DOCUMENT").status_code == 404
 
 
-def test_another_orgs_engagement_is_a_404(env: dict[str, Any]) -> None:
+def test_another_orgs_engagement_is_a_404(env: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
     env["add"]("D", _bill("D"))
 
-    def not_theirs() -> None:
+    async def not_theirs(db: Any, engagement_id: str, user: Any) -> None:
         raise HTTPException(status_code=404, detail="Engagement not found.")
 
-    app.dependency_overrides[require_open_engagement] = not_theirs
+    monkeypatch.setattr(review_bulk, "_visible_engagement", not_theirs)
     assert _post(env, "D").status_code == 404
+    assert env["client"].get("/v1/engagements/ENG-1/documents/D/accept-all/preview").status_code == 404
     assert env["repository"].list_all() == []
 
 
-def test_an_archived_engagement_is_a_409(env: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+def test_an_archived_engagement_is_a_409_with_a_code(env: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
     env["add"]("D", _bill("D"))
 
-    def archived() -> None:
-        raise HTTPException(status_code=409, detail="Engagement is archived.")
+    async def archived(db: Any, engagement_id: str, *args: Any) -> None:
+        raise HTTPException(status_code=409, detail="engagement_archived")
 
-    app.dependency_overrides[require_open_engagement] = archived
-    assert _post(env, "D").status_code == 409
-    app.dependency_overrides[require_open_engagement] = lambda: {"status": "active"}
+    async def active(db: Any, engagement_id: str, user: Any) -> dict[str, Any]:
+        return {"id": engagement_id, "org_id": ORG_A, "status": "active", "settings": {}}
 
-    async def archived_under_lock(db: Any, engagement_id: str) -> None:  # archived between the check and the lock
-        raise HTTPException(status_code=409, detail="Engagement is archived.")
-
-    monkeypatch.setattr(review_bulk, "_lock_engagement", archived_under_lock)
-    assert _post(env, "D").status_code == 409
+    monkeypatch.setattr(review_bulk, "_visible_engagement", archived)
+    response = _post(env, "D")
+    assert response.status_code == 409 and response.json() == {"detail": "engagement_archived"}
+    assert env["client"].get("/v1/engagements/ENG-1/documents/D/accept-all/preview").status_code == 409
+    # archived between the check and the lock
+    monkeypatch.setattr(review_bulk, "_visible_engagement", active)
+    monkeypatch.setattr(review_bulk, "_lock_engagement", archived)
+    assert _post(env, "D").json() == {"detail": "engagement_archived"}
     assert env["repository"].list_all() == []
 
 
@@ -530,3 +541,81 @@ def test_three_hundred_values_are_one_bulk_save_not_three_hundred(env: dict[str,
     assert len(env["audit"].events) == 301
     assert len(_post(env, "BIG").json()["skipped"]) == 300
     assert elapsed < 5
+
+
+# --- what a click would refuse is never coerced ----------------------------------------------------------
+def test_values_a_click_would_refuse_are_invalid_and_flags_that_cannot_be_read_are_a_warning(env: dict[str, Any]) -> None:
+    good = _item("D", "fuel_type", "natural_gas")
+    items = [
+        good,
+        {**_item("D", "activity_quantity", 5), "source_reference": None},
+        {**_item("D", "activity_unit", "MMBtu"), "source_reference": "page 3"},
+        {**_item("D", "facility_name", "Kent"), "candidate_id": "candidate::EV-1::D::other_field::r1"},
+        {**_item("D", "meter_number", "M"), "candidate_id": "wrong::EV-1::D::meter_number::r1"},
+        {**_item("D", "account_number", "A"), "evidence_id": "EV-OTHER"},
+        {**_item("D", "statement_date", "2025-01-01"), "document_id": "ANOTHER-DOC"},
+        {k: v for k, v in _item("D", "service_address", "1 Main St").items() if k != "display_label"},
+        {k: v for k, v in _item("D", "supplier_name", "Acme").items() if k != "unit"},
+        {**_item("D", "service_period_start", "2025-01-01"), "validation_flags": "unit_missing"},
+        {**_item("D", "activity_quantity", 9, index=2), "validation_flags": {"estimated_read": True}},
+    ]
+    env["add"]("D", items)
+    body = _post(env, "D").json()
+    assert body["accepted"] == 1 and body["accepted_fields"] == ["candidate::EV-1::D::fuel_type::r1"]
+    reasons = {s["field"].split("::")[-2] + s["field"].split("::")[-1]: s for s in body["skipped"]}
+    assert reasons["activity_quantityr1"]["reason"] == "invalid"
+    assert reasons["activity_unitr1"]["reason"] == "invalid"
+    assert reasons["other_fieldr1"]["reason"] == "invalid"
+    assert all(s["reason"] == "invalid" for k, s in reasons.items()
+               if k.startswith(("meter_number", "account_number", "statement_date", "service_address", "supplier_name")))
+    assert reasons["service_period_startr1"] == {"field": "candidate::EV-1::D::service_period_start::r1",
+                                                 "reason": "flagged", "warning_codes": ["invalid_flags"]}
+    assert reasons["activity_quantityr2"]["warning_codes"] == ["estimated_read"]
+
+
+# --- preview ---------------------------------------------------------------------------------------------
+def test_the_preview_says_exactly_what_the_post_does_and_writes_nothing(env: dict[str, Any]) -> None:
+    items = _bill("D") + [_item("D", "meter_number", "M", flags=["estimated_read"]),
+                          _item("D", "statement_date", "2025-02-01", flags=["ai_suggested"]),
+                          _item("D", "account_number", None)]
+    env["add"]("D", items)
+    env["decide"]("D", "candidate::EV-1::D::fuel_type::r1", "needs_more_evidence")
+    client = env["client"]
+    url = "/v1/engagements/ENG-1/documents/D/accept-all/preview"
+    before = len(env["repository"].list_all())
+    for query, body in (("", {}), ("?include_flagged=true", {"include_flagged": True}),
+                        ("?field_keys=candidate::EV-1::D::activity_unit::r1&field_keys=nope",
+                         {"field_keys": ["candidate::EV-1::D::activity_unit::r1", "nope"]})):
+        preview = client.get(url + query)
+        assert preview.status_code == 200, preview.text
+        shown = preview.json()
+        assert len(env["repository"].list_all()) == before and env["audit"].events == []
+        done = _post(env, "D", {**body, "expected_count": shown["would_accept"]})
+        assert done.status_code == 200
+        assert done.json()["accepted"] == shown["would_accept"]
+        assert done.json()["accepted_fields"] == shown["fields"]
+        assert done.json()["skipped"] == shown["skipped"]
+        assert shown["document_id"] == "D"
+        env["repository"]._store[:] = env["repository"]._store[:before]  # undo, to ask the next question afresh
+        env["audit"].events.clear()
+    first = client.get(url).json()
+    assert first["would_accept"] == 5 and len(first["fields"]) == 5
+    assert {s["reason"] for s in first["skipped"]} == {"awaiting_evidence", "flagged", "ai_reading", "empty"}
+
+
+def test_the_preview_has_the_same_refusals_and_a_reader_may_ask(env: dict[str, Any]) -> None:
+    env["add"]("D", _bill("D"))
+    env["add"]("A", _bill("A"))
+    env["add"]("P", _bill("P"), status="queued")
+    env["add"]("T", _bill("T"), org=ORG_B)
+    env["decisions"]["A"] = {"documentId": "A", "disposition": "withdrawn"}
+    client = env["client"]
+    base = "/v1/engagements/ENG-1/documents/{}/accept-all/preview"
+    assert client.get(base.format("A")).json() == {"detail": "document_set_aside"}
+    assert client.get(base.format("P")).json() == {"detail": "document_processing"}
+    assert client.get(base.format("T")).status_code == 404
+    assert client.get(base.format("D") + "?include_flagged=maybe").status_code == 422
+    env["act_as"]("provider_admin")
+    assert client.get(base.format("D")).json()["would_accept"] == 6
+    env["act_as"](None)
+    assert client.get(base.format("D")).status_code == 401

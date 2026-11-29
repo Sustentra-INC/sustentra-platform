@@ -7,8 +7,8 @@ reader does, so a re-read that voided an earlier decision leaves the value to re
 definition of "a value to review" here.
 
 The warning rule is the review screen's own (frontend ``utils/valueWarnings.ts`` and the card's
-``needsOwnAccept``): a value is flagged when its ``validation_flags`` hold a flag that is not merely informational,
-or one of Sustentra's AI flags. A flag the app does not know holds the value back: the safe side for an audit.
+``needsOwnAccept``): a value is flagged when its ``validation_flags`` hold a flag that is not merely informational.
+Sustentra's AI readings are never accepted in bulk. A value a click on Accept would refuse is left, never coerced.
 
 Pure: no store is read or written here.
 """
@@ -22,27 +22,43 @@ from backend.app.services.reviewed_evidence import resolve_decisions, reviews_fo
 
 # Flags that only inform: they never hold a value back (the same list as the review screen's INFORMATIONAL_FLAGS).
 INFORMATIONAL_FLAGS = frozenset({"field_not_found", "unit_converted", "biofuel_blend"})
-# Sustentra's AI readings (and both sides of a conflict) are accepted one by one, against the page.
+# Sustentra's AI readings (and both sides of a conflict) are accepted one by one, against the page: never in bulk.
 AI_FLAGS = frozenset({"ai_suggested", "ai_conflict"})
 
 ALREADY_DECIDED = "already_decided"
+AWAITING_EVIDENCE = "awaiting_evidence"  # needs_more_evidence: a request to the client is pending; bulk never overrides it
 FLAGGED = "flagged"
+AI_READING = "ai_reading"  # never lifted by include_flagged
 EMPTY = "empty"
 NOT_SELECTED = "not_selected"
-INVALID = "invalid"  # a value whose record cannot be built (corrupt stored data): left, never a 500
+INVALID = "invalid"  # a value a click on Accept would refuse (or no decision can hold): left, never coerced
+UNREADABLE_FLAGS = "invalid_flags"
+# What the click needs present on the candidate (the review screen sends these as stored)
+REQUIRED_KEYS = ("candidate_id", "evidence_id", "document_id", "field_name", "display_label", "normalized_value", "unit")
 
 
-def warning_codes(flags: Any) -> list[str]:
-    """The flags of a value that hold it back from "accept all", in order, without repeats."""
+def flag_codes(flags: Any) -> list[str]:
+    """The flags of a value, in order, without repeats. Anything but a list or an object of flags is itself a
+    warning (``invalid_flags``): a value whose flags cannot be read is not known to be clean."""
 
-    if not isinstance(flags, (list, tuple)):
+    if flags is None:
         return []
+    if isinstance(flags, dict):
+        flags = list(flags)
+    if not isinstance(flags, (list, tuple)):
+        return [UNREADABLE_FLAGS]
     out: list[str] = []
     for flag in flags:
         code = str(flag)
-        if code not in INFORMATIONAL_FLAGS and code not in out:
+        if code not in out:
             out.append(code)
     return out
+
+
+def warning_codes(flags: Any) -> list[str]:
+    """The flags of a value that hold it back from "accept all" (the informational ones left out)."""
+
+    return [c for c in flag_codes(flags) if c not in INFORMATIONAL_FLAGS]
 
 
 def is_empty(value: Any) -> bool:
@@ -51,23 +67,41 @@ def is_empty(value: Any) -> bool:
     return value is None or (isinstance(value, str) and not value.strip())
 
 
-def candidate_of(item: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
+def is_acceptable_candidate(item: dict[str, Any], document_id: str | None, evidence_id: str | None) -> bool:
+    """Whether a click on Accept would take this item: what ``PUT /evidence/{id}/fields/{field}/review`` checks of
+    the candidate the screen sends (its keys, the id built from evidence, document and field, a source reference
+    that is an object), plus that it is this document's and this evidence's. Nothing is filled in or coerced."""
+
+    if any(k not in item for k in REQUIRED_KEYS):
+        return False
+    ev, doc, name, cid = item["evidence_id"], item["document_id"], item["field_name"], item["candidate_id"]
+    if not all(isinstance(v, str) and v for v in (ev, doc, name, cid)):
+        return False
+    if (document_id is not None and doc != document_id) or (evidence_id and ev != evidence_id):
+        return False
+    prefix = f"candidate::{ev}::{doc}::{name}"
+    if cid != prefix and not cid.startswith(prefix + "::"):
+        return False
+    return isinstance(item.get("source_reference"), dict)
+
+
+def candidate_of(item: dict[str, Any]) -> dict[str, Any]:
     """The candidate a review decision is made on, built from the stored item exactly as the review screen builds the
     one it sends (frontend ``encodeReviewCandidateToken``)."""
 
     raw = item.get("raw_value")
     return {
-        "candidate_id": item.get("candidate_id"),
-        "evidence_id": item.get("evidence_id") or result.get("evidence_id"),
-        "document_id": item.get("document_id") or result.get("document_id"),
-        "field_name": item.get("field_name"),
-        "display_label": item.get("display_label"),
-        "raw_value": raw if raw is not None else item.get("normalized_value"),
-        "normalized_value": item.get("normalized_value"),
-        "unit": item.get("unit"),
+        "candidate_id": item["candidate_id"],
+        "evidence_id": item["evidence_id"],
+        "document_id": item["document_id"],
+        "field_name": item["field_name"],
+        "display_label": item["display_label"],
+        "raw_value": raw if raw is not None else item["normalized_value"],
+        "normalized_value": item["normalized_value"],
+        "unit": item["unit"],
         "confidence": item.get("confidence"),
-        "source_reference": item.get("source_reference") if isinstance(item.get("source_reference"), dict) else {},
-        "validation_flags": list(item.get("validation_flags") or []),
+        "source_reference": item["source_reference"],
+        "validation_flags": item.get("validation_flags") or [],
     }
 
 
@@ -89,12 +123,15 @@ def plan_accept_all(
     *,
     include_flagged: bool = False,
     field_keys: list[str] | None = None,
+    document_id: str | None = None,
+    evidence_id: str | None = None,
 ) -> Plan:
     """``results``: the document's extraction results, oldest first; ``reviews``: its decisions, oldest first.
 
-    A value is left, with one reason, in this order: not in ``field_keys`` (when given), already decided, empty,
-    flagged (unless ``include_flagged``). ``field_keys`` name values by candidate id (the review screen's
-    ``candidate:<id>`` key is accepted too)."""
+    A value is left, with one reason, in this order: not in ``field_keys`` (when given), already decided
+    (``awaiting_evidence`` when the decision asks the client for more), invalid (a click would refuse it), empty,
+    an AI reading (never accepted in bulk), flagged (unless ``include_flagged``). ``field_keys`` name values by
+    candidate id (the review screen's ``candidate:<id>`` key is accepted too)."""
 
     plan = Plan()
     if not results:
@@ -108,21 +145,24 @@ def plan_accept_all(
     seen: set[str] = set()
     for item, resolved in zip(items, resolve_decisions(items, applying)):
         key = str(item.get("candidate_id") or "")
-        if key in seen:  # a read that repeats a candidate id: the review screen keeps the first as one card per id
+        if key in seen:  # a read that repeats a candidate id: one value per id, as the decision is per id
             continue
         seen.add(key)
+        flags = flag_codes(item.get("validation_flags"))
         if wanted is not None and key not in wanted:
             plan.skipped.append({"field": key, "reason": NOT_SELECTED})
         elif resolved.decision is not None:
-            plan.skipped.append({"field": key, "reason": ALREADY_DECIDED})
+            awaiting = resolved.decision.get("decision") == "needs_more_evidence"
+            plan.skipped.append({"field": key, "reason": AWAITING_EVIDENCE if awaiting else ALREADY_DECIDED})
+        elif not is_acceptable_candidate(item, document_id, evidence_id):
+            plan.skipped.append({"field": key, "reason": INVALID})
         elif is_empty(item.get("normalized_value")):
             plan.skipped.append({"field": key, "reason": EMPTY})
+        elif any(f in AI_FLAGS for f in flags):
+            plan.skipped.append({"field": key, "reason": AI_READING,
+                                 "warning_codes": [f for f in flags if f in AI_FLAGS]})
+        elif warning_codes(flags) and not include_flagged:
+            plan.skipped.append({"field": key, "reason": FLAGGED, "warning_codes": warning_codes(flags)})
         else:
-            flags = warning_codes(item.get("validation_flags"))
-            if flags and not include_flagged:
-                plan.skipped.append({"field": key, "reason": FLAGGED, "warning_codes": flags})
-            elif not key:
-                plan.skipped.append({"field": key, "reason": INVALID})
-            else:
-                plan.accept.append(candidate_of(item, latest))
+            plan.accept.append(candidate_of(item))
     return plan

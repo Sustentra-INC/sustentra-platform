@@ -9,6 +9,9 @@ from __future__ import annotations
 
 import copy
 import json
+import threading
+from collections.abc import Callable
+from contextlib import contextmanager
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -20,6 +23,24 @@ from backend.app.services.audit_log import write_audit_event_sync
 from backend.app.repositories.s1_postgres import S1Table
 
 DEFAULT_JSONL_PATH = "local-data/review-decisions/review_decisions.jsonl"
+
+
+_DOCUMENT_LOCKS: dict[str, threading.RLock] = {}
+_DOCUMENT_LOCKS_GUARD = threading.Lock()
+
+
+def lock_key(document_id: str) -> str:
+    """The key of the lock every writer of a document's decisions takes (the single Accept and accept-all)."""
+
+    return f"review-decisions:{document_id}"
+
+
+@contextmanager
+def _document_lock(document_id: str):  # noqa: ANN202 - the stores that are not Postgres: one process, one lock
+    with _DOCUMENT_LOCKS_GUARD:
+        lock = _DOCUMENT_LOCKS.setdefault(document_id, threading.RLock())
+    with lock:
+        yield
 
 
 def _to_dict(decision: ReviewDecision | dict) -> dict[str, Any]:
@@ -57,6 +78,18 @@ class _BaseReviewDecisionRepository:
         caller writes the events after, as for ``save``)."""
 
         return [self.save(decision) for decision in decisions]
+
+    def run_locked(self, document_id: str, decide: Callable[[list[dict]], tuple[list[dict], list[dict], Any]]) -> Any:
+        """Under the document's lock: read its decisions, let ``decide(decisions)`` say which records to add, which
+        audit events go with them and what to answer (``(records, events, answer)``), add the records, answer. Nobody
+        else adds a decision to the document between the read and the add. Postgres does it in one transaction with
+        the events (see its override); these stores ignore ``events``: the caller writes them after, as for ``save``."""
+
+        with _document_lock(document_id):
+            records, _events, answer = decide(self.list_by_document(document_id))
+            if records:
+                self.save_many(records)
+            return answer
 
     def list_all(self) -> list[dict]:
         return list(self._records())
@@ -110,7 +143,8 @@ class InMemoryReviewDecisionRepository(_BaseReviewDecisionRepository):
 
     def save(self, decision: ReviewDecision | dict, audit: dict[str, Any] | None = None) -> dict:
         record = _to_dict(decision)
-        self._store.append(copy.deepcopy(record))
+        with _document_lock(str(record.get("document_id"))):
+            self._store.append(copy.deepcopy(record))
         return record
 
 
@@ -137,7 +171,7 @@ class JsonlReviewDecisionRepository(_BaseReviewDecisionRepository):
     def save(self, decision: ReviewDecision | dict, audit: dict[str, Any] | None = None) -> dict:
         record = _to_dict(decision)
         self._path.parent.mkdir(parents=True, exist_ok=True)
-        with self._path.open("a", encoding="utf-8") as handle:
+        with _document_lock(str(record.get("document_id"))), self._path.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(record, ensure_ascii=False) + "\n")
         return record
 
@@ -160,8 +194,22 @@ class PostgresReviewDecisionRepository(_BaseReviewDecisionRepository):
 
         record = _to_dict(decision)
         also = None if audit is None else (lambda connection: write_audit_event_sync(connection, **audit))
-        self._table.insert(record, also=also)
+        self._table.insert(record, also=also, lock_key=lock_key(str(record.get("document_id"))))
         return record
+
+    def run_locked(self, document_id: str, decide: Callable[[list[dict]], tuple[list[dict], list[dict], Any]]) -> Any:
+        """One transaction: take the document's lock, read its decisions, ``decide``, insert the records and write
+        the events, all or nothing."""
+
+        with self._table.locked(lock_key(document_id)) as connection:
+            records, events, answer = decide(self._table.select_on(connection, document_id=document_id))
+            if records:
+                def write_events(c: Any) -> None:
+                    for event in events:
+                        write_audit_event_sync(c, **event)
+
+                self._table.insert_many_on(connection, records, also=write_events)
+            return answer
 
     def save_many(
         self, decisions: Sequence[ReviewDecision | dict], audits: list[dict[str, Any]] | None = None
