@@ -138,7 +138,7 @@ def test_without_the_setting_nothing_changes() -> None:
     assert result["categories"]["purchased_electricity_location_based"] is not None
     assert result["categories"]["stationary_combustion"] is not None
     assert "locked_categories" not in result
-    assert not any("locked" in line for line in result["calculation_lines"])
+    assert all(line["locked"] is False for line in result["calculation_lines"])  # every line says so
 
 
 def test_a_locked_category_is_left_out_of_every_total_and_reported_as_locked() -> None:
@@ -171,7 +171,9 @@ def test_a_locked_category_is_left_out_of_every_total_and_reported_as_locked() -
     # its documents raise no open item and are not "considered"
     assert not any(item.get("category") == "purchased_electricity" for item in result["needs_input"])
     assert result["documents_considered"] == 1
-    assert all(line["locked"] is False for line in result["calculation_lines"])
+    by_key = {line["key"]: line for line in result["calculation_lines"]}
+    assert by_key["s1:stationary:natural-gas:fac-plant-1"]["locked"] is False
+    assert by_key["s2:purchased_energy:electricity:fac-plant-1"]["locked"] is True  # kept, not dropped
 
 
 def test_locking_everything_but_electricity_leaves_the_fuel_out() -> None:
@@ -199,3 +201,80 @@ def test_decisions_on_a_locked_line_are_kept_and_not_orphaned() -> None:
         _engagement(**{**GRID, "enabledCategories": ["purchased_energy"]}), _own, line_decisions=[event])
     report = kept["calculation_line_decisions"]
     assert report["orphaned"] == [] and report["held_by_lock"] == 1 and report["lines_with_decisions"] == 0
+
+
+# --- review fixes: lines, nodes, certificates, fail closed ------------------------------------------------------
+def test_lines_of_a_locked_category_stay_with_locked_true_and_no_figures() -> None:
+    result = _service(_store()).recalculate(_engagement(**{**GRID, "enabledCategories": ["stationary"]}), _own)
+    line = next(ln for ln in result["calculation_lines"] if ln["key"] == "s2:purchased_energy:electricity:fac-plant-1")
+    assert line["locked"] is True and line["status"] == "locked" and line["results"] is None
+    assert line["category"] == "purchased_energy" and line["records"] == 1
+    assert all("locked" in ln for ln in result["calculation_lines"] + result["calculation_unplaced"])
+    assert result["rollup"]["categories"]["purchased_electricity"]["status"] == "locked"  # still not counted
+
+
+def test_rollup_nodes_and_inventory_totals_are_never_a_complete_zero() -> None:
+    result = _service(_store()).recalculate(_engagement(**{**GRID, "enabledCategories": ["stationary"]}), _own)
+    nodes = result["rollup"]["nodes"]
+    s2 = nodes["scope2_location_total"]
+    assert s2["status"] == "locked" and s2["locked"] is True and s2["co2e_t"] is None
+    assert nodes["purchased_electricity_total"]["status"] == "locked"
+    for key, left_out in (("inventory_location_total", ["mobile", "fugitive", "process", "purchased_energy"]),
+                          ("inventory_market_total", ["mobile", "fugitive", "process", "purchased_energy",
+                                                      "contractual"])):
+        assert nodes[key]["status"] == "partial" and nodes[key]["excludes_locked"] == left_out
+        assert nodes[key]["locked"] is False
+    assert nodes["scope1_total"]["status"] == "partial" and nodes["scope1_total"]["excludes_locked"] == [
+        "mobile", "fugitive", "process"]
+    assert nodes["stationary_combustion_total"]["locked"] is False
+    assert nodes["stationary_combustion_total"].get("excludes_locked") is None
+    assert not any(n["status"] == "complete" and n.get("excludes_locked") for n in nodes.values())
+    outputs = {o["key"]: o for o in result["rollup"]["final_outputs"]}
+    assert outputs["scope2_location_total"]["excludes_locked"] == ["purchased_energy"]
+    assert result["scope_totals"]["scope2_market"] is None
+
+
+def test_inventory_total_prefixes_match_the_rollup_keys() -> None:
+    locked = frozenset({"purchased_energy", "contractual"})
+    assert category_lock._excluded_from_total("inventory_location_total", locked) == ["purchased_energy"]
+    assert category_lock._excluded_from_total("inventory_market_total", locked) == ["purchased_energy", "contractual"]
+    assert category_lock._excluded_from_total("scope1_total", locked) == []
+
+
+def test_nothing_locked_leaves_the_nodes_alone() -> None:
+    result = _service(_store()).recalculate(_engagement(**GRID), _own)
+    assert all("locked" not in n and "excludes_locked" not in n for n in result["rollup"]["nodes"].values())
+
+
+CERT = {"recalculation": {**GRID["recalculation"], "certificates": [{"label": "REC", "mwh": 500.0}]}}
+
+
+def test_certificates_do_not_apply_while_contractual_is_locked() -> None:
+    every = [k for k in ALL if k != "contractual"]
+    plain = _service(_store()).recalculate(_engagement(**CERT), _own)
+    nocert = _service(_store()).recalculate(_engagement(**GRID), _own)
+    locked = _service(_store()).recalculate(_engagement(**{**CERT, "enabledCategories": every}), _own)
+    market = lambda r: r["categories"]["purchased_electricity_market_based"]["total_co2e"]  # noqa: E731
+    assert market(plain) < market(nocert)  # the certificate halves it when it applies
+    assert market(locked) == pytest.approx(market(nocert))  # and does nothing once contractual is locked
+    assert locked["scope_totals"]["scope2_market"]["excludes_locked"] == ["contractual"]
+    assert market(locked) == pytest.approx(
+        locked["categories"]["purchased_electricity_location_based"]["total_co2e"])
+
+
+def test_a_stored_list_of_only_unknown_keys_fails_closed() -> None:
+    settings = {"enabledCategories": ["retired", 3]}
+    assert category_lock.locked_set(settings) == frozenset(ALL)
+    assert category_lock.enabled_categories(settings) == []
+    assert category_lock.is_locked(settings, "stationary")
+    assert category_lock.locked_set({"enabledCategories": []}) == frozenset(ALL)
+    assert category_lock.locked_set({"enabledCategories": "junk"}) == frozenset()  # not a list: as it was
+
+
+def test_every_key_is_the_same_as_null() -> None:
+    assert category_lock.normalize(list(reversed(ALL))) is None
+    assert category_lock.normalize([*ALL, *ALL]) is None
+    assert category_lock.normalize(ALL, ALL) is None
+    assert category_lock.normalize(ALL[:-1]) == ALL[:-1]
+    saved = normalize_setup_settings({"enabledCategories": ALL}, {"enabledCategories": ["stationary"]})
+    assert "enabledCategories" not in saved  # stored as absent: the sign-off hash does not move

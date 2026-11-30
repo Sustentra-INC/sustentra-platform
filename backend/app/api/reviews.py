@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+from typing import Any
+
 import anyio.from_thread
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.api.documents import current_upload_service
+from backend.app.api.documents import current_pipeline_service, current_upload_service
 from backend.app.api.s1_access import (
     can_see,
     org_of,
@@ -22,7 +24,7 @@ from sqlalchemy.exc import DBAPIError
 
 from backend.app.repositories import s1_stores
 from backend.app.repositories.s1_postgres import is_lock_timeout
-from backend.app.services import category_lock, engagement_service
+from backend.app.services import category_lock, engagement_service, workpaper_item_service
 from backend.app.services.audit_log import write_audit_event_in_own_transaction
 from backend.app.services.review_decision_service import AuditContext, ReviewDecisionService
 from backend.app.services.reviewed_evidence import mark_review_targets, reviews_for_latest_type
@@ -81,27 +83,44 @@ def _latest_run_id(evidence_id: str, document_id: str) -> str | None:
         return None
 
 
-async def _refuse_if_locked(db: AsyncSession, document: dict, decision: str, user: CurrentUser) -> None:
-    """BE-14: accepting or editing a value creates a number, so it is refused (409 ``category_locked``) while the
-    document is placed in a locked emission category. Rejecting and asking for more evidence stay allowed."""
+async def _lock_inputs(db: AsyncSession, document: dict, decision: str, user: CurrentUser) -> tuple[Any, Any] | None:
+    """The engagement and this one document's saved decision, only when a lock could matter (else None)."""
 
     engagement_id = document.get("engagement_id")
     if decision not in ("accepted", "edited") or not engagement_id:
-        return
+        return None
     engagement = await engagement_service.get_engagement(db, str(engagement_id))
     if engagement is None or (not user.is_provider and str(engagement["org_id"]) != str(user.org_id)):
-        return  # the engagement guard and the lookups above answer for these
-    settings = engagement.get("settings")
-    if not category_lock.locked_set(settings):
-        return
-    from backend.app.api import evidence_tree as tree_api  # imports the engagement routes: not at the top
+        return None  # the engagement guard and the lookups above answer for these
+    if not category_lock.locked_set(engagement.get("settings")):
+        return None
+    items = await workpaper_item_service.get_items(db, engagement["id"], "document", [str(document["document_id"])])
+    return engagement, (items[0]["payload"] if items else None)
 
-    service = tree_api._service()
-    stamp = await service.cache_stamp(db, engagement)
-    loaded, _decisions = await tree_api.loaded_for(db, engagement, user, service, stamp)
-    state = next((d for d in loaded.docs if d.document_id == document.get("document_id")), None)
-    if state is not None:
-        category_lock.require_targets_unlocked(settings, [slot.target for slot in state.slots])
+
+def _refuse_if_locked(db: AsyncSession, document: dict, decision: str, user: CurrentUser) -> None:
+    """BE-14: accepting or editing a value creates a number, so it is refused (409 ``category_locked``) while the
+    document is placed in a locked emission category. Rejecting and asking for more evidence stay allowed.
+    Reads this document's own placement only (not the engagement's whole tree). A check that cannot be made is
+    refused as 409 ``category_check_failed`` (never a 500, never let through)."""
+
+    try:
+        found = anyio.from_thread.run(_lock_inputs, db, document, decision, user)  # this thread is a worker's
+        if found is None:
+            return
+        engagement, saved = found
+        from backend.app.api import evidence_tree as tree_api  # imports the engagement routes: not at the top
+
+        document_id = str(document["document_id"])
+        targets = tree_api._service().document_targets(
+            engagement, document,
+            visible(current_pipeline_service().list_extraction_results_by_document(document_id), user),
+            visible(_service.list_by_document(document_id), user), saved)
+    except HTTPException:
+        raise
+    except Exception:  # noqa: BLE001 - a lock that cannot be read refuses; it is not a 500
+        raise HTTPException(status_code=409, detail="category_check_failed") from None
+    category_lock.require_targets_unlocked(engagement.get("settings"), targets)
 
 
 @router.put("/evidence/{evidence_id}/fields/{field_name}/review")
@@ -143,7 +162,7 @@ def review_field(
     if document is None:
         raise HTTPException(status_code=404, detail="Document not found.")
     reviewer_id = user.email
-    anyio.from_thread.run(_refuse_if_locked, db, document, payload.decision, user)  # this thread is a worker's
+    _refuse_if_locked(db, document, payload.decision, user)
 
     reviewed_value = (
         payload.reviewed_value if payload.reviewed_value is not None else payload.approved_value

@@ -637,13 +637,18 @@ class EngagementRecalculationService:
         settings = engagement.get("settings") or {}
         locked = category_lock.locked_set(settings)  # BE-14: a locked category's records feed no total
         filing: recalculation_lines.Filing | None = None
+        locked_documents: Counter[str] = Counter()  # BE-14: records filed on each locked line (for its stub line)
         placement_unread = False
         try:
             filing = recalculation_lines.file_records(self.reference, placed, inputs, settings, decisions,
                                                       self._facilities, self._company)
             if locked:
-                placed = [r for r in placed if category_lock.category_of_target(
-                    getattr(filing.slot_of.get(id(r)), "target", None)) not in locked]
+                in_locked = [r for r in placed if category_lock.category_of_target(
+                    getattr(filing.slot_of.get(id(r)), "target", None)) in locked]
+                locked_documents = Counter(
+                    str(getattr(filing.slot_of.get(id(r)), "target", "")) for r in in_locked)
+                gone = {id(r) for r in in_locked}
+                placed = [r for r in placed if id(r) not in gone]
             # Block 1 is reference only: a document there (a bill a reviewer moved in, too) adds nothing, awaits no
             # review, is not "left out" and is no part of any check. Placement decides, never the type.
             placed = [r for r in placed if not filing.in_summary_block(r)]
@@ -747,6 +752,8 @@ class EngagementRecalculationService:
             certificates = [calc.Certificate(str(c.get("label") or f"Certificate {i}"), float(c["mwh"]),
                                              c.get("source"))
                             for i, c in enumerate(inputs.certificates, start=1)]
+            if "contractual" in locked:  # BE-14: contractual instruments are locked, so no certificate applies
+                certificates = []
             categories["purchased_electricity_market_based"] = calc.electricity_market_based(
                 electricity, certificates, self.reference, gwp_set=inputs.gwp_set)
             # Which reviewed bills each facility's MWh came from, as for the fuel categories.
@@ -856,6 +863,11 @@ class EngagementRecalculationService:
                                           out_of_scope=not_in_scope, tolerance=tolerance, gwp_set=inputs.gwp_set,
                                           ref=self.reference),
         }
+        if locked and filing is not None:  # BE-14: a locked category's lines stay, as stubs with no figures
+            built.lines.extend(category_lock.locked_line_stubs(filing.known.values(), locked, locked_documents))
+            order = {name: i for i, (name, _, _) in enumerate(cl.CATEGORIES)}
+            built.lines.sort(key=lambda ln: (order.get(ln["category"], 99), str(ln["level2"]).lower(),
+                                             str(ln["label"]).lower(), str(ln["key"])))
         response.update(calculation_lines=built.lines, calculation_unplaced=built.unplaced,
                         calculation_line_inputs=built.inputs)
         if events:
@@ -865,6 +877,9 @@ class EngagementRecalculationService:
                                                                "orphaned": []})["held_by_lock"] = len(locked_events)
         if locked:
             category_lock.annotate(response, locked)
+        else:  # every line says whether its category is locked
+            for plain in [*built.lines, *built.unplaced]:
+                plain["locked"] = False
         # Problems with the company's own figures never change a recalculated number or its status.
         open_inputs = [*needs_input, *built.needs_input]
         response["needs_input"] = open_inputs

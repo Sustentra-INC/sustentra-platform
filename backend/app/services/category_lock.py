@@ -45,7 +45,7 @@ def normalize(value: Any, stored: Any = None) -> list[str] | None:
     if value is None:
         return None
     if isinstance(stored, list) and value == stored:
-        return list(value)
+        return _all_means_none(list(value))
     if not isinstance(value, list) or len(value) > MAX_LISTED:
         raise EnabledCategoriesError("invalid_enabled_categories")
     if not all(isinstance(item, str) for item in value):
@@ -54,18 +54,23 @@ def normalize(value: Any, stored: Any = None) -> list[str] | None:
         raise EnabledCategoriesError("unknown_category")
     if not value:
         raise EnabledCategoriesError("no_category_enabled")
-    return [key for key in KEYS if key in set(value)]
+    return _all_means_none([key for key in KEYS if key in set(value)])
+
+
+def _all_means_none(keys: list[str]) -> list[str] | None:
+    """Every category listed is the same as no lock: store null, so the sign-off hash does not move."""
+
+    return None if set(keys) == _KEY_SET else keys
 
 
 def enabled_categories(settings: Mapping[str, Any] | None) -> list[str] | None:
-    """The stored list (known keys only), None for all enabled. Stored data that is not a usable list (never written
-    by the API) reads as all enabled."""
+    """The stored list (known keys only), None for all enabled. Stored data that is not a list at all (never written
+    by the API) reads as all enabled; a list holding no known key fails closed: nothing is enabled."""
 
     raw = (settings or {}).get(SETTING)
     if not isinstance(raw, list):
         return None
-    known = [key for key in KEYS if key in {k for k in raw if isinstance(k, str)}]
-    return known or None
+    return _all_means_none([key for key in KEYS if key in {k for k in raw if isinstance(k, str)}])
 
 
 def locked_set(settings: Mapping[str, Any] | None) -> frozenset[str]:
@@ -142,6 +147,8 @@ POINT_CATEGORY = {
 }
 # What a total adds up, by key prefix (longest first): the categories a lock takes out of it.
 _TOTAL_PARTS = (
+    ("inventory_market", ("stationary", "mobile", "fugitive", "process", "purchased_energy", "contractual")),
+    ("inventory", ("stationary", "mobile", "fugitive", "process", "purchased_energy")),
     ("scope2_market", ("purchased_energy", "contractual")),
     ("scope2", ("purchased_energy",)),
     ("scope1", ("stationary", "mobile", "fugitive", "process")),
@@ -190,3 +197,75 @@ def annotate(response: dict[str, Any], locked: frozenset[str]) -> None:
         if isinstance(part, dict):
             part["excludes_locked"] = _excluded_from_total(
                 "scope2_market" if key == "scope2_market" else key.replace("_location", ""), locked)
+    _annotate_nodes((response.get("rollup") or {}).get("nodes") or {}, locked)
+
+
+_LEAF_CATEGORY = {**SOURCE_CATEGORY, "fugitive_purchased_gases": "fugitive"}
+_MARKET_SCOPES = frozenset({"scope2_market", "inventory_market"})
+
+
+def _node_deps(nodes: Mapping[str, Any], key: str, memo: dict[str, tuple[frozenset[str], frozenset[str]]]
+               ) -> tuple[frozenset[str], frozenset[str]]:
+    """(the categories a node's figure is made of, the extra locked-able parts: contractual instruments on a
+    market-based figure that holds electricity)."""
+
+    if key in memo:
+        return memo[key]
+    memo[key] = (frozenset(), frozenset())  # a cycle adds nothing
+    node = nodes.get(key) or {}
+    own = POINT_CATEGORY.get(key)
+    primary: set[str] = {own} if own in KEYS else set()
+    extra: set[str] = set()
+    for term in node.get("terms") or []:
+        ref = str(term.get("ref") if isinstance(term, Mapping) else "")
+        kind, _, name = ref.partition(":")
+        if kind == "node":
+            sub_primary, sub_extra = _node_deps(nodes, name, memo)
+            primary |= sub_primary
+            extra |= sub_extra
+        elif kind == "category":
+            category = _LEAF_CATEGORY.get(name)
+            if category is not None:
+                primary.add(category)
+                if name == "purchased_electricity" and node.get("scope") in _MARKET_SCOPES:
+                    extra.add("contractual")
+    memo[key] = (frozenset(primary), frozenset(extra))
+    return memo[key]
+
+
+def _annotate_nodes(nodes: dict[str, Any], locked: frozenset[str]) -> None:
+    """A rollup node made only of locked categories reads ``locked`` (no figure); one that left a locked category
+    out reads ``partial`` with ``excludes_locked``. Never a complete 0.0 for what was not counted."""
+
+    memo: dict[str, tuple[frozenset[str], frozenset[str]]] = {}
+    for key, node in nodes.items():
+        primary, extra = _node_deps(nodes, key, memo)
+        left_out = [c for c in KEYS if c in locked and (c in primary or c in extra)]
+        node["locked"] = False
+        if not left_out:
+            continue
+        if primary and primary <= locked:
+            node["status"], node["locked"], node["co2e_t"] = "locked", True, None
+            if "mass_t" in node:
+                node["mass_t"] = None
+            node["reason"] = CODE_LOCKED
+        else:
+            node["excludes_locked"] = left_out
+            if node.get("status") == "complete":
+                node["status"] = "partial"
+
+
+def locked_line_stubs(lines: Iterable[Any], locked: frozenset[str], records: Mapping[str, int]) -> list[dict[str, Any]]:
+    """A calculation line in a locked category stays in the list, with no figures: ``locked: true``,
+    status ``locked``. ``records``: how many records are filed on each line."""
+
+    stubs: list[dict[str, Any]] = []
+    for line in lines:
+        if line.category not in locked:
+            continue
+        stubs.append({
+            "key": line.key, "scope": line.scope, "category": line.category, "level2": line.level2_label,
+            "level2_key": line.level2, "label": line.label, "facility_id": line.facility_id,
+            "locked": True, "status": "locked", "reason": CODE_LOCKED, "results": None,
+            "flags": [CODE_LOCKED], "records": int(records.get(line.key, 0)), "inputs_incomplete": False})
+    return stubs

@@ -33,6 +33,11 @@ def _lock_stationary(env: dict[str, Any], monkeypatch: pytest.MonkeyPatch, doc: 
     monkeypatch.setattr(review_bulk, "_visible", guard)
     monkeypatch.setattr(review_bulk, "require_open_engagement", guard)
     monkeypatch.setattr(reviews_api.engagement_service, "get_engagement", lock)
+
+    async def one_decision(db: Any, engagement_id: Any, kind: str, keys: Any, **_: Any) -> list[dict[str, Any]]:
+        return [{"payload": env["decisions"][k]} for k in keys if k in env["decisions"]]
+
+    monkeypatch.setattr(reviews_api.workpaper_item_service, "get_items", one_decision)
     if place:
         env["decisions"][doc] = {"documentId": doc, "placements": [{"from": "*", "to": f"{place}:general"}]}
 
@@ -107,3 +112,38 @@ def test_another_orgs_document_is_not_looked_up_for_the_lock(env: dict[str, Any]
     _lock_stationary(env, monkeypatch, "X", place="stationary")
     response = _single(env, "X", "activity_quantity")
     assert response.status_code == 404  # the document is not visible: not 409, which would say it exists
+
+
+def test_a_single_accept_reads_one_document_not_the_whole_tree(env: dict[str, Any],
+                                                               monkeypatch: pytest.MonkeyPatch) -> None:
+    from backend.app.api import evidence_tree as tree_api
+    from backend.app.services.evidence_tree_service import EvidenceTreeService
+
+    env["add"]("D", _bill("D"))
+    _lock_stationary(env, monkeypatch, "D", place="stationary")
+
+    def whole_tree(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("the whole tree must not be loaded to accept one value")
+
+    monkeypatch.setattr(EvidenceTreeService, "load", whole_tree)
+    monkeypatch.setattr(tree_api, "loaded_for", whole_tree)
+    assert _single(env, "D", "activity_quantity").json() == {"detail": "category_locked"}
+
+
+def test_a_lock_check_that_fails_is_a_409_never_a_500_and_never_lets_the_accept_through(
+        env: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    from backend.app.services.evidence_tree_service import EvidenceTreeService
+
+    env["add"]("D", _bill("D"))
+    _lock_stationary(env, monkeypatch, "D", place="stationary")
+
+    def broken(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(EvidenceTreeService, "document_targets", broken)
+    before = len(env["repository"].list_all())
+    response = _single(env, "D", "activity_quantity")
+    assert response.status_code == 409 and response.json() == {"detail": "category_check_failed"}
+    assert len(env["repository"].list_all()) == before
+    # rejecting never needs the check
+    assert _single(env, "D", "activity_quantity", "rejected", reviewer_note="wrong page").status_code == 200

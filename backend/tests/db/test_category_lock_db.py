@@ -125,7 +125,10 @@ def test_org_admin_can_change_the_list_at_any_time(store: FakeStore) -> None:
     for keys in (["stationary"], ["stationary", "purchased_energy"], ALL, ["biogenic"]):
         response = patch(engagement_id, keys, "a_admin")
         assert response.status_code == 200, response.text
-        assert response.json()["enabledCategories"] == [k for k in ALL if k in keys]
+        # all seven keys are the same as no lock: stored (and returned) as null, so the sign-off hash is stable
+        assert response.json()["enabledCategories"] == (None if keys == ALL else [k for k in ALL if k in keys])
+        if keys == ALL:
+            assert all(c["enabled"] for c in response.json()["categories"])
 
 
 @pytest.mark.parametrize("value,code", [

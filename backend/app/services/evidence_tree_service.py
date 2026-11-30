@@ -142,6 +142,30 @@ class EvidenceTreeService:
 
         return await evidence_cache.stamp(db, engagement, self._upload, self._pipeline, self._reviews, fresh=fresh)
 
+    def document_targets(self, engagement: dict[str, Any], document: dict[str, Any], results: list[dict[str, Any]],
+                         reviews: list[dict[str, Any]], decision: dict[str, Any] | None) -> list[str]:
+        """The places ONE document is filed in (its default places with the reviewer's saved moves applied), read from
+        that document alone, not the whole tree. A move onto a line this document alone cannot vouch for is kept as
+        it is (never sent to Unassigned), so a lock errs towards refusing."""
+
+        settings = engagement.get("settings") or {}
+        inputs = parse_inputs(settings)
+        facilities = setup_facilities(settings)
+        decisions = {str(document.get("document_id")): decision or {}}
+        latest = results[-1] if results else {}
+        canonical = str(latest.get("canonical_type_id") or "") or None
+        records = group_reviewed_records(document, canonical or "", latest.get("items") or [],
+                                         reviews_for_latest_type(results, reviews))
+        placements = [cl.place_record(r, ref=self.reference, facilities=facilities, decisions=decisions,
+                                      vehicle_groups=inputs.vehicle_groups, fuel_choices=inputs.fuel_choices,
+                                      company=engagement.get("client_name")) for r in records]
+        default = cl.document_slots(canonical, placements)
+        moves = (decision or {}).get("placements")
+        moves = moves if isinstance(moves, list) else []
+        known = {s.target for s in default} | {
+            str(m[k]) for m in moves if isinstance(m, dict) for k in ("from", "to") if isinstance(m.get(k), str)}
+        return [slot.target for slot in cl.apply_placements(default, moves, known)]
+
     # ------------------------------------------------------------------------------------
     def load(self, engagement: dict[str, Any], can_see: Callable[[dict], bool],
              decisions: dict[str, dict[str, Any]] | None = None) -> Loaded:
