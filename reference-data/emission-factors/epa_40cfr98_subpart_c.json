@@ -1,0 +1,2120 @@
+{
+  "dataset": "EPA 40 CFR Part 98 Subpart C (eCFR as of 2026-11-25)",
+  "source_file": "ecfr-40cfr98-subpartC-2026-11-25.xml",
+  "source_sha256": "c014416a3a43ac0a155e0cc822ec0d3b07525b887bcc003eb1c2073219028907",
+  "sheet": "Table C-1 and Table C-2 of Subpart C",
+  "gwp_set": null,
+  "units": {
+    "stationary_combustion": "per_energy: kg CO2 / g CH4 / g N2O per mmBtu (Table C-2 kg values x 1000); heat_content_hhv: mmBtu per physical unit; per_unit: not published"
+  },
+  "subpart_c_only_fuels": [],
+  "stationary_combustion": [
+    {
+      "fuel_type": "Anthracite",
+      "source_fuel_name": "Anthracite",
+      "category": "Coal and coke",
+      "heat_content_hhv": {
+        "value": 25.09,
+        "unit": "mmBtu per short ton"
+      },
+      "per_energy": {
+        "co2_kg_per_mmbtu": 103.69,
+        "ch4_g_per_mmbtu": 11.0,
+        "n2o_g_per_mmbtu": 1.6
+      },
+      "per_unit": null,
+      "published": {
+        "ch4_kg_per_mmbtu": 0.011,
+        "n2o_kg_per_mmbtu": 0.0016,
+        "table_c1_text": {
+          "hhv": "25.09",
+          "co2": "103.69"
+        },
+        "table_c2_text": {
+          "ch4": "1.1 \u00d7 10^{\u221202}",
+          "n2o": "1.6 \u00d7 10^{\u221203}"
+        }
+      },
+      "c2_category": "Coal and Coke (All fuel types in Table C-1)",
+      "source": {
+        "table": "Table C-1",
+        "row": 2
+      },
+      "source_ch4_n2o": {
+        "table": "Table C-2",
+        "row": 1
+      }
+    },
+    {
+      "fuel_type": "Bituminous",
+      "source_fuel_name": "Bituminous",
+      "category": "Coal and coke",
+      "heat_content_hhv": {
+        "value": 24.93,
+        "unit": "mmBtu per short ton"
+      },
+      "per_energy": {
+        "co2_kg_per_mmbtu": 93.28,
+        "ch4_g_per_mmbtu": 11.0,
+        "n2o_g_per_mmbtu": 1.6
+      },
+      "per_unit": null,
+      "published": {
+        "ch4_kg_per_mmbtu": 0.011,
+        "n2o_kg_per_mmbtu": 0.0016,
+        "table_c1_text": {
+          "hhv": "24.93",
+          "co2": "93.28"
+        },
+        "table_c2_text": {
+          "ch4": "1.1 \u00d7 10^{\u221202}",
+          "n2o": "1.6 \u00d7 10^{\u221203}"
+        }
+      },
+      "c2_category": "Coal and Coke (All fuel types in Table C-1)",
+      "source": {
+        "table": "Table C-1",
+        "row": 3
+      },
+      "source_ch4_n2o": {
+        "table": "Table C-2",
+        "row": 1
+      }
+    },
+    {
+      "fuel_type": "Sub-bituminous",
+      "source_fuel_name": "Subbituminous",
+      "category": "Coal and coke",
+      "heat_content_hhv": {
+        "value": 17.25,
+        "unit": "mmBtu per short ton"
+      },
+      "per_energy": {
+        "co2_kg_per_mmbtu": 97.17,
+        "ch4_g_per_mmbtu": 11.0,
+        "n2o_g_per_mmbtu": 1.6
+      },
+      "per_unit": null,
+      "published": {
+        "ch4_kg_per_mmbtu": 0.011,
+        "n2o_kg_per_mmbtu": 0.0016,
+        "table_c1_text": {
+          "hhv": "17.25",
+          "co2": "97.17"
+        },
+        "table_c2_text": {
+          "ch4": "1.1 \u00d7 10^{\u221202}",
+          "n2o": "1.6 \u00d7 10^{\u221203}"
+        }
+      },
+      "c2_category": "Coal and Coke (All fuel types in Table C-1)",
+      "source": {
+        "table": "Table C-1",
+        "row": 4
+      },
+      "source_ch4_n2o": {
+        "table": "Table C-2",
+        "row": 1
+      }
+    },
+    {
+      "fuel_type": "Lignite",
+      "source_fuel_name": "Lignite",
+      "category": "Coal and coke",
+      "heat_content_hhv": {
+        "value": 14.21,
+        "unit": "mmBtu per short ton"
+      },
+      "per_energy": {
+        "co2_kg_per_mmbtu": 97.72,
+        "ch4_g_per_mmbtu": 11.0,
+        "n2o_g_per_mmbtu": 1.6
+      },
+      "per_unit": null,
+      "published": {
+        "ch4_kg_per_mmbtu": 0.011,
+        "n2o_kg_per_mmbtu": 0.0016,
+        "table_c1_text": {
+          "hhv": "14.21",
+          "co2": "97.72"
+        },
+        "table_c2_text": {
+          "ch4": "1.1 \u00d7 10^{\u221202}",
+          "n2o": "1.6 \u00d7 10^{\u221203}"
+        }
+      },
+      "c2_category": "Coal and Coke (All fuel types in Table C-1)",
+      "source": {
+        "table": "Table C-1",
+        "row": 5
+      },
+      "source_ch4_n2o": {
+        "table": "Table C-2",
+        "row": 1
+      }
+    },
+    {
+      "fuel_type": "Coal Coke",
+      "source_fuel_name": "Coal Coke",
+      "category": "Coal and coke",
+      "heat_content_hhv": {
+        "value": 24.8,
+        "unit": "mmBtu per short ton"
+      },
+      "per_energy": {
+        "co2_kg_per_mmbtu": 113.67,
+        "ch4_g_per_mmbtu": 11.0,
+        "n2o_g_per_mmbtu": 1.6
+      },
+      "per_unit": null,
+      "published": {
+        "ch4_kg_per_mmbtu": 0.011,
+        "n2o_kg_per_mmbtu": 0.0016,
+        "table_c1_text": {
+          "hhv": "24.80",
+          "co2": "113.67"
+        },
+        "table_c2_text": {
+          "ch4": "1.1 \u00d7 10^{\u221202}",
+          "n2o": "1.6 \u00d7 10^{\u221203}"
+        }
+      },
+      "c2_category": "Coal and Coke (All fuel types in Table C-1)",
+      "source": {
+        "table": "Table C-1",
+        "row": 6
+      },
+      "source_ch4_n2o": {
+        "table": "Table C-2",
+        "row": 1
+      }
+    },
+    {
+      "fuel_type": "Mixed (Commercial Sector)",
+      "source_fuel_name": "Mixed (Commercial sector)",
+      "category": "Coal and coke",
+      "heat_content_hhv": {
+        "value": 21.39,
+        "unit": "mmBtu per short ton"
+      },
+      "per_energy": {
+        "co2_kg_per_mmbtu": 94.27,
+        "ch4_g_per_mmbtu": 11.0,
+        "n2o_g_per_mmbtu": 1.6
+      },
+      "per_unit": null,
+      "published": {
+        "ch4_kg_per_mmbtu": 0.011,
+        "n2o_kg_per_mmbtu": 0.0016,
+        "table_c1_text": {
+          "hhv": "21.39",
+          "co2": "94.27"
+        },
+        "table_c2_text": {
+          "ch4": "1.1 \u00d7 10^{\u221202}",
+          "n2o": "1.6 \u00d7 10^{\u221203}"
+        }
+      },
+      "c2_category": "Coal and Coke (All fuel types in Table C-1)",
+      "source": {
+        "table": "Table C-1",
+        "row": 7
+      },
+      "source_ch4_n2o": {
+        "table": "Table C-2",
+        "row": 1
+      }
+    },
+    {
+      "fuel_type": "Mixed (Industrial Coking)",
+      "source_fuel_name": "Mixed (Industrial coking)",
+      "category": "Coal and coke",
+      "heat_content_hhv": {
+        "value": 26.28,
+        "unit": "mmBtu per short ton"
+      },
+      "per_energy": {
+        "co2_kg_per_mmbtu": 93.9,
+        "ch4_g_per_mmbtu": 11.0,
+        "n2o_g_per_mmbtu": 1.6
+      },
+      "per_unit": null,
+      "published": {
+        "ch4_kg_per_mmbtu": 0.011,
+        "n2o_kg_per_mmbtu": 0.0016,
+        "table_c1_text": {
+          "hhv": "26.28",
+          "co2": "93.90"
+        },
+        "table_c2_text": {
+          "ch4": "1.1 \u00d7 10^{\u221202}",
+          "n2o": "1.6 \u00d7 10^{\u221203}"
+        }
+      },
+      "c2_category": "Coal and Coke (All fuel types in Table C-1)",
+      "source": {
+        "table": "Table C-1",
+        "row": 8
+      },
+      "source_ch4_n2o": {
+        "table": "Table C-2",
+        "row": 1
+      }
+    },
+    {
+      "fuel_type": "Mixed (Industrial Sector)",
+      "source_fuel_name": "Mixed (Industrial sector)",
+      "category": "Coal and coke",
+      "heat_content_hhv": {
+        "value": 22.35,
+        "unit": "mmBtu per short ton"
+      },
+      "per_energy": {
+        "co2_kg_per_mmbtu": 94.67,
+        "ch4_g_per_mmbtu": 11.0,
+        "n2o_g_per_mmbtu": 1.6
+      },
+      "per_unit": null,
+      "published": {
+        "ch4_kg_per_mmbtu": 0.011,
+        "n2o_kg_per_mmbtu": 0.0016,
+        "table_c1_text": {
+          "hhv": "22.35",
+          "co2": "94.67"
+        },
+        "table_c2_text": {
+          "ch4": "1.1 \u00d7 10^{\u221202}",
+          "n2o": "1.6 \u00d7 10^{\u221203}"
+        }
+      },
+      "c2_category": "Coal and Coke (All fuel types in Table C-1)",
+      "source": {
+        "table": "Table C-1",
+        "row": 9
+      },
+      "source_ch4_n2o": {
+        "table": "Table C-2",
+        "row": 1
+      }
+    },
+    {
+      "fuel_type": "Mixed (Electric Power Sector)",
+      "source_fuel_name": "Mixed (Electric Power sector)",
+      "category": "Coal and coke",
+      "heat_content_hhv": {
+        "value": 19.73,
+        "unit": "mmBtu per short ton"
+      },
+      "per_energy": {
+        "co2_kg_per_mmbtu": 95.52,
+        "ch4_g_per_mmbtu": 11.0,
+        "n2o_g_per_mmbtu": 1.6
+      },
+      "per_unit": null,
+      "published": {
+        "ch4_kg_per_mmbtu": 0.011,
+        "n2o_kg_per_mmbtu": 0.0016,
+        "table_c1_text": {
+          "hhv": "19.73",
+          "co2": "95.52"
+        },
+        "table_c2_text": {
+          "ch4": "1.1 \u00d7 10^{\u221202}",
+          "n2o": "1.6 \u00d7 10^{\u221203}"
+        }
+      },
+      "c2_category": "Coal and Coke (All fuel types in Table C-1)",
+      "source": {
+        "table": "Table C-1",
+        "row": 10
+      },
+      "source_ch4_n2o": {
+        "table": "Table C-2",
+        "row": 1
+      }
+    },
+    {
+      "fuel_type": "Natural Gas",
+      "source_fuel_name": "Natural gas (Weighted U.S. Average)",
+      "category": "Natural gas",
+      "heat_content_hhv": {
+        "value": 0.001026,
+        "unit": "mmBtu per scf"
+      },
+      "per_energy": {
+        "co2_kg_per_mmbtu": 53.06,
+        "ch4_g_per_mmbtu": 1.0,
+        "n2o_g_per_mmbtu": 0.1
+      },
+      "per_unit": null,
+      "published": {
+        "ch4_kg_per_mmbtu": 0.001,
+        "n2o_kg_per_mmbtu": 0.0001,
+        "table_c1_text": {
+          "hhv": "1.026 \u00d7 10^{\u22123}",
+          "co2": "53.06"
+        },
+        "table_c2_text": {
+          "ch4": "1.0 \u00d7 10\u2212^{03}",
+          "n2o": "1.0 \u00d7 10\u2212^{04}"
+        }
+      },
+      "c2_category": "Natural Gas",
+      "source": {
+        "table": "Table C-1",
+        "row": 12
+      },
+      "source_ch4_n2o": {
+        "table": "Table C-2",
+        "row": 2
+      }
+    },
+    {
+      "fuel_type": "Distillate Fuel Oil No. 1",
+      "source_fuel_name": "Distillate Fuel Oil No. 1",
+      "category": "Petroleum products\u2014liquid",
+      "heat_content_hhv": {
+        "value": 0.139,
+        "unit": "mmBtu per gallon"
+      },
+      "per_energy": {
+        "co2_kg_per_mmbtu": 73.25,
+        "ch4_g_per_mmbtu": 3.0,
+        "n2o_g_per_mmbtu": 0.6
+      },
+      "per_unit": null,
+      "published": {
+        "ch4_kg_per_mmbtu": 0.003,
+        "n2o_kg_per_mmbtu": 0.0006,
+        "table_c1_text": {
+          "hhv": "0.139",
+          "co2": "73.25"
+        },
+        "table_c2_text": {
+          "ch4": "3.0 \u00d7 10^{\u221203}",
+          "n2o": "6.0 \u00d7 10^{\u221204}"
+        }
+      },
+      "c2_category": "Petroleum Products (All fuel types in Table C-1)",
+      "source": {
+        "table": "Table C-1",
+        "row": 14
+      },
+      "source_ch4_n2o": {
+        "table": "Table C-2",
+        "row": 3
+      }
+    },
+    {
+      "fuel_type": "Distillate Fuel Oil No. 2",
+      "source_fuel_name": "Distillate Fuel Oil No. 2",
+      "category": "Petroleum products\u2014liquid",
+      "heat_content_hhv": {
+        "value": 0.138,
+        "unit": "mmBtu per gallon"
+      },
+      "per_energy": {
+        "co2_kg_per_mmbtu": 73.96,
+        "ch4_g_per_mmbtu": 3.0,
+        "n2o_g_per_mmbtu": 0.6
+      },
+      "per_unit": null,
+      "published": {
+        "ch4_kg_per_mmbtu": 0.003,
+        "n2o_kg_per_mmbtu": 0.0006,
+        "table_c1_text": {
+          "hhv": "0.138",
+          "co2": "73.96"
+        },
+        "table_c2_text": {
+          "ch4": "3.0 \u00d7 10^{\u221203}",
+          "n2o": "6.0 \u00d7 10^{\u221204}"
+        }
+      },
+      "c2_category": "Petroleum Products (All fuel types in Table C-1)",
+      "source": {
+        "table": "Table C-1",
+        "row": 15
+      },
+      "source_ch4_n2o": {
+        "table": "Table C-2",
+        "row": 3
+      }
+    },
+    {
+      "fuel_type": "Distillate Fuel Oil No. 4",
+      "source_fuel_name": "Distillate Fuel Oil No. 4",
+      "category": "Petroleum products\u2014liquid",
+      "heat_content_hhv": {
+        "value": 0.146,
+        "unit": "mmBtu per gallon"
+      },
+      "per_energy": {
+        "co2_kg_per_mmbtu": 75.04,
+        "ch4_g_per_mmbtu": 3.0,
+        "n2o_g_per_mmbtu": 0.6
+      },
+      "per_unit": null,
+      "published": {
+        "ch4_kg_per_mmbtu": 0.003,
+        "n2o_kg_per_mmbtu": 0.0006,
+        "table_c1_text": {
+          "hhv": "0.146",
+          "co2": "75.04"
+        },
+        "table_c2_text": {
+          "ch4": "3.0 \u00d7 10^{\u221203}",
+          "n2o": "6.0 \u00d7 10^{\u221204}"
+        }
+      },
+      "c2_category": "Petroleum Products (All fuel types in Table C-1)",
+      "source": {
+        "table": "Table C-1",
+        "row": 16
+      },
+      "source_ch4_n2o": {
+        "table": "Table C-2",
+        "row": 3
+      }
+    },
+    {
+      "fuel_type": "Residual Fuel Oil No. 5",
+      "source_fuel_name": "Residual Fuel Oil No. 5",
+      "category": "Petroleum products\u2014liquid",
+      "heat_content_hhv": {
+        "value": 0.14,
+        "unit": "mmBtu per gallon"
+      },
+      "per_energy": {
+        "co2_kg_per_mmbtu": 72.93,
+        "ch4_g_per_mmbtu": 3.0,
+        "n2o_g_per_mmbtu": 0.6
+      },
+      "per_unit": null,
+      "published": {
+        "ch4_kg_per_mmbtu": 0.003,
+        "n2o_kg_per_mmbtu": 0.0006,
+        "table_c1_text": {
+          "hhv": "0.140",
+          "co2": "72.93"
+        },
+        "table_c2_text": {
+          "ch4": "3.0 \u00d7 10^{\u221203}",
+          "n2o": "6.0 \u00d7 10^{\u221204}"
+        }
+      },
+      "c2_category": "Petroleum Products (All fuel types in Table C-1)",
+      "source": {
+        "table": "Table C-1",
+        "row": 17
+      },
+      "source_ch4_n2o": {
+        "table": "Table C-2",
+        "row": 3
+      }
+    },
+    {
+      "fuel_type": "Residual Fuel Oil No. 6",
+      "source_fuel_name": "Residual Fuel Oil No. 6",
+      "category": "Petroleum products\u2014liquid",
+      "heat_content_hhv": {
+        "value": 0.15,
+        "unit": "mmBtu per gallon"
+      },
+      "per_energy": {
+        "co2_kg_per_mmbtu": 75.1,
+        "ch4_g_per_mmbtu": 3.0,
+        "n2o_g_per_mmbtu": 0.6
+      },
+      "per_unit": null,
+      "published": {
+        "ch4_kg_per_mmbtu": 0.003,
+        "n2o_kg_per_mmbtu": 0.0006,
+        "table_c1_text": {
+          "hhv": "0.150",
+          "co2": "75.10"
+        },
+        "table_c2_text": {
+          "ch4": "3.0 \u00d7 10^{\u221203}",
+          "n2o": "6.0 \u00d7 10^{\u221204}"
+        }
+      },
+      "c2_category": "Petroleum Products (All fuel types in Table C-1)",
+      "source": {
+        "table": "Table C-1",
+        "row": 18
+      },
+      "source_ch4_n2o": {
+        "table": "Table C-2",
+        "row": 3
+      }
+    },
+    {
+      "fuel_type": "Used Oil",
+      "source_fuel_name": "Used Oil",
+      "category": "Petroleum products\u2014liquid",
+      "heat_content_hhv": {
+        "value": 0.138,
+        "unit": "mmBtu per gallon"
+      },
+      "per_energy": {
+        "co2_kg_per_mmbtu": 74.0,
+        "ch4_g_per_mmbtu": 3.0,
+        "n2o_g_per_mmbtu": 0.6
+      },
+      "per_unit": null,
+      "published": {
+        "ch4_kg_per_mmbtu": 0.003,
+        "n2o_kg_per_mmbtu": 0.0006,
+        "table_c1_text": {
+          "hhv": "0.138",
+          "co2": "74.00"
+        },
+        "table_c2_text": {
+          "ch4": "3.0 \u00d7 10^{\u221203}",
+          "n2o": "6.0 \u00d7 10^{\u221204}"
+        }
+      },
+      "c2_category": "Petroleum Products (All fuel types in Table C-1)",
+      "source": {
+        "table": "Table C-1",
+        "row": 19
+      },
+      "source_ch4_n2o": {
+        "table": "Table C-2",
+        "row": 3
+      }
+    },
+    {
+      "fuel_type": "Kerosene",
+      "source_fuel_name": "Kerosene",
+      "category": "Petroleum products\u2014liquid",
+      "heat_content_hhv": {
+        "value": 0.135,
+        "unit": "mmBtu per gallon"
+      },
+      "per_energy": {
+        "co2_kg_per_mmbtu": 75.2,
+        "ch4_g_per_mmbtu": 3.0,
+        "n2o_g_per_mmbtu": 0.6
+      },
+      "per_unit": null,
+      "published": {
+        "ch4_kg_per_mmbtu": 0.003,
+        "n2o_kg_per_mmbtu": 0.0006,
+        "table_c1_text": {
+          "hhv": "0.135",
+          "co2": "75.20"
+        },
+        "table_c2_text": {
+          "ch4": "3.0 \u00d7 10^{\u221203}",
+          "n2o": "6.0 \u00d7 10^{\u221204}"
+        }
+      },
+      "c2_category": "Petroleum Products (All fuel types in Table C-1)",
+      "source": {
+        "table": "Table C-1",
+        "row": 20
+      },
+      "source_ch4_n2o": {
+        "table": "Table C-2",
+        "row": 3
+      }
+    },
+    {
+      "fuel_type": "Liquefied Petroleum Gases (LPG)",
+      "source_fuel_name": "Liquefied petroleum gases (LPG)",
+      "category": "Petroleum products\u2014liquid",
+      "heat_content_hhv": {
+        "value": 0.092,
+        "unit": "mmBtu per gallon"
+      },
+      "per_energy": {
+        "co2_kg_per_mmbtu": 61.71,
+        "ch4_g_per_mmbtu": 3.0,
+        "n2o_g_per_mmbtu": 0.6
+      },
+      "per_unit": null,
+      "published": {
+        "ch4_kg_per_mmbtu": 0.003,
+        "n2o_kg_per_mmbtu": 0.0006,
+        "table_c1_text": {
+          "hhv": "0.092",
+          "co2": "61.71"
+        },
+        "table_c2_text": {
+          "ch4": "3.0 \u00d7 10^{\u221203}",
+          "n2o": "6.0 \u00d7 10^{\u221204}"
+        }
+      },
+      "c2_category": "Petroleum Products (All fuel types in Table C-1)",
+      "source": {
+        "table": "Table C-1",
+        "row": 21
+      },
+      "source_ch4_n2o": {
+        "table": "Table C-2",
+        "row": 3
+      }
+    },
+    {
+      "fuel_type": "Propane",
+      "source_fuel_name": "Propane",
+      "category": "Petroleum products\u2014liquid",
+      "heat_content_hhv": {
+        "value": 0.091,
+        "unit": "mmBtu per gallon"
+      },
+      "per_energy": {
+        "co2_kg_per_mmbtu": 62.87,
+        "ch4_g_per_mmbtu": 3.0,
+        "n2o_g_per_mmbtu": 0.6
+      },
+      "per_unit": null,
+      "published": {
+        "ch4_kg_per_mmbtu": 0.003,
+        "n2o_kg_per_mmbtu": 0.0006,
+        "table_c1_text": {
+          "hhv": "0.091",
+          "co2": "62.87"
+        },
+        "table_c2_text": {
+          "ch4": "3.0 \u00d7 10^{\u221203}",
+          "n2o": "6.0 \u00d7 10^{\u221204}"
+        }
+      },
+      "c2_category": "Petroleum Products (All fuel types in Table C-1)",
+      "source": {
+        "table": "Table C-1",
+        "row": 22
+      },
+      "source_ch4_n2o": {
+        "table": "Table C-2",
+        "row": 3
+      }
+    },
+    {
+      "fuel_type": "Propylene",
+      "source_fuel_name": "Propylene",
+      "category": "Petroleum products\u2014liquid",
+      "heat_content_hhv": {
+        "value": 0.091,
+        "unit": "mmBtu per gallon"
+      },
+      "per_energy": {
+        "co2_kg_per_mmbtu": 67.77,
+        "ch4_g_per_mmbtu": 3.0,
+        "n2o_g_per_mmbtu": 0.6
+      },
+      "per_unit": null,
+      "published": {
+        "ch4_kg_per_mmbtu": 0.003,
+        "n2o_kg_per_mmbtu": 0.0006,
+        "table_c1_text": {
+          "hhv": "0.091",
+          "co2": "67.77"
+        },
+        "table_c2_text": {
+          "ch4": "3.0 \u00d7 10^{\u221203}",
+          "n2o": "6.0 \u00d7 10^{\u221204}"
+        }
+      },
+      "c2_category": "Petroleum Products (All fuel types in Table C-1)",
+      "source": {
+        "table": "Table C-1",
+        "row": 23
+      },
+      "source_ch4_n2o": {
+        "table": "Table C-2",
+        "row": 3
+      }
+    },
+    {
+      "fuel_type": "Ethane",
+      "source_fuel_name": "Ethane",
+      "category": "Petroleum products\u2014liquid",
+      "heat_content_hhv": {
+        "value": 0.068,
+        "unit": "mmBtu per gallon"
+      },
+      "per_energy": {
+        "co2_kg_per_mmbtu": 59.6,
+        "ch4_g_per_mmbtu": 3.0,
+        "n2o_g_per_mmbtu": 0.6
+      },
+      "per_unit": null,
+      "published": {
+        "ch4_kg_per_mmbtu": 0.003,
+        "n2o_kg_per_mmbtu": 0.0006,
+        "table_c1_text": {
+          "hhv": "0.068",
+          "co2": "59.60"
+        },
+        "table_c2_text": {
+          "ch4": "3.0 \u00d7 10^{\u221203}",
+          "n2o": "6.0 \u00d7 10^{\u221204}"
+        }
+      },
+      "c2_category": "Petroleum Products (All fuel types in Table C-1)",
+      "source": {
+        "table": "Table C-1",
+        "row": 24
+      },
+      "source_ch4_n2o": {
+        "table": "Table C-2",
+        "row": 3
+      }
+    },
+    {
+      "fuel_type": "Ethanol (100%)",
+      "source_fuel_name": "Ethanol",
+      "category": "Biomass Fuels\u2014Liquid",
+      "heat_content_hhv": {
+        "value": 0.084,
+        "unit": "mmBtu per gallon"
+      },
+      "per_energy": {
+        "co2_kg_per_mmbtu": 68.44,
+        "ch4_g_per_mmbtu": 1.1,
+        "n2o_g_per_mmbtu": 0.11
+      },
+      "per_unit": null,
+      "published": {
+        "ch4_kg_per_mmbtu": 0.0011,
+        "n2o_kg_per_mmbtu": 0.00011,
+        "table_c1_text": {
+          "hhv": "0.084",
+          "co2": "68.44"
+        },
+        "table_c2_text": {
+          "ch4": "1.1 \u00d7 10^{\u221203}",
+          "n2o": "1.1 \u00d7 10^{\u221204}"
+        }
+      },
+      "c2_category": "Biomass Fuels\u2014Liquid (All fuel types in Table C-1)",
+      "source": {
+        "table": "Table C-1",
+        "row": 66
+      },
+      "source_ch4_n2o": {
+        "table": "Table C-2",
+        "row": 11
+      },
+      "also_listed": [
+        {
+          "source": {
+            "table": "Table C-1",
+            "row": 25
+          },
+          "section": "Petroleum products\u2014liquid",
+          "note": "Same HHV and CO2 factor. Under this heading Table C-2 would apply 'Petroleum Products (All fuel types in Table C-1)': CH4 3.0 g and N2O 0.6 g per mmBtu. Not used: the Hub classes Ethanol (100%) as biomass."
+        }
+      ]
+    },
+    {
+      "fuel_type": "Ethylene",
+      "source_fuel_name": "Ethylene",
+      "category": "Petroleum products\u2014liquid",
+      "heat_content_hhv": {
+        "value": 0.058,
+        "unit": "mmBtu per gallon"
+      },
+      "per_energy": {
+        "co2_kg_per_mmbtu": 65.96,
+        "ch4_g_per_mmbtu": 3.0,
+        "n2o_g_per_mmbtu": 0.6
+      },
+      "per_unit": null,
+      "published": {
+        "ch4_kg_per_mmbtu": 0.003,
+        "n2o_kg_per_mmbtu": 0.0006,
+        "table_c1_text": {
+          "hhv": "0.058",
+          "co2": "65.96"
+        },
+        "table_c2_text": {
+          "ch4": "3.0 \u00d7 10^{\u221203}",
+          "n2o": "6.0 \u00d7 10^{\u221204}"
+        }
+      },
+      "c2_category": "Petroleum Products (All fuel types in Table C-1)",
+      "source": {
+        "table": "Table C-1",
+        "row": 26
+      },
+      "source_ch4_n2o": {
+        "table": "Table C-2",
+        "row": 3
+      }
+    },
+    {
+      "fuel_type": "Isobutane",
+      "source_fuel_name": "Isobutane",
+      "category": "Petroleum products\u2014liquid",
+      "heat_content_hhv": {
+        "value": 0.099,
+        "unit": "mmBtu per gallon"
+      },
+      "per_energy": {
+        "co2_kg_per_mmbtu": 64.94,
+        "ch4_g_per_mmbtu": 3.0,
+        "n2o_g_per_mmbtu": 0.6
+      },
+      "per_unit": null,
+      "published": {
+        "ch4_kg_per_mmbtu": 0.003,
+        "n2o_kg_per_mmbtu": 0.0006,
+        "table_c1_text": {
+          "hhv": "0.099",
+          "co2": "64.94"
+        },
+        "table_c2_text": {
+          "ch4": "3.0 \u00d7 10^{\u221203}",
+          "n2o": "6.0 \u00d7 10^{\u221204}"
+        }
+      },
+      "c2_category": "Petroleum Products (All fuel types in Table C-1)",
+      "source": {
+        "table": "Table C-1",
+        "row": 27
+      },
+      "source_ch4_n2o": {
+        "table": "Table C-2",
+        "row": 3
+      }
+    },
+    {
+      "fuel_type": "Isobutylene",
+      "source_fuel_name": "Isobutylene",
+      "category": "Petroleum products\u2014liquid",
+      "heat_content_hhv": {
+        "value": 0.103,
+        "unit": "mmBtu per gallon"
+      },
+      "per_energy": {
+        "co2_kg_per_mmbtu": 68.86,
+        "ch4_g_per_mmbtu": 3.0,
+        "n2o_g_per_mmbtu": 0.6
+      },
+      "per_unit": null,
+      "published": {
+        "ch4_kg_per_mmbtu": 0.003,
+        "n2o_kg_per_mmbtu": 0.0006,
+        "table_c1_text": {
+          "hhv": "0.103",
+          "co2": "68.86"
+        },
+        "table_c2_text": {
+          "ch4": "3.0 \u00d7 10^{\u221203}",
+          "n2o": "6.0 \u00d7 10^{\u221204}"
+        }
+      },
+      "c2_category": "Petroleum Products (All fuel types in Table C-1)",
+      "source": {
+        "table": "Table C-1",
+        "row": 28
+      },
+      "source_ch4_n2o": {
+        "table": "Table C-2",
+        "row": 3
+      }
+    },
+    {
+      "fuel_type": "Butane",
+      "source_fuel_name": "Butane",
+      "category": "Petroleum products\u2014liquid",
+      "heat_content_hhv": {
+        "value": 0.103,
+        "unit": "mmBtu per gallon"
+      },
+      "per_energy": {
+        "co2_kg_per_mmbtu": 64.77,
+        "ch4_g_per_mmbtu": 3.0,
+        "n2o_g_per_mmbtu": 0.6
+      },
+      "per_unit": null,
+      "published": {
+        "ch4_kg_per_mmbtu": 0.003,
+        "n2o_kg_per_mmbtu": 0.0006,
+        "table_c1_text": {
+          "hhv": "0.103",
+          "co2": "64.77"
+        },
+        "table_c2_text": {
+          "ch4": "3.0 \u00d7 10^{\u221203}",
+          "n2o": "6.0 \u00d7 10^{\u221204}"
+        }
+      },
+      "c2_category": "Petroleum Products (All fuel types in Table C-1)",
+      "source": {
+        "table": "Table C-1",
+        "row": 29
+      },
+      "source_ch4_n2o": {
+        "table": "Table C-2",
+        "row": 3
+      }
+    },
+    {
+      "fuel_type": "Butylene",
+      "source_fuel_name": "Butylene",
+      "category": "Petroleum products\u2014liquid",
+      "heat_content_hhv": {
+        "value": 0.105,
+        "unit": "mmBtu per gallon"
+      },
+      "per_energy": {
+        "co2_kg_per_mmbtu": 68.72,
+        "ch4_g_per_mmbtu": 3.0,
+        "n2o_g_per_mmbtu": 0.6
+      },
+      "per_unit": null,
+      "published": {
+        "ch4_kg_per_mmbtu": 0.003,
+        "n2o_kg_per_mmbtu": 0.0006,
+        "table_c1_text": {
+          "hhv": "0.105",
+          "co2": "68.72"
+        },
+        "table_c2_text": {
+          "ch4": "3.0 \u00d7 10^{\u221203}",
+          "n2o": "6.0 \u00d7 10^{\u221204}"
+        }
+      },
+      "c2_category": "Petroleum Products (All fuel types in Table C-1)",
+      "source": {
+        "table": "Table C-1",
+        "row": 30
+      },
+      "source_ch4_n2o": {
+        "table": "Table C-2",
+        "row": 3
+      }
+    },
+    {
+      "fuel_type": "Naphtha (<401 deg F)",
+      "source_fuel_name": "Naphtha (<401 deg F)",
+      "category": "Petroleum products\u2014liquid",
+      "heat_content_hhv": {
+        "value": 0.125,
+        "unit": "mmBtu per gallon"
+      },
+      "per_energy": {
+        "co2_kg_per_mmbtu": 68.02,
+        "ch4_g_per_mmbtu": 3.0,
+        "n2o_g_per_mmbtu": 0.6
+      },
+      "per_unit": null,
+      "published": {
+        "ch4_kg_per_mmbtu": 0.003,
+        "n2o_kg_per_mmbtu": 0.0006,
+        "table_c1_text": {
+          "hhv": "0.125",
+          "co2": "68.02"
+        },
+        "table_c2_text": {
+          "ch4": "3.0 \u00d7 10^{\u221203}",
+          "n2o": "6.0 \u00d7 10^{\u221204}"
+        }
+      },
+      "c2_category": "Petroleum Products (All fuel types in Table C-1)",
+      "source": {
+        "table": "Table C-1",
+        "row": 31
+      },
+      "source_ch4_n2o": {
+        "table": "Table C-2",
+        "row": 3
+      }
+    },
+    {
+      "fuel_type": "Natural Gasoline",
+      "source_fuel_name": "Natural Gasoline",
+      "category": "Petroleum products\u2014liquid",
+      "heat_content_hhv": {
+        "value": 0.11,
+        "unit": "mmBtu per gallon"
+      },
+      "per_energy": {
+        "co2_kg_per_mmbtu": 66.88,
+        "ch4_g_per_mmbtu": 3.0,
+        "n2o_g_per_mmbtu": 0.6
+      },
+      "per_unit": null,
+      "published": {
+        "ch4_kg_per_mmbtu": 0.003,
+        "n2o_kg_per_mmbtu": 0.0006,
+        "table_c1_text": {
+          "hhv": "0.110",
+          "co2": "66.88"
+        },
+        "table_c2_text": {
+          "ch4": "3.0 \u00d7 10^{\u221203}",
+          "n2o": "6.0 \u00d7 10^{\u221204}"
+        }
+      },
+      "c2_category": "Petroleum Products (All fuel types in Table C-1)",
+      "source": {
+        "table": "Table C-1",
+        "row": 32
+      },
+      "source_ch4_n2o": {
+        "table": "Table C-2",
+        "row": 3
+      }
+    },
+    {
+      "fuel_type": "Other Oil (>401 deg F)",
+      "source_fuel_name": "Other Oil (>401 deg F)",
+      "category": "Petroleum products\u2014liquid",
+      "heat_content_hhv": {
+        "value": 0.139,
+        "unit": "mmBtu per gallon"
+      },
+      "per_energy": {
+        "co2_kg_per_mmbtu": 76.22,
+        "ch4_g_per_mmbtu": 3.0,
+        "n2o_g_per_mmbtu": 0.6
+      },
+      "per_unit": null,
+      "published": {
+        "ch4_kg_per_mmbtu": 0.003,
+        "n2o_kg_per_mmbtu": 0.0006,
+        "table_c1_text": {
+          "hhv": "0.139",
+          "co2": "76.22"
+        },
+        "table_c2_text": {
+          "ch4": "3.0 \u00d7 10^{\u221203}",
+          "n2o": "6.0 \u00d7 10^{\u221204}"
+        }
+      },
+      "c2_category": "Petroleum Products (All fuel types in Table C-1)",
+      "source": {
+        "table": "Table C-1",
+        "row": 33
+      },
+      "source_ch4_n2o": {
+        "table": "Table C-2",
+        "row": 3
+      }
+    },
+    {
+      "fuel_type": "Pentanes Plus",
+      "source_fuel_name": "Pentanes Plus",
+      "category": "Petroleum products\u2014liquid",
+      "heat_content_hhv": {
+        "value": 0.11,
+        "unit": "mmBtu per gallon"
+      },
+      "per_energy": {
+        "co2_kg_per_mmbtu": 70.02,
+        "ch4_g_per_mmbtu": 3.0,
+        "n2o_g_per_mmbtu": 0.6
+      },
+      "per_unit": null,
+      "published": {
+        "ch4_kg_per_mmbtu": 0.003,
+        "n2o_kg_per_mmbtu": 0.0006,
+        "table_c1_text": {
+          "hhv": "0.110",
+          "co2": "70.02"
+        },
+        "table_c2_text": {
+          "ch4": "3.0 \u00d7 10^{\u221203}",
+          "n2o": "6.0 \u00d7 10^{\u221204}"
+        }
+      },
+      "c2_category": "Petroleum Products (All fuel types in Table C-1)",
+      "source": {
+        "table": "Table C-1",
+        "row": 34
+      },
+      "source_ch4_n2o": {
+        "table": "Table C-2",
+        "row": 3
+      }
+    },
+    {
+      "fuel_type": "Petrochemical Feedstocks",
+      "source_fuel_name": "Petrochemical Feedstocks",
+      "category": "Petroleum products\u2014liquid",
+      "heat_content_hhv": {
+        "value": 0.125,
+        "unit": "mmBtu per gallon"
+      },
+      "per_energy": {
+        "co2_kg_per_mmbtu": 71.02,
+        "ch4_g_per_mmbtu": 3.0,
+        "n2o_g_per_mmbtu": 0.6
+      },
+      "per_unit": null,
+      "published": {
+        "ch4_kg_per_mmbtu": 0.003,
+        "n2o_kg_per_mmbtu": 0.0006,
+        "table_c1_text": {
+          "hhv": "0.125",
+          "co2": "71.02"
+        },
+        "table_c2_text": {
+          "ch4": "3.0 \u00d7 10^{\u221203}",
+          "n2o": "6.0 \u00d7 10^{\u221204}"
+        }
+      },
+      "c2_category": "Petroleum Products (All fuel types in Table C-1)",
+      "source": {
+        "table": "Table C-1",
+        "row": 35
+      },
+      "source_ch4_n2o": {
+        "table": "Table C-2",
+        "row": 3
+      }
+    },
+    {
+      "fuel_type": "Special Naphtha",
+      "source_fuel_name": "Special Naphtha",
+      "category": "Petroleum products\u2014liquid",
+      "heat_content_hhv": {
+        "value": 0.125,
+        "unit": "mmBtu per gallon"
+      },
+      "per_energy": {
+        "co2_kg_per_mmbtu": 72.34,
+        "ch4_g_per_mmbtu": 3.0,
+        "n2o_g_per_mmbtu": 0.6
+      },
+      "per_unit": null,
+      "published": {
+        "ch4_kg_per_mmbtu": 0.003,
+        "n2o_kg_per_mmbtu": 0.0006,
+        "table_c1_text": {
+          "hhv": "0.125",
+          "co2": "72.34"
+        },
+        "table_c2_text": {
+          "ch4": "3.0 \u00d7 10^{\u221203}",
+          "n2o": "6.0 \u00d7 10^{\u221204}"
+        }
+      },
+      "c2_category": "Petroleum Products (All fuel types in Table C-1)",
+      "source": {
+        "table": "Table C-1",
+        "row": 36
+      },
+      "source_ch4_n2o": {
+        "table": "Table C-2",
+        "row": 3
+      }
+    },
+    {
+      "fuel_type": "Unfinished Oils",
+      "source_fuel_name": "Unfinished Oils",
+      "category": "Petroleum products\u2014liquid",
+      "heat_content_hhv": {
+        "value": 0.139,
+        "unit": "mmBtu per gallon"
+      },
+      "per_energy": {
+        "co2_kg_per_mmbtu": 74.54,
+        "ch4_g_per_mmbtu": 3.0,
+        "n2o_g_per_mmbtu": 0.6
+      },
+      "per_unit": null,
+      "published": {
+        "ch4_kg_per_mmbtu": 0.003,
+        "n2o_kg_per_mmbtu": 0.0006,
+        "table_c1_text": {
+          "hhv": "0.139",
+          "co2": "74.54"
+        },
+        "table_c2_text": {
+          "ch4": "3.0 \u00d7 10^{\u221203}",
+          "n2o": "6.0 \u00d7 10^{\u221204}"
+        }
+      },
+      "c2_category": "Petroleum Products (All fuel types in Table C-1)",
+      "source": {
+        "table": "Table C-1",
+        "row": 37
+      },
+      "source_ch4_n2o": {
+        "table": "Table C-2",
+        "row": 3
+      }
+    },
+    {
+      "fuel_type": "Heavy Gas Oils",
+      "source_fuel_name": "Heavy Gas Oils",
+      "category": "Petroleum products\u2014liquid",
+      "heat_content_hhv": {
+        "value": 0.148,
+        "unit": "mmBtu per gallon"
+      },
+      "per_energy": {
+        "co2_kg_per_mmbtu": 74.92,
+        "ch4_g_per_mmbtu": 3.0,
+        "n2o_g_per_mmbtu": 0.6
+      },
+      "per_unit": null,
+      "published": {
+        "ch4_kg_per_mmbtu": 0.003,
+        "n2o_kg_per_mmbtu": 0.0006,
+        "table_c1_text": {
+          "hhv": "0.148",
+          "co2": "74.92"
+        },
+        "table_c2_text": {
+          "ch4": "3.0 \u00d7 10^{\u221203}",
+          "n2o": "6.0 \u00d7 10^{\u221204}"
+        }
+      },
+      "c2_category": "Petroleum Products (All fuel types in Table C-1)",
+      "source": {
+        "table": "Table C-1",
+        "row": 38
+      },
+      "source_ch4_n2o": {
+        "table": "Table C-2",
+        "row": 3
+      }
+    },
+    {
+      "fuel_type": "Lubricants",
+      "source_fuel_name": "Lubricants",
+      "category": "Petroleum products\u2014liquid",
+      "heat_content_hhv": {
+        "value": 0.144,
+        "unit": "mmBtu per gallon"
+      },
+      "per_energy": {
+        "co2_kg_per_mmbtu": 74.27,
+        "ch4_g_per_mmbtu": 3.0,
+        "n2o_g_per_mmbtu": 0.6
+      },
+      "per_unit": null,
+      "published": {
+        "ch4_kg_per_mmbtu": 0.003,
+        "n2o_kg_per_mmbtu": 0.0006,
+        "table_c1_text": {
+          "hhv": "0.144",
+          "co2": "74.27"
+        },
+        "table_c2_text": {
+          "ch4": "3.0 \u00d7 10^{\u221203}",
+          "n2o": "6.0 \u00d7 10^{\u221204}"
+        }
+      },
+      "c2_category": "Petroleum Products (All fuel types in Table C-1)",
+      "source": {
+        "table": "Table C-1",
+        "row": 39
+      },
+      "source_ch4_n2o": {
+        "table": "Table C-2",
+        "row": 3
+      }
+    },
+    {
+      "fuel_type": "Motor Gasoline",
+      "source_fuel_name": "Motor Gasoline",
+      "category": "Petroleum products\u2014liquid",
+      "heat_content_hhv": {
+        "value": 0.125,
+        "unit": "mmBtu per gallon"
+      },
+      "per_energy": {
+        "co2_kg_per_mmbtu": 70.22,
+        "ch4_g_per_mmbtu": 3.0,
+        "n2o_g_per_mmbtu": 0.6
+      },
+      "per_unit": null,
+      "published": {
+        "ch4_kg_per_mmbtu": 0.003,
+        "n2o_kg_per_mmbtu": 0.0006,
+        "table_c1_text": {
+          "hhv": "0.125",
+          "co2": "70.22"
+        },
+        "table_c2_text": {
+          "ch4": "3.0 \u00d7 10^{\u221203}",
+          "n2o": "6.0 \u00d7 10^{\u221204}"
+        }
+      },
+      "c2_category": "Petroleum Products (All fuel types in Table C-1)",
+      "source": {
+        "table": "Table C-1",
+        "row": 40
+      },
+      "source_ch4_n2o": {
+        "table": "Table C-2",
+        "row": 3
+      }
+    },
+    {
+      "fuel_type": "Aviation Gasoline",
+      "source_fuel_name": "Aviation Gasoline",
+      "category": "Petroleum products\u2014liquid",
+      "heat_content_hhv": {
+        "value": 0.12,
+        "unit": "mmBtu per gallon"
+      },
+      "per_energy": {
+        "co2_kg_per_mmbtu": 69.25,
+        "ch4_g_per_mmbtu": 3.0,
+        "n2o_g_per_mmbtu": 0.6
+      },
+      "per_unit": null,
+      "published": {
+        "ch4_kg_per_mmbtu": 0.003,
+        "n2o_kg_per_mmbtu": 0.0006,
+        "table_c1_text": {
+          "hhv": "0.120",
+          "co2": "69.25"
+        },
+        "table_c2_text": {
+          "ch4": "3.0 \u00d7 10^{\u221203}",
+          "n2o": "6.0 \u00d7 10^{\u221204}"
+        }
+      },
+      "c2_category": "Petroleum Products (All fuel types in Table C-1)",
+      "source": {
+        "table": "Table C-1",
+        "row": 41
+      },
+      "source_ch4_n2o": {
+        "table": "Table C-2",
+        "row": 3
+      }
+    },
+    {
+      "fuel_type": "Kerosene-Type Jet Fuel",
+      "source_fuel_name": "Kerosene-Type Jet Fuel",
+      "category": "Petroleum products\u2014liquid",
+      "heat_content_hhv": {
+        "value": 0.135,
+        "unit": "mmBtu per gallon"
+      },
+      "per_energy": {
+        "co2_kg_per_mmbtu": 72.22,
+        "ch4_g_per_mmbtu": 3.0,
+        "n2o_g_per_mmbtu": 0.6
+      },
+      "per_unit": null,
+      "published": {
+        "ch4_kg_per_mmbtu": 0.003,
+        "n2o_kg_per_mmbtu": 0.0006,
+        "table_c1_text": {
+          "hhv": "0.135",
+          "co2": "72.22"
+        },
+        "table_c2_text": {
+          "ch4": "3.0 \u00d7 10^{\u221203}",
+          "n2o": "6.0 \u00d7 10^{\u221204}"
+        }
+      },
+      "c2_category": "Petroleum Products (All fuel types in Table C-1)",
+      "source": {
+        "table": "Table C-1",
+        "row": 42
+      },
+      "source_ch4_n2o": {
+        "table": "Table C-2",
+        "row": 3
+      }
+    },
+    {
+      "fuel_type": "Asphalt and Road Oil",
+      "source_fuel_name": "Asphalt and Road Oil",
+      "category": "Petroleum products\u2014liquid",
+      "heat_content_hhv": {
+        "value": 0.158,
+        "unit": "mmBtu per gallon"
+      },
+      "per_energy": {
+        "co2_kg_per_mmbtu": 75.36,
+        "ch4_g_per_mmbtu": 3.0,
+        "n2o_g_per_mmbtu": 0.6
+      },
+      "per_unit": null,
+      "published": {
+        "ch4_kg_per_mmbtu": 0.003,
+        "n2o_kg_per_mmbtu": 0.0006,
+        "table_c1_text": {
+          "hhv": "0.158",
+          "co2": "75.36"
+        },
+        "table_c2_text": {
+          "ch4": "3.0 \u00d7 10^{\u221203}",
+          "n2o": "6.0 \u00d7 10^{\u221204}"
+        }
+      },
+      "c2_category": "Petroleum Products (All fuel types in Table C-1)",
+      "source": {
+        "table": "Table C-1",
+        "row": 43
+      },
+      "source_ch4_n2o": {
+        "table": "Table C-2",
+        "row": 3
+      }
+    },
+    {
+      "fuel_type": "Crude Oil",
+      "source_fuel_name": "Crude Oil",
+      "category": "Petroleum products\u2014liquid",
+      "heat_content_hhv": {
+        "value": 0.138,
+        "unit": "mmBtu per gallon"
+      },
+      "per_energy": {
+        "co2_kg_per_mmbtu": 74.54,
+        "ch4_g_per_mmbtu": 3.0,
+        "n2o_g_per_mmbtu": 0.6
+      },
+      "per_unit": null,
+      "published": {
+        "ch4_kg_per_mmbtu": 0.003,
+        "n2o_kg_per_mmbtu": 0.0006,
+        "table_c1_text": {
+          "hhv": "0.138",
+          "co2": "74.54"
+        },
+        "table_c2_text": {
+          "ch4": "3.0 \u00d7 10^{\u221203}",
+          "n2o": "6.0 \u00d7 10^{\u221204}"
+        }
+      },
+      "c2_category": "Petroleum Products (All fuel types in Table C-1)",
+      "source": {
+        "table": "Table C-1",
+        "row": 44
+      },
+      "source_ch4_n2o": {
+        "table": "Table C-2",
+        "row": 3
+      }
+    },
+    {
+      "fuel_type": "Petroleum Coke (Solid)",
+      "source_fuel_name": "Petroleum Coke",
+      "category": "Petroleum products\u2014solid",
+      "heat_content_hhv": {
+        "value": 30.0,
+        "unit": "mmBtu per short ton"
+      },
+      "per_energy": {
+        "co2_kg_per_mmbtu": 102.41,
+        "ch4_g_per_mmbtu": 3.0,
+        "n2o_g_per_mmbtu": 0.6
+      },
+      "per_unit": null,
+      "published": {
+        "ch4_kg_per_mmbtu": 0.003,
+        "n2o_kg_per_mmbtu": 0.0006,
+        "table_c1_text": {
+          "hhv": "30.00",
+          "co2": "102.41."
+        },
+        "table_c2_text": {
+          "ch4": "3.0 \u00d7 10^{\u221203}",
+          "n2o": "6.0 \u00d7 10^{\u221204}"
+        }
+      },
+      "c2_category": "Petroleum Products (All fuel types in Table C-1)",
+      "source": {
+        "table": "Table C-1",
+        "row": 46
+      },
+      "source_ch4_n2o": {
+        "table": "Table C-2",
+        "row": 3
+      },
+      "c2_note": "Table C-1 lists Petroleum Coke under 'Petroleum products - solid', so Table C-2's 'Petroleum Products (All fuel types in Table C-1)' row applies: CH4 3 g and N2O 0.6 g per mmBtu. The Hub's Table 1 puts it under 'Other Fuels - Solid' (CH4 32 g, N2O 4.2 g)."
+    },
+    {
+      "fuel_type": "Propane Gas",
+      "source_fuel_name": "Propane Gas",
+      "category": "Petroleum products\u2014gaseous",
+      "heat_content_hhv": {
+        "value": 0.002516,
+        "unit": "mmBtu per scf"
+      },
+      "per_energy": {
+        "co2_kg_per_mmbtu": 61.46,
+        "ch4_g_per_mmbtu": 3.0,
+        "n2o_g_per_mmbtu": 0.6
+      },
+      "per_unit": null,
+      "published": {
+        "ch4_kg_per_mmbtu": 0.003,
+        "n2o_kg_per_mmbtu": 0.0006,
+        "table_c1_text": {
+          "hhv": "2.516 \u00d7 10^{\u22123}",
+          "co2": "61.46."
+        },
+        "table_c2_text": {
+          "ch4": "3.0 \u00d7 10^{\u221203}",
+          "n2o": "6.0 \u00d7 10^{\u221204}"
+        }
+      },
+      "c2_category": "Petroleum Products (All fuel types in Table C-1)",
+      "source": {
+        "table": "Table C-1",
+        "row": 48
+      },
+      "source_ch4_n2o": {
+        "table": "Table C-2",
+        "row": 3
+      }
+    },
+    {
+      "fuel_type": "Municipal Solid Waste",
+      "source_fuel_name": "Municipal Solid Waste",
+      "category": "Other fuels\u2014solid",
+      "heat_content_hhv": {
+        "value": 9.95,
+        "unit": "mmBtu per short ton"
+      },
+      "per_energy": {
+        "co2_kg_per_mmbtu": 90.7,
+        "ch4_g_per_mmbtu": 32.0,
+        "n2o_g_per_mmbtu": 4.2
+      },
+      "per_unit": null,
+      "published": {
+        "ch4_kg_per_mmbtu": 0.032,
+        "n2o_kg_per_mmbtu": 0.0042,
+        "table_c1_text": {
+          "hhv": "9.95 ^{3}",
+          "co2": "90.7"
+        },
+        "table_c2_text": {
+          "ch4": "3.2 \u00d7 10^{\u221202}",
+          "n2o": "4.2 \u00d7 10^{\u221203}"
+        }
+      },
+      "c2_category": "Other Fuels\u2014Solid",
+      "source": {
+        "table": "Table C-1",
+        "row": 50
+      },
+      "source_ch4_n2o": {
+        "table": "Table C-2",
+        "row": 5
+      }
+    },
+    {
+      "fuel_type": "Tires",
+      "source_fuel_name": "Tires",
+      "category": "Other fuels\u2014solid",
+      "heat_content_hhv": {
+        "value": 28.0,
+        "unit": "mmBtu per short ton"
+      },
+      "per_energy": {
+        "co2_kg_per_mmbtu": 85.97,
+        "ch4_g_per_mmbtu": 32.0,
+        "n2o_g_per_mmbtu": 4.2
+      },
+      "per_unit": null,
+      "published": {
+        "ch4_kg_per_mmbtu": 0.032,
+        "n2o_kg_per_mmbtu": 0.0042,
+        "table_c1_text": {
+          "hhv": "28.00",
+          "co2": "85.97"
+        },
+        "table_c2_text": {
+          "ch4": "3.2 \u00d7 10^{\u221202}",
+          "n2o": "4.2 \u00d7 10^{\u221203}"
+        }
+      },
+      "c2_category": "Other Fuels\u2014Solid",
+      "source": {
+        "table": "Table C-1",
+        "row": 51
+      },
+      "source_ch4_n2o": {
+        "table": "Table C-2",
+        "row": 5
+      }
+    },
+    {
+      "fuel_type": "Plastics",
+      "source_fuel_name": "Plastics",
+      "category": "Other fuels\u2014solid",
+      "heat_content_hhv": {
+        "value": 38.0,
+        "unit": "mmBtu per short ton"
+      },
+      "per_energy": {
+        "co2_kg_per_mmbtu": 75.0,
+        "ch4_g_per_mmbtu": 32.0,
+        "n2o_g_per_mmbtu": 4.2
+      },
+      "per_unit": null,
+      "published": {
+        "ch4_kg_per_mmbtu": 0.032,
+        "n2o_kg_per_mmbtu": 0.0042,
+        "table_c1_text": {
+          "hhv": "38.00",
+          "co2": "75.00"
+        },
+        "table_c2_text": {
+          "ch4": "3.2 \u00d7 10^{\u221202}",
+          "n2o": "4.2 \u00d7 10^{\u221203}"
+        }
+      },
+      "c2_category": "Other Fuels\u2014Solid",
+      "source": {
+        "table": "Table C-1",
+        "row": 52
+      },
+      "source_ch4_n2o": {
+        "table": "Table C-2",
+        "row": 5
+      }
+    },
+    {
+      "fuel_type": "Blast Furnace Gas",
+      "source_fuel_name": "Blast Furnace Gas",
+      "category": "Other fuels\u2014gaseous",
+      "heat_content_hhv": {
+        "value": 9.2e-05,
+        "unit": "mmBtu per scf"
+      },
+      "per_energy": {
+        "co2_kg_per_mmbtu": 274.32,
+        "ch4_g_per_mmbtu": 0.022,
+        "n2o_g_per_mmbtu": 0.1
+      },
+      "per_unit": null,
+      "published": {
+        "ch4_kg_per_mmbtu": 2.2e-05,
+        "n2o_kg_per_mmbtu": 0.0001,
+        "table_c1_text": {
+          "hhv": "0.092 \u00d7 10^{\u22123}",
+          "co2": "274.32"
+        },
+        "table_c2_text": {
+          "ch4": "2.2 \u00d7 10^{\u221205}",
+          "n2o": "1.0 \u00d7 10^{\u221204}"
+        }
+      },
+      "c2_category": "Blast Furnace Gas",
+      "source": {
+        "table": "Table C-1",
+        "row": 54
+      },
+      "source_ch4_n2o": {
+        "table": "Table C-2",
+        "row": 6
+      }
+    },
+    {
+      "fuel_type": "Coke Oven Gas",
+      "source_fuel_name": "Coke Oven Gas",
+      "category": "Other fuels\u2014gaseous",
+      "heat_content_hhv": {
+        "value": 0.000599,
+        "unit": "mmBtu per scf"
+      },
+      "per_energy": {
+        "co2_kg_per_mmbtu": 46.85,
+        "ch4_g_per_mmbtu": 0.48,
+        "n2o_g_per_mmbtu": 0.1
+      },
+      "per_unit": null,
+      "published": {
+        "ch4_kg_per_mmbtu": 0.00048,
+        "n2o_kg_per_mmbtu": 0.0001,
+        "table_c1_text": {
+          "hhv": "0.599 \u00d7 10^{\u22123}",
+          "co2": "46.85"
+        },
+        "table_c2_text": {
+          "ch4": "4.8 \u00d7 10^{\u221204}",
+          "n2o": "1.0 \u00d7 10^{\u221204}"
+        }
+      },
+      "c2_category": "Coke Oven Gas",
+      "source": {
+        "table": "Table C-1",
+        "row": 55
+      },
+      "source_ch4_n2o": {
+        "table": "Table C-2",
+        "row": 7
+      }
+    },
+    {
+      "fuel_type": "Fuel Gas",
+      "source_fuel_name": "Fuel Gas",
+      "category": "Other fuels\u2014gaseous",
+      "heat_content_hhv": {
+        "value": 0.001388,
+        "unit": "mmBtu per scf"
+      },
+      "per_energy": {
+        "co2_kg_per_mmbtu": 59.0,
+        "ch4_g_per_mmbtu": 3.0,
+        "n2o_g_per_mmbtu": 0.6
+      },
+      "per_unit": null,
+      "published": {
+        "ch4_kg_per_mmbtu": 0.003,
+        "n2o_kg_per_mmbtu": 0.0006,
+        "table_c1_text": {
+          "hhv": "1.388 \u00d7 10^{\u22123}",
+          "co2": "59.00"
+        },
+        "table_c2_text": {
+          "ch4": "3.0 \u00d7 10^{\u221203}",
+          "n2o": "6.0 \u00d7 10^{\u221204}"
+        }
+      },
+      "c2_category": "Fuel Gas",
+      "source": {
+        "table": "Table C-1",
+        "row": 56
+      },
+      "source_ch4_n2o": {
+        "table": "Table C-2",
+        "row": 4
+      }
+    },
+    {
+      "fuel_type": "Wood and Wood Residuals",
+      "source_fuel_name": "Wood and Wood Residuals (dry basis)",
+      "category": "Biomass fuels\u2014solid",
+      "heat_content_hhv": {
+        "value": 17.48,
+        "unit": "mmBtu per short ton"
+      },
+      "per_energy": {
+        "co2_kg_per_mmbtu": 93.8,
+        "ch4_g_per_mmbtu": 7.2,
+        "n2o_g_per_mmbtu": 3.6
+      },
+      "per_unit": null,
+      "published": {
+        "ch4_kg_per_mmbtu": 0.0072,
+        "n2o_kg_per_mmbtu": 0.0036,
+        "table_c1_text": {
+          "hhv": "17.48",
+          "co2": "93.80"
+        },
+        "table_c2_text": {
+          "ch4": "7.2 \u00d7 10^{\u221203}",
+          "n2o": "3.6 \u00d7 10^{\u221203}"
+        }
+      },
+      "c2_category": "Wood and wood residuals",
+      "source": {
+        "table": "Table C-1",
+        "row": 58
+      },
+      "source_ch4_n2o": {
+        "table": "Table C-2",
+        "row": 9
+      }
+    },
+    {
+      "fuel_type": "Agricultural Byproducts",
+      "source_fuel_name": "Agricultural Byproducts",
+      "category": "Biomass fuels\u2014solid",
+      "heat_content_hhv": {
+        "value": 8.25,
+        "unit": "mmBtu per short ton"
+      },
+      "per_energy": {
+        "co2_kg_per_mmbtu": 118.17,
+        "ch4_g_per_mmbtu": 32.0,
+        "n2o_g_per_mmbtu": 4.2
+      },
+      "per_unit": null,
+      "published": {
+        "ch4_kg_per_mmbtu": 0.032,
+        "n2o_kg_per_mmbtu": 0.0042,
+        "table_c1_text": {
+          "hhv": "8.25",
+          "co2": "118.17"
+        },
+        "table_c2_text": {
+          "ch4": "3.2 \u00d7 10^{\u221202}",
+          "n2o": "4.2 \u00d7 10^{\u221203}"
+        }
+      },
+      "c2_category": "Biomass Fuels\u2014Solid (All fuel types in Table C-1, except wood and wood residuals)",
+      "source": {
+        "table": "Table C-1",
+        "row": 59
+      },
+      "source_ch4_n2o": {
+        "table": "Table C-2",
+        "row": 8
+      }
+    },
+    {
+      "fuel_type": "Peat",
+      "source_fuel_name": "Peat",
+      "category": "Biomass fuels\u2014solid",
+      "heat_content_hhv": {
+        "value": 8.0,
+        "unit": "mmBtu per short ton"
+      },
+      "per_energy": {
+        "co2_kg_per_mmbtu": 111.84,
+        "ch4_g_per_mmbtu": 32.0,
+        "n2o_g_per_mmbtu": 4.2
+      },
+      "per_unit": null,
+      "published": {
+        "ch4_kg_per_mmbtu": 0.032,
+        "n2o_kg_per_mmbtu": 0.0042,
+        "table_c1_text": {
+          "hhv": "8.00",
+          "co2": "111.84"
+        },
+        "table_c2_text": {
+          "ch4": "3.2 \u00d7 10^{\u221202}",
+          "n2o": "4.2 \u00d7 10^{\u221203}"
+        }
+      },
+      "c2_category": "Biomass Fuels\u2014Solid (All fuel types in Table C-1, except wood and wood residuals)",
+      "source": {
+        "table": "Table C-1",
+        "row": 60
+      },
+      "source_ch4_n2o": {
+        "table": "Table C-2",
+        "row": 8
+      }
+    },
+    {
+      "fuel_type": "Solid Byproducts",
+      "source_fuel_name": "Solid Byproducts",
+      "category": "Biomass fuels\u2014solid",
+      "heat_content_hhv": {
+        "value": 10.39,
+        "unit": "mmBtu per short ton"
+      },
+      "per_energy": {
+        "co2_kg_per_mmbtu": 105.51,
+        "ch4_g_per_mmbtu": 32.0,
+        "n2o_g_per_mmbtu": 4.2
+      },
+      "per_unit": null,
+      "published": {
+        "ch4_kg_per_mmbtu": 0.032,
+        "n2o_kg_per_mmbtu": 0.0042,
+        "table_c1_text": {
+          "hhv": "10.39",
+          "co2": "105.51"
+        },
+        "table_c2_text": {
+          "ch4": "3.2 \u00d7 10^{\u221202}",
+          "n2o": "4.2 \u00d7 10^{\u221203}"
+        }
+      },
+      "c2_category": "Biomass Fuels\u2014Solid (All fuel types in Table C-1, except wood and wood residuals)",
+      "source": {
+        "table": "Table C-1",
+        "row": 61
+      },
+      "source_ch4_n2o": {
+        "table": "Table C-2",
+        "row": 8
+      }
+    },
+    {
+      "fuel_type": "Landfill Gas",
+      "source_fuel_name": "Landfill Gas",
+      "category": "Biomass fuels\u2014gaseous",
+      "heat_content_hhv": {
+        "value": 0.000485,
+        "unit": "mmBtu per scf"
+      },
+      "per_energy": {
+        "co2_kg_per_mmbtu": 52.07,
+        "ch4_g_per_mmbtu": 3.2,
+        "n2o_g_per_mmbtu": 0.63
+      },
+      "per_unit": null,
+      "published": {
+        "ch4_kg_per_mmbtu": 0.0032,
+        "n2o_kg_per_mmbtu": 0.00063,
+        "table_c1_text": {
+          "hhv": "0.485 \u00d7 10^{\u22123}",
+          "co2": "52.07"
+        },
+        "table_c2_text": {
+          "ch4": "3.2 \u00d7 10^{\u221203}",
+          "n2o": "6.3 \u00d7 10^{\u221204}"
+        }
+      },
+      "c2_category": "Biomass Fuels\u2014Gaseous (All fuel types in Table C-1)",
+      "source": {
+        "table": "Table C-1",
+        "row": 63
+      },
+      "source_ch4_n2o": {
+        "table": "Table C-2",
+        "row": 10
+      }
+    },
+    {
+      "fuel_type": "Other Biomass Gases",
+      "source_fuel_name": "Other Biomass Gases",
+      "category": "Biomass fuels\u2014gaseous",
+      "heat_content_hhv": {
+        "value": 0.000655,
+        "unit": "mmBtu per scf"
+      },
+      "per_energy": {
+        "co2_kg_per_mmbtu": 52.07,
+        "ch4_g_per_mmbtu": 3.2,
+        "n2o_g_per_mmbtu": 0.63
+      },
+      "per_unit": null,
+      "published": {
+        "ch4_kg_per_mmbtu": 0.0032,
+        "n2o_kg_per_mmbtu": 0.00063,
+        "table_c1_text": {
+          "hhv": "0.655 \u00d7 10^{\u22123}",
+          "co2": "52.07"
+        },
+        "table_c2_text": {
+          "ch4": "3.2 \u00d7 10^{\u221203}",
+          "n2o": "6.3 \u00d7 10^{\u221204}"
+        }
+      },
+      "c2_category": "Biomass Fuels\u2014Gaseous (All fuel types in Table C-1)",
+      "source": {
+        "table": "Table C-1",
+        "row": 64
+      },
+      "source_ch4_n2o": {
+        "table": "Table C-2",
+        "row": 10
+      }
+    },
+    {
+      "fuel_type": "Biodiesel (100%)",
+      "source_fuel_name": "Biodiesel (100%)",
+      "category": "Biomass Fuels\u2014Liquid",
+      "heat_content_hhv": {
+        "value": 0.128,
+        "unit": "mmBtu per gallon"
+      },
+      "per_energy": {
+        "co2_kg_per_mmbtu": 73.84,
+        "ch4_g_per_mmbtu": 1.1,
+        "n2o_g_per_mmbtu": 0.11
+      },
+      "per_unit": null,
+      "published": {
+        "ch4_kg_per_mmbtu": 0.0011,
+        "n2o_kg_per_mmbtu": 0.00011,
+        "table_c1_text": {
+          "hhv": "0.128",
+          "co2": "73.84"
+        },
+        "table_c2_text": {
+          "ch4": "1.1 \u00d7 10^{\u221203}",
+          "n2o": "1.1 \u00d7 10^{\u221204}"
+        }
+      },
+      "c2_category": "Biomass Fuels\u2014Liquid (All fuel types in Table C-1)",
+      "source": {
+        "table": "Table C-1",
+        "row": 67
+      },
+      "source_ch4_n2o": {
+        "table": "Table C-2",
+        "row": 11
+      }
+    },
+    {
+      "fuel_type": "Rendered Animal Fat",
+      "source_fuel_name": "Rendered Animal Fat",
+      "category": "Biomass Fuels\u2014Liquid",
+      "heat_content_hhv": {
+        "value": 0.125,
+        "unit": "mmBtu per gallon"
+      },
+      "per_energy": {
+        "co2_kg_per_mmbtu": 71.06,
+        "ch4_g_per_mmbtu": 1.1,
+        "n2o_g_per_mmbtu": 0.11
+      },
+      "per_unit": null,
+      "published": {
+        "ch4_kg_per_mmbtu": 0.0011,
+        "n2o_kg_per_mmbtu": 0.00011,
+        "table_c1_text": {
+          "hhv": "0.125",
+          "co2": "71.06"
+        },
+        "table_c2_text": {
+          "ch4": "1.1 \u00d7 10^{\u221203}",
+          "n2o": "1.1 \u00d7 10^{\u221204}"
+        }
+      },
+      "c2_category": "Biomass Fuels\u2014Liquid (All fuel types in Table C-1)",
+      "source": {
+        "table": "Table C-1",
+        "row": 68
+      },
+      "source_ch4_n2o": {
+        "table": "Table C-2",
+        "row": 11
+      }
+    },
+    {
+      "fuel_type": "Vegetable Oil",
+      "source_fuel_name": "Vegetable Oil",
+      "category": "Biomass Fuels\u2014Liquid",
+      "heat_content_hhv": {
+        "value": 0.12,
+        "unit": "mmBtu per gallon"
+      },
+      "per_energy": {
+        "co2_kg_per_mmbtu": 81.55,
+        "ch4_g_per_mmbtu": 1.1,
+        "n2o_g_per_mmbtu": 0.11
+      },
+      "per_unit": null,
+      "published": {
+        "ch4_kg_per_mmbtu": 0.0011,
+        "n2o_kg_per_mmbtu": 0.00011,
+        "table_c1_text": {
+          "hhv": "0.120",
+          "co2": "81.55"
+        },
+        "table_c2_text": {
+          "ch4": "1.1 \u00d7 10^{\u221203}",
+          "n2o": "1.1 \u00d7 10^{\u221204}"
+        }
+      },
+      "c2_category": "Biomass Fuels\u2014Liquid (All fuel types in Table C-1)",
+      "source": {
+        "table": "Table C-1",
+        "row": 69
+      },
+      "source_ch4_n2o": {
+        "table": "Table C-2",
+        "row": 11
+      }
+    }
+  ],
+  "mobile_co2": [],
+  "mobile_on_road_gasoline": [],
+  "mobile_on_road_other": [],
+  "mobile_non_road": [],
+  "electricity": [],
+  "steam_heat": [],
+  "gwp": [],
+  "gwp_refrigerant_blends": []
+}
