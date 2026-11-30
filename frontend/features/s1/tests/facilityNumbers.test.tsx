@@ -17,6 +17,14 @@ import {
   splitPasted,
 } from "../utils/facilityNumbers";
 
+/** Setup opens on its Engagement tab; facilities, vehicle groups and the team are on "Facilities and people". */
+function renderSetup(ui: Parameters<typeof render>[0]) {
+  const result = render(ui);
+  fireEvent.click(screen.getByRole("tab", { name: "Facilities and people" }));
+  return result;
+}
+
+
 const KC: FacilityOption = { facilityId: "f-kc", name: "Müller Käserei – Zürich", address: "100 Main Street" };
 const STL: FacilityOption = { facilityId: "f-stl", name: "工場 Plant", address: "200 Oak Avenue" };
 
@@ -123,7 +131,7 @@ function paste(input: HTMLElement, text: string) {
 
 describe("Setup: account numbers on a facility", () => {
   it("takes a pasted list as chips, and removes one", () => {
-    render(<Harness initial={[KC]} />);
+    renderSetup(<Harness initial={[KC]} />);
     paste(screen.getByLabelText("Add account number"), "4417-2290-31, 55 0012;\nZürich-№ 7");
     const chips = screen.getByRole("list", { name: /Account numbers of Müller Käserei/ });
     expect(within(chips).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["4417-2290-31", "55 0012", "Zürich-№ 7"]);
@@ -132,7 +140,7 @@ describe("Setup: account numbers on a facility", () => {
   });
 
   it("adds a typed number on Enter and refuses a digit-free one in plain words", () => {
-    render(<Harness initial={[KC]} />);
+    renderSetup(<Harness initial={[KC]} />);
     const input = screen.getByLabelText("Add meter number");
     fireEvent.change(input, { target: { value: "E-55604" } });
     fireEvent.keyDown(input, { key: "Enter" });
@@ -144,7 +152,7 @@ describe("Setup: account numbers on a facility", () => {
   });
 
   it("notes a number listed on two facilities, and the note goes when one is removed", () => {
-    render(<Harness initial={[{ ...KC, accountNumbers: ["4417-2290-31"] }, STL]} />);
+    renderSetup(<Harness initial={[{ ...KC, accountNumbers: ["4417-2290-31"] }, STL]} />);
     expect(screen.queryByText(/is on two facilities/)).toBeNull();
     const inputs = screen.getAllByLabelText("Add account number");
     paste(inputs[1], "4417 2290 31\n55-1");

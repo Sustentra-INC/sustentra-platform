@@ -111,7 +111,8 @@ describe("workspace still loading", () => {
     releaseDocuments(json(200, { items: [DOC] }));
     await settle();
     expect(screen.queryByText("Nothing uploaded yet")).toBeNull();
-    expect(screen.getByText("1 documents in")).toBeInTheDocument();
+    // The Evidence intake card counts the document once it is in.
+    expect(screen.getByRole("button", { name: /Evidence intake/ })).toHaveTextContent(/of 1 documents/);
   });
 
   it.each(["Coverage & requests", "Verification results", "Output"] as const)(

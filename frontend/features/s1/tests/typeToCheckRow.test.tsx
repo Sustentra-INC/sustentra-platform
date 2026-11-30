@@ -53,7 +53,7 @@ function Harness({ onChange }: { onChange?: (items: EvidenceItem[]) => void }) {
 }
 
 function open(container: HTMLElement) {
-  for (const head of container.querySelectorAll(".s1-ws-gr__head")) fireEvent.click(head);
+  for (const head of container.querySelectorAll(".s1-ws-gr__toggle")) fireEvent.click(head);
 }
 
 describe("a type to check on the Evidence row", () => {

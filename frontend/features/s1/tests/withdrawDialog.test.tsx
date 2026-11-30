@@ -31,7 +31,7 @@ function workspace(evidence: EvidenceItem[]) {
 
 function openWithdraw(filename: string) {
   // Types open on click: open the ones still shut so the row is on the page.
-  for (const head of document.querySelectorAll<HTMLElement>('.s1-ws-gr__head[aria-expanded="false"]')) fireEvent.click(head);
+  for (const head of document.querySelectorAll<HTMLElement>('.s1-ws-gr__toggle[aria-expanded="false"]')) fireEvent.click(head);
   fireEvent.click(screen.getByRole("button", { name: `Actions for ${filename}` }));
   fireEvent.click(screen.getByRole("menuitem", { name: "Withdraw" }));
 }
