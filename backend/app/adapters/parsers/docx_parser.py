@@ -9,6 +9,9 @@ read too (utility names and account numbers often sit there).
 Only the standard library is used. The XML is refused if it declares a DOCTYPE
 (no entity tricks). The parts read are capped in size, in number and together (a
 header-part zip bomb is small on disk and huge once inflated), and refused unread.
+Which parts count is decided by what this parser opens (the body, headers and footers,
+by name), never by a content type: those are scanned as XML before they are parsed,
+and every other entry (media, embedded workbooks, OLE objects) is only size-budgeted.
 """
 
 from __future__ import annotations
@@ -19,10 +22,12 @@ from xml.etree import ElementTree
 
 from backend.app.adapters.parsers.base import build_failed_parser_output, build_warning
 from backend.app.adapters.parsers.zip_budget import (
+    ArchiveMalformed,
     ArchiveTooLarge,
     ArchiveUnsafe,
-    PackageMap,
+    BinaryBudget,
     check_budget,
+    is_effective,
     read_bounded,
     scan_part,
 )
@@ -32,9 +37,6 @@ PARSER_NAME = "docx_parser"
 _W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 _MAX_PART_BYTES = 8 * 1024 * 1024
 MAX_DOCX_TEXT_BYTES = 10 * 1024 * 1024  # uncompressed body, header and footer parts together
-_MAX_XML_TOTAL_BYTES = 64 * 1024 * 1024  # every XML entry together, read or not
-_MAX_BINARY_PART_BYTES = 25 * 1024 * 1024
-_MAX_BINARY_TOTAL_BYTES = 128 * 1024 * 1024
 _MAX_ELEMENTS = 1_000_000  # per part: about 100 MB once ElementTree holds them
 _MAX_HEADER_FOOTER_PARTS = 200  # three of each per section; the byte budget is what stops a bomb
 
@@ -44,30 +46,24 @@ class DocxError(ValueError):
 
 
 def _is_read_part(name: str) -> bool:
+    """The parts this parser opens as XML, chosen by name alone (``docx_text``): the body, and every
+    ``word/header*.xml`` / ``word/footer*.xml``. Nothing else in the package is ever opened."""
+
     return name == "word/document.xml" or (name.startswith(("word/header", "word/footer")) and name.endswith(".xml"))
 
 
-def _scan_every_entry(archive: zipfile.ZipFile) -> None:
-    """Every entry, whatever its name, is size-budgeted and scanned as XML (ElementTree keeps every element, so
-    their number is bounded first); only clearly binary entries (media, fonts, .bin) are budgeted by size alone."""
+def _check_entries(archive: zipfile.ZipFile) -> None:
+    """Each part the parser reads is scanned strictly as XML, whatever its content type says (ElementTree keeps
+    every element, so their number is bounded first). Every other entry (media, embedded workbooks, fonts, OLE
+    objects, customXml) is never opened, so it is budgeted by size alone and need not be XML."""
 
-    package = PackageMap(archive)
-    xml_total = 0
-    binary_total = 0
+    binary = BinaryBudget()
     for info in archive.infolist():
-        name = info.filename
-        if info.is_dir() or name == "[Content_Types].xml" or name.endswith(".rels"):
-            continue
-        if package.exempt(name):
-            binary_total += info.file_size
-            if info.file_size > _MAX_BINARY_PART_BYTES or binary_total > _MAX_BINARY_TOTAL_BYTES:
-                raise ArchiveTooLarge("A part of the file is too large to read.")
-            continue
-        xml_total += info.file_size
-        if info.file_size > _MAX_PART_BYTES or xml_total > _MAX_XML_TOTAL_BYTES:
-            raise ArchiveTooLarge("A part of the file is too large to read.")
-        with archive.open(info) as stream:
-            scan_part(stream, max_elements=_MAX_ELEMENTS, strict=True)
+        if _is_read_part(info.filename) and is_effective(archive, info):
+            with archive.open(info) as stream:
+                scan_part(stream, max_elements=_MAX_ELEMENTS, strict=True)
+        else:
+            binary.charge(info)
 
 
 def _read_part(archive: zipfile.ZipFile, name: str) -> bytes | None:
@@ -124,7 +120,7 @@ def docx_text(path: Path) -> str:
                 counted=_is_read_part,
                 max_parts=_MAX_HEADER_FOOTER_PARTS + 1,
             )
-            _scan_every_entry(archive)
+            _check_entries(archive)
             names = archive.namelist()
             body = _read_part(archive, "word/document.xml")
             if body is None:
@@ -141,6 +137,8 @@ def docx_text(path: Path) -> str:
                 part = _read_part(archive, name)
                 if part:
                     lines.extend(_lines(part))
+    except ArchiveMalformed as exc:  # not XML at all: the same outcome as before the scan existed
+        raise DocxError("The Word document's text could not be read.") from exc
     except ArchiveUnsafe as exc:
         raise DocxError("The Word document contains content that can't be read safely (for example a DOCTYPE).") from exc
     except ArchiveTooLarge as exc:

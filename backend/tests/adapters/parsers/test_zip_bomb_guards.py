@@ -14,6 +14,7 @@ from backend.app.adapters.parsers.excel_parser import ExcelParser
 from backend.app.services.document_content_service import UnreadableContent, document_content
 from backend.app.services.parser_service import ParserService
 from backend.app.services.pipeline_orchestration_service import PipelineOrchestrationService
+from backend.tests.adapters.parsers import _ooxml_builder as b
 
 NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
 MIB = 1024 * 1024
@@ -106,112 +107,6 @@ def test_document_viewer_refuses_the_bomb_with_a_readable_message(tmp_path: Path
         document_content(path)
 
 
-def _xlsx_bomb(tmp_path: Path, shared_strings_bytes: int = 0, sheets: int = 0, sheet_bytes: int = 0, name: str = "bomb.xlsx") -> Path:
-    path = tmp_path / name
-    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
-        archive.writestr("[Content_Types].xml", "<Types/>")
-        archive.writestr("xl/workbook.xml", "<workbook/>")
-        if shared_strings_bytes:
-            archive.writestr("xl/sharedStrings.xml", "<sst>" + "<si><t>AAAAAAAAAA</t></si>" * (shared_strings_bytes // 25) + "</sst>")
-        for index in range(sheets):
-            archive.writestr(f"xl/worksheets/sheet{index + 1}.xml", "<worksheet>" + "<row/>" * (sheet_bytes // 6) + "</worksheet>")
-    return path
-
-
-def _sheet_xlsx(tmp_path: Path, sheet_xml_chunks, name: str = "sheet.xlsx") -> Path:
-    path = tmp_path / name
-    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
-        archive.writestr("[Content_Types].xml", "<Types/>")
-        archive.writestr("xl/workbook.xml", "<workbook/>")
-        with archive.open("xl/worksheets/sheet1.xml", "w", force_zip64=True) as handle:
-            for chunk in sheet_xml_chunks:
-                handle.write(chunk.encode())
-    return path
-
-
-def _one_huge_row(megabytes: int):
-    yield '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1">'
-    block = "<c><v>1</v></c>" * 65_536
-    for _ in range(megabytes * 1024 * 1024 // len(block) + 1):
-        yield block
-    yield "</row></sheetData></worksheet>"
-
-
-def test_xlsx_with_one_enormous_row_is_refused_with_bounded_memory(tmp_path: Path) -> None:
-    path = _sheet_xlsx(tmp_path, _one_huge_row(30))  # about 30 MiB of cells in one row, tiny on disk
-    assert path.stat().st_size < 200 * 1024
-    tracemalloc.start()
-    try:
-        output = ExcelParser().parse(path, "DOC-1", "RUN-1")
-        _, peak = tracemalloc.get_traced_memory()
-    finally:
-        tracemalloc.stop()
-    assert output["status"] == "failed" and output["warnings"][0]["code"] == "workbook_too_large"
-    assert peak < 200 * MIB
-    assert PipelineOrchestrationService._unreadable_halt(output)["code"] == "unreadable_document"
-    with pytest.raises(UnreadableContent, match="too large"):
-        document_content(path, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-
-
-def test_xlsx_with_one_enormous_cell_or_shared_string_is_refused(tmp_path: Path) -> None:
-    head = '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c t="inlineStr"><is><t>'
-    cell = _sheet_xlsx(tmp_path, [head, "A" * 100_000, "</t></is></c></row></sheetData></worksheet>"], "cell.xlsx")
-    assert ExcelParser().parse(cell, "DOC-1", "RUN-1")["warnings"][0]["code"] == "workbook_too_large"
-    shared = _xlsx_bomb(tmp_path, name="shared.xlsx")
-    with zipfile.ZipFile(shared, "a") as archive:
-        archive.writestr("xl/sharedStrings.xml", "<sst><si><t>" + "B" * 40_000 + "</t></si></sst>")
-    assert ExcelParser().parse(shared, "DOC-1", "RUN-1")["warnings"][0]["code"] == "workbook_too_large"
-
-
-def test_xlsx_at_excels_own_limits_still_parses(tmp_path: Path) -> None:
-    cells = "".join(f'<c r="A{i}"><v>1</v></c>' for i in range(1, 16_385))
-    ok_text = "x" * 32_767
-    sheet = ('<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'
-             f'<row r="1">{cells}</row><row r="2"><c t="inlineStr"><is><t>{ok_text}</t></is></c></row>'
-             "</sheetData></worksheet>")
-    path = _sheet_xlsx(tmp_path, [sheet], "limits.xlsx")
-    from backend.app.adapters.parsers.excel_parser import _check_workbook_budget
-
-    _check_workbook_budget(path.read_bytes())  # no refusal at exactly the limits
-
-
-def test_a_pivot_cache_does_not_count_against_the_support_budget(tmp_path: Path) -> None:
-    path = _xlsx_bomb(tmp_path, name="pivot.xlsx")
-    with zipfile.ZipFile(path, "a", zipfile.ZIP_DEFLATED) as archive:
-        archive.writestr("xl/pivotCache/pivotCacheRecords1.xml", "<r>" + "<x/>" * (15 * MIB) + "</r>")  # 60 MiB, unread
-    from backend.app.adapters.parsers.excel_parser import _check_workbook_budget
-
-    _check_workbook_budget(path.read_bytes())
-
-
-def test_xlsx_with_a_huge_shared_strings_part_fails_as_too_large(tmp_path: Path) -> None:
-    path = _xlsx_bomb(tmp_path, shared_strings_bytes=60 * MIB)
-    assert path.stat().st_size < 2 * MIB
-    output = ExcelParser().parse(path, "DOC-1", "RUN-1")
-    assert output["status"] == "failed"
-    assert output["warnings"][0]["code"] == "workbook_too_large"
-    assert PipelineOrchestrationService._unreadable_halt(output)["code"] == "unreadable_document"
-
-
-def test_xlsx_with_sheets_over_the_total_budget_fails_as_too_large(tmp_path: Path) -> None:
-    path = _xlsx_bomb(tmp_path, sheets=6, sheet_bytes=50 * MIB)  # 300 MiB of sheet XML
-    assert ExcelParser().parse(path, "DOC-1", "RUN-1")["warnings"][0]["code"] == "workbook_too_large"
-    with pytest.raises(UnreadableContent, match="too large"):
-        document_content(path, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-
-
-def test_a_normal_xlsx_still_opens_and_a_non_zip_still_fails_as_before(tmp_path: Path) -> None:
-    openpyxl = pytest.importorskip("openpyxl")
-    workbook = openpyxl.Workbook()
-    workbook.active.append(["Metric", "Value"])
-    good = tmp_path / "good.xlsx"
-    workbook.save(good)
-    assert ExcelParser().parse(good, "DOC-1", "RUN-1")["status"] == "parsed"
-    junk = tmp_path / "junk.xlsx"
-    junk.write_bytes(b"not a zip")
-    assert ExcelParser().parse(junk, "DOC-1", "RUN-1")["warnings"][0]["code"] == "workbook_load_failed"
-
-
 def test_archive_with_too_many_entries_is_refused(tmp_path: Path) -> None:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
@@ -222,154 +117,16 @@ def test_archive_with_too_many_entries_is_refused(tmp_path: Path) -> None:
     path.write_bytes(buffer.getvalue())
     with pytest.raises(DocxError, match="too large"):
         docx_text(path)
-
-
-# --- what openpyxl keeps whole, and what expat buffers, in the pre-scan itself ----------------------------
-
-_SHEET_OPEN = '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
-
-
-def _unknown_elements(count: int):
-    yield _SHEET_OPEN + "<sheetPr>"
-    block = "<b/>" * 65_536
-    for _ in range(count // 65_536 + 1):
-        yield block
-    yield "</sheetPr><sheetData/></worksheet>"
-
-
-def _huge_attribute(megabytes: int):
-    yield _SHEET_OPEN + '<sheetPr x="'
-    block = "A" * (1024 * 1024)
-    for _ in range(megabytes):
-        yield block
-    yield '"/><sheetData/></worksheet>'
-
-
-_PEAK_SCRIPT = """
-import resource, sys
-from pathlib import Path
-from backend.app.adapters.parsers.excel_parser import ExcelParser
-before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-out = ExcelParser().parse(Path(sys.argv[1]), "DOC-1", "RUN-1")
-after = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-scale = 1 if sys.platform == "darwin" else 1024
-print(out["status"], out["warnings"][0]["code"], (after - before) // scale)
-"""
-
-
-def _parse_in_subprocess(path: Path) -> tuple[str, str, int]:
-    """(status, warning code, growth of the process's peak memory in bytes): a real process, so memory held
-    inside expat or openpyxl (which tracemalloc cannot see) counts."""
-
-    import subprocess
-    import sys
-
-    root = Path(__file__).resolve().parents[4]
-    done = subprocess.run([sys.executable, "-c", _PEAK_SCRIPT, str(path)], cwd=root, capture_output=True,
-                          text=True, env={"PYTHONPATH": str(root), "PATH": ""}, timeout=300)
-    assert done.returncode == 0, done.stderr[-2000:]
-    status, code, peak = done.stdout.split()
-    return status, code, int(peak)
-
-
-def test_twenty_million_empty_elements_in_sheetpr_are_refused_with_bounded_memory(tmp_path: Path) -> None:
-    path = _sheet_xlsx(tmp_path, _unknown_elements(20_000_000), "elements.xlsx")
-    assert path.stat().st_size < 200 * 1024
-    status, code, growth = _parse_in_subprocess(path)
-    assert (status, code) == ("failed", "workbook_too_large")
-    assert growth < 200 * MIB
-
-
-def test_a_190_mib_attribute_is_refused_before_expat_buffers_it(tmp_path: Path) -> None:
-    path = _sheet_xlsx(tmp_path, _huge_attribute(190), "attribute.xlsx")
-    assert path.stat().st_size < 400 * 1024
-    status, code, growth = _parse_in_subprocess(path)
-    assert (status, code) == ("failed", "workbook_too_large")
-    assert growth < 200 * MIB
-
-
-def test_a_doctype_is_refused_as_unsafe_not_as_too_large(tmp_path: Path) -> None:
-    path = _sheet_xlsx(tmp_path, ['<!DOCTYPE x [<!ENTITY a "a">]>' + _SHEET_OPEN + "<sheetData/></worksheet>"], "doctype.xlsx")
-    output = ExcelParser().parse(path, "DOC-1", "RUN-1")
-    assert output["status"] == "failed" and output["warnings"][0]["code"] == "workbook_unsafe"
-    assert "large" not in output["warnings"][0]["message"]
-    assert "safely" in output["warnings"][0]["message"]
-    with pytest.raises(UnreadableContent, match="safely"):
-        document_content(path, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-
-
-def test_a_pretty_printed_real_sheet_with_many_known_elements_still_parses(tmp_path: Path) -> None:
-    rows = "\n  ".join(f'<row r="{r}">\n    <c r="A{r}" t="inlineStr"><is><t>v{r}</t></is></c>\n  </row>' for r in range(1, 3001))
-    merges = "".join(f'<mergeCell ref="C{r}:D{r}"/>' for r in range(1, 3001))
-    sheet = f'{_SHEET_OPEN}<sheetPr><tabColor rgb="FF0000"/></sheetPr><sheetData>\n  {rows}\n</sheetData><mergeCells>{merges}</mergeCells></worksheet>'
-    path = _sheet_xlsx(tmp_path, [sheet], "pretty.xlsx")
-    from backend.app.adapters.parsers.excel_parser import _check_workbook_budget
-
-    _check_workbook_budget(path.read_bytes())
-
-
-# --- every entry is scanned, whatever it is called ------------------------------------------------------------
-
-def _xlsx_with_parts(tmp_path: Path, parts: dict, name: str) -> Path:
-    path = tmp_path / name
-    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
-        archive.writestr("[Content_Types].xml", "<Types/>")
-        archive.writestr("xl/workbook.xml", "<workbook/>")
-        for part, chunks in parts.items():
-            with archive.open(part, "w", force_zip64=True) as handle:
-                for chunk in chunks:
-                    handle.write(chunk.encode())
-    return path
-
-
-def _repeat(head: str, unit: str, count: int, tail: str):
-    yield head
-    block = unit * 65_536
-    for _ in range(count // 65_536 + 1):
-        yield block
-    yield tail
-
-
-def test_ten_million_empty_shared_strings_are_refused(tmp_path: Path) -> None:
-    path = _xlsx_with_parts(tmp_path, {"xl/sharedStrings.xml": _repeat("<sst>", "<si/>", 10_400_000, "</sst>")}, "si.xlsx")
-    status, code, growth = _parse_in_subprocess(path)
-    assert (status, code) == ("failed", "workbook_too_large") and growth < 200 * MIB
-
-
-def test_a_styles_part_full_of_unknown_elements_is_refused(tmp_path: Path) -> None:
-    path = _xlsx_with_parts(tmp_path, {"xl/styles.xml": _repeat("<styleSheet>", "<b/>", 12_900_000, "</styleSheet>")}, "styles.xlsx")
-    assert path.stat().st_size < 200 * 1024
-    status, code, growth = _parse_in_subprocess(path)
-    assert (status, code) == ("failed", "workbook_too_large") and growth < 200 * MIB
-
-
-def test_a_chartsheet_with_sixty_million_elements_is_refused(tmp_path: Path) -> None:
-    path = _xlsx_with_parts(
-        tmp_path, {"xl/chartsheets/sheet1.xml": _repeat("<chartsheet>", "<b/>", 60_000_000, "</chartsheet>")}, "chart.xlsx")
-    status, code, growth = _parse_in_subprocess(path)
-    assert (status, code) == ("failed", "workbook_too_large") and growth < 200 * MIB
-
-
-def test_every_xml_part_gets_the_same_scan(tmp_path: Path) -> None:
-    from backend.app.adapters.parsers.excel_parser import WorkbookUnsafe, _check_workbook_budget
-
-    for part in ("[Content_Types].xml", "xl/_rels/workbook.xml.rels", "xl/drawings/drawing1.xml", "xl/theme/theme1.xml",
-                 "docProps/core.xml", "xl/externalLinks/externalLink1.xml"):
-        path = _xlsx_with_parts(tmp_path, {part: ['<!DOCTYPE x [<!ENTITY a "a">]><r/>']}, "p.xlsx")
-        with pytest.raises(WorkbookUnsafe):
-            _check_workbook_budget(path.read_bytes())
-    path = _xlsx_with_parts(tmp_path, {"xl/drawings/drawing1.xml": _repeat("<d>", "<x/>", 1_200_000, "</d>")}, "d.xlsx")
-    from backend.app.adapters.parsers.excel_parser import WorkbookTooLarge
-
-    with pytest.raises(WorkbookTooLarge):  # over the 4 MiB budget for an ordinary part
-        _check_workbook_budget(path.read_bytes())
+    extra = {f"xl/media/{index}.bin": b"" for index in range(5_001)}
+    workbook = b.rebuild(b.base_workbook(tmp_path / "base.xlsx"), tmp_path / "many.xlsx", parts=extra)
+    assert ExcelParser().parse(workbook, "DOC-1", "RUN-1")["warnings"][0]["code"] == "workbook_too_large"
 
 
 def test_docx_with_millions_of_empty_runs_is_refused_with_bounded_memory(tmp_path: Path) -> None:
     path = tmp_path / "runs.docx"
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
         with archive.open("word/document.xml", "w", force_zip64=True) as handle:
-            for chunk in _repeat(f"<w:document {NS}><w:body><w:p>", "<w:r/>", 2_000_000, "</w:p></w:body></w:document>"):
+            for chunk in b.repeat(f"<w:document {NS}><w:body><w:p>", "<w:r/>", 2_000_000, "</w:p></w:body></w:document>"):
                 handle.write(chunk.encode())  # 12 MiB: first over the byte budget, then (at 1.5M) the element cap
     tracemalloc.start()
     try:
@@ -386,107 +143,445 @@ def test_docx_with_millions_of_empty_runs_is_refused_with_bounded_memory(tmp_pat
         docx_text(small)
 
 
-def _rename_sheet(tmp_path: Path, new_name: str, name: str, extra_content_types: str = "") -> Path:
-    """A real workbook whose worksheet part is replaced by the one-huge-row bomb under ``new_name``; the workbook
-    relationships point at ``new_name`` as the worksheet."""
+# --- .xlsx: what openpyxl opens as XML is scanned, whatever it is called; the rest is size only -------------
 
-    openpyxl = pytest.importorskip("openpyxl")
-    base = tmp_path / f"base-{name}"
-    workbook = openpyxl.Workbook()
-    workbook.active.append(["a", 1])
-    workbook.save(base)
-    path = tmp_path / name
-    with zipfile.ZipFile(base) as source, zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as target:
-        for info in source.infolist():
-            data = source.read(info)
-            if info.filename == "xl/worksheets/sheet1.xml":
-                continue
-            if info.filename == "xl/_rels/workbook.xml.rels":
-                data = data.replace(b"/xl/worksheets/sheet1.xml", f"/{new_name}".encode()).replace(
-                    b"worksheets/sheet1.xml", new_name.removeprefix("xl/").encode())
-            if info.filename == "[Content_Types].xml" and extra_content_types:
-                data = data.replace(b"</Types>", extra_content_types.encode() + b"</Types>")
-            target.writestr(info.filename, data)
-        with target.open(new_name, "w", force_zip64=True) as handle:
-            for chunk in _one_huge_row(30):
-                handle.write(chunk.encode())
-    return path
+_XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+_SHEET = "xl/worksheets/sheet1.xml"
 
 
-@pytest.mark.parametrize("new_name,extra", [
-    ("xl/worksheets/sheet1.dat", ""),
-    ("xl/worksheets/sheet1", ""),
-    ("xl/pivotCache/pivotCacheRecords9.xml", ""),
-    ("xl/media/sheet1.png", '<Default Extension="png" ContentType="image/png"/>'),
-])
-def test_a_renamed_worksheet_is_still_scanned_as_one(tmp_path: Path, new_name: str, extra: str) -> None:
-    path = _rename_sheet(tmp_path, new_name, "renamed.xlsx", extra)
-    assert path.stat().st_size < 400 * 1024
-    output = ExcelParser().parse(path, "DOC-1", "RUN-1")
-    assert output["status"] == "failed" and output["warnings"][0]["code"] == "workbook_too_large"
-    with pytest.raises(UnreadableContent, match="too large"):  # the /content viewer runs the same scan
-        document_content(path, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+def _parts(path: Path) -> dict[str, set[str]]:
+    """What openpyxl will open in ``path``, and how (the pre-check's replay of openpyxl's reader)."""
+
+    from backend.app.adapters.parsers.excel_parser import _openpyxl_parts
+
+    with zipfile.ZipFile(path) as archive:
+        return _openpyxl_parts(archive)
 
 
-def test_an_unreferenced_entry_with_any_name_is_scanned_too(tmp_path: Path) -> None:
-    from backend.app.adapters.parsers.excel_parser import WorkbookTooLarge, WorkbookUnsafe, _check_workbook_budget
-
-    bomb = _xlsx_with_parts(tmp_path, {"customXml/item1.dat": _repeat("<a>", "<b/>", 2_000_000, "</a>")}, "u.xlsx")
-    with pytest.raises(WorkbookTooLarge):
-        _check_workbook_budget(bomb.read_bytes())
-    junk = _xlsx_with_parts(tmp_path, {"xl/worksheets/sheet9.xml": ["\x00\x01 not xml at all"]}, "j.xlsx")
-    with pytest.raises(WorkbookUnsafe):
-        _check_workbook_budget(junk.read_bytes())
-    disguised = tmp_path / "d.xlsx"  # image content type on an entry that is really XML text, never referenced
-    with zipfile.ZipFile(disguised, "w") as archive:
-        archive.writestr("[Content_Types].xml", '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="png" ContentType="image/png"/></Types>')
-        archive.writestr("xl/media/x.png", "<a>" + "<b/>" * 1_200_000 + "</a>")
-    _check_workbook_budget(disguised.read_bytes())  # exempt as media: sized, not scanned, and never read as a part
-
-
-def test_real_binary_entries_and_workbooks_with_extras_still_pass(tmp_path: Path) -> None:
+def _check(path: Path) -> frozenset[str]:
     from backend.app.adapters.parsers.excel_parser import _check_workbook_budget
 
-    path = tmp_path / "extras.xlsx"
-    with zipfile.ZipFile(path, "w") as archive:
-        archive.writestr("[Content_Types].xml",
-                         '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="png" ContentType="image/png"/>'
-                         '<Default Extension="jpeg" ContentType="image/jpeg"/><Default Extension="bin" '
-                         'ContentType="application/vnd.ms-office.vbaProject"/></Types>')
-        archive.writestr("xl/workbook.xml", "<workbook/>")
-        archive.writestr("xl/media/image1.png", b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 400)
-        archive.writestr("docProps/thumbnail.jpeg", b"\xff\xd8\xff" + bytes(range(256)) * 50)
-        archive.writestr("xl/vbaProject.bin", bytes(range(256)) * 1000)
-        archive.writestr("xl/printerSettings/printerSettings1.bin", b"\x00\x01\x02" * 100)
-    _check_workbook_budget(path.read_bytes())
+    return _check_workbook_budget(path.read_bytes())
 
 
-def test_a_relationship_cannot_turn_an_exempt_binary_into_a_part_openpyxl_reads(tmp_path: Path) -> None:
-    from backend.app.adapters.parsers.excel_parser import WorkbookUnsafe, _check_workbook_budget
-
-    path = tmp_path / "rel.xlsx"
-    with zipfile.ZipFile(path, "w") as archive:
-        archive.writestr("[Content_Types].xml", '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="bin" ContentType="application/octet-stream"/></Types>')
-        archive.writestr("xl/_rels/workbook.xml.rels",
-                         '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
-                         '<Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" '
-                         'Target="worksheets/sheet1.bin"/></Relationships>')
-        archive.writestr("xl/worksheets/sheet1.bin", b"\x00\x01\x02 not xml")
-    with pytest.raises(WorkbookUnsafe):  # a .bin named as a worksheet is not exempt: it is scanned, and is not XML
-        _check_workbook_budget(path.read_bytes())
+def _one_huge_row(megabytes: int):
+    return b.repeat(b.SHEET_OPEN + '<sheetData><row r="1">', "<c><v>1</v></c>", megabytes * MIB // 15, "</row></sheetData></worksheet>")
 
 
-def test_docx_every_entry_is_scanned_not_only_the_parts_read(tmp_path: Path) -> None:
-    path = tmp_path / "extra.docx"
-    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
-        archive.writestr("word/document.xml", f"<w:document {NS}><w:body><w:p><w:r><w:t>Bill</w:t></w:r></w:p></w:body></w:document>")
-        archive.writestr("customXml/item1.dat", "<a>" + "<b/>" * 1_200_000 + "</a>")
-    with pytest.raises(DocxError, match="too large"):
+def _sheet_bomb(chunks):
+    """A crafted worksheet in place of a real workbook's first sheet."""
+
+    def build(tmp_path: Path, bomb: bool) -> Path:
+        base = b.base_workbook(tmp_path / "base.xlsx")
+        sheet = chunks() if bomb else [b.SHEET_OPEN + '<sheetData><row r="1"><c t="inlineStr"><is><t>ok</t></is></c></row></sheetData></worksheet>']
+        return b.rebuild(base, tmp_path / "crafted.xlsx", parts={_SHEET: sheet})
+    return build, _SHEET, "sheet"
+
+
+def _moved_sheet(new_name: str, types: str = ""):
+    """Round 4: the worksheet stored under another name; the workbook's relationship points at it."""
+
+    def build(tmp_path: Path, bomb: bool) -> Path:
+        base = b.base_workbook(tmp_path / "base.xlsx")
+        with zipfile.ZipFile(base) as archive:
+            real = archive.read(_SHEET).decode()
+        return b.rebuild(base, tmp_path / "crafted.xlsx", parts={_SHEET: None, new_name: _one_huge_row(30) if bomb else real},
+                         subs={"xl/_rels/workbook.xml.rels": [(f'"/{_SHEET}"', f'"/{new_name}"')]}, types=types)
+    return build, new_name, "sheet"
+
+
+def _shared_strings(part_name: str, count: int):
+    """Shared strings found by content type, wherever they are stored (rounds 3, 4 and 5)."""
+
+    def build(tmp_path: Path, bomb: bool) -> Path:
+        base = b.base_workbook(tmp_path / "base.xlsx")
+        strings = b.repeat("<sst>", "<si/>", count, "</sst>") if bomb else f'<sst xmlns="{b.MAIN_NS}"><si><t>a</t></si></sst>'
+        return b.rebuild(base, tmp_path / "crafted.xlsx", parts={part_name: strings},
+                         types=b.override(f"/{part_name}", b.SHARED_STRINGS_TYPE))
+    return build, part_name, "strings"
+
+
+def _whole_part(part_name: str, root: str, count: int, *, subs=None, types: str = "", chartsheet: bool = False,
+                unit: str = "<b/>"):
+    """A part openpyxl parses whole, filled with ``count`` units: elements or blank text."""
+
+    def build(tmp_path: Path, bomb: bool) -> Path:
+        base = b.base_workbook(tmp_path / "base.xlsx", chartsheet=chartsheet)
+        with zipfile.ZipFile(base) as archive:
+            real = archive.read(part_name).decode()
+        part = b.repeat(f"<{root}>", unit, count, f"</{root}>") if bomb else real
+        return b.rebuild(base, tmp_path / "crafted.xlsx", parts={part_name: part}, subs=subs, types=types)
+    return build, part_name, "xml"
+
+
+def _workbook_as_bin():
+    """Round 5: the workbook part stored as ``xl/wb.bin``, found by its content type alone."""
+
+    def build(tmp_path: Path, bomb: bool) -> Path:
+        base = b.base_workbook(tmp_path / "base.xlsx")
+        with zipfile.ZipFile(base) as archive:
+            real = archive.read("xl/workbook.xml").decode()
+            rels = archive.read("xl/_rels/workbook.xml.rels")
+        part = b.repeat("<workbook>", "<b/>", 6_000_000, "</workbook>") if bomb else real
+        return b.rebuild(base, tmp_path / "crafted.xlsx",
+                         parts={"xl/workbook.xml": None, "xl/wb.bin": part, "_rels/.rels": "<Relationships/>",
+                                "xl/_rels/workbook.xml.rels": None, "xl/_rels/wb.bin.rels": rels},
+                         subs={"[Content_Types].xml": [('PartName="/xl/workbook.xml"', 'PartName="/xl/wb.bin"')]})
+    return build, "xl/wb.bin", "xml"
+
+
+_BILLION_LAUGHS = ('<?xml version="1.0"?><!DOCTYPE lolz [<!ENTITY lol "lol">'
+                   + "".join(f'<!ENTITY lol{i} "{("&lol" + str(i - 1) + ";") * 10 if i > 1 else "&lol;" * 10}">' for i in range(1, 10))
+                   + f']>{b.SHEET_OPEN}<sheetData><row r="1"><c t="inlineStr"><is><t>&lol9;</t></is></c></row></sheetData></worksheet>')
+_XXE = f'<?xml version="1.0"?><!DOCTYPE x [<!ENTITY e SYSTEM "file:///etc/passwd">]>{b.SHEET_OPEN}<sheetData><row r="1"><c t="inlineStr"><is><t>&e;</t></is></c></row></sheetData></worksheet>'
+
+# Every crafted workbook from review rounds 1 to 5: (builder, the part openpyxl opens, how it opens it).
+_XLSX_BOMBS = {
+    "r1-one-huge-row": _sheet_bomb(lambda: _one_huge_row(30)),
+    "r2-twenty-million-elements-in-sheetPr": _sheet_bomb(lambda: b.repeat(b.SHEET_OPEN + "<sheetPr>", "<b/>", 20_000_000, "</sheetPr><sheetData/></worksheet>")),
+    "r2-190-mib-text-outside-cells": _sheet_bomb(lambda: b.repeat(b.SHEET_OPEN + "<sheetPr>", "A" * 1024, 190 * 1024, "</sheetPr><sheetData/></worksheet>")),
+    "r2-row-of-7000-cells-of-32000-chars": _sheet_bomb(lambda: b.repeat(b.SHEET_OPEN + '<sheetData><row r="1">', '<c t="inlineStr"><is><t>' + "A" * 32_000 + "</t></is></c>", 7_000, "</row></sheetData></worksheet>")),
+    "r2-190-mib-attribute": _sheet_bomb(lambda: b.repeat(b.SHEET_OPEN + '<sheetData><row r="1" x="', "A" * 1024, 190 * 1024, '"/></sheetData></worksheet>')),
+    "r2-billion-laughs": _sheet_bomb(lambda: [_BILLION_LAUGHS]),
+    "r2-external-entity": _sheet_bomb(lambda: [_XXE]),
+    "r3-ten-million-empty-shared-strings": _shared_strings("xl/sharedStrings.xml", 10_400_000),
+    "r3-styles-of-12.9m-elements": _whole_part("xl/styles.xml", "styleSheet", 12_900_000),
+    "r3-chartsheet-of-60m-elements": _whole_part("xl/chartsheets/sheet1.xml", "chartsheet", 60_000_000, chartsheet=True),
+    "r3-chartsheet-of-572-mib-whitespace": _whole_part("xl/chartsheets/sheet1.xml", "chartsheet", 572 * 1024, chartsheet=True, unit=" " * 1024),
+    "r4-sheet-as-dat": _moved_sheet("xl/worksheets/sheet1.dat"),
+    "r4-sheet-without-extension": _moved_sheet("xl/worksheets/sheet1"),
+    "r4-sheet-as-pivot-cache-records": _moved_sheet("xl/pivotCache/pivotCacheRecords1.xml"),
+    "r4-sheet-as-png": _moved_sheet("xl/media/sheet1.png", '<Default Extension="png" ContentType="image/png"/>'),
+    "r6-sheet-stored-as-a-directory-entry": _moved_sheet("xl/worksheets/sheet1/"),
+    "r4-shared-strings-as-pivot-cache-records": _shared_strings("xl/pivotCache/pivotCacheRecords9.xml", 10_400_000),
+    "r5-styles-declared-image-png": _whole_part(
+        "xl/styles.xml", "styleSheet", 6_000_000,
+        subs={"[Content_Types].xml": [(f'PartName="/xl/styles.xml" ContentType="{b.STYLES_TYPE}"', 'PartName="/xl/styles.xml" ContentType="image/png"')]}),
+    "r5-styles-declared-image-png-under-the-size-cap": _whole_part(
+        "xl/styles.xml", "styleSheet", 900_000,
+        subs={"[Content_Types].xml": [(f'PartName="/xl/styles.xml" ContentType="{b.STYLES_TYPE}"', 'PartName="/xl/styles.xml" ContentType="image/png"')]}),
+    "r5-shared-strings-as-strings-bin": _shared_strings("xl/strings.bin", 4_800_000),
+    "r5-workbook-as-wb-bin": _workbook_as_bin(),
+    "r5-core-properties-declared-image-jpeg": _whole_part(
+        "docProps/core.xml", "coreProperties", 6_000_000,
+        subs={"[Content_Types].xml": [(f'PartName="/docProps/core.xml" ContentType="{b.CORE_TYPE}"', 'PartName="/docProps/core.xml" ContentType="image/jpeg"')]}),
+}
+
+
+_PEAK_SCRIPT = """
+import json, resource, sys
+from pathlib import Path
+before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+from backend.app.adapters.parsers.docx_parser import DocxParser
+from backend.app.adapters.parsers.excel_parser import ExcelParser
+from backend.app.services.document_content_service import UnreadableContent, document_content
+path, kind = Path(sys.argv[1]), sys.argv[2]
+parser = ExcelParser() if kind == "xlsx" else DocxParser()
+out = parser.parse(path, "DOC-1", "RUN-1")
+media = {"xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+         "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"}[kind]
+try:
+    document_content(path, media)
+    viewer = "shown"
+except UnreadableContent as exc:
+    viewer = str(exc)
+after = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+scale = 1 if sys.platform == "darwin" else 1024
+print(json.dumps({"status": out["status"], "code": (out["warnings"] or [{}])[0].get("code"), "viewer": viewer,
+                  "growth": (after - before) * scale}))
+"""
+
+
+def _parse_in_subprocess(path: Path, kind: str = "xlsx") -> dict:
+    """The pipeline parser and then the /content viewer on ``path``, in a fresh process. ``growth`` is how far the
+    process's peak RSS rose in bytes (imports included): memory held inside expat, lxml or openpyxl, which
+    tracemalloc cannot see, counts."""
+
+    import json
+    import subprocess
+    import sys
+
+    root = Path(__file__).resolve().parents[4]
+    done = subprocess.run([sys.executable, "-c", _PEAK_SCRIPT, str(path), kind], cwd=root, capture_output=True,
+                          text=True, env={"PYTHONPATH": str(root), "PATH": ""}, timeout=300)
+    assert done.returncode == 0, done.stderr[-2000:]
+    return json.loads(done.stdout.strip().splitlines()[-1])
+
+
+@pytest.mark.parametrize("name", list(_XLSX_BOMBS))
+def test_every_crafted_workbook_targets_a_part_openpyxl_really_opens(tmp_path: Path, name: str) -> None:
+    build, part, role = _XLSX_BOMBS[name]
+    benign = build(tmp_path, bomb=False)
+    assert role in _parts(benign).get(part, set())  # so the bomb below is one openpyxl would read
+    assert ExcelParser().parse(benign, "DOC-1", "RUN-1")["status"] == "parsed"
+
+
+@pytest.mark.parametrize("name", list(_XLSX_BOMBS))
+def test_every_crafted_workbook_is_refused_with_bounded_memory(tmp_path: Path, name: str) -> None:
+    build, _, _ = _XLSX_BOMBS[name]
+    path = build(tmp_path, bomb=True)
+    assert path.stat().st_size < 2 * MIB
+    result = _parse_in_subprocess(path)
+    assert result["status"] == "failed"
+    assert result["code"] in ("workbook_too_large", "workbook_unsafe")
+    assert result["viewer"] != "shown"  # the /content viewer refuses it too
+    assert result["growth"] < 200 * MIB, result
+
+
+def test_refusals_halt_the_pipeline_and_explain_themselves(tmp_path: Path) -> None:
+    path = _XLSX_BOMBS["r1-one-huge-row"][0](tmp_path, True)
+    output = ExcelParser().parse(path, "DOC-1", "RUN-1")
+    assert output["warnings"][0]["code"] == "workbook_too_large"
+    assert PipelineOrchestrationService._unreadable_halt(output)["code"] == "unreadable_document"
+    with pytest.raises(UnreadableContent, match="too large"):
+        document_content(path, _XLSX)
+    laughs = _XLSX_BOMBS["r2-billion-laughs"][0](tmp_path, True)
+    output = ExcelParser().parse(laughs, "DOC-1", "RUN-1")
+    assert output["warnings"][0]["code"] == "workbook_unsafe" and "safely" in output["warnings"][0]["message"]
+    with pytest.raises(UnreadableContent, match="safely"):
+        document_content(laughs, _XLSX)
+
+
+def test_a_part_openpyxl_reads_as_xml_is_refused_when_it_is_not_xml(tmp_path: Path) -> None:
+    base = b.base_workbook(tmp_path / "base.xlsx")
+    junk = b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 10
+    for name in ("xl/styles.xml", "docProps/core.xml", _SHEET):
+        path = b.rebuild(base, tmp_path / "junk.xlsx", parts={name: junk})
+        assert ExcelParser().parse(path, "DOC-1", "RUN-1")["warnings"][0]["code"] == "workbook_unsafe", name
+    path = b.rebuild(base, tmp_path / "bin.xlsx", parts={"xl/strings.bin": junk},
+                     types=b.override("/xl/strings.bin", b.SHARED_STRINGS_TYPE))
+    assert ExcelParser().parse(path, "DOC-1", "RUN-1")["warnings"][0]["code"] == "workbook_unsafe"
+
+
+def test_xlsx_at_excels_own_limits_still_parses(tmp_path: Path) -> None:
+    cells = "".join(f'<c r="{_column(i)}1"><v>1</v></c>' for i in range(1, 16_385))
+    ok_text = "x" * 32_767
+    sheet = (f'{b.SHEET_OPEN}<sheetData><row r="1">{cells}</row>'
+             f'<row r="2"><c r="A2" t="inlineStr"><is><t>{ok_text}</t></is></c></row></sheetData></worksheet>')
+    base = b.base_workbook(tmp_path / "base.xlsx")
+    path = b.rebuild(base, tmp_path / "limits.xlsx", parts={_SHEET: sheet})
+    _check(path)  # no refusal at exactly the limits
+    assert ExcelParser().parse(path, "DOC-1", "RUN-1")["status"] in ("parsed", "partial")
+
+
+def _column(index: int) -> str:
+    from openpyxl.utils import get_column_letter
+
+    return get_column_letter(index)
+
+
+def test_a_pretty_printed_3000_row_sheet_still_parses(tmp_path: Path) -> None:
+    rows = "\n  ".join(f'<row r="{r}">\n    <c r="A{r}" t="inlineStr"><is><t>v{r}</t></is></c>\n  </row>' for r in range(1, 3001))
+    merges = "".join(f'<mergeCell ref="C{r}:D{r}"/>' for r in range(1, 3001))
+    sheet = (f'{b.SHEET_OPEN}\n<sheetPr><tabColor rgb="FF0000"/></sheetPr>\n<sheetData>\n  {rows}\n</sheetData>\n'
+             f"<mergeCells>{merges}</mergeCells>\n</worksheet>")
+    path = b.rebuild(b.base_workbook(tmp_path / "base.xlsx"), tmp_path / "pretty.xlsx", parts={_SHEET: sheet})
+    output = ExcelParser().parse(path, "DOC-1", "RUN-1")
+    assert output["status"] == "parsed"
+    assert len(output["text_blocks"]) == 3000
+
+
+def test_sheets_over_the_total_budget_are_refused(tmp_path: Path) -> None:
+    base = b.base_workbook(tmp_path / "base.xlsx")
+    sheet = lambda: b.repeat(b.SHEET_OPEN + "<sheetData>", '<row r="1"/>', 50 * MIB // 12, "</sheetData></worksheet>")  # noqa: E731
+    extra = {f"xl/worksheets/extra{i}.xml": sheet() for i in range(6)}  # 300 MiB of sheet XML
+    rels = "".join(b.relationship(f"rX{i}", "worksheet", f"worksheets/extra{i}.xml") for i in range(6))
+    sheets = "".join(f'<sheet name="X{i}" sheetId="{10 + i}" r:id="rX{i}"/>' for i in range(6))
+    path = b.rebuild(base, tmp_path / "many.xlsx", parts=extra, workbook_rels=rels,
+                     subs={"xl/workbook.xml": [("</sheets>", sheets.replace("r:id", f'xmlns:r="{b.REL_NS}" r:id') + "</sheets>")]})
+    output = ExcelParser().parse(path, "DOC-1", "RUN-1")
+    assert output["warnings"][0]["code"] == "workbook_too_large"
+    with pytest.raises(UnreadableContent, match="too large"):
+        document_content(path, _XLSX)
+
+
+def test_openpyxl_is_held_to_the_checked_parts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """If the replay of openpyxl's reader ever missed a part, openpyxl could not open it: the read fails closed."""
+
+    from backend.app.adapters.parsers import excel_parser
+
+    path = b.base_workbook(tmp_path / "base.xlsx")
+    real = excel_parser._openpyxl_parts
+
+    def missing_styles(archive: zipfile.ZipFile) -> dict[str, set[str]]:
+        roles = real(archive)
+        roles.pop("xl/styles.xml")
+        return roles
+
+    monkeypatch.setattr(excel_parser, "_openpyxl_parts", missing_styles)
+    output = ExcelParser().parse(path, "DOC-1", "RUN-1")
+    assert output["status"] == "failed" and output["warnings"][0]["code"] == "workbook_unsafe"
+
+
+def test_the_read_set_was_derived_from_openpyxl_3_1() -> None:
+    """``_openpyxl_parts`` replays openpyxl 3.1's ``ExcelReader.read``; a new openpyxl must be checked again."""
+
+    import openpyxl
+
+    assert openpyxl.__version__.startswith("3.1."), "re-derive excel_parser._openpyxl_parts for this openpyxl"
+
+
+# --- real files and real structures still pass --------------------------------------------------------------
+
+_EPA = Path(__file__).resolve().parents[4] / "reference-data/emission-factors/source/power_profiler_zipcode_tool_v14.2.xlsx"
+
+
+def test_the_epa_power_profiler_workbook_still_parses() -> None:
+    assert _EPA.exists()
+    with zipfile.ZipFile(_EPA) as archive:
+        assert "[trash]/0000.dat" in archive.namelist()  # Mac Excel's trash entry: not XML, never opened
+    assert "[trash]/0000.dat" not in _check(_EPA)
+    output = ExcelParser().parse(_EPA, "DOC-1", "RUN-1")
+    assert output["status"] == "parsed"
+    assert len(output["text_blocks"]) > 100_000
+
+
+_LEGACY_VML = ('<xml xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office">'
+               '<o:shapelayout v:ext="edit"><o:idmap v:ext="edit" data="1"/></o:shapelayout>'
+               '<v:shape id="_x0000_s1025" type="#_x0000_t202"><v:fill color2="#ffffe1"><br></v:shape></xml>')  # Excel's VML is not always well-formed
+
+
+def _everything_workbook(tmp_path: Path) -> Path:
+    """A workbook with comments and VML, an image, a chart, a table and merged cells on its sheet, a chartsheet
+    whose drawing has a chart and an image, a pivot table with 60 MiB of cache records, an external link, embedded
+    documents, a macro project, printer settings, a thumbnail, customXml and Mac Excel's ``[trash]``."""
+
+    base = b.base_workbook(tmp_path / "base.xlsx", chartsheet=True, rich=True)
+    with zipfile.ZipFile(base) as archive:
+        names = archive.namelist()
+        vml = next(n for n in names if n.endswith(".vml"))
+        chart_drawing = archive.read("xl/chartsheets/_rels/sheet1.xml.rels").decode().split('Target="/')[1].split('"')[0]
+        drawing_rels = chart_drawing.replace("drawings/", "drawings/_rels/") + ".rels"
+    pic = ('<absoluteAnchor><pos x="0" y="0"/><ext cx="9525" cy="9525"/><pic><nvPicPr><cNvPr id="3" name="Logo"/>'
+           '<cNvPicPr/></nvPicPr><blipFill><a:blip xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
+           f'xmlns:r="{b.REL_NS}" r:embed="rIdLogo"/></blipFill><spPr/></pic><clientData/></absoluteAnchor>')
+    pivot_table = ('<pivotTableDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" name="P1" '
+                   'cacheId="1" dataCaption="Values"><location ref="H1:I3" firstHeaderRow="1" firstDataRow="1" firstDataCol="1"/>'
+                   '</pivotTableDefinition>')
+    cache = ('<pivotCacheDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+             f'xmlns:r="{b.REL_NS}" r:id="rId1" recordCount="5000000"><cacheSource type="worksheet">'
+             '<worksheetSource ref="A1:B6" sheet="Data"/></cacheSource><cacheFields count="0"/></pivotCacheDefinition>')
+    external = ('<externalLink xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+                f'xmlns:r="{b.REL_NS}"><externalBook r:id="rId1"><sheetNames><sheetName val="Rates"/></sheetNames>'
+                '<sheetDataSet><sheetData sheetId="0"><row r="1"><cell r="A1"><v>0.42</v></cell></row></sheetData>'
+                "</sheetDataSet></externalBook></externalLink>")
+    workbook_refs = (f'</sheets><externalReferences><externalReference xmlns:r="{b.REL_NS}" r:id="rIdExt"/></externalReferences>')
+    rels = lambda body: f'<Relationships xmlns="{b.PKG_REL_NS}">{body}</Relationships>'  # noqa: E731
+    return b.rebuild(
+        base, tmp_path / "everything.xlsx",
+        parts={
+            vml: _LEGACY_VML,
+            "xl/media/logo.png": b.png(8),
+            "xl/pivotTables/pivotTable1.xml": pivot_table,
+            "xl/pivotTables/_rels/pivotTable1.xml.rels": rels(b.relationship("rId1", "pivotCacheDefinition", "../pivotCache/pivotCacheDefinition1.xml")),
+            "xl/pivotCache/pivotCacheDefinition1.xml": cache,
+            "xl/pivotCache/_rels/pivotCacheDefinition1.xml.rels": rels(b.relationship("rId1", "pivotCacheRecords", "pivotCacheRecords1.xml")),
+            "xl/pivotCache/pivotCacheRecords1.xml": b.repeat(f'<pivotCacheRecords xmlns="{b.MAIN_NS}">', "<r><n v=\"1\"/></r>", 60 * MIB // 17, "</pivotCacheRecords>"),
+            "xl/externalLinks/externalLink1.xml": external,
+            "xl/externalLinks/_rels/externalLink1.xml.rels": rels(b.relationship("rId1", "externalLinkPath", "file:///C:/rates.xlsx", external=True)),
+            "xl/embeddings/Microsoft_Excel_Worksheet.xlsx": b.workbook_bytes(),
+            "xl/embeddings/Microsoft_Word_Document.docx": (tmp_path / "embedded.docx").read_bytes() if (tmp_path / "embedded.docx").exists() else b.docx(tmp_path / "embedded.docx").read_bytes(),
+            "xl/embeddings/oleObject1.bin": b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + bytes(range(256)) * 40,
+            "xl/vbaProject.bin": b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + bytes(range(256)) * 100,
+            "xl/printerSettings/printerSettings1.bin": b"\x00\x01\x02" * 100,
+            "docProps/thumbnail.jpeg": b"\xff\xd8\xff\xe0" + bytes(range(256)) * 20,
+            "customXml/item1.xml": "<b:Sources xmlns:b=\"http://schemas.openxmlformats.org/officeDocument/2006/bibliography\"/>",
+            "[trash]/0000.dat": bytes(range(256)) * 18,
+        },
+        subs={
+            "xl/workbook.xml": [("</sheets>", workbook_refs),
+                                ("</workbook>", f'<pivotCaches><pivotCache xmlns:r="{b.REL_NS}" cacheId="1" r:id="rIdCache"/></pivotCaches></workbook>')],
+            chart_drawing: [("</wsDr>", pic + "</wsDr>")],
+            drawing_rels: [("</Relationships>", b.relationship("rIdLogo", "image", "/xl/media/logo.png") + "</Relationships>")],
+            "xl/worksheets/_rels/sheet1.xml.rels": [("</Relationships>", b.relationship("rIdPivot", "pivotTable", "/xl/pivotTables/pivotTable1.xml") + "</Relationships>")],
+        },
+        workbook_rels=b.relationship("rIdExt", "externalLink", "externalLinks/externalLink1.xml")
+        + b.relationship("rIdCache", "pivotCacheDefinition", "pivotCache/pivotCacheDefinition1.xml"),
+        types=b.override("/xl/externalLinks/externalLink1.xml", "application/vnd.openxmlformats-officedocument.spreadsheetml.externalLink+xml")
+        + '<Default Extension="bin" ContentType="application/vnd.ms-office.vbaProject"/>'
+        + '<Default Extension="jpeg" ContentType="image/jpeg"/><Default Extension="dat" ContentType="application/octet-stream"/>',
+    )
+
+
+def test_a_workbook_with_every_kind_of_part_still_parses(tmp_path: Path) -> None:
+    path = _everything_workbook(tmp_path)
+    parts = _parts(path)
+    # What openpyxl opens in read-only mode: the chartsheet and its drawing, chart and image; the external link.
+    assert parts["xl/chartsheets/sheet1.xml"] == {"xml"}
+    assert parts["xl/media/logo.png"] == {"bytes"}  # read as bytes for Pillow, never as XML
+    assert parts["xl/externalLinks/externalLink1.xml"] == {"xml"}
+    assert parts["xl/theme/theme1.xml"] == {"bytes"}
+    assert any(name.startswith("xl/charts/") for name in parts)
+    # What it never opens: so none of these need be XML, and none is scanned.
+    for never in ("xl/pivotCache/pivotCacheRecords1.xml", "xl/pivotTables/pivotTable1.xml", "xl/comments/comment1.xml",
+                  "xl/tables/table1.xml", "xl/embeddings/Microsoft_Excel_Worksheet.xlsx", "xl/vbaProject.bin",
+                  "[trash]/0000.dat", "docProps/app.xml", "docProps/thumbnail.jpeg"):
+        assert never not in parts, never
+    assert not any(name.endswith(".vml") for name in parts)
+    output = ExcelParser().parse(path, "DOC-1", "RUN-1")
+    assert output["status"] == "parsed"
+    assert {block["text"] for block in output["text_blocks"]} >= {"Metric", "m4"}
+    assert document_content(path, _XLSX)
+
+
+def test_unopened_entries_are_budgeted_by_size_alone(tmp_path: Path) -> None:
+    base = b.base_workbook(tmp_path / "base.xlsx")
+    elements = b.repeat("<a>", "<b/>", 2_000_000, "</a>")  # would fail the XML scan, but nothing opens it
+    path = b.rebuild(base, tmp_path / "unread.xlsx", parts={"customXml/item1.dat": elements, "xl/media/x.png": "<not xml"})
+    assert ExcelParser().parse(path, "DOC-1", "RUN-1")["status"] == "parsed"
+    huge = b.rebuild(base, tmp_path / "huge.xlsx",
+                     parts={f"xl/media/blank{i}.bin": b.repeat("", " " * 1024, 200 * 1024, "") for i in range(2)})
+    assert ExcelParser().parse(huge, "DOC-1", "RUN-1")["warnings"][0]["code"] == "workbook_too_large"  # 400 MiB
+
+
+def test_a_normal_xlsx_still_opens_and_a_non_zip_still_fails_as_before(tmp_path: Path) -> None:
+    good = b.base_workbook(tmp_path / "good.xlsx")
+    assert ExcelParser().parse(good, "DOC-1", "RUN-1")["status"] == "parsed"
+    junk = tmp_path / "junk.xlsx"
+    junk.write_bytes(b"not a zip")
+    assert ExcelParser().parse(junk, "DOC-1", "RUN-1")["warnings"][0]["code"] == "workbook_load_failed"
+
+
+# --- .docx: the parts the parser reads are scanned, whatever they are declared as; the rest is size only ----
+
+
+def test_docx_body_or_header_declared_as_an_image_is_still_scanned(tmp_path: Path) -> None:
+    runs = b.repeat(f"<w:document {NS}><w:body><w:p>", "<w:r/>", 1_200_000, "</w:p></w:body></w:document>")
+    body = b.docx(tmp_path / "body.docx", parts={"word/document.xml": runs}, document_type="image/png",
+                  types='<Default Extension="png" ContentType="image/png"/>')
+    header = b.docx(tmp_path / "header.docx", parts={"word/header1.png.xml": b.repeat(f"<w:hdr {NS}>", "<w:p/>", 1_200_000, "</w:hdr>")},
+                    types=b.override("/word/header1.png.xml", "image/png"))
+    for path in (body, header):
+        result = _parse_in_subprocess(path, "docx")
+        assert result["status"] == "failed" and result["code"] == "unreadable_docx", result
+        assert result["viewer"] != "shown"
+        assert result["growth"] < 200 * MIB, result
+
+
+def test_docx_with_an_embedded_chart_workbook_still_reads(tmp_path: Path) -> None:
+    chart = ('<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" '
+             f'xmlns:r="{b.REL_NS}"><c:chart/><c:externalData r:id="rId1"/></c:chartSpace>')
+    path = b.docx(
+        tmp_path / "chart.docx",
+        parts={
+            "word/charts/chart1.xml": chart,
+            "word/charts/_rels/chart1.xml.rels": f'<Relationships xmlns="{b.PKG_REL_NS}">'
+            + b.relationship("rId1", "package", "../embeddings/Microsoft_Excel_Worksheet.xlsx") + "</Relationships>",
+            "word/embeddings/Microsoft_Excel_Worksheet.xlsx": b.workbook_bytes(),
+            "word/media/image1.png": b.png(),
+            "word/embeddings/oleObject1.bin": b"\xd0\xcf\x11\xe0" + b"\x00\x01" * 1000,
+            "customXml/item1.dat": b.repeat("<a>", "<b/>", 1_200_000, "</a>"),  # not opened: size only
+        },
+        document_rels=b.relationship("rId5", "chart", "charts/chart1.xml"),
+        types=b.override("/word/charts/chart1.xml", "application/vnd.openxmlformats-officedocument.drawingml.chart+xml")
+        + '<Default Extension="xlsx" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"/>'
+        + '<Default Extension="png" ContentType="image/png"/>',
+    )
+    assert docx_text(path) == "Bill"
+    assert DocxParser().parse(path, "DOC-1", "RUN-1")["status"] != "failed"
+
+
+def test_docx_whose_body_is_not_well_formed_fails_as_before_not_as_unsafe(tmp_path: Path) -> None:
+    path = b.docx(tmp_path / "amp.docx", parts={"word/document.xml": f"<w:document {NS}><w:body><w:p><w:r><w:t>Gas & Electric</w:t></w:r></w:p></w:body></w:document>"})
+    with pytest.raises(DocxError, match="text could not be read"):
         docx_text(path)
-    ok = tmp_path / "ok.docx"
-    with zipfile.ZipFile(ok, "w") as archive:
-        archive.writestr("[Content_Types].xml", '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="png" ContentType="image/png"/></Types>')
-        archive.writestr("word/document.xml", f"<w:document {NS}><w:body><w:p><w:r><w:t>Bill</w:t></w:r></w:p></w:body></w:document>")
-        archive.writestr("word/media/image1.png", b"\x89PNG" + bytes(range(256)) * 100)
-        archive.writestr("word/embeddings/oleObject1.bin", b"\x00\x01" * 1000)
-    assert docx_text(ok) == "Bill"

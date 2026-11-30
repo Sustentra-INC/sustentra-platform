@@ -1,4 +1,10 @@
-"""Size budgets for zip-based Office files (.docx, .xlsx), checked before any part is read.
+"""Size budgets and an XML pre-scan for zip-based Office files (.docx, .xlsx), checked before the reader opens them.
+
+The rule: an entry is classified by what the reader will actually open as XML, never by its name, extension or
+declared content type. Every entry in that set is streamed through ``scan_part`` (it must be well-formed XML and
+within the caps); every other entry is only size-budgeted (``BinaryBudget``), because nothing ever opens it. The
+.xlsx set is computed in ``excel_parser`` from openpyxl's own resolution code; the .docx set is the parts the
+docx parser reads.
 
 A zip bomb is small on disk and huge once inflated: one deflated part can shrink a
 thousand-fold, and a parser that loads every part whole can be sent past the container's
@@ -7,12 +13,11 @@ directory's declared ``file_size``. ``zipfile`` stops reading a part at its decl
 so a header that understates a part cannot be used to slip past the check; it only
 truncates the part and fails its CRC.
 
-Nothing is read or inflated by these checks.
+The scan streams each part in 16 KiB chunks and keeps nothing, so no part is inflated into memory whole.
 """
 
 from __future__ import annotations
 
-import posixpath
 import zipfile
 from collections.abc import Callable
 from typing import Any
@@ -26,6 +31,10 @@ class ArchiveTooLarge(ValueError):
 
 class ArchiveUnsafe(ArchiveTooLarge):
     """The archive has content that cannot be read safely (not only a size), such as a DOCTYPE."""
+
+
+class ArchiveMalformed(ArchiveUnsafe):
+    """A part the reader opens as XML is not well-formed XML (whatever its name or declared content type)."""
 
 
 def check_budget(
@@ -74,6 +83,9 @@ def read_bounded(archive: zipfile.ZipFile, info: zipfile.ZipInfo, limit: int) ->
 MAX_ROW_CELLS = 16_384
 MAX_SHEET_ROWS = 1_048_576
 MAX_CELL_CHARS = 32_767
+# openpyxl holds a whole row's values at once. Excel would allow 16,384 cells of 32,767 characters (512M) in one
+# row; no real sheet comes near this, and a row this long is already about 100 MiB once openpyxl holds it.
+MAX_ROW_CHARS = 8 * 1024 * 1024
 MAX_SHARED_STRINGS = 2_000_000
 MAX_SHARED_STRING_CHARS = 100 * 1024 * 1024
 
@@ -89,17 +101,18 @@ _SCAN_FEED = 16 * 1024
 
 def scan_part(stream: Any, *, row_tag: str = "", cell_tag: str = "", is_sheet: bool = False,
               max_elements: int = MAX_OTHER_ELEMENTS, strict: bool = False) -> None:
-    """Stream one XML part through expat and refuse what openpyxl would hold in memory without limit: a row
-    over MAX_ROW_CELLS cells, more than MAX_SHEET_ROWS rows, a cell (or shared string) over MAX_CELL_CHARS
-    characters, too many elements it keeps whole, long text outside cells, or a single token (tag, attribute)
-    over MAX_PENDING_BYTES, which expat would buffer entire. Nothing is kept, so memory stays flat. A part that
-    is not well-formed is left to openpyxl to report."""
+    """Stream one XML part through expat and refuse what the reader would hold in memory without limit: a row
+    over MAX_ROW_CELLS cells or MAX_ROW_CHARS characters, more than MAX_SHEET_ROWS rows, a cell (or shared
+    string) over MAX_CELL_CHARS characters, too many elements it keeps whole, long text outside cells, a DOCTYPE,
+    or a single token (tag, attribute) over MAX_PENDING_BYTES, which expat would buffer entire. Nothing is kept,
+    so memory stays flat. With ``strict``, a part that is not well-formed XML is refused (``ArchiveUnsafe``);
+    without it, it is left to the reader to report."""
 
     from xml.parsers import expat
 
     generic = not row_tag  # no known row/cell structure: every element counts
     state = {"cells": 0, "rows": 0, "chars": 0, "in_cell": False, "other": 0, "in_cell_elements": 0,
-             "outside_text": 0, "run": 0, "all_chars": 0}
+             "outside_text": 0, "run": 0, "all_chars": 0, "row_chars": 0}
 
     def start(name: str, _attrs: Any) -> None:
         state["run"] = 0
@@ -107,6 +120,7 @@ def scan_part(stream: Any, *, row_tag: str = "", cell_tag: str = "", is_sheet: b
         if local == row_tag:
             state["rows"] += 1
             state["cells"] = 0
+            state["row_chars"] = 0
             if state["rows"] > MAX_SHEET_ROWS:
                 raise ArchiveTooLarge("The workbook has too many rows to read.")
         elif local == cell_tag:
@@ -138,6 +152,9 @@ def scan_part(stream: Any, *, row_tag: str = "", cell_tag: str = "", is_sheet: b
             raise ArchiveTooLarge("The workbook has too much text to read.")
         if state["in_cell"]:
             state["all_chars"] += len(data)
+            state["row_chars"] += len(data)
+            if is_sheet and state["row_chars"] > MAX_ROW_CHARS:
+                raise ArchiveTooLarge("A row of the workbook is too large to read.")
             if not is_sheet and state["all_chars"] > MAX_SHARED_STRING_CHARS:
                 raise ArchiveTooLarge("The workbook has too much shared-string text to read.")
             state["chars"] += len(data)
@@ -168,79 +185,39 @@ def scan_part(stream: Any, *, row_tag: str = "", cell_tag: str = "", is_sheet: b
         parser.Parse(b"", True)
     except expat.ExpatError as exc:
         if strict:  # an entry that is not well-formed XML is not read at all
-            raise ArchiveUnsafe("This file contains content that can't be read safely.") from exc
+            raise ArchiveMalformed("This file contains content that can't be read safely.") from exc
         return
 
 
-# --- the package map: what each entry is, from [Content_Types].xml and the .rels files ---------------------------
+# --- entries the reader never opens ---------------------------------------------------------------------------
 
-_TYPES_NS = "{http://schemas.openxmlformats.org/package/2006/content-types}"
-_RELS_NS = "{http://schemas.openxmlformats.org/package/2006/relationships}"
-# Relationship types of parts that are binary by nature, so a relationship to a non-XML entry is fine for them.
-_BINARY_RELATIONSHIPS = frozenset({"image", "vbaProject", "printerSettings", "oleObject", "thumbnail", "font"})
-MAX_PACKAGE_MAP_PART_BYTES = 4 * 1024 * 1024
+# An entry that no reader opens (media, embedded workbooks and documents, ``[trash]/*.dat``, ``vbaProject.bin``,
+# printer settings, thumbnails, fonts, pivot-cache records) cannot blow memory, whatever it holds, so it is never
+# required to be XML. It is still size-budgeted, so one upload cannot claim to hold gigabytes. Entries that a
+# reader loads whole as bytes but not as XML (a workbook's theme, an image a chartsheet's drawing shows) get the
+# tighter part cap.
+MAX_UNREAD_PART_BYTES = 256 * 1024 * 1024
+MAX_BYTES_PART_BYTES = 25 * 1024 * 1024
+MAX_BINARY_TOTAL_BYTES = 384 * 1024 * 1024
 
 
-class PackageMap:
-    """What every entry of an Office zip is. Built from ``[Content_Types].xml`` and every ``.rels`` file (each
-    scanned strictly first), so that no entry can hide from the XML scan by being renamed: an entry is exempt from
-    it only when it is clearly binary (``.bin``, or an image or font content type) AND no relationship points at
-    it as anything but a binary part. A relationship that names a worksheet, shared strings or a pivot cache's
-    records decides how that entry is read, whatever the entry is called."""
+class BinaryBudget:
+    """The running total of entries budgeted by size alone."""
 
-    def __init__(self, archive: zipfile.ZipFile) -> None:
-        from xml.etree import ElementTree
+    def __init__(self) -> None:
+        self.total = 0
 
-        self.defaults: dict[str, str] = {}
-        self.overrides: dict[str, str] = {}
-        self.targets: dict[str, set[str]] = {}  # resolved entry name -> relationship types (last path segment)
-        for info in archive.infolist():
-            name = info.filename
-            if name != "[Content_Types].xml" and not name.endswith(".rels"):
-                continue
-            if info.file_size > MAX_PACKAGE_MAP_PART_BYTES:
-                raise ArchiveTooLarge("A part of the file is too large to read.")
-            with archive.open(info) as stream:
-                scan_part(stream, strict=True)
-            try:
-                root = ElementTree.fromstring(read_bounded(archive, info, MAX_PACKAGE_MAP_PART_BYTES))
-            except ElementTree.ParseError as exc:
-                raise ArchiveUnsafe("This file contains content that can't be read safely.") from exc
-            if name == "[Content_Types].xml":
-                for node in root:
-                    if node.tag == f"{_TYPES_NS}Default":
-                        self.defaults[node.get("Extension", "").lower()] = node.get("ContentType", "")
-                    elif node.tag == f"{_TYPES_NS}Override":
-                        self.overrides[node.get("PartName", "").lstrip("/")] = node.get("ContentType", "")
-                continue
-            base = posixpath.dirname(posixpath.dirname(name))  # the part the .rels file belongs to
-            for node in root.iter(f"{_RELS_NS}Relationship"):
-                target = node.get("Target", "")
-                if node.get("TargetMode") == "External" or not target:
-                    continue
-                resolved = target.lstrip("/") if target.startswith("/") else posixpath.normpath(posixpath.join(base, target))
-                self.targets.setdefault(resolved, set()).add(node.get("Type", "").rsplit("/", 1)[-1])
+    def charge(self, info: zipfile.ZipInfo, *, read_as_bytes: bool = False) -> None:
+        limit = MAX_BYTES_PART_BYTES if read_as_bytes else MAX_UNREAD_PART_BYTES
+        if info.file_size > limit:
+            raise ArchiveTooLarge("A part of the file is too large to read.")
+        self.total += info.file_size
+        if self.total > MAX_BINARY_TOTAL_BYTES:
+            raise ArchiveTooLarge("The file is too large to read once unpacked.")
 
-    def content_type(self, name: str) -> str:
-        return self.overrides.get(name) or self.defaults.get(name.rsplit(".", 1)[-1].lower() if "." in name else "", "")
 
-    def kind(self, name: str) -> str:
-        """``sheet``, ``sst`` or ``pivot`` when a relationship (or, failing that, the usual name) says so, else ``""``."""
+def is_effective(archive: zipfile.ZipFile, info: zipfile.ZipInfo) -> bool:
+    """Whether ``info`` is the entry a read by name returns. A zip may repeat a name; ``ZipFile`` (and so every
+    reader) opens the last one, and the others are never read."""
 
-        types = self.targets.get(name, set())
-        if "worksheet" in types or (not types and name.startswith("xl/worksheets/")):
-            return "sheet"
-        if "sharedStrings" in types or (not types and name == "xl/sharedStrings.xml"):
-            return "sst"
-        if "pivotCacheRecords" in types or (not types and name.startswith("xl/pivotCache/pivotCacheRecords")):
-            return "pivot"
-        return ""
-
-    def exempt(self, name: str) -> bool:
-        """Clearly binary and read only as binary: size-budgeted, not scanned as XML."""
-
-        content_type = self.content_type(name)
-        binary = name.lower().endswith(".bin") or content_type.startswith("image/") or "font" in content_type
-        if not binary:
-            return False
-        return self.targets.get(name, set()) <= _BINARY_RELATIONSHIPS
+    return archive.getinfo(info.filename) is info
