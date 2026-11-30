@@ -233,10 +233,9 @@ def reason_of(missing: str | None) -> str:
     return HHV_IMPLAUSIBLE if missing == "hhv" else NO_FACTOR
 
 
-def hhv_problem(fuel: str, unit: str, value: float) -> str | None:
-    """None when a heat content (MMBtu per ``unit``) may drive a line's Eq. 2, else why not. The same check as a site HHV
-    on the Hub path (``stationary.check_site``): within 0.5x to 2x of the source's typical heat content for the fuel (a
-    Btu / MMBtu slip is not); with no typical figure to check against it cannot be taken."""
+def hhv_range(fuel: str, unit: str) -> tuple[float, float, float] | None:
+    """(low, high, typical): the heat content (MMBtu per ``unit``) a line's Eq. 2 may take for ``fuel``, from EPA's
+    typical figure and the band a site HHV is held to (``stationary.HHV_BAND``), or None with no figure to check."""
 
     from backend.app.services.calc_trace.stationary import HHV_BAND
 
@@ -248,12 +247,23 @@ def hhv_problem(fuel: str, unit: str, value: float) -> str | None:
     per = str(typical.get("unit", "")).split(" per ", 1)[-1]
     canonical = {"short ton": "short_ton", "scf": "scf", "gallon": "gal"}.get(per, per)
     if not typical.get("value") or canonical != unit:
+        return None
+    value = float(typical["value"])
+    return HHV_BAND[0] * value, HHV_BAND[1] * value, value
+
+
+def hhv_problem(fuel: str, unit: str, value: float) -> str | None:
+    """None when a heat content (MMBtu per ``unit``) may drive a line's Eq. 2, else why not. The same check as a site HHV
+    on the Hub path (``stationary.check_site``): within 0.5x to 2x of EPA's typical heat content for the fuel (a
+    Btu / MMBtu slip is not); with no typical figure to check against it cannot be taken."""
+
+    found = hhv_range(fuel, unit)
+    if found is None:
         return f"No reference heat content for {fuel} per {unit} to check {value:g} against."
-    low, high = (f * float(typical["value"]) for f in HHV_BAND)
+    low, high, typical = found
     if not low <= value <= high:
         return (f"A heat content of {value:g} MMBtu per {unit} is outside {low:g} to {high:g}, around the "
-                f"{typical['value']:g} EPA gives for {fuel}. Check the unit (MMBtu, not Btu), then enter it again "
-                "on a line calculated on another source, or choose another source.")
+                f"{typical:g} EPA gives for {fuel}. Check the unit (MMBtu, not Btu), then correct it on this line.")
     return None
 
 
@@ -317,5 +327,11 @@ def availability(source_id: str, fuel: str, unit: str, category: str = STATIONAR
 def issue(source_id: str, fuel: str, unit: str, why: str, missing: str, hhv: float | None = None) -> dict[str, Any]:
     """The open item of a line a source cannot calculate: the coded reason, what is missing, and the sources that can."""
 
-    return {"reason": reason_of(missing), "missing": missing, "ef_source": source_id, "fuel": fuel, "unit": unit, "message": why,
+    found = hhv_range(fuel, unit) if missing in ("hhv", "unit") else None
+    extra: dict[str, Any] = {}
+    if missing == "hhv" and hhv is not None:
+        extra["entered"] = hhv
+    if found is not None:
+        extra["expected_range"] = [found[0], found[1]]
+    return {**extra, "reason": reason_of(missing), "missing": missing, "ef_source": source_id, "fuel": fuel, "unit": unit, "message": why,
             "options": [s for s in SOURCE_IDS if s != source_id and availability(s, fuel, unit, hhv=hhv).available]}

@@ -166,3 +166,45 @@ def test_switching_back_follows_the_scope_so_a_later_methodology_change_moves_th
         again = client.post(f"{BASE}/{key}/choices/ef_source", json={"action": "choose", "option_id": CFR})
         assert again.status_code == 200 and again.json()["decision"]["value"] == "follow_scope"
     assert [a["metadata"]["action"] for a in rows.audit] == ["choose", "choose", "choose"]  # each with its audit event
+
+
+def test_a_line_blocked_on_an_implausible_heat_content_can_be_corrected_on_the_line(  # noqa: ANN001
+        act_as, rows: Rows, wired: FakeStore, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    """138 for 0.138 MMBtu per gallon (stored before the check, or by a hostile writer): the Subpart C line is blocked and
+    keeps its ``hhv`` input, with the expected range; the reviewer corrects it there and the figure appears."""
+
+    async def methodology(db: Any, engagement_id: Any) -> dict[str, Any]:  # noqa: ANN401
+        return {"s1": {"source_id": CFR, "origin": "methodology", "flag": None}, "s2": ef_source.default_scope("s2")}
+
+    monkeypatch.setattr(ef_source, "load_choice", methodology)
+    add_fuel(wired, "Distillate Fuel Oil No. 2", 1000, "gallon", "OIL")
+    act_as("org_member", ORG_A)
+    with TestClient(app) as client:
+        key = stationary(client, "distillate")["key"]
+        stream = "input|hhv|recomputed"
+        rows.events.append({"line_key": key, "stream": stream, "target": "input", "target_id": "hhv", "side": "recomputed",
+                            "seq": 1, "record": {"field_id": stream, "suggestion": None, "history": [], "decision": {
+                                "status": "edited", "value": 138.0, "unit": "MMBtu/gal", "reason": "bill",
+                                "kind": "reviewer_entered", "by": {"name": "Rev", "login": "r@x.test"},
+                                "at": "2026-11-26T10:00:00Z"}}})
+        blocked = client.get(LINES).json()
+        assert blocked["categories"]["stationary_combustion"] is None
+        assert [n["reason"] for n in blocked["needs_input"] if n["kind"] == "ef_source_choice"] == ["hhv_implausible"]
+        trace = client.get(f"{LINES}/lines/{key}/trace").json()["trace"]
+        hhv = trace["inputs"]["hhv"]
+        assert trace["state"] == "blocked" and hhv["decidable"] is True
+        assert "implausible" in hhv["source_hint"] and "0.069" in hhv["source_hint"] and "0.276" in hhv["source_hint"]
+        fixed = client.post(f"{BASE}/{key}/inputs/hhv/recomputed", json={
+            "action": "edit", "value": 0.138, "unit": "MMBtu/gal", "reason": "Btu slip: 0.138, not 138"})
+        assert fixed.status_code == 200, fixed.text
+        after = client.get(LINES).json()
+        assert not [n for n in after["needs_input"] if n["kind"] == "ef_source_choice"]
+        assert after["categories"]["stationary_combustion"]["total_co2e"] == pytest.approx(
+            10.20648 + 28 * 0.000414 + 265 * 0.0000828, rel=1e-12)
+        line = stationary(client, "distillate")
+        assert line["ef_source"]["id"] == CFR and line["decisions"]["applied"][0]["id"] == "hhv"
+        # and it can be cleared there too (revert, twice: back to the 138, then to nothing): the line asks again
+        for _ in range(2):
+            assert client.post(f"{BASE}/{key}/inputs/hhv/recomputed", json={"action": "revert"}).status_code == 200
+        reasons = [n["reason"] for n in client.get(LINES).json()["needs_input"] if n["kind"] == "ef_source_choice"]
+        assert reasons == ["no_factor_in_source"]

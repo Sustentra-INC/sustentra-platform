@@ -156,8 +156,9 @@ def mark_decidable(trace: LineTrace) -> None:
         # A fugitive line blocked on a GWP still has its working: its terms and missing component GWPs can be decided.
         if why is None and trace.panel == "fugitive" and fugitive.MIXED_FLAG in trace.flags:
             why = MIXED_REFRIGERANTS
-        if why is None and (mixed or (trace.state == "blocked" and (trace.panel not in ("fugitive", "steam")
-                                                                    or not trace.steps))):
+        heat = input_id == "hhv" and any(b.input_id == sources.CHOICE_ID for b in trace.blocking)  # BE-11e
+        if why is None and not heat and (mixed or (trace.state == "blocked" and (
+                trace.panel not in ("fugitive", "steam") or not trace.steps))):
             why = MIXED_RUNS if mixed else "this line has no working to calculate from"
         item.decidable, item.why_not = why is None, why
 

@@ -285,6 +285,7 @@ class _Builder:
         self.proposal = proposal
         self.line_decisions = line_decisions or {}
         self.decided: list[DecidedLine] = []
+        self._forced_records: dict[str, dict[str, Any]] = {}  # a decision POST's heat content, as if stored
         self._forced_source: dict[str, str] = {}  # a decision POST's pick, worked in the run that checks it
         self.setup_facilities: dict[str, dict[str, Any]] = {}  # Setup facility by anchor id (electricity's ZIP code)
         self.ref = ref
@@ -306,6 +307,14 @@ class _Builder:
         return {"value": factor.value, "source": factor.source}
 
     # --- one calculator run ---------------------------------------------------------------------
+    def heat_records(self, bucket: _Bucket) -> dict[str, dict[str, Any]] | None:
+        """The line's decisions, with the heat content a decision POST proposes in the run that checks it."""
+
+        key = bucket.line.key if bucket.line is not None else None
+        records = self.line_decisions.get(key) if key is not None else None
+        forced = self._forced_records.get(key) if key is not None else None
+        return {**(records or {}), **forced} if forced else records
+
     def line_source(self, bucket: _Bucket) -> str:
         """The emission factor source a stationary line is calculated on (BE-11e): the one a reviewer moved it to
         (``ef_source`` decision on the line, or the pick a decision POST is checking), else the scope's."""
@@ -344,7 +353,7 @@ class _Builder:
             item = calc.StationaryFuel(fuel, calc.Measure(quantity, base))
             if source != DEFAULT_SOURCE_ID:  # the GWP stays the engagement's (``self.ref``); the factors are the source's
                 item.source, item.source_id = emission_factor_source(source), source
-                hhv = ef_source.hhv_available(self.line_decisions.get(bucket.line.key) if bucket.line else None, base)
+                hhv = ef_source.hhv_available(self.heat_records(bucket), base)
                 if ef_source.availability(source, fuel, base, hhv=hhv).basis == "per_energy_eq2":
                     # no per-unit factor in the source: Eq. 2 on the line's heat content, with the per-MMBtu factors
                     item.heat_content = calc.Measure(float(hhv or 0), f"MMBtu per {base}")
@@ -395,7 +404,7 @@ class _Builder:
             except (calc.CalculationError, EmissionFactorNotFoundError, fuel_units.UnitError, KeyError):
                 flags.add("calculation_failed")  # the line stays, with what could be calculated
                 if family == "stationary" and source != DEFAULT_SOURCE_ID:
-                    hhv = ef_source.hhv_available(self.line_decisions.get(line.key) if (line := bucket.line) else None, sub[1])
+                    hhv = ef_source.hhv_available(self.heat_records(bucket), sub[1])
                     found = ef_source.availability(source, sub[0], sub[1], hhv=hhv)
                     if not found.available:  # never another source's factor in its place: the reviewer picks
                         issue = ef_source.issue(source, sub[0], sub[1], str(found.why), str(found.missing), hhv)
@@ -459,6 +468,11 @@ class _Builder:
             made = self.proposal.offer(line.key, build_trace(family, out, self._context(family, bucket, primary, out)))
             if made is not None:  # the decision POST's move, worked in as if it were stored
                 records = {**(records or {}), self.proposal.stream: made}
+                if family == "stationary" and self.proposal.stream == "input|hhv|recomputed" \
+                        and line.key not in self._forced_records:
+                    # a heat content moves a source's Eq. 2: the line is calculated again with it
+                    self._forced_records[line.key] = {self.proposal.stream: made}
+                    return self.assemble(bucket, float(out["consolidated_share_pct"]))
                 if family == "stationary" and self.proposal.stream == ef_source.STREAM \
                         and line.key not in self._forced_source:
                     # a source pick moves the line's factors, so the line is calculated again on it (its category
@@ -625,7 +639,7 @@ class _Builder:
             shown = (out or {}).get("ef_source") or {}
             context["ef_source"] = {"default": self.inputs.ef_source, "effective": shown.get("id", self.inputs.ef_source),
                                     "unit": run[1], "flag": shown.get("flag"),
-                                    "hhv": ef_source.hhv_available(records, run[1]), **({"issue": shown["issue"]} if shown.get("issue") else {})}
+                                    "hhv": ef_source.hhv_available(self.heat_records(bucket), run[1]), **({"issue": shown["issue"]} if shown.get("issue") else {})}
         group = bucket.groups.get(primary.sub) if family == "mobile" and primary is not None else None
         if group is not None and group.on_road:  # what a decided fuel economy is decided for (its stale basis)
             context["vehicle_group"] = (f"Vehicle group: {group.vehicle_type}, {group.factor_fuel_type}, "
