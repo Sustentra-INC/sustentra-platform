@@ -99,7 +99,7 @@ describe("scrolling to the selected value", () => {
       motion(reduce);
       render(<BackendPageView documentId="DOC" span={MARK.span!} marks={[MARK]} onPickMark={vi.fn()} />);
       fireEvent.load(await screen.findByRole("img"));
-      expect(scroll).toHaveBeenCalledWith(expect.objectContaining({ behavior }));
+      await waitFor(() => expect(scroll).toHaveBeenCalledWith(expect.objectContaining({ behavior })));
     });
 
     it(`jumps in a file${reduce ? " at once under reduced motion" : " smoothly otherwise"}`, async () => {

@@ -29,7 +29,10 @@ async function signIn(page: Page, loginPath: string, email: string): Promise<voi
   const sentAfter = new Date();
   await page.getByRole("button", { name: "Sign in" }).click();
   const code = await waitForOtp(email, sentAfter);
-  await page.getByLabel("6-digit code").fill(code); // submits itself at 6 digits
+  // Six boxes, "Digit 1" to "Digit 6": typing a digit moves to the next box, and the sixth submits.
+  for (const [i, digit] of [...code].entries()) {
+    await page.getByLabel(`Digit ${i + 1}`, { exact: true }).fill(digit);
+  }
 }
 
 test("provider -> org -> invited admin -> member invite", async ({ page }) => {
@@ -69,7 +72,7 @@ test("provider -> org -> invited admin -> member invite", async ({ page }) => {
     const link = await waitForLink(adminEmail, inviteSentAfter, "/invite/accept");
     await page.context().clearCookies(); // a different person from here on
     await page.goto(link);
-    await expect(page.getByText(`Join Smoke ${run}`)).toBeVisible();
+    await expect(page.getByText(`Invitation from Smoke ${run}`)).toBeVisible();
     await expect(page.getByLabel("Email")).toHaveValue(adminEmail);
     await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
     await page.getByLabel("Confirm password").fill(PASSWORD);

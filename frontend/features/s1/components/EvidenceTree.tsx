@@ -1,6 +1,9 @@
 "use client";
 
 import { ChevronRight, PanelsTopLeft, Plus } from "lucide-react";
+import { IconBuilding, IconDocument, IconExpandAll, IconCollapseAll, IconPlus, IconTrash } from "./icons";
+
+import { Dropdown } from "./Dropdown";
 import { useWindowedRows } from "../hooks/useWindowedRows";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 
@@ -35,6 +38,7 @@ import { useAssignTask } from "../../tasks/AssignTaskContext";
 import { ActionMenu } from "./ActionMenu";
 import { AiFacilityNote } from "./AiFacilityNote";
 import { ContainerStateSurface } from "./ContainerStateSurface";
+import { Dialog } from "./Dialog";
 
 /**
  * The Evidence page in backend mode: one tree, Scope > Category > fuel > calculation line, with the
@@ -107,7 +111,7 @@ export interface EvidenceTreeProps {
 type Dialog =
   | { kind: "move"; doc: TreeDocRow; from: string; section: string }
   | { kind: "newLine"; scope: string; category: string; level2: TreeLevel2 }
-  | { kind: "newFuel"; scope: string; category: TreeCategory }
+  | { kind: "newFuel"; scope: string; scopeLabel: string; category: TreeCategory }
   | { kind: "rename"; line: CalculationLine }
   | { kind: "renameFuel"; category: TreeCategory; level2: TreeLevel2 }
   /** `documents` is how many documents are under the fuel in the whole tree; null when that is not known. */
@@ -365,6 +369,33 @@ export function EvidenceTree(props: EvidenceTreeProps) {
     const rereadStatus: RereadState | null =
       local ?? (kept ? { typeId: kept.canonical_type_id, typeName: kept.type_name, status: kept.status === "failed" ? "failed" : "reading", message: kept.error ?? undefined } : null);
     const also = doc.also_in.map((key) => lineMap.get(key)).filter((l): l is CalculationLine => Boolean(l));
+    const menu = (
+      <ActionMenu
+        label={`Actions for ${doc.file_name}`}
+        isOpen={menuId === id}
+        onOpenChange={(o) => setMenuId(o ? id : null)}
+        entries={[
+          { label: "Open document", action: () => props.onOpenExtraction(doc.document_id), icon: <IconDocument size={16} /> },
+          ...(assign
+            ? [{
+                label: "Assign to…",
+                action: () =>
+                  assign({
+                    kind: "Document",
+                    label: doc.file_name,
+                    target: { kind: "document", item_id: doc.document_id },
+                    title: `Review ${doc.file_name}`,
+                  }),
+              }]
+            : []),
+          { label: "Move to…", disabled: !props.writesEnabled, action: () => setDialog({ kind: "move", doc, from, section }) },
+          ...(section === BLOCK_SUMMARY && folderList.length > 0 && props.onSetDocumentFolder
+            ? [{ label: "Move to folder…", disabled: !props.writesEnabled, action: () => setDialog({ kind: "folderOf", doc }) }]
+            : []),
+        ]}
+      />
+    );
+
     return (
       <div key={id} className={`s1-et-doc${section === BLOCK_SUMMARY ? " s1-et-doc--summary" : ""}`}>
         <button className="s1-doc-link" type="button" onClick={() => props.onOpenExtraction(doc.document_id)}>
@@ -427,30 +458,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
           ))}
         </span>
         <span className="s1-et-doc__vals">{docValues(doc, section)}</span>
-        <ActionMenu
-          label={`Actions for ${doc.file_name}`}
-          isOpen={menuId === id}
-          onOpenChange={(o) => setMenuId(o ? id : null)}
-          entries={[
-            { label: "Open document", action: () => props.onOpenExtraction(doc.document_id) },
-            ...(assign
-              ? [{
-                  label: "Assign to…",
-                  action: () =>
-                    assign({
-                      kind: "Document",
-                      label: doc.file_name,
-                      target: { kind: "document", item_id: doc.document_id },
-                      title: `Review ${doc.file_name}`,
-                    }),
-                }]
-              : []),
-            { label: "Move to…", disabled: !props.writesEnabled, action: () => setDialog({ kind: "move", doc, from, section }) },
-            ...(section === BLOCK_SUMMARY && folderList.length > 0 && props.onSetDocumentFolder
-              ? [{ label: "Move to folder…", disabled: !props.writesEnabled, action: () => setDialog({ kind: "folderOf", doc }) }]
-              : []),
-          ]}
-        />
+        {menu}
       </div>
     );
   }
@@ -477,7 +485,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
         actions={
           <>
             <button
-              className="s1-icon-tile"
+              className="s1-et-review-btn"
               type="button"
               aria-label={`Open data point review for ${lineTitle(line)}`}
               title="Open data point review"
@@ -492,7 +500,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
                 onOpenChange={(o) => setMenuId(o ? id : null)}
                 entries={[
                   { label: "Rename", action: () => setDialog({ kind: "rename", line }) },
-                  { label: "Delete", action: () => void openDelete(line, node.counts.documents) },
+                  { label: "Delete", action: () => void openDelete(line, node.counts.documents), danger: true, icon: <IconTrash size={16} />, separator: true },
                 ]}
               />
             ) : null}
@@ -553,7 +561,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
       <Fold key={id} id={id} depth={2} open={isOpen(id)} onToggle={toggle} title={category.label} counts={category.counts}>
         {category.level2s.map((l2) => level2Node(scope.scope, category, l2))}
         {props.writesEnabled && !filtered ? (
-          <button className="s1-et-add" type="button" onClick={() => setDialog({ kind: "newFuel", scope: scope.scope, category })}>
+          <button className="s1-et-add" type="button" onClick={() => setDialog({ kind: "newFuel", scope: scope.scope, scopeLabel: scope.label, category })}>
             <Plus aria-hidden /> New fuel
           </button>
         ) : null}
@@ -663,25 +671,27 @@ export function EvidenceTree(props: EvidenceTreeProps) {
     <div className="s1-et">
       <div className="s1-et-bar">
         {tab === "supporting" ? (
-          <label className="s1-et-facility">
-            <span>Facility</span>
-            <select value={facilityId ?? ""} onChange={(e) => changeFacility(e.target.value || null)} aria-label="Facility">
-              <option value="">All facilities</option>
-              {tree.facilities.map((f) => (
-                <option key={f.facility_id} value={f.facility_id}>
-                  {f.name}
-                </option>
-              ))}
-            </select>
-          </label>
+          <div className="s1-et-facility s1-et-facility--pill">
+            <span id="et-facility-label" className="s1-sr-only">Facility</span>
+            <IconBuilding size={16} aria-hidden />
+            <Dropdown
+              value={facilityId ?? ""}
+              onChange={(v) => changeFacility(v || null)}
+              options={[
+                { value: "", label: "All facilities" },
+                ...tree.facilities.map((f) => ({ value: f.facility_id, label: f.name })),
+              ]}
+              labelId="et-facility-label"
+            />
+          </div>
         ) : null}
         {tab === "supporting" ? props.viewSwitch : null}
         <span className="s1-et-bar__fold">
-          <button className="s1-linklike" type="button" onClick={() => setOpen(collectIds(tree))}>
-            Expand all
+          <button className="s1-et-fold-btn" type="button" aria-label="Expand all" onClick={() => setOpen(collectIds(tree))}>
+            <IconExpandAll size={16} aria-hidden />
           </button>
-          <button className="s1-linklike" type="button" onClick={() => setOpen([])}>
-            Collapse all
+          <button className="s1-et-fold-btn" type="button" aria-label="Collapse all" onClick={() => setOpen([])}>
+            <IconCollapseAll size={16} aria-hidden />
           </button>
         </span>
       </div>
@@ -718,6 +728,14 @@ export function EvidenceTree(props: EvidenceTreeProps) {
 
       {tab === "supporting" ? (
         <>
+          <div className="s1-et-supp__head">
+            <h2 className="s1-sr-only">Supporting evidence</h2>
+            <div className="s1-et-supp__legend" aria-hidden>
+              <span className="s1-et-supp__leg-item s1-et-supp__leg-item--accepted">Accepted</span>
+              <span className="s1-et-supp__leg-item s1-et-supp__leg-item--review">To review</span>
+              <span className="s1-et-supp__leg-item s1-et-supp__leg-item--blocked">Blocked</span>
+            </div>
+          </div>
           {tree.facilities.length === 0 ? (
             <p className="s1-et-none s1-et-nofac">
               No calculation lines yet. Add your facilities in Setup and each fuel gets one line per facility.{" "}
@@ -1112,6 +1130,7 @@ function Fold({
             {countOnly ? null : (
               <span
                 className="s1-ws-gr__pct"
+                data-pct={counts.pct_accepted}
                 title={`${counts.accepted} of ${counts.values} values accepted${counts.issues ? `, ${counts.issues} with issues` : ""}`}
               >
                 {wholePercent(counts.pct_accepted)}% accepted
@@ -1129,37 +1148,6 @@ function Fold({
 }
 
 /* =============================== dialogs =============================== */
-
-/** A window that closes on Escape and puts the cursor in its first field. */
-function Dialog({ title, onClose, busy = false, children }: { title: string; onClose: () => void; busy?: boolean; children: ReactNode }) {
-  const box = useRef<HTMLDivElement>(null);
-  const close = useRef(onClose);
-  const working = useRef(busy);
-  useEffect(() => {
-    close.current = onClose;
-    working.current = busy;
-  });
-  useEffect(() => {
-    box.current?.querySelector<HTMLElement>("input, select, textarea, button:not([disabled])")?.focus();
-    const onKey = (e: KeyboardEvent) => {
-      // While a request is running the window stays: closing it would hide the answer (and let the user switch
-      // engagement before it lands).
-      if (e.key === "Escape" && !working.current) close.current();
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, []);
-  return (
-    <div className="s1-modal-scrim">
-      <div className="s1-modal" role="dialog" aria-modal="true" aria-label={title} ref={box}>
-        <div className="s1-modal__head">
-          <h2>{title}</h2>
-        </div>
-        {children}
-      </div>
-    </div>
-  );
-}
 
 function useSubmit(onError: OnError) {
   const [busy, setBusy] = useState(false);
@@ -1256,7 +1244,7 @@ function MoveDialog({
   }
 
   return (
-    <Dialog title="Move to…" onClose={onCancel} busy={busy}>
+    <Dialog title="Move to…" onClose={onCancel} closeDisabled={busy}>
       <p className="s1-modal__note">
         Moves {doc.file_name} from {placeLabel(from)}. Only this placement moves; the document stays where else it is used.
       </p>
@@ -1325,7 +1313,7 @@ function MoveDialog({
           {confirming ? "Confirm move" : "Move"}
         </button>
         )}
-        <button className="s1-linklike" type="button" onClick={confirming ? () => setConfirming(false) : onCancel}>
+        <button className="s1-button" type="button" onClick={confirming ? () => setConfirming(false) : onCancel}>
           {confirming ? "Back" : "Cancel"}
         </button>
       </div>
@@ -1350,7 +1338,7 @@ function FolderMoveDialog({
   const [to, setTo] = useState(current);
   const { busy, error, run } = useSubmit(onError);
   return (
-    <Dialog title="Move to folder…" onClose={onCancel} busy={busy}>
+    <Dialog title="Move to folder…" onClose={onCancel} closeDisabled={busy}>
       <label className="s1-modal__field">
         <span>Move {doc.file_name} to</span>
         <select value={to} disabled={busy} onChange={(e) => setTo(e.target.value)} aria-label="Folder">
@@ -1373,7 +1361,7 @@ function FolderMoveDialog({
         <button className="s1-button s1-button--pri" type="button" disabled={busy || to === current} onClick={() => void run(() => onMove(to || null))}>
           Move
         </button>
-        <button className="s1-linklike" type="button" disabled={busy} onClick={onCancel}>
+        <button className="s1-button" type="button" disabled={busy} onClick={onCancel}>
           Cancel
         </button>
       </div>
@@ -1419,11 +1407,14 @@ function NewLineDialog({
   // A line this fuel already has at that anchor (a new fuel is checked by the server).
   const exists =
     ready && !isFuel && tree.lines.some((l) => l.category === category && l.level2 === dialog.level2.level2 && l.anchor_id === chosen!.id);
-  const title = isFuel ? `New fuel in ${dialog.category.label}` : `New calculation line in ${dialog.level2.label}`;
+  const title = isFuel ? "New fuel" : `New calculation line in ${dialog.level2.label}`;
+
+  const dialogIcon = isFuel ? <IconPlus size={18} /> : undefined;
+  const dialogContext = isFuel ? `${dialog.scopeLabel} · ${dialog.category.label}` : undefined;
 
   if (anchors.length === 0) {
     return (
-      <Dialog title={title} onClose={onCancel} busy={busy}>
+      <Dialog title={title} icon={dialogIcon} context={dialogContext} onClose={onCancel} closeDisabled={busy}>
         <p className="s1-modal__note">
           {mobile ? "Add a vehicle group in Setup first. A line needs a vehicle group to sit on." : "Add a facility in Setup first. A line needs a facility to sit on."}
         </p>
@@ -1433,7 +1424,7 @@ function NewLineDialog({
               Open Setup
             </button>
           ) : null}
-          <button className="s1-linklike" type="button" onClick={onCancel}>
+          <button className="s1-button" type="button" onClick={onCancel}>
             Cancel
           </button>
         </div>
@@ -1442,11 +1433,11 @@ function NewLineDialog({
   }
 
   return (
-    <Dialog title={title} onClose={onCancel} busy={busy}>
+    <Dialog title={title} icon={dialogIcon} context={dialogContext} onClose={onCancel} closeDisabled={busy}>
       {isFuel ? (
         <label className="s1-modal__field">
           <span>Fuel name</span>
-          <input className="s1-inline-input" value={fuel} onChange={(e) => setFuel(e.target.value)} />
+          <input className="s1-inline-input" value={fuel} placeholder="e.g. Fuel oil" onChange={(e) => setFuel(e.target.value)} />
         </label>
       ) : null}
       {company ? null : (
@@ -1463,7 +1454,7 @@ function NewLineDialog({
         </label>
       )}
       <label className="s1-modal__field">
-        <span>Line name (optional)</span>
+        <span>Line name <span className="s1-optional">Optional</span></span>
         <input className="s1-inline-input" value={name} placeholder={chosen?.label ?? ""} onChange={(e) => setName(e.target.value)} />
       </label>
       {exists ? (
@@ -1499,7 +1490,7 @@ function NewLineDialog({
         >
           {isFuel ? "Add fuel" : "Add line"}
         </button>
-        <button className="s1-linklike" type="button" disabled={busy} onClick={onCancel}>
+        <button className="s1-button" type="button" disabled={busy} onClick={onCancel}>
           Cancel
         </button>
       </div>
@@ -1535,7 +1526,7 @@ function TextDialog({
   const text = value.trim();
   const problem = text && text !== initial ? (check?.(text) ?? null) : null;
   return (
-    <Dialog title={title} onClose={onCancel} busy={busy}>
+    <Dialog title={title} onClose={onCancel} closeDisabled={busy}>
       <label className="s1-modal__field">
         <span>{label}</span>
         <input
@@ -1560,7 +1551,7 @@ function TextDialog({
         <button className="s1-button s1-button--pri" type="button" disabled={!text || text === initial || Boolean(problem) || busy} onClick={() => void run(() => onSubmit(text))}>
           {action}
         </button>
-        <button className="s1-linklike" type="button" disabled={busy} onClick={onCancel}>
+        <button className="s1-button" type="button" disabled={busy} onClick={onCancel}>
           Cancel
         </button>
       </div>
@@ -1585,7 +1576,7 @@ function ConfirmDialog({
 }) {
   const { busy, error, run } = useSubmit(onError);
   return (
-    <Dialog title={title} onClose={onCancel} busy={busy}>
+    <Dialog title={title} onClose={onCancel} closeDisabled={busy}>
       <p className="s1-modal__note">{body}</p>
       {error ? (
         <p className="s1-modal__note" role="alert">
@@ -1596,7 +1587,7 @@ function ConfirmDialog({
         <button className="s1-button s1-button--pri" type="button" disabled={busy} onClick={() => void run(onConfirm)}>
           {action}
         </button>
-        <button className="s1-linklike" type="button" disabled={busy} onClick={onCancel}>
+        <button className="s1-button" type="button" disabled={busy} onClick={onCancel}>
           Cancel
         </button>
       </div>

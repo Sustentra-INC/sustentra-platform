@@ -58,7 +58,8 @@ describe("the stylesheet's tablet rules", () => {
   });
 
   it("lets a request's state and buttons wrap in a narrow column", () => {
-    expect(css).toMatch(/\.s1-req-state__row \{[^}]*flex-wrap: wrap/);
+    // The restyle stacks the state pill over who acted, and gives Resolve and the row menu their own column.
+    expect(css).toMatch(/\.s1-req-state \{[^}]*flex-direction: column[^}]*min-width: 0/);
   });
 
   it("keeps an Evidence row's title, percent and actions on one row", () => {
