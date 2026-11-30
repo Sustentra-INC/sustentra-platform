@@ -29,7 +29,7 @@ MASS_UNIT, CO2E_UNIT = "mt", "mtCO₂e"
 DISPLAY_UNITS = {"t": MASS_UNIT, "t CO2e": CO2E_UNIT}
 BLOCK_PREFIX = "results.gas."
 TOTAL_BLOCK = "results.gas_total"
-SCOPE_NAME = {"s1": "Scope 1", "s2": "Scope 2", "s3": "Scope 3"}
+SCOPE_NAME = {"s1": "Scope 1", "s2": "Scope 2", "s3": "Scope 3", "biogenic": "Biogenic (outside scopes)"}
 
 
 def share_adjusted(mass_t: dict[str, float], gas_co2e_t: dict[str, float], share_pct: float,
