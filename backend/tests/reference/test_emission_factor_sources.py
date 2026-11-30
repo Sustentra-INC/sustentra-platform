@@ -431,7 +431,7 @@ def _ef_citations(result) -> dict[str, str]:
     for step in result.lines[0].steps:
         ef = step.inputs.get("EF") or step.inputs.get("EF1")
         if ef is not None:
-            out[step.label.split(" ")[0]] = ef.source
+            out[step.label.split(" ")[0]] = ef["source"]
     return out
 
 
