@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import time
 import tracemalloc
 import zipfile
 from pathlib import Path
@@ -306,3 +307,144 @@ def test_a_pretty_printed_real_sheet_with_many_known_elements_still_parses(tmp_p
     from backend.app.adapters.parsers.excel_parser import _check_workbook_budget
 
     _check_workbook_budget(path.read_bytes())
+
+
+# --- every part is scanned, and a hard-limited child process is the backstop ---------------------------------
+
+def _xlsx_with_parts(tmp_path: Path, parts: dict, name: str) -> Path:
+    path = tmp_path / name
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
+        archive.writestr("[Content_Types].xml", "<Types/>")
+        archive.writestr("xl/workbook.xml", "<workbook/>")
+        for part, chunks in parts.items():
+            with archive.open(part, "w", force_zip64=True) as handle:
+                for chunk in chunks:
+                    handle.write(chunk.encode())
+    return path
+
+
+def _repeat(head: str, unit: str, count: int, tail: str):
+    yield head
+    block = unit * 65_536
+    for _ in range(count // 65_536 + 1):
+        yield block
+    yield tail
+
+
+def test_ten_million_empty_shared_strings_are_refused(tmp_path: Path) -> None:
+    path = _xlsx_with_parts(tmp_path, {"xl/sharedStrings.xml": _repeat("<sst>", "<si/>", 10_400_000, "</sst>")}, "si.xlsx")
+    status, code, growth = _parse_in_subprocess(path)
+    assert (status, code) == ("failed", "workbook_too_large") and growth < 200 * MIB
+
+
+def test_a_styles_part_full_of_unknown_elements_is_refused(tmp_path: Path) -> None:
+    path = _xlsx_with_parts(tmp_path, {"xl/styles.xml": _repeat("<styleSheet>", "<b/>", 12_900_000, "</styleSheet>")}, "styles.xlsx")
+    assert path.stat().st_size < 200 * 1024
+    status, code, growth = _parse_in_subprocess(path)
+    assert (status, code) == ("failed", "workbook_too_large") and growth < 200 * MIB
+
+
+def test_a_chartsheet_with_sixty_million_elements_is_refused(tmp_path: Path) -> None:
+    path = _xlsx_with_parts(
+        tmp_path, {"xl/chartsheets/sheet1.xml": _repeat("<chartsheet>", "<b/>", 60_000_000, "</chartsheet>")}, "chart.xlsx")
+    status, code, growth = _parse_in_subprocess(path)
+    assert (status, code) == ("failed", "workbook_too_large") and growth < 200 * MIB
+
+
+def test_every_xml_part_gets_the_same_scan(tmp_path: Path) -> None:
+    from backend.app.adapters.parsers.excel_parser import WorkbookUnsafe, _check_workbook_budget
+
+    for part in ("[Content_Types].xml", "xl/_rels/workbook.xml.rels", "xl/drawings/drawing1.xml", "xl/theme/theme1.xml",
+                 "docProps/core.xml", "xl/externalLinks/externalLink1.xml"):
+        path = _xlsx_with_parts(tmp_path, {part: ['<!DOCTYPE x [<!ENTITY a "a">]><r/>']}, "p.xlsx")
+        with pytest.raises(WorkbookUnsafe):
+            _check_workbook_budget(path.read_bytes())
+    path = _xlsx_with_parts(tmp_path, {"xl/drawings/drawing1.xml": _repeat("<d>", "<x/>", 1_200_000, "</d>")}, "d.xlsx")
+    from backend.app.adapters.parsers.excel_parser import WorkbookTooLarge
+
+    with pytest.raises(WorkbookTooLarge):  # over the 4 MiB budget for an ordinary part
+        _check_workbook_budget(path.read_bytes())
+
+
+def test_the_child_process_backstop_stops_a_parse_the_scan_would_have_refused(tmp_path: Path, monkeypatch) -> None:
+    """Switch the scan off: openpyxl now really tries to load 12.9M unknown elements in the child, which dies at its
+    memory limit (Linux, RLIMIT_AS) or at the wall-clock limit (elsewhere) and is answered as too large."""
+
+    import sys
+
+    from backend.app.adapters.parsers import excel_parser
+
+    openpyxl = pytest.importorskip("openpyxl")
+    real = tmp_path / "base.xlsx"
+    workbook = openpyxl.Workbook()
+    workbook.active.append(["a", 1])
+    workbook.save(real)
+    path = tmp_path / "backstop.xlsx"  # a real workbook whose styles part is swapped for the bomb
+    with zipfile.ZipFile(real) as source, zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as target:
+        for info in source.infolist():
+            if info.filename != "xl/styles.xml":
+                target.writestr(info.filename, source.read(info))
+        with target.open("xl/styles.xml", "w", force_zip64=True) as handle:
+            for chunk in _repeat('<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="1"><font>',
+                                 "<b/>", 12_900_000, "</font></fonts></styleSheet>"):
+                handle.write(chunk.encode())
+    monkeypatch.setattr(excel_parser, "_check_workbook_budget", lambda data: None)
+    if sys.platform != "linux":
+        monkeypatch.setattr(excel_parser, "CHILD_TIMEOUT_SECONDS", 3)  # RLIMIT_AS is not enforced here
+    started = time.perf_counter()
+    output = ExcelParser().parse(path, "DOC-1", "RUN-1")
+    elapsed = time.perf_counter() - started
+    assert output["status"] == "failed" and output["warnings"][0]["code"] == "workbook_too_large"
+    assert elapsed < 30
+
+
+def test_a_real_workbook_goes_through_the_child_and_comes_back_whole(tmp_path: Path) -> None:
+    openpyxl = pytest.importorskip("openpyxl")
+    workbook = openpyxl.Workbook()
+    workbook.active.title = "Bills"
+    workbook.active.append(["Fuel", "Quantity"])
+    workbook.active.append(["Natural gas", 28100.5])
+    path = tmp_path / "real.xlsx"
+    workbook.save(path)
+    via_child = ExcelParser().parse(path, "DOC-1", "RUN-1")
+    in_process = ExcelParser().parse_in_process(path, "DOC-1", "RUN-1")
+    assert via_child["status"] == "parsed"
+    assert {**via_child, "created_at": None} == {**in_process, "created_at": None}
+
+
+def test_the_child_adds_a_fraction_of_a_second_per_workbook(tmp_path: Path) -> None:
+    openpyxl = pytest.importorskip("openpyxl")
+    workbook = openpyxl.Workbook()
+    workbook.active.append(["a", 1])
+    path = tmp_path / "small.xlsx"
+    workbook.save(path)
+    ExcelParser().parse(path, "DOC-1", "RUN-1")  # warm the file cache
+    started = time.perf_counter()
+    ExcelParser().parse(path, "DOC-1", "RUN-1")
+    isolated = time.perf_counter() - started
+    started = time.perf_counter()
+    ExcelParser().parse_in_process(path, "DOC-1", "RUN-1")
+    in_process = time.perf_counter() - started
+    print(f"child adds {isolated - in_process:.2f}s")
+    assert isolated - in_process < 3
+
+
+def test_docx_with_millions_of_empty_runs_is_refused_with_bounded_memory(tmp_path: Path) -> None:
+    path = tmp_path / "runs.docx"
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
+        with archive.open("word/document.xml", "w", force_zip64=True) as handle:
+            for chunk in _repeat(f"<w:document {NS}><w:body><w:p>", "<w:r/>", 2_000_000, "</w:p></w:body></w:document>"):
+                handle.write(chunk.encode())  # 12 MiB: first over the byte budget, then (at 1.5M) the element cap
+    tracemalloc.start()
+    try:
+        with pytest.raises(DocxError):
+            docx_text(path)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < 200 * MIB
+    small = tmp_path / "small.docx"
+    with zipfile.ZipFile(small, "w") as archive:
+        archive.writestr("word/document.xml", f"<w:document {NS}><w:body><w:p>" + "<w:r/>" * 1_200_000 + "</w:p></w:body></w:document>")
+    with pytest.raises(DocxError, match="too large"):  # under the byte budget, over the element cap
+        docx_text(small)

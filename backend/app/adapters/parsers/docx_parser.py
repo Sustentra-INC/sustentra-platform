@@ -13,18 +13,26 @@ header-part zip bomb is small on disk and huge once inflated), and refused unrea
 
 from __future__ import annotations
 
+import io
 import zipfile
 from pathlib import Path
 from xml.etree import ElementTree
 
 from backend.app.adapters.parsers.base import build_failed_parser_output, build_warning
-from backend.app.adapters.parsers.zip_budget import ArchiveTooLarge, check_budget, read_bounded
+from backend.app.adapters.parsers.zip_budget import (
+    ArchiveTooLarge,
+    ArchiveUnsafe,
+    check_budget,
+    read_bounded,
+    scan_part,
+)
 from backend.app.adapters.parsers.text_parser import TextParser
 
 PARSER_NAME = "docx_parser"
 _W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 _MAX_PART_BYTES = 8 * 1024 * 1024
 MAX_DOCX_TEXT_BYTES = 10 * 1024 * 1024  # uncompressed body, header and footer parts together
+_MAX_ELEMENTS = 1_000_000  # per part: about 100 MB once ElementTree holds them
 _MAX_HEADER_FOOTER_PARTS = 200  # three of each per section; the byte budget is what stops a bomb
 
 
@@ -44,6 +52,7 @@ def _read_part(archive: zipfile.ZipFile, name: str) -> bytes | None:
     data = read_bounded(archive, info, _MAX_PART_BYTES)
     if b"<!DOCTYPE" in data[:4096].upper():
         raise DocxError("The Word document declares a DOCTYPE, which is not accepted.")
+    scan_part(io.BytesIO(data), max_elements=_MAX_ELEMENTS)  # ElementTree keeps every element: bound them first
     return data
 
 
@@ -106,6 +115,8 @@ def docx_text(path: Path) -> str:
                 part = _read_part(archive, name)
                 if part:
                     lines.extend(_lines(part))
+    except ArchiveUnsafe as exc:
+        raise DocxError("The Word document contains content that can't be read safely.") from exc
     except ArchiveTooLarge as exc:
         raise DocxError("The Word document is too large to read.") from exc
     except zipfile.BadZipFile as exc:
