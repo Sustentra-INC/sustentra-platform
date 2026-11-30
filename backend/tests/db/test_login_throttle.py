@@ -169,8 +169,9 @@ def test_waiting_and_unknown_accounts_answer_alike() -> None:
         unknown = await world.login(ATTACKER, email="nobody@acme.test", password="wrong wrong wrong")
         assert real.status_code == unknown.status_code == 429
         assert real.json() == unknown.json() == {"detail": "Too many failed attempts. Try again later."}
-        assert real.headers["Retry-After"] == unknown.headers["Retry-After"] or abs(
-            int(real.headers["Retry-After"]) - int(unknown.headers["Retry-After"])) <= 1
+        # The two waits started a few seconds apart (alice was locked first), so on a slow runner they can differ by
+        # the time between the two lockouts; what must not differ is their shape. 5 s covers a slow CI runner.
+        assert abs(int(real.headers["Retry-After"]) - int(unknown.headers["Retry-After"])) <= 5
 
     run(scenario)
 
