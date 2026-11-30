@@ -150,7 +150,9 @@ def test_removing_a_vehicle_group_never_drops_its_documents() -> None:
     after = tree([])  # the group is removed in Setup
     assert mine not in {line["key"] for line in after["lines"]}
     unassigned = {row["document_id"] for row in after["blocks"]["supporting"]["unassigned"]}
-    assert unassigned == {"M1", "M2"}  # both still listed, in Unassigned supporting evidence
+    assert unassigned == {"M2"}  # M2's move to the removed line shows in Unassigned supporting evidence ...
+    general = _general_docs(after, "mobile")
+    assert general == ["M1"]  # ... and M1 (category known, no line any more) is in Mobile combustion's General (BE-15h)
     assert after["set_aside"] == []
 
 
@@ -210,7 +212,8 @@ def test_a_record_with_a_category_but_no_anchor_is_unassigned_supporting_evidenc
     store.add_document("ODD", "CT-S1-FUELQTY", [_gas(plant="Unknown Site")])
     store.add_document("PROC", "CT-S1-PROCACT", [{"production_quantity": (9, "t")}])
     tree = _tree(store)
-    assert {d["document_id"] for d in tree["blocks"]["supporting"]["unassigned"]} == {"ODD", "PROC"}
+    assert {d["document_id"] for d in tree["blocks"]["supporting"]["unassigned"]} == {"PROC"}  # no category known
+    assert _general_docs(tree, "stationary") == ["ODD"]  # BE-15h: category known, no facility: that General
     assert _lines_with_docs(tree) == {}
 
 
@@ -340,7 +343,8 @@ def test_default_lines_per_vehicle_group_and_user_lines_are_marked() -> None:
     assert by_key["s1:stationary:propane:fac-kc01"]["created_by_user"] is True
     assert by_key["s1:mobile:diesel-fuel:vg-yard-equipment"]["created_by_user"] is False
     # two diesel groups: the record has no anchor
-    assert [d["document_id"] for d in tree["blocks"]["supporting"]["unassigned"]] == ["M1"]
+    assert [d["document_id"] for d in tree["blocks"]["supporting"]["unassigned"]] == []
+    assert _general_docs(tree, "mobile") == ["M1"]  # BE-15h
 
 
 def test_a_reviewers_line_that_duplicates_a_system_line_is_the_system_line() -> None:
@@ -624,6 +628,15 @@ def _rows(tree: dict, target: str) -> list[dict]:
             for ln in lv["lines"] if ln["line"]["key"] == target for d in ln["documents"]]
 
 
+def _general_rows(tree: dict, category: str) -> list[dict]:
+    return next(c for scope in tree["blocks"]["supporting"]["scopes"] for c in scope["categories"]
+                if c["category"] == category)["general"]["documents"]
+
+
+def _general_docs(tree: dict, category: str) -> list[str]:
+    return [d["document_id"] for d in _general_rows(tree, category)]
+
+
 def test_a_document_moved_to_a_deleted_line_can_be_moved_back_out() -> None:
     gone = "s1:stationary:propane:fac-kc01"
     moves = [{"from": GAS_KC, "to": gone}]
@@ -645,7 +658,10 @@ def test_a_document_with_a_real_unassigned_placement_and_an_unknown_line_placeme
     tree = _tree(store, {"MIX": {"placements": moves}})
     rows = tree["blocks"]["supporting"]["unassigned"]
     assert [(r["document_id"], r["values"], r["flags"], r["placement_from"]) for r in rows] == [
-        ("MIX", 12, ["unknown_line"], cl.SUPPORTING_UNASSIGNED)]  # one row: both records
+        ("MIX", 6, ["unknown_line"], cl.SUPPORTING_UNASSIGNED)]  # the record moved to the gone line
+    general = _general_rows(tree, "stationary")  # BE-15h: the other (no facility) is in General
+    assert [(r["document_id"], r["values"], r["flags"], r["placement_from"]) for r in general] == [
+        ("MIX", 6, ["placed_by_category"], "stationary:general")]
     moves.append({"from": cl.SUPPORTING_UNASSIGNED, "to": GAS_STL})
     tree = _tree(store, {"MIX": {"placements": moves}})
     assert tree["blocks"]["supporting"]["unassigned"] == []
@@ -659,7 +675,7 @@ def test_file_documents_is_the_one_pure_filing_function() -> None:
         [("A", "CT-S1-FUELQTY", [kc, nothing]), ("B", None, []), ("C", "CT-GHG-WORKBOOK", [])],
         {"A": {"placements": [{"from": GAS_KC, "to": "s1:stationary:coal:fac-x"}]}}, {GAS_KC})
     assert [(s.target, sorted(s.records), s.flags) for s in filed["A"]] == [
-        (cl.SUPPORTING_UNASSIGNED, [0, 1], ["unknown_line"])]
+        ("stationary:general", [1], ["placed_by_category"]), (cl.SUPPORTING_UNASSIGNED, [0], ["unknown_line"])]
     assert [s.target for s in filed["B"]] == [cl.BLOCK_UNASSIGNED] and [s.target for s in filed["C"]] == [cl.BLOCK_SUMMARY]
 
 

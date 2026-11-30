@@ -35,6 +35,7 @@ from backend.app.domain import fuel_units
 from backend.app.domain.refrigerants import find_refrigerant
 from backend.app.reference.emission_factor_loader import EmissionFactorNotFoundError, EmissionFactorReference
 from backend.app.services import calculation_lines as cl
+from backend.app.services import category_lock
 from backend.app.services import emissions_calculator as calc
 from backend.app.services.calc_trace import (
     Decided, build_trace, decided_trace, electricity, fugitive, stationary, steam,
@@ -859,7 +860,7 @@ def file_records(ref: EmissionFactorReference, records: list[ReviewedRecord], in
         by_document.setdefault(record.document_id, []).append(record)
     filed = cl.file_documents(
         ((doc, recs[0].canonical_type_id, [placements[id(r)] for r in recs]) for doc, recs in by_document.items()),
-        decisions, set(known))
+        decisions, set(known), category_lock.locked_set(settings))
     slot_of: dict[int, cl.Slot] = {}
     for doc, slots in filed.items():
         for slot in slots:

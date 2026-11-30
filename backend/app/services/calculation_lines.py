@@ -711,9 +711,18 @@ class Slot:
     flags: list[str] = field(default_factory=list)
 
 
-def document_slots(canonical_type_id: str | None, placements: list[RecordPlacement]) -> list[Slot]:
+PLACED_BY_CATEGORY = "placed_by_category"  # BE-15h: the record is in its category's General (no line yet)
+CATEGORY_LOCKED_FLAG = "category_locked"  # BE-15h: the record's category is locked, so it is not filed in it
+
+
+def document_slots(canonical_type_id: str | None, placements: list[RecordPlacement],
+                   locked: frozenset[str] = frozenset()) -> list[Slot]:
     """A document's default slots. No type yet: Block 2. A summary type: Block 1. Otherwise one
-    slot per line its records map to, and one for the records that map to none."""
+    slot per line its records map to, and the others at the deepest level known (BE-15h): a record
+    with a category but no line goes to that category's General (``placed_by_category``: General
+    feeds no calculation, so no number moves); a record whose category is in ``locked`` (BE-14) is
+    never filed in it: it goes to unassigned supporting evidence, flagged ``category_locked``; one
+    with no category at all goes to unassigned supporting evidence."""
 
     everything = set(range(len(placements)))
     if not canonical_type_id:
@@ -722,8 +731,15 @@ def document_slots(canonical_type_id: str | None, placements: list[RecordPlaceme
         return [Slot(BLOCK_SUMMARY, everything)]
     slots: dict[str, Slot] = {}
     for index, placement in enumerate(placements):
-        slots.setdefault(placement.line_key or SUPPORTING_UNASSIGNED, Slot(placement.line_key or SUPPORTING_UNASSIGNED)
-                         ).records.add(index)
+        target, flags = placement.line_key, []
+        if target is None:
+            if placement.category and placement.category in locked:
+                target, flags = SUPPORTING_UNASSIGNED, [CATEGORY_LOCKED_FLAG]
+            elif placement.category:
+                target, flags = general_target(placement.category), [PLACED_BY_CATEGORY]
+            else:
+                target = SUPPORTING_UNASSIGNED
+        slots.setdefault(target, Slot(target, flags=flags)).records.add(index)
     return list(slots.values()) or [Slot(SUPPORTING_UNASSIGNED)]
 
 
@@ -752,7 +768,9 @@ def apply_placements(slots: list[Slot], overrides: Any, known_lines: set[str] | 
         if not isinstance(source, str) or not isinstance(target, str) or source == target:
             continue
         moving = list(out) if source == ALL_PLACES else [
-            s for s in out if s.target == source or _effective(s, known) == source]
+            s for s in out if s.target == source or _effective(s, known) == source
+            or (source == SUPPORTING_UNASSIGNED and PLACED_BY_CATEGORY in s.flags)]  # BE-15h: a move saved before
+        # General became the default still moves the document from where the system now files it
         if not moving:
             continue
         stay = [s for s in out if s not in moving]
@@ -849,14 +867,15 @@ def merge_slots(slots: list[Slot]) -> list[Slot]:
 
 
 def file_documents(documents: Iterable[tuple[str, str | None, list[RecordPlacement]]],
-                   decisions: dict[str, dict[str, Any]], known_lines: set[str]) -> dict[str, list[Slot]]:
+                   decisions: dict[str, dict[str, Any]], known_lines: set[str],
+                   locked: frozenset[str] = frozenset()) -> dict[str, list[Slot]]:
     """Where each document is filed: ``(document id, canonical type id, its records' default
     placements)`` in, the effective slots out (default slots, then the reviewer's ``placements``
     from the document decision, then unknown lines to unassigned, one slot per place)."""
 
     out: dict[str, list[Slot]] = {}
     for document_id, canonical_type_id, placements in documents:
-        default = document_slots(canonical_type_id, placements)
+        default = document_slots(canonical_type_id, placements, locked)
         moved = apply_placements(default, (decisions.get(document_id) or {}).get("placements"), known_lines)
         out[document_id] = merge_slots([resolve_target(slot, known_lines) for slot in moved])
     return out

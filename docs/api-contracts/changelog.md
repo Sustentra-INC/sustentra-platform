@@ -1,5 +1,9 @@
 # Changelog
 
+## BE-15h: partly placed bills go to their category's General
+
+No route is new or renamed. No field is new; two values are. In `GET …/evidence-tree`, a document row's `flags` can now hold `placed_by_category` and `category_locked`. Where a document is filed by default changes: a record whose category is known (from its document type, or biogenic from its fuel) but whose line is not (no fuel, or no facility or vehicle group) is filed in that category's General (`<category>:general`) with `placed_by_category`, where it used to go to `supporting:unassigned`. A record with no category stays in unassigned. A record whose category is locked (BE-14) is never filed in that category: it goes to unassigned with `category_locked`. A saved move whose `from` is `supporting:unassigned` still applies to such a document. General feeds no calculation, so no number, total, open item or `uncounted_values` entry changes. See [locked-categories.md](locked-categories.md) for the lock.
+
 ## BE-11a: stationary combustion panel shape
 
 No route is new or renamed. Additive, stationary lines only (nothing existing changes, nothing is rounded). `GET …/recalculation` and `GET …/recalculation/lines/{line_key}/trace`: `results.share_adjusted` (`mass_t`, `co2e_t` per gas in the order CH4, N2O, CO2, and `biogenic_co2_t`); trace results blocks `results.gas.<gas>.mass`, `results.gas.<gas>.co2e` and `results.gas_total`; `TraceBlock.display_name` (the total is named "Total mtCO₂e of <facility or vehicle> / <fuel> / <scope>"); `Column.display_unit` and `trace.result.display_unit` (`mt`, `mtCO₂e`); `TraceInput.depends_on` and `Choice.depends_on` (`method`, `ef_source`, `gwp_set`, `share`) for the Methodology purple. Category, scope and roll-up totals are unchanged (BE-11b). See [verification.md](verification.md#get-apiv1engagementsengagement_idrecalculationlinesline_keytrace). Tagged `[merging]`.
