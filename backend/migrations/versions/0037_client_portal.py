@@ -13,7 +13,7 @@ Down: refuses to run while any client user exists (their memberships, sessions a
 pointing at a role the old schema forbids); remove or convert them first.
 
 Revision ID: 0037_client_portal
-Revises: 0035_request_file_placement
+Revises: 0036_audit_logs_engagement_id
 Create Date: 2026-11-28
 """
 
@@ -25,8 +25,8 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "0037_client_portal"
-# 0035 is staging's head today. Re-point to 0036 (activity log, #396) when it merges.
-down_revision: str | None = "0035_request_file_placement"
+# Follows 0036 (activity log, #396).
+down_revision: str | None = "0036_audit_logs_engagement_id"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

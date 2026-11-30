@@ -255,6 +255,9 @@ def test_invite_accept_sign_in_list_thread_reply_upload() -> None:
     # the audit trail: ids only
     for event, count in (("client_invited", 1), ("client_reply_added", 1), ("client_upload", 1)):
         assert audit_count(event) == count, event
+    # every one belongs to the engagement, so the activity feed finds it
+    assert rows("SELECT count(*) AS n FROM audit_logs WHERE event_type IN ('client_invited', 'client_reply_added', "
+                "'client_upload') AND engagement_id = $1", uuid.UUID(engagement))[0]["n"] == 3
     events = rows("SELECT metadata::text AS m FROM audit_logs WHERE event_type IN "
                   "('client_invited', 'client_reply_added', 'client_upload')")
     blob = " ".join(e["m"] for e in events)
