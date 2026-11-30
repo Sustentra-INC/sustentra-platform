@@ -4,6 +4,7 @@ For the frontend developer. This is the contract for every route the staging bac
 
 ## How to use this book
 
+0. For the screen-by-screen list of calls, start with [screens.md](screens.md).
 1. Find your screen in the [index](#index). Each file lists every route that screen calls, in the order the screen uses them.
 2. [flows.md](flows.md) has the main sequences as numbered call lists (sign in, open an engagement, upload and review, sign-off, requests, comments, activity). Read the flow for your screen first.
 3. Each route gives: who may call it, parameters, request body, response, every error status with its `detail`, side effects, idempotency, and UI notes. JSON examples show real field names and types; ids and times are illustrative.
@@ -31,6 +32,7 @@ Text shown to users says "Sustentra's AI", never a model or vendor name. Some re
 | [members-and-invites.md](members-and-invites.md) | Org users, invites (with `engagement_ids`), engagement members, member directory, org settings |
 | [tasks-and-notifications.md](tasks-and-notifications.md) | Tasks and the notification bell |
 | [provider-admin.md](provider-admin.md) | Sustentra staff: organizations and spend |
+| [screens.md](screens.md) | Screen by screen: every endpoint each screen needs, with frontend wiring status, and the routes no screen uses |
 | [flows.md](flows.md) | End-to-end call sequences |
 | [frontend-integration.md](frontend-integration.md) | After the demo-site merge: open design calls, contract mismatches, wiring left |
 | [changelog.md](changelog.md) | What changed in this book |

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-11-30: screen-by-screen guide
+
+Added [screens.md](screens.md): every screen's endpoints in sidebar order, with the frontend wiring status of each call, and the 18 routes no screen uses (all 154 routes are accounted for). Docs only. It notes that PR #396 (engagement activity log) is merged on staging; the other pages still tag those two routes `[merging: PR #396]`.
+
 ## 2026-11-29: first version
 
 The first complete contract book, written from the code on `origin/staging` (head `bcbc1e30`, which includes #395) and from three open PRs checked against their branches. Docs only; no application code changed.
