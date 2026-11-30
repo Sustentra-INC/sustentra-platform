@@ -255,7 +255,7 @@ def test_failures_look_identical_and_wrong_password_counts() -> None:
     assert row["failed_login_count"] == 1
 
 
-def test_five_failures_lock_then_correct_password_gets_429_until_unlocked(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_five_failures_start_a_wait_then_correct_password_gets_429_until_it_ends(monkeypatch: pytest.MonkeyPatch) -> None:
     clock = Clock(monkeypatch)
 
     async def scenario(client: Any, sent: list[tuple[str, str]]) -> None:
@@ -270,7 +270,7 @@ def test_five_failures_lock_then_correct_password_gets_429_until_unlocked(monkey
 
     run(scenario)
     events = [r["event_type"] for r in asyncio.run(_admin("SELECT event_type FROM audit_logs ORDER BY created_at"))]
-    assert events.count("account_locked") == 1
+    assert events.count("login_throttled") == 1 and "account_locked" not in events
 
 
 def test_suspended_user_or_org_cannot_log_in() -> None:

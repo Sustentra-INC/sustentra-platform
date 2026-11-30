@@ -84,6 +84,7 @@ def test_0018_down_and_up_returns_a_parked_run_to_the_queue() -> None:
             "0035_request_file_placement",
             "0036_audit_logs_engagement_id",
             "0037_client_portal",
+            "0038_login_throttle",
         )
         fetch("TRUNCATE s1_processing_runs")
         fetch("TRUNCATE users, organizations CASCADE")

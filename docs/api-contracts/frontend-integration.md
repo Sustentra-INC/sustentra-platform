@@ -103,3 +103,10 @@ Demo materiality surviving a reload is demo state by design, so there's nothing 
 - About 60 CSS classes match no markup.
 - `app/error.tsx` is unstyled.
 - Setup tabs (if they return) need tabpanel roles and arrow keys.
+
+## 7. Sign-in throttle (backend PR for security sweep M2/M4), for Debo
+
+- The org audit log (`frontend/features/admin/AuditLog.tsx`) needs a label for the new event `login_throttled` (for example "Sign-in paused"). `account_locked` is no longer written (keep the old label for existing rows). The engagement activity log already lists `login_throttled` as an event no engagement owns.
+- `Retry-After` on a sign-in `429` is now the exact wait in seconds: show "Try again in N minutes" from it.
+- The code screen must not promise 3 fresh tries after "Resend code": a challenge ends after 3 wrong codes in all, resends included. After that, send the user back to step 1.
+- A `429` on the password step can also mean the user's wrong-code budget is spent (only shown after the right password). The body is the same: `Too many failed attempts. Try again later.`

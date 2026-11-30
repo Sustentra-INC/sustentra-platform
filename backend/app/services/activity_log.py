@@ -122,7 +122,7 @@ EVENT_LABELS: dict[str, str] = {
 # Events no engagement owns: they are never in an engagement's log (sign-in, organisation and user administration).
 # Listed so the test that finds every event type in the code can tell "left out on purpose" from "forgotten".
 NOT_ENGAGEMENT_EVENTS = frozenset({
-    "login_fail", "account_locked", "login_password_ok", "login_success", "otp_fail", "otp_resend_expired",
+    "login_fail", "account_locked", "login_throttled", "login_password_ok", "login_success", "otp_fail", "otp_resend_expired",
     "otp_resent", "logout", "password_reset_requested", "password_reset",
     "org_created", "org_updated", "org_suspended", "org_activated", "org_settings_updated",
     "user_invited", "user_invite_resent", "users_bulk_invited", "invite_accepted", "user_role_changed",
