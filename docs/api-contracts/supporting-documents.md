@@ -214,7 +214,7 @@ Each document's latest run. The one call the workspace polls while reads are in 
 
 Reads now and answers with the pipeline's result (always inline). Kept for local tools; **prefer `processing-runs`**. Body: `{ "canonical_type_id_override": null, "include_optional": true, "include_deprecated": false, "persist_run": true }`. Errors: `400`, `404 Document not found.`, `409` (still being read), `422` (the document could not be read: sentence for the user), `500`.
 
-A large workbook read in part `[merging: RD-2]`: an `.xlsx` past the reader's caps (300,000 filled cells, 3,000,000 table cells, 20,000,000 characters of cell text) is read up to the cap. Its `parser_output` then has `"status": "partial"` and three additive keys, present only on such a read:
+A large workbook read in part `[merging: RD-2]`: an `.xlsx` past the reader's caps (300,000 filled cells, 3,000,000 table cells counted up to each row's last filled cell, 20,000,000 slots of the padded table, 20,000,000 characters of cell text) is read up to the cap. Its `parser_output` then has `"status": "partial"` and three additive keys, present only on such a read:
 
 ```json
 { "partial": true,
@@ -222,7 +222,7 @@ A large workbook read in part `[merging: RD-2]`: an `.xlsx` past the reader's ca
   "skipped_counts": { "sheets": 0, "rows": 125001, "cells": 1500012 } }
 ```
 
-`cells` are filled cells, `rows` the rows holding at least one, `sheets` the sheets holding at least one (`skipped_counts.sheets` counts sheets none of whose cells was read). `skipped_counts` is `null` when the rest could not be counted (a damaged part, or more than 10,000,000 cells to count). The run's `status` is `partial` (never `completed`) and its `warnings` carry the existing "Read in part" note: `"ai_read_in_part: Read in part: 1,500,012 filled cells (125,001 rows) not read because the workbook is too large to read whole."` (an `.xls` past its own caps gets `"ai_read_in_part: Read in part: the end of the workbook not read because the workbook is too large to read whole."`). The same warning and `partial` status reach `processing-runs` through the stored pipeline run. A workbook under the caps reads exactly as before.
+`cells` are filled cells, `rows` the rows holding at least one, `sheets` the sheets holding at least one (`skipped_counts.sheets` counts sheets none of whose cells was read). `skipped_counts` is `null` when the rest could not be counted (a damaged part, or more than 10,000,000 cells to count). The run's `status` is `partial` (never `completed`) and its `warnings` carry the existing "Read in part" note: `"ai_read_in_part: Read in part: 1,500,012 filled cells (125,001 rows) not read because the workbook is too large to read whole."` (without counts, as for an `.xls` past its own caps, the note says where reading stopped: `"ai_read_in_part: Read in part: the rows after row 50,000 of sheet 'Meter reads' not read because the workbook is too large to read whole."`, or "the rest of sheet 'X' and the sheets after it", or "the sheets after the first 100"). The same warning and `partial` status reach `processing-runs` through the stored pipeline run. A workbook under the caps reads exactly as before.
 
 ### GET /api/v1/documents/{document_id}/extraction-result/latest  `[live on staging]`
 
