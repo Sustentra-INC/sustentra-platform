@@ -6200,3 +6200,16 @@ button.s1-sch-bar:focus-visible { outline: var(--focus-ring); outline-offset: va
 .s1-et-supp .s1-et-doc { background: var(--sf-sunken); min-height: var(--et-doc-row-min-h); }
 .s1-et-supp .s1-et-doc--new { background: var(--arrival-row-bg); }
 
+/* Verification and calculation-line tables: the difference reads on one line, number and note in one chip, like the demo. */
+.s1-cp-diffcell { flex-direction: row; align-items: center; justify-content: flex-end; gap: 0; white-space: nowrap; }
+.s1-cp-diffcell > .s1-cp-sr { position: static; width: auto; height: auto; overflow: visible; clip: auto; white-space: pre; }
+.s1-cp-diffcell > .s1-cp-diffnote { font-size: inherit; white-space: nowrap; }
+.s1-cp-diffcell > .s1-vw-delta:not(.s1-vw-delta--zero) { border-start-end-radius: 0; border-end-end-radius: 0; padding-inline-end: 0; }
+.s1-cp-diffcell > .s1-vw-delta:not(.s1-vw-delta--zero) ~ :is(.s1-cp-sr, .s1-cp-diffnote) {
+  padding-block: 0.1rem; color: var(--state-blocking-fg); background: var(--state-blocking-bg);
+}
+.s1-cp-diffcell > .s1-vw-delta:not(.s1-vw-delta--zero) ~ .s1-cp-diffnote { padding-inline-end: 0.45rem; border-start-end-radius: var(--state-chip-radius); border-end-end-radius: var(--state-chip-radius); }
+.s1-cp-diffcell > .s1-vw-delta--below ~ :is(.s1-cp-sr, .s1-cp-diffnote) { color: var(--state-open-fg); background: var(--state-open-bg); }
+/* The facility · unit cell wraps (as on the demo) so the one-line difference leaves room for the Examined and note columns. */
+.s1-cp-lines td:nth-child(2) { min-width: 8rem; }
+.s1-cp-lines td:nth-child(2) .s1-vw-rowbtn { white-space: normal; text-align: left; }
