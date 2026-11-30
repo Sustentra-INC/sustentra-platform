@@ -1,7 +1,7 @@
 "use client";
 
 import { ChevronRight, PanelsTopLeft, Plus } from "lucide-react";
-import { IconBuilding, IconDocument, IconExpandAll, IconCollapseAll, IconPlus, IconTrash } from "./icons";
+import { IconBuilding, IconDocument, IconExpandAll, IconCollapseAll, IconPlus, IconTag, IconTrash } from "./icons";
 
 import { Dropdown } from "./Dropdown";
 import { useWindowedRows } from "../hooks/useWindowedRows";
@@ -158,7 +158,7 @@ export function EvidenceTabs({ tab, onTabChange }: { tab: EvidenceTab; onTabChan
     window.requestAnimationFrame(() => document.getElementById(`s1-et-tab-${TABS[to].id}`)?.focus());
   }
   return (
-    <div className="s1-ws-factabs" role="tablist" aria-label="Evidence" onKeyDown={onKey}>
+    <div className="s1-ws-factabs s1-ws-factabs--page" role="tablist" aria-label="Evidence" onKeyDown={onKey}>
       {TABS.map((t) => (
         <button
           key={t.id}
@@ -451,7 +451,12 @@ export function EvidenceTree(props: EvidenceTreeProps) {
               Couldn&apos;t place the document. {placeProblem.message}
             </span>
           ) : null}
-          {section === BLOCK_UNASSIGNED ? <span>{processingText(doc.processing_status)}</span> : null}
+          {section === BLOCK_UNASSIGNED ? (
+            <span className="s1-et-uncard__pill">
+              <span aria-hidden className="s1-et-uncard__dot" />
+              {processingText(doc.processing_status)}
+            </span>
+          ) : null}
           {rereadStatus ? (
             rereadStatus.status === "failed" ? (
               <span role="alert">
@@ -802,6 +807,8 @@ export function EvidenceTree(props: EvidenceTreeProps) {
           tag="Company-prepared, not source evidence"
           counts={tree.blocks.summary_counts}
           countOnly
+          className="s1-et-node--sumrow"
+          icon={<IconDocument size={20} />}
         >
           {summaryBody()}
           {foldersOn && props.writesEnabled && !filtered ? (
@@ -814,14 +821,22 @@ export function EvidenceTree(props: EvidenceTreeProps) {
 
       {tab === "supporting" ? (
         <>
+        <section className="s1-et-supp" aria-labelledby="et-supp-title">
+          {/* The demo's card frame (title, legend, column headers) around the same rows. W-08's dots stay on the scopes. */}
           <div className="s1-et-supp__head">
-            {/* PR 1 kept staging's tabs, so there is no visible "Supporting evidence" header to carry W-08's dot: the scopes under it do. */}
-            <h2 className="s1-sr-only">Supporting evidence</h2>
+            <h2 id="et-supp-title" className="s1-et-supp__title">Supporting evidence</h2>
             <div className="s1-et-supp__legend" aria-hidden>
               <span className="s1-et-supp__leg-item s1-et-supp__leg-item--accepted">Accepted</span>
               <span className="s1-et-supp__leg-item s1-et-supp__leg-item--review">To review</span>
               <span className="s1-et-supp__leg-item s1-et-supp__leg-item--blocked">Blocked</span>
             </div>
+          </div>
+          <div className="s1-et-supp__cols" aria-hidden>
+            <span className="s1-et-supp__col-title">Data point</span>
+            <span className="s1-et-supp__col-docs">Documents</span>
+            <span className="s1-et-supp__col-bar" />
+            <span className="s1-et-supp__col-pct">Accepted</span>
+            <span className="s1-et-supp__col-act" />
           </div>
           {tree.facilities.length === 0 ? (
             <p className="s1-et-none s1-et-nofac">
@@ -855,6 +870,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
               {supporting.unassigned.length ? docList(supporting.unassigned, SUPPORTING_UNASSIGNED) : <p className="s1-et-none">Nothing here.</p>}
             </Fold>
           ) : null}
+        </section>
         </>
       ) : null}
 
@@ -869,6 +885,8 @@ export function EvidenceTree(props: EvidenceTreeProps) {
           subtitle="System could not identify these"
           counts={tree.blocks.unassigned_counts}
           countOnly
+          className="s1-et-node--uncard"
+          icon={<IconTag size={17} />}
         >
           {unassigned.length ? docList(unassigned, BLOCK_UNASSIGNED) : <p className="s1-et-none">Nothing here.</p>}
         </Fold>
@@ -1189,6 +1207,8 @@ function Fold({
   counts,
   countOnly,
   actions,
+  className,
+  icon,
   children,
 }: {
   id: string;
@@ -1204,13 +1224,18 @@ function Fold({
   /** Document count only: no bar, no percent (these documents have no values to accept). */
   countOnly?: boolean;
   actions?: ReactNode;
+  /** A look only (the demo's card frames): the fold works the same. */
+  className?: string;
+  /** A decorative icon tile before the title (aria-hidden). */
+  icon?: ReactNode;
   children?: ReactNode;
 }) {
   return (
-    <section className={`s1-et-node s1-et-node--d${depth}${open ? " is-open" : ""}`}>
+    <section className={`s1-et-node s1-et-node--d${depth}${open ? " is-open" : ""}${className ? ` ${className}` : ""}`}>
       <div className="s1-et-head">
         <button className="s1-et-toggle" type="button" aria-expanded={open} onClick={() => onToggle(id)}>
           <ChevronRight className="s1-et-caret" aria-hidden />
+          {icon ? <span className="s1-et-icon" aria-hidden>{icon}</span> : null}
           <span className="s1-et-title">
             {title}
             {dot ? <NewDot /> : null}
