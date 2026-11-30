@@ -6,6 +6,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 
 import { SetupScreen, clientContacts, materialityFromInput, unusedLogin } from "../components/SetupScreen";
 import { engagementConfig } from "../fixtures/engagementConfig";
+import { engagementToBackend } from "../api/engagements";
 import type { EngagementConfig } from "../types";
 import type { InScopeField } from "../types/scope";
 
@@ -136,15 +137,29 @@ describe("Engagement setup: client contacts", () => {
 });
 
 describe("Engagement setup: team", () => {
-  it("edits Initial (upper case, three letters at most) and Title, and keeps the login", () => {
+  it("edits Initial (letters only, upper case, four at most, saved as the API's initials) and Title, and keeps the login", () => {
     const { last } = setup();
     const team = card(/^Engagement team/);
     const initial = within(team).getAllByRole("textbox", { name: "Initial" })[3];
     expect(initial).toHaveValue("LC");
-    fireEvent.change(initial, { target: { value: "lchx" } });
+    fireEvent.change(initial, { target: { value: "lc.h1xy" } });
     fireEvent.change(within(team).getAllByRole("textbox", { name: "Title" })[3], { target: { value: "Associate" } });
-    expect(last().engagementTeam?.[3]).toEqual({ name: "L. Chen", login: "lchen", initial: "LCH", title: "Associate" });
+    expect(last().engagementTeam?.[3]).toEqual({ name: "L. Chen", login: "lchen", initials: "LCHX", initialsDerived: false, title: "Associate" });
     expect(within(team).getAllByRole("textbox", { name: "Title" })[0]).toHaveValue("Engagement Manager");
+  });
+
+  it("shows and keeps the server's initials, sending them back as initials with the entry's id", () => {
+    const member = { id: "a".repeat(32), name: "Dana Reyes", login: "dana@verifier.test", initials: "DRY", initialsDerived: false };
+    const { last } = setup({ ...engagementConfig, engagementTeam: [member] });
+    const team = card(/^Engagement team/);
+    expect(within(team).getByRole("textbox", { name: "Initial" })).toHaveValue("DRY");
+    fireEvent.change(within(team).getByRole("textbox", { name: "Title" }), { target: { value: "Reviewer" } });
+    const sent = engagementToBackend(last()).settings.engagementTeam as Record<string, unknown>[];
+    expect(sent[0]).toEqual({ ...member, title: "Reviewer" });
+    expect(sent[0]).not.toHaveProperty("initial");
+    // Emptied, the initials are left to the server (it derives them from the name).
+    fireEvent.change(within(team).getByRole("textbox", { name: "Initial" }), { target: { value: "" } });
+    expect(JSON.parse(JSON.stringify(engagementToBackend(last()).settings.engagementTeam))[0]).not.toHaveProperty("initials");
   });
 
   it("shows the name's initials when a member has none", () => {
@@ -193,12 +208,12 @@ describe("Engagement setup: materiality", () => {
     expect(last().materialityThreshold).toBe("12%");
   });
 
-  it.each(["", "0", "120", "-1", "abc", "1e1"])("rejects %j: shows the error and keeps the last valid value", (value) => {
+  it.each(["", "0", "120", "-1", "abc", "1e1", "2.55555", "0.00001", "1e-8"])("rejects %j: shows the error and keeps the last valid value", (value) => {
     const { saved } = setup();
     fireEvent.change(field(), { target: { value } });
     fireEvent.blur(field());
     expect(saved).toHaveLength(0);
-    expect(screen.getByRole("alert")).toHaveTextContent("Enter a number above 0 and up to 100.");
+    expect(screen.getByRole("alert")).toHaveTextContent("Enter a number above 0 and up to 100, with at most 4 decimals.");
     expect(field()).toHaveAttribute("aria-invalid", "true");
   });
 
@@ -206,5 +221,11 @@ describe("Engagement setup: materiality", () => {
     expect(materialityFromInput("100")).toBe("100%");
     expect(materialityFromInput(" 0.5 ")).toBe("0.5%");
     expect(materialityFromInput("100.01")).toBeNull();
+    // At most 4 decimals and never an exponent: the backend refuses anything else (422 invalid_materiality).
+    expect(materialityFromInput("2.5555")).toBe("2.5555%");
+    expect(materialityFromInput("0.0001")).toBe("0.0001%");
+    expect(materialityFromInput("2.55555")).toBeNull();
+    expect(materialityFromInput("0.00001")).toBeNull();
+    expect(materialityFromInput("1e-8")).toBeNull();
   });
 });

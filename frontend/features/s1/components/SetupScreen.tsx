@@ -53,9 +53,9 @@ const ASSURANCE_LEVEL_SEG = [
   { value: "Reasonable assurance", label: "Reasonable" },
 ];
 const DEFAULT_MATERIALITY = "5%";
-const MATERIALITY_ERROR = "Enter a number above 0 and up to 100.";
-/** Longest initial a team member can have. */
-const INITIAL_MAX = 3;
+const MATERIALITY_ERROR = "Enter a number above 0 and up to 100, with at most 4 decimals.";
+/** Longest initials a team member can have (the API takes 1-4 letters). */
+const INITIAL_MAX = 4;
 
 const LAYER_LABEL: Record<InScopeField["layer"], string> = {
   general: "General",
@@ -600,7 +600,7 @@ function TeamRows({ team, setTeam, directory }: { team: TeamMember[]; setTeam: (
       )}
       {team.map((m, i) => (
         <div className="s1-people__row s1-people__row--team" key={ids[i] ?? `member-${i}`}>
-          <PersonAvatar name={m.name} initial={m.initial} />
+          <PersonAvatar name={m.name} initial={m.initials} />
           <input
             className="s1-input s1-people__name"
             aria-label="Name"
@@ -614,8 +614,8 @@ function TeamRows({ team, setTeam, directory }: { team: TeamMember[]; setTeam: (
             aria-label="Initial"
             placeholder={initials(m.name)}
             maxLength={INITIAL_MAX}
-            value={m.initial ?? initials(m.name)}
-            onChange={(e) => patchMember(i, { initial: e.target.value.toUpperCase().slice(0, INITIAL_MAX) })}
+            value={m.initials ?? initials(m.name)}
+            onChange={(e) => patchMember(i, typedInitials(e.target.value))}
           />
           <input
             className="s1-input"
@@ -659,10 +659,18 @@ function TeamRows({ team, setTeam, directory }: { team: TeamMember[]; setTeam: (
   );
 }
 
-/** Valid materiality: a number above 0 and up to 100, decimals allowed. Stored as "7.5%". */
+/** What typing in the Initial field saves: letters only (the API refuses digits and punctuation), upper-case, at
+ *  most 4, as the API's `initials`. Emptied, the field leaves them to the server, which derives them from the name. */
+export function typedInitials(text: string): Pick<TeamMember, "initials" | "initialsDerived"> {
+  const letters = Array.from(text.normalize("NFC").replace(/[^\p{L}]/gu, "").toUpperCase()).slice(0, INITIAL_MAX).join("");
+  return letters ? { initials: letters, initialsDerived: false } : { initials: undefined, initialsDerived: undefined };
+}
+
+/** Valid materiality, as the API accepts it (else 422 invalid_materiality, which blocks every Setup save): a number
+ *  above 0 and up to 100 with at most 4 decimals, no exponent. Stored as "7.5%". */
 export function materialityFromInput(text: string): string | null {
   const trimmed = text.trim();
-  if (!/^(\d+(\.\d*)?|\.\d+)$/.test(trimmed)) return null;
+  if (!/^(\d+(\.\d{0,4})?|\.\d{1,4})$/.test(trimmed)) return null;
   const n = Number(trimmed);
   if (!Number.isFinite(n) || n <= 0 || n > 100) return null;
   return `${n}%`;

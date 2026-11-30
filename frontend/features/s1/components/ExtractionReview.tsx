@@ -324,6 +324,11 @@ export function ExtractionReview({
   const savingRef = useRef(new Set<string>());
   const [saving, setSaving] = useState<ReadonlySet<string>>(() => new Set());
   const isSaving = (vs: ReviewValue[]) => vs.some((x) => savingRef.current.has(x.id));
+  // The values as they are now, for a long Accept all run that must not act on a card decided since it started.
+  const itemsRef = useRef(items);
+  useEffect(() => {
+    itemsRef.current = items;
+  }, [items]);
   function holdWhileSaving(ids: string[], saves: Promise<unknown>) {
     ids.forEach((id) => savingRef.current.add(id));
     setSaving(new Set(savingRef.current));
@@ -463,13 +468,14 @@ export function ExtractionReview({
   /**
    * Accept every remaining card of one document, each exactly as its own Accept would. The demo
    * accepts them at once; live mode saves them one at a time, each card turning accepted once
-   * saved, and stops at the first error.
-   * TODO(backend): a bulk accept endpoint, see W-12.
+   * saved, and stops at the first error. The run holds its cards in the save queue, so a card's own
+   * Accept, Reject or Correct waits for it; a card no longer to review when its turn comes is skipped.
+   * TODO(backend): the accept-all endpoint (supporting-documents.md), see the merge report.
    */
   async function acceptAll(documentId: string) {
-    const cards = acceptAllOf(documentId).eligible;
+    const cards = acceptAllOf(documentId).eligible.filter((c) => !isSaving(c));
     if (cards.length === 0) return;
-    const batchId = `accept-all-${Date.now().toString(36)}`;
+    const batchId = newBatchId();
     const now = new Date().toISOString();
     const take = (some: ReviewValue[][]) => {
       const card = new Map(some.flatMap((c) => c.map((x) => [x.id, c[0].id] as const)));
@@ -482,19 +488,32 @@ export function ExtractionReview({
       flash(`Accepted ${word(total)} from this document`);
       return;
     }
-    for (let i = 0; i < total; i += 1) {
-      setBulk({ documentId, done: i, total });
-      try {
-        for (const v of cards[i]) await onPersistAccept(v);
-      } catch (error) {
-        setBulk(null);
-        flash(`Stopped after ${word(i)} of ${total}. ${error instanceof Error ? error.message : ""}`.trim());
-        return;
+    let release: () => void = () => {};
+    holdWhileSaving(
+      cards.flat().map((x) => x.id),
+      new Promise<void>((resolve) => (release = resolve))
+    );
+    let done = 0;
+    try {
+      for (let i = 0; i < total; i += 1) {
+        setBulk({ documentId, done: i, total });
+        // Decided since the run started (rejected, corrected, accepted): left as the reviewer left it.
+        const now = new Map(itemsRef.current.map((x) => [x.id, x]));
+        if (cards[i].some((v) => now.get(v.id)?.reviewState !== "to_review" || now.get(v.id)?.withdrawn)) continue;
+        try {
+          for (const v of cards[i]) await onPersistAccept(v);
+        } catch (error) {
+          flash(`Stopped after ${word(done)} of ${total}. ${error instanceof Error ? error.message : ""}`.trim());
+          return;
+        }
+        take([cards[i]]);
+        done += 1;
       }
-      take([cards[i]]);
+      flash(`Accepted ${word(done)} from this document`);
+    } finally {
+      setBulk(null);
+      release();
     }
-    setBulk(null);
-    flash(`Accepted ${word(total)} from this document`);
   }
 
   function advanceFrom(done: Set<string>) {
@@ -1406,6 +1425,9 @@ function pageMarks(items: ReviewValue[], documentId: string): PageMark[] {
 }
 
 /** What a content view (workbook, CSV, Word) needs to select values from the file. */
+/** One Accept all run's id, written on each value it accepts. */
+const newBatchId = () => `accept-all-${Date.now().toString(36)}`;
+
 /** "Accept N values?": what Accept all takes and what it leaves (W-11). */
 function AcceptAllDialog({
   fileName,

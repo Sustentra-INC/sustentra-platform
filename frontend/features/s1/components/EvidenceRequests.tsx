@@ -115,6 +115,7 @@ export function EvidenceRequests({
   threads: threadsProp,
   onThreadsChange,
   keepFilesInBrowser = false,
+  resolveWithNote = false,
   onSaveReplyFile,
   onSaveAsk,
   onSend,
@@ -144,6 +145,9 @@ export function EvidenceRequests({
   onThreadsChange?: (next: RequestThreads) => void;
   /** The demo: attached files are kept in the browser so they survive a refresh. */
   keepFilesInBrowser?: boolean;
+  /** Live mode: threads are not stored yet (W-05 wiring), so closing a sent request asks what answered it (a link
+   *  and a note, as staging's Mark resolved did) and sends that with the resolve. */
+  resolveWithNote?: boolean;
   /** Save a reply file to Supporting documents, or replace a document there with it (W-07). */
   onSaveReplyFile?: (save: ReplyFileSave) => MaybePromise<{ documentId: string; filed: boolean }>;
   /** Raise a request. The changes below may answer at once (the demo) or after the server
@@ -199,6 +203,7 @@ export function EvidenceRequests({
   // The send window, as one opening of it: a new object each time it opens.
   const [sendWindow, setSendWindow] = useState<{ ids: string[] } | null>(null);
   const [withdrawFor, setWithdrawFor] = useState<string | null>(null);
+  const [resolveFor, setResolveFor] = useState<string | null>(null);
   const [editFor, setEditFor] = useState<string | null>(null);
   const [renameFor, setRenameFor] = useState<string | null>(null);
   // One menu open at a time, a request's or a folder's.
@@ -614,6 +619,10 @@ export function EvidenceRequests({
                   flash(`Closed: ${ask.source.itemLabel}`);
                   return;
                 }
+                if (resolveWithNote) {
+                  setResolveFor(ask.id);
+                  return;
+                }
                 changeRequest(
                   ask.id,
                   // A file saved or replaced from the thread answers the request.
@@ -625,6 +634,29 @@ export function EvidenceRequests({
                 patchThread(ask.id, (t) => ({ ...t, reopenedAt: new Date().toISOString() }));
                 flash(`Reopened: ${ask.source.itemLabel}`);
               }}
+            />
+          </td>
+        </tr>
+      );
+    }
+    if (resolveFor === ask.id) {
+      rows.push(
+        <tr key={`${ask.id}-resolve`} className="s1-req-subrow s1-req-subrow--resolve">
+          <td colSpan={6}>
+            <ResolveBox
+              pending={pendingIds.includes(ask.id)}
+              initialLink={thread?.answer?.fileName ?? ""}
+              onCancel={() => setResolveFor(null)}
+              onResolve={(link, note) =>
+                changeRequest(
+                  ask.id,
+                  () => onResolve(ask.id, { link, note }),
+                  () => {
+                    setResolveFor((cur) => (cur === ask.id ? null : cur));
+                    flash(`Resolved: ${ask.source.itemLabel}`);
+                  }
+                )
+              }
             />
           </td>
         </tr>
@@ -1497,6 +1529,55 @@ function StateCell({ ask, status, serverRecordsActor }: { ask: Ask; status: AskS
   );
 }
 
+/** Staging's "Mark resolved": what answered the request and a note, both optional, recorded with the resolve. */
+function ResolveBox({
+  pending,
+  initialLink,
+  onCancel,
+  onResolve,
+}: {
+  pending: boolean;
+  initialLink: string;
+  onCancel: () => void;
+  onResolve: (link: string | null, note: string | null) => void;
+}) {
+  const [link, setLink] = useState(initialLink);
+  const [note, setNote] = useState("");
+  return (
+    <div
+      className="s1-req-box s1-req-box--resolve"
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          e.stopPropagation();
+          onCancel();
+        }
+      }}
+    >
+      <strong className="s1-req-box__title">Resolve this request</strong>
+      <label className="s1-req-box__field">
+        <span className="s1-field-label">
+          What answered it <span className="s1-optional">(optional)</span>
+        </span>
+        <input className="s1-input" value={link} autoFocus onChange={(e) => setLink(e.target.value)} placeholder="e.g. the re-sent file, or the client's reply" />
+      </label>
+      <label className="s1-req-box__field">
+        <span className="s1-field-label">
+          Note <span className="s1-optional">(optional)</span>
+        </span>
+        <input className="s1-input" value={note} onChange={(e) => setNote(e.target.value)} />
+      </label>
+      <div className="s1-req-box__actions">
+        <button className="s1-button s1-req-box__cancel" type="button" onClick={onCancel}>
+          Cancel
+        </button>
+        <button className="s1-button s1-button--pri" type="button" disabled={pending} onClick={() => onResolve(link.trim() || null, note.trim() || null)}>
+          Mark resolved
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function WithdrawBox({
   pending,
   onCancel,
@@ -1791,7 +1872,7 @@ const fileExt = (name: string) => {
 function teamAuthor(engagement: EngagementConfig): ThreadAuthor {
   const me = (engagement.engagementTeam ?? []).find((m) => m.login === engagement.signedInLogin);
   const name = me?.name ?? engagement.signedInName ?? "You";
-  return { name, initials: me?.initial || initials(name), role: "team", title: me?.title || "Verifier" };
+  return { name, initials: me?.initials || initials(name), role: "team", title: me?.title || "Verifier" };
 }
 
 /** The open request (Claire's artboard 2): the request, every reply and note, then the composer. */
@@ -1832,7 +1913,7 @@ function RequestThreadPanel({
     id: `${ask.id}-request`,
     author: {
       name: ask.raisedByName,
-      initials: raiser?.initial || initials(ask.raisedByName),
+      initials: raiser?.initials || initials(ask.raisedByName),
       role: "team",
       title: raiser?.title || "Verifier",
     },

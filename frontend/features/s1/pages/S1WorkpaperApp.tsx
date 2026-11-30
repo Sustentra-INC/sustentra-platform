@@ -261,6 +261,8 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   const [uploadSummary, setUploadSummary] = useState<string[]>([]);
   const [unpackNote, setUnpackNote] = useState<string | null>(null);
   const uploadItems = useRef(new Map<string, UploadItem>());
+  /** The upload id of each reply file saved from Requests, by engagement, request and file (M-2). */
+  const replyUploadIds = useRef(new Map<string, string>());
   const uploadAbort = useRef<AbortController | null>(null);
   const uploadBatchRef = useRef<string | undefined>(undefined);
   const uploadRetryIds = useRef(new Set<string>());
@@ -1196,7 +1198,17 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     }
     const blob = await fileBlob(save.file);
     if (!blob) throw new Error("This file is no longer available in this browser. Ask for it again, or upload it on Upload.");
-    const uploaded = await uploadDocumentWithProgress(engagement.engagementId, new File([blob], save.file.name, { type: save.file.type }), () => {});
+    // One upload id per reply file, reused on a retry, so a Save to after a dropped connection gets the stored document.
+    const uploadKey = `${engagement.engagementId}|${save.askId}|${save.file.id}`;
+    const clientUploadId = replyUploadIds.current.get(uploadKey) ?? newUploadId();
+    replyUploadIds.current.set(uploadKey, clientUploadId);
+    const uploaded = await uploadDocumentWithProgress(
+      engagement.engagementId,
+      new File([blob], save.file.name, { type: save.file.type }),
+      () => {},
+      undefined,
+      clientUploadId
+    );
     if (save.replaces) {
       // The real supersede decision: the new document supersedes the old one, which is set aside.
       const replaced = save.replaces.documentId;
@@ -1747,7 +1759,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   const noteAuthorName = noteAuthorMember?.name ?? engagementForUser.signedInName ?? (dataMode === "fixture" ? DEMO_ACTOR : undefined) ?? "You";
   const notesContext: NotesContextValue = {
     threads: noteThreads[engagement.engagementId] ?? {},
-    me: { name: noteAuthorName, initials: noteAuthorMember?.initial || personInitials(noteAuthorName), login: engagementForUser.signedInLogin },
+    me: { name: noteAuthorName, initials: noteAuthorMember?.initials || personInitials(noteAuthorName), login: engagementForUser.signedInLogin },
     onChange: (update) =>
       setNoteThreads((cur) => ({ ...cur, [engagement.engagementId]: update(cur[engagement.engagementId] ?? {}) })),
   };
@@ -1868,6 +1880,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             threads={threadsHere}
             onThreadsChange={(next) => setRequestThreads((cur) => ({ ...cur, [engagement.engagementId]: next }))}
             keepFilesInBrowser={dataMode === "fixture"}
+            resolveWithNote={dataMode === "backend"}
             onSaveReplyFile={saveReplyFile}
             onSaveAsk={requests.saveAsk}
             onSend={(ids, lineNumbers) => andThen(requests.sendAsks(ids, lineNumbers), (sent) => sent.requestNumber)}

@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within, waitFor } from "@testing-library/react";
 
 import { EvidenceRequests } from "../components/EvidenceRequests";
 import { engagementConfig } from "../fixtures/engagementConfig";
@@ -66,7 +66,7 @@ describe("request threads: status and counts", () => {
 });
 
 /** Requests with its own thread state, as the app keeps it. */
-function setup(asks: Ask[] = seedAsks, initial: RequestThreads = SEED_THREADS, onResolve = vi.fn()) {
+function setup(asks: Ask[] = seedAsks, initial: RequestThreads = SEED_THREADS, onResolve = vi.fn(), resolveWithNote = false) {
   const states: RequestThreads[] = [];
   function Page() {
     const [threads, setThreads] = useState<RequestThreads>(initial);
@@ -83,6 +83,7 @@ function setup(asks: Ask[] = seedAsks, initial: RequestThreads = SEED_THREADS, o
         onSaveAsk={vi.fn()}
         onSend={vi.fn(() => 1)}
         onResolve={onResolve}
+        resolveWithNote={resolveWithNote}
         onWithdraw={vi.fn()}
         onEdit={vi.fn()}
         onRaiseFollowUp={vi.fn()}
@@ -192,6 +193,18 @@ describe("Requests: the open request", () => {
     openThread("scan_0417.pdf");
     fireEvent.click(within(thread("scan_0417.pdf")).getByRole("button", { name: "Close request" }));
     expect(onResolve).toHaveBeenCalledWith(SCAN.id, { link: null, note: null });
+  });
+
+  it("live mode: Close asks what answered it and sends the link and note with the resolve (staging's Mark resolved)", async () => {
+    const onResolve = vi.fn();
+    setup(seedAsks, SEED_THREADS, onResolve, true);
+    openThread("scan_0417.pdf");
+    fireEvent.click(within(thread("scan_0417.pdf")).getByRole("button", { name: "Close request" }));
+    expect(onResolve).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByRole("textbox", { name: /What answered it/ }), { target: { value: "  re-sent scan, page 2 " } });
+    fireEvent.change(screen.getByRole("textbox", { name: /Note/ }), { target: { value: "Client confirmed by phone" } });
+    fireEvent.click(screen.getByRole("button", { name: "Mark resolved" }));
+    await waitFor(() => expect(onResolve).toHaveBeenCalledWith(SCAN.id, { link: "re-sent scan, page 2", note: "Client confirmed by phone" }));
   });
 
   it("shows a closed request's closer and reopens it", () => {

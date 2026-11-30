@@ -17,7 +17,7 @@ vi.mock("../../../lib/api", async (importOriginal) => ({
 }));
 
 import { ApiError } from "../../../lib/api";
-import { type CalculationLine, type ScheduleHistoryEntry, type EvidenceTree as TreeData, type LineSchedule, type TreeDocRow } from "../api/evidenceTree";
+import { isGeneralKey, type CalculationLine, type ScheduleHistoryEntry, type EvidenceTree as TreeData, type LineSchedule, type TreeDocRow } from "../api/evidenceTree";
 import { engagementFromBackend, engagementToBackend } from "../api/engagements";
 import { EvidenceTabs, EvidenceTree, type EvidenceTreeProps } from "../components/EvidenceTree";
 import { EvidenceWorkspace } from "../components/EvidenceWorkspace";
@@ -1916,5 +1916,14 @@ describe("a summary document's row label", () => {
     await waitFor(() => expect(mocks.calls.some((c) => c.path === METHODOLOGY_PATH)).toBe(true));
     expect(row).toHaveTextContent("No values yet");
     expect(row).not.toHaveTextContent("Not read yet");
+  });
+});
+
+describe("General folder keys", () => {
+  it("knows the API's <category>:general as well as the demo's general:<scope>:<category>, and never a line", () => {
+    expect(isGeneralKey("stationary:general")).toBe(true);
+    expect(isGeneralKey("general:s1:stationary")).toBe(true);
+    expect(isGeneralKey("s1:stationary:natural-gas:facility:fac-kc01")).toBe(false);
+    expect(isGeneralKey("block:summary")).toBe(false);
   });
 });

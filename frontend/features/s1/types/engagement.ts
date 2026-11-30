@@ -32,8 +32,12 @@ export interface TeamMember {
   name: string;
   /** The login that saved the action; stored alongside the chosen name. The member's key. */
   login: string;
-  /** Short initials, e.g. "MO". When missing, the initials of the name are used. */
-  initial?: string;
+  /** Short initials, 1-4 letters, e.g. "MO" (the API's `initials`). When missing the server derives them from the name. */
+  initials?: string;
+  /** Set by the server: true while the initials are the ones it derived from the name. Sent back unchanged. */
+  initialsDerived?: boolean;
+  /** The server's id for this entry (32 hex). Sent back unchanged; left out for a new member. */
+  id?: string;
   /** Role on the engagement, e.g. "Senior Associate". */
   title?: string;
 }

@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { mapBackendCandidateToExtractedField, type BackendExtractionCandidateLike } from "../adapters/fieldAdapter";
 import { reviewValuesFromFields } from "../adapters/reviewValueAdapter";
@@ -146,5 +146,67 @@ describe("Accept all on a document", () => {
     expect(latest.filter((v) => v.reviewState === "accepted")).toHaveLength(1);
     expect(screen.getByText("Stopped after 1 value of 3. The server is not reachable.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Accept all (2)" })).toBeEnabled();
+  });
+
+  it("live mode holds the queued cards: their own Reject waits, and a card decided elsewhere mid-run is skipped", async () => {
+    let pass: () => void = () => {};
+    const saves: string[] = [];
+    const onPersistAccept = vi.fn(
+      (v: ReviewValue) =>
+        new Promise<void>((resolve) => {
+          saves.push(v.whatItIs);
+          pass = resolve;
+        })
+    );
+    // What the page holds, and a way to change it from outside (another tab, a reload).
+    const page: { latest: ReviewValue[]; setOutside: (update: (cur: ReviewValue[]) => ReviewValue[]) => void } = {
+      latest: [],
+      setOutside: () => {},
+    };
+    function Live() {
+      const [values, setValues] = useState(
+        valuesOf([candidate("account_number", "1"), candidate("supplier_name", "2"), candidate("rate_schedule", "3")])
+      );
+      useEffect(() => {
+        page.setOutside = setValues;
+        page.latest = values;
+      }, [values]);
+      return (
+        <ExtractionReview
+          engagement={engagementConfig}
+          values={values}
+          onValuesChange={(update) => setValues((cur) => update(cur))}
+          initialDocumentId="DOC-1"
+          onSaveAsk={vi.fn()}
+          onBack={vi.fn()}
+          onPersistAccept={onPersistAccept}
+          onPersistReject={vi.fn(() => Promise.resolve())}
+          reviewerName="M. Osei"
+        />
+      );
+    }
+    render(<Live />);
+    fireEvent.click(screen.getByRole("button", { name: "Accept all (3)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Accept 3 values" }));
+    expect(saves).toEqual(["account_number"]);
+
+    // While the run is on, every queued card's own actions wait (they are disabled, as during a save).
+    for (const button of screen.getAllByRole("button", { name: "Reject" })) expect(button).toBeDisabled();
+
+    // A queued card is decided elsewhere (another tab, a reload) before its turn: the run leaves it.
+    act(() =>
+      page.setOutside((cur) =>
+        cur.map((v) => (v.whatItIs === "rate_schedule" ? { ...v, reviewState: "rejected" as const } : v))
+      )
+    );
+    await act(async () => pass());
+    expect(saves).toEqual(["account_number", "supplier_name"]);
+    await act(async () => pass());
+    expect(saves).toEqual(["account_number", "supplier_name"]);
+    expect(page.latest.find((v) => v.whatItIs === "rate_schedule")?.reviewState).toBe("rejected");
+    expect(page.latest.filter((v) => v.reviewState === "accepted")).toHaveLength(2);
+    expect(screen.getByText("Accepted 2 values from this document")).toBeInTheDocument();
+    // The run is over: the remaining card's actions are back.
+    await waitFor(() => expect(screen.queryByRole("button", { name: /^Accepting/ })).toBeNull());
   });
 });

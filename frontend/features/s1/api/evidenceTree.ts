@@ -316,7 +316,8 @@ export function placementOfDocuments(tree: EvidenceTree): Map<string, "summary" 
 }
 /** A category's General folder, as a placement: "general:s1:stationary". */
 export const generalKey = (scope: string, category: string) => `general:${scope}:${category}`;
-export const isGeneralKey = (key: string) => key.startsWith("general:");
+/** A General folder placement: the demo's "general:<scope>:<category>", or the API's "<category>:general". */
+export const isGeneralKey = (key: string) => key.startsWith("general:") || key.endsWith(":general");
 
 /** The tree; with a facility, only what belongs to it, recounted by the server. */
 export function getEvidenceTree(engagementId: string, facilityId?: string | null): Promise<EvidenceTree> {
