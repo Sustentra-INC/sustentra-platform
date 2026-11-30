@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-11-30: client portal (BE-8, PR #399)
+
+New [client-portal.md](client-portal.md): client contact invite, resend and revoke, the derived `portal` status on contacts, the `client` role and its central denial, and the `/api/v1/portal` routes (engagements, requests, thread, reply, file download/preview/page image, general upload). New codes: `email_is_team_user`, `client_limit_reached`, `request_withdrawn`, `too_many_uploads`, `upload_failed`. Tagged `[merging: PR #399]`. README, requests.md and flows.md no longer call the portal `[coming]`.
+
 ## 2026-11-29: first version
 
 The first complete contract book, written from the code on `origin/staging` (head `bcbc1e30`, which includes #395) and from three open PRs checked against their branches. Docs only; no application code changed.

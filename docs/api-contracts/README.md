@@ -29,13 +29,14 @@ Text shown to users says "Sustentra's AI", never a model or vendor name. Some re
 | [workpaper-and-output.md](workpaper-and-output.md) | Excel workpaper, kept copies, workpaper items (findings, examinations) |
 | [assistant.md](assistant.md) | The assistant's read-only view of Methodology suggestions |
 | [members-and-invites.md](members-and-invites.md) | Org users, invites (with `engagement_ids`), engagement members, member directory, org settings |
+| [client-portal.md](client-portal.md) | Client contact invites, and the client's portal routes |
 | [tasks-and-notifications.md](tasks-and-notifications.md) | Tasks and the notification bell |
 | [provider-admin.md](provider-admin.md) | Sustentra staff: organizations and spend |
 | [flows.md](flows.md) | End-to-end call sequences |
 | [frontend-integration.md](frontend-integration.md) | After the demo-site merge: open design calls, contract mismatches, wiring left |
 | [changelog.md](changelog.md) | What changed in this book |
 
-Client portal: `[coming]`. See [requests.md](requests.md#client-portal--coming).
+Client portal: `[merging: PR #399]`. See [client-portal.md](client-portal.md).
 
 ## Base URL and authentication
 
@@ -55,7 +56,7 @@ Client portal: `[coming]`. See [requests.md](requests.md#client-portal--coming).
 | `org_admin` | a company's administrator | everything in their own org: every engagement of the org, users, invites, org settings, org audit log, all tasks |
 | `org_member` | a company's team member | work on the engagements they are assigned to (read and write); see only those engagements; create engagements (and are added to what they create); personal tasks and notifications; comment, sign off |
 | `provider_admin` | Sustentra staff (no organization: `org_id` is `null`) | read-only support across every org (engagements, documents, activity, audit logs); manage organizations and see spend ([provider-admin.md](provider-admin.md)). **Gets `403` on every write to an engagement** (upload, review, requests, comments, sign-off ...) and has no tasks or notifications of their own |
-| `client` | the client's own user, in the client portal | `[coming]`. Will see only their own requests, replies and files. Never the team-internal routes (comments, activity, Methodology) |
+| `client` | the client's own user, in the client portal | `[merging: PR #399]`. Only the `/api/v1/portal` routes, `GET /auth/me` and `POST /auth/logout`; every other route is `404 not_found`. See [client-portal.md](client-portal.md) |
 
 How routes say it: "readers" = org_admin, org_member (if assigned) and provider_admin; "writers" = org_admin and org_member (if assigned). "Org admin only" routes (users, invites, org settings, org audit log, all tasks) also accept a provider_admin acting on any org, unless the page says otherwise.
 
