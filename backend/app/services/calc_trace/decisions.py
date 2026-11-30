@@ -575,13 +575,21 @@ def _equation_overrides(trace: LineTrace, values: dict[str, Any], outcome: Outco
 def _ef_source(choice: Choice, decision: Mapping[str, Any], outcome: Outcome, context: dict[str, Any] | None) -> None:
     """A line's emission factor source choice (BE-11e). The line was already calculated on the source (its figures,
     its category and its totals: ``recalculation_lines``), so nothing is worked again here: the pick is shown as the
-    line's choice, with what it moved. A source with no factor for the line is never used: it is reported, and the
-    line stays without a number for the reviewer to pick again."""
+    line's choice, with what it moved. A choice to follow the scope (or a pick with no reason, which is the same)
+    leaves the line on its scope's source. A source with no factor for the line is never used: it is reported, and
+    the line stays without a number for the reviewer to pick again."""
 
     status = str(decision.get("status"))
     picked = decision.get("value")
     info = (context or {}).get("ef_source") or {}
+    if picked == sources.FOLLOW_SCOPE or not str(decision.get("reason") or "").strip():
+        outcome.applied.append(_entry("choice", choice.id, None, status=status, value=sources.FOLLOW_SCOPE,
+                                      decided_by=_by(decision), decided_at=str(decision.get("at") or ""),
+                                      uses="the line follows its scope's emission factor source"))
+        return
     option = next((o for o in choice.options if o.id == picked), None)
+    if option is not None and info.get("effective") == picked:  # the line is held on it, usable or not
+        choice.chosen, choice.chosen_by = str(picked), "reviewer"
     if option is None or not option.available:
         outcome.not_applied.append(_entry("choice", choice.id, None, status=status, reason="option_not_available",
                                           message=("Not applied: " + (option.why_unavailable or "that source has no factor "
@@ -593,7 +601,6 @@ def _ef_source(choice: Choice, decision: Mapping[str, Any], outcome: Outcome, co
         outcome.not_applied.append(_entry("choice", choice.id, None, status=status, reason="no_route_for_option",
                                           message="Not applied: this source could not be used for the line."))
         return
-    choice.chosen, choice.chosen_by = str(picked), "reviewer"
     outcome.applied.append(_entry("choice", choice.id, None, status=status, value=picked,
                                   decided_by=_by(decision), decided_at=str(decision.get("at") or ""),
                                   reason_given=str(decision.get("reason") or ""),

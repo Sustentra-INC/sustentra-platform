@@ -32,7 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.domain import fuel_units
 from backend.app.reference.emission_factor_loader import (
-    DEFAULT_SOURCE_ID, SOURCE_EDITIONS, SOURCE_PATHS, EmissionFactorNotFoundError, EmissionFactorReference,
+    DEFAULT_SOURCE_ID, SOURCE_EDITIONS, SOURCE_PATHS, EmissionFactorNotFoundError,
     emission_factor_source, fuel_key,
 )
 from backend.app.services import workpaper_item_service
@@ -55,28 +55,40 @@ GAS_KEYS = {"CO2": ("co2_kg_per_mmbtu", "co2_kg_per_unit"), "CH4": ("ch4_g_per_m
 GASES = tuple(GAS_KEYS)
 
 # Why a scope runs on the default: no decision, the text maps to no source, or a decision that did not drive it.
-NO_DECISION, UNMAPPED, SEVERAL = "no_decision", "unmapped", "several_sources"
+NO_DECISION, UNMAPPED, SEVERAL, AMBIGUOUS = "no_decision", "unmapped", "several_sources", "ambiguous"
+# what a line and its trace say when the scope's source is not a confirmed Methodology decision
+UNCONFIRMED_FLAG, AMBIGUOUS_FLAG = "ef_source_unconfirmed", "ef_source_ambiguous"
+FOLLOW_SCOPE = "follow_scope"  # a line's stored choice to follow its scope's source (no pick of its own)
 
 _CFR = re.compile(r"\b(40\s*cfr|cfr\s*(part\s*)?98|part\s*98|subpart\s*c|c-1|c-2)\b", re.I)
 _HUB = re.compile(r"\b(hub|ghg\s+emission\s+factors|emission\s+factors\s+hub)\b", re.I)
 _YEAR = re.compile(r"(?<!\d)(20\d\d)(?!\d)")
 
 
-def normalise(database: Any, edition: Any = None) -> str | None:
-    """The source id a Methodology row's free text names, or None when it names none of the three.
-
-    "40 CFR Part 98 Subpart C" is Subpart C whatever the edition. The EPA Hub is read by its edition year: 2025 or
-    2024. A Hub with no year, or any other year, is None: the scope keeps the default and says so, it never guesses."""
+def names_several(database: Any, edition: Any = None) -> bool:
+    """True when the free text names more than one of the sources (the Hub and 40 CFR 98): it is ambiguous."""
 
     text = f"{database or ''} {edition or ''}"
+    return bool(_CFR.search(text)) and bool(_HUB.search(text))
+
+
+def normalise(database: Any, edition: Any = None) -> str | None:
+    """The source id a Methodology row's free text names, or None when it names none of the three, or more than one.
+
+    "40 CFR Part 98 Subpart C" is Subpart C whatever the edition. The EPA Hub is read by its edition year: 2025 or
+    2024; any other year anywhere in the text, or none, is None. Text that names both the Hub and 40 CFR 98 is
+    ambiguous and maps to nothing (``names_several``). It never guesses: the scope keeps the default and says so."""
+
+    text = f"{database or ''} {edition or ''}"
+    if names_several(database, edition):
+        return None
     if _CFR.search(text):
         return "epa_40cfr98_subpart_c"
     if not _HUB.search(text):
         return None
-    years = {y for y in _YEAR.findall(text) if y in ("2024", "2025")}
-    others = {y for y in _YEAR.findall(str(edition or "")) if y not in ("2024", "2025")}
-    if len(years) == 1 and not others:
-        return "epa_ghg_hub_2025" if "2025" in years else "epa_ghg_hub_2024"
+    found = set(_YEAR.findall(text))
+    if len(found) == 1 and found <= {"2024", "2025"}:
+        return "epa_ghg_hub_2025" if "2025" in found else "epa_ghg_hub_2024"
     return None
 
 
@@ -99,6 +111,14 @@ def _confirmed(record: Mapping[str, Any] | None) -> dict[str, Any] | None:
     return None
 
 
+def line_flag(flag: str | None, origin: str) -> str | None:
+    """The code a line and its trace carry when the scope's source is no confirmed Methodology decision."""
+
+    if origin == "methodology":
+        return None
+    return AMBIGUOUS_FLAG if flag == AMBIGUOUS else UNCONFIRMED_FLAG
+
+
 def default_scope(scope: str, flag: str = NO_DECISION) -> dict[str, Any]:
     return {"scope": scope, "source_id": DEFAULT_SOURCE_ID, "origin": "default", "flag": flag, "row": None,
             "label": label_of(DEFAULT_SOURCE_ID), "text": None, "other_source_ids": [], "unmapped_text": []}
@@ -119,16 +139,19 @@ def scope_choice(records: Mapping[str, Mapping[str, Any]], scope: str) -> dict[s
         return default_scope(scope)
     mapped: list[tuple[str, str, str]] = []  # (row id, source id, the row's own words)
     unmapped: list[str] = []
+    ambiguous = False
     for row_id, value in rows:
         words = " ".join(str(value.get(k) or "").strip() for k in ("database", "edition")).strip()
         explicit = value.get("source_id")
         found = explicit if explicit in SOURCE_IDS else normalise(value.get("database"), value.get("edition"))
         if found is None:
             unmapped.append(words)
+            ambiguous = ambiguous or (explicit not in SOURCE_IDS and names_several(value.get("database"),
+                                                                                    value.get("edition")))
         else:
             mapped.append((row_id, found, words))
     if not mapped:
-        out = default_scope(scope, UNMAPPED)
+        out = default_scope(scope, AMBIGUOUS if ambiguous else UNMAPPED)
         out.update(row=rows[0][0], text=" ".join(unmapped[0].split()) or None, unmapped_text=unmapped)
         return out
     first_id, first, words = mapped[0]
@@ -163,16 +186,43 @@ STREAM = f"choice|{CHOICE_ID}|"
 
 
 def line_override(records: Mapping[str, Mapping[str, Any]] | None) -> str | None:
-    """The source a reviewer chose for a line: the value of an accepted or edited ``ef_source`` decision that names
-    one of the loaded sources, else None. The line is calculated on it (an option that has no factor for the line is
-    reported by the trace, and never fallen back from: see ``decisions``)."""
+    """The source a reviewer pinned a line to: the value of an accepted or edited ``ef_source`` decision that names
+    one of the loaded sources and was made with a reason. Anything else follows the scope: ``follow_scope`` (the
+    reviewer switched the line back), and a pick with no reason, which is what a pick of the scope's own source was
+    (a source other than the scope's needs a reason). Checked here, at every recompute, not only when it is posted."""
 
     record = (records or {}).get(STREAM)
     decision = record.get("decision") if isinstance(record, Mapping) else None
     if not isinstance(decision, Mapping) or decision.get("status") not in ("accepted", "edited"):
         return None
     value = decision.get("value")
-    return value if isinstance(value, str) and value in SOURCE_IDS else None
+    if not isinstance(value, str) or value not in SOURCE_IDS or not str(decision.get("reason") or "").strip():
+        return None
+    return value
+
+
+def has_decision(records: Mapping[str, Mapping[str, Any]] | None) -> bool:
+    """True when a decided ``ef_source`` choice of any kind is stored for the line."""
+
+    record = (records or {}).get(STREAM)
+    decision = record.get("decision") if isinstance(record, Mapping) else None
+    return isinstance(decision, Mapping) and decision.get("status") in ("accepted", "edited")
+
+
+def hhv_available(records: Mapping[str, Mapping[str, Any]] | None, unit: str) -> float | None:
+    """The heat content (MMBtu per ``unit``) decided for the line, or None. THE one lookup of a line's HHV for factor
+    matching: where a bill's own heat content or an Eq. 2 default (BE-11i) is added, it is added here."""
+
+    record = (records or {}).get("input|hhv|recomputed")
+    decision = record.get("decision") if isinstance(record, Mapping) else None
+    if not isinstance(decision, Mapping) or decision.get("status") not in ("accepted", "edited"):
+        return None
+    value, given = decision.get("value"), str(decision.get("unit") or "")
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+        return None
+    if given and given.replace(" ", "") not in (f"MMBtu/{unit}", f"MMBtuper{unit}"):
+        return None
+    return float(value)
 
 
 # --- matching a factor row: category -> fuel -> gas -> unit ---------------------------------------------------
@@ -188,9 +238,12 @@ def _unit_name(unit: str) -> str:
     return {"gal": "gallon", "scf": "scf", "short_ton": "short ton", "MMBtu": "MMBtu"}.get(unit, unit)
 
 
-def availability(source_id: str, fuel: str, unit: str, category: str = STATIONARY) -> Availability:
+def availability(source_id: str, fuel: str, unit: str, category: str = STATIONARY,
+                 hhv: float | None = None) -> Availability:
     """Whether ``source_id`` has a factor for every gas of ``fuel`` in ``unit`` (the unit the line is measured in,
-    one of ``fuel_units``): the category, then the fuel, then each gas, then the unit. Never a nearest match."""
+    one of ``fuel_units``): the category, then the fuel, then each gas, then the unit. Never a nearest match.
+    The equation decides the basis: a quantity in a physical unit takes the per-unit factor (Eq. 1); where the source
+    has none, a heat content for the line (``hhv``, per ``unit``) opens Eq. 2, which takes the per-MMBtu factors."""
 
     name = label_of(source_id)
     if category != STATIONARY:
@@ -207,10 +260,14 @@ def availability(source_id: str, fuel: str, unit: str, category: str = STATIONAR
         table, basis, index = row.get("per_energy") or {}, "per_energy", 0
     else:
         per_unit = row.get("per_unit")
+        if not per_unit and hhv is not None and all(row.get("per_energy", {}).get(k[0]) is not None
+                                                      for k in GAS_KEYS.values()):
+            return Availability(True, basis="per_energy_eq2")
         if not per_unit:
             return Availability(False, "unit", (
                 f"{name} has no per-{_unit_name(unit)} factor for {fuel}: it publishes per-MMBtu factors only. "
-                "Enter the quantity as energy (MMBtu), or choose another factor source for this line."))
+                "Enter the quantity as energy (MMBtu), enter the fuel's heat content (HHV) on this line to use Eq. 2, or "
+                "choose another factor source for this line."))
         epa_unit = {"short ton": "short_ton", "scf": "scf", "gallon": "gal"}.get(str(per_unit.get("unit")))
         if epa_unit is None or fuel_units.dimension_of(epa_unit) != dimension:
             return Availability(False, "unit", (
@@ -223,14 +280,8 @@ def availability(source_id: str, fuel: str, unit: str, category: str = STATIONAR
     return Availability(True, basis=basis)
 
 
-def issue(source_id: str, fuel: str, unit: str, why: str, missing: str) -> dict[str, Any]:
+def issue(source_id: str, fuel: str, unit: str, why: str, missing: str, hhv: float | None = None) -> dict[str, Any]:
     """The open item of a line a source cannot calculate: the coded reason, what is missing, and the sources that can."""
 
     return {"reason": NO_FACTOR, "missing": missing, "ef_source": source_id, "fuel": fuel, "unit": unit, "message": why,
-            "options": [s for s in SOURCE_IDS if s != source_id and availability(s, fuel, unit).available]}
-
-
-def reference_of(source_id: str, default: EmissionFactorReference) -> EmissionFactorReference:
-    """The loaded reference of a source; the engine's own reference for the default (so an injected one is kept)."""
-
-    return default if source_id == DEFAULT_SOURCE_ID else emission_factor_source(source_id)
+            "options": [s for s in SOURCE_IDS if s != source_id and availability(s, fuel, unit, hhv=hhv).available]}

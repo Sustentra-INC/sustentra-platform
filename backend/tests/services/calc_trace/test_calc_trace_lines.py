@@ -48,7 +48,7 @@ def _settled(value: Any) -> Any:
                 and not (k == "ef_source" and isinstance(v, dict) and "scope_default" in v)
                 and not (k == "ef_sources" and isinstance(v, dict) and "scopes" in v)}
     if isinstance(value, list):
-        return [_settled(v) for v in value]
+        return [_settled(v) for v in value if v not in ("ef_source_unconfirmed", "ef_source_ambiguous")]
     return value
 
 

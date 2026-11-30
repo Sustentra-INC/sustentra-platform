@@ -54,13 +54,13 @@ def total_name(line: dict[str, Any]) -> str:
     return f"Total {CO2E_UNIT} of {named}" if named else f"Total {CO2E_UNIT}"
 
 
-def depends_on(input_id: str) -> list[str] | None:
+def depends_on(input_id: str, unconfirmed: bool = False) -> list[str] | None:
     """The Methodology Review decisions an input's value follows: the factor follows the factor source, the GWP the
     GWP set, the share the consolidated share. The equation a gas is worked on is a per-line choice, not a
     Methodology decision, so it is not marked."""
 
     base = input_id.split("#", 1)[0]
-    if base.startswith(("ef2.", "ef.")):
+    if base.startswith(("ef2.", "ef.")) and not unconfirmed:
         return ["ef_source"]
     if base.startswith("gwp."):
         return ["gwp_set"]
@@ -74,11 +74,14 @@ def complete(trace: LineTrace, line: dict[str, Any]) -> None:
     a trace away)."""
 
     trace.result.display_unit = CO2E_UNIT
+    # BE-11e: a factor follows a Methodology decision only when the scope's source is one (confirmed and mapped)
+    unconfirmed = any(f in trace.flags for f in ("ef_source_unconfirmed", "ef_source_ambiguous"))
     for choice in trace.choices:
         choice.depends_on = (["method"] if choice.id == "method" else
-                             ["ef_source"] if choice.id == "ef_source" and choice.chosen_by == "default" else None)
+                             ["ef_source"] if choice.id == "ef_source" and choice.chosen_by == "default" and not unconfirmed
+                             else None)
     for item_id, item in trace.inputs.items():
-        item.depends_on = depends_on(item_id)
+        item.depends_on = depends_on(item_id, unconfirmed)
         entered = item.recomputed is not None and item.recomputed.source is not None \
             and item.recomputed.source.kind == "entered"
         if entered:  # a reviewer's own value no longer follows the Methodology decision

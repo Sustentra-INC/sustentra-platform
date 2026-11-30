@@ -183,8 +183,9 @@ def test_values_that_follow_a_methodology_decision_are_marked() -> None:
     trace = line_of(_response("eq2", 50.0), COAL)["trace"]
     marks = {k: v.get("depends_on") for k, v in trace["inputs"].items()}
     for gas in ORDER:
-        assert marks[f"ef.{gas}"] == ["ef_source"]
-        assert marks[f"ef2.{gas}"] == ["ef_source"]
+        # no confirmed Methodology factor decision here (BE-11e): the factor does not claim to follow one
+        assert marks[f"ef.{gas}"] is None
+        assert marks[f"ef2.{gas}"] is None
         assert marks[f"gwp.{gas}"] == ["gwp_set"]
     assert marks["share"] == ["share"]
     for plain in ("activity.total", "unit_conversion", "hhv", "cc", "co2_per_c", "fuel_to_kg"):
@@ -192,7 +193,7 @@ def test_values_that_follow_a_methodology_decision_are_marked() -> None:
     # only the calculation method is a Methodology decision; the equation of a gas is a per-line choice
     assert {c["id"]: c.get("depends_on") for c in trace["choices"]} == {
         "method": ["method"], "equation:CO2": None, "equation:CH4": None, "equation:N2O": None,
-        "ef_source": ["ef_source"]}  # the line's emission factor source follows Methodology until it is chosen (BE-11e)
+        "ef_source": None}  # unconfirmed source (BE-11e): see test_ef_source for the confirmed case
     assert {c["id"] for c in trace["choices"]} == {"method", "equation:CO2", "equation:CH4", "equation:N2O", "ef_source"}
     jsonschema.validate(trace, SCHEMA)
 
@@ -204,7 +205,7 @@ def test_a_reviewer_entered_ef_is_no_longer_a_methodology_value() -> None:
     trace = line_of(worked(coal_store(), COAL, [edited]), COAL)["trace"]
     assert trace["inputs"]["ef.CO2"]["recomputed"]["source"]["kind"] == "entered"
     assert "depends_on" not in trace["inputs"]["ef.CO2"]
-    assert trace["inputs"]["ef.CH4"]["depends_on"] == ["ef_source"]  # the others still follow the source
+    assert "depends_on" not in trace["inputs"]["ef.CH4"] and "ef_source_unconfirmed" in trace["flags"]
 
 
 def test_the_share_operand_of_the_new_blocks_points_at_the_marked_input() -> None:
