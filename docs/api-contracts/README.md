@@ -34,6 +34,7 @@ Text shown to users says "Sustentra's AI", never a model or vendor name. Some re
 | [provider-admin.md](provider-admin.md) | Sustentra staff: organizations and spend |
 | [screens.md](screens.md) | Screen by screen: every endpoint each screen needs, with frontend wiring status, and the routes no screen uses |
 | [flows.md](flows.md) | End-to-end call sequences |
+| [locked-categories.md](locked-categories.md) | Emission category lock: how locked and partial figures read, and its 409 codes |
 | [frontend-integration.md](frontend-integration.md) | After the demo-site merge: open design calls, contract mismatches, wiring left |
 | [changelog.md](changelog.md) | What changed in this book |
 

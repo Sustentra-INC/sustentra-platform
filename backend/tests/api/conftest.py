@@ -17,6 +17,7 @@ from backend.app.api import documents as documents_api
 from backend.app.api.engagement_access import BODY_GUARDS, engagement_guard
 from backend.app.api.engagements import require_open_engagement
 from backend.app.core.auth import CurrentUser, get_current_user
+from backend.app.core.db import get_db_session
 from backend.app.main import app
 from backend.app.repositories.document_batch_repository import InMemoryDocumentBatchRepository
 from backend.app.repositories.document_repository import InMemoryDocumentRepository
@@ -157,6 +158,13 @@ def _engagements_exist(request: pytest.FixtureRequest) -> Iterator[None]:
     except in the modules in REAL_GUARD_MODULES, which run the real guard with the lookup faked."""
 
     app.dependency_overrides[require_open_engagement] = lambda: {"status": "active"}
+
+    async def no_session() -> Iterator[None]:  # BE-14: the single value review looks the engagement up (see reviews.py)
+        yield None
+
+    own_session = get_db_session not in app.dependency_overrides  # a module that brings its own keeps it
+    if own_session:
+        app.dependency_overrides[get_db_session] = no_session
     if request.module.__name__.rsplit(".", 1)[-1] not in REAL_GUARD_MODULES:
         for guard in (engagement_guard, *BODY_GUARDS):
             app.dependency_overrides[guard] = lambda: None
@@ -164,5 +172,7 @@ def _engagements_exist(request: pytest.FixtureRequest) -> Iterator[None]:
         yield
     finally:
         app.dependency_overrides.pop(require_open_engagement, None)
+        if own_session:
+            app.dependency_overrides.pop(get_db_session, None)
         for guard in (engagement_guard, *BODY_GUARDS):
             app.dependency_overrides.pop(guard, None)

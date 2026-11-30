@@ -31,6 +31,7 @@ FLAGGED = "flagged"
 AI_READING = "ai_reading"  # never lifted by include_flagged
 EMPTY = "empty"
 NOT_SELECTED = "not_selected"
+CATEGORY_LOCKED = "category_locked"  # BE-14: the document is placed in a locked emission category
 INVALID = "invalid"  # a value a click on Accept would refuse (or no decision can hold): left, never coerced
 UNREADABLE_FLAGS = "invalid_flags"
 # What the click needs present on the candidate (the review screen sends these as stored)
@@ -125,12 +126,15 @@ def plan_accept_all(
     field_keys: list[str] | None = None,
     document_id: str | None = None,
     evidence_id: str | None = None,
+    locked: bool = False,
 ) -> Plan:
     """``results``: the document's extraction results, oldest first; ``reviews``: its decisions, oldest first.
 
     A value is left, with one reason, in this order: not in ``field_keys`` (when given), already decided
     (``awaiting_evidence`` when the decision asks the client for more), invalid (a click would refuse it), empty,
-    an AI reading (never accepted in bulk), flagged (unless ``include_flagged``). ``field_keys`` name values by
+    an AI reading (never accepted in bulk), flagged (unless ``include_flagged``). ``locked`` (the document is placed
+    in a locked emission category): every value with no decision yet is left, ``category_locked``, whatever else
+    would have been said of it. ``field_keys`` name values by
     candidate id (the review screen's ``candidate:<id>`` key is accepted too)."""
 
     plan = Plan()
@@ -154,6 +158,8 @@ def plan_accept_all(
         elif resolved.decision is not None:
             awaiting = resolved.decision.get("decision") == "needs_more_evidence"
             plan.skipped.append({"field": key, "reason": AWAITING_EVIDENCE if awaiting else ALREADY_DECIDED})
+        elif locked:
+            plan.skipped.append({"field": key, "reason": CATEGORY_LOCKED})
         elif not is_acceptable_candidate(item, document_id, evidence_id):
             plan.skipped.append({"field": key, "reason": INVALID})
         elif is_empty(item.get("normalized_value")):

@@ -43,7 +43,7 @@ from backend.app.reference.emission_factor_loader import (
 from backend.app.services import calculation_lines as cl
 from backend.app.services import emissions_calculator as calc
 from backend.app.services import emissions_rollup as rollup
-from backend.app.services import evidence_cache, line_totals, recalculation_lines
+from backend.app.services import category_lock, evidence_cache, line_totals, recalculation_lines
 from backend.app.services.document_reads import DocumentReads, gc_paused
 from backend.app.services import reported_totals
 from backend.app.services.calc_trace import steam as steam_trace
@@ -635,11 +635,20 @@ class EngagementRecalculationService:
         # Only values whose document is placed on a calculation line count (Claire, Evidence Screen tab I8):
         # the rest (Unassigned supporting evidence, or moved off its line) feed nothing until placed.
         settings = engagement.get("settings") or {}
+        locked = category_lock.locked_set(settings)  # BE-14: a locked category's records feed no total
         filing: recalculation_lines.Filing | None = None
+        locked_documents: Counter[str] = Counter()  # BE-14: records filed on each locked line (for its stub line)
         placement_unread = False
         try:
             filing = recalculation_lines.file_records(self.reference, placed, inputs, settings, decisions,
                                                       self._facilities, self._company)
+            if locked:
+                in_locked = [r for r in placed if category_lock.category_of_target(
+                    getattr(filing.slot_of.get(id(r)), "target", None)) in locked]
+                locked_documents = Counter(
+                    str(getattr(filing.slot_of.get(id(r)), "target", "")) for r in in_locked)
+                gone = {id(r) for r in in_locked}
+                placed = [r for r in placed if id(r) not in gone]
             # Block 1 is reference only: a document there (a bill a reviewer moved in, too) adds nothing, awaits no
             # review, is not "left out" and is no part of any check. Placement decides, never the type.
             placed = [r for r in placed if not filing.in_summary_block(r)]
@@ -743,6 +752,8 @@ class EngagementRecalculationService:
             certificates = [calc.Certificate(str(c.get("label") or f"Certificate {i}"), float(c["mwh"]),
                                              c.get("source"))
                             for i, c in enumerate(inputs.certificates, start=1)]
+            if "contractual" in locked:  # BE-14: contractual instruments are locked, so no certificate applies
+                certificates = []
             categories["purchased_electricity_market_based"] = calc.electricity_market_based(
                 electricity, certificates, self.reference, gwp_set=inputs.gwp_set)
             # Which reviewed bills each facility's MWh came from, as for the fuel categories.
@@ -763,6 +774,10 @@ class EngagementRecalculationService:
         # The calculation lines, then the reviewer's decisions on them into the categories (F3b): each category
         # is its lines plus the records on no line, so a decided line moves its category and every total after it.
         events = [e for e in line_decisions or [] if isinstance(e, Mapping) and e.get("line_key") is not None]
+        # Decisions on a locked category's lines are kept, never applied (and not "orphaned": the line is still there).
+        is_held = [category_lock.category_of_target(str(e["line_key"])) in locked for e in events]
+        locked_events = [e for e, h in zip(events, is_held) if h]
+        events = [e for e, h in zip(events, is_held) if not h]
         by_line: dict[str, dict[str, dict[str, Any]]] = {}
         for event in events:
             by_line.setdefault(str(event["line_key"]), {})[str(event.get("stream"))] = event.get("record") or {}
@@ -848,10 +863,23 @@ class EngagementRecalculationService:
                                           out_of_scope=not_in_scope, tolerance=tolerance, gwp_set=inputs.gwp_set,
                                           ref=self.reference),
         }
+        if locked and filing is not None:  # BE-14: a locked category's lines stay, as stubs with no figures
+            built.lines.extend(category_lock.locked_line_stubs(filing.known.values(), locked, locked_documents))
+            order = {name: i for i, (name, _, _) in enumerate(cl.CATEGORIES)}
+            # stable: the builder's order of the other lines is kept; stubs fall into their category's place
+            built.lines.sort(key=lambda ln: order.get(ln["category"], 99))
         response.update(calculation_lines=built.lines, calculation_unplaced=built.unplaced,
                         calculation_line_inputs=built.inputs)
         if events:
             response["calculation_line_decisions"] = self._line_decision_report(events, built)
+        if locked_events:
+            response.setdefault("calculation_line_decisions", {"lines_with_decisions": 0, "not_applied": [],
+                                                               "orphaned": []})["held_by_lock"] = len(locked_events)
+        if locked:
+            category_lock.annotate(response, locked)
+        else:  # every line says whether its category is locked
+            for plain in [*built.lines, *built.unplaced]:
+                plain["locked"] = False
         # Problems with the company's own figures never change a recalculated number or its status.
         open_inputs = [*needs_input, *built.needs_input]
         response["needs_input"] = open_inputs
