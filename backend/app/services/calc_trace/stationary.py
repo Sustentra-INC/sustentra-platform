@@ -160,12 +160,13 @@ def source_choice(context: dict[str, Any], to_unit: str | None) -> Choice | None
     unit = str(to_unit or info.get("unit") or "MMBtu")
     options = []
     for source_id in sources.SOURCE_IDS:
-        found = sources.availability(source_id, fuel, unit)
+        found = sources.availability(source_id, fuel, unit, hhv=info.get("hhv"))
         options.append(ChoiceOption(
             source_id, sources.label_of(source_id), available=found.available,
             why_unavailable=None if found.available else found.why, code=None if found.available else sources.NO_FACTOR,
             citation=SourceRef("reference", dataset=sources.label_of(source_id),
                                edition=sources.SHORT_EDITION.get(source_id), citation=sources.edition_of(source_id))))
+    # ``Choice.company`` (the database the company's workbook names) is left empty: the company column is BE-11c.
     return Choice(sources.CHOICE_ID, "Emission factor source", options, chosen=str(info["default"]))
 
 
@@ -252,7 +253,12 @@ def build(line: dict[str, Any], context: dict[str, Any] | None = None) -> LineTr
                         context={**context, "inputs": {**_inputs(line, shape, context), **context.get("inputs", {})}})
     issue = (context.get("ef_source") or {}).get("issue")
     if trace is not None and trace.state == "blocked" and issue:  # no factor in the source: say so, never fall back
-        trace.blocking = [Blocking(sources.CHOICE_ID, str(issue["message"]))]
+        # the generic "no accepted activity data" reason is not why this line is blocked; any other stays
+        trace.blocking = [b for b in trace.blocking if b.input_id != "activity.total"] + [
+            Blocking(sources.CHOICE_ID, str(issue["message"]))]
+    flag = (context.get("ef_source") or {}).get("flag")
+    if trace is not None and flag:  # the scope's source is no confirmed Methodology decision (not shown as one)
+        trace.flags = sorted({*trace.flags, str(flag)})
     return trace
 
 
@@ -312,7 +318,7 @@ def check_site(input_id: str, number: float, trace: LineTrace, context: dict[str
     item = trace.inputs.get(input_id)
     unit = normalise_unit(str(item.recomputed.unit)) if item is not None and item.recomputed else ""
     try:
-        row = default_emission_factor_reference().stationary_fuel(str(fuel))
+        row = _row_of(str(fuel), context or {})  # the line's own source's row (BE-11e)
     except EmissionFactorNotFoundError:
         row = {}
     unchecked = ("Not applied: No reference heat content for this fuel to check against; enter it with a source note."
@@ -424,6 +430,9 @@ def _calculator_mass(context: dict[str, Any] | None, gas: str, option: str, conv
         item = calc.StationaryFuel(fuel, measure, heat_content=calc.Measure(site["hhv"], f"MMBtu per {unit}"))
     else:
         item = calc.StationaryFuel(fuel, measure, carbon_content=calc.Measure(site["cc"], calc.PERCENT_BY_MASS))
+    effective = str(((context or {}).get("ef_source") or {}).get("effective") or DEFAULT_SOURCE_ID)
+    if effective != DEFAULT_SOURCE_ID:  # the cross-check reads the same source the line was worked on
+        item.source, item.source_id = emission_factor_source(effective), effective
     result = calc.stationary_combustion([item]).lines[0]
     value = result.biogenic_co2_t if gas == "CO2" and result.biogenic_co2_t else result.mass_t[gas]
     if not math.isfinite(value):

@@ -12,6 +12,7 @@ Audit events carry ids and the target, never the body.
 
 from __future__ import annotations
 
+import hashlib
 import re
 import uuid
 from collections.abc import Mapping
@@ -21,6 +22,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.auth import CurrentUser
+from backend.app.services import evidence_cache
 from backend.app.services.audit_log import write_audit_event
 from backend.app.services.request_service import actor_of
 
@@ -32,6 +34,7 @@ TARGET_TYPES = (
     "document",
     "data_point",
     "page",
+    "calc_box",
 )
 MAX_BODY = 5000
 MAX_KEY = 200
@@ -40,6 +43,15 @@ MAX_LIST = 1000
 MAX_RAW_BODY = 64 * 1024  # abuse bound on the untrimmed text; the real limit is MAX_BODY after the trim
 # A safe charset only; ".." is refused on top of it so a key can never read as a path going up.
 TARGET_KEY = re.compile(r"[A-Za-z0-9_:.\-/]{1,200}")
+
+# BE-11j: a note on one box of a calculation line's panel. The key is "<sha1 hex of the line key>:<box id>": a line key
+# alone can be 200 characters, the whole target_key holds 200. The box id is a trace block id, escaped one-to-one
+# into the key charset (``_escape``), so two block ids never share a thread. The trace carries the finished key as
+# ``notes_key`` on every block: the frontend posts it as it is and never builds one.
+_BOX_KEY = re.compile(r"([0-9a-f]{40}):(.+)")
+_BOX_SAFE = re.compile(r"[A-Za-z0-9_:./]")
+CREATE_PER_HOUR = 200  # comments one person may create in an hour (429 ``too_many_comments``)
+RETRY_AFTER = 60
 
 _COLUMNS = (
     "id, engagement_id, target_type, target_key, body, author_user_id, author_name, "
@@ -113,6 +125,131 @@ async def _document_in_engagement(engagement: Mapping[str, Any], key: str, user:
         or not can_see(document, user)
     ):
         raise CommentError(404, "document_not_found")
+
+
+def box_prefix(line_key: str) -> str:
+    return hashlib.sha1(line_key.encode("utf-8"), usedforsecurity=False).hexdigest()
+
+
+def _escape(block_id: str) -> str:
+    """Block id to key text, injective: "-" starts an escape (``-`` plus two hex digits of a UTF-8 byte) and is itself
+    escaped, as is every character outside ``A-Za-z0-9_:./`` and the second of two dots (a key may not hold ".."),
+    so ``emissions.CO2#2`` is ``emissions.CO2-232`` and no two ids give one key."""
+
+    out: list[str] = []
+    for ch in block_id:
+        if _BOX_SAFE.fullmatch(ch) and not (ch == "." and out and out[-1] == "."):
+            out.append(ch)
+        else:
+            out.extend(f"-{byte:02x}" for byte in ch.encode("utf-8", "surrogatepass"))
+    return "".join(out)
+
+
+def box_key(line_key: str, block_id: str) -> str | None:
+    """The ``calc_box`` target_key of one block of one line's trace, or None when it would not fit (200 characters)."""
+
+    key = f"{box_prefix(line_key)}:{_escape(block_id)}"
+    return key if len(key) <= MAX_KEY else None
+
+
+def _blocks_of(trace: Any) -> list[dict[str, Any]]:
+    if not isinstance(trace, dict):
+        return []
+    return [b for step in trace.get("steps") or [] for b in step.get("blocks") or [] if isinstance(b, dict)]
+
+
+BOX_INDEX = evidence_cache.EvidenceCache(max_entries=8, max_bytes=8 * 1024 * 1024)  # per scope + engagement
+
+
+def _index_of(result: Mapping[str, Any]) -> dict[str, tuple[bool, frozenset[str]]]:
+    """Per line (by key hash): whether it is locked, and the ``notes_key`` of each of its boxes."""
+
+    out: dict[str, tuple[bool, frozenset[str]]] = {}
+    for line in result.get("calculation_lines", []):
+        if line.get("key") is None:
+            continue
+        line_key = str(line["key"])
+        keys = {k for b in _blocks_of(line.get("trace")) if (k := box_key(line_key, str(b.get("id")))) is not None}
+        out[box_prefix(line_key)] = (bool(line.get("locked")), frozenset(keys))
+    return out
+
+
+async def remember_box_index(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUser,
+                             stamp: str | None, result: Mapping[str, Any]) -> None:
+    """Keep the boxes of a traced run (the trace endpoint's) so the next note create needs no engine run. ``stamp``
+    is the Evidence cache digest taken BEFORE the run; it is kept only when nothing changed meanwhile."""
+
+    from backend.app.api import recalculation as recalculation_api  # lazy: the api package imports this service
+
+    if stamp is None or await recalculation_api._service().cache_stamp(db, dict(engagement), fresh=True) != stamp:
+        return
+    index = _index_of(result)
+    BOX_INDEX.put((evidence_cache.scope_of(user), str(engagement["id"])), stamp, index,
+                  1 + sum(len(k) for _, ks in index.values() for k in ks))
+
+
+async def _box_in_engagement(db: AsyncSession, engagement: Mapping[str, Any], key: str, user: CurrentUser) -> None:
+    """A ``calc_box`` key must be the ``notes_key`` of a block of a calculation line of this engagement, as the line's
+    trace has it now (404 ``calc_line_not_found`` / ``calc_box_not_found``; 409 ``category_locked`` for a BE-14 locked
+    line). A line that cannot be traced has no blocks, so no boxes.
+
+    Read from the boxes kept by the last trace run while nothing the engagement is built from has changed (the
+    Evidence cache stamp); only a cold or stale index runs the engine (once, then kept)."""
+
+    found = _BOX_KEY.fullmatch(key)
+    if found is None:
+        raise CommentError(422, "invalid_target_key")
+    from backend.app.api import recalculation as recalculation_api  # lazy: the api package imports this service
+
+    scope = (evidence_cache.scope_of(user), str(engagement["id"]))
+    stamp = await recalculation_api._service().cache_stamp(db, dict(engagement))
+    index = BOX_INDEX.get(scope, stamp) if stamp is not None else None
+    if index is None:
+        result = await recalculation_api.traced_recalculation(db, dict(engagement), user)
+        index = _index_of(result)
+        await remember_box_index(db, engagement, user, stamp, result)
+    line = index.get(found.group(1))
+    if line is None:
+        raise CommentError(404, "calc_line_not_found")
+    locked, keys = line
+    if locked:  # BE-14: a locked category's line is a stub, with no panel to write on
+        raise CommentError(409, "category_locked")
+    if key not in keys:
+        raise CommentError(404, "calc_box_not_found")
+
+
+async def _throttle(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUser) -> None:
+    """At most ``CREATE_PER_HOUR`` new comments an hour per person (429 ``too_many_comments``)."""
+
+    await db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"), {"k": f"comment-rate:{user.id}"})
+    used = (await db.execute(
+        text("SELECT count(*) FROM engagement_comments WHERE org_id = :org AND author_user_id = :uid "
+             "AND created_at > now() - interval '1 hour'"),
+        {"org": engagement["org_id"], "uid": user.id})).scalar_one()
+    if used >= CREATE_PER_HOUR:
+        raise CommentError(429, "too_many_comments")
+
+
+async def box_note_counts(db: AsyncSession, engagement_id: Any, line_key: str) -> dict[str, int]:
+    """Live (not deleted) notes per box of one line: ``{target_key: count}``. One query for the whole line."""
+
+    rows = await db.execute(
+        text("SELECT target_key, count(*) AS n FROM engagement_comments WHERE engagement_id = :eid "
+             "AND target_type = 'calc_box' AND deleted_at IS NULL AND target_key LIKE :p GROUP BY target_key"),
+        {"eid": engagement_id, "p": box_prefix(line_key) + ":%"},
+    )
+    return {r["target_key"]: int(r["n"]) for r in rows.mappings()}
+
+
+def with_note_counts(trace: dict[str, Any], line_key: str, counts: Mapping[str, int]) -> dict[str, Any]:
+    """``notes_key`` (the ``target_key`` to post) and ``notes_count`` on every block of ``trace`` (in place; the
+    caller's own copy). A number only, never a note's text."""
+
+    for block in _blocks_of(trace):
+        key = box_key(line_key, str(block.get("id")))
+        block["notes_key"] = key  # null: the key would not fit, so this box takes no notes
+        block["notes_count"] = counts.get(key, 0) if key is not None else 0
+    return trace
 
 
 async def validate_target(
@@ -259,6 +396,9 @@ async def create(
     )).mappings().first()
     if existing is not None:
         return _shape(dict(existing)), False
+    await _throttle(db, engagement, user)
+    if kind == "calc_box":  # after the double-submit check and the lock: a repeat never costs a lookup
+        await _box_in_engagement(db, engagement, key, user)
     row = dict((await db.execute(
         text("INSERT INTO engagement_comments (org_id, engagement_id, target_type, target_key, body, "
              f"author_user_id, author_name) VALUES (:org, :eid, :tt, :tk, :body, :uid, :name) RETURNING {_COLUMNS}"),

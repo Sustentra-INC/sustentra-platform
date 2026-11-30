@@ -347,6 +347,10 @@ class _Builder:
             item = calc.StationaryFuel(fuel, calc.Measure(quantity, base))
             if source != DEFAULT_SOURCE_ID:  # the GWP stays the engagement's (``self.ref``); the factors are the source's
                 item.source, item.source_id = emission_factor_source(source), source
+                hhv = ef_source.hhv_available(self.line_decisions.get(bucket.line.key) if bucket.line else None, base)
+                if ef_source.availability(source, fuel, base, hhv=hhv).basis == "per_energy_eq2":
+                    # no per-unit factor in the source: Eq. 2 on the line's heat content, with the per-MMBtu factors
+                    item.heat_content = calc.Measure(float(hhv or 0), f"MMBtu per {base}")
             result = calc.stationary_combustion([item], self.ref, gwp_set=gwp_set).lines[0]
         else:
             result = calc.mobile_combustion(
@@ -394,9 +398,10 @@ class _Builder:
             except (calc.CalculationError, EmissionFactorNotFoundError, fuel_units.UnitError, KeyError):
                 flags.add("calculation_failed")  # the line stays, with what could be calculated
                 if family == "stationary" and source != DEFAULT_SOURCE_ID:
-                    found = ef_source.availability(source, sub[0], sub[1])
+                    hhv = ef_source.hhv_available(self.line_decisions.get(line.key) if (line := bucket.line) else None, sub[1])
+                    found = ef_source.availability(source, sub[0], sub[1], hhv=hhv)
                     if not found.available:  # never another source's factor in its place: the reviewer picks
-                        issue = ef_source.issue(source, sub[0], sub[1], str(found.why), str(found.missing))
+                        issue = ef_source.issue(source, sub[0], sub[1], str(found.why), str(found.missing), hhv)
                         flags.add(ef_source.NO_FACTOR)
         line = bucket.line
         for s in subs:
@@ -434,8 +439,11 @@ class _Builder:
             self._company_and_reported(out, bucket, subs, share_pct)
         out["flags"] = sorted(flags | set(out["flags"]))
         if family == "stationary":  # BE-11e: the source the line is calculated on, and why it could not be
+            pinned = source != self.inputs.ef_source
+            unconfirmed = None if pinned else self.inputs.ef_source_flag  # a pin is a reviewer's own decision
             out["ef_source"] = {"id": source, "scope_default": self.inputs.ef_source,
-                                "chosen_by": "reviewer" if source != self.inputs.ef_source else "default",
+                                "chosen_by": "reviewer" if pinned else "default",
+                                **({"flag": unconfirmed} if unconfirmed else {}),
                                 **({"issue": issue} if issue is not None else {})}
         if family == "stationary":  # BE-11a: the figures after the consolidated share, beside the pre-share ones
             out["results"]["share_adjusted"] = share_adjusted(
@@ -624,7 +632,8 @@ class _Builder:
             # BE-11e: the line's emission factor source: the scope's, the one it is calculated on, and why it cannot be
             shown = (out or {}).get("ef_source") or {}
             context["ef_source"] = {"default": self.inputs.ef_source, "effective": shown.get("id", self.inputs.ef_source),
-                                    "unit": run[1], **({"issue": shown["issue"]} if shown.get("issue") else {})}
+                                    "unit": run[1], "flag": shown.get("flag"),
+                                    "hhv": ef_source.hhv_available(records, run[1]), **({"issue": shown["issue"]} if shown.get("issue") else {})}
             if primary is not None and not shown.get("issue"):  # BE-15f: the heat contents Eq. 2 can use for the line
                 context["hhv_offer"] = stationary.hhv_offer([c for c in bucket.contribs if c.sub == primary.sub],
                                                             normalise_unit(primary.to_unit), context)
@@ -688,9 +697,14 @@ class _Builder:
     def _step2(total: dict[str, Any], primary: _Sub | None) -> dict[str, Any]:
         from_unit = str(total["unit"])
         to_unit = primary.to_unit if primary else from_unit
-        factor = 1.0 if from_unit == to_unit else fuel_units.convert_exact(1, from_unit, to_unit)
+        source: str | None = None if from_unit == to_unit else UNIT_SOURCE
+        try:
+            factor = 1.0 if from_unit == to_unit else fuel_units.convert_exact(1, from_unit, to_unit)
+        except fuel_units.UnitError:  # Eq. 2: the fuel to energy by the line's heat content (MMBtu per ``from_unit``)
+            factor = primary.activity / float(total["quantity"]) if primary and float(total["quantity"]) else 1.0
+            source = "Heat content (HHV) decided for this line"
         return {"from_unit": from_unit, "to_unit": to_unit, "factor": factor,
-                "source": None if from_unit == to_unit else UNIT_SOURCE,
+                "source": source,
                 "result": {"quantity": primary.activity if primary else 0.0, "unit": to_unit}}
 
     def _distance(self, bucket: _Bucket, primary: _Sub | None, subs: list[_Sub]

@@ -96,7 +96,8 @@ class VersionListResponse(BaseModel):
 
 
 def _fail(exc: CommentError) -> HTTPException:
-    return HTTPException(status_code=exc.status, detail=exc.code)
+    headers = {"Retry-After": str(comments.RETRY_AFTER)} if exc.status == 429 else None
+    return HTTPException(status_code=exc.status, detail=exc.code, headers=headers)
 
 
 async def _engagement(db: AsyncSession, engagement_id: str, user: CurrentUser, *, write: bool) -> dict[str, Any]:

@@ -145,7 +145,7 @@ def test_the_trace_cites_each_gas_to_its_own_table_in_the_source() -> None:
     hub24 = line_of(run(mmbtu_store(NG), HUB24), NG)["trace"]
     assert {hub24["inputs"][f"ef.{g}"]["recomputed"]["source"]["row"] for g in ("CO2", "CH4", "N2O")} == {40}
     assert "Hub 2024" in hub24["inputs"]["ef.CO2"]["recomputed"]["source"]["dataset"]
-    hub25 = line_of(run(mmbtu_store(NG)), NG)["trace"]
+    hub25 = line_of(run(mmbtu_store(NG), HUB25), NG)["trace"]
     assert {hub25["inputs"][f"ef.{g}"]["recomputed"]["source"]["row"] for g in ("CO2", "CH4", "N2O")} == {38}
     assert all(f"ef.{g}" in hub25["inputs"] and hub25["inputs"][f"ef.{g}"]["depends_on"] == ["ef_source"]
                for g in ("CO2", "CH4", "N2O"))
@@ -158,10 +158,10 @@ def settled(response: dict[str, Any]) -> Any:
     def strip(value: Any) -> Any:
         if isinstance(value, dict):
             return {k: strip(v) for k, v in value.items()
-                    if k not in ("ef_source", "ef_sources") and not (k == "id" and v == "ef_source")}
+                    if k not in ("ef_source", "ef_sources", "depends_on") and not (k == "id" and v == "ef_source")}
         if isinstance(value, list):
-            return [strip(v) for v in value if not (isinstance(v, dict) and v.get("id") == "ef_source"
-                                                    and "options" in v)]
+            return [strip(v) for v in value if v not in ("ef_source_unconfirmed", "ef_source_ambiguous")
+                    and not (isinstance(v, dict) and v.get("id") == "ef_source" and "options" in v)]
         return value
 
     return strip(response)
@@ -175,7 +175,10 @@ def test_an_engagement_with_no_structured_choice_calculates_exactly_as_before() 
     assert plain["ef_sources"]["scopes"]["s1"]["origin"] == "default" and plain["ef_sources"]["default"] == HUB25
     assert [o["id"] for o in plain["ef_sources"]["options"]] == [HUB25, HUB24, CFR]
     for line in stationary_lines(plain).values():
-        assert line["ef_source"] == {"id": HUB25, "scope_default": HUB25, "chosen_by": "default"}
+        assert line["ef_source"] == {"id": HUB25, "scope_default": HUB25, "chosen_by": "default",
+                                     "flag": "ef_source_unconfirmed"}
+        assert "ef_source_unconfirmed" in line["trace"]["flags"]
+        assert "depends_on" not in line["trace"]["inputs"]["ef.CO2"]  # not shown as following Methodology
     assert_numbers(plain, HUB)
 
 
@@ -229,6 +232,30 @@ def test_a_structured_source_id_wins_over_the_free_text_and_which_scope_a_row_is
     assert chosen["s1"]["other_source_ids"] == [HUB24] and chosen["s1"]["flag"] == ef_source.SEVERAL
     assert chosen["s2"]["source_id"] == HUB25 and chosen["s2"]["flag"] == ef_source.UNMAPPED
     assert chosen["s2"]["text"] == "eGRID 2023"
+
+
+def test_unmapped_ambiguous_or_missing_methodology_text_is_flagged_on_the_line_and_trace() -> None:
+    def with_text(database: str, edition: str) -> dict[str, Any]:
+        records = {"factor:scope1:aaa111": row({"database": database, "edition": edition})}
+        store = mmbtu_store(NG)
+        engagement = {"id": "ENG-1", "reporting_period_start": "2025-01-01", "reporting_period_end": "2025-12-31",
+                      "settings": {"facilities": [KC, STL], "recalculation": {}},
+                      "methodology_ef_sources": ef_source.choice_from_records(records)}
+        return EngagementRecalculationService(store, store, store).recalculate(
+            engagement, _own, None, with_traces=True)
+
+    for text, flag in ((("DEFRA", "2023"), "ef_source_unconfirmed"),
+                       (("EPA GHG Emission Factors Hub 2025 (factors from 40 CFR Part 98 Subpart C)", ""),
+                        "ef_source_ambiguous"),
+                       (("EPA Hub", "2025 Table C-1"), "ef_source_ambiguous")):
+        line = line_of(with_text(*text), NG)
+        assert line["ef_source"]["id"] == HUB25 and line["ef_source"]["flag"] == flag, text
+        assert flag in line["trace"]["flags"] and "depends_on" not in line["trace"]["inputs"]["ef.CO2"]
+    confirmed = line_of(run(mmbtu_store(NG), HUB24), NG)  # a confirmed, mapped decision: purple, no flag
+    assert "flag" not in confirmed["ef_source"] and confirmed["trace"]["inputs"]["ef.CO2"]["depends_on"] == ["ef_source"]
+    assert ef_source.normalise("EPA Hub 2023 (updated 2024)", "") is None  # any other year: not guessed
+    assert ef_source.choice_from_records({"factor:scope1:a": row({"database": "Hub 2025 and 40 CFR 98", "edition": ""})}
+                                         )["s1"]["flag"] == ef_source.AMBIGUOUS
 
 
 def test_the_methodology_choice_drives_the_scope_and_names_the_default_when_it_cannot() -> None:
@@ -425,8 +452,86 @@ def test_a_locked_category_is_untouched_by_the_scope_source_and_by_a_line_pick()
     assert locked["calculation_line_decisions"]["held_by_lock"] == 1  # kept, never applied
     for line in locked["calculation_lines"]:
         if ":stationary:" in line["key"]:
-            assert line["locked"] is True and "ef_source" not in line and "trace" not in line or line.get("trace") is None
+            assert line["locked"] is True and "ef_source" not in line and not line.get("trace")
     assert not [n for n in locked["needs_input"] if n["kind"] == "ef_source_choice"]
     # the same engagement, unlocked, uses the pick
     assert masses(run(store, CFR, events=[event(COKE, CHOICE, "edited", HUB25)]), COKE) == pytest.approx(
         HUB[COKE], rel=1e-12)
+
+
+# --- review round (C-1, I-3, minors) --------------------------------------------------------------------------------
+def test_a_pick_with_no_reason_and_a_follow_scope_choice_follow_the_scope() -> None:
+    """A source other than the scope's needs a reason, so a stored pick without one was the scope's own source when it
+    was made: it must follow the scope, not pin it. The same for ``follow_scope``."""
+
+    store = mmbtu_store(COKE)
+    no_reason = event(COKE, CHOICE, "accepted", HUB25)  # accepted: no reason recorded
+    follow = event(COKE, CHOICE, "edited", ef_source.FOLLOW_SCOPE)
+    for stored in (no_reason, follow):
+        on_cfr = run(store, CFR, events=[stored])  # the scope has moved to Subpart C since
+        line = line_of(on_cfr, COKE)
+        assert line["ef_source"]["id"] == CFR and line["ef_source"]["chosen_by"] == "default"
+        assert masses(on_cfr, COKE) == pytest.approx(SUBPART_C[COKE], rel=1e-12)
+        assert line["decisions"]["applied"][0]["uses"] == "the line follows its scope's emission factor source"
+        assert line["trace"]["choices"][-1]["chosen_by"] == "default"  # the trace and the line agree
+    pinned = event(COKE, CHOICE, "edited", HUB25)  # with a reason: a real pin
+    assert masses(run(store, CFR, events=[pinned]), COKE) == pytest.approx(HUB[COKE], rel=1e-12)
+
+
+def test_the_choice_state_of_the_trace_and_the_line_agree_when_the_pick_cannot_be_used() -> None:
+    response = run(physical_store("Distillate Fuel Oil No. 2", 1000, "gal"), events=[event(DIESEL, CHOICE, "edited", CFR)])
+    line = line_of(response, DIESEL)
+    pick = next(c for c in line["trace"]["choices"] if c["id"] == "ef_source")
+    assert (line["ef_source"]["id"], line["ef_source"]["chosen_by"]) == (CFR, "reviewer")
+    assert (pick["chosen"], pick["chosen_by"]) == (CFR, "reviewer") and "depends_on" not in pick
+    assert [b["input_id"] for b in line["trace"]["blocking"]] == ["ef_source"]
+
+
+def test_a_gallon_line_on_subpart_c_is_calculated_on_eq2_when_a_heat_content_is_decided() -> None:
+    """Subpart C has per-MMBtu factors only: with the line's HHV decided (0.138 MMBtu per gallon), Eq. 2 applies.
+    1,000 gal x 0.138 = 138 MMBtu: CO2 138 x 73.96 / 1000 = 10.20648 t, CH4 138 x 3 / 1e6, N2O 138 x 0.6 / 1e6."""
+
+    store = physical_store("Distillate Fuel Oil No. 2", 1000, "gal")
+    hhv = event(DIESEL, "input|hhv|recomputed", "edited", 0.138, "MMBtu/gal")
+    response = run(store, CFR, events=[hhv])
+    assert response["needs_input"] == []
+    assert masses(response, DIESEL)[:3] == pytest.approx((10.20648, 0.000414, 0.0000828), rel=1e-12)
+    category = response["categories"]["stationary_combustion"]
+    assert category["total_co2e"] == pytest.approx(10.20648 + 28 * 0.000414 + 265 * 0.0000828, rel=1e-12)
+    assert ef_source.availability(CFR, "Distillate Fuel Oil No. 2", "gal", hhv=0.138).basis == "per_energy_eq2"
+    assert not ef_source.availability(CFR, "Distillate Fuel Oil No. 2", "gal").available  # no energy basis: refused
+    assert ef_source.hhv_available({"input|hhv|recomputed": hhv["record"]}, "gal") == 0.138
+    assert ef_source.hhv_available({"input|hhv|recomputed": hhv["record"]}, "scf") is None  # another unit
+    # chosen on a Hub-built line that holds the HHV: the option is available once the HHV is decided
+    on_hub = run(store, events=[hhv])
+    options = {o["id"]: o["available"] for c in line_of(on_hub, DIESEL)["trace"]["choices"] if c["id"] == "ef_source"
+               for o in c["options"]}
+    assert options[CFR] is True
+
+
+def test_an_eq2_factor_follows_a_stored_line_pick() -> None:
+    store = physical_store("Bituminous", 1000, "short_ton")
+    pick = event(COAL, CHOICE, "edited", HUB24)
+    trace = line_of(run(store, events=[pick]), COAL)["trace"]
+    assert trace["inputs"]["ef2.CH4"]["recomputed"]["source"]["row"] == 20  # Hub 2024's row, not Hub 2025's 18
+    assert trace["inputs"]["ef2.CH4"]["recomputed"]["source"]["dataset"].endswith("Hub 2024")
+
+
+def test_a_pick_that_cannot_be_counted_in_the_totals_is_reported_not_applied(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The ``not_counted`` path: the line carries a decided figure as well as a pick, and the totals cannot take it."""
+
+    from backend.app.services import line_totals
+
+    def boom(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("cannot count")
+
+    monkeypatch.setattr(line_totals, "apply", boom)
+    store = mmbtu_store(COKE)
+    plain = run(store)
+    edited = event(COKE, "input|activity.total|recomputed", "edited", 2000.0, "MMBtu")
+    response = run(store, events=[event(COKE, CHOICE, "edited", CFR), edited])
+    line = line_of(response, COKE)
+    assert [n["reason"] for n in line["decisions"]["not_applied"] if n["id"] == "activity.total"] == ["could_not_count"]
+    assert response["categories"]["stationary_combustion"]["total_co2e"] == pytest.approx(
+        SUBPART_C[COKE][3], rel=1e-12)  # the category still counts the line on its source, at its calculated figure
+    assert plain["categories"]["stationary_combustion"]["total_co2e"] == pytest.approx(HUB[COKE][3], rel=1e-12)

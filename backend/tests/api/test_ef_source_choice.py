@@ -48,7 +48,7 @@ def test_choose_a_source_for_a_line_then_switch_back_restores_every_total(act_as
         key = line["key"]
         trace = client.get(f"{LINES}/lines/{key}/trace").json()["trace"]
         pick = next(c for c in trace["choices"] if c["id"] == "ef_source")
-        assert pick["chosen"] == HUB25 and pick["chosen_by"] == "default" and pick["depends_on"] == ["ef_source"]
+        assert pick["chosen"] == HUB25 and pick["chosen_by"] == "default" and "depends_on" not in pick  # unconfirmed
         assert [o["id"] for o in pick["options"]] == [HUB25, HUB24, CFR] and all(o["available"] for o in pick["options"])
         before_ch4 = line["results"]["mass_t"]["CH4"]
         assert before_ch4 == pytest.approx(0.032, rel=1e-12)
@@ -142,3 +142,27 @@ def test_a_locked_stationary_category_takes_no_source_decision(act_as, rows: Row
         assert refused.status_code == 409 and "category_locked" in refused.text, refused.text
         assert client.get(LINES).json()["categories"]["stationary_combustion"] is None
     assert rows.events == [] and rows.audit == []
+
+
+def test_switching_back_follows_the_scope_so_a_later_methodology_change_moves_the_line(  # noqa: ANN001
+        act_as, rows: Rows, wired: FakeStore, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    add_fuel(wired, "Petroleum Coke (Solid)", 1000, "MMBtu", "COKE")
+    act_as("org_member", ORG_A)
+    with TestClient(app) as client:
+        key = stationary(client, "petroleum-coke")["key"]
+        assert client.post(f"{BASE}/{key}/choices/ef_source", json={
+            "action": "choose", "option_id": CFR, "reason": "company reports on 40 CFR 98"}).status_code == 200
+        back = client.post(f"{BASE}/{key}/choices/ef_source", json={"action": "choose", "option_id": HUB25})
+        assert back.status_code == 200 and back.json()["decision"]["value"] == "follow_scope", back.text
+
+        async def methodology(db: Any, engagement_id: Any) -> dict[str, Any]:  # noqa: ANN401
+            return {"s1": {"source_id": CFR, "origin": "methodology", "flag": None}, "s2": ef_source.default_scope("s2")}
+
+        monkeypatch.setattr(ef_source, "load_choice", methodology)  # Methodology moves the scope to Subpart C
+        line = stationary(client, "petroleum-coke")
+        assert line["ef_source"] == {"id": CFR, "scope_default": CFR, "chosen_by": "default"}  # the line followed
+        assert line["results"]["mass_t"]["CH4"] == pytest.approx(0.003, rel=1e-12)
+        # a pick of the scope's own source needs no reason and is stored as following, never as a pin
+        again = client.post(f"{BASE}/{key}/choices/ef_source", json={"action": "choose", "option_id": CFR})
+        assert again.status_code == 200 and again.json()["decision"]["value"] == "follow_scope"
+    assert [a["metadata"]["action"] for a in rows.audit] == ["choose", "choose", "choose"]  # each with its audit event
