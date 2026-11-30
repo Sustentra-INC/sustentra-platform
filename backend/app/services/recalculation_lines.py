@@ -399,7 +399,7 @@ class _Builder:
                     found = ef_source.availability(source, sub[0], sub[1], hhv=hhv)
                     if not found.available:  # never another source's factor in its place: the reviewer picks
                         issue = ef_source.issue(source, sub[0], sub[1], str(found.why), str(found.missing), hhv)
-                        flags.add(ef_source.NO_FACTOR)
+                        flags.add(ef_source.reason_of(found.missing))
         line = bucket.line
         for s in subs:
             flags |= set(s.result.flags)

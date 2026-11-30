@@ -31,7 +31,7 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.domain import fuel_units
-from backend.app.reference.emission_factor_loader import (
+from backend.app.reference.emission_factor_loader import (  # noqa: F401 - DEFAULT_SOURCE_ID is re-read by decisions
     DEFAULT_SOURCE_ID, SOURCE_EDITIONS, SOURCE_PATHS, EmissionFactorNotFoundError,
     emission_factor_source, fuel_key,
 )
@@ -226,10 +226,41 @@ def hhv_available(records: Mapping[str, Mapping[str, Any]] | None, unit: str) ->
 
 
 # --- matching a factor row: category -> fuel -> gas -> unit ---------------------------------------------------
+HHV_IMPLAUSIBLE = "hhv_implausible"  # the coded reason: the line's heat content is outside what EPA's own figure allows
+
+
+def reason_of(missing: str | None) -> str:
+    return HHV_IMPLAUSIBLE if missing == "hhv" else NO_FACTOR
+
+
+def hhv_problem(fuel: str, unit: str, value: float) -> str | None:
+    """None when a heat content (MMBtu per ``unit``) may drive a line's Eq. 2, else why not. The same check as a site HHV
+    on the Hub path (``stationary.check_site``): within 0.5x to 2x of the source's typical heat content for the fuel (a
+    Btu / MMBtu slip is not); with no typical figure to check against it cannot be taken."""
+
+    from backend.app.services.calc_trace.stationary import HHV_BAND
+
+    try:
+        typical = emission_factor_source(DEFAULT_SOURCE_ID).stationary_fuel_by_key(fuel_key(fuel)).get(
+            "heat_content_hhv") or {}
+    except EmissionFactorNotFoundError:
+        typical = {}
+    per = str(typical.get("unit", "")).split(" per ", 1)[-1]
+    canonical = {"short ton": "short_ton", "scf": "scf", "gallon": "gal"}.get(per, per)
+    if not typical.get("value") or canonical != unit:
+        return f"No reference heat content for {fuel} per {unit} to check {value:g} against."
+    low, high = (f * float(typical["value"]) for f in HHV_BAND)
+    if not low <= value <= high:
+        return (f"A heat content of {value:g} MMBtu per {unit} is outside {low:g} to {high:g}, around the "
+                f"{typical['value']:g} EPA gives for {fuel}. Check the unit (MMBtu, not Btu), then enter it again "
+                "on a line calculated on another source, or choose another source.")
+    return None
+
+
 @dataclass(frozen=True)
 class Availability:
     available: bool
-    missing: str | None = None  # "category" | "fuel" | "gas" | "unit"
+    missing: str | None = None  # "category" | "fuel" | "gas" | "unit" | "hhv"
     why: str | None = None
     basis: str | None = None  # "per_energy" | "per_unit" when available
 
@@ -262,6 +293,9 @@ def availability(source_id: str, fuel: str, unit: str, category: str = STATIONAR
         per_unit = row.get("per_unit")
         if not per_unit and hhv is not None and all(row.get("per_energy", {}).get(k[0]) is not None
                                                       for k in GAS_KEYS.values()):
+            wrong = hhv_problem(fuel, unit, hhv)  # every heat content that drives a number is checked, here
+            if wrong is not None:
+                return Availability(False, "hhv", wrong)
             return Availability(True, basis="per_energy_eq2")
         if not per_unit:
             return Availability(False, "unit", (
@@ -283,5 +317,5 @@ def availability(source_id: str, fuel: str, unit: str, category: str = STATIONAR
 def issue(source_id: str, fuel: str, unit: str, why: str, missing: str, hhv: float | None = None) -> dict[str, Any]:
     """The open item of a line a source cannot calculate: the coded reason, what is missing, and the sources that can."""
 
-    return {"reason": NO_FACTOR, "missing": missing, "ef_source": source_id, "fuel": fuel, "unit": unit, "message": why,
+    return {"reason": reason_of(missing), "missing": missing, "ef_source": source_id, "fuel": fuel, "unit": unit, "message": why,
             "options": [s for s in SOURCE_IDS if s != source_id and availability(s, fuel, unit, hhv=hhv).available]}

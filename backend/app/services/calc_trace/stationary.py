@@ -97,6 +97,9 @@ def _shape(line: dict[str, Any], context: dict[str, Any]) -> Shape | None:
     if not isinstance(fuel, str) or not line["step3"]["gases"]:
         return None
     to_unit = normalise_unit(str(line["step2"]["to_unit"]))
+    if (context.get("ef_source") or {}).get("hhv") is not None and to_unit == "MMBtu":
+        # Eq. 2 on a decided heat content (a source with no per-unit factor): the fuel is still measured in Step 1's unit
+        to_unit = normalise_unit(str(line["step2"]["from_unit"]))
     try:
         dimension = fuel_units.dimension_of(to_unit)
         row: dict[str, Any] | None = _row_of(fuel, context)
@@ -159,7 +162,7 @@ def source_choice(context: dict[str, Any], to_unit: str | None) -> Choice | None
         found = sources.availability(source_id, fuel, unit, hhv=info.get("hhv"))
         options.append(ChoiceOption(
             source_id, sources.label_of(source_id), available=found.available,
-            why_unavailable=None if found.available else found.why, code=None if found.available else sources.NO_FACTOR,
+            why_unavailable=None if found.available else found.why, code=None if found.available else sources.reason_of(found.missing),
             citation=SourceRef("reference", dataset=sources.label_of(source_id),
                                edition=sources.SHORT_EDITION.get(source_id), citation=sources.edition_of(source_id))))
     # ``Choice.company`` (the database the company's workbook names) is left empty: the company column is BE-11c.
