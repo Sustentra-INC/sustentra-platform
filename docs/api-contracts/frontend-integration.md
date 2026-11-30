@@ -1,0 +1,108 @@
+# Frontend integration: after the demo-site merge (30 Nov 2026)
+
+For Debo. This page covers four things:
+- what changed when demo-site was merged into staging;
+- the design calls that are still open;
+- the places where the screens don't yet match the backend;
+- the wiring that's left to do.
+
+Each item links to the contract file that defines the endpoint. Read `flows.md` first if you haven't.
+
+## 1. How to work from now on
+
+- **Branch from `staging` and open PRs into `staging`.** `demo-site` is merged and retired as a working branch. Don't build on it again.
+- Run `npm run lint`, `npm run typecheck`, `npm test -- --run` and `npm run build` in `frontend/` before every PR. CI runs the same steps plus the Playwright smoke tests (`frontend/e2e/`).
+- If you change a label, button name or dialog title the e2e specs use, update `frontend/e2e/*.spec.ts` in the same PR. Docker isn't required locally; CI runs e2e for you.
+- Every user-facing mention of the AI says **"Sustentra's AI"**, never "Claude" or a model id. A test enforces this.
+- Behind feature flags: coverage (`SHOW_COVERAGE`) and some Setup sections (`SHOW_SETUP_*`). Tests that need them mock them on.
+
+## 2. What was merged
+
+| PR | What | Notes |
+|---|---|---|
+| #401 | Debo's UI restyle (demo-site #384, 99 commits) | Demo's look, with staging's behaviour ported in. |
+| (PR 2) | Claire's flow changes (demo-site #392, W-01..W-13) | Claire's flows win where they deliberately change a screen. |
+
+Staging features that were kept through both merges:
+- calc panels C1–C9 and reviewer actions;
+- provenance labels;
+- fuel rename and delete;
+- folder and zip upload;
+- Setup save states;
+- facility account and meter numbers;
+- vehicle groups;
+- Assign to…;
+- windowed lists for 500 documents;
+- AI re-read states;
+- coded 409 handling.
+
+Fixes made during the merge:
+- **Live Accept all no longer overrides a mid-run Reject or Correct.** Its cards sit in the save queue until the run ends.
+- **Materiality input** is limited to 4 decimals, with no exponent notation.
+- **Team `initials`** follow the contract.
+- **Close request (live)** asks what answered it and sends `link` and `note`.
+- **General-folder keys** accept `<category>:general`.
+- **Reply-file Save to** sends a `client_upload_id`.
+
+## 3. Design and product calls still open (Debo, with Claire)
+
+The merge kept staging's version, or took W-xx's, as noted. Confirm each one or change it:
+
+1. **Supporting schedule layout.** Demo had a side-by-side band of coverage and identifiers. It's stacked now, because a spec test requires the order.
+2. **Evidence page blocks.** Demo's summary row, "N unassigned documents" card and collapsible Supporting section aren't used. Staging already splits Evidence into two tabs with folders. The unused CSS is still in `s1-workpaper.css`.
+3. **Documents on a calculation line.** Demo's compact row isn't used, because it would hide re-read and Try again, the AI facility suggestion and the also-in paths.
+4. **Accept all on a document.** It shows one count, "N values need a look first". Staging's warning-reason line is kept beside it. Keep it or drop it?
+5. **Dashboard items.** "Data points waiting for review" and "need a choice" are now hidden with coverage (SHOW_COVERAGE). Is that right?
+6. **Requests header.** The "N values waiting for review" banner is gone in W-04's layout.
+7. **Setup team rows.** Rows show Name, Initials and Title, with no login visible. The "Invited…" hint is the Name field's tooltip. Setup has no tabs.
+8. **Red dot on "Supporting evidence".** There's no header to carry it under the tabs layout. Dots start at the scope.
+9. **Wording that wasn't renamed.** "Facility name in Setup" and the placement note "… is not in Setup. Choose the facility." Renaming the placement note needs a backend change too, because the wording is shared with `backend/tests/fixtures/facility_placement_cases.json`. Ask me.
+10. **Note buttons.** They sit in the row actions and the group bar. The single calculation panel on the schedule has none.
+11. **Close request.** Live asks for a link and a note; the demo closes in one click. Pick one behaviour.
+
+## 4. Screens that don't match the contract yet (fix in frontend)
+
+These run today, but they send or expect something different from the backend.
+
+| # | Screen | What the frontend does | What the contract says | Contract |
+|---|---|---|---|---|
+| 1 | Setup, client contacts | Only `clientContact` (the first contact) is saved; `clientContacts` isn't in `SETTINGS_KEYS` (`api/engagements.ts`). | Up to 25 `clientContacts`, each with a server `id` to send back, plus `title` and `phone`. | engagement-setup.md |
+| 2 | Accept all | Loops the per-value accept. | `GET …/documents/{id}/accept-all/preview` (`would_accept`), then `POST …/accept-all` with `expected_count`. | supporting-documents.md |
+| 3 | General folder | `TreeCategory.general` type lacks `label`, `kind`, `feedsCalculation`. | `{key: "<category>:general", label, kind: "general", feedsCalculation, counts, documents}`. | supporting-documents.md |
+| 4 | Reply file Save to / Replace | Uses the document upload route and records `supersedes` locally. | `POST …/replies/{reply_id}/files/{file_id}/save` (`folder_key`, `new_folder_label`) and `…/replace` (`document_id`); `GET …/placement-suggestions`. 409 `already_placed`. | requests.md |
+| 5 | New request | `origin: "expected_item"` (works today). | `origin: "requests_tab"`, `source.itemLabel` = title, optional `category` node key. | requests.md |
+| 6 | Requests tree keys | `doc:unassigned`, `mr:unassigned`, `doc:general:<scope>:<category>`, … | `root:<tab>`, `<category>:general`, `methodology:<group>`, `verification:scope:<scope>`, `verification:<category>`, `cat-<12 hex>`. | requests.md |
+| 7 | Sign-off and notes targets | `methodology:page`, `verification:box:<key>`, `{screen, key: "field:<id>"…}`. | `target_type` (`page`, `verification_block`, `calc_line`, `methodology_field`, `methodology_section`, …) plus `target_key`. Sign-off has `stale` / `stale_parts`. Note edits are server versions; deletes are tombstones. | comments-and-signoff.md |
+
+## 5. Screens on demo data only (wiring to do)
+
+These work in the demo and have no live wiring yet. The backend for all of them is on staging.
+
+| # | Flow | Endpoints | Contract |
+|---|---|---|---|
+| 1 | Request threads, replies, attachments (W-05) | `GET …/thread`, `POST …/replies` (multipart, `Idempotency-Key`), `DELETE …/replies/{id}`, file download, preview and page image | requests.md |
+| 2 | Requests tree, user categories, moves (W-04) | `GET …/requests/tree`, `…/request-categories` CRUD, `POST …/requests/{id}/category` | requests.md |
+| 3 | Reply-file preview, Save to, Replace (W-07) | placement-suggestions, preview, `pages/{n}/image` | requests.md |
+| 4 | Arrivals, superseded rows, red dots (W-08) | `GET …/evidence/arrivals`, `POST …/evidence/arrivals/dismiss`; the tree's `fromRequest`, `valuesToAccept`, `supersededDocuments`, `pendingFromRequests` | supporting-documents.md |
+| 5 | Internal notes (W-09) | comments API | comments-and-signoff.md |
+| 6 | Reviewer sign-off (W-10) | `POST/GET …/signoffs`, `…/signoffs/history` | comments-and-signoff.md |
+| 7 | Reopen / close a request again | request status endpoints | requests.md |
+| 8 | Client contacts after the first | see §4 row 1 | engagement-setup.md |
+| 9 | Requests nav "awaiting your review" count | `statusCounts.awaiting_review` on the tree | requests.md |
+
+Demo materiality surviving a reload is demo state by design, so there's nothing to wire.
+
+## 6. Small known issues (not blocking)
+
+- Coverage is still fetched on the Requests page while it's hidden.
+- Client contact rows are keyed by index.
+- Two typography tests follow demo's looser design standard (8 sizes, 4 weights).
+- Dashboard intake card opens Evidence and shows 0% where it used to show <1%.
+- Upload header counts and batch-list counts use different words.
+- About 60 CSS classes match no markup.
+- `app/error.tsx` is unstyled.
+- Setup tabs (if they return) need tabpanel roles and arrow keys.
+
+## 7. Debo's requirements
+
+_To be added: Debo's list of what he needs from the backend. Each item gets the endpoint that already covers it, or a ticket in `notes/plan-25nov/build.md`._

@@ -120,6 +120,10 @@ export interface TreeCategory {
   label: string;
   counts: TreeCounts;
   level2s: TreeLevel2[];
+  /** The category's General folder: documents for this category but no one fuel (W-08). Only the
+   *  demo sends it; the screen shows an empty General folder when it is absent.
+   *  TODO(backend): General folders as placements in the evidence tree, see W-12. */
+  general?: { key: string; counts: TreeCounts; documents: TreeDocRow[] };
 }
 
 export interface TreeScope {
@@ -310,6 +314,10 @@ export function placementOfDocuments(tree: EvidenceTree): Map<string, "summary" 
   for (const d of tree.blocks.summary) where.set(d.document_id, "summary"); // Block 1 wins when a document is in several places
   return where;
 }
+/** A category's General folder, as a placement: "general:s1:stationary". */
+export const generalKey = (scope: string, category: string) => `general:${scope}:${category}`;
+/** A General folder placement: the demo's "general:<scope>:<category>", or the API's "<category>:general". */
+export const isGeneralKey = (key: string) => key.startsWith("general:") || key.endsWith(":general");
 
 /** The tree; with a facility, only what belongs to it, recounted by the server. */
 export function getEvidenceTree(engagementId: string, facilityId?: string | null): Promise<EvidenceTree> {

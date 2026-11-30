@@ -93,7 +93,7 @@ async function advance(ms: number) {
 async function openEvidence() {
   render(<S1WorkpaperApp user={USER} />);
   await settle();
-  fireEvent.click(sidebarItem("Evidence"));
+  fireEvent.click(sidebarItem("Supporting documents"));
   await settle();
   // These tests are about the table by document type (the tree has its own tests).
   fireEvent.click(screen.getByRole("button", { name: "By document type" }));

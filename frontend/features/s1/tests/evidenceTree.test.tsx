@@ -17,7 +17,7 @@ vi.mock("../../../lib/api", async (importOriginal) => ({
 }));
 
 import { ApiError } from "../../../lib/api";
-import { type CalculationLine, type ScheduleHistoryEntry, type EvidenceTree as TreeData, type LineSchedule, type TreeDocRow } from "../api/evidenceTree";
+import { isGeneralKey, type CalculationLine, type ScheduleHistoryEntry, type EvidenceTree as TreeData, type LineSchedule, type TreeDocRow } from "../api/evidenceTree";
 import { engagementFromBackend, engagementToBackend } from "../api/engagements";
 import { EvidenceTabs, EvidenceTree, type EvidenceTreeProps } from "../components/EvidenceTree";
 import { EvidenceWorkspace } from "../components/EvidenceWorkspace";
@@ -236,6 +236,29 @@ describe("the Evidence tree", () => {
     expect(onOpenSchedule).toHaveBeenCalledWith(KENT.key);
   });
 
+  it("draws the Move and New fuel dialogs as it always has", async () => {
+    // Generated ids depend on test order; swap them for a fixed placeholder before snapshotting.
+    const stable = (node: Element | null) => {
+      const copy = node!.cloneNode(true) as Element;
+      for (const el of [copy, ...Array.from(copy.querySelectorAll("*"))]) {
+        for (const attr of Array.from(el.attributes)) {
+          if (/_r_[a-z0-9]+_/.test(attr.value)) el.setAttribute(attr.name, attr.value.replace(/_r_[a-z0-9]+_/g, "ID"));
+        }
+      }
+      return copy;
+    };
+    render(<Harness />);
+    await expandAll();
+    const row = screen.getByRole("button", { name: "feb.pdf" }).closest(".s1-et-doc") as HTMLElement;
+    fireEvent.click(within(row).getByRole("button", { name: "Actions for feb.pdf" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Move to…" }));
+    const move = screen.getByRole("dialog", { name: "Move to…" });
+    expect(stable(move.closest(".s1-modal-scrim"))).toMatchSnapshot("move dialog");
+    fireEvent.click(within(move).getByRole("button", { name: "Close" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "New fuel" })[0]);
+    expect(stable(screen.getByRole("dialog", { name: "New fuel" }).closest(".s1-modal-scrim"))).toMatchSnapshot("new fuel dialog");
+  });
+
   it("asks before a move that changes a calculation, then saves it once", async () => {
     const onMovePlacement = vi.fn().mockResolvedValue(undefined);
     render(<Harness onMovePlacement={onMovePlacement} />);
@@ -338,7 +361,9 @@ describe("the Evidence tree", () => {
     }
     render(<Filtered />);
     await screen.findByRole("button", { name: "Expand all" });
-    fireEvent.change(screen.getByLabelText("Facility"), { target: { value: "FAC-PL02" } });
+    // Open the Dropdown and select a facility option
+    fireEvent.click(screen.getByLabelText("Facility"));
+    fireEvent.click(screen.getByRole("option", { name: "Plant 2" }));
     expect(await screen.findByRole("button", { name: "mar.pdf" })).toBeInTheDocument();
     expect(mocks.calls.some((c) => c.path === `${TREE_PATH}?facility_id=FAC-PL02`)).toBe(true);
     expect(screen.queryByRole("button", { name: "feb.pdf" })).toBeNull();
@@ -412,7 +437,7 @@ describe("the Evidence tree", () => {
     render(<Harness onCreateLine={onCreateLine} />);
     await expandAll();
     fireEvent.click(screen.getByRole("button", { name: "New fuel" }));
-    const dialog = screen.getByRole("dialog", { name: "New fuel in Mobile combustion" });
+    const dialog = screen.getByRole("dialog", { name: "New fuel" });
     fireEvent.change(within(dialog).getByLabelText("Fuel name"), { target: { value: "Biodiesel" } });
     fireEvent.change(within(dialog).getByLabelText("Vehicle group"), { target: { value: "vg-fleet-a" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Add fuel" }));
@@ -521,7 +546,7 @@ describe("the two tabs", () => {
     const treeCalls = () => mocks.calls.filter((c) => c.path.startsWith(TREE_PATH)).length;
     const before = treeCalls();
     fireEvent.click(tab("Supporting evidence"));
-    expect(screen.getByLabelText("Facility")).toHaveValue("FAC-PL02");
+    expect(screen.getByLabelText("Facility")).toHaveTextContent("Plant 2");
     expect(screen.getByText("Scope 1")).toBeInTheDocument();
     await act(async () => undefined);
     expect(treeCalls()).toBe(before);
@@ -669,7 +694,7 @@ describe("the blocks match the design", () => {
     expect(screen.getByText("Not yet on a calculation line")).toBeInTheDocument();
   });
 
-  const NOTE = /No calculation lines yet\. Add your facilities in Setup and each fuel gets one line per facility\./;
+  const NOTE = /No calculation lines yet\. Add your facilities in Engagement setup and each fuel gets one line per facility\./;
   const noFacilities: TreeData = {
     blocks: {
       summary_counts: counts(0, 0, 0),
@@ -692,7 +717,7 @@ describe("the blocks match the design", () => {
     // Helper text: the small, regular-weight text style of the other empty states, not a state chip.
     expect(note).toHaveClass("s1-et-none");
     expect(note).not.toHaveClass("s1-chip");
-    fireEvent.click(within(note).getByRole("button", { name: "Open Setup" }));
+    fireEvent.click(within(note).getByRole("button", { name: "Open Engagement setup" }));
     expect(onOpenSetup).toHaveBeenCalledTimes(1);
   });
 
@@ -700,7 +725,7 @@ describe("the blocks match the design", () => {
     mocks.byPath = { [TREE_PATH]: noFacilities };
     render(<Harness />);
     expect(await screen.findByText(NOTE)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Open Setup" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Open Engagement setup" })).toBeNull();
   });
 
   it("hides the note once there is one facility, including a non-ASCII or CJK name", async () => {
@@ -1114,28 +1139,37 @@ describe("the data point review", () => {
     expect(screen.queryByText(/supporting schedule|bucket/i)).toBeNull();
     expect(screen.getByText("Reporting year 2025")).toBeInTheDocument();
     const crumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
-    expect(crumbs).toHaveTextContent("Evidence › Scope 1 › Stationary combustion › Natural gas › Kent");
-    // Every status has a word, not only a colour.
-    const legend = screen.getByRole("list", { name: "Legend" });
-    for (const word of ["Counted", "Counted in part", "Not reviewed", "No document"]) expect(within(legend).getByText(word)).toBeInTheDocument();
+    expect(crumbs).toHaveTextContent("Supporting documents/Scope 1/Stationary combustion/Natural gas/Kent");
+    // Every status has a word, not only a colour: a count pill per state present, and the period type.
+    const counts = screen.getByRole("list", { name: "Coverage counts" });
+    for (const word of ["1 counted", "1 in part", "1 not reviewed", "1 no document"]) expect(within(counts).getByText(word)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Coverage Monthly" })).toBeInTheDocument();
+    const chart = screen.getByRole("group", { name: /^Coverage by month, Jan to Apr 2025\./ });
+    expect(chart).toHaveAccessibleName(expect.stringContaining("Jan 2025: Counted, 120 therm"));
+    expect(chart).toHaveAccessibleName(expect.stringContaining("Apr 2025: No document"));
     expect(screen.getByText("11 of 11 documents")).toBeInTheDocument();
     expect(screen.getByText("2 of 3 documents")).toBeInTheDocument();
     expect(screen.getByText("Activity quantity: fuel quantity combusted")).toBeInTheDocument();
     expect(screen.getByText("Matched by: Service address in Setup")).toBeInTheDocument();
-    expect(screen.getByText(/M\. Osei accepted Activity quantity 120 therm from jan\.pdf, page 2/)).toBeInTheDocument();
+    const history = screen.getByRole("region", { name: "Line history" });
+    const [event] = within(history).getAllByRole("listitem");
+    expect(event).toHaveTextContent("M. Osei accepted Activity quantity 120 therm from jan.pdf, page 2");
+    expect(within(event).getByText("M. Osei").tagName).toBe("STRONG");
   });
 
   it("shows accepted values only, with units, MM/DD/YY dates and server day counts; unreviewed and rejected values are absent", async () => {
     renderSchedule();
     await screen.findByRole("heading", { name: "Kent · Natural gas" });
     const table = screen.getByRole("table");
-    expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Service period", "Activity quantity", "Heat content (HHV)", "Saved by", "Document"]);
+    expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Service period", "Days", "Activity quantity", "Heat content (HHV)", "Saved by", "Document"]);
     const rows = within(table).getAllByRole("row");
     expect(rows).toHaveLength(2); // header + the one accepted value
     const jan = rows[1];
-    expect(jan).toHaveTextContent("01/01/25 – 01/31/25 · 31 days");
+    expect(within(jan).getAllByRole("cell")[0]).toHaveTextContent("01/01/25 – 01/31/25");
+    expect(within(jan).getAllByRole("cell")[1]).toHaveTextContent("31 days");
     expect(jan).toHaveTextContent("120 therm");
-    expect(jan).toHaveTextContent("Saved by M. Osei · 03/02/25");
+    // Who reviewed it, labelled as the design standard says (section 7).
+    expect(jan).toHaveTextContent("Accepted by M. Osei · 03/02/25");
     // The unreviewed (Feb) and rejected (Mar) values are not on the page at all.
     expect(within(table).queryByText(/99 therm/)).toBeNull();
     expect(within(table).queryByText(/1\.03 MMBtu/)).toBeNull();
@@ -1152,7 +1186,7 @@ describe("the data point review", () => {
     // feb is unreviewed; mar is rejected (decided), so one document waits.
     const notice = screen.getByRole("status");
     expect(notice).toHaveTextContent("1 document on this line has values not yet reviewed");
-    fireEvent.click(within(notice).getByRole("button", { name: "Review in Evidence" }));
+    fireEvent.click(within(notice).getByRole("button", { name: "Review in Supporting documents" }));
     expect(onOpenEvidence).toHaveBeenCalled();
   });
 
@@ -1217,6 +1251,8 @@ describe("the data point review", () => {
     expect(row).not.toHaveTextContent("2,019");
     expect(row).toHaveTextContent("1.0312345 MMBtu/Mcf");
     expect(row).toHaveTextContent("Edited");
+    expect(row).toHaveTextContent("Corrected by M. Osei · 03/02/25");
+    expect(row).not.toHaveClass("s1-sch-row--pending");
     expect(within(table).getByRole("columnheader", { name: "Vehicle type" })).not.toHaveClass("s1-num");
     expect(within(table).getByRole("columnheader", { name: "Model year" })).toHaveClass("s1-num");
     fireEvent.click(screen.getByRole("button", { name: /Account number/ }));
@@ -1235,13 +1271,13 @@ describe("the data point review", () => {
     expect(props.onOpenDocument).toHaveBeenCalledWith("mar");
   });
 
-  it("keeps a short identifier summary on one line, so it never breaks mid-word", async () => {
+  it("keeps an identifier summary on one line, never breaking mid-word, with the full value on hover", async () => {
     renderSchedule();
     const toggle = await screen.findByRole("button", { name: /Meter number/ });
     const value = toggle.querySelector(".s1-sch-ids__value") as HTMLElement;
-    expect(value.className).toContain("s1-sch-ids__value--short");
+    expect(value).toHaveAttribute("title", "2 values");
     const css = readFileSync(join(process.cwd(), "features", "s1", "styles", "s1-workpaper.css"), "utf8");
-    expect(css).toMatch(/\.s1-sch-ids__value--short\s*\{[^}]*white-space:\s*nowrap/);
+    expect(css).toMatch(/\.s1-sch-ids__value\s*\{[^}]*white-space:\s*nowrap[^}]*text-overflow:\s*ellipsis/);
     expect(css).not.toMatch(/\.s1-sch-ids__value\s*\{[^}]*overflow-wrap:\s*anywhere/);
   });
 
@@ -1270,9 +1306,9 @@ describe("the data point review", () => {
 
   it("goes back to Evidence and to the calculation line through its callbacks", async () => {
     const props = renderSchedule();
-    fireEvent.click(await screen.findByRole("button", { name: "Open calculation line ›" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Open calculation line" }));
     expect(props.onOpenCalculationLine).toHaveBeenCalledWith(KENT.key);
-    fireEvent.click(screen.getAllByRole("button", { name: /Back to evidence|^Evidence$/i })[0]);
+    fireEvent.click(screen.getAllByRole("button", { name: /Back to supporting documents|^Supporting documents$/i })[0]);
     expect(props.onBack).toHaveBeenCalled();
   });
 
@@ -1296,7 +1332,7 @@ describe("the data point review", () => {
     await screen.findByRole("heading", { name: "Kent · Natural gas" });
     expect(screen.getAllByText("Waiting on: Fuel type")).toHaveLength(1); // the month; the unaccepted row is not listed
     expect(screen.getByText("Not calculated yet: values on this line are waiting for review.")).toBeInTheDocument();
-    const link = screen.getByRole("button", { name: "Open calculation line ›" });
+    const link = screen.getByRole("button", { name: "Open calculation line" });
     expect(link).toBeDisabled();
     expect(link).toHaveAccessibleDescription("Not calculated yet: values on this line are waiting for review.");
     fireEvent.click(link);
@@ -1334,9 +1370,10 @@ describe("the data point review", () => {
     };
     renderSchedule();
     await screen.findByRole("heading", { name: "Kent · Natural gas" });
-    const march = within(screen.getByRole("region", { name: "Coverage by month" })).getByText("Mar 2025").closest("li") as HTMLElement;
-    expect(march).toHaveTextContent("Not reviewed");
-    expect(march).not.toHaveTextContent("Rejected");
+    // The chart names each month's state in its accessible name (one bar per month).
+    const chart = within(screen.getByRole("region", { name: "Coverage by month" })).getByRole("group", { name: /^Coverage by month/ });
+    expect(chart).toHaveAccessibleName(expect.stringContaining("Mar 2025: Not reviewed"));
+    expect(chart).not.toHaveAccessibleName(expect.stringContaining("Rejected"));
   });
 
   it("keeps Waiting on a field while any document of the month still waits on it", async () => {
@@ -1353,8 +1390,9 @@ describe("the data point review", () => {
     };
     renderSchedule();
     await screen.findByRole("heading", { name: "Kent · Natural gas" });
-    const march = within(screen.getByRole("region", { name: "Coverage by month" })).getByText("Mar 2025").closest("li") as HTMLElement;
-    expect(march).toHaveTextContent("Waiting on: Heat content");
+    // The chart's notes list each month with something to say under the bars.
+    const march = within(screen.getByRole("region", { name: "Coverage by month" })).getByText("Waiting on: Heat content").closest("li") as HTMLElement;
+    expect(march).toHaveTextContent("Mar 2025");
   });
 
   it("shows a row with a rejected sibling field as not counted, and does not hide its accepted values", async () => {
@@ -1388,19 +1426,19 @@ describe("the data point review", () => {
     await screen.findByRole("heading", { name: "Kent · Natural gas" });
     const cov = screen.getByRole("region", { name: "Coverage by month" });
     expect(within(cov).getByText("Counts accepted values only.")).toBeInTheDocument();
-    const march = within(cov).getByText("Mar 2025").closest("li") as HTMLElement;
-    expect(march).toHaveTextContent("Rejected");
-    expect(march).not.toHaveTextContent("Not reviewed");
-    const feb = within(cov).getByText("Feb 2025").closest("li") as HTMLElement;
-    expect(feb).toHaveTextContent("Not reviewed");
-    expect(feb).not.toHaveTextContent("Waiting on");
+    // The chart names each month's state in its accessible name (one bar per month).
+    const chart = within(cov).getByRole("group", { name: /^Coverage by month/ });
+    expect(chart).toHaveAccessibleName(expect.stringContaining("Mar 2025: Rejected"));
+    expect(chart).not.toHaveAccessibleName(expect.stringContaining("Mar 2025: Not reviewed"));
+    expect(chart).toHaveAccessibleName(expect.stringContaining("Feb 2025: Not reviewed"));
+    expect(within(cov).queryByText(/Waiting on/)).toBeNull();
   });
 
   it("stacks the sections in the spec's order: header, coverage, identifiers, values, history", async () => {
     const { container } = render(<SupportingSchedule engagementId={ENG} lineKey={KENT.key} onBack={vi.fn()} onOpenDocument={vi.fn()} onOpenCalculationLine={vi.fn()} />);
     await screen.findByRole("heading", { name: "Kent · Natural gas" });
     const order = [...container.querySelectorAll("header.s1-sch-head, section[aria-label], details.s1-sch-history")].map((e) => e.getAttribute("aria-label") ?? e.tagName.toLowerCase());
-    expect(order).toEqual(["header", "Coverage by month", "Source identifiers", "Accepted values", "details"]);
+    expect(order).toEqual(["header", "Coverage by month", "Source identifiers", "Accepted values", "Line history", "details"]);
     // Siblings in one column: nothing is wrapped in a side-by-side band.
     expect(container.querySelector(".s1-sch-top")).toBeNull();
   });
@@ -1408,7 +1446,7 @@ describe("the data point review", () => {
   it("still offers the calculation link, with a plain reason, on a line with 0 values", async () => {
     mocks.byPath = { [SCHEDULE_PATH]: { ...SCHEDULE, calculated: false, rows: [], values: [], coverage: [], history: [] } };
     renderSchedule();
-    const link = await screen.findByRole("button", { name: "Open calculation line ›" });
+    const link = await screen.findByRole("button", { name: "Open calculation line" });
     expect(link).toBeDisabled();
     expect(screen.getByText("No calculation for this line yet.")).toBeInTheDocument();
     expect(screen.getByText("No accepted values on this line yet.")).toBeInTheDocument();
@@ -1426,9 +1464,10 @@ describe("the data point review", () => {
     };
     renderSchedule();
     expect(await screen.findByRole("heading", { name: "Müller Fabrik · Erdgas" })).toBeInTheDocument();
-    expect(screen.getByRole("navigation", { name: "Breadcrumb" })).toHaveTextContent("Evidence › Scope 1 › Stationary combustion › Erdgas › Müller Fabrik");
+    expect(screen.getByRole("navigation", { name: "Breadcrumb" })).toHaveTextContent("Supporting documents/Scope 1/Stationary combustion/Erdgas/Müller Fabrik");
     expect(screen.getByText("Reporting year 2024 to 2025")).toBeInTheDocument();
-    expect(screen.getByRole("table")).toHaveTextContent("12/17/24 – 01/16/25 · 31 days");
+    expect(screen.getByRole("table")).toHaveTextContent("12/17/24 – 01/16/25");
+    expect(screen.getByRole("table")).toHaveTextContent("31 days");
   });
 
   it("writes history times as MM/DD/YY, HH:MM", async () => {
@@ -1445,7 +1484,8 @@ describe("the data point review", () => {
     renderSchedule();
     const d = new Date(at);
     const day = `${String(d.getMonth() + 1).padStart(2, "0")}/${String(d.getDate()).padStart(2, "0")}/25`;
-    expect(await screen.findByText(`Saved by Zoë Ångström · ${day}`)).toBeInTheDocument();
+    const row = within(await screen.findByRole("table")).getAllByRole("row")[1];
+    expect(row).toHaveTextContent(`Accepted by Zoë Ångström · ${day}`);
     fireEvent.click(screen.getByText(/Line history/));
     expect(screen.getByText(new RegExp(`^${day}, \\d{2}:\\d{2}$`))).toBeInTheDocument();
   });
@@ -1478,13 +1518,15 @@ describe("the data point review", () => {
   it("shows an empty state, and says when only the latest entries are listed", async () => {
     mocks.byPath = { [SCHEDULE_PATH]: { ...SCHEDULE, history: [], history_total: 0 } };
     const { unmount } = render(<SupportingSchedule engagementId={ENG} lineKey={KENT.key} onBack={vi.fn()} onOpenDocument={vi.fn()} onOpenCalculationLine={vi.fn()} />);
-    fireEvent.click(await screen.findByText(/Line history \(0\)/));
+    fireEvent.click(await screen.findByRole("heading", { name: "Line history" }));
+    expect(document.querySelector(".s1-sch-hist__count")).toHaveTextContent(/^0$/);
     expect(screen.getByText("Nothing has happened on this line yet.")).toBeInTheDocument();
     expect(screen.queryByText(/System extracted/)).toBeNull();
     unmount();
     mocks.byPath = { [SCHEDULE_PATH]: { ...SCHEDULE, history: Array.from({ length: 200 }, (_, i) => entry({ at: `2025-03-02T10:${String(i % 60).padStart(2, "0")}:00Z` })), history_total: 250 } };
     renderSchedule();
-    fireEvent.click(await screen.findByText(/Line history \(250\)/));
+    fireEvent.click(await screen.findByRole("heading", { name: "Line history" }));
+    expect(document.querySelector(".s1-sch-hist__count")).toHaveTextContent(/^250$/);
     expect(screen.getByText("Showing the latest 200")).toBeInTheDocument();
     expect(document.querySelectorAll(".s1-sch-history li")).toHaveLength(200);
   });
@@ -1493,7 +1535,7 @@ describe("the data point review", () => {
     const { container } = render(<SupportingSchedule engagementId={ENG} lineKey={KENT.key} onBack={vi.fn()} onOpenDocument={vi.fn()} onOpenCalculationLine={vi.fn()} />);
     await screen.findByRole("heading", { name: "Kent · Natural gas" });
     const section = container.querySelector(".s1-sch") as HTMLElement;
-    const back = within(section).getByRole("button", { name: /Back to evidence/i });
+    const back = within(section).getByRole("button", { name: /Back to supporting documents/i });
     expect(section.firstElementChild).toBe(back);
     expect(container.querySelector(".s1-sch-head")?.contains(back)).toBe(false);
   });
@@ -1514,12 +1556,10 @@ describe("the data point review", () => {
 
   it("styles values at one size and month names in the regular weight", () => {
     const css = readFileSync(join(process.cwd(), "features", "s1", "styles", "s1-workpaper.css"), "utf8");
-    // The quantity cell (class s1-num, 12px by default) is raised to the body size the date cell has.
-    expect(css).toMatch(/\.s1-sch-values td\.s1-num\s*\{[^}]*font-size:\s*var\(--text-md\)/);
-    // Bold is for structure: no month label rule uses the strong weight.
-    const rules = css.match(/\.s1-sch-month__name\s*\{[^}]*\}/g) ?? [];
-    expect(rules.length).toBeGreaterThan(0);
-    for (const rule of rules) expect(rule).not.toContain("--weight-strong");
+    // The restyle sets the quantity itself (its own span) at the body size, whatever the cell's class.
+    expect(css).toMatch(/\.s1-sch-values__qty\s*\{[^}]*font-size:\s*var\(--text-md\)/);
+    // Month labels under the coverage bars read in the medium weight by default (states may emphasise theirs).
+    expect(css).toMatch(/\.s1-sch-bar__label\s*\{[^}]*font-weight:\s*var\(--weight-medium\)/);
   });
 
   it("opens each value at its own source: the quantity and every extra column carry their candidate and page", async () => {
@@ -1618,7 +1658,7 @@ describe("the data point review", () => {
     mocks.byPath = { [encoded]: { ...SCHEDULE, line: { ...KENT, key } } };
     const onOpenCalculationLine = vi.fn();
     render(<SupportingSchedule engagementId={ENG} lineKey={key} onBack={vi.fn()} onOpenDocument={vi.fn()} onOpenCalculationLine={onOpenCalculationLine} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Open calculation line ›" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Open calculation line" }));
     const results = resultsViewForLine(onOpenCalculationLine.mock.calls[0][0]);
     expect(results.lineKey).toBe(key);
     expect(scheduleViewForLine(results.lineKey).lineKey).toBe(key);
@@ -1690,7 +1730,7 @@ describe("Assign to… on Evidence and the data point review", () => {
         />,
       ),
     );
-    for (const head of view.container.querySelectorAll(".s1-ws-gr__head")) fireEvent.click(head);
+    for (const head of view.container.querySelectorAll(".s1-ws-gr__toggle")) fireEvent.click(head);
     const first = manufacturerEvidence.find((item) => item.disposition !== "withdrawn")!;
     fireEvent.click(screen.getAllByRole("button", { name: `Actions for ${first.filename}` })[0]);
     fireEvent.click(await screen.findByRole("menuitem", { name: "Assign to…" }));
@@ -1876,5 +1916,14 @@ describe("a summary document's row label", () => {
     await waitFor(() => expect(mocks.calls.some((c) => c.path === METHODOLOGY_PATH)).toBe(true));
     expect(row).toHaveTextContent("No values yet");
     expect(row).not.toHaveTextContent("Not read yet");
+  });
+});
+
+describe("General folder keys", () => {
+  it("knows the API's <category>:general as well as the demo's general:<scope>:<category>, and never a line", () => {
+    expect(isGeneralKey("stationary:general")).toBe(true);
+    expect(isGeneralKey("general:s1:stationary")).toBe(true);
+    expect(isGeneralKey("s1:stationary:natural-gas:facility:fac-kc01")).toBe(false);
+    expect(isGeneralKey("block:summary")).toBe(false);
   });
 });

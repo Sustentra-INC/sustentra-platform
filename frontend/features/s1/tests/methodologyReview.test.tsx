@@ -208,7 +208,7 @@ describe("Methodology review", () => {
     ]);
   });
 
-  it("sits in the sidebar between Coverage & requests and Verification results, on the demo only", () => {
+  it("sits in the sidebar between Supporting documents and Verification, on the demo only", () => {
     const nav = () =>
       within(screen.getByRole("navigation", { name: "Primary" }))
         .getAllByRole("button")
@@ -219,10 +219,10 @@ describe("Methodology review", () => {
       </S1Chrome>
     );
     const order = nav();
-    expect(order.slice(order.indexOf("Coverage & requests"), order.indexOf("Coverage & requests") + 3)).toEqual([
-      "Coverage & requests",
+    expect(order.slice(order.indexOf("Supporting documents"), order.indexOf("Supporting documents") + 3)).toEqual([
+      "Supporting documents",
       "Methodology review",
-      "Verification results",
+      "Verification",
     ]);
     rerender(
       <S1Chrome engagement={engagementConfig} hiddenNav={["methodology"]}>

@@ -146,11 +146,11 @@ describe("an engagement with only one date set", () => {
         onOpenUpload={vi.fn()}
       />
     );
-    fireEvent.click(screen.getByRole("button", { name: /^Electricity bill/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Expand Electricity bill/ }));
     const row = (filename: string) => screen.getByRole("button", { name: filename }).closest("tr") as HTMLElement;
     expect(within(row("kent_electric_mar_2025.pdf")).queryByText("Period outside reporting year")).toBeNull();
     // The start date still bounds the period: a bill from before it is flagged.
-    expect(within(row("kent_electric_dec_2024.pdf")).getByText("Period outside reporting year")).toBeInTheDocument();
+    expect(within(row("kent_electric_dec_2024.pdf")).getByText("Outside period")).toBeInTheDocument();
   });
 
   it("writes the request without a year while the start date is not set", () => {
@@ -159,8 +159,6 @@ describe("an engagement with only one date set", () => {
         engagement={{ ...engagementConfig, reportingPeriod: { start: "", end: "2025-12-31" } }}
         asks={seedAsks}
         coverage={{ rules: coverageRules }}
-        valuesToReview={0}
-        onReview={vi.fn()}
         onSaveAsk={vi.fn()}
         onSend={vi.fn(() => 1)}
         onResolve={vi.fn()}
@@ -170,8 +168,7 @@ describe("an engagement with only one date set", () => {
         onOpenSource={vi.fn()}
       />
     );
-    fireEvent.click(screen.getByRole("checkbox", { name: "Select all not yet sent" }));
-    fireEvent.click(screen.getByRole("button", { name: /^Send \(/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Send \d+ not yet sent/ }));
     const panel = screen.getByRole("dialog", { name: "Send requests" });
     expect(within(panel).getByRole("textbox", { name: "Subject" })).toHaveValue(
       "Cascade Provisions Co.: emissions verification"

@@ -122,14 +122,14 @@ export function engagementFromSearch(search: string): string | null {
 export function viewLabel(view: WorkpaperView): string {
   switch (view.name) {
     case "dashboard": return "dashboard";
-    case "evidence": return "evidence";
+    case "evidence": return "supporting documents";
     case "schedule": return "data point review";
     case "extraction": return "document review";
-    case "results": return "results";
-    case "setup": return "setup";
-    case "requests": case "coverage": return "coverage and requests";
+    case "results": return "verification";
+    case "setup": return "engagement setup";
+    case "requests": case "coverage": return "requests";
     case "methodology": return "methodology";
-    case "output": return "output";
+    case "output": return "findings and conclusions";
     case "glossary": return "glossary";
   }
 }

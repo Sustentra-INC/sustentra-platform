@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 import { ADMIN_STATE_FILE } from "./global-setup";
 
@@ -25,6 +25,30 @@ const BILL_NAME = "SC-01_lakeshore_gas_single_meter_therms.pdf";
 const FACILITY = "Harborview Cold Storage LLC";
 const LINE = `Natural Gas, ${FACILITY}`;
 
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+/** Setup's reporting period is a two-month calendar popover: pick the first day, then the last, then Apply. */
+async function setReportingPeriod(page: Page, start: { y: number; m: number; d: number }, end: { y: number; m: number; d: number }): Promise<void> {
+  await page.getByRole("button", { name: "Reporting period", exact: true }).click();
+  const panel = page.getByRole("dialog", { name: "Choose reporting period" });
+  const pick = async ({ y, m, d }: { y: number; m: number; d: number }) => {
+    // Page the calendar until the day's month is on show (Previous month is on the left grid, Next month on the right).
+    for (let guard = 0; guard < 60; guard++) {
+      if ((await panel.getByRole("grid", { name: `${MONTHS[m - 1]} ${y}`, exact: true }).count()) > 0) break;
+      const shown = (await panel.locator(".s1-drp__month-name").first().innerText()).split(" ");
+      const left = Number(shown[1]) * 12 + MONTHS.indexOf(shown[0]);
+      await panel.getByRole("button", { name: left > y * 12 + (m - 1) ? "Previous month" : "Next month" }).click();
+    }
+    await panel.getByRole("gridcell", { name: `${MONTHS[m - 1].slice(0, 3)} ${d}, ${y}`, exact: true }).click();
+  };
+  await expect(panel).toBeVisible();
+  await pick(start);
+  await pick(end);
+  await expect(panel.getByText("Jan 1, 2024 to Dec 31, 2024")).toBeVisible();
+  await panel.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect(panel).toBeHidden();
+}
+
 // A step that cannot work fails in seconds, not at the end of the test timeout.
 test.use({ storageState: ADMIN_STATE_FILE, actionTimeout: 15_000 });
 test.setTimeout(60_000);
@@ -37,8 +61,8 @@ test("create an engagement -> upload a bill -> accept a value -> see the recalcu
     await page.getByLabel("New engagement name").fill("E2E core path");
     await page.getByRole("button", { name: "Create", exact: true }).click();
     await page.getByLabel("Company name").fill(FACILITY);
-    await page.getByLabel("Reporting period start").fill("2024-01-01");
-    await page.getByLabel("Reporting period end").fill("2024-12-31");
+    await setReportingPeriod(page, { y: 2024, m: 1, d: 1 }, { y: 2024, m: 12, d: 31 });
+    // Engagement setup is one page (W-03): the Facilities card is below the details, no tab to open.
     await page.getByRole("button", { name: "Add facility" }).click();
     await page.getByLabel("Facility name").fill(FACILITY);
     await page.getByLabel("Street address").fill("210 Dock Street, Erie, PA 16507");
@@ -53,7 +77,7 @@ test("create an engagement -> upload a bill -> accept a value -> see the recalcu
     // The upload list reports the batch's status; poll it (expect retries) instead of sleeping.
     await expect(dialog.getByText("1 of 1 file uploaded and read")).toBeVisible({ timeout: 30_000 });
     await expect(dialog.getByText("1 of 1 done")).toBeVisible();
-    await dialog.getByRole("button", { name: "View in Evidence" }).click();
+    await dialog.getByRole("button", { name: "Go to Supporting documents" }).click();
   });
 
   await test.step("the bill is filed on the facility's natural gas line", async () => {
@@ -76,13 +100,19 @@ test("create an engagement -> upload a bill -> accept a value -> see the recalcu
   });
 
   await test.step("accept the rest of the bill's values: the calculation needs the fuel and the period", async () => {
-    await page.getByRole("button", { name: /^Accept all/ }).click();
+    // W-11: "Accept all (N)" asks first ("Accept N values?"), then saves the values one at a time.
+    await page.getByRole("button", { name: /^Accept all \(\d+\)$/ }).click();
+    const confirm = page.getByRole("dialog", { name: /^Accept \d+ values?\?$/ });
+    await confirm.getByRole("button", { name: /^Accept \d+ values?$/ }).click();
+    await expect(confirm).toBeHidden();
+    await expect(page.getByRole("button", { name: /^Accepting / })).toHaveCount(0, { timeout: 30_000 });
     await expect(page.getByRole("button", { name: /^Accept all/ })).toHaveCount(0);
     await expect(page.getByRole("button", { name: /^Select Fuel type: natural_gas, accepted/ })).toBeVisible();
   });
 
-  await test.step("Verification results recomputes the natural gas line", async () => {
-    await page.getByRole("button", { name: "Verification results" }).click();
+  await test.step("Verification recomputes the natural gas line", async () => {
+    // W-01 renamed "Verification results" to "Verification".
+    await page.getByRole("button", { name: "Verification", exact: true }).click();
     const lines = page.getByRole("region", { name: "Calculation by line" });
     await expect(page.getByText("1 recomputed line")).toBeVisible();
     // 128.4 MMBtu x 53.06 kg CO2/MMBtu (EPA 2025, natural gas) plus CH4 and N2O: about 6.8 tCO2e.

@@ -14,6 +14,12 @@ import { draftsFrom, settingsFrom } from "../components/VehicleGroupsFieldset";
 import { engagementConfig } from "../fixtures/engagementConfig";
 import type { EngagementConfig, VehicleGroupSetting } from "../types";
 
+/** Engagement setup is one page since W-03 (no tabs): every section renders at once. */
+function renderSetup(ui: Parameters<typeof render>[0]) {
+  return render(ui);
+}
+
+
 const TYPES: VehicleTypeOption[] = [
   { vehicle_type: "Medium- and Heavy-Duty Vehicles", fuel_type: "Diesel", on_road: true, by_model_year: true, first_model_year: 2007, last_model_year: 2022 },
   { vehicle_type: "Light-Duty Vehicles", fuel_type: "Gasoline", on_road: true, by_model_year: false, first_model_year: null, last_model_year: null },
@@ -72,7 +78,7 @@ beforeEach(() => forgetKeptVehicleDrafts());
 describe("Setup save: blank vehicle rows", () => {
   it("ignores two untouched rows: no duplicate-name message, no problem, and a facility edit still saves", () => {
     const onChange = vi.fn();
-    render(<Harness onChange={onChange} />);
+    renderSetup(<Harness onChange={onChange} />);
     fireEvent.click(screen.getByRole("button", { name: "Add vehicle group" }));
     fireEvent.click(screen.getByRole("button", { name: "Add vehicle group" }));
     expect(screen.queryByText(/More than one group/)).toBeNull();
@@ -85,7 +91,7 @@ describe("Setup save: blank vehicle rows", () => {
   });
 
   it("never shows an empty name in the duplicate message", () => {
-    render(<Harness />);
+    renderSetup(<Harness />);
     fireEvent.click(screen.getByRole("button", { name: "Add vehicle group" }));
     fireEvent.click(screen.getByRole("button", { name: "Add vehicle group" }));
     // Both rows are touched (a distance) but unnamed and untyped: they have no name to compare.
@@ -100,7 +106,7 @@ describe("Setup save: blank vehicle rows", () => {
 describe("Setup save: sections save independently", () => {
   it("saves facilities and account numbers while a vehicle group is incomplete", () => {
     const onChange = vi.fn();
-    render(<Harness onChange={onChange} />);
+    renderSetup(<Harness onChange={onChange} />);
     fireEvent.click(screen.getByRole("button", { name: "Add vehicle group" }));
     fireEvent.change(within(screen.getByRole("group", { name: "Vehicle group 1" })).getByLabelText("Group"), { target: { value: "Vans" } });
     expect(screen.getByText(/1 vehicle group is unfinished/)).toBeInTheDocument();
@@ -114,7 +120,7 @@ describe("Setup save: sections save independently", () => {
 
   it("keeps a saved group's last complete settings while it is half edited", () => {
     const onChange = vi.fn();
-    render(<Harness onChange={onChange} groups={[saved()]} />);
+    renderSetup(<Harness onChange={onChange} groups={[saved()]} />);
     const g = screen.getByRole("group", { name: "Vehicle group 1" });
     fireEvent.change(within(g).getByLabelText("Distance driven"), { target: { value: "" } });
     expect(screen.getByText(/1 vehicle group is unfinished/)).toBeInTheDocument();
@@ -147,7 +153,7 @@ describe("Setup save: vehicle groups round-trip", () => {
 
   it("save, reload from the API answer, and compare: nothing changes", () => {
     const onChange = vi.fn();
-    const { unmount } = render(<Harness onChange={onChange} groups={[saved()]} />);
+    const { unmount } = renderSetup(<Harness onChange={onChange} groups={[saved()]} />);
     fireEvent.change(screen.getByLabelText("Group"), { target: { value: "Delivery trucks (north)" } });
     const afterSave = JSON.parse(JSON.stringify(last(onChange).recalculation?.vehicle_groups)) as VehicleGroupSetting[];
     expect(afterSave).toEqual([saved({ label: "Delivery trucks (north)" })]);
@@ -156,7 +162,7 @@ describe("Setup save: vehicle groups round-trip", () => {
     // "Reload": a fresh page built only from what the API returned.
     forgetKeptVehicleDrafts();
     const onChange2 = vi.fn();
-    render(<Harness onChange={onChange2} groups={afterSave} />);
+    renderSetup(<Harness onChange={onChange2} groups={afterSave} />);
     const g = screen.getByRole("group", { name: "Vehicle group 1" });
     expect(within(g).getByLabelText("Group")).toHaveValue("Delivery trucks (north)");
     expect(within(g).getByLabelText("Distance driven")).toHaveValue("1000.5");
@@ -168,30 +174,31 @@ describe("Setup save: vehicle groups round-trip", () => {
   });
 
   it("a group still being filled in is there when the user comes back to Setup", () => {
-    const { unmount } = render(<Harness groups={[saved()]} />);
+    const { unmount } = renderSetup(<Harness groups={[saved()]} />);
     fireEvent.click(screen.getByRole("button", { name: "Add vehicle group" }));
     fireEvent.change(within(screen.getByRole("group", { name: "Vehicle group 2" })).getByLabelText("Group"), { target: { value: "Vans" } });
     unmount(); // the user goes to another page
-    render(<Harness groups={[saved()]} />);
+    renderSetup(<Harness groups={[saved()]} />);
     expect(within(screen.getByRole("group", { name: "Vehicle group 2" })).getByLabelText("Group")).toHaveValue("Vans");
   });
 });
 
 describe("Setup: inputs keep focus while typing", () => {
-  it("the engagement team's login keeps focus across several keystrokes", async () => {
+  // W-03: a team row is Name, Initial and Title (the login is no longer shown); the row keeps its element while typed in.
+  it("the engagement team's title keeps focus across several keystrokes", async () => {
     const user = userEvent.setup();
-    render(<Harness team={[{ name: "Ada", login: "ada@x.org" }, { name: "Bo", login: "bo@x.org" }]} />);
-    const login = screen.getAllByLabelText("Login")[0];
-    await user.click(login);
-    await user.type(login, "abc");
-    expect(screen.getAllByLabelText("Login")[0]).toBe(login); // the same element, never re-created
-    expect(login).toHaveFocus();
-    expect(login).toHaveValue("ada@x.orgabc");
+    renderSetup(<Harness team={[{ name: "Ada", login: "ada@x.org" }, { name: "Bo", login: "bo@x.org" }]} />);
+    const title = screen.getAllByLabelText("Title")[0];
+    await user.click(title);
+    await user.type(title, "abc");
+    expect(screen.getAllByLabelText("Title")[0]).toBe(title); // the same element, never re-created
+    expect(title).toHaveFocus();
+    expect(title).toHaveValue("abc");
   });
 
   it("the team's name, a facility's name and a vehicle group's name keep focus too", async () => {
     const user = userEvent.setup();
-    render(<Harness team={[{ name: "Ada", login: "ada@x.org" }]} groups={[saved()]} />);
+    renderSetup(<Harness team={[{ name: "Ada", login: "ada@x.org" }]} groups={[saved()]} />);
     for (const input of [
       within(screen.getByText("Engagement team").closest(".s1-setup-card") as HTMLElement).getByLabelText("Name"),
       screen.getAllByLabelText("Facility name")[0],
@@ -205,10 +212,11 @@ describe("Setup: inputs keep focus while typing", () => {
   });
 
   it("a removed member does not hand its row to the next", () => {
-    render(<Harness team={[{ name: "Ada", login: "ada@x.org" }, { name: "Bo", login: "bo@x.org" }]} />);
+    renderSetup(<Harness team={[{ name: "Ada", login: "ada@x.org" }, { name: "Bo", login: "bo@x.org" }]} />);
     fireEvent.click(screen.getByRole("button", { name: "Remove Ada" }));
-    expect(screen.getAllByLabelText("Login")).toHaveLength(1);
-    expect(screen.getByLabelText("Login")).toHaveValue("bo@x.org");
+    const team = screen.getByText("Engagement team").closest(".s1-setup-card") as HTMLElement;
+    expect(within(team).getAllByLabelText("Name")).toHaveLength(1);
+    expect(within(team).getByLabelText("Name")).toHaveValue("Bo");
   });
 });
 
@@ -216,41 +224,42 @@ describe("Setup save: the save state", () => {
   const info = (over: Partial<SetupSaveInfo> = {}): SetupSaveInfo => ({ state: "idle", savedAt: null, problems: {}, message: null, onSaveNow: vi.fn(), ...over });
 
   it("says nothing before a change, and nothing at all outside backend mode", () => {
-    const { unmount } = render(<Harness save={info()} />);
+    const { unmount } = renderSetup(<Harness save={info()} />);
     expect(screen.queryByText(/Saving…|Saved ·|Not saved/)).toBeNull();
     expect(screen.getByRole("button", { name: "Save changes" })).toBeInTheDocument();
     unmount();
-    render(<Harness />);
+    renderSetup(<Harness />);
     expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
   });
 
   it("shows Saving… at the top and on every section", () => {
-    render(<Harness save={info({ state: "saving" })} />);
-    expect(screen.getAllByText("Saving…")).toHaveLength(5); // top, details, facilities, vehicle groups, team
+    renderSetup(<Harness save={info({ state: "saving" })} />);
+    // One page since W-03: top, details, team, facilities, vehicle groups.
+    expect(screen.getAllByText("Saving…")).toHaveLength(5);
     expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
   });
 
   it("shows Saved with the time", () => {
-    render(<Harness save={info({ state: "saved", savedAt: new Date(2026, 10, 20, 14, 41) })} />);
+    renderSetup(<Harness save={info({ state: "saved", savedAt: new Date(2026, 10, 20, 14, 41) })} />);
     expect(screen.getByRole("status", { name: "Setup save state" })).toHaveTextContent("Saved · 2:41 PM"); // one, named
-    expect(screen.getAllByText("Saved · 2:41 PM")).toHaveLength(5);
+    expect(screen.getAllByText("Saved · 2:41 PM")).toHaveLength(5); // top, details, team, facilities, vehicle groups (one page since W-03)
   });
 
   it("shows the reason on the section that failed, with Retry, while the others say Saved", () => {
     const onSaveNow = vi.fn();
-    render(
+    renderSetup(
       <Harness
         save={info({ state: "saved", savedAt: new Date(2026, 10, 20, 9, 5), problems: { company: "The reporting period ends before it starts." }, onSaveNow })}
       />
     );
+    expect(screen.getAllByText("Saved · 9:05 AM")).toHaveLength(3); // facilities, vehicle groups, team
     expect(screen.getAllByText(/Not saved: The reporting period ends before it starts\./)).toHaveLength(2); // top + details
-    expect(screen.getAllByText("Saved · 9:05 AM")).toHaveLength(3);
     fireEvent.click(screen.getAllByRole("button", { name: "Retry" })[0]);
     expect(onSaveNow).toHaveBeenCalledTimes(1);
   });
 
   it("shows an unfinished vehicle group at the top and on its section", () => {
-    render(<Harness save={info({ state: "saved", savedAt: new Date(2026, 10, 20, 14, 41) })} />);
+    renderSetup(<Harness save={info({ state: "saved", savedAt: new Date(2026, 10, 20, 14, 41) })} />);
     fireEvent.click(screen.getByRole("button", { name: "Add vehicle group" }));
     fireEvent.change(screen.getByLabelText("Group"), { target: { value: "Vans" } });
     expect(screen.getAllByText(/Not saved: 1 vehicle group is unfinished/)).toHaveLength(2);
@@ -258,7 +267,7 @@ describe("Setup save: the save state", () => {
 
   it("Save changes calls the save at once", () => {
     const onSaveNow = vi.fn();
-    render(<Harness save={info({ onSaveNow })} />);
+    renderSetup(<Harness save={info({ onSaveNow })} />);
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
     expect(onSaveNow).toHaveBeenCalledTimes(1);
   });
