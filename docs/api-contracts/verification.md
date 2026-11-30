@@ -71,7 +71,7 @@ The step-by-step working of one line, fetched when its panel opens. Includes the
 
   `trace` is `null` when the line cannot be traced. `decisions` is present only when the line has decisions. Full structure: `contracts/calculation_trace.schema.json` (`LineTrace`, `Choice`, `TraceInput`, `Side`, `Decision`).
 
-  **Notes per box (BE-11j).** The trace endpoint adds `notes_count` (an integer, 0 when none) to every block of every step: the live notes on that box (comment `target_type` `calc_box`, key `<sha1 hex of line_key>:<block id>`; see [comments-and-signoff.md](comments-and-signoff.md#comments)). One query per response; counts only, never any text. Open the thread with `GET …/comments?target_type=calc_box&target_key=…`. A locked line has no trace, so no counts.
+  **Notes per box (BE-11j).** The trace endpoint adds two fields to every block of every step: `notes_key` (the `target_key` to post a note on that box, as given; never build it yourself; `null` if it would not fit) and `notes_count` (an integer, 0 when none): the live notes on that box (comment `target_type` `calc_box`; see [comments-and-signoff.md](comments-and-signoff.md#comments)). One query per response; counts only, never any text. Open the thread with `GET …/comments?target_type=calc_box&target_key=<notes_key>`. A locked line has no trace, so no counts.
 
   **Stationary panel shape (BE-11a).** Purely additive, stationary lines only: every other field and number is as before, nothing is rounded, and a locked line stays a stub (`results: null`, no trace). How category and scope totals roll up is not changed (they still add the pre-share figures; that is BE-11b).
 

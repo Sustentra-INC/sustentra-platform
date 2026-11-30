@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 
 from backend.app.api import recalculation as recalculation_api
-from backend.app.services.comment_service import box_key
+from backend.app.services import comment_service
 from backend.tests.db.test_client_portal import engagement_with_contacts, invited_client, req
 from backend.tests.db.test_engagements import (  # noqa: F401 - `seeded` is an autouse fixture
     BASE,
@@ -35,6 +35,15 @@ BLOCKS = ["activity", "conversion", "emissions.CO2", "emissions.CO2#2", "results
 SECRET = "NOTE-TEXT-ZEBRA-4417"
 
 
+def bk(line_key: str, block_id: str) -> str:
+    key = comment_service.box_key(line_key, block_id)
+    assert key is not None
+    return key
+
+
+CALLS: list[str] = []  # one entry per full (traced) engine run
+
+
 def trace(line: str, ids: list[str] = BLOCKS) -> dict[str, Any]:
     half = len(ids) // 2
     return {"line_key": line, "panel": "stationary", "state": "complete", "blocking": [], "choices": [], "inputs": {},
@@ -46,7 +55,11 @@ def trace(line: str, ids: list[str] = BLOCKS) -> dict[str, Any]:
 
 @pytest.fixture(autouse=True)
 def lines(monkeypatch: pytest.MonkeyPatch) -> None:
+    CALLS.clear()
+    comment_service.BOX_INDEX.clear()
+
     async def fake(db: Any, engagement: dict, user: Any, **kw: Any) -> dict:
+        CALLS.append("run")
         return {"calculation_lines": [
             {"key": LINE, "trace": trace(LINE)}, {"key": OTHER, "trace": trace(OTHER, ["activity"])},
             {"key": LONG, "trace": trace(LONG)},
@@ -59,7 +72,7 @@ def lines(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def notes(eid: str, key: str | None = None, body: str = SECRET, token: str = "a_member") -> Any:
     return call("POST", f"{BASE}/{eid}/comments", token,
-                {"target_type": "calc_box", "target_key": key or box_key(LINE, "activity"), "body": body})
+                {"target_type": "calc_box", "target_key": key or bk(LINE, "activity"), "body": body})
 
 
 def counts(eid: str, line: str = LINE) -> dict[str, int]:
@@ -71,7 +84,7 @@ def counts(eid: str, line: str = LINE) -> dict[str, int]:
 
 def test_create_list_edit_delete_keeps_versions_and_the_tombstone() -> None:
     eid = create()["id"]
-    key = box_key(LINE, "activity")
+    key = bk(LINE, "activity")
     made = notes(eid)
     assert made.status_code == 201, made.text
     note = made.json()
@@ -106,21 +119,21 @@ def test_the_activity_log_names_the_box() -> None:
 
 def test_an_unknown_block_or_line_or_shape_is_refused() -> None:
     eid = create()["id"]
-    unknown = notes(eid, box_key(LINE, "step9"))
+    unknown = notes(eid, bk(LINE, "step9"))
     assert (unknown.status_code, unknown.json()) == (404, {"detail": "calc_box_not_found"})
-    missing_line = notes(eid, box_key("s1:stationary:coal:nope", "activity"))
+    missing_line = notes(eid, bk("s1:stationary:coal:nope", "activity"))
     assert (missing_line.status_code, missing_line.json()) == (404, {"detail": "calc_line_not_found"})
-    for bad in ("activity", f"{LINE}:activity", "g" * 40 + ":activity", box_key(LINE, "activity")[:41]):
+    for bad in ("activity", f"{LINE}:activity", "g" * 40 + ":activity", bk(LINE, "activity")[:41]):
         refused = notes(eid, bad)
         assert (refused.status_code, refused.json()) == (422, {"detail": "invalid_target_key"}), bad
     # a block of another line is not a block of this one
-    assert notes(eid, box_key(OTHER, "conversion")).status_code == 404
+    assert notes(eid, bk(OTHER, "conversion")).status_code == 404
     assert call("GET", f"{BASE}/{eid}/comments", "a_member").json()["items"] == []
 
 
 def test_another_engagements_line_is_404(monkeypatch: pytest.MonkeyPatch) -> None:
     mine, theirs = create()["id"], create()["id"]
-    mine_only = box_key("s1:stationary:coal:only-mine", "activity")
+    mine_only = bk("s1:stationary:coal:only-mine", "activity")
 
     async def per_engagement(db: Any, engagement: dict, user: Any, **kw: Any) -> dict:
         found = [{"key": "s1:stationary:coal:only-mine", "trace": trace("s1:stationary:coal:only-mine")}]
@@ -141,7 +154,7 @@ def test_a_client_user_gets_404_and_never_sees_a_note() -> None:
     assert notes(eid).status_code == 201
     from backend.tests.db.test_client_portal import DANA
     token = invited_client(eid, ids[DANA["email"]])
-    key = box_key(LINE, "activity")
+    key = bk(LINE, "activity")
     assert req("POST", f"{BASE}/{eid}/comments", token,
                body={"target_type": "calc_box", "target_key": key, "body": "hi"}).status_code == 404
     assert req("GET", f"{BASE}/{eid}/comments?target_type=calc_box&target_key={key}", token).status_code == 404
@@ -151,17 +164,17 @@ def test_a_client_user_gets_404_and_never_sees_a_note() -> None:
 def test_counts_land_on_the_right_blocks_and_ignore_deleted_notes() -> None:
     eid = create()["id"]
     assert set(counts(eid).values()) == {0} and set(counts(eid)) == set(BLOCKS)
-    first = notes(eid, box_key(LINE, "activity"), "one").json()
-    notes(eid, box_key(LINE, "activity"), "two")
-    assert notes(eid, box_key(LINE, "emissions.CO2#2"), "second fuel run").status_code == 201  # "#" is "-" in a key
-    notes(eid, box_key(LINE, "results.gas_total"), "total")
-    notes(eid, box_key(OTHER, "activity"), "other line")
-    notes(eid, box_key(LONG, "activity"), "a 200-character line key")
+    first = notes(eid, bk(LINE, "activity"), "one").json()
+    notes(eid, bk(LINE, "activity"), "two")
+    assert notes(eid, bk(LINE, "emissions.CO2#2"), "second fuel run").status_code == 201  # "#" is "-" in a key
+    notes(eid, bk(LINE, "results.gas_total"), "total")
+    notes(eid, bk(OTHER, "activity"), "other line")
+    notes(eid, bk(LONG, "activity"), "a 200-character line key")
     assert counts(eid) == {"activity": 2, "conversion": 0, "emissions.CO2": 0, "emissions.CO2#2": 1,
                            "results.gas.CO2.mass": 0, "results.gas_total": 1}
     assert counts(eid, OTHER) == {"activity": 1}
     assert counts(eid, LONG)["activity"] == 1 and counts(eid, LONG)["conversion"] == 0
-    assert "-" in box_key(LINE, "emissions.CO2#2") and len(box_key(LONG, "results.gas.CO2.mass")) <= 200
+    assert "-23" in bk(LINE, "emissions.CO2#2") and len(bk(LONG, "results.gas.CO2.mass")) <= 200
     call("DELETE", f"{BASE}/{eid}/comments/{first['id']}", "a_member")
     assert counts(eid)["activity"] == 1
     # another engagement's notes do not count here
@@ -174,7 +187,7 @@ def test_the_counts_cost_one_query_for_the_line(monkeypatch: pytest.MonkeyPatch)
 
     eid = create()["id"]
     notes(eid)
-    notes(eid, box_key(LINE, "results.gas_total"), "two")
+    notes(eid, bk(LINE, "results.gas_total"), "two")
     statements: list[str] = []
     real = comment_service.box_note_counts
 
@@ -196,9 +209,9 @@ def test_the_counts_cost_one_query_for_the_line(monkeypatch: pytest.MonkeyPatch)
 
 def test_a_locked_or_untraceable_line_takes_no_note() -> None:
     eid = create()["id"]
-    locked = notes(eid, box_key(LOCKED, "activity"))
+    locked = notes(eid, bk(LOCKED, "activity"))
     assert (locked.status_code, locked.json()) == (409, {"detail": "category_locked"})
-    untraceable = notes(eid, box_key("s1:stationary:untraceable:f", "activity"))
+    untraceable = notes(eid, bk("s1:stationary:untraceable:f", "activity"))
     assert (untraceable.status_code, untraceable.json()) == (404, {"detail": "calc_box_not_found"})
     assert asyncio.run(_admin("SELECT count(*) AS n FROM engagement_comments"))[0]["n"] == 0
 
@@ -209,5 +222,56 @@ def test_a_locked_line_keeps_the_notes_it_had_and_the_trace_is_not_changed() -> 
     stripped = copy.deepcopy(plain)
     for step in stripped["steps"]:
         for block in step["blocks"]:
-            del block["notes_count"]
-    assert stripped == trace(LINE)  # only notes_count was added
+            del block["notes_count"], block["notes_key"]
+    assert stripped == trace(LINE)  # only notes_count and notes_key were added
+
+
+def test_every_block_carries_the_key_to_post_and_it_works_as_given() -> None:
+    eid = create()["id"]
+    got = call("GET", f"{BASE}/{eid}/recalculation/lines/{LINE}/trace", "a_member").json()["trace"]
+    blocks = [b for s in got["steps"] for b in s["blocks"]]
+    assert [b["id"] for b in blocks] == BLOCKS and all(b["notes_key"] == bk(LINE, b["id"]) for b in blocks)
+    for block in blocks:
+        assert notes(eid, block["notes_key"], f"on {block['id']}").status_code == 201
+    assert set(counts(eid).values()) == {1}
+
+
+def test_the_escaping_is_one_to_one() -> None:
+    ids = ["a#2", "a-232", "a-23", "a%232", "x..y", "x.-2ey", "x.", "x-2e-2e", "é", "-", "-2d", "a b", "a_b", "a/b"]
+    keys = [comment_service.box_key(LINE, i) for i in ids]
+    assert len(set(keys)) == len(ids)
+    for key in keys:
+        assert key is not None and comment_service.TARGET_KEY.fullmatch(key) and ".." not in key
+    assert comment_service.box_key(LINE, "z" * 200) is None  # does not fit: the block takes no notes
+
+
+def test_a_create_does_not_run_the_full_engine_once_the_trace_was_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    eid = create()["id"]
+    call("GET", f"{BASE}/{eid}/recalculation/lines/{LINE}/trace", "a_member")
+    assert len(CALLS) == 1
+    for n in range(3):
+        assert notes(eid, bk(LINE, "activity"), f"note {n}").status_code == 201
+    assert len(CALLS) == 1  # the boxes the trace run kept answered all three
+    # a cold index runs it once, then keeps it
+    comment_service.BOX_INDEX.clear()
+    assert notes(eid, bk(LINE, "conversion")).status_code == 201 and len(CALLS) == 2
+    assert notes(eid, bk(LINE, "conversion"), "again").status_code == 201 and len(CALLS) == 2
+
+
+def test_a_double_submit_and_a_bad_shape_cost_no_lookup() -> None:
+    eid = create()["id"]
+    assert notes(eid).status_code == 201 and len(CALLS) == 1
+    CALLS.clear()
+    comment_service.BOX_INDEX.clear()
+    assert notes(eid).status_code == 200 and CALLS == []  # the double-submit answer comes first
+    assert notes(eid, "nope").status_code == 422 and CALLS == []
+
+
+def test_creates_are_rate_limited_per_person_with_a_coded_429(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(comment_service, "CREATE_PER_HOUR", 2)
+    eid = create()["id"]
+    assert [notes(eid, bk(LINE, "activity"), f"n{n}").status_code for n in range(2)] == [201, 201]
+    refused = notes(eid, bk(LINE, "activity"), "n2")
+    assert (refused.status_code, refused.json()) == (429, {"detail": "too_many_comments"})
+    assert refused.headers["retry-after"] == "60"
+    assert call("GET", f"{BASE}/{eid}/comments", "a_member").json()["total"] == 2

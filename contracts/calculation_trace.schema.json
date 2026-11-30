@@ -923,6 +923,13 @@
           ],
           "description": "The block's name as the panel shows it, where it is generated from the line (\"Total mtCO₂e of <facility or vehicle> / <fuel> / <scope>\"). Stationary panel only."
         },
+        "notes_key": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "BE-11j: the target_key to post a note on this box (comment target_type calc_box), exactly as given. Added by the trace endpoint only; null when the key would not fit."
+        },
         "notes_count": {
           "type": "integer",
           "minimum": 0,

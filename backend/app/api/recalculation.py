@@ -149,7 +149,9 @@ async def get_line_trace(
     (``decision``) and any AI suggestion. ``decisions`` says which were applied and which not, and why."""
 
     engagement = await _visible(db, engagement_id, user)
+    stamp = await _service().cache_stamp(db, engagement)  # before the run: BE-11j keeps its boxes under it
     result = await traced_recalculation(db, engagement, user)
+    await comment_service.remember_box_index(db, engagement, user, stamp, result)
     line = next((ln for ln in result.get("calculation_lines", []) if ln.get("key") == line_key), None)
     if line is None:
         raise HTTPException(status_code=404, detail="No such calculation line.")
