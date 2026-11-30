@@ -6,7 +6,6 @@ It is built from the contract book in this folder. The book is the authority: ea
 
 Paths all start with `/api/v1`. Status tags in the book (`[live on staging]`, `[coming]`) are explained in the [README](README.md#how-to-use-this-book).
 
-One correction to the book: `GET /api/v1/engagements/{engagement_id}/activity` and `.../activity/export.csv` are tagged `[merging: PR #396]` in the other pages. PR #396 is merged on staging (commit `bd84c3b0`), so both routes are served now. The tags will be fixed in a later book update.
 
 ## Index
 

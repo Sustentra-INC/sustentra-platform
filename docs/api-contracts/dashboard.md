@@ -15,7 +15,7 @@ Load these in parallel when the dashboard opens, then refresh the ones named aft
 | Sign-off state (Methodology, Verification), stale | `GET /api/v1/engagements/{engagement_id}/signoffs` ([comments-and-signoff.md](comments-and-signoff.md)) | `signed`, `stale`, `stale_reason` |
 | Requests: not sent, awaiting the client, awaiting your review, closed | `GET /api/v1/engagements/{engagement_id}/requests/tree?tab=documents` (and `methodology`, `verification`) ([requests.md](requests.md)) | `openCount`, `closedCount`; `[live on staging]` `statusCounts` and `tabCounts` for all three tabs in one call |
 | Findings | `GET /api/v1/engagements/{engagement_id}/workpaper-items?kind=finding` ([workpaper-and-output.md](workpaper-and-output.md)) | one item per finding (payload is the frontend's own object) |
-| Recent activity | `GET /api/v1/engagements/{engagement_id}/evidence-activity`; `[merging: PR #396]` `GET /api/v1/engagements/{engagement_id}/activity?limit=10` ([activity-log.md](activity-log.md)) | newest first |
+| Recent activity | `GET /api/v1/engagements/{engagement_id}/evidence-activity`; `[live on staging]` `GET /api/v1/engagements/{engagement_id}/activity?limit=10` ([activity-log.md](activity-log.md)) | newest first |
 | Team | `GET /api/v1/engagements/{engagement_id}/members` ([members-and-invites.md](members-and-invites.md)) | `items[]` |
 | My tasks, bell | `GET /api/v1/orgs/{org_id}/tasks/mine`, `GET /api/v1/orgs/{org_id}/notifications/unread-count` ([tasks-and-notifications.md](tasks-and-notifications.md)) | |
 

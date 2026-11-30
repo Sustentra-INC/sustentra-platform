@@ -95,7 +95,7 @@ Password reset: `POST /auth/password-reset/request` (always `200`), then `POST /
 
 [activity-log.md](activity-log.md)
 
-1. `[merging: PR #396]` `GET /engagements/{E}/activity?limit=50` (add filters `types`, `user_id`, `from`, `to`, `target_type`, `target_id`).
+1. `[live on staging]` `GET /engagements/{E}/activity?limit=50` (add filters `types`, `user_id`, `from`, `to`, `target_type`, `target_id`).
 2. "Load more": the same call with the same filters plus `cursor=<next_cursor>` until `next_cursor` is `null`. A changed filter means a new list: drop the cursor (`400 cursor_mismatch` otherwise).
 3. Export: navigate to `GET /engagements/{E}/activity/export.csv` with the same filters (a normal download).
 4. Until PR #396 merges: `GET /engagements/{E}/evidence-activity` for Evidence changes, and the organization's `GET /orgs/{org_id}/audit-logs` for admins.

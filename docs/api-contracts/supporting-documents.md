@@ -66,7 +66,7 @@ Upload one file and register it as a document.
 | 422 | `client_upload_id must be a UUID.` | |
 | 400 | sentence | the upload service refused the input |
 
-- Side effects: file stored, document row created, first read queued (when queued mode); audit `document_uploaded` and `document_read_requested` `[merging: PR #396]` (until then none).
+- Side effects: file stored, document row created, first read queued (when queued mode); audit `document_uploaded` and `document_read_requested` `[live on staging]` (until then none).
 - Idempotency: **idempotent with `client_upload_id`** (same id returns the same document with `200`, also while the first attempt is still storing). Without it every call is a new document. Never retry an upload without the id.
 - UI notes: Supporting documents upload area. For many files, make a batch first (below), upload each with the same `batch_id` and its own `client_upload_id`, then poll the batch.
 
@@ -115,7 +115,7 @@ Item `status`: `queued`, `reading`, `done`, `partial` (read, but some pages fail
 
 ### GET /api/v1/documents/{document_id}/download  `[live on staging]`
 
-The original file as an attachment (locked-down headers, `Cache-Control: private, no-store`). Errors: `404 Document not found.`, `404 Stored document file is missing.` Side effects: audit `document_downloaded` `[merging: PR #396]`. UI notes: "Download original".
+The original file as an attachment (locked-down headers, `Cache-Control: private, no-store`). Errors: `404 Document not found.`, `404 Stored document file is missing.` Side effects: audit `document_downloaded` `[live on staging]`. UI notes: "Download original".
 
 ### GET /api/v1/documents/{document_id}/preview  `[live on staging]`
 
@@ -181,7 +181,7 @@ Ask for the document to be read, or read again as another type.
 | 404 | `Document not found.` | |
 | 409 | `This document is still being read. Choose its type again once reading finishes.` | an active run reads it differently (a different type) |
 
-- Side effects: run queued; audit `document_read_requested` `[merging: PR #396]`.
+- Side effects: run queued; audit `document_read_requested` `[live on staging]`.
 - Idempotency: asking again while a run is active returns that run (`202`). Safe to repeat.
 - UI notes: "Read again" and "Choose type".
 
