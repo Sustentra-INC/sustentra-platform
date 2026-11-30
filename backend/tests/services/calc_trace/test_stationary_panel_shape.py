@@ -264,14 +264,33 @@ def test_a_biogenic_co2_term_stays_zero() -> None:
     jsonschema.validate(line["trace"], SCHEMA)
 
 
+def _assert_same(got: object, want: object, path: str) -> None:
+    """Structural equality, with floats compared at a relative 1e-12 (summation order only)."""
+
+    if isinstance(want, dict):
+        assert isinstance(got, dict) and set(got) == set(want), path
+        for key in want:
+            _assert_same(got[key], want[key], f"{path}.{key}")
+    elif isinstance(want, list):
+        assert isinstance(got, list) and len(got) == len(want), path
+        for i, (g, w) in enumerate(zip(got, want)):
+            _assert_same(g, w, f"{path}[{i}]")
+    elif isinstance(want, float) and not isinstance(want, bool) or isinstance(got, float) and not isinstance(got, bool):
+        assert isinstance(got, (int, float)) and isinstance(want, (int, float)), path
+        assert got == pytest.approx(want, rel=1e-12, abs=1e-12), path
+    else:
+        assert got == want, path
+
+
 # --- purely additive ---------------------------------------------------------------------------------------------------
 def test_the_existing_recalculation_output_for_the_stationary_fixtures_is_unchanged() -> None:
     before = json.loads(GOLDEN.read_text())
     after = json.loads(json.dumps(snapshot(), sort_keys=True, ensure_ascii=False))
     assert set(after) == set(before)
     for name in before:
-        assert json.dumps(without_new(after[name]), sort_keys=True, ensure_ascii=False) == \
-            json.dumps(before[name], sort_keys=True, ensure_ascii=False), name
+        # Equal up to float summation order: Python 3.12's sum() is compensated (exact), 3.11's is not, so a total
+        # can differ in the last bits (2397.306 vs 2397.3059999999996) with the same arithmetic.
+        _assert_same(without_new(after[name]), before[name], name)
     # the fixtures do exercise the stationary lines, with and without company figures, a share and decisions
     lines = [ln for name in after for ln in after[name]["calculation_lines"]]
     assert len(lines) >= 12 and all("share_adjusted" in ln["results"] for ln in lines)

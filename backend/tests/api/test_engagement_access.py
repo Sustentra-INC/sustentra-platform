@@ -76,6 +76,7 @@ def test_a_member_reaches_their_engagement_and_documents(client: TestClient, wor
     "/v1/engagements/ENG-2/approved-evidence",
     "/v1/documents/DOC-2",
     "/v1/documents/DOC-2/content",
+    "/v1/documents/DOC-2/content?sheet=Sheet1&cell=B12",
     "/v1/documents/DOC-2/reviews",
     "/v1/documents/DOC-2/extraction-result/latest",
     "/v1/evidence/EV-2",
