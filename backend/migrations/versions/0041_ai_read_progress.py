@@ -20,7 +20,7 @@ Keyed by the processing run, so a new read of the document (a re-read, another t
 foreign key, as the other s1 tables. RLS and grants as ``s1_processing_runs``; nothing is ever deleted by the app.
 
 Revision ID: 0041_ai_read_progress
-Revises: 0039_client_done_events
+Revises: 0040_request_notifications
 Create Date: 2026-11-29
 """
 
@@ -34,7 +34,7 @@ from sqlalchemy.dialects import postgresql
 
 revision: str = "0041_ai_read_progress"
 # Re-point when another PR lands first: the head of staging when this was merged.
-down_revision: str | None = "0039_client_done_events"
+down_revision: str | None = "0040_request_notifications"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

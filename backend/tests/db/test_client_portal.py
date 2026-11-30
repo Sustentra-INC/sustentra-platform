@@ -28,7 +28,12 @@ from backend.app.core import db
 from backend.app.core.config import Settings
 from backend.app.core.security_primitives import hash_password, hash_token
 from backend.app.main import create_app
-from backend.app.services.otp_delivery import get_client_invite_sender, get_invite_sender, get_otp_sender
+from backend.app.services.otp_delivery import (
+    get_client_invite_sender,
+    get_invite_sender,
+    get_otp_sender,
+    get_task_email_sender,
+)
 from backend.app.services.sessions import SESSION_COOKIE
 from backend.tests.db.test_engagements import (  # noqa: F401 - `seeded` is an autouse fixture
     A_ADMIN,
@@ -59,12 +64,23 @@ SAM = {"name": "Sam Ortiz", "email": "sam@client.test"}
 PORTAL = "/api/v1/portal"
 INVITES: list[tuple[str, str]] = []
 OTPS: list[tuple[str, str]] = []
+MAILS: list[tuple[str, str, dict[str, Any]]] = []  # task / request-notice emails: (template, to, variables)
+MAIL_FAILS = {"on": False}  # True: the sender reports a failed delivery (a mailbox that bounces)
+
+
+def _task_sender(template: str, to: str, variables: dict[str, Any]) -> bool:
+    if MAIL_FAILS["on"]:
+        return False
+    MAILS.append((template, to, variables))
+    return True
 
 
 @pytest.fixture(autouse=True)
 def clear_mail() -> None:
     INVITES.clear()
     OTPS.clear()
+    MAILS.clear()
+    MAIL_FAILS["on"] = False
 
 
 def _app(engine: Any) -> Any:
@@ -80,6 +96,7 @@ def _app(engine: Any) -> Any:
     app.dependency_overrides[get_client_invite_sender] = lambda: lambda to, link: INVITES.append((to, link))
     app.dependency_overrides[get_invite_sender] = lambda: lambda to, link: INVITES.append((to, link))
     app.dependency_overrides[get_otp_sender] = lambda: lambda to, code: OTPS.append((to, code))
+    app.dependency_overrides[get_task_email_sender] = lambda: _task_sender
     return app
 
 

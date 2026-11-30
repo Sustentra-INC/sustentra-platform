@@ -31,6 +31,7 @@ from .api import (
     recalculation,
     request_categories,
     request_file_placement,
+    request_people,
     request_replies,
     requests,
     review_bulk,
@@ -73,6 +74,7 @@ S1_ROUTERS = (
     workpaper_items.router,
     requests.router,
     request_replies.router,
+    request_people.router,  # BE-10: assignees, tagged clients, follow-up, request notifications
     request_file_placement.router,
     request_categories.router,
     methodology_assistant.router,

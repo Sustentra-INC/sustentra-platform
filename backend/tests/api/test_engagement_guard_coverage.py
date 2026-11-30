@@ -50,6 +50,8 @@ ALLOWED: dict[tuple[str, str, str], str] = {
         "local development tool: 404 on staging and production; engagement_id is guarded",
     ("POST", r"^/(api/)?v1/pipeline/local/process-document$", "processing_run_id"):
         "local development tool: 404 on staging and production; engagement_id is guarded",
+    ("POST", r"^/(api/)?v1/portal/notifications/\{notification_id\}/read$", "notification_id"):
+        "a client's own notification: the update is filtered on the caller's user id, org and live client memberships",
     ("PUT", r"^/(api/)?v1/evidence/\{evidence_id\}/fields/\{field_name\}/review$", "reviewer_id"):
         "ignored by the route (the reviewer is the signed-in user); evidence_id in the path is guarded",
 }

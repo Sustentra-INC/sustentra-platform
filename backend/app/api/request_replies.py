@@ -21,21 +21,23 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Request, Response, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Header, HTTPException, Request, Response, UploadFile
 from fastapi.concurrency import run_in_threadpool
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from backend.app.api import documents as documents_api
 from backend.app.api.engagement_access import register_coded_errors
 from backend.app.api.engagements import _visible, require_open_engagement
 from backend.app.api.s1_access import can_see, s1_reader, s1_writer
 from backend.app.core.auth import CurrentUser
-from backend.app.core.db import get_db_session
+from backend.app.core.db import get_db_session, get_sessionmaker_dependency
 from backend.app.services import file_renderer as renderer
+from backend.app.services import request_notification_service as notifications
 from backend.app.services import request_reply_service as replies
 from backend.app.services import request_service as rs
 from backend.app.services import request_tree_service as rts
 from backend.app.services.request_reply_service import ReplyError, StoredFile
+from backend.app.services.otp_delivery import TaskEmailSender, get_task_email_sender
 from backend.app.services.upload_validation import UploadRejected, check_file
 
 logger = logging.getLogger("sustentra.requests")
@@ -170,13 +172,26 @@ async def add_reply(
     ask_id: str,
     request: Request,
     response: Response,
+    background: BackgroundTasks,
     body: str = Form(""),
     files: list[UploadFile] | None = File(None),
     idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
     user: CurrentUser = Depends(s1_writer),
     db: AsyncSession = Depends(get_db_session, scope="function"),
+    sessions: async_sessionmaker[AsyncSession] = Depends(get_sessionmaker_dependency),
+    send_email: TaskEmailSender = Depends(get_task_email_sender),
 ) -> dict[str, Any]:
-    return await create_reply(engagement_id, ask_id, request, response, body, files, idempotency_key, user, db)
+    reply = await create_reply(engagement_id, ask_id, request, response, body, files, idempotency_key, user, db)
+    if response.status_code != 200 and reply.get("authorKind") == rs.TEAM:  # 200: a double submit, told once already
+        # BE-10: the tagged clients with portal access are told (in-app now, email after the commit).
+        try:
+            engagement = await _engagement(db, engagement_id, user, write=False)
+            ask = await replies.load_ask(db, engagement, ask_id)
+            emails = await notifications.notify_team_reply(db, engagement, ask, user)
+        except ReplyError as exc:
+            raise _fail(exc) from exc
+        notifications.schedule_emails(background, sessions, send_email, engagement["org_id"], emails)
+    return reply
 
 
 async def create_reply(
