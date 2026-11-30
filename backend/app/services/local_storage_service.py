@@ -127,6 +127,20 @@ class LocalStorageService:
             return False
         return True
 
+    def is_in_engagement(self, storage_uri: str, owner: str, engagement_id: str) -> bool:
+        """True when ``storage_uri`` resolves inside ``owner``'s folder for this engagement: the
+        ``<owner>/<engagement>/`` part of the path every upload is stored under."""
+
+        try:
+            path = self.resolve_storage_uri(storage_uri)
+            folder = self._storage_root.joinpath(
+                self._sanitize_component(owner, "owner"), self._sanitize_component(engagement_id, "engagement_id")
+            ).resolve()
+            path.relative_to(folder)
+        except ValueError:
+            return False
+        return True
+
     def exists(self, storage_uri: str) -> bool:
         try:
             path = self.resolve_storage_uri(storage_uri)

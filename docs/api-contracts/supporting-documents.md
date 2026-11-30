@@ -141,7 +141,7 @@ or `{ "kind": "lines", "lines": ["…"], "truncated": false }` for Word, text an
 
 ### POST /api/v1/engagements/{engagement_id}/documents  `[live on staging]`
 
-Registers metadata for a file that is already stored. **Not for the UI** (the upload route does this); listed here for completeness. Body: `file_name`, `mime_type`, `storage_uri`, `document_role` (all required), optional `document_type`, `evidence_id`, `processing_status`. `400 storage_uri must point to a file uploaded by your organization.`
+Registers metadata for a file that is already stored. **Not for the UI** (the upload route does this); listed here for completeness. Body: `file_name`, `mime_type`, `storage_uri`, `document_role` (all required), optional `document_type`, `evidence_id`; `processing_status` and `uploaded_by` are ignored (a new document starts `queued`, the uploader is the signed-in user). `storage_uri` must be a stored file of **this engagement** of the caller's organization (`<org>/<engagement>/...`) that exists; anything else (another engagement's file, another org's, a made-up path) is `404` with `detail` `File not found.` (it was `400` for another org's file).
 
 ---
 

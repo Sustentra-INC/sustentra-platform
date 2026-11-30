@@ -165,6 +165,20 @@ class PostgresFileStore:
         except ValueError:
             return False
 
+    def is_in_engagement(self, storage_uri: str, owner: str, engagement_id: str) -> bool:
+        """True when ``storage_uri`` names a file in ``owner``'s folder for this engagement (the
+        ``<owner>/<engagement>/`` part of the key every upload is stored under)."""
+
+        try:
+            parts = self._suffix_parts(storage_uri)
+            return (
+                len(parts) > 2
+                and parts[0] == _sanitize_component(owner, "owner")
+                and parts[1] == _sanitize_component(engagement_id, "engagement_id")
+            )
+        except ValueError:
+            return False
+
     def exists(self, storage_uri: str) -> bool:
         try:
             self._suffix_parts(storage_uri)
