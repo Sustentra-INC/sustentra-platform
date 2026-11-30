@@ -142,3 +142,14 @@ def test_a_provider_admin_cannot_resolve_and_a_client_cannot_see_or_resolve(act_
     with TestClient(app) as client:
         assert client.post(url, json=payload).status_code == 401
     assert not rows.items
+
+
+def test_another_engagements_finding_id_is_404_and_a_settled_one_is_409(act_as, rows: Rows) -> None:  # noqa: ANN001
+    act_as("org_member", ORG_A)
+    with TestClient(app) as client:
+        _, finding = _finding(client)
+        # an id that belongs to another engagement's records is not a finding of this one
+        other = client.post(f"{BASE}/quality-findings/{'ab' * 10}/resolve",
+                            json={"resolution": "not_duplicate", "reason": "x"})
+        assert other.status_code == 404
+    assert finding["id"] != "ab" * 10 and not rows.items

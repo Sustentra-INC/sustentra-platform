@@ -157,6 +157,10 @@ def test_an_undated_pair_with_different_meters_or_invoices_is_not_paired() -> No
     assert found(a, dataclasses.replace(b, meter="M-2")) == []
     assert found(dataclasses.replace(a, bill_ids=("INV-1",)), dataclasses.replace(b, bill_ids=("INV-2",))) == []
     assert len(found(dataclasses.replace(a, bill_ids=("INV-1",)), dataclasses.replace(b, bill_ids=("INV-1", "X")))) == 1
+    # an identifier on one side only tells the bills apart
+    assert found(a, dataclasses.replace(b, meter=None)) == []
+    assert found(dataclasses.replace(a, account="11-111"), b) == []
+    assert found(a, dataclasses.replace(b, bill_ids=("INV-1",))) == []
     # equal quantities inside one document (a log's rows), and a dated purchase, are ordinary
     assert found(a, dataclasses.replace(b, document_id="A", record_key="A:1")) == []
     assert found(dataclasses.replace(a, periodic=False), dataclasses.replace(b, periodic=False)) == []
@@ -250,3 +254,13 @@ def test_a_pair_in_a_category_does_not_hold_another_category() -> None:
     result = _run(store)
     assert [n["category"] for n in _open(result)] == ["stationary_combustion"]
     assert result["rollup"]["categories"]["purchased_electricity"]["open_items"] == 0
+
+
+def test_ccf_and_therm_copies_of_one_bill_are_an_overlap_finding() -> None:
+    store = FakeStore()
+    store.add_document("G1", "CT-S1-FUELQTY", [_gas(100, "2025-01-01", "2025-01-31")])
+    in_therms = {**_gas(1000, "2025-01-01", "2025-01-31"), "activity_quantity": (1000, "therm"),
+                 "activity_unit": ("therm", None)}
+    store.add_document("G2", "CT-S1-FUELQTY", [in_therms])
+    (finding,) = _pairs(_run(store))
+    assert finding["check"] == "Q-004" and finding["detail"]["overlap_days"] == 31 and finding["open"]

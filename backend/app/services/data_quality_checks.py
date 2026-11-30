@@ -391,13 +391,18 @@ def _overlaps(groups: dict[tuple[str, str, str | None], list[EvidenceRecord]],
 
 
 def _told_apart(a: EvidenceRecord, b: EvidenceRecord) -> bool:
-    """Two records that each name an account, a meter or an invoice and name a different one: separate bills."""
+    """Two records are indistinguishable only when neither side has an account, meter or invoice identifier the other
+    does not match: an identifier on one side only (or two that differ) tells the bills apart."""
 
-    if a.account and b.account and not same_number(a.account, b.account):
-        return True
-    if a.meter and b.meter and a.meter.strip().lower() != b.meter.strip().lower():
-        return True
-    return bool(a.bill_ids and b.bill_ids and not set(a.bill_ids) & set(b.bill_ids))
+    if a.account or b.account:
+        if not (a.account and b.account and same_number(a.account, b.account)):
+            return True
+    if a.meter or b.meter:
+        if not (a.meter and b.meter and a.meter.strip().lower() == b.meter.strip().lower()):
+            return True
+    if a.bill_ids or b.bill_ids:
+        return not (set(a.bill_ids) & set(b.bill_ids))
+    return False
 
 
 def _undated_duplicates(records: list[EvidenceRecord]) -> list[dict[str, Any]]:

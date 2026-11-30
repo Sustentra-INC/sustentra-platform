@@ -4,8 +4,8 @@
 resolution made on records that have since changed no longer applies).
 
 Only the kind CHECK changes. Rows are replaced in place (the latest resolution wins; each one is also an audit
-event). The downgrade deletes the new kind's rows (as the table owner, which may delete) so the narrower CHECK can
-be restored. Deploy order is migrate, then swap containers: the previous app version never reads or writes this kind.
+event). The downgrade is refused while any ``quality_resolution`` row exists (a migration never deletes the user's
+decisions): remove them deliberately first, then downgrade. Deploy order is migrate, then swap containers: the previous app version never reads or writes this kind.
 
 Revision ID: 0049_quality_resolution_kind
 Revises: 0043_comment_calc_box
@@ -37,6 +37,15 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.execute("DELETE FROM workpaper_items WHERE kind = 'quality_resolution'")
+    # FORCE ROW LEVEL SECURITY applies to the owner too: without the provider flag this count would see no rows.
+    op.execute("SELECT set_config('app.is_provider', 'true', true)")
+    found = op.get_bind().exec_driver_sql(
+        "SELECT count(*) FROM workpaper_items WHERE kind = 'quality_resolution'").scalar_one()
+    op.execute("SELECT set_config('app.is_provider', '', true)")
+    if found:
+        raise RuntimeError(
+            f"Refusing to downgrade 0049_quality_resolution_kind: {found} quality_resolution row(s) exist in "
+            "workpaper_items and the older schema cannot hold them. Resolutions are never deleted by a migration; "
+            "export or remove them deliberately first.")
     op.drop_constraint("ck_workpaper_items_kind", "workpaper_items", type_="check")
     op.create_check_constraint("ck_workpaper_items_kind", "workpaper_items", _check(OLD_KINDS))
