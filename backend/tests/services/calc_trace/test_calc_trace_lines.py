@@ -48,6 +48,7 @@ def _settled(value: Any) -> Any:
                                                                and "mass_t" in v)
                 and not (k == "consolidated_share_source" and isinstance(v, dict))
                 and not (k == "excluded_from_boundary" and v is False)
+                and not (k == "share_unmapped" and v is False)
                 and k not in ("share_basis", "consolidation_approach")}
     if isinstance(value, list):
         return [_settled(v) for v in value]

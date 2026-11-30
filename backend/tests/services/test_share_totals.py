@@ -210,7 +210,8 @@ def test_where_each_share_comes_from_is_on_the_line_and_in_the_trace() -> None:
     b = line(response, B, "natural-gas")
     assert b["consolidated_share_source"] == {
         "kind": "methodology", "field": "consolidation_approach", "approach": "Equity Share",
-        "entity": "Acme Midwest JV", "entity_field": "entity:bbbb", "basis": "equity_share_pct"}
+        "entity": "Acme Midwest JV", "entity_field": "entity:bbbb", "basis": "equity_share_pct",
+        "matched_by": "name"}
     assert b["excluded_from_boundary"] is False
     share = b["trace"]["inputs"]["share"]
     assert share["kind"] == "methodology" and share["depends_on"] == ["share"]
@@ -292,24 +293,127 @@ def test_with_no_approach_confirmed_the_setup_share_is_used_and_labelled_setup()
     assert line(response, C, "natural-gas")["excluded_from_boundary"] is False
 
 
-def test_an_approach_that_cannot_decide_a_facility_falls_back_to_setup_and_says_why() -> None:
-    only_b = methodology("Equity Share", {"bbbb": entity("Acme Midwest JV", ["St Louis Plant"], equity=50.0)})
-    response = run(gas_store(), only_b, {A: 90.0, B: 10.0, C: 100.0})
-    a = line(response, A, "natural-gas")  # in no entity: Setup's 90, with the reason
-    assert a["consolidated_share_pct"] == 90.0
-    assert a["consolidated_share_source"] == {"kind": "setup", "field": cb.SETUP_FIELD, "entered": True,
-                                              "approach": "Equity Share", "unresolved": cb.NOT_IN_ANY_ENTITY}
-    assert line(response, B, "natural-gas")["consolidated_share_pct"] == 50.0  # the entity's 50, not Setup's 10
-    # CO2 by line: A 53.06 x 90% + B gas 21.224 x 50% + B propane 11.44 x 50% + C 10.612 x 100% (Setup)
-    assert 53.06 * 0.9 + 21.224 * 0.5 + 11.44 * 0.5 + 10.612 == close(47.754 + 10.612 + 5.72 + 10.612)
-    assert response["categories"]["stationary_combustion"]["total_mass_t"]["CO2"] == close(74.698)
+def jv_near_miss() -> dict[str, Any] | None:
+    """The 50% joint venture lists its plant as the report wrote it, not as Setup names it."""
+
+    return methodology("Equity Share", {
+        "aaaa": entity("Acme Holdings", ["Kansas City Plant"], equity=100.0),
+        "bbbb": entity("Acme Midwest JV", ["St. Louis Plant, MO"], equity=50.0),  # Setup: "St Louis Plant"
+        "cccc": entity("Acme Windy City", ["Chicago Plant"], equity=0.0)})
 
 
-def test_the_trace_names_the_entity_it_could_not_use() -> None:
-    only_b = methodology("Equity Share", {"bbbb": entity("Acme Midwest JV", ["St Louis Plant"], equity=50.0)})
-    response = run(gas_store(), only_b, {A: 90.0}, with_traces=True)
+def test_a_facility_the_approach_cannot_tie_to_an_entity_is_never_counted_at_100_or_at_setups_share() -> None:
+    response = run(gas_store(), jv_near_miss(), {A: 90.0, B: 100.0, C: 100.0})  # Setup says 100 for B: must not be used
+    gas_b = line(response, B, "natural-gas")
+    assert gas_b["share_unmapped"] is True and gas_b["consolidated_share_pct"] is None
+    assert gas_b["results"]["total_co2e_t"] is None and gas_b["results"]["share_adjusted"] is None
+    assert gas_b["consolidated_share_source"]["kind"] == "unmapped"
+    assert gas_b["consolidated_share_source"]["unresolved"] == cb.NOT_IN_ANY_ENTITY
+    assert {c["entity"] for c in gas_b["consolidated_share_source"]["candidates"]} == {
+        "Acme Holdings", "Acme Midwest JV", "Acme Windy City"}
+    assert gas_b["results"]["sum_co2e_t"] == close(21.2458)  # its pre-share figure is still shown
+    assert "consolidated_share_unmapped" in gas_b["flags"]
+    # A (100%) and C (equity 0%) are mapped by name; B counts 0 in the totals, a lower bound
+    category = response["categories"]["stationary_combustion"]
+    assert category["total_co2e"] == close(53.1145)  # A only: B (gas and propane) is out until it is mapped
+    assert response["scope_totals"]["scope1"]["total_co2e"] == close(53.1145)
+    items = [i for i in response["needs_input"] if i["kind"] == "consolidated_share_unmapped"]
+    assert len(items) == 1 and items[0]["category"] == "stationary_combustion"
+    assert items[0]["facility_id"] == B and "St Louis Plant" in items[0]["message"]
+    assert {c["entity"] for c in items[0]["candidates"]} == {"Acme Holdings", "Acme Midwest JV", "Acme Windy City"}
+    # the total is never judged complete: the comparison and the roll-up say the inputs are incomplete
+    by_key = {c["key"]: c for c in run(gas_store(), jv_near_miss(), reported={"scope1_total": 69.0})["comparisons"]}
+    assert by_key["scope1_total"]["inputs_incomplete"] is True
+    nodes = response["rollup"]["nodes"]
+    assert nodes["stationary_combustion_total"]["status"] != "complete"
+
+
+def test_with_no_approach_confirmed_nothing_is_unmapped_and_setup_is_the_labelled_fallback() -> None:
+    response = run(gas_store(), None, {A: 90.0})
+    assert not [i for i in response["needs_input"] if i["kind"].startswith("consolidated_share")]
+    assert line(response, A, "natural-gas")["consolidated_share_source"]["kind"] == "setup"
+    assert line(response, A, "natural-gas")["share_unmapped"] is False
+
+
+def test_a_reviewers_mapping_ties_the_facility_to_its_entity_and_wins_over_the_name() -> None:
+    basis = {**jv_near_miss(), "mapping": {B: "entity:bbbb"}}
+    response = run(gas_store(), basis, SETUP)
+    gas_b = line(response, B, "natural-gas")
+    assert gas_b["consolidated_share_pct"] == 50.0 and gas_b["share_unmapped"] is False
+    assert gas_b["consolidated_share_source"]["matched_by"] == "reviewer"
+    assert response["categories"]["stationary_combustion"]["total_co2e"] == close(69.47821)  # the 100 / 50 / 0 example
+    assert not [i for i in response["needs_input"] if i["kind"] == "consolidated_share_unmapped"]
+    # a mapping to an entity that is not confirmed (any more) decides nothing
+    stale = {**jv_near_miss(), "mapping": {B: "entity:gone"}}
+    assert line(run(gas_store(), stale, SETUP), B, "natural-gas")["share_unmapped"] is True
+    # and it wins over a name that points to another entity
+    other = {**EQUITY, "mapping": {B: "entity:aaaa"}}
+    assert line(run(gas_store(), other, SETUP), B, "natural-gas")["consolidated_share_pct"] == 100.0
+
+
+def test_the_trace_of_a_line_with_a_share_from_setup_names_setup() -> None:
+    response = run(gas_store(), None, {A: 90.0}, with_traces=True)
     label = line(response, A, "natural-gas")["trace"]["inputs"]["share"]["recomputed"]["source"]["label"]
-    assert "Equity Share" in label and cb.NOT_IN_ANY_ENTITY in label
+    assert label == "Consolidated share set in Setup"
+
+
+# --- certificates and a facility below 100% ----------------------------------------------------------------------
+def test_certificates_with_a_facility_below_100_always_raise_the_open_item() -> None:
+    with_certs = run(energy_store(), EQUITY, SETUP, certificates=[{"label": "RECs", "mwh": 600}])
+    items = [i for i in with_certs["needs_input"] if i["kind"] == "certificates_vs_boundary"]
+    assert len(items) == 1 and items[0]["category"] == "purchased_electricity"
+    assert "St Louis Plant" in items[0]["facilities"]
+    by_key = {c["key"]: c for c in with_certs["comparisons"]}
+    assert by_key["scope2_market_total"]["inputs_incomplete"] is True
+    # today's maths stays: coverage 600 / 2,000, then each facility at its share (0.7 A + 0.35 B)
+    a, b = grid(1200, NYUP), grid(800, RFCE)
+    assert with_certs["categories"]["purchased_electricity_market_based"]["total_co2e"] == close(
+        co2e(total([scaled(a, 70), scaled(b, 35)])))
+    # no certificates, or every share at 100: no item
+    assert not [i for i in run(energy_store(), EQUITY, SETUP)["needs_input"] if i["kind"] == "certificates_vs_boundary"]
+    full = methodology("Equity Share", {k: entity(n, [f], equity=100.0) for k, n, f in (
+        ("aaaa", "Acme Holdings", "Kansas City Plant"), ("bbbb", "Acme Midwest JV", "St Louis Plant"),
+        ("cccc", "Acme Windy City", "Chicago Plant"))})
+    assert not [i for i in run(energy_store(), full, SETUP, certificates=[{"label": "RECs", "mwh": 600}])["needs_input"]
+                if i["kind"] == "certificates_vs_boundary"]
+
+
+# --- a record moved off an excluded facility ------------------------------------------------------------------------
+def moved_store() -> FakeStore:
+    store = gas_store()
+    return store
+
+
+def test_a_record_of_an_excluded_facility_moved_elsewhere_is_never_added_silently() -> None:
+    engagement: dict[str, Any] = {
+        "id": "ENG-1", "reporting_period_start": "2025-01-01", "reporting_period_end": "2025-12-31",
+        "settings": {"facilities": [KC, STL, CHI], "recalculation": {"grid_regions": REGIONS}},
+        cb.ATTACHED: EQUITY}  # Chicago is at 0%
+    decisions = {"G-C": {"documentId": "G-C", "facilityId": C, "placements": [
+        {"from": "s1:stationary:natural-gas:fac-chi3", "to": "s1:stationary:natural-gas:fac-kc01"}]}}
+    service = EngagementRecalculationService(moved_store(), moved_store(), moved_store())
+    moved = service.recalculate(engagement, _own, decisions)
+    items = [i for i in moved["needs_input"] if i["kind"] == "moved_from_excluded_facility"]
+    assert len(items) == 1 and items[0]["document_id"] == "G-C" and items[0]["category"] == "stationary_combustion"
+    assert "Chicago Plant" in items[0]["message"]
+    # it takes the destination line's share (Kansas City, 100%): Chicago's 200 MMBtu now count, and the item says so
+    kc = line(moved, A, "natural-gas")
+    assert kc["results"]["total_co2e_t"] == close(53.1145 + 10.6229)
+    # unmoved: no item
+    assert not [i for i in run(gas_store(), EQUITY, SETUP)["needs_input"] if i["kind"] == "moved_from_excluded_facility"]
+
+
+# --- the shares can never take the recalculation down -----------------------------------------------------------------
+def test_a_failure_in_the_shares_gives_the_pre_share_totals_and_an_open_item(monkeypatch: pytest.MonkeyPatch) -> None:
+    def boom(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("unexpected shape")
+
+    monkeypatch.setattr(share_totals, "_apply_gases", boom)
+    response = run(gas_store(), EQUITY, SETUP)
+    assert response["categories"]["stationary_combustion"]["total_co2e"] == close(96.46482)  # all four lines in full
+    items = [i for i in response["needs_input"] if i["kind"] == "consolidated_share"]
+    assert {i["category"] for i in items} >= {"stationary_combustion", "purchased_electricity"}
+    assert all(i["category"] for i in items)
 
 
 # --- every share at 100: nothing changes ---------------------------------------------------------------------------
@@ -487,7 +591,7 @@ def test_a_facility_is_matched_to_its_entity_by_name_ignoring_case_and_spacing(n
     got = basis_of({"a": entity("JV", ["St Louis Plant"], equity=40.0)})
     assert cb.resolve(got, name, 10.0) == cb.Share(40.0, {
         "kind": "methodology", "field": "consolidation_approach", "approach": "Equity Share", "entity": "JV",
-        "entity_field": "entity:a", "basis": "equity_share_pct"})
+        "entity_field": "entity:a", "basis": "equity_share_pct", "matched_by": "name"})
 
 
 def test_unicode_names_and_hostile_values_never_raise_and_never_guess() -> None:
@@ -495,20 +599,25 @@ def test_unicode_names_and_hostile_values_never_raise_and_never_guess() -> None:
     assert cb.resolve(got, "zürich werk süd", None).pct == 12.5
     assert cb.resolve(got, "日本工場", None).pct == 12.5
     for facility in (None, "", "   ", "x" * 100_000, "Zurich Werk Sud"):  # blank, huge, near-miss
-        share = cb.resolve(got, facility, 77.0)
-        assert share.pct == 77.0 and share.source["kind"] == "setup" and share.source["unresolved"] == cb.NOT_IN_ANY_ENTITY
-    # a name in two entities is ambiguous: Setup's share, never the first match
+        share = cb.resolve(got, facility, 77.0)  # Setup's 77 is never used once an approach is confirmed
+        assert share.unmapped and share.pct == 0.0 and share.source["kind"] == "unmapped"
+        assert share.source["unresolved"] == cb.NOT_IN_ANY_ENTITY
+    # a name in two entities is ambiguous: unmapped, the two candidates named, never the first match
     twice = basis_of({"a": entity("A", ["Plant"], equity=10.0), "b": entity("B", ["plant"], equity=20.0)})
     share = cb.resolve(twice, "Plant", None)
-    assert share.pct == 100.0 and share.source["unresolved"] == cb.IN_SEVERAL_ENTITIES
-    assert share.source["entered"] is False  # nothing typed in Setup either: 100, and it says it was not entered
+    assert share.unmapped and share.source["unresolved"] == cb.IN_SEVERAL_ENTITIES
+    assert [c["entity"] for c in share.source["candidates"]] == ["A", "B"]
+    # ... until a reviewer maps it
+    assert cb.resolve({**twice, "mapping": {"fac": "entity:b"}}, "Plant", None, "fac").pct == 20.0
     # an entity that does not state what the approach needs
     assert cb.resolve(basis_of({"a": entity("A", ["Plant"], equity=None)}), "Plant", 33.0).source["unresolved"] == (
         cb.NO_EQUITY_SHARE)
     control = basis_of({"a": entity("A", ["Plant"], included=None)}, "Financial Control")
-    assert cb.resolve(control, "Plant", 33.0) == cb.Share(33.0, {
-        "kind": "setup", "field": cb.SETUP_FIELD, "entered": True, "approach": "Financial Control",
-        "unresolved": cb.NOT_INCLUDED_CONFIRMED})
+    share = cb.resolve(control, "Plant", 33.0)
+    assert share.unmapped and share.source["unresolved"] == cb.NOT_INCLUDED_CONFIRMED
+    # with no approach at all, Setup's share (100 when none was typed) is the labelled fallback
+    assert cb.resolve(None, "Plant", 33.0) == cb.Share(33.0, {"kind": "setup", "field": cb.SETUP_FIELD, "entered": True})
+    assert cb.resolve(None, "Plant", None).source["entered"] is False
 
 
 def test_zero_is_outside_the_boundary_under_every_approach_but_not_when_typed_in_setup() -> None:
@@ -516,7 +625,7 @@ def test_zero_is_outside_the_boundary_under_every_approach_but_not_when_typed_in
     assert cb.resolve(basis_of({"a": entity("A", ["P"], included="No")}, "Operational Control"), "P", 50.0).excluded
     assert cb.resolve(basis_of({"a": entity("A", ["P"], included="Yes")}, "Operational Control"), "P", 50.0) == cb.Share(
         100.0, {"kind": "methodology", "field": "consolidation_approach", "approach": "Operational Control",
-                "entity": "A", "entity_field": "entity:a", "basis": "included"})
+                "entity": "A", "entity_field": "entity:a", "basis": "included", "matched_by": "name"})
     typed = cb.resolve(None, "P", 0.0)
     assert typed.pct == 0.0 and typed.excluded is False and typed.source["kind"] == "setup"
 

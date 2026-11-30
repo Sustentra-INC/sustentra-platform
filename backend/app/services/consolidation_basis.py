@@ -11,9 +11,13 @@ Per facility, in this order:
    * Equity Share: the entity's ``equity_share_pct``.
    * Financial Control or Operational Control: 100 when the entity is ``included`` (Yes), 0 when it is not (No). A
      facility at 0 is *outside the boundary*: its lines are kept, marked, and counted nowhere.
-2. **Fallback.** Nothing confirmed yet, or the entity table cannot decide this facility (the facility is in no
-   entity or in several, or the entity does not state what the approach needs): the share typed in Setup
-   (``settings.recalculation.consolidated_shares``), 100 when none was typed. Never a guess, and the source says so.
+2. **Fallback.** Only when no approach is confirmed at all: the share typed in Setup
+   (``settings.recalculation.consolidated_shares``), 100 when none was typed, labelled ``setup``.
+
+With an approach confirmed, a facility that does not map to exactly one entity (a near-miss name, two matches, none, or
+an entity that does not state what the approach needs) is **unmapped**: never Setup's share, never 100. Its line has no
+share-adjusted figure, counts 0 in the totals, and an open item (``consolidated_share_unmapped``) says so until a
+reviewer maps the facility to an entity (``consolidation_mapping``: add-only decisions, which win over the name).
 
 Only confirmed values count (a reviewer accepted or edited them); a suggestion decides nothing. Nothing is rounded.
 """
@@ -51,6 +55,7 @@ class Share:
     pct: float
     source: dict[str, Any]
     excluded: bool = False
+    unmapped: bool = False  # an approach is confirmed and this facility cannot be tied to one entity: no share yet
 
 
 def _confirmed(record: Mapping[str, Any] | None) -> Any | None:
@@ -88,9 +93,14 @@ def basis_from_records(records: Mapping[str, Mapping[str, Any]]) -> dict[str, An
 
 
 async def load_basis(db: AsyncSession, engagement_id: uuid.UUID | str) -> dict[str, Any] | None:
+    from backend.app.services import consolidation_mapping  # a leaf of this module: imported here to keep it so
+
     rows = await workpaper_item_service.list_items(db, engagement_id, KIND)  # type: ignore[arg-type]
-    return basis_from_records({str(r["item_key"]): r["payload"] for r in rows
-                               if r["item_key"] == APPROACH_FIELD or str(r["item_key"]).startswith(ENTITY_PREFIX)})
+    found = basis_from_records({str(r["item_key"]): r["payload"] for r in rows
+                                if r["item_key"] == APPROACH_FIELD or str(r["item_key"]).startswith(ENTITY_PREFIX)})
+    if found is None:
+        return None  # no approach: no mapping applies
+    return {**found, "mapping": await consolidation_mapping.current(db, engagement_id)}
 
 
 async def attach_basis(db: AsyncSession, engagement: dict[str, Any]) -> dict[str, Any]:
@@ -110,38 +120,49 @@ def _number(value: Any) -> float | None:
     return float(value)
 
 
-def setup_share(setup_pct: float | None, approach: str | None = None, why: str | None = None) -> Share:
-    """The share typed in Setup (100 when none was), as the fallback."""
+def setup_share(setup_pct: float | None) -> Share:
+    """The share typed in Setup (100 when none was): the fallback when no approach is confirmed."""
 
     source: dict[str, Any] = {"kind": "setup", "field": SETUP_FIELD, "entered": setup_pct is not None}
-    if approach is not None:
-        source["approach"] = approach
-        source["unresolved"] = why
     return Share(100.0 if setup_pct is None else float(setup_pct), source)
 
 
-def resolve(basis: Mapping[str, Any] | None, facility_name: str | None, setup_pct: float | None) -> Share:
-    """One facility's share: its entity's under the confirmed approach, else Setup's. ``setup_pct`` is the number
-    typed in Setup for it (None: none typed)."""
+def _unmapped(approach: str, why: str, candidates: list[dict[str, Any]]) -> Share:
+    return Share(0.0, {"kind": "unmapped", "field": APPROACH_FIELD, "approach": approach, "unresolved": why,
+                       "candidates": [{"entity_field": e["field_id"], "entity": e["name"]} for e in candidates[:50]]},
+                 unmapped=True)
+
+
+def resolve(basis: Mapping[str, Any] | None, facility_name: str | None, setup_pct: float | None,
+            facility_id: str | None = None) -> Share:
+    """One facility's share: its entity's under the confirmed approach, else Setup's only when no approach is
+    confirmed. ``setup_pct`` is the number typed in Setup for it (None: none typed). A reviewer's mapping of the
+    facility to an entity (``basis["mapping"]``, by ``facility_id``) wins over the name."""
 
     if not basis:
         return setup_share(setup_pct)
     approach = str(basis["approach"])
-    wanted = _same(facility_name)
-    found = [e for e in basis["entities"] if wanted and any(_same(f) == wanted for f in e["facilities"])]
-    if not found:
-        return setup_share(setup_pct, approach, NOT_IN_ANY_ENTITY)
-    if len(found) > 1:
-        return setup_share(setup_pct, approach, IN_SEVERAL_ENTITIES)
-    entity = found[0]
+    entities = basis["entities"]
+    mapped = (basis.get("mapping") or {}).get(facility_id) if facility_id else None
+    chosen = next((e for e in entities if e["field_id"] == mapped), None) if mapped else None
+    by = "reviewer" if chosen is not None else "name"
+    if chosen is None:
+        wanted = _same(facility_name)
+        found = [e for e in entities if wanted and any(_same(f) == wanted for f in e["facilities"])]
+        if not found:
+            return _unmapped(approach, NOT_IN_ANY_ENTITY, entities)
+        if len(found) > 1:
+            return _unmapped(approach, IN_SEVERAL_ENTITIES, found)
+        chosen = found[0]
+    entity = chosen
     if approach == EQUITY:
         pct, field_ = _number(entity["equity_share_pct"]), "equity_share_pct"
         if pct is None:
-            return setup_share(setup_pct, approach, NO_EQUITY_SHARE)
+            return _unmapped(approach, NO_EQUITY_SHARE, [entity])
     else:  # financial or operational control: the entity is in the boundary (100) or it is not (0)
         included, field_ = entity["included"], "included"
         if included not in ("Yes", "No"):
-            return setup_share(setup_pct, approach, NOT_INCLUDED_CONFIRMED)
+            return _unmapped(approach, NOT_INCLUDED_CONFIRMED, [entity])
         pct = 100.0 if included == "Yes" else 0.0
     return Share(pct, {"kind": "methodology", "field": APPROACH_FIELD, "approach": approach, "entity": entity["name"],
-                       "entity_field": entity["field_id"], "basis": field_}, excluded=pct == 0.0)
+                       "entity_field": entity["field_id"], "basis": field_, "matched_by": by}, excluded=pct == 0.0)

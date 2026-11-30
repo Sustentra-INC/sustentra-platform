@@ -54,7 +54,11 @@ def _close(a: float, b: float) -> bool:
 
 
 def share_of(line: Mapping[str, Any]) -> float:
-    return float(line.get("consolidated_share_pct", 100.0))
+    """A line's share for the totals. A line with no share yet (``share_unmapped``) counts 0: the totals are then a
+    lower bound, and an open item says so."""
+
+    value = line.get("consolidated_share_pct", 100.0)
+    return 0.0 if value is None else float(value)
 
 
 def scaled(value: float, line: Mapping[str, Any]) -> float:
@@ -288,3 +292,46 @@ def _apply_fugitive(categories: dict[str, calc.CategoryResult | None], members: 
         FUGITIVE, ordered, totals, co2e, total, category.gwp, 0.0, [summary], sorted(flags),
         {**category.details, "consolidated_share": _lines_note(touched)}, category.gwp_set)
     return True
+
+
+def certificate_items(certificates: list[Any], built: Built) -> list[dict[str, Any]]:
+    """Certificates are allocated across the facilities' full consumption (coverage = certificates / total MWh), but a
+    facility below 100% (or outside the boundary) is counted at its share. Whether certificates are consolidated at
+    that share too is Claire's open question (TODO(BE-11b)), so today's maths stays and the result is never shown as
+    complete without a review."""
+
+    if not certificates:
+        return []
+    below = [line for line in [*built.lines, *built.unplaced] if share_of(line) != 100.0 and line.get("counts_toward")]
+    if not below:
+        return []
+    names = sorted({str(line.get("label")) for line in below if line.get("label")})
+    return [{"kind": "certificates_vs_boundary", "key": "certificates_vs_boundary", "category": "purchased_electricity",
+             "facilities": names,
+             "message": "Certificates are spread over every facility's full consumption, but "
+                        f"{', '.join(names) or 'a facility'} counts at less than 100%. Whether the certificates are "
+                        "consolidated at the same share is not decided yet: review the market-based Scope 2 figure "
+                        "before relying on it."}]
+
+
+def null_unmapped(built: Built) -> None:
+    """A line whose facility has no entity yet shows no share-adjusted figure: its share, its total and its
+    share-adjusted results are null (never 0), its comparison with the reported total is not judged, and its working
+    is withheld. It counted 0 in every total (``share_of``), and an open item says so."""
+
+    for line in [*built.lines, *built.unplaced]:
+        if not line.get("share_unmapped"):
+            continue
+        line["consolidated_share_pct"] = None
+        results = line.get("results")
+        if isinstance(results, dict):
+            results["total_co2e_t"] = None
+            if "share_adjusted" in results:
+                results["share_adjusted"] = None
+            for key in ("company_total_co2e_t", "difference_to_company_t"):
+                if key in results:
+                    results[key] = None
+        line["difference_t"] = line["difference_pct_of_base"] = None
+        line["status"] = "not_reported" if line.get("status") != "not_reported" else line["status"]
+        if "trace" in line:
+            line["trace"] = None

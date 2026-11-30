@@ -49,7 +49,8 @@ def _scenarios() -> dict[str, Any]:
 NEW_BLOCKS = ("results.gas.", "results.gas_total")
 NEW_KEYS = {"depends_on", "display_unit", "display_name",
             # BE-11b: where each line's share comes from, and whether it is outside the boundary
-            "consolidated_share_source", "excluded_from_boundary", "share_basis", "consolidation_approach"}
+            "consolidated_share_source", "excluded_from_boundary", "share_unmapped", "share_basis",
+            "consolidation_approach"}
 # What the share input said before BE-11b named its real source (Methodology review's approach, or Setup).
 OLD_SHARE_SOURCE = {"kind": "methodology", "field": "consolidated_share", "label": "Consolidated share"}
 
@@ -60,6 +61,8 @@ def restore_share_source(value: Any) -> Any:
     if isinstance(value, dict):
         if value.get("id") == "share" and isinstance(value.get("recomputed"), dict):
             value = {**value, "kind": "methodology", "recomputed": {**value["recomputed"], "source": OLD_SHARE_SOURCE}}
+            if "why_not" in value:
+                value["why_not"] = "the consolidated share is set under Recalculation inputs"
         return {k: restore_share_source(v) for k, v in value.items()}
     if isinstance(value, list):
         return [restore_share_source(v) for v in value]

@@ -801,10 +801,11 @@ class EngagementRecalculationService:
                     "message": "The calculation lines could not be built. Try again, and report it if it persists."}])
                 if inputs.consolidation_basis or any(v != 100.0 for v in inputs.consolidated_shares.values()):
                     # the consolidated shares are applied on the lines: without them the totals are not share-adjusted
-                    needs_input.append({
-                        "kind": "consolidated_share", "key": "consolidated_share:lines",
+                    needs_input.extend({
+                        "kind": "consolidated_share", "key": f"consolidated_share:lines:{source}", "category": source,
                         "message": "The consolidated shares could not be applied because the calculation lines could "
-                                   "not be built, so the totals are not share-adjusted. Try again."})
+                                   "not be built, so the totals are not share-adjusted. Try again."}
+                        for source in sorted(set(share_totals.ROLLUP_SOURCE.values())))
         if built.decided:
             self._count_line_decisions(categories, built, tolerance, electricity, certificates)
             # A refrigerant now counted from its lines' decided component GWPs no longer asks for a GWP, once no line
@@ -837,7 +838,21 @@ class EngagementRecalculationService:
                         ln["inputs_incomplete"] = open_items.get("purchased_steam", 0) > 0
         # BE-11b: each line's consolidated share, then the categories as the sum of those lines (``share_totals``). With
         # every share at 100 this changes nothing.
-        unapplied = share_totals.apply(categories, built, ref=self.reference)
+        locked_contract = "contractual" in locked
+        before_shares = dict(categories)
+        try:
+            unapplied = share_totals.apply(categories, built, ref=self.reference)
+        except Exception as exc:  # noqa: BLE001 - the shares must never take the recalculation down
+            log.warning("consolidated shares failed: %s", type(exc).__name__)
+            categories.clear()
+            categories.update(before_shares)  # the pre-share totals, all of them, marked incomplete
+            unapplied = [{
+                "kind": "consolidated_share", "key": f"consolidated_share:apply:{source}", "category": source,
+                "message": "The consolidated shares could not be applied to the totals, so they are not share-adjusted. "
+                           "Try again, and report it if it persists."}
+                for source in sorted(set(share_totals.ROLLUP_SOURCE.values()))]
+        unapplied += built.share_items
+        unapplied += share_totals.certificate_items([] if locked_contract else inputs.certificates, built)
         if unapplied:
             needs_input.extend(unapplied)
             open_items = Counter(str(item.get("category")) for item in needs_input + awaiting)
@@ -890,6 +905,7 @@ class EngagementRecalculationService:
             order = {name: i for i, (name, _, _) in enumerate(cl.CATEGORIES)}
             # stable: the builder's order of the other lines is kept; stubs fall into their category's place
             built.lines.sort(key=lambda ln: order.get(ln["category"], 99))
+        share_totals.null_unmapped(built)  # BE-11b: a facility with no entity yet shows no share-adjusted figure
         response.update(calculation_lines=built.lines, calculation_unplaced=built.unplaced,
                         calculation_line_inputs=built.inputs)
         if events:
