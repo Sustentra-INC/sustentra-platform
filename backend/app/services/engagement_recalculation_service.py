@@ -873,6 +873,13 @@ class EngagementRecalculationService:
                 for ln in built.lines:
                     if ln.get("counts_toward") == "steam":
                         ln["inputs_incomplete"] = open_items.get("purchased_steam", 0) > 0
+        # A line that could not be built leaves its category incomplete: counted with the open items before the totals,
+        # the comparisons and the roll-up are made.
+        failed = [n for n in built.needs_input if n.get("kind") == "calculation_line"]
+        if failed:
+            needs_input.extend(failed)
+            built.needs_input = [n for n in built.needs_input if n.get("kind") != "calculation_line"]
+            open_items = Counter(str(item.get("category")) for item in needs_input + awaiting)
         totals = self._scope_totals(categories)
         incomplete = bool(needs_input or awaiting)
         not_in_scope = out_of_scope(engagement.get("settings"))

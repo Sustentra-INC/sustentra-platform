@@ -1019,6 +1019,7 @@ def build(ref: EmissionFactorReference, ledger: Ledger, records: list[ReviewedRe
             log.warning("calculation line could not be built: %s", type(exc).__name__)
             builder.needs_input.append({
                 "kind": "calculation_line", "key": bucket.line.key if bucket.line else f"{bucket.family}:{bucket.level2}",
+                "category": ROLLUP_SOURCE[bucket.family],  # its category reads incomplete, never calculated
                 "message": f"{', '.join(x for x in (bucket.level2, bucket.anchor) if x)}: this line could not be built. "
                            "Try again, and report it if it persists."})
             continue

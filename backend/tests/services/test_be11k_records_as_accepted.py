@@ -454,3 +454,30 @@ def test_locked_lines_are_untouched_by_records_as_accepted() -> None:
     for name in ("crosses_period", "outside_period", "date_missing", "period_boundary", "operator",
                  "negative_activity_total"):
         assert name not in text
+
+
+def test_a_line_that_fails_to_build_leaves_its_category_incomplete(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Force the gas line to fail: the other lines still build, and stationary never reads calculated or within
+    tolerance (the open item has its category, and it is counted before the totals and comparisons are made)."""
+
+    from backend.app.services import recalculation_lines as lines
+
+    real = lines._Builder.assemble
+
+    def flaky(self: Any, bucket: Any, share: float) -> Any:
+        if bucket.family == "stationary":
+            raise RuntimeError("boom")
+        return real(self, bucket, share)
+
+    monkeypatch.setattr(lines._Builder, "assemble", flaky)
+    store = _store(("GAS", _gas_record(65000, "2025-01-01", "2025-01-31")))
+    store.add_document("E1", "CT-S2-ELEC", [__import__("backend.tests.services.test_calculation_lines",
+                                                       fromlist=["_elec"])._elec(10)])
+    result = _run(store, reported_lines={GAS_KC: 3448.9}, grid_regions={"Kansas City Plant": "NYUP"})
+    (item,) = [i for i in result["needs_input"] if i["kind"] == "calculation_line"]
+    assert item["category"] == "stationary_combustion" and item["key"] == GAS_KC
+    assert not any(ln["key"] == GAS_KC for ln in result["calculation_lines"])
+    assert any(ln["counts_toward"] == "purchased_energy" for ln in result["calculation_lines"])
+    total = next(c for c in result["comparisons"] if c["key"] == "stationary_combustion_total")
+    assert total["inputs_incomplete"] is True and total["status"] != "within_tolerance"
+    assert next(c for c in result["comparisons"] if c["key"] == "scope1_total")["inputs_incomplete"] is True
