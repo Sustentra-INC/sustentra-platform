@@ -311,34 +311,41 @@ def _column_letters(column: int) -> str:
     return letters
 
 
-def _focused(name: str, rows: Iterator[tuple[int | None, dict[int, Any]]], row: int | None, column: int | None
-             ) -> dict[str, Any]:
-    """One sheet's window. ``rows`` are every row from row 1 (empty ones included), each with
-    its non-empty values by 0-based column. With no ``row``, the window is the top of the sheet."""
+def _window(row: int | None, column: int | None) -> tuple[int, int, int, int]:
+    """(first row, last row, first column, end column exclusive) of the window around the cell."""
 
     first = 1 if row is None else max(1, row - FOCUS_ROWS_BEFORE)
-    last = first + FOCUS_ROWS_SPAN - 1
     start = 0 if column is None else max(0, column - MAX_COLUMNS // 2)
-    end = start + MAX_COLUMNS
+    return first, first + FOCUS_ROWS_SPAN - 1, start, start + MAX_COLUMNS
+
+
+def _focused(name: str, rows: Iterator[tuple[int | None, dict[int, Any]]], row: int | None, column: int | None,
+             *, first_read: int = 1, declared: tuple[int | None, int | None] = (None, None),
+             exact: bool = False) -> dict[str, Any]:
+    """One sheet's window. ``rows`` are the rows from row ``first_read`` on (empty ones included), each with its
+    non-empty values by 0-based column, and are only consumed up to the end of the window (and, for a reader that
+    cannot skip, a bounded tail; then ``exact`` says the rows seen are the whole sheet, so they give its used range). With no ``row``, the window is the top of the sheet. ``declared`` is the sheet's
+    own (rows, columns) dimension, when it has one."""
+
+    first, last, start, end = _window(row, column)
     budget = _Budget()
     drawn: list[dict[str, Any]] = []
-    used_row = used_col = 0
-    scanned = 0
+    used_row = used_column = 0
     exhausted = True
     width = 0
     value: str | None = None
-    for position, (number, values) in enumerate(rows, start=1):
-        number = position  # every row is yielded in order from row 1, empty ones included
+    seen_row = seen_column = 0  # the furthest content in the window
+    for number, (_ignored, values) in enumerate(rows, start=first_read):
         if number > last + FOCUS_TAIL_ROWS:
             exhausted = False
             break
-        scanned = number
         if values:
-            used_row = number
-            used_col = max(used_col, max(values) + 1)
+            used_row, used_column = number, max(used_column, max(values) + 1)
         if not first <= number <= last:
             continue
         placed = {c: t for c, v in values.items() if start <= c < end and (t := _cell(v)) is not None}
+        if placed:
+            seen_row, seen_column = max(seen_row, number), max(seen_column, max(placed) + 1)
         if number == row and column is not None:
             value = placed.get(column)
         if not placed and number != row:
@@ -347,12 +354,21 @@ def _focused(name: str, rows: Iterator[tuple[int | None, dict[int, Any]]], row: 
         budget.take(cells)  # at most 201 rows of 60 cells: far under the response budget
         width = max(width, len(cells))
         drawn.append({"number": number, "cells": cells})
-    if row is not None and column is not None and exhausted and (row > used_row or column >= used_col):
-        raise FocusError(422, "cell_not_found")
+    if exact and exhausted:
+        declared = (used_row, used_column)
+    if row is not None and column is not None:
+        # Outside the used range: nothing in the window, or beyond the sheet's own dimension when the content
+        # seen agrees with it (a dimension the content already exceeds is not trusted).
+        declared_rows, declared_columns = declared
+        known = declared_rows is not None and declared_columns is not None
+        inside = known and row <= (declared_rows or 0) and column < (declared_columns or 0)
+        agrees = known and seen_row <= (declared_rows or 0) and seen_column <= (declared_columns or 0)
+        if (seen_row == 0 and not inside) or (seen_row > 0 and agrees and not inside):
+            raise FocusError(422, "cell_not_found")
     sheet: dict[str, Any] = {"name": name, "columns": width, "first_column": start, "rows": drawn,
-                             "first_row": first, "last_row": min(last, scanned) if scanned else first - 1}
-    content: dict[str, Any] = {"kind": "sheets", "sheets": [sheet],
-                               "truncated": first > 1 or not exhausted or used_row > last}
+                             "first_row": first, "last_row": max(first, drawn[-1]["number"]) if drawn else first}
+    more_below = used_row > last or not exhausted or (declared[0] or 0) > last
+    content: dict[str, Any] = {"kind": "sheets", "sheets": [sheet], "truncated": first > 1 or more_below}
     if row is not None and column is not None:
         content["focus"] = {"sheet": name, "row": row, "column": column, "cell": f"{_column_letters(column)}{row}",
                             "value": value}
@@ -372,16 +388,24 @@ def _focus_workbook(path: Path, sheet: str, row: int | None, column: int | None)
         worksheet = next((w for w in workbook.worksheets if w.title == sheet), None)
         if worksheet is None:
             raise FocusError(404, "sheet_not_found")
-        worksheet.reset_dimensions()
-        # The columns of the window only are read: nothing left of it is shown, nothing right of it is looked at.
-        wanted = (0 if column is None else max(0, column - MAX_COLUMNS // 2)) + MAX_COLUMNS
-        return _focused(worksheet.title, _openpyxl_all_rows(worksheet, wanted), row, column)
+        first, last, start, end = _window(row, column)
+        declared = (getattr(worksheet, "max_row", None), getattr(worksheet, "max_column", None))
+        rows_declared, columns_declared = declared
+        if (rows_declared and columns_declared and rows_declared * columns_declared > 1 and row is not None
+                and column is not None and (row > rows_declared or column >= columns_declared)):
+            # The sheet's own dimension (a lone A1 is how some writers say "unknown") ends before the cell: refused
+            # without reading rows, so a far cell costs no more than opening the workbook.
+            raise FocusError(422, "cell_not_found")
+        # Only the window is read: the rows before it are skipped, nothing after it is looked at.
+        cells = worksheet.iter_rows(min_row=first, max_row=last, min_col=start + 1, max_col=end)
+        return _focused(worksheet.title, _openpyxl_rows_in(cells), row, column, first_read=first,
+                        declared=declared)
     finally:
         workbook.close()
 
 
-def _openpyxl_all_rows(worksheet: Any, max_col: int) -> Iterator[tuple[int | None, dict[int, Any]]]:
-    for cells in worksheet.iter_rows(min_row=1, max_col=max_col):
+def _openpyxl_rows_in(rows: Iterable[Any]) -> Iterator[tuple[int | None, dict[int, Any]]]:
+    for cells in rows:
         values: dict[int, Any] = {}
         for cell in cells:
             value = _coerce_cell_value(cell.value)
@@ -402,7 +426,7 @@ def _focus_xls(path: Path, sheet: str, row: int | None, column: int | None) -> d
         wanted = (0 if column is None else max(0, column - MAX_COLUMNS // 2)) + MAX_COLUMNS
         for name, rows in xls_worksheets(book, XlsBudget(), max_columns=wanted):
             if name == sheet:
-                return _focused(name, _xls_rows(rows), row, column)
+                return _focused(name, _xls_rows(rows), row, column, exact=True)
         raise FocusError(404, "sheet_not_found")
     except XlsError as exc:
         raise UnreadableContent(exc.message) from exc

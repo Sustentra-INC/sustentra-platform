@@ -487,6 +487,47 @@ def test_a_far_column_is_windowed_and_the_response_stays_bounded(env: dict) -> N
     assert window["rows"][0]["cells"][286 - window["first_column"]] == "c287"
 
 
+def test_opening_at_a_far_cell_reads_only_its_window_in_bounded_time(tmp_path: Path) -> None:
+    """XFD1 and A1048576 on a large sheet are refused quickly, and a deep cell is read without padding the sheet."""
+
+    import subprocess
+    import sys
+
+    from openpyxl import Workbook
+
+    book = Workbook(write_only=True)
+    sheet = book.create_sheet("Big")
+    for r in range(1, 60_001):
+        sheet.append([f"r{r}", None, r])
+    path = tmp_path / "big.xlsx"
+    book.save(path)
+    script = (
+        "import sys, time, json\n"
+        "from pathlib import Path\n"
+        "from backend.app.services.document_content_service import FocusError, document_content_at\n"
+        "out = {}\n"
+        "for cell in ('XFD1', 'A1048576', 'C45000', 'A1'):\n"
+        "    t = time.perf_counter()\n"
+        "    try:\n"
+        "        r = document_content_at(Path(sys.argv[1]), None, 'Big', cell)\n"
+        "        res = [r['focus']['value'], len(r['sheets'][0]['rows'])]\n"
+        "    except FocusError as e:\n"
+        "        res = e.code\n"
+        "    out[cell] = [res, time.perf_counter() - t]\n"
+        "print(json.dumps(out))\n"
+    )
+    done = subprocess.run([sys.executable, "-c", script, str(path)], capture_output=True, text=True, timeout=120,
+                          cwd=Path(__file__).resolve().parents[3])
+    assert done.returncode == 0, done.stderr
+    import json
+
+    out = json.loads(done.stdout.strip().splitlines()[-1])
+    assert out["XFD1"][0] == "cell_not_found" and out["A1048576"][0] == "cell_not_found"
+    assert out["C45000"][0] == ["45000", 201] and out["A1"][0][0] == "r1"
+    # (Opening the workbook, which the #406 guards read through once, is most of what is left.)
+    assert all(seconds < 2.0 for _result, seconds in out.values()), out
+
+
 def test_an_excel_97_2003_workbook_opens_at_a_cell_like_the_xlsx(env: dict) -> None:
     xls = env["upload"]("log.xls", _xls(), "application/vnd.ms-excel")
     xlsx = env["upload"]("log.xlsx", _xlsx(), XLSX_MIME)

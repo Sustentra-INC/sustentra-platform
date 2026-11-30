@@ -159,7 +159,7 @@ Extra errors (all `{"detail": "<code>"}`):
 |---|---|---|
 | `404` | `sheet_not_found` | no sheet has exactly that name (also an empty or over-255-character name) |
 | `422` | `invalid_cell` | `cell` is not A1 notation, or outside Excel's limits (checked before the sheet is looked up) |
-| `422` | `cell_not_found` | a valid cell outside the sheet's used range (below its last row or right of its last column) |
+| `422` | `cell_not_found` | a valid cell outside the sheet's used range: nothing in the window around it, or beyond the sheet's own declared dimension |
 | `422` | `sheet_required` | `cell` without `sheet` |
 | `422` | `focus_not_supported` | the file is a CSV, Word, text or email file |
 | `415` / `422` | (text) | a PDF or image, or a workbook that cannot be opened safely: unchanged |
