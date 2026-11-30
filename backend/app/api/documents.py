@@ -113,7 +113,8 @@ class CreateDocumentRequest(BaseModel):
     # Ignored: the uploader is the signed-in user (SEC-001). Kept for older clients.
     uploaded_by: str | None = None
     evidence_id: str | None = None
-    processing_status: str = "queued"
+    # Ignored: a new document always starts queued; the pipeline sets the status. Kept for older clients.
+    processing_status: str | None = None
 
 
 class ProcessUploadedDocumentRequest(BaseModel):
@@ -177,6 +178,16 @@ def _require_evidence_slot(evidence_id: str | None, user: CurrentUser, engagemen
         raise HTTPException(status_code=404, detail="Evidence not found.")
 
 
+def _require_attachable_file(storage_uri: str, org_id: str, engagement_id: str) -> None:
+    """The metadata route may only name a file stored for THIS engagement of the caller's organization,
+    and that exists. Anything else (another engagement's file, another org's, a made-up path)
+    looks like it does not exist: a file's address must never be enough to read it from another
+    engagement's wall."""
+
+    if not _storage_service.is_in_engagement(storage_uri, org_id, engagement_id) or not _storage_service.exists(storage_uri):
+        raise HTTPException(status_code=404, detail="File not found.")
+
+
 @router.post("/engagements/{engagement_id}/documents")
 def create_document(
     engagement_id: str,
@@ -187,8 +198,7 @@ def create_document(
 ) -> dict:
     org_id = org_of(user)
     _require_evidence_slot(payload.evidence_id, user, engagement_id)
-    if not _storage_service.is_owned_by(payload.storage_uri, org_id):
-        raise HTTPException(status_code=400, detail="storage_uri must point to a file uploaded by your organization.")
+    _require_attachable_file(payload.storage_uri, org_id, engagement_id)
     try:
         created = _upload_service.create_document_metadata(
             engagement_id=engagement_id,
@@ -199,7 +209,6 @@ def create_document(
             uploaded_by=_uploader(user),
             evidence_id=payload.evidence_id,
             document_type=payload.document_type,
-            processing_status=payload.processing_status,
             org_id=org_id,
         )
     except ValueError as exc:

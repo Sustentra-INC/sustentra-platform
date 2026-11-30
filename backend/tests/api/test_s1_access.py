@@ -193,7 +193,8 @@ def test_other_org_cannot_write_to_foreign_data(world: dict) -> None:
     stolen = client.post("/v1/engagements/ENG-1/documents", json={
         "file_name": "bill.txt", "mime_type": "text/plain", "storage_uri": world["a_doc"]["storage_uri"],
         "document_role": "source_evidence"})
-    assert stolen.status_code == 400
+    assert stolen.status_code == 404
+    assert stolen.json()["detail"] == "File not found."
     # methodology on org A's approved evidence
     assert client.post("/v1/methodology/s2/run",
                        json={"approved_evidence": world["approved"]}).status_code == 404
