@@ -21,20 +21,21 @@ http://{$APP_DOMAIN} {
 
 	encode zstd gzip
 
-	# 1 MB for every request except S1 document uploads (INFRA-007): 26 MiB there =
+	# 1 MB for every request except the upload routes (INFRA-007; the paths match the API's UPLOAD_PATHS in
+	# backend/app/core/security.py, and backend/tests/test_deploy_caddy_upload_paths.py fails if they drift): 26 MiB there =
 	# the API's MAX_UPLOAD_MB (25 MiB) + 1 MiB for the multipart envelope. The API
 	# enforces the exact file size and answers 413 with a readable message.
-	@document_upload path_regexp ^/api/v1/engagements/[^/]+/documents/upload$
+	@document_upload path_regexp ^/api/v1/(engagements/[^/]+/(documents/upload|requests/[^/]+/replies)|portal/engagements/[^/]+/(requests/[^/]+/replies|uploads))$
 	request_body @document_upload {
 		max_size 26MiB
 	}
 	# A declared size over the limit is answered here, before any bytes are sent
 	# upstream (an early 413 from the API mid-upload would surface as a 502).
 	@document_upload_too_large {
-		path_regexp ^/api/v1/engagements/[^/]+/documents/upload$
+		path_regexp ^/api/v1/(engagements/[^/]+/(documents/upload|requests/[^/]+/replies)|portal/engagements/[^/]+/(requests/[^/]+/replies|uploads))$
 		expression `{http.request.header.Content-Length}.matches("^[0-9]{1,15}$") && int({http.request.header.Content-Length}) > 27262976`
 	}
-	@not_document_upload not path_regexp ^/api/v1/engagements/[^/]+/documents/upload$
+	@not_document_upload not path_regexp ^/api/v1/(engagements/[^/]+/(documents/upload|requests/[^/]+/replies)|portal/engagements/[^/]+/(requests/[^/]+/replies|uploads))$
 	request_body @not_document_upload {
 		max_size 1MB
 	}
