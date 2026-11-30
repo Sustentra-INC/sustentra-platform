@@ -10,7 +10,10 @@ What counts, per stream:
 * an input's **recomputed** side, ``accepted`` or ``edited``: its value replaces the automatic one. A pending
   suggestion never does (it is not an operand); a ``rejected`` one leaves the automatic value, with a flag.
 * a **choice**, ``accepted`` or ``edited`` (chosen): the option the line uses. Each choice offers only today's route
-  so far, so a chosen option is the default one; an option no route exists for is never applied.
+  so far, so a chosen option is the default one; an option no route exists for is never applied. A stationary line's
+  default equation per gas is the company's (``stationary.company_defaults``, ``chosen_by`` "company"; Eq. 1 while its
+  method is unknown), and the heat content Eq. 2 works with is the reviewer's, else the bills' or the source's
+  (``stationary.line_hhv``); a reviewer's choice of equation always wins.
 * a **choice** of the electricity line's grid region (a ZIP code in two subregions), ``accepted`` or ``edited``: the line
   is worked on the factors of the picked subregion, as if its three emission factors were decided (``electricity``).
 * the **company** side: shown on the trace (``calc_line_review.with_decisions``), never an operand.
@@ -265,6 +268,19 @@ def apply(trace: LineTrace, records: Mapping[str, Mapping[str, Any]], panel: str
     if panel == "steam":  # its own working: the enthalpy and the four emission factor options (``calc_trace/steam``)
         return _thermal(out, values, chosen, rejected, outcome, context)
     site = {k: values[k][0] for k in stationary.SITE_INPUTS if k in values}
+    theirs = stationary.company.UNKNOWN
+    used_hhv: tuple[float, str] | None = None
+    if panel == "stationary":
+        theirs = stationary.begin(out, context)
+        for target_id, decision in [c for c in chosen if c[0] == stationary.hhv_source.CHOICE_ID]:
+            _hhv_source(out, decision, outcome)  # first: the equations below are worked with the heat content it picks
+        chosen = [c for c in chosen if c[0] != stationary.hhv_source.CHOICE_ID]
+        if "hhv" not in site and "hhv" not in ((context or {}).get("decided") or ()):  # one entered but refused: none
+            used_hhv = stationary.line_hhv(out, context, theirs)
+            if used_hhv is not None:
+                site = {**site, "hhv": used_hhv[0]}
+        explicit = {i for i, d in chosen if str(d.get("status")) in DECIDED}
+        stationary.company_defaults(out, theirs, site, explicit, outcome.routes)
     for target_id, decision in chosen:
         picked = _choice(out, target_id, decision, outcome, panel, site, context)
         if picked is not None:  # a grid-region pick: never a route (``outcome.routes``), worked as factors below
@@ -272,9 +288,14 @@ def apply(trace: LineTrace, records: Mapping[str, Mapping[str, Any]], panel: str
     if panel == "fugitive":  # the simplified material balance: its own working (``calc_trace/fugitive``)
         return _fugitive(out, values, rejected, outcome, context)
     if panel == "stationary":
-        stationary.follow_co2(out, outcome.routes, {i for i, _ in chosen}, site)
+        # CO2 on Eq. 3 takes CH4 and N2O to Eq. 2 with a heat content a reviewer decided, or the company's own (its method
+        # names one); never with the typical one alone, so a line whose company method is unknown stays as it was
+        follows = site if "hhv" in values or theirs.basis() is not None else {k: v for k, v in site.items() if k != "hhv"}
+        stationary.follow_co2(out, outcome.routes, {i for i, _ in chosen}, follows)
     _equation_overrides(out, values, outcome)
     used = {option for _, option in outcome.routes.values()}
+    if used_hhv is not None and stationary.EQ2 in used and "hhv" in out.inputs and "hhv" not in values:
+        stationary.show_hhv(out, context, used_hhv, theirs)
     for input_id, option in (("hhv", stationary.EQ2), ("cc", stationary.EQ3)):
         # a site value is shown as decided; it is an operand only through the equation that needs it
         if input_id in values and input_id in out.inputs:
@@ -314,7 +335,8 @@ def apply(trace: LineTrace, records: Mapping[str, Mapping[str, Any]], panel: str
     figures = _rework(out, values, panel, outcome.routes, site, context)
     if region_pick is not None and regional:
         _region_worked(out, region_pick, regional, values)
-    out.flags = sorted({*out.flags, APPLIED_FLAG})
+    if outcome.applied:  # the company's own default is not a reviewer's decision
+        out.flags = sorted({*out.flags, APPLIED_FLAG})
     return out, outcome, figures
 
 
@@ -621,8 +643,10 @@ def _choice(trace: LineTrace, choice_id: str, decision: Mapping[str, Any], outco
         _ef_source(choice, decision, outcome, context)
         return None
     then = _basis(decision)
-    if then is not None and "chosen" in then and then["chosen"] != (choice.chosen if choice.chosen_by == "default"
-                                                                    else None):
+    # an equation a reviewer chose stands whatever the line's default (the company's) becomes: it is not stale
+    explicit_equation = panel == "stationary" and choice_id.startswith("equation:")
+    if not explicit_equation and then is not None and "chosen" in then and then["chosen"] != (
+            choice.chosen if choice.chosen_by == "default" else None):
         outcome.not_applied.append(_entry("choice", choice_id, None, status=status, reason="stale",
                                           automatic_then=then["chosen"], automatic_now=choice.chosen,
                                           message="Not applied: the line's automatic method changed after this "
@@ -643,17 +667,52 @@ def _choice(trace: LineTrace, choice_id: str, decision: Mapping[str, Any], outco
     if option.id != choice.chosen:  # a route is worked only where one is built: never a number from one that is not
         gas = choice_id.split(":", 1)[1] if choice_id.startswith("equation:") else ""
         refusal: str | None = "Not applied: Sustentra cannot calculate this option yet."
-        if panel == "stationary" and gas and choice.chosen == stationary.EQ1:
+        if panel == "stationary" and gas:  # the calculator's own equation is Eq. 1; the company's default may differ
+            refusal = None if option.id == stationary.EQ1 else stationary.route_refusal(trace, gas, option.id, site or {})
+        elif panel == "stationary" and choice.chosen == stationary.EQ1:
             refusal = stationary.route_refusal(trace, gas, option.id, site or {})
         if refusal is not None:
             outcome.not_applied.append(_entry("choice", choice_id, None, status=status, reason="no_route_for_option",
                                               message=refusal))
             return None
-        outcome.routes[choice_id] = (choice.chosen, option.id)
+        if panel == "stationary" and gas and option.id == stationary.EQ1:
+            outcome.routes.pop(choice_id, None)  # back on the calculator's own equation, over the company's default
+        else:
+            outcome.routes[choice_id] = (stationary.EQ1 if panel == "stationary" and gas else choice.chosen, option.id)
         choice.chosen = option.id
     choice.chosen_by = "reviewer"
     outcome.applied.append(_entry("choice", choice_id, None, status=status, value=option.id))
     return None
+
+
+def _hhv_source(trace: LineTrace, decision: Mapping[str, Any], outcome: Outcome) -> None:
+    """A stationary line's heat content source choice (BE-15f): the bills' accepted heat contents, or the emission factor
+    source's typical one. It moves a number only for a gas worked on Eq. 2, and never switches a line to Eq. 2."""
+
+    choice = next((c for c in trace.choices if c.id == stationary.hhv_source.CHOICE_ID), None)
+    status = str(decision.get("status"))
+    if choice is None:
+        outcome.not_applied.append(_entry("choice", stationary.hhv_source.CHOICE_ID, None, status=status,
+                                          reason="not_on_this_line",
+                                          message="This choice is no longer part of the line's working."))
+        return
+    if status == "rejected":
+        trace.flags = sorted({*trace.flags, REJECTED_FLAG})
+        outcome.applied.append(_entry("choice", choice.id, None, status=status, uses="automatic value"))
+        return
+    if status not in DECIDED:
+        return
+    option = next((o for o in choice.options if o.id == decision.get("value")), None)
+    if option is None or not option.available:
+        outcome.not_applied.append(_entry(
+            "choice", choice.id, None, status=status, reason="option_not_available",
+            message="Not applied: " + (option.why_unavailable.rstrip(".") + "." if option is not None
+                                       and option.why_unavailable else "that option is not available for this line.")))
+        return
+    choice.chosen, choice.chosen_by = option.id, "reviewer"
+    outcome.applied.append(_entry("choice", choice.id, None, status=status, value=option.id, decided_by=_by(decision),
+                                  decided_at=str(decision.get("at") or ""),
+                                  reason_given=str(decision.get("reason") or "")))
 
 
 def _region_values(trace: LineTrace, pick: tuple[str, Mapping[str, Any], Mapping[str, Any]],

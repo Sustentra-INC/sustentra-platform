@@ -2,9 +2,10 @@
 picker (C1): Eq. 1, Eq. 2 or Eq. 3 for each gas.
 
 * Eq. 1: fuel x EF1 (per unit of fuel, or per MMBtu when the fuel is measured in energy). What every line is
-  calculated with until a reviewer decides otherwise.
-* Eq. 2: fuel x HHV x EF2 (kg or g per MMBtu). Needs a site heat content (HHV), an input the reviewer accepts or
-  edits for the line: no extractor reads one yet, and the Hub's typical HHV is never used in its place.
+  calculated with until the company's method (``company_method``) or a reviewer decides otherwise.
+* Eq. 2: fuel x HHV x EF2 (kg or g per MMBtu). Its HHV is, in order: the one a reviewer accepts or edits for the line;
+  the heat content printed on the bills, once accepted on each (BE-15f), when the company used the bills' or the
+  reviewer chooses them; else the typical one of the line's emission factor source (``stationary_hhv``).
 * Eq. 3: fuel x carbon content x 44/12. CO2 only, and only for a fuel measured in mass; needs the fuel's carbon
   content (% by mass), accepted or edited the same way. CH4 and N2O have no Eq. 3: they stay on Eq. 1 or Eq. 2.
 
@@ -29,7 +30,9 @@ from backend.app.reference.emission_factor_loader import (
 )
 from backend.app.services import ef_source as sources
 from backend.app.services import emissions_calculator as calc
+from backend.app.services.calc_trace import company_method as company
 from backend.app.services.calc_trace import ops
+from backend.app.services.calc_trace import stationary_hhv as hhv_source
 from backend.app.services.calc_trace._common import HUB, option_id
 from backend.app.services.calc_trace._line import GAS_LABEL, _groups, normalise_unit, reference_source
 from backend.app.services.calc_trace.model import (
@@ -61,6 +64,7 @@ class Shape:
     row: dict[str, Any] | None
     single_run: bool
     decided: frozenset[str]
+    offer: hhv_source.Offer | None = None  # the heat contents Eq. 2 can use besides one a reviewer enters
 
 
 def site_decided(records: Mapping[str, Mapping[str, Any]] | None) -> list[str]:
@@ -104,7 +108,7 @@ def _shape(line: dict[str, Any], context: dict[str, Any]) -> Shape | None:
         dimension, row = None, None
     return Shape(fuel, to_unit, dimension in (fuel_units.MASS, fuel_units.LIQUID_VOLUME, fuel_units.GAS_VOLUME),
                  dimension == fuel_units.MASS, row, len(_groups(line["step3"]["gases"])) == 1,
-                 frozenset(context.get("decided") or ()))
+                 frozenset(context.get("decided") or ()), context.get("hhv_offer"))
 
 
 def _options(gas: str, shape: Shape | None) -> list[ChoiceOption]:
@@ -130,7 +134,7 @@ def _available(option: str, gas: str, shape: Shape | None) -> tuple[bool, str | 
             return False, "The fuel is already measured in energy: Eq. 1 uses it directly.", needs
         if not per_energy:
             return False, "EPA publishes no per-energy factor for this fuel.", needs
-        if "hhv" not in shape.decided:
+        if "hhv" not in shape.decided and not (shape.offer is not None and shape.offer.usable):
             return False, "Needs an accepted site heat content (HHV) for this line.", needs
         return True, None, needs
     if gas != "CO2":
@@ -165,6 +169,24 @@ def source_choice(context: dict[str, Any], to_unit: str | None) -> Choice | None
     return Choice(sources.CHOICE_ID, "Emission factor source", options, chosen=str(info["default"]))
 
 
+def hhv_choice(offer: hhv_source.Offer, theirs: company.CompanyMethod | None) -> Choice:
+    """Where Eq. 2's heat content comes from when the reviewer entered none: the bills' accepted ones, or the emission
+    factor source's typical one. Offered only on a line with a bill heat content on it. ``chosen`` is the default; the
+    line's own default (the company's) is worked in by ``decisions``."""
+
+    why_bill = offer.why_no_bill()
+    options = [
+        ChoiceOption(hhv_source.BILL, "Heat content on the bills", available=offer.complete,
+                     why_unavailable=why_bill, citation=HUB),
+        ChoiceOption(hhv_source.DEFAULT, "Typical heat content of the emission factor source",
+                     available=offer.default is not None,
+                     why_unavailable=None if offer.default is not None else
+                     "The emission factor source gives no typical heat content for this fuel.", citation=HUB)]
+    basis = theirs.basis() if theirs is not None else None
+    return Choice(hhv_source.CHOICE_ID, "Heat content source", options, chosen=hhv_source.DEFAULT,
+                  company=basis)
+
+
 def _choices(line: dict[str, Any], shape: Shape | None, context: dict[str, Any] | None = None) -> list[Choice]:
     method = line["method"]
     route = method["route"]
@@ -175,7 +197,12 @@ def _choices(line: dict[str, Any], shape: Shape | None, context: dict[str, Any] 
         options = _options(gas, shape)
         if chosen not in {o.id for o in options}:  # an equation this module does not know: only what was used
             options = [ChoiceOption(chosen, equation, equation=equation, citation=HUB)]
-        out.append(Choice(f"equation:{gas}", f"{gas} equation", options, chosen=chosen))
+        theirs = (context or {}).get("company_method")
+        out.append(Choice(f"equation:{gas}", f"{gas} equation", options, chosen=chosen,
+                          company=theirs.equation(gas) if theirs is not None and theirs.known else None))
+    if shape is not None and shape.offer is not None and shape.offer.has_bills and shape.single_run and shape.physical \
+            and (shape.row or {}).get("per_energy"):
+        out.append(hhv_choice(shape.offer, (context or {}).get("company_method")))
     picker = source_choice(context or {}, shape.to_unit if shape is not None else None)
     if picker is not None:
         out.append(picker)
@@ -423,3 +450,103 @@ def follow_co2(trace: LineTrace, routes: dict[str, tuple[str, str]], decided: se
                 option.label = "Eq. 2 (follows CO₂ Eq. 3)"
         routes[choice_id] = (choice.chosen, EQ2)
         choice.chosen = EQ2
+
+
+# --- where the line's defaults come from: the company's method and the heat content (BE-11i, BE-15f) ------------------
+def company_of(context: dict[str, Any] | None) -> company.CompanyMethod:
+    found = (context or {}).get("company_method")
+    return found if isinstance(found, company.CompanyMethod) else company.UNKNOWN
+
+
+def begin(trace: LineTrace, context: dict[str, Any] | None) -> company.CompanyMethod:
+    """The company's method read into the line's heat content source: a company that used the bills' heat content has
+    the line on it, when every counted bill has an accepted one. Returns the company's method."""
+
+    theirs = company_of(context)
+    offer = (context or {}).get("hhv_offer")
+    choice = next((c for c in trace.choices if c.id == hhv_source.CHOICE_ID), None)
+    if choice is not None and offer is not None and theirs.basis() == hhv_source.BILL and offer.complete:
+        choice.chosen, choice.chosen_by = hhv_source.BILL, "company"
+    return theirs
+
+
+def line_hhv(trace: LineTrace, context: dict[str, Any] | None, theirs: company.CompanyMethod) -> tuple[float, str] | None:
+    """The heat content Eq. 2 works with when a reviewer entered none for the line: ``(value, basis)``. The bills' when
+    the line is on them (the company's or the reviewer's choice) and every counted bill has an accepted one, else the
+    emission factor source's typical one; None when there is neither."""
+
+    offer: hhv_source.Offer | None = (context or {}).get("hhv_offer")
+    if offer is None:
+        return None
+    choice = next((c for c in trace.choices if c.id == hhv_source.CHOICE_ID), None)
+    basis = choice.chosen if choice is not None else hhv_source.DEFAULT
+    value = offer.value_of(basis)
+    if value is None:
+        basis, value = hhv_source.DEFAULT, offer.default
+    return (value, basis) if value is not None else None
+
+
+def company_defaults(trace: LineTrace, theirs: company.CompanyMethod, site: Mapping[str, float], explicit: set[str],
+                     routes: dict[str, tuple[str, str]]) -> None:
+    """Each gas defaults to the company's equation (Eq. 1 when the method is unknown or the company used no HHV), unless
+    a reviewer decided that gas's equation. A gas the line cannot be worked on the company's equation stays on Eq. 1."""
+
+    if not theirs.known:
+        return
+    for choice in trace.choices:
+        if not choice.id.startswith("equation:") or choice.id in explicit or choice.chosen != EQ1:
+            continue
+        gas = choice.id.split(":", 1)[1]
+        wanted = theirs.equation(gas)
+        if wanted == EQ1 or route_refusal(trace, gas, wanted, site) is not None:
+            continue
+        routes[choice.id] = (EQ1, wanted)
+        choice.chosen, choice.chosen_by = wanted, "company"
+
+
+def show_hhv(trace: LineTrace, context: dict[str, Any] | None, used: tuple[float, str],
+             theirs: company.CompanyMethod) -> None:
+    """The heat content Eq. 2 worked with, on the line's HHV input, with its source: the bills and their documents, or
+    the emission factor source's typical one."""
+
+    offer: hhv_source.Offer = (context or {})["hhv_offer"]
+    item = trace.inputs.get("hhv")
+    if item is None or item.recomputed is None:
+        return
+    value, basis = used
+    unit = str(item.recomputed.unit)
+    source = offer.source_of(basis)
+    if basis == hhv_source.BILL:
+        item.recomputed = Side(value, unit, "derived", source)
+        item.assumption = None
+        return
+    item.recomputed = Side(value, unit, "reference", source)
+    why = ""
+    if theirs.basis() == hhv_source.BILL and not offer.complete:
+        why = f" The company used the bills' heat content; {offer.why_no_bill()}"
+    item.assumption = f"Default: {value:g} {unit} ({source.citation}) · not confirmed.{why}"
+
+
+def hhv_offer(contribs: list[Any], to_unit: str, context: dict[str, Any]) -> hhv_source.Offer | None:
+    """The heat contents Eq. 2 can use for a line's counted records (``Contribution``s of its one run): their accepted
+    bill values, and the typical one of the line's emission factor source (None where the source has none). None when
+    the fuel has no row in the source or is not measured in a unit that has a heat content."""
+
+    try:
+        row = _row_of(str(context.get("fuel")), context)
+        if fuel_units.dimension_of(to_unit) not in (fuel_units.MASS, fuel_units.LIQUID_VOLUME, fuel_units.GAS_VOLUME):
+            return None
+    except (fuel_units.UnitError, EmissionFactorNotFoundError):
+        return None
+    typical = row.get("heat_content_hhv") or {}
+    default: float | None = None
+    cite: str | None = None
+    try:
+        if typical.get("value") and typical.get("unit"):
+            default = hhv_source.to_mmbtu_per(float(typical["value"]), str(typical["unit"]), to_unit)
+            cite = f"{_reference_cite(row, context)}, typical heat content"
+    except (ValueError, TypeError):
+        default = None
+    if default is not None and not (math.isfinite(default) and default > 0):
+        default = None
+    return hhv_source.build(contribs, to_unit, default, cite)

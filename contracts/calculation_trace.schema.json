@@ -187,6 +187,7 @@
         "chosen_by": {
           "enum": [
             "default",
+            "company",
             "reviewer"
           ]
         },
