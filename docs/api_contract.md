@@ -692,7 +692,7 @@ Every existing key and value is unchanged. Three keys are added, all computed by
 (the frontend only formats): `calculation_lines`, `calculation_unplaced`, `calculation_line_inputs`.
 A line is the Evidence tree's line (same `key`, from `calculation_lines.line_key`): stationary fuel
 x facility, mobile fuel x vehicle group, purchased electricity (location-based) x facility. The same
-accepted, prorated records the categories counted are re-added per line and run through the same
+accepted records the categories counted (each exactly as accepted, BE-11k) are re-added per line and run through the same
 calculator and factors, so the lines add up to the category.
 
 ```
@@ -704,7 +704,10 @@ calculation_lines: [{
   method: {route, equations: {CO2, CH4, N2O}},                // e.g. "Eq. 1", "Eq. 4" (on-road), "Eq. 5" (non-road)
   step1: {rows: [{period_start, period_end, document_id, evidence_code: null, file_name, candidate_id,
                   review: "accepted"|"edited", quantity, unit, share_in_period, counted_quantity,
-                  counted_in_base}],                          // counted_in_base: counted_quantity in total.unit
+                  counted_in_base,                            // counted_in_base: counted_quantity in total.unit
+                  operator: "+"|"−", date_missing, crosses_period, outside_period,
+                  period_boundary: null | {service_start, service_end, reporting_start, reporting_end,
+                                           days_inside, days_total}}],   // BE-11k: quantity is signed; share_in_period is always 1
           total: {quantity, unit}},                           // the rows' unit, or the base unit when they mix
   step2: {from_unit, to_unit, factor, source, result: {quantity, unit},   // factor 1 when no conversion
           distance: null | {quantity, unit: "mi", source},    // on-road mobile: an input, not a conversion
@@ -784,7 +787,9 @@ Every `flags` code a line can carry:
 | `fuel_chosen_by_reviewer` | The EPA fuel is the one the reviewer chose for this fuel code. |
 | `fuel_auto_matched` | The EPA fuel was matched from the extracted fuel code without a choice. |
 | `diesel_matched_to_distillate_fuel_oil_no_2` | Stationary diesel was matched to Distillate Fuel Oil No. 2. |
-| `prorated_to_reporting_period` | A record's service period runs past the reporting period; only its share inside counts. |
+| `crosses_reporting_period` | A record's service period runs past the reporting period. It counts in full as accepted (BE-11k; before: `prorated_to_reporting_period`, only its share inside counted); the Evidence screen flags it and the user decides. |
+| `outside_reporting_period` | A record's service period lies wholly outside the reporting period. It counts as accepted (BE-11k; before: left out and listed under `excluded`). |
+| `negative_activity_total` | The credits and corrections on a line outweigh its bills: the total is negative and counted as it is (BE-11k). |
 | `no_reporting_period` | The engagement has no reporting period, so records count in full. |
 | `no_service_period` | A record has no service period, so it counts in full. |
 | `service_period_reversed` | A record's service period ends before it starts, so it counts in full. |

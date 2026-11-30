@@ -393,8 +393,8 @@ def _cutoff(records: list[EvidenceRecord], period: tuple[date, date] | None) -> 
         inside = _overlap_days(span, period)
         share = round(100 * inside / days, 1)
         message = (f"{record.label} runs {span[0].isoformat()} to {span[1].isoformat()} ({days} days); "
-                   f"{inside} days ({share}%) fall in the reporting period and are counted, prorated by days. "
-                   "Confirm that splitting by days is reasonable for this bill.")
+                   f"{inside} days ({share}%) fall in the reporting period. The accepted amount is counted in full, "
+                   "not split by days. Confirm that is right for this bill.")
         out.append(_finding("Q-005", "cross_year_without_allocation_support", "info", [record], message,
                             allocation_method="days_in_service_period", share_percent=share))
     return out

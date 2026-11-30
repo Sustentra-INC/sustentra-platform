@@ -30,16 +30,22 @@ class Contribution:
     family: str  # "stationary" | "mobile" | "electricity" | "fugitive" | "steam"
     record: ReviewedRecord
     sub: tuple[str, ...]  # (fuel, base unit) for fuels; (facility,) for electricity and steam; (refrigerant,) for fugitive
-    quantity: float  # reviewed quantity, before the reporting-period share
-    counted: float  # quantity x share, in ``unit``
+    quantity: float  # the accepted quantity, signed (a credit or correction is negative)
+    counted: float  # what the category counted of it, in ``unit``: the accepted quantity (BE-11k: no proration)
     unit: str
-    share: float
+    share: float  # always 1.0 now; kept so the row shape does not change
     start: Any
     end: Any
     flags: list[str]
     # fugitive: the record's simplified material balance terms (P_N, C_N, P_S, C_D, R_D), in ``unit``; steam: the
     # MMBtu the category counted of it ({"mmbtu": ...}), {} for steam by weight it could not count (no heat content)
     terms: dict[str, float] | None = None
+    # BE-11k: facts about the record's dates for its Step 1 row (``period_facts``). A bill with no date still counts
+    # when the user accepted it, and says so; a bill that crosses the reporting period, or lies outside it, is counted in full and says so.
+    date_missing: bool = False
+    crosses_period: bool = False
+    outside_period: bool = False
+    period_boundary: dict[str, Any] | None = None
 
 
 @dataclass

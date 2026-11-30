@@ -1,5 +1,18 @@
 # Changelog
 
+## BE-11k: Step 1 records are what the user accepted
+
+No route is new or renamed. This **changes numbers on purpose**, only for bills that cross or lie outside the reporting period (bills inside it give identical output). "The system flags, the user decides; only what the user accepts counts."
+
+- No proration: a bill that crosses the reporting period counts its full accepted quantity (before: the share of its days inside). `share_in_period` is always `1` and `counted_quantity` equals `quantity`; both keys stay. The flag `prorated_to_reporting_period` is replaced by `crosses_reporting_period`.
+- No automatic exclusion: a bill wholly outside the period counts as accepted too (before: left out and listed under `excluded` with `outside_reporting_period`; that list no longer has these). It carries the flag `outside_reporting_period`.
+- Each Step 1 row of `calculation_lines[].step1.rows[]` gains `operator` (`"+"` or `"−"`), `date_missing`, `crosses_period`, `outside_period` and `period_boundary` (`service_start`, `service_end`, `reporting_start`, `reporting_end`, `days_inside`, `days_total`; `null` when neither flag is set). `date_missing: true` is a record with no date that the user accepted: it counts, and the screen shows the red dot. The Evidence flag itself is a later ticket.
+- Negative records (credits, corrections, stock changes) are allowed and count with their sign. In the trace, `trace.inputs["activity.total"].rows[]` gains the optional `operator` (`"−"`), `date_missing`, `crosses_period`, `outside_period` and `period_boundary`, each left out when usual; the Step 1 sum has a `"−"` term at the record's size, and the first term keeps its sign. A line whose total ends negative carries the flag `negative_activity_total`.
+- Deciding one record of Step 1 (`activity.total/<row>`) takes a negative number (never 0); the total itself still takes a number above 0.
+- Only accepted values count: the unit now comes from the accepted quantity or an accepted `activity_unit`, never an unaccepted one. A value with no unit or that is not a number is still refused (`needs_input` kind `quantity`).
+- Data quality finding `Q-005` now says the bill is counted in full (it used to say "prorated by days").
+- Locked categories (BE-14) are unchanged.
+
 ## BE-11a: stationary combustion panel shape
 
 No route is new or renamed. Additive, stationary lines only (nothing existing changes, nothing is rounded). `GET …/recalculation` and `GET …/recalculation/lines/{line_key}/trace`: `results.share_adjusted` (`mass_t`, `co2e_t` per gas in the order CH4, N2O, CO2, and `biogenic_co2_t`); trace results blocks `results.gas.<gas>.mass`, `results.gas.<gas>.co2e` and `results.gas_total`; `TraceBlock.display_name` (the total is named "Total mtCO₂e of <facility or vehicle> / <fuel> / <scope>"); `Column.display_unit` and `trace.result.display_unit` (`mt`, `mtCO₂e`); `TraceInput.depends_on` and `Choice.depends_on` (`method`, `ef_source`, `gwp_set`, `share`) for the Methodology purple. Category, scope and roll-up totals are unchanged (BE-11b). See [verification.md](verification.md#get-apiv1engagementsengagement_idrecalculationlinesline_keytrace). Tagged `[merging]`.

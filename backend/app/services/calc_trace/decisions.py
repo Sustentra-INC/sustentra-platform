@@ -38,7 +38,7 @@ from typing import Any
 
 from backend.app.reference.emission_factor_loader import default_emission_factor_reference
 from backend.app.services.calc_trace import _thermal_ef, electricity, fugitive, mobile, ops, stationary, steam
-from backend.app.services.calc_trace._line import _annotate, normalise_unit, reference_source
+from backend.app.services.calc_trace._line import _annotate, normalise_unit, reference_source, signed_sum
 from backend.app.services.calc_trace.model import (
     Choice, LineTrace, Operand, Operation, Side, SourceRef, Term, TraceBlock, TraceResult,
 )
@@ -112,6 +112,24 @@ def _number(value: Any) -> float | None:
     if not math.isfinite(number) or number <= 0 or number > MAX_NUMBER:
         return None
     return number
+
+
+def _record_number(value: Any) -> float | None:
+    """A Step 1 record's value: a finite number, negative allowed (a credit or a correction), never 0, at most
+    MAX_NUMBER in size (BE-11k)."""
+
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = float(value)
+    if not math.isfinite(number) or number == 0 or abs(number) > MAX_NUMBER:
+        return None
+    return number
+
+
+def is_record_input(input_id: str) -> bool:
+    """One record of Step 1 (``activity.total/<row>``): the only operand that may be negative."""
+
+    return input_id.startswith("activity.total/")
 
 
 def _source(decision: Mapping[str, Any], record: Mapping[str, Any]) -> SourceRef:
@@ -222,14 +240,16 @@ def apply(trace: LineTrace, records: Mapping[str, Mapping[str, Any]], panel: str
                                               message="Not applied: the evidence or reference data changed after this "
                                                       "decision, so the new automatic value is used. Decide again."))
             continue
-        number = _number(decision.get("value"))
+        number = _record_number(decision.get("value")) if is_record_input(target_id) else _number(decision.get("value"))
         if number is None and panel == "fugitive" and fugitive.zero_allowed(target_id) and _is_zero(decision.get("value")):
             number = 0.0  # a balance term may be 0 (no new equipment, nothing recovered); never below
         if number is None and panel == "steam" and steam.zero_allowed(target_id) and _is_zero(decision.get("value")):
             number = 0.0  # steam at 0 psig (atmospheric pressure, 212 °F); never below
         if number is None:
             outcome.not_applied.append(_entry(target, target_id, side, status=status, reason="invalid_value",
-                                              message="Not applied: the value is not a number above 0."))
+                                              message="Not applied: the value is not a number above 0."
+                                              if not is_record_input(target_id) else
+                                              "Not applied: the value is not a number (it may be negative, not 0)."))
             continue
         side_now = found.recomputed
         unit = decision.get("unit")
@@ -745,15 +765,17 @@ def _rework(trace: LineTrace, values: Mapping[str, tuple[float, Mapping[str, Any
         rows = activity_input.rows or []
         total = old_activity
         if activity_block.recomputed is not None and any(f"activity.total/{r.id}" in values for r in rows):
-            parts: list[float | str | None] = []
+            parts_signed: list[float] = []
             for row, term in zip(rows, activity_block.recomputed.terms, strict=True):
                 found = values.get(f"activity.total/{row.id}")
                 if found is not None:
                     row.recomputed = _decided_side(row.recomputed, found[0], found[1], found[2])
-                    parts.append(found[0])
-                else:
-                    parts.append(term.operand.value)
-            op = _redo(activity_block.recomputed, parts)
+                    row.operator = "−" if found[0] < 0 else None
+                    parts_signed.append(found[0])
+                else:  # as found: a "−" term holds the size of a negative record
+                    size = _f(term.operand.value)
+                    parts_signed.append(-size if term.op == "−" else size)
+            op = signed_sum(parts_signed, activity_block.recomputed.result.unit or "")
             _set(activity_block, op)
             total = _f(op.result.value)
             if activity_input.recomputed is not None:

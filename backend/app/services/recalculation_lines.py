@@ -378,6 +378,8 @@ class _Builder:
             flags.add("mixed_units_or_fuels")
         primary = subs[0] if subs else None
         step1 = self._step1(bucket, primary)
+        if step1["total"]["quantity"] < 0:  # credits and corrections outweigh the bills: counted as it is, and said
+            flags.add("negative_activity_total")
         step2 = self._step2(step1["total"], primary)
         step2["distance"], step2["implied_fuel_economy"] = self._distance(bucket, primary, subs)
         rows = [{k: v for k, v in r.items() if k != "driven"} for s in subs for r in s.rows]
@@ -629,7 +631,12 @@ class _Builder:
                 "document_id": c.record.document_id, "evidence_code": None, "file_name": c.record.file_name,
                 "candidate_id": field_.candidate_id, "review": field_.status, "quantity": c.quantity,
                 "unit": c.unit, "share_in_period": c.share, "counted_quantity": c.counted,
-                "counted_in_base": in_total})
+                "counted_in_base": in_total,
+                # BE-11k: the record is exactly what the user accepted. Its sign is its Step 1 operator; a bill with
+                # no date still counts and says so (the red dot); a bill across the period is counted in full and
+                # carries its dates for the Evidence flag.
+                "operator": "−" if c.counted < 0 else "+", "date_missing": c.date_missing,
+                "crosses_period": c.crosses_period, "outside_period": c.outside_period, "period_boundary": c.period_boundary})
         return {"rows": rows, "total": {"quantity": total, "unit": total_unit}}
 
     @staticmethod

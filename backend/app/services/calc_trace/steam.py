@@ -177,7 +177,8 @@ def line_parts(contribs: list[Any], *, facility: str, heat_content: float | None
             "candidate_id": getattr(main, "candidate_id", None), "review": getattr(main, "status", None),
             "quantity": c.quantity, "unit": c.unit, "share_in_period": c.share, "counted_quantity": c.counted,
             "counted_in_base": fuel_units.convert_exact(c.counted, c.unit, "klb" if mass else "MMBtu"),
-            "kind": MASS if mass else ENERGY})
+            "kind": MASS if mass else ENERGY, "operator": "−" if c.counted < 0 else "+",
+            "date_missing": c.date_missing, "crosses_period": c.crosses_period, "outside_period": c.outside_period, "period_boundary": c.period_boundary})
     mass_rows = [r for r in rows if r["kind"] == MASS]
     energy_rows = [r for r in rows if r["kind"] == ENERGY]
     mass_mlb = sum(r["counted_in_base"] for r in mass_rows)

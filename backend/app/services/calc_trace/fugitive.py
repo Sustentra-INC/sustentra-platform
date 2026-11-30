@@ -405,6 +405,7 @@ def line_parts(contribs: list[Any], *, gas: str, gwp: Mapping[str, Any] | None, 
             "candidate_id": getattr(main, "candidate_id", None),
             "review": getattr(main, "status", None), "quantity": c.quantity, "unit": unit, "share_in_period": 1.0,
             "counted_quantity": c.counted, "counted_in_base": c.counted, "service_type": kind, "terms": own,
+            "date_missing": c.date_missing, "crosses_period": c.crosses_period, "outside_period": c.outside_period, "period_boundary": c.period_boundary,
             "candidates": {k: getattr(fields.get(_TERM_FIELD[k]), "candidate_id", None) for k in own}})
     emitted = totals["P_N"] - totals["C_N"] + totals["P_S"] + totals["C_D"] - totals["R_D"]
     factor = fuel_units.convert_exact(1, unit, "metric_ton")

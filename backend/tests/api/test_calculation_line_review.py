@@ -265,9 +265,12 @@ def test_a_value_that_would_reach_the_arithmetic_is_checked_first(act_as, rows: 
         for path in (f"{BASE}/{key}/inputs/activity.total/recomputed", f"{BASE}/{key}/inputs/ef.CO2/recomputed",
                      f"{BASE}/{key}/inputs/activity.total/{row}/recomputed"):
             for value in (0, -1, -0.0, "0", "-5", "NaN", "nan", "Infinity", "-inf"):
+                if path.endswith(f"/{row}/recomputed") and value in (-1, "-5"):
+                    continue  # BE-11k: one record of Step 1 may be negative (a credit); see below
                 bad = client.post(path, json={"action": "edit", "value": value, "unit": "x", "reason": "r"})
                 assert bad.status_code == 422, (path, value)
-                assert "above 0" in bad.json()["detail"] or "between" in bad.json()["detail"], bad.json()
+                assert ("above 0" in bad.json()["detail"] or "between" in bad.json()["detail"]
+                        or "not 0" in bad.json()["detail"]), bad.json()
         wrong = client.post(f"{BASE}/{key}/inputs/activity.total/recomputed",
                             json={"action": "edit", "value": 5, "unit": "kWh" if unit != "kWh" else "therm",
                                   "reason": "r"})

@@ -91,6 +91,14 @@ class InputRow:
     company: Side | None = None
     recomputed: Side | None = None
     difference: float | None = None
+    # BE-11k, a Step 1 record (left out when it is the usual case): "−" when the accepted value is negative (a credit,
+    # a correction, a stock change), True when the record has no date (it still counts: the user accepted it), True
+    # when its service period crosses the reporting-period boundary, with the dates in ``period_boundary``.
+    operator: str | None = None
+    date_missing: bool | None = None
+    crosses_period: bool | None = None
+    outside_period: bool | None = None  # the bill lies wholly outside the reporting period; still counted
+    period_boundary: dict[str, Any] | None = None
 
 
 @dataclass

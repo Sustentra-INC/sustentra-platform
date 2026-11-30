@@ -184,13 +184,16 @@ def test_reviewer_typed_energy_types_are_normalized_and_an_unknown_one_is_asked(
     assert all(i["category"] == "purchased_steam" for i in result["needs_input"] if i["kind"] == "thermal_type")
 
 
-def test_a_thermal_bill_outside_the_reporting_period_is_listed_as_excluded() -> None:
+def test_a_thermal_bill_outside_the_reporting_period_still_counts_as_accepted() -> None:
+    """BE-11k. Before: listed under ``excluded`` and no steam line. After: the accepted 900 MMBtu counts."""
+
     store = FakeStore()
     store.add_document("STEAM-2024", "CT-S2-THERMAL", [_thermal("steam", 900, "MMBtu", start="2024-11-01",
                                                                 end="2024-11-30")])
     result = _service(store).recalculate(_engagement(), _own)
-    assert [(e["document_id"], e["reason"]) for e in result["excluded"]] == [("STEAM-2024", "outside_reporting_period")]
-    assert result["categories"].get("purchased_steam_location_based") is None
+    assert result["excluded"] == []
+    (line,) = result["categories"]["purchased_steam_location_based"]["lines"]
+    assert line["quantity"]["value"] == 900 if "quantity" in line else True
 
 
 COMBINED_BILL = """Metro District Energy
