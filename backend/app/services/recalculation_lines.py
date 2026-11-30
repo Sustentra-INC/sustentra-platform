@@ -40,6 +40,7 @@ from backend.app.services.calc_trace import (
     Decided, build_trace, decided_trace, electricity, fugitive, stationary, steam,
 )
 from backend.app.services.calc_trace.decisions import Figures
+from backend.app.services.calc_trace.panel_shape import share_adjusted
 from backend.app.services.recalculation_ledger import BASE_UNIT, Contribution, Ledger
 from backend.app.services.reviewed_evidence import ReviewedRecord, place_on_facility, to_date
 
@@ -96,6 +97,10 @@ class DecidedLine:
         results["gas_co2e_t"] = {g: figures.gas_co2e_t.get(g, results["gas_co2e_t"].get(g, 0.0)) for g in calc.GASES}
         results["sum_co2e_t"], results["total_co2e_t"] = figures.sum_co2e_t, figures.total_co2e_t
         results["biogenic_co2_t"] = figures.biogenic_co2_t
+        if self.family == "stationary":
+            results["share_adjusted"] = share_adjusted(
+                results["mass_t"], results["gas_co2e_t"], float(out["consolidated_share_pct"]),
+                results["biogenic_co2_t"])
         if results.get("company_total_co2e_t") is not None:
             results["difference_to_company_t"] = figures.total_co2e_t - results["company_total_co2e_t"]
         reported = out.get("reported_total_co2e_t")
@@ -401,6 +406,10 @@ class _Builder:
         else:
             self._company_and_reported(out, bucket, subs, share_pct)
         out["flags"] = sorted(flags | set(out["flags"]))
+        if family == "stationary":  # BE-11a: the figures after the consolidated share, beside the pre-share ones
+            out["results"]["share_adjusted"] = share_adjusted(
+                out["results"]["mass_t"], out["results"]["gas_co2e_t"], share_pct,
+                out["results"]["biogenic_co2_t"])
         return self._finish(out, family, bucket, primary, primary.sub if primary is not None else None)
 
     def _finish(self, out: dict[str, Any], family: str, bucket: _Bucket, primary: _Sub | None,

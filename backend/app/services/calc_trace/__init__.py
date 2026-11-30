@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from backend.app.services.calc_trace import cooling, electricity, fugitive, heat, mobile, purchased_gases
-from backend.app.services.calc_trace import decisions, stationary, steam
+from backend.app.services.calc_trace import decisions, panel_shape, stationary, steam
 from backend.app.services.calc_trace.model import PANELS, TRACE_VERSION, LineTrace
 
 log = logging.getLogger(__name__)
@@ -59,6 +59,8 @@ def _built(panel: str, line: dict[str, Any], context: dict[str, Any] | None) -> 
 
 def build_trace(panel: str, line: dict[str, Any], context: dict[str, Any] | None = None) -> dict[str, Any] | None:
     trace = _built(panel, line, context)
+    if trace is not None and panel == "stationary":
+        panel_shape.complete(trace, line)
     return trace.to_dict() if trace is not None else None
 
 
@@ -79,6 +81,8 @@ def decided_trace(panel: str, line: dict[str, Any], context: dict[str, Any] | No
         log.warning("calculation decisions failed: %s", type(exc).__name__)
         return Decided(default(line) if serialise else None, not_applied=_unread(
             records, "could_not_apply", "Not applied: the decision could not be worked in."))
+    if panel == "stationary":
+        panel_shape.complete(decided, line)
     for item in decided.inputs.values():  # a default a reviewer has decided is no longer an assumption
         if item.recomputed is not None and item.recomputed.status in decisions.DECIDED:
             item.assumption = None

@@ -111,6 +111,9 @@ class TraceInput:
     # "Default: <value> (<source>) · not confirmed"
     assumption: str | None = None
     source_hint: str | None = None  # where a reviewer finds the value: the entry form's "Its source (…)" prompt
+    # the Methodology Review decisions this value follows ("method", "ef_source", "gwp_set", "share"): the panel
+    # draws it purple. Stationary panel only for now; left out where None.
+    depends_on: list[str] | None = None
 
 
 @dataclass
@@ -138,6 +141,7 @@ class Choice:
     company: str | None = None
     suggestion: Suggestion | None = None
     decision: Decision | None = None
+    depends_on: list[str] | None = None  # as TraceInput.depends_on
 
 
 @dataclass
@@ -172,6 +176,8 @@ class Column:
     unit: str | None = None
     is_result: bool = False
     display: dict[str, int] = field(default_factory=dict)  # {"dp": n} or {"sig": n}
+    # the unit as the panel writes it ("mt", "mtCO₂e") where it differs from ``unit``, the data's own label
+    display_unit: str | None = None
 
 
 @dataclass
@@ -187,6 +193,8 @@ class TraceBlock:
     assumption: str | None = None
     # something a reviewer should check about this block's input: "Capacities differ between records (…)"
     warning: str | None = None
+    # the block's name as the panel shows it, where it is generated from the line ("Total mtCO₂e of … / … / …")
+    display_name: str | None = None
 
 
 @dataclass
@@ -210,6 +218,7 @@ class TraceResult:
     company: float | None
     recomputed: float | None
     difference: float | None
+    display_unit: str | None = None  # "mtCO₂e" on the stationary panel; ``unit`` stays the data's label
 
 
 @dataclass
