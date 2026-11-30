@@ -295,15 +295,42 @@ def not_read(lines: Sequence[DocumentLine], part: Part) -> str:
 
 WORKBOOK_REASON = "the workbook is too large to read whole"
 
+# Where a workbook parser stopped, as its ``workbook_truncated`` warning says it ("Reading stopped after row 50000 of
+# sheet 'Data'; ..."), and what that left unread. A sheet name may hold quotes or semicolons, so a name runs to the
+# quote that ends the clause.
+_END = r"(?=; |\.?$)"
+_STOPS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"after row (?P<n>\d+) of sheet '(?P<s>.+?)'" + _END), "the rows after row {n} of sheet '{s}'"),
+    (re.compile(r"after (?P<n>\d+) sheets" + _END), "the sheets after the first {n}"),
+    (re.compile(r"after \d+ (?:filled cells|characters of cell text|table cells(?: \(empty padding included\))?), "
+                r"in sheet '(?P<s>.+?)'" + _END), "the rest of sheet '{s}' and the sheets after it"),
+    (re.compile(r"before sheet '(?P<s>.+?)' \(\d+ rows already loaded\)"), "sheet '{s}' and the sheets after it"),
+)
+
+
+def _workbook_stops(message: str) -> list[str]:
+    """What each stop in a ``workbook_truncated`` message left unread, in the order the message gives them."""
+
+    tail = message.split("Reading stopped ", 1)[1] if "Reading stopped " in message else ""
+    found: list[tuple[int, str]] = []
+    for pattern, text in _STOPS:
+        for match in pattern.finditer(tail):
+            groups = match.groupdict()
+            number = f"{int(groups['n']):,}" if groups.get("n") else ""
+            found.append((match.start(), text.format(n=number, s=groups.get("s") or "")))
+    return [text for _, text in sorted(found)]
+
 
 def workbook_read_in_part(parser_output: dict[str, Any]) -> str | None:
     """The "Read in part" warning for a workbook whose parser stopped at its size limit (RD-2), or None when it was
     read whole. Its counts are the parser's ``skipped_counts`` (an .xlsx); without them (an .xls, or a rest that
-    could not be counted) it names the end of the workbook."""
+    could not be counted) it says where the parser stopped: the rows after a row of one sheet, the rest of a sheet
+    and the sheets after it, or the sheets after the first N. Only when the parser's words say nothing it knows is
+    it "the end of the workbook"."""
 
-    truncated = parser_output.get("partial") is True or any(
-        isinstance(w, dict) and w.get("code") == "workbook_truncated" for w in parser_output.get("warnings") or [])
-    if not truncated:
+    truncations = [w for w in parser_output.get("warnings") or []
+                   if isinstance(w, dict) and w.get("code") == "workbook_truncated"]
+    if parser_output.get("partial") is not True and not truncations:
         return None
     skipped = parser_output.get("skipped_counts")
     if isinstance(skipped, dict) and skipped.get("cells"):
@@ -311,5 +338,6 @@ def workbook_read_in_part(parser_output: dict[str, Any]) -> str | None:
         not_read_text = f"{cells:,} filled cells ({rows:,} rows"
         not_read_text += f", {sheets:,} sheets)" if sheets else ")"
     else:
-        not_read_text = "the end of the workbook"
+        stops = [stop for w in truncations for stop in _workbook_stops(str(w.get("message") or ""))]
+        not_read_text = "; ".join(dict.fromkeys(stops)) or "the end of the workbook"
     return read_in_part(not_read_text, WORKBOOK_REASON)

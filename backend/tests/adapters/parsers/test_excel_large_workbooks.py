@@ -25,6 +25,7 @@ from openpyxl import Workbook
 
 import backend.app.adapters.parsers.excel_parser as excel_parser
 from backend.app.adapters.parsers.excel_parser import MAX_XLSX_CELLS, ExcelParser
+from backend.app.services.ai_locator import document_lines, row_lines
 from backend.tests.adapters.parsers._large_workbook import raw_workbook, usage_workbook
 
 MIB = 1024 * 1024
@@ -56,25 +57,32 @@ def _parse(path: Path) -> dict:
 
 # --- no change for normal files ---------------------------------------------------------------------------------
 
-def _golden_digest(path: Path) -> tuple[str, str, int]:
+def _line(line: Any) -> list[Any]:
+    return [type(line).__name__, line.alias, line.text, line.page_number, line.block_id, line.source_reference,
+            [_line(cell) for cell in getattr(line, "cells", ())]]
+
+
+def _golden(path: Path) -> dict[str, Any]:
+    """The parse output and the lines Sustentra's AI is shown (``document_lines``, ``row_lines``), as sha256 of
+    their JSON, the way ``data/excel_golden_outputs.json`` recorded them on staging."""
+
     output = ExcelParser().parse(path, "DOC-G", "RUN-G")
+    lines = {name: hashlib.sha256(json.dumps([_line(line) for line in build(output)],
+                                             ensure_ascii=False).encode()).hexdigest()
+             for name, build in (("document_lines_sha256", document_lines), ("row_lines_sha256", row_lines))}
     output["created_at"] = "T"
-    digest = hashlib.sha256(json.dumps(output, ensure_ascii=False).encode()).hexdigest()
-    return digest, output["status"], len(output["text_blocks"])
+    return {"sha256": hashlib.sha256(json.dumps(output, ensure_ascii=False).encode()).hexdigest(),
+            "status": output["status"], "text_blocks": len(output["text_blocks"]), **lines}
 
 
 @pytest.mark.parametrize("name", [n for n in GOLDEN["outputs"] if not n.startswith("generated:")])
 def test_a_workbook_under_the_caps_reads_to_exactly_the_bytes_it_did_before(name: str) -> None:
-    expected = GOLDEN["outputs"][name]
-    digest, status, blocks = _golden_digest(ROOT / name)
-    assert (status, blocks) == (expected["status"], expected["text_blocks"])
-    assert digest == expected["sha256"], f"{name}: the parser output changed for a workbook under the caps"
+    # The parser output and the AI's line lists, byte for byte (the line lists were slimmed in RD-2).
+    assert _golden(ROOT / name) == GOLDEN["outputs"][name], f"{name}: the output changed for a workbook under the caps"
 
 
 def test_a_generated_3000_row_export_reads_to_exactly_the_bytes_it_did_before(tmp_path: Path) -> None:
-    expected = GOLDEN["outputs"]["generated:usage_3000"]
-    assert _golden_digest(usage_workbook(tmp_path / "usage.xlsx", 3000)) == (
-        expected["sha256"], expected["status"], expected["text_blocks"])
+    assert _golden(usage_workbook(tmp_path / "usage.xlsx", 3000)) == GOLDEN["outputs"]["generated:usage_3000"]
 
 
 def test_the_epa_reference_workbook_is_under_every_cap() -> None:
@@ -142,8 +150,29 @@ def test_the_table_slot_cap_stops_a_sheet_declared_far_wider_than_its_cells(tmp_
     assert output["status"] == "partial" and output["partial"] is True
     assert output["read_counts"] == {"sheets": 1, "rows": 1, "cells": 1}
     assert output["skipped_counts"] == {"sheets": 0, "rows": 1, "cells": 1}
-    assert sum(len(row) for row in output["tables"][0]["rows"]) <= excel_parser.MAX_XLSX_TABLE_SLOTS
+    assert sum(len(row) for row in output["tables"][0]["rows"]) <= excel_parser.MAX_XLSX_PADDED_SLOTS
     assert any("table cells" in w["message"] for w in output["warnings"] if w["code"] == "workbook_truncated")
+
+
+def test_a_stray_cell_far_right_does_not_cut_a_sheet_that_reads_whole_today(tmp_path: Path) -> None:
+    # 1,000 rows x 12 and one cell at XFD1: openpyxl pads every row to 16,384 columns. Staging read it whole; the
+    # table cells are counted up to each row's last filled cell, and the padding has its own, larger bound.
+    rows = "".join(f'<row r="{r}">' + "".join(f'<c r="{chr(64 + c)}{r}"><v>{r * c}</v></c>' for c in range(1, 13))
+                   + (f'<c r="XFD{r}"><v>1</v></c>' if r == 1 else "") + "</row>" for r in range(1, 1_001))
+    output = _parse(raw_workbook(tmp_path / "stray.xlsx", [f"<sheetData>{rows}</sheetData>"],
+                                 dimension="A1:XFD1000"))
+    assert output["status"] == "parsed" and "partial" not in output
+    assert len(output["text_blocks"]) == 12_001
+    assert all(len(row) == 16_384 for row in output["tables"][0]["rows"])  # padded as before
+
+
+def test_a_row_written_without_its_number_keeps_the_cells_own_reference(tmp_path: Path) -> None:
+    # A <row> may leave out r; its cells keep theirs. The cell cites A5, as the file says and staging did.
+    output = _parse(raw_workbook(tmp_path / "rowless.xlsx", [
+        '<sheetData><row><c r="A5" t="inlineStr"><is><t>Total kWh</t></is></c><c r="B5"><v>1200</v></c></row>'
+        "</sheetData>"]))
+    assert [r["cell_or_range"] for r in output["source_references"]] == ["A5", "B5"]
+    assert [b["block_id"] for b in output["text_blocks"]] == ["openpyxl-S1-A5", "openpyxl-S1-B5"]
 
 
 def test_the_text_cap_stops_a_workbook_of_long_cells(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

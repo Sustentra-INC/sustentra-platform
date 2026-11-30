@@ -63,6 +63,11 @@ def test_the_same_workbook_under_the_cap_runs_exactly_as_before(tmp_path: Path) 
     assert run["status"] == "completed"
 
 
+def _cut(where: str) -> dict[str, str]:
+    return {"code": "workbook_truncated", "message": f"The workbook is larger than can be read here. Reading stopped "
+                                                     f"{where}."}
+
+
 def _output(**extra: Any) -> dict[str, Any]:
     return {"status": "partial", "warnings": [], **extra}
 
@@ -79,8 +84,29 @@ def _output(**extra: Any) -> dict[str, Any]:
     (_output(partial=True, read_counts={"sheets": 1, "rows": 2, "cells": 7}, skipped_counts=None),
      "ai_read_in_part: Read in part: the end of the workbook not read because the workbook is too large to read "
      "whole."),
-    # An .xls the parser stopped in (it has its own caps, and no counts).
-    (_output(warnings=[{"code": "workbook_truncated", "message": "Reading stopped after 100000 filled cells."}]),
+    # An .xls the parser stopped in (it has its own caps, and no counts): the warning says what was cut.
+    (_output(warnings=[_cut("after row 50000 of sheet 'Meter reads'")]),
+     "ai_read_in_part: Read in part: the rows after row 50,000 of sheet 'Meter reads' not read because the workbook "
+     "is too large to read whole."),
+    (_output(warnings=[_cut("after row 50000 of sheet 'Jan'; after row 50000 of sheet 'Feb'")]),
+     "ai_read_in_part: Read in part: the rows after row 50,000 of sheet 'Jan'; the rows after row 50,000 of sheet "
+     "'Feb' not read because the workbook is too large to read whole."),
+    (_output(warnings=[_cut("after 100000 filled cells, in sheet 'O'Hare; site 2'")]),
+     "ai_read_in_part: Read in part: the rest of sheet 'O'Hare; site 2' and the sheets after it not read because "
+     "the workbook is too large to read whole."),
+    (_output(warnings=[_cut("after 100 sheets")]),
+     "ai_read_in_part: Read in part: the sheets after the first 100 not read because the workbook is too large to "
+     "read whole."),
+    (_output(warnings=[_cut("before sheet 'Q4' (200000 rows already loaded)")]),
+     "ai_read_in_part: Read in part: sheet 'Q4' and the sheets after it not read because the workbook is too large "
+     "to read whole."),
+    # An .xlsx whose rest could not be counted: where it stopped, from its own warning.
+    (_output(partial=True, read_counts={"sheets": 1, "rows": 2, "cells": 7}, skipped_counts=None,
+             warnings=[_cut("after 300000 table cells (empty padding included), in sheet 'Usage'")]),
+     "ai_read_in_part: Read in part: the rest of sheet 'Usage' and the sheets after it not read because the "
+     "workbook is too large to read whole."),
+    # Words the reader does not know say only that the end was not read.
+    (_output(warnings=[{"code": "workbook_truncated", "message": "Reading stopped somewhere."}]),
      "ai_read_in_part: Read in part: the end of the workbook not read because the workbook is too large to read "
      "whole."),
 ])
@@ -96,3 +122,16 @@ def test_the_warning_says_what_was_not_read(output: dict[str, Any], expected: st
 ])
 def test_an_output_read_whole_has_no_warning(output: dict[str, Any]) -> None:
     assert dp.workbook_read_in_part(output) is None
+
+
+def test_an_xls_cut_by_its_row_cap_says_which_sheet_lost_rows(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Through the real .xls reader: only sheet A's rows after row 1 were cut; sheet B was read whole.
+    from backend.app.adapters.parsers import xls_parser
+    from backend.tests.adapters.parsers.test_xls_parser import _xls
+
+    monkeypatch.setattr(xls_parser, "MAX_XLS_ROWS_PER_SHEET", 1)
+    output = xls_parser.XlsParser().parse(_xls(tmp_path, {"A": [["a1"], ["a2"]], "B": [["x"]]}), "D", "R")
+    assert output["status"] == "partial"
+    assert dp.workbook_read_in_part(output) == (
+        "ai_read_in_part: Read in part: the rows after row 1 of sheet 'A' not read because the workbook is too large "
+        "to read whole.")
