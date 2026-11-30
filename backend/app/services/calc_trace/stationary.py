@@ -176,7 +176,7 @@ def hhv_choice(offer: hhv_source.Offer, theirs: company.CompanyMethod | None) ->
 
     why_bill = offer.why_no_bill()
     options = [
-        ChoiceOption(hhv_source.BILL, "Heat content on the bills", available=offer.complete,
+        ChoiceOption(hhv_source.BILL, "Heat content on the bills", available=offer.bill_usable,
                      why_unavailable=why_bill, citation=HUB),
         ChoiceOption(hhv_source.DEFAULT, "Typical heat content of the emission factor source",
                      available=offer.default is not None,
@@ -465,7 +465,7 @@ def begin(trace: LineTrace, context: dict[str, Any] | None) -> company.CompanyMe
     theirs = company_of(context)
     offer = (context or {}).get("hhv_offer")
     choice = next((c for c in trace.choices if c.id == hhv_source.CHOICE_ID), None)
-    if choice is not None and offer is not None and theirs.basis() == hhv_source.BILL and offer.complete:
+    if choice is not None and offer is not None and theirs.basis() == hhv_source.BILL and offer.bill_usable:
         choice.chosen, choice.chosen_by = hhv_source.BILL, "company"
     return theirs
 
@@ -518,11 +518,11 @@ def show_hhv(trace: LineTrace, context: dict[str, Any] | None, used: tuple[float
     source = offer.source_of(basis)
     if basis == hhv_source.BILL:
         item.recomputed = Side(value, unit, "derived", source)
-        item.assumption = None
+        item.assumption = offer.gap_note()
         return
     item.recomputed = Side(value, unit, "reference", source)
     why = ""
-    if theirs.basis() == hhv_source.BILL and not offer.complete:
+    if theirs.basis() == hhv_source.BILL and not offer.bill_usable:
         why = f" The company used the bills' heat content; {offer.why_no_bill()}"
     item.assumption = f"Default: {value:g} {unit} ({source.citation}) · not confirmed.{why}"
 

@@ -128,13 +128,25 @@ def test_bills_with_different_heat_contents_are_weighted_by_their_quantities() -
     assert "B1.pdf: 0.00103" in used["source"]["label"] and "B2.pdf: 0.00105" in used["source"]["label"]
 
 
-def test_one_bill_without_an_accepted_heat_content_makes_the_bills_option_unavailable_and_says_how_many() -> None:
-    store = store_of(("B1", 10_000, (0.00103, "MMBtu/scf")), ("B2", 30_000, None))
+def test_records_without_an_accepted_heat_content_use_the_sources_and_the_others_their_own() -> None:
+    # 2 bills with an HHV and 1 without: 10,000 ccf at 0.00103, 30,000 at 0.00105, 20,000 at the default 0.001026
+    store = store_of(("B1", 10_000, (0.00103, "MMBtu/scf")), ("B2", 30_000, (1.05, "therm/ccf")), ("B3", 20_000, None))
+    line = line_of(run(store, line_decisions=[pick("CO2", "eq_2"), hhv_source("bill")]), GAS_KC)
+    energy = 1e6 * 0.00103 + 3e6 * 0.00105 + 2e6 * 0.001026  # 1,030 + 3,150 + 2,052 = 6,232 MMBtu
+    assert mass(line, "CO2") == pytest.approx(energy * 53.06 / 1e3, rel=1e-12)  # 330.67...
+    hhv = line["trace"]["inputs"]["hhv"]
+    assert hhv["recomputed"]["value"] == pytest.approx(energy / 6e6, rel=1e-12)
+    assert "B3.pdf (record" not in hhv["assumption"] and "B3.pdf" in hhv["assumption"]
+    assert "use the source's typical one" in hhv["assumption"] and "B1" not in hhv["assumption"]
+    assert "(source default)" in hhv["recomputed"]["source"]["label"]
+    assert reasons(line) == []
+
+
+def test_a_line_with_no_bill_heat_content_cannot_choose_the_bills() -> None:
+    store = store_of(("B1", 10_000, (1030, "MMBtu/scf")))  # refused by the band: nothing usable
     line = line_of(run(store, line_decisions=[pick("CO2", "eq_2"), hhv_source("bill")]), GAS_KC)
     option = next(o for o in choice(line, "hhv_source")["options"] if o["id"] == "bill")
-    assert option["available"] is False and option["why_unavailable"] == "1 of 2 bills have no accepted heat content."
-    assert "option_not_available" in reasons(line)
-    assert mass(line, "CO2") == pytest.approx(4e6 * 0.001026 * 53.06 / 1e3, rel=1e-12)  # the default HHV
+    assert option["available"] is False and "option_not_available" in reasons(line)
 
 
 # --- an unaccepted heat content never counts -------------------------------------------------------------------------
@@ -247,13 +259,14 @@ def test_a_company_on_eq2_with_no_basis_named_uses_the_sources_heat_content(monk
     assert mass(line, "CO2") == pytest.approx(1026 * 53.06 / 1e3, rel=1e-12)
 
 
-def test_a_company_on_the_bills_hhv_with_one_bill_unaccepted_falls_back_to_the_sources_and_says_so(
+def test_a_company_on_the_bills_hhv_with_one_bill_unaccepted_uses_each_records_own_and_says_which_did_not(
         monkeypatch: pytest.MonkeyPatch) -> None:
     company(monkeypatch, CompanyMethod(known=True, equations=ALL_EQ2, hhv_basis="bill"))
     line = line_of(run(store_of(("B1", 10_000, (0.00103, "MMBtu/scf")), ("B2", 30_000, None))), GAS_KC)
-    assert mass(line, "CO2") == pytest.approx(4e6 * 0.001026 * 53.06 / 1e3, rel=1e-12)
-    note = line["trace"]["inputs"]["hhv"]["assumption"]
-    assert "The company used the bills' heat content; 1 of 2 bills have no accepted heat content." in note
+    energy = 1e6 * 0.00103 + 3e6 * 0.001026
+    assert mass(line, "CO2") == pytest.approx(energy * 53.06 / 1e3, rel=1e-12)
+    assert choice(line, "hhv_source")["chosen"] == "bill"
+    assert "B2.pdf" in line["trace"]["inputs"]["hhv"]["assumption"]
 
 
 def test_the_company_method_defaults_per_gas(monkeypatch: pytest.MonkeyPatch) -> None:
