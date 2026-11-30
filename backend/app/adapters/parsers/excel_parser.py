@@ -13,11 +13,13 @@ ids, ``excel_cell`` source references and tables.
 from __future__ import annotations
 
 import io
+import zipfile
 from collections.abc import Iterable, Iterator, Sequence
 from datetime import date, datetime, time
 from pathlib import Path
 from typing import Any
 
+from backend.app.adapters.parsers.zip_budget import ArchiveTooLarge, check_budget
 from backend.app.adapters.parsers.base import (
     PARSER_RUNTIME_VERSION,
     build_empty_parser_output,
@@ -194,6 +196,44 @@ def parser_output_from_sheets(
     )
 
 
+# openpyxl's read-only mode streams the worksheets but loads every other XML part (shared
+# strings, styles, the workbook) whole. Those are budgeted tightly; the sheets, which are
+# streamed, get a larger total.
+_MAX_SUPPORT_PART_BYTES = 50 * 1024 * 1024
+_MAX_SHEETS_BYTES = 256 * 1024 * 1024
+
+
+class WorkbookTooLarge(ValueError):
+    """The workbook would inflate past the budget; it is refused before openpyxl opens it."""
+
+
+def _is_sheet(name: str) -> bool:
+    return name.startswith("xl/worksheets/") and name.endswith(".xml")
+
+
+def _check_workbook_budget(data: bytes) -> None:
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile:
+        return  # not a zip: openpyxl names the problem
+    with archive:
+        try:
+            check_budget(
+                archive,
+                max_part_bytes=_MAX_SUPPORT_PART_BYTES,
+                max_total_bytes=_MAX_SUPPORT_PART_BYTES,
+                counted=lambda n: n.endswith((".xml", ".rels", ".bin")) and not _is_sheet(n) and not n.startswith("xl/media/"),
+            )
+            check_budget(
+                archive,
+                max_part_bytes=_MAX_SHEETS_BYTES,
+                max_total_bytes=_MAX_SHEETS_BYTES,
+                counted=_is_sheet,
+            )
+        except ArchiveTooLarge as exc:
+            raise WorkbookTooLarge(str(exc)) from exc
+
+
 def read_only_workbook(path: Path) -> Any:
     """openpyxl's read-only, values-only workbook, opened from the file's bytes. The caller
     closes it.
@@ -205,7 +245,9 @@ def read_only_workbook(path: Path) -> Any:
 
     from openpyxl import load_workbook
 
-    return load_workbook(io.BytesIO(path.read_bytes()), data_only=True, read_only=True)
+    data = path.read_bytes()
+    _check_workbook_budget(data)
+    return load_workbook(io.BytesIO(data), data_only=True, read_only=True)
 
 
 def _openpyxl_sheets(workbook: Any) -> Iterator[Sheet]:
@@ -248,6 +290,19 @@ class ExcelParser:
 
         try:
             workbook = read_only_workbook(path)
+        except WorkbookTooLarge:
+            return build_failed_parser_output(
+                document_id=document_id,
+                processing_run_id=processing_run_id,
+                parser_name=self.parser_name,
+                warnings=[
+                    build_warning(
+                        "workbook_too_large",
+                        "The workbook is too large to read once unpacked.",
+                        severity="error",
+                    )
+                ],
+            )
         except Exception as exc:  # noqa: BLE001 - normalize any load failure
             return build_failed_parser_output(
                 document_id=document_id,

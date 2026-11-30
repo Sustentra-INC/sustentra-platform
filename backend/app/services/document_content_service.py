@@ -25,10 +25,15 @@ from itertools import islice
 from pathlib import Path
 from typing import Any
 
-from backend.app.adapters.parsers.docx_parser import DocxError, docx_text
+from backend.app.adapters.parsers.docx_parser import MAX_DOCX_TEXT_BYTES, DocxError, docx_text
 from backend.app.adapters.parsers.email_parser import email_text, read_email_file
 from backend.app.adapters.parsers.email_reader import EmailError
-from backend.app.adapters.parsers.excel_parser import _coerce_cell_value, _is_blank, read_only_workbook
+from backend.app.adapters.parsers.excel_parser import (
+    WorkbookTooLarge,
+    _coerce_cell_value,
+    _is_blank,
+    read_only_workbook,
+)
 from backend.app.adapters.parsers.xls_parser import (
     FilledCells,
     XlsBudget,
@@ -46,7 +51,6 @@ MAX_CELLS = 50_000  # in the whole response
 MAX_CHARS = 2_000_000  # in the whole response
 MAX_CELL_CHARS = 500
 MAX_LINE_CHARS = 2_000
-MAX_DOCX_TEXT_BYTES = 10 * 1024 * 1024  # uncompressed body, header and footer parts
 
 
 class UnsupportedContent(ValueError):
@@ -120,6 +124,8 @@ def _sheets(sheets: Iterable[PaneSheet], sheet_count: int, budget: _Budget) -> d
 def _workbook(path: Path, budget: _Budget) -> dict[str, Any]:
     try:
         workbook = read_only_workbook(path)
+    except WorkbookTooLarge as exc:
+        raise UnreadableContent("This workbook is too large to show here. Download it to check the value.") from exc
     except Exception as exc:  # noqa: BLE001 - any load failure is "unreadable"
         raise UnreadableContent("The workbook could not be opened.") from exc
     try:

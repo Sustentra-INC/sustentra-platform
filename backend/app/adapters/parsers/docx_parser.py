@@ -7,7 +7,8 @@ tab-separated text (label/value pairs and usage tables). Headers and footers are
 read too (utility names and account numbers often sit there).
 
 Only the standard library is used. The XML is refused if it declares a DOCTYPE
-(no entity tricks) and the parts read are capped in size.
+(no entity tricks). The parts read are capped in size, in number and together (a
+header-part zip bomb is small on disk and huge once inflated), and refused unread.
 """
 
 from __future__ import annotations
@@ -17,15 +18,22 @@ from pathlib import Path
 from xml.etree import ElementTree
 
 from backend.app.adapters.parsers.base import build_failed_parser_output, build_warning
+from backend.app.adapters.parsers.zip_budget import ArchiveTooLarge, check_budget, read_bounded
 from backend.app.adapters.parsers.text_parser import TextParser
 
 PARSER_NAME = "docx_parser"
 _W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
-_MAX_PART_BYTES = 20 * 1024 * 1024
+_MAX_PART_BYTES = 8 * 1024 * 1024
+MAX_DOCX_TEXT_BYTES = 10 * 1024 * 1024  # uncompressed body, header and footer parts together
+_MAX_HEADER_FOOTER_PARTS = 24  # Word writes at most three of each per section
 
 
 class DocxError(ValueError):
     pass
+
+
+def _is_read_part(name: str) -> bool:
+    return name == "word/document.xml" or (name.startswith(("word/header", "word/footer")) and name.endswith(".xml"))
 
 
 def _read_part(archive: zipfile.ZipFile, name: str) -> bytes | None:
@@ -33,9 +41,7 @@ def _read_part(archive: zipfile.ZipFile, name: str) -> bytes | None:
         info = archive.getinfo(name)
     except KeyError:
         return None
-    if info.file_size > _MAX_PART_BYTES:
-        raise DocxError("The Word document is too large to read.")
-    data = archive.read(info)
+    data = read_bounded(archive, info, _MAX_PART_BYTES)
     if b"<!DOCTYPE" in data[:4096].upper():
         raise DocxError("The Word document declares a DOCTYPE, which is not accepted.")
     return data
@@ -77,6 +83,13 @@ def docx_text(path: Path) -> str:
 
     try:
         with zipfile.ZipFile(path) as archive:
+            check_budget(
+                archive,
+                max_part_bytes=_MAX_PART_BYTES,
+                max_total_bytes=MAX_DOCX_TEXT_BYTES,
+                counted=_is_read_part,
+                max_parts=_MAX_HEADER_FOOTER_PARTS + 1,
+            )
             names = archive.namelist()
             body = _read_part(archive, "word/document.xml")
             if body is None:
@@ -93,6 +106,8 @@ def docx_text(path: Path) -> str:
                 part = _read_part(archive, name)
                 if part:
                     lines.extend(_lines(part))
+    except ArchiveTooLarge as exc:
+        raise DocxError("The Word document is too large to read.") from exc
     except zipfile.BadZipFile as exc:
         raise DocxError("The file is not a valid .docx (it could not be opened).") from exc
     except ElementTree.ParseError as exc:
