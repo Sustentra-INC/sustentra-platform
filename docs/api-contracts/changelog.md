@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-11-30: screen-by-screen guide
+
+Added [screens.md](screens.md): every screen's endpoints in sidebar order, with the frontend wiring status of each call, and the 18 routes no screen uses (all 154 routes are accounted for). Docs only. PR #396 (activity log) is now tagged [live on staging] everywhere.
+
 ## 2026-11-29: first version
 
 The first complete contract book, written from the code on `origin/staging` (head `bcbc1e30`, which includes #395) and from three open PRs checked against their branches. Docs only; no application code changed.
@@ -18,7 +22,7 @@ Everything the app serves under `/api/v1` at that commit (152 routes: `python sc
 | PR | Area | Tag | Where |
 |---|---|---|---|
 | #397 (BE-7, merged, `457ec9a3`) | save or replace a reply's file into Supporting documents; arrivals banner; tree additions | `[live on staging]` | [requests.md](requests.md) |
-| #396 (BE-12) | engagement activity log and CSV export; three new document audit events | `[merging: PR #396]` | [activity-log.md](activity-log.md) |
+| #396 (BE-12) | engagement activity log and CSV export; three new document audit events | `[live on staging]` | [activity-log.md](activity-log.md) |
 
 Both were checked against their PR branches' code (`git show origin/<branch>:<path>`), not only their PR bodies. #397 branch head when written: `55d51124`; #396: `826dc4c9`. When either merges, change its tags to `[live on staging]`. Both carry migrations that need renumbering when they land; that does not change any route.
 

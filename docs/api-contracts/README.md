@@ -4,6 +4,7 @@ For the frontend developer. This is the contract for every route the staging bac
 
 ## How to use this book
 
+0. For the screen-by-screen list of calls, start with [screens.md](screens.md).
 1. Find your screen in the [index](#index). Each file lists every route that screen calls, in the order the screen uses them.
 2. [flows.md](flows.md) has the main sequences as numbered call lists (sign in, open an engagement, upload and review, sign-off, requests, comments, activity). Read the flow for your screen first.
 3. Each route gives: who may call it, parameters, request body, response, every error status with its `detail`, side effects, idempotency, and UI notes. JSON examples show real field names and types; ids and times are illustrative.
@@ -31,6 +32,7 @@ Text shown to users says "Sustentra's AI", never a model or vendor name. Some re
 | [members-and-invites.md](members-and-invites.md) | Org users, invites (with `engagement_ids`), engagement members, member directory, org settings |
 | [tasks-and-notifications.md](tasks-and-notifications.md) | Tasks and the notification bell |
 | [provider-admin.md](provider-admin.md) | Sustentra staff: organizations and spend |
+| [screens.md](screens.md) | Screen by screen: every endpoint each screen needs, with frontend wiring status, and the routes no screen uses |
 | [flows.md](flows.md) | End-to-end call sequences |
 | [frontend-integration.md](frontend-integration.md) | After the demo-site merge: open design calls, contract mismatches, wiring left |
 | [changelog.md](changelog.md) | What changed in this book |
@@ -96,7 +98,7 @@ Which routes use which:
 
 | Style | Routes |
 |---|---|
-| Code | engagement comments, sign-offs, accept-all and its preview (`engagement_not_found`, `engagement_archived`, ...); request categories (`invalid_category`, `category_exists` ...); engagement members (`user_not_in_org`, `member_not_found`, `last_member` only); Setup settings saves (`invalid_materiality`, `contact_*`, `team_*`, `settings_too_large`); invites (`engagement_not_in_org`); tasks (`assignee_not_member`); review save (`busy_try_again`); `[live on staging]` request threads and replies; `[live on staging]` save or replace and arrivals; `[merging: PR #396]` activity log |
+| Code | engagement comments, sign-offs, accept-all and its preview (`engagement_not_found`, `engagement_archived`, ...); request categories (`invalid_category`, `category_exists` ...); engagement members (`user_not_in_org`, `member_not_found`, `last_member` only); Setup settings saves (`invalid_materiality`, `contact_*`, `team_*`, `settings_too_large`); invites (`engagement_not_in_org`); tasks (`assignee_not_member`); review save (`busy_try_again`); `[live on staging]` request threads and replies; `[live on staging]` save or replace and arrivals; `[live on staging]` activity log |
 | Code plus data | sign-off `already_signed`; accept-all `count_changed`; `[live on staging]` `already_placed`; calculation line decisions (`code`); password reset and invite acceptance (`violations`) |
 | Object detail | Evidence actions: rename fuel (`name_reserved`, `level2_name_taken`), create line (`name_reserved`), delete fuel (`level2_system_created`) |
 | Sentence | everything else: auth, org users and invites, tasks and notifications, engagements, documents and upload, processing runs, review decisions, Evidence actions (other errors), Methodology review, calculation line decisions (state errors), requests actions (create, edit, send, resolve, withdraw, move), workpaper items, export, provider admin, org audit log |
@@ -112,7 +114,7 @@ Five conventions. Each list route's page says which one it uses.
 |---|---|---|---|
 | Page number | org users, provider orgs | `page` (from 1), `page_size` (1-100, default 20) | `items`, `total`, `page`, `page_size` (users also `max_users`, `seats_used`) |
 | Limit and offset | tasks (`/mine`, org list), notifications (own and org), workpaper copies | `limit`, `offset` | `items` (tasks and notifications org list also `total`; own notifications `unread_count`; copies `total`, `limit`, `offset`) |
-| Cursor | org audit log, Evidence activity, `[merging: PR #396]` engagement activity | `cursor` (opaque), `limit` | `items`, `next_cursor` (`null` on the last page). Send the same filters with every page; a cursor from other filters is `400` |
+| Cursor | org audit log, Evidence activity, `[live on staging]` engagement activity | `cursor` (opaque), `limit` | `items`, `next_cursor` (`null` on the last page). Send the same filters with every page; a cursor from other filters is `400` |
 | Capped list | comments (`limit` up to 1000, with `total` and `truncated`), member directory (200), assignees (500), signoff history (5000) | `limit` where offered | `items` |
 | None | engagements, documents, processing runs, workpaper items, signoffs, the trees | none | the whole list. Large lists are bounded server-side |
 
