@@ -506,14 +506,14 @@ def _everything_workbook(tmp_path: Path) -> Path:
 def test_a_workbook_with_every_kind_of_part_still_parses(tmp_path: Path) -> None:
     path = _everything_workbook(tmp_path)
     parts = _parts(path)
-    # What openpyxl opens in read-only mode: the chartsheet and its drawing, chart and image; the external link.
+    # What openpyxl opens in read-only mode: the chartsheet and its drawing, chart and image.
     assert parts["xl/chartsheets/sheet1.xml"] == {"xml"}
     assert parts["xl/media/logo.png"] == {"bytes"}  # read as bytes for Pillow, never as XML
-    assert parts["xl/externalLinks/externalLink1.xml"] == {"xml"}
     assert parts["xl/theme/theme1.xml"] == {"bytes"}
     assert any(name.startswith("xl/charts/") for name in parts)
     # What it never opens: so none of these need be XML, and none is scanned.
-    for never in ("xl/pivotCache/pivotCacheRecords1.xml", "xl/pivotTables/pivotTable1.xml", "xl/comments/comment1.xml",
+    for never in ("xl/externalLinks/externalLink1.xml", "xl/externalLinks/_rels/externalLink1.xml.rels",  # keep_links=False
+                  "xl/pivotCache/pivotCacheRecords1.xml", "xl/pivotTables/pivotTable1.xml", "xl/comments/comment1.xml",
                   "xl/tables/table1.xml", "xl/embeddings/Microsoft_Excel_Worksheet.xlsx", "xl/vbaProject.bin",
                   "[trash]/0000.dat", "docProps/app.xml", "docProps/thumbnail.jpeg"):
         assert never not in parts, never
@@ -585,3 +585,119 @@ def test_docx_whose_body_is_not_well_formed_fails_as_before_not_as_unsafe(tmp_pa
     path = b.docx(tmp_path / "amp.docx", parts={"word/document.xml": f"<w:document {NS}><w:body><w:p><w:r><w:t>Gas & Electric</w:t></w:r></w:p></w:body></w:document>"})
     with pytest.raises(DocxError, match="text could not be read"):
         docx_text(path)
+
+
+
+# --- amplification: openpyxl parses and keeps a part once per reference to it ----------------------------------
+
+def _chartsheet_drawing(tmp_path: Path) -> tuple[Path, str, str, str]:
+    """A workbook with a chartsheet, the chartsheet's drawing part, that drawing's .rels and its one chart frame."""
+
+    base = b.base_workbook(tmp_path / "base.xlsx", chartsheet=True)
+    with zipfile.ZipFile(base) as archive:
+        drawing = archive.read("xl/chartsheets/_rels/sheet1.xml.rels").decode().split('Target="/')[1].split('"')[0]
+        xml = archive.read(drawing).decode()
+    frame = xml[xml.index("<absoluteAnchor>"):xml.index("</absoluteAnchor>") + len("</absoluteAnchor>")]
+    return base, drawing, drawing.replace("drawings/", "drawings/_rels/") + ".rels", frame
+
+
+def _external_references(count: int):
+    def build(tmp_path: Path) -> Path:
+        cells = "".join(f'<cell r="A{r}"><v>{r}.5</v></cell>' for r in range(1, 2001))
+        link = (f'<externalLink xmlns="{b.MAIN_NS}" xmlns:r="{b.REL_NS}"><externalBook r:id="rId1"><sheetNames>'
+                f'<sheetName val="Rates"/></sheetNames><sheetDataSet><sheetData sheetId="0"><row r="1">{cells}</row>'
+                "</sheetData></sheetDataSet></externalBook></externalLink>")
+        refs = f'<externalReference xmlns:r="{b.REL_NS}" r:id="rIdExt"/>' * count
+        return b.rebuild(
+            b.base_workbook(tmp_path / "base.xlsx"), tmp_path / "links.xlsx",
+            parts={"xl/externalLinks/externalLink1.xml": link,
+                   "xl/externalLinks/_rels/externalLink1.xml.rels": f'<Relationships xmlns="{b.PKG_REL_NS}">'
+                   + b.relationship("rId1", "externalLinkPath", "file:///C:/rates.xlsx", external=True) + "</Relationships>"},
+            subs={"xl/workbook.xml": [("</sheets>", f"</sheets><externalReferences>{refs}</externalReferences>")]},
+            workbook_rels=b.relationship("rIdExt", "externalLink", "externalLinks/externalLink1.xml"))
+    return build
+
+
+def _chart_frames(count: int, chart_bytes: int = 0):
+    """The chartsheet's drawing holds ``count`` frames that all show the same chart (padded to ``chart_bytes``)."""
+
+    def build(tmp_path: Path) -> Path:
+        base, drawing, _, frame = _chartsheet_drawing(tmp_path)
+        parts = {}
+        if chart_bytes:
+            with zipfile.ZipFile(base) as archive:
+                chart_name = next(n for n in archive.namelist() if n.startswith("xl/charts/"))
+                chart = archive.read(chart_name).decode()
+            pad = ("<!--" + "x" * 1017 + "-->") * ((chart_bytes - len(chart)) // 1024)  # 1 KiB comments: no long token
+            parts[chart_name] = chart.replace("</", pad + "</", 1)
+        return b.rebuild(base, tmp_path / "frames.xlsx", parts=parts,
+                         subs={drawing: [(frame, frame * count)]})
+    return build
+
+
+def _image_refs(count: int, image_bytes: int = 64):
+    """The chartsheet's drawing shows one image ``count`` times (each ref is read whole and opened)."""
+
+    def build(tmp_path: Path) -> Path:
+        base, drawing, drawing_rels, _ = _chartsheet_drawing(tmp_path)
+        pic = ('<absoluteAnchor><pos x="0" y="0"/><ext cx="9525" cy="9525"/><pic><nvPicPr><cNvPr id="3" name="Logo"/>'
+               '<cNvPicPr/></nvPicPr><blipFill><a:blip xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
+               f'xmlns:r="{b.REL_NS}" r:embed="rIdLogo"/></blipFill><spPr/></pic><clientData/></absoluteAnchor>')
+        image = b.png(8)
+        image += b"\0" * max(0, image_bytes - len(image))
+        return b.rebuild(base, tmp_path / "images.xlsx", parts={"xl/media/logo.png": image},
+                         subs={drawing: [("</wsDr>", pic * count + "</wsDr>")],
+                               drawing_rels: [("</Relationships>", b.relationship("rIdLogo", "image", "/xl/media/logo.png") + "</Relationships>")]})
+    return build
+
+
+def _drawing_linked_twice(tmp_path: Path) -> Path:
+    base, drawing, _, _ = _chartsheet_drawing(tmp_path)
+    rels = "xl/chartsheets/_rels/sheet1.xml.rels"
+    again = b.relationship("rIdAgain", "drawing", f"/{drawing}")
+    return b.rebuild(base, tmp_path / "twice.xlsx", subs={rels: [("</Relationships>", again + "</Relationships>")]})
+
+
+def _sheet_listed_twice(tmp_path: Path) -> Path:
+    base = b.base_workbook(tmp_path / "base.xlsx")
+    with zipfile.ZipFile(base) as archive:
+        workbook = archive.read("xl/workbook.xml").decode()
+    entry = workbook[workbook.index("<sheet "):workbook.index("/>", workbook.index("<sheet ")) + 2]
+    return b.rebuild(base, tmp_path / "listed.xlsx",
+                     subs={"xl/workbook.xml": [("</sheets>", entry.replace('name="Data"', 'name="Again"').replace('sheetId="1"', 'sheetId="9"') + "</sheets>")]})
+
+
+_AMPLIFIERS = {
+    "2000-references-to-one-external-link": _external_references(2_000),
+    "300-frames-of-one-chart": _chart_frames(300),
+    "200-frames-of-one-3-mib-chart": _chart_frames(200, chart_bytes=3 * MIB),  # under the frame cap, over the read budget
+    "300-refs-to-one-image": _image_refs(300),
+    "100-refs-to-one-1-mib-image": _image_refs(100, image_bytes=MIB),  # under the ref cap, over the read budget
+    "one-drawing-linked-twice": _drawing_linked_twice,
+    "one-sheet-listed-twice": _sheet_listed_twice,
+}
+
+
+@pytest.mark.parametrize("name", list(_AMPLIFIERS))
+def test_a_part_referenced_over_and_over_is_refused_with_bounded_memory(tmp_path: Path, name: str) -> None:
+    path = _AMPLIFIERS[name](tmp_path)
+    result = _parse_in_subprocess(path)
+    assert (result["status"], result["code"]) == ("failed", "workbook_too_large"), result
+    assert result["viewer"] != "shown"
+    assert result["growth"] < 200 * MIB, result
+
+
+def test_external_links_are_not_opened_and_a_few_references_still_parse(tmp_path: Path) -> None:
+    path = _external_references(64)(tmp_path)
+    parts = _parts(path)
+    assert not any(name.startswith("xl/externalLinks/") for name in parts)
+    output = ExcelParser().parse(path, "DOC-1", "RUN-1")
+    assert output["status"] == "parsed"
+    assert "0.5" not in {block["text"] for block in output["text_blocks"]}  # cached external values are not read
+
+
+def test_a_few_chart_frames_and_image_refs_still_parse(tmp_path: Path) -> None:
+    for build in (_chart_frames(4), _image_refs(4)):
+        path = build(tmp_path)
+        assert ExcelParser().parse(path, "DOC-1", "RUN-1")["status"] == "parsed"
+        (tmp_path / "base.xlsx").unlink()
