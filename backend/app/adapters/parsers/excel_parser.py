@@ -211,6 +211,87 @@ def _is_sheet(name: str) -> bool:
     return name.startswith("xl/worksheets/") and name.endswith(".xml")
 
 
+# What openpyxl's read-only mode loads in full. Pivot caches, drawings, charts and media are never
+# read for worksheets, so they do not count (a real workbook with a big pivot cache must still open).
+_LOADED_WHOLE_PREFIXES = ("xl/theme/", "docProps/", "xl/externalLinks/")
+_LOADED_WHOLE_NAMES = {"[Content_Types].xml", "xl/workbook.xml", "xl/sharedStrings.xml", "xl/styles.xml"}
+
+
+def _loaded_whole(name: str) -> bool:
+    return name in _LOADED_WHOLE_NAMES or name.endswith(".rels") or name.startswith(_LOADED_WHOLE_PREFIXES)
+
+
+# Excel's own limits: a worksheet has at most 16,384 columns and 1,048,576 rows, and a cell holds at
+# most 32,767 characters. openpyxl builds every <row> (all its cells) before it yields the row, so a
+# sheet that is one enormous row is a memory bomb however small the file is on disk.
+MAX_ROW_CELLS = 16_384
+MAX_SHEET_ROWS = 1_048_576
+MAX_CELL_CHARS = 32_767
+_SCAN_CHUNK = 1024 * 1024
+
+
+def _scan_part(stream: Any, *, row_tag: str, cell_tag: str, is_sheet: bool) -> None:
+    """Stream one XML part through expat and raise ``WorkbookTooLarge`` for a row over MAX_ROW_CELLS
+    cells, more than MAX_SHEET_ROWS rows, or a cell (or shared string) over MAX_CELL_CHARS characters.
+    Nothing is kept, so memory stays flat whatever the part holds. A DOCTYPE is refused. A part that is
+    not well-formed is left to openpyxl to report."""
+
+    from xml.parsers import expat
+
+    state = {"cells": 0, "rows": 0, "chars": 0, "in_cell": False}
+
+    def start(name: str, _attrs: Any) -> None:
+        local = name.rsplit(" ", 1)[-1]
+        if local == row_tag:
+            state["rows"] += 1
+            state["cells"] = 0
+            if state["rows"] > MAX_SHEET_ROWS:
+                raise WorkbookTooLarge("The workbook has too many rows to read.")
+        elif local == cell_tag:
+            state["cells"] += 1
+            state["chars"] = 0
+            state["in_cell"] = True
+            if is_sheet and state["cells"] > MAX_ROW_CELLS:
+                raise WorkbookTooLarge("A row of the workbook has too many cells to read.")
+
+    def end(name: str) -> None:
+        if name.rsplit(" ", 1)[-1] == cell_tag:
+            state["in_cell"] = False
+
+    def text(data: str) -> None:
+        if state["in_cell"]:
+            state["chars"] += len(data)
+            if state["chars"] > MAX_CELL_CHARS:
+                raise WorkbookTooLarge("A cell of the workbook is too large to read.")
+
+    def doctype(*_args: Any) -> None:
+        raise WorkbookTooLarge("The workbook declares a DOCTYPE, which is not accepted.")
+
+    parser = expat.ParserCreate(namespace_separator=" ")
+    parser.StartElementHandler = start
+    parser.EndElementHandler = end
+    parser.CharacterDataHandler = text
+    parser.StartDoctypeDeclHandler = doctype
+    try:
+        while chunk := stream.read(_SCAN_CHUNK):
+            parser.Parse(chunk, False)
+        parser.Parse(b"", True)
+    except expat.ExpatError:
+        return
+
+
+def _scan_workbook_shapes(archive: zipfile.ZipFile) -> None:
+    for info in archive.infolist():
+        if _is_sheet(info.filename):
+            row_tag, cell_tag, is_sheet = "row", "c", True
+        elif info.filename == "xl/sharedStrings.xml":
+            row_tag, cell_tag, is_sheet = "sst", "si", False  # one shared string is one "cell"
+        else:
+            continue
+        with archive.open(info) as stream:
+            _scan_part(stream, row_tag=row_tag, cell_tag=cell_tag, is_sheet=is_sheet)
+
+
 def _check_workbook_budget(data: bytes) -> None:
     try:
         archive = zipfile.ZipFile(io.BytesIO(data))
@@ -222,7 +303,7 @@ def _check_workbook_budget(data: bytes) -> None:
                 archive,
                 max_part_bytes=_MAX_SUPPORT_PART_BYTES,
                 max_total_bytes=_MAX_SUPPORT_PART_BYTES,
-                counted=lambda n: n.endswith((".xml", ".rels", ".bin")) and not _is_sheet(n) and not n.startswith("xl/media/"),
+                counted=_loaded_whole,
             )
             check_budget(
                 archive,
@@ -230,6 +311,7 @@ def _check_workbook_budget(data: bytes) -> None:
                 max_total_bytes=_MAX_SHEETS_BYTES,
                 counted=_is_sheet,
             )
+            _scan_workbook_shapes(archive)
         except ArchiveTooLarge as exc:
             raise WorkbookTooLarge(str(exc)) from exc
 

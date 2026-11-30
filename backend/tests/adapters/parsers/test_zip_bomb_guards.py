@@ -63,7 +63,7 @@ def test_docx_single_oversize_part_is_refused(tmp_path: Path) -> None:
 
 
 def test_docx_with_too_many_header_parts_is_refused(tmp_path: Path) -> None:
-    path = _bomb(tmp_path, headers=40, size=1000)
+    path = _bomb(tmp_path, headers=250, size=1000)
     with pytest.raises(DocxError, match="too large"):
         docx_text(path)
 
@@ -116,6 +116,72 @@ def _xlsx_bomb(tmp_path: Path, shared_strings_bytes: int = 0, sheets: int = 0, s
         for index in range(sheets):
             archive.writestr(f"xl/worksheets/sheet{index + 1}.xml", "<worksheet>" + "<row/>" * (sheet_bytes // 6) + "</worksheet>")
     return path
+
+
+def _sheet_xlsx(tmp_path: Path, sheet_xml_chunks, name: str = "sheet.xlsx") -> Path:
+    path = tmp_path / name
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
+        archive.writestr("[Content_Types].xml", "<Types/>")
+        archive.writestr("xl/workbook.xml", "<workbook/>")
+        with archive.open("xl/worksheets/sheet1.xml", "w", force_zip64=True) as handle:
+            for chunk in sheet_xml_chunks:
+                handle.write(chunk.encode())
+    return path
+
+
+def _one_huge_row(megabytes: int):
+    yield '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1">'
+    block = "<c><v>1</v></c>" * 65_536
+    for _ in range(megabytes * 1024 * 1024 // len(block) + 1):
+        yield block
+    yield "</row></sheetData></worksheet>"
+
+
+def test_xlsx_with_one_enormous_row_is_refused_with_bounded_memory(tmp_path: Path) -> None:
+    path = _sheet_xlsx(tmp_path, _one_huge_row(30))  # about 30 MiB of cells in one row, tiny on disk
+    assert path.stat().st_size < 200 * 1024
+    tracemalloc.start()
+    try:
+        output = ExcelParser().parse(path, "DOC-1", "RUN-1")
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert output["status"] == "failed" and output["warnings"][0]["code"] == "workbook_too_large"
+    assert peak < 200 * MIB
+    assert PipelineOrchestrationService._unreadable_halt(output)["code"] == "unreadable_document"
+    with pytest.raises(UnreadableContent, match="too large"):
+        document_content(path, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+def test_xlsx_with_one_enormous_cell_or_shared_string_is_refused(tmp_path: Path) -> None:
+    head = '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c t="inlineStr"><is><t>'
+    cell = _sheet_xlsx(tmp_path, [head, "A" * 100_000, "</t></is></c></row></sheetData></worksheet>"], "cell.xlsx")
+    assert ExcelParser().parse(cell, "DOC-1", "RUN-1")["warnings"][0]["code"] == "workbook_too_large"
+    shared = _xlsx_bomb(tmp_path, name="shared.xlsx")
+    with zipfile.ZipFile(shared, "a") as archive:
+        archive.writestr("xl/sharedStrings.xml", "<sst><si><t>" + "B" * 40_000 + "</t></si></sst>")
+    assert ExcelParser().parse(shared, "DOC-1", "RUN-1")["warnings"][0]["code"] == "workbook_too_large"
+
+
+def test_xlsx_at_excels_own_limits_still_parses(tmp_path: Path) -> None:
+    cells = "".join(f'<c r="A{i}"><v>1</v></c>' for i in range(1, 16_385))
+    ok_text = "x" * 32_767
+    sheet = ('<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'
+             f'<row r="1">{cells}</row><row r="2"><c t="inlineStr"><is><t>{ok_text}</t></is></c></row>'
+             "</sheetData></worksheet>")
+    path = _sheet_xlsx(tmp_path, [sheet], "limits.xlsx")
+    from backend.app.adapters.parsers.excel_parser import _check_workbook_budget
+
+    _check_workbook_budget(path.read_bytes())  # no refusal at exactly the limits
+
+
+def test_a_pivot_cache_does_not_count_against_the_support_budget(tmp_path: Path) -> None:
+    path = _xlsx_bomb(tmp_path, name="pivot.xlsx")
+    with zipfile.ZipFile(path, "a", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("xl/pivotCache/pivotCacheRecords1.xml", "<r>" + "<x/>" * (15 * MIB) + "</r>")  # 60 MiB, unread
+    from backend.app.adapters.parsers.excel_parser import _check_workbook_budget
+
+    _check_workbook_budget(path.read_bytes())
 
 
 def test_xlsx_with_a_huge_shared_strings_part_fails_as_too_large(tmp_path: Path) -> None:

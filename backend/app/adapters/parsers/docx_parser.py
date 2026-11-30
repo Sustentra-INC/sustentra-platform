@@ -25,7 +25,7 @@ PARSER_NAME = "docx_parser"
 _W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 _MAX_PART_BYTES = 8 * 1024 * 1024
 MAX_DOCX_TEXT_BYTES = 10 * 1024 * 1024  # uncompressed body, header and footer parts together
-_MAX_HEADER_FOOTER_PARTS = 24  # Word writes at most three of each per section
+_MAX_HEADER_FOOTER_PARTS = 200  # three of each per section; the byte budget is what stops a bomb
 
 
 class DocxError(ValueError):
