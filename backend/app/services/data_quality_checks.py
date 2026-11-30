@@ -18,6 +18,9 @@ the documents and says what to look at. The numbers are unchanged by it.
 - Q-003 Revised bill: a bill that says it replaces an earlier one (its reference is on the record),
   while that earlier bill is also in the evidence (``revised_bill_replaces_earlier``). The finding
   suggests marking the earlier bill as superseded; the reviewer decides, nothing is marked here.
+- Q-003 Undated duplicates (BE-15c): two bills in different documents with no service period at all, for the same
+  facility and source, with the same quantity and unit and no account, meter or invoice number that tells them
+  apart (``duplicate_counting_risk`` with ``detail.undated``).
 - N-003 Period normalization: a bill with no service period, counted in full
   (``date_missing``).
 
@@ -27,6 +30,7 @@ superseded decisions) and passes them in.
 
 from __future__ import annotations
 
+import hashlib
 import re
 from bisect import bisect_left, bisect_right
 from collections.abc import Iterator
@@ -70,6 +74,12 @@ class EvidenceRecord:
     meter: str | None = None  # the meter or line id the record was read under, when it has one
     page: int | None = None  # the page the quantity was read from, when known
     total_check: str | None = None  # a statement of account whose total differs from its invoices' (kept, flagged)
+    record_key: str = ""  # "<document id>:<record index>", as the Evidence schedule keys the record; "" = by label
+    rejected: bool = False  # the reviewer rejected this record's quantity: it counts nowhere
+
+
+def _key(record: EvidenceRecord) -> str:
+    return record.record_key or f"{record.document_id}:{record.label}"
 
 
 def _span(record: EvidenceRecord) -> tuple[date, date] | None:
@@ -95,15 +105,25 @@ def _source_name(record: EvidenceRecord) -> str:
 
 
 def _finding(check: str, trigger: str, severity: str, records: list[EvidenceRecord], message: str,
-             **detail: Any) -> dict[str, Any]:
+             pairs: list[tuple[EvidenceRecord, EvidenceRecord]] | None = None, **detail: Any) -> dict[str, Any]:
+    """``pairs``: for a duplicate or overlap, the two records each pair of it is about (BE-15c); they flag the
+    records, and ``id`` (a stable hash of the check, trigger and the sorted record keys) names the finding."""
+
     first = records[0]
-    return {
+    keys = sorted({_key(r) for r in records})
+    out: dict[str, Any] = {
+        "id": hashlib.sha256("|".join([check, trigger, *keys]).encode()).hexdigest()[:20],
         "check": check, "trigger": trigger, "severity": severity, "category": first.category,
         "facility": first.facility,
         "documents": list(dict.fromkeys(r.document_id for r in records)),
         "records": list(dict.fromkeys(r.label for r in records)),
+        "record_refs": [{"document_id": r.document_id, "record_key": _key(r), "label": r.label}
+                        for r in {_key(r): r for r in records}.values()],
         "message": message, "detail": detail,
     }
+    if pairs is not None:
+        out["record_pairs"] = [[_key(a), _key(b)] for a, b in pairs]
+    return out
 
 
 # =========================================================================================
@@ -211,7 +231,7 @@ def _duplicates(records: list[EvidenceRecord]) -> tuple[list[dict[str, Any]], se
                         "Q-003", "duplicate_statement_in_same_file", "warning", [one, other],
                         f"{one.label} and {other.label} are the same statement printed twice in one file (same "
                         f"{_source_name(one)} dates, amounts and account): it may be counted twice. "
-                        "Check the file.", matching_records=2))
+                        "Check the file.", pairs=[(one, other)], matching_records=2))
     # Pairs of documents sharing records, with the records they share.
     shared: dict[tuple[str, str], list[tuple[EvidenceRecord, EvidenceRecord]]] = defaultdict(list)
     for group in by_key.values():
@@ -250,7 +270,7 @@ def _duplicates(records: list[EvidenceRecord]) -> tuple[list[dict[str, Any]], se
                        "it may be counted twice. Mark one as a duplicate on the Evidence screen if so.")
         severity = "review" if trigger == "duplicate_period_amount_with_different_invoice_id" else "warning"
         out.append(_finding("Q-003", trigger, severity, [r for pair in matches for r in pair], message,
-                            matching_records=len(matches)))
+                            pairs=matches, matching_records=len(matches)))
     return out, pairs
 
 
@@ -365,9 +385,137 @@ def _overlaps(groups: dict[tuple[str, str, str | None], list[EvidenceRecord]],
                     message = (f"{a.label} and {b.label} both cover {start} to {end} ({days} days) for "
                                f"{_source_name(a)}: those days are counted twice. If one bill replaces or repeats "
                                "the other, mark it as superseded or a duplicate.")
-                out.append(_finding("Q-004", trigger, severity, [a, b], message, overlap_days=days,
+                out.append(_finding("Q-004", trigger, severity, [a, b], message, pairs=[(a, b)], overlap_days=days,
                                     overlap_start=start, overlap_end=end))
     return out
+
+
+def _told_apart(a: EvidenceRecord, b: EvidenceRecord) -> bool:
+    """Two records that each name an account, a meter or an invoice and name a different one: separate bills."""
+
+    if a.account and b.account and not same_number(a.account, b.account):
+        return True
+    if a.meter and b.meter and a.meter.strip().lower() != b.meter.strip().lower():
+        return True
+    return bool(a.bill_ids and b.bill_ids and not set(a.bill_ids) & set(b.bill_ids))
+
+
+def _undated_duplicates(records: list[EvidenceRecord]) -> list[dict[str, Any]]:
+    """Bills with no service period at all are never compared by their dates. Two of them, in different documents,
+    for the same facility and source, with the same non-zero quantity and unit, and nothing (account, meter,
+    invoice or statement number) that tells them apart, may be one bill counted twice. Only bills (a dated purchase
+    or a log's rows are not): equal quantities in one log are ordinary. A run of three or more is chained in a
+    stable order (first-second, second-third), so the pairs stay few however many copies there are."""
+
+    groups: dict[tuple[Any, ...], list[EvidenceRecord]] = defaultdict(list)
+    for r in records:
+        if not r.periodic or r.start is not None or r.end is not None:
+            continue
+        if all(a is None or a == 0 for a in r.amounts):
+            continue
+        amounts = tuple(None if a is None else round(a, 6) for a in r.amounts)
+        groups[(r.category, r.facility.lower(), (r.item or "").lower(), amounts, (r.unit or "").lower())].append(r)
+    out: list[dict[str, Any]] = []
+    for group in groups.values():
+        ordered = sorted(group, key=lambda r: (r.document_id, _key(r)))
+        for i, a in enumerate(ordered):
+            b = next((x for x in ordered[i + 1:] if x.document_id != a.document_id and not _told_apart(a, x)), None)
+            if b is None:
+                continue
+            message = (f"{a.label} and {b.label} give no service period, and have the same {_source_name(a)} "
+                       "quantity and unit: they may be one bill uploaded twice, counted twice. Mark one as a "
+                       "duplicate if so, or say they are separate bills.")
+            out.append(_finding("Q-003", "duplicate_counting_risk", "review", [a, b], message, pairs=[(a, b)],
+                                undated=True, matching_records=1))
+    return out
+
+
+# =========================================================================================
+# BE-15c: flags on the records, resolutions, open items
+# =========================================================================================
+DUPLICATE_TRIGGERS = frozenset({
+    "duplicate_counting_risk", "same_document_reuploaded_with_different_file_name",
+    "duplicate_period_amount_with_different_invoice_id", "duplicate_statement_in_same_file"})
+OVERLAP_TRIGGERS = frozenset({"overlap_same_source_different_document_id", "overlapping_period"})
+RESOLUTIONS = ("not_duplicate", "separate_meters")  # a resolution that clears the finding ("reopen" removes it)
+
+
+def is_flagged(finding: dict[str, Any]) -> bool:
+    """A duplicate or overlap finding: it flags its records and can be resolved."""
+
+    return "record_pairs" in finding
+
+
+def _signature(finding: dict[str, Any], by_key: dict[str, EvidenceRecord]) -> str:
+    """What the finding is about, as the records now read: a resolution made on other values is stale."""
+
+    parts: list[str] = []
+    for ref in sorted(finding["record_refs"], key=lambda r: r["record_key"]):
+        r = by_key.get(ref["record_key"])
+        if r is None:
+            parts.append(ref["record_key"])
+            continue
+        parts.append(repr((ref["record_key"], r.start, r.end, r.amounts, (r.unit or "").lower(), r.account, r.meter,
+                           r.bill_ids, r.facility.lower(), (r.item or "").lower())))
+    return hashlib.sha256("\n".join(parts).encode()).hexdigest()[:20]
+
+
+def signature_of(finding: dict[str, Any], records: list[EvidenceRecord]) -> str:
+    return _signature(finding, {_key(r): r for r in records})
+
+
+def _apply_resolutions(findings: list[dict[str, Any]], records: list[EvidenceRecord],
+                       resolutions: dict[str, dict[str, Any]] | None) -> None:
+    """Sets ``resolved`` (who, when, which resolution, why; None when open), ``stale_resolution`` (a resolution made
+    on records that have since changed: the finding is open again), ``settled`` (a record of the pair was rejected, so
+    it counts nowhere and the pair is no risk) and ``open`` (the finding keeps its category from being complete) on
+    each duplicate or overlap finding. Nothing here sets a record aside or changes a number."""
+
+    by_key = {_key(r): r for r in records}
+    for f in findings:
+        if not is_flagged(f):
+            continue
+        f["resolved"], f["open"], f["signature"] = None, False, _signature(f, by_key)
+        if any(by_key[ref["record_key"]].rejected for ref in f["record_refs"] if ref["record_key"] in by_key):
+            f["settled"] = "record_rejected"
+            continue
+        stored = (resolutions or {}).get(f["id"])
+        if stored and stored.get("resolution") in RESOLUTIONS:
+            note = {"by": stored.get("by"), "at": stored.get("at"), "resolution": stored["resolution"],
+                    "reason": stored.get("reason")}
+            if stored.get("signature") == f["signature"]:
+                f["resolved"] = note
+                continue
+            f["stale_resolution"] = note
+        # Every possible duplicate holds its category; an overlap of different accounts only when it is a warning.
+        f["open"] = f["trigger"] in DUPLICATE_TRIGGERS or f["severity"] == "warning"
+
+
+def flags_by_record(findings: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    """record key -> the flags on that record: ``possible_duplicate_of`` or ``overlaps_with``, with the other
+    record's key, document and label and the reason, and whether the pair is resolved or still open."""
+
+    out: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for f in findings:
+        if not is_flagged(f) or f.get("settled"):
+            continue
+        refs = {r["record_key"]: r for r in f["record_refs"]}
+        name = "possible_duplicate_of" if f["trigger"] in DUPLICATE_TRIGGERS else "overlaps_with"
+        for a, b in f["record_pairs"]:
+            for mine, other in ((a, b), (b, a)):
+                out[mine].append({
+                    "finding_id": f["id"], "flag": name, "trigger": f["trigger"], "severity": f["severity"],
+                    "other_record_key": other, "other_document_id": refs[other]["document_id"],
+                    "other_label": refs[other]["label"], "reason": f["message"],
+                    "resolved": f["resolved"], "open": f["open"]})
+    return dict(out)
+
+
+def open_items(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """One ``needs_input`` entry per unresolved possible duplicate: its category is never shown as complete."""
+
+    return [{"kind": "possible_double_count", "key": f["id"], "finding_id": f["id"], "category": f["category"],
+             "message": f["message"]} for f in findings if f.get("open")]
 
 
 # =========================================================================================
@@ -403,8 +551,10 @@ def _cutoff(records: list[EvidenceRecord], period: tuple[date, date] | None) -> 
 # =========================================================================================
 # Public
 # =========================================================================================
-def run_checks(records: list[EvidenceRecord], period: tuple[date | None, date | None]) -> list[dict[str, Any]]:
-    """Every finding, warnings first."""
+def run_checks(records: list[EvidenceRecord], period: tuple[date | None, date | None],
+               resolutions: dict[str, dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+    """Every finding, warnings first. ``resolutions``: the user's resolutions of duplicate and overlap findings,
+    by finding id (``{resolution, reason, by, at, signature}``)."""
 
     reporting = (period[0], period[1]) if period[0] is not None and period[1] is not None else None
     periodic: dict[tuple[str, str, str | None], list[EvidenceRecord]] = defaultdict(list)
@@ -415,10 +565,13 @@ def run_checks(records: list[EvidenceRecord], period: tuple[date | None, date | 
     revisions, revision_pairs = _revisions(records)
     findings = [
         *duplicates,
+        *_undated_duplicates(records),
         *revisions,
         *_overlaps(periodic, duplicate_pairs | revision_pairs),
         *(_completeness(periodic, reporting) if reporting else []),
         *_cutoff(records, reporting),
     ]
     order = {"warning": 0, "review": 1, "info": 2}
-    return sorted(findings, key=lambda f: order[f["severity"]])
+    findings = sorted(findings, key=lambda f: order[f["severity"]])
+    _apply_resolutions(findings, records, resolutions)
+    return findings

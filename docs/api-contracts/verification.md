@@ -28,13 +28,13 @@ The engagement's emissions recalculated from the **reviewed** evidence. This is 
 | `scope_totals` | object | `scope1`, `scope2_location`, `scope2_market`, each `null` or `{total_co2e, mass_t, co2e_t, biogenic_co2_t, categories}` |
 | `tolerance_pct` | number | 5.0 |
 | `comparisons` | array | reported vs recalculated, below |
-| `needs_input` | array | engagement inputs still missing (grid region, fuel, refrigerant GWP, steam heat content, vehicle groups ...) |
+| `needs_input` | array | engagement inputs still missing (grid region, fuel, refrigerant GWP, steam heat content, vehicle groups ...), and each unresolved possible duplicate (`kind: "possible_double_count"`, `key` and `finding_id` the finding's id, `category`, `message`): its category is never shown as complete |
 | `awaiting_review` | array | values that must be reviewed before they count |
 | `excluded` | array | records left out, with a `reason` |
 | `not_recalculated` | string[] | sources the tool does not recalculate |
 | `documents_considered`, `documents_reviewed` | int | |
 | `uncounted_values` | object | accepted values whose document is on no calculation line (`accepted_records`, `documents`, `by_category`, `general_documents`, `excluded`) |
-| `quality_checks` | array | missing months, duplicates, overlaps, revised bills |
+| `quality_checks` | array | missing months, duplicates, overlaps, revised bills. Each finding has `id`, `record_refs[]` and (BE-15c) the duplicate and overlap findings also `record_pairs`, `signature`, `resolved`, `open`; see [Possible duplicates and overlaps](#possible-duplicates-and-overlaps) |
 | `rollup` | object | the roll-up with `final_outputs` |
 | `calculation_lines` | array | one per calculation line, with totals, `flags`, `counts_toward`, `inputs_incomplete`, `decisions`. A stationary line's `results` also carries `share_adjusted` (below) |
 | `calculation_unplaced` | array | records that could not be placed on a line |
@@ -96,8 +96,8 @@ The line's schedule: every value on it by month, with its rows, coverage and his
 | `reporting_period` | `{start, end}` | |
 | `coverage` | array | months covered / missing |
 | `identifiers`, `identifier_groups` | arrays | account and meter numbers seen on the line's documents |
-| `values` | array | `{service_period_start, service_period_end, days, quantity, unit, document_id, file_name, page, candidate_id, decided_by, decided_at, decision, waiting_on, rejected_fields}`; `decision` is `accepted`, `edited`, `rejected`, `needs_more_evidence`, `not_reviewed` or `awaiting_other_fields` |
-| `rows` | array | one per record: `record_key`, `record_index`, `accepted`, `date`, `file_name`, `cells`, ... |
+| `values` | array | `{record_key, service_period_start, service_period_end, days, quantity, unit, document_id, file_name, page, candidate_id, decided_by, decided_at, decision, waiting_on, rejected_fields}`; `decision` is `accepted`, `edited`, `rejected`, `needs_more_evidence`, `not_reviewed` or `awaiting_other_fields`. A record that may be counted twice also has `quality[]` (BE-15c) |
+| `rows` | array | one per record: `record_key`, `record_index`, `accepted`, `date`, `file_name`, `cells`, ... A record that may be counted twice also has `quality[]` (BE-15c) |
 | `columns` | array | the extra columns to show |
 | `activity_quantity_note` | string or null | |
 | `history` | array | newest first, `{action, actor_name, at, field, value, unit, file_name, page, ...}` |
@@ -157,3 +157,40 @@ Audit: `calc_line_decision` with `line_key`, `target`, `id`, `side`, `action`, `
 Every current decision, and the orphaned ones (the line was deleted or renamed: kept, reported, never applied to another line).
 
 - Who: readers. Response `200`: `{ "decisions": [ { "line_key": "…", "target": "input", "id": "…", "side": "company", "suggestion": null, "decision": { … }, "history": [], "value_history": [] } ], "orphaned_decisions": [ ] }`
+
+
+## Possible duplicates and overlaps
+
+Two bills that may be one bill counted twice (or cover the same days) are **flagged on the records**, and stay open until the user resolves them. Claire's rule: the system highlights them, the user decides. Nothing is dropped automatically and no number changes: a record counts only when its quantity is accepted, so two accepted copies both count until the user acts.
+
+**Detection** (per facility and fuel, over every document the engagement has): the same or overlapping service periods (2 days or more), the same account or meter, the same quantity (formula library Q-003 and Q-004), and, new in BE-15c, **undated pairs**: two bills in different documents with no service period at all, for the same facility and fuel, the same non-zero quantity and unit, and no account, meter, invoice or statement number that tells them apart (`Q-003 duplicate_counting_risk`, `detail.undated: true`, severity `review`). Another engagement's, or another organization's, records are never paired.
+
+**The finding** (`recalculation.quality_checks[]`) gains, for every finding, `id` (a stable hash of the check, trigger and the sorted record keys) and `record_refs[] {document_id, record_key, label}`. A duplicate or overlap finding (`Q-003`, `Q-004`; not the revised-bill suggestion) also has:
+
+| Field | Type | Notes |
+|---|---|---|
+| `record_pairs` | `[[record_key, record_key], ...]` | the pairs it is about; `record_key` is `<document id>:<record index>` (index 0 when the document has one record), the same as `rows[].record_key` |
+| `signature` | string | what the finding is about, as the records now read (dates, quantity, unit, account, meter, invoice) |
+| `open` | bool | it keeps its category from being complete. True for every possible duplicate, and for an overlap of severity `warning`; false once resolved or settled. An overlap on different accounts (severity `review`) is shown but not open |
+| `resolved` | object or null | `{by, at, resolution, reason}` once the user resolved it |
+| `stale_resolution` | object (optional) | a resolution made on records that have since changed: the finding is open again |
+| `settled` | `"record_rejected"` (optional) | a record of the pair was rejected, so it counts nowhere: the pair is no risk (not open, no flags) |
+
+**On each record** (Data Point Review: schedule `rows[]` and `values[]`; calculation line records: `calculation_lines[].step1.rows[]` and the trace's `inputs["activity.total"].rows[]`) a flagged record has `quality[]`, present only on a flagged record:
+
+`{ "finding_id": "…", "flag": "possible_duplicate_of" | "overlaps_with", "trigger": "…", "severity": "warning", "other_record_key": "DOC-2:0", "other_document_id": "DOC-2", "other_label": "bill-2.pdf", "reason": "<the sentence>", "resolved": null, "open": true }`
+
+A resolved flag stays on the records with `resolved` filled and `open: false`.
+
+**Completeness.** While a pair is open, `needs_input` has `{kind: "possible_double_count", key: <finding id>, finding_id, category, message}`, its category's roll-up source is `partial` with `open_items` counting it, and every comparison that reads it says `inputs_incomplete`. Resolving the pair, rejecting one of its records, or marking one of its documents a duplicate, withdrawn or superseded removes the open item.
+
+### POST /api/v1/engagements/{engagement_id}/quality-findings/{finding_id}/resolve  `[merging]`
+
+- Who: writers (`org_admin`, `org_member`) on an open engagement. A provider admin gets `403`, another organization's engagement `404`, an archived engagement `409`; a client user is refused as on every route that is not the portal's.
+- Body (unknown fields rejected): `{ "resolution": "not_duplicate", "reason": "Two meters on one site" }`. `resolution` is `not_duplicate` or `separate_meters` (the pair is closed: both records count if both are accepted) or `reopen` (takes a resolution back). `reason` (max 2000) is required for the first two (`422`).
+- Response `200`: `{ "finding_id": "…", "resolution": "not_duplicate", "resolved": { "by": "Ana Reyes", "at": "2026-11-30T14:03:07.123Z", "resolution": "not_duplicate", "reason": "…" } }` (`resolved` is `null` for `reopen`). Who and when come from the session.
+- Errors: `404 finding_not_found` (no duplicate or overlap finding with this id now: it may have changed, reload), `409` when one of the records was rejected (nothing to resolve), `422`.
+- To count only one of the two: reject the value (the review actions), or mark the document a duplicate, withdrawn or superseded (the Evidence document decision). The finding then goes away on its own.
+- The resolution is stored as a `workpaper_items` row (kind `quality_resolution`, migration 0049; never in the generic list) and read back against the finding's `signature`. Audit: `quality_finding_resolved` with `finding_id`, `resolution`, `category`, `trigger` (never the reason).
+- Idempotency: the latest resolution of a finding wins.
+- UI notes: show the flag on both records with its `reason` and a link to the other record (`other_record_key`); offer "Not a duplicate", "Separate meters" (each asks for a reason) and, once resolved, "Reopen".
