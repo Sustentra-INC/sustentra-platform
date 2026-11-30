@@ -33,7 +33,9 @@ from backend.app.reference.emission_factor_loader import (
     default_emission_factor_reference,
     emission_factor_sources,
 )
-from backend.app.services import calc_line_review, consolidation_basis, emissions_rollup, evidence_cache, methodology_gwp
+from backend.app.services import (
+    calc_line_review, comment_service, consolidation_basis, emissions_rollup, evidence_cache, methodology_gwp,
+)
 from backend.app.services import workpaper_export_service
 from backend.app.services import workpaper_item_service
 from backend.app.services import workpaper_copy_service
@@ -150,7 +152,9 @@ async def get_line_trace(
     (``decision``) and any AI suggestion. ``decisions`` says which were applied and which not, and why."""
 
     engagement = await _visible(db, engagement_id, user)
+    stamp = await _service().cache_stamp(db, engagement)  # before the run: BE-11j keeps its boxes under it
     result = await traced_recalculation(db, engagement, user)
+    await comment_service.remember_box_index(db, engagement, user, stamp, result)
     line = next((ln for ln in result.get("calculation_lines", []) if ln.get("key") == line_key), None)
     if line is None:
         raise HTTPException(status_code=404, detail="No such calculation line.")
@@ -158,6 +162,9 @@ async def get_line_trace(
     if trace:
         events = await calc_line_review.current(db, engagement["id"], line_key)
         trace = calc_line_review.with_decisions(trace, calc_line_review.records_of(events))
+        # BE-11j: how many live notes each box has (one query for the line; counts only, never a note's text)
+        counts = await comment_service.box_note_counts(db, engagement["id"], line_key)
+        trace = comment_service.with_note_counts(trace, line_key, counts)
     out = {"line_key": line_key, "trace": trace}
     if line.get("decisions"):
         out["decisions"] = line["decisions"]

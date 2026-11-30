@@ -15,7 +15,7 @@ from backend.app.api import engagements as engagements_api
 from backend.app.api.s1_access import s1_writer
 from backend.app.core.auth import CurrentUser
 from backend.app.main import app
-from backend.app.services import calc_line_review
+from backend.app.services import calc_line_review, comment_service
 from backend.app.services.review_field import ReviewConflict
 from backend.tests.api.conftest import ORG_A, ORG_B
 from backend.tests.api.test_recalculation import ENGAGEMENT, wired  # noqa: F401 - the fixture
@@ -81,6 +81,11 @@ def rows(monkeypatch: pytest.MonkeyPatch, wired: FakeStore) -> Rows:  # noqa: F8
     monkeypatch.setattr(calc_line_review, "append", store.append)
     monkeypatch.setattr(calc_line_review, "lock", store.lock)
     monkeypatch.setattr(review_api, "write_audit_event", store.audit_event)
+
+    async def no_notes(db: Any, engagement_id: Any, line_key: str) -> dict[str, int]:  # BE-11j: no database here
+        return {}
+
+    monkeypatch.setattr(comment_service, "box_note_counts", no_notes)
     return store
 
 
