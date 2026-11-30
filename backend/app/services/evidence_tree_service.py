@@ -380,7 +380,8 @@ class EvidenceTreeService:
         summary_superseded = superseded_rows.get(cl.BLOCK_SUMMARY, [])
         for row in summary_superseded:
             row["folder_id"] = cl.document_folder((decisions or {}).get(row["document_id"]), folder_ids)
-        supporting_targets = [*(ln.key for ln in shown_lines), *cl.GENERAL_TARGETS, cl.SUPPORTING_UNASSIGNED]
+        supporting_targets = [*(ln.key for ln in shown_lines), *cl.GENERAL_TARGETS, cl.SUPPORTING_UNASSIGNED,
+                              cl.CLIENT_UPLOADS]
         return {
             "blocks": {
                 "summary": summary, "summary_counts": counts_of([cl.BLOCK_SUMMARY]),
@@ -396,6 +397,14 @@ class EvidenceTreeService:
                                "unassigned_counts": counts_of([cl.SUPPORTING_UNASSIGNED]),
                                "unassigned_pendingFromRequests": pending_of([cl.SUPPORTING_UNASSIGNED]),
                                "unassigned_superseded": superseded_rows.get(cl.SUPPORTING_UNASSIGNED, []),
+                               # BE-8: "Uploaded by client": a fixed folder like General; what the client uploads
+                               # through the portal is filed here and feeds no calculation until it is moved.
+                               "client_uploads": {"key": cl.CLIENT_UPLOADS, "label": cl.CLIENT_UPLOADS_LABEL,
+                                                  "kind": "client_uploads", "feedsCalculation": False,
+                                                  "counts": counts_of([cl.CLIENT_UPLOADS]),
+                                                  "pendingFromRequests": pending_of([cl.CLIENT_UPLOADS]),
+                                                  "documents": documents(cl.CLIENT_UPLOADS),
+                                                  "supersededDocuments": superseded_rows.get(cl.CLIENT_UPLOADS, [])},
                                "pendingFromRequests": pending_of(supporting_targets)},
             },
             "facilities": [{"facility_id": cl.facility_anchor_id(f), "name": f.get("name"),
@@ -458,6 +467,7 @@ class EvidenceTreeService:
         families = {cl.record_family(r.canonical_type_id) for r in records}
         return {
             "document_id": doc.document_id, "file_name": doc.document.get("file_name"),
+            "uploaded_by_client": bool(doc.document.get("uploaded_by_client")),  # BE-8: came through the portal
             "period_start": min(starts).isoformat() if starts else None,
             "period_end": max(ends).isoformat() if ends else None,
             "facility_id": facility_id, "facility_name": facility_name,

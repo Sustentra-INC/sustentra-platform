@@ -49,6 +49,7 @@ class DocumentUploadService:
         org_id: str | None = None,
         batch_id: str | None = None,
         client_upload_id: str | None = None,
+        uploaded_by_client: bool = False,
     ) -> dict:
         self._require_non_empty(engagement_id, "engagement_id")
         self._require_non_empty(file_name, "file_name")
@@ -83,6 +84,7 @@ class DocumentUploadService:
             org_id=org_id,
             batch_id=batch_id,
             client_upload_id=client_upload_id,
+            uploaded_by_client=uploaded_by_client,
         )
         return self._document_repository.save(model.model_dump())
 

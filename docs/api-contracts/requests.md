@@ -2,7 +2,7 @@
 
 Requests to the client ("please send the August gas bill"): raising, sending, resolving, withdrawing, the Requests tree and its categories, threads and replies with files, and saving or replacing a reply's file into Supporting documents.
 
-Tags: `[live on staging]` is in the code on staging (request threads and replies, PR #395, and save or replace a reply file, PR #397, both merged). The client portal that lets the client reply is `[coming]`, see [Client portal](#client-portal--coming).
+Tags: `[live on staging]` is in the code on staging (request threads and replies, PR #395, and save or replace a reply file, PR #397, both merged). The client portal that lets the client reply is `[merging: PR #399]`, see [client-portal.md](client-portal.md).
 
 Conventions:
 
@@ -112,7 +112,7 @@ Send drafts together as one numbered request. All or nothing.
 
   The number is the engagement's highest number plus one, taken under a lock, so two people sending at once get different numbers.
 - Errors: `404 There is no request '<id>' in this engagement, so nothing was sent. Reload the page to see the current requests.`, `409` sentence (one of them was already sent or is withdrawn: `'<label>' was already sent in request 2, so nothing was sent.`), `422` sentence (`lineNumbers: ...`), `422` validation array (duplicate ids).
-- Side effects: audit `request_sent` (`request_number`, `ask_ids`, `count`). **This records the request as sent; it sends no email** (the client portal `[coming]` is what shows it to the client).
+- Side effects: audit `request_sent` (`request_number`, `ask_ids`, `count`). **This records the request as sent; it sends no email** (the client portal, [client-portal.md](client-portal.md), is what shows it to the client).
 - Idempotency: **not idempotent**. A second call fails with `409` (already sent) and does not renumber, so a double click is safe, but never retry a send blindly after a network error: reload the requests first.
 
 ## POST /api/v1/engagements/{engagement_id}/requests/{ask_id}/resolve  `[live on staging]`
@@ -361,6 +361,6 @@ Additive fields on `GET /api/v1/engagements/{engagement_id}/evidence-tree` (exis
 
 ---
 
-## Client portal  `[coming]`
+## Client portal  `[merging: PR #399]`
 
-The client portal (a `client` role that sees only its own requests, replies and files) is still being built. Routes and shapes will be added here when it merges. Until then, `author_kind` on replies is `team` and the replies routes are for the team only.
+The client portal is documented in [client-portal.md](client-portal.md). Clients see only requests that were sent, reply with `author_kind: client`, and cannot reply to a withdrawn request (`409 request_withdrawn`).

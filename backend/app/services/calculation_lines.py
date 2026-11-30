@@ -50,6 +50,8 @@ from backend.app.services.thermal_extractor import thermal_kind
 BLOCK_SUMMARY = "block:summary"  # Block 1: Summary documents and workbook
 BLOCK_UNASSIGNED = "block:unassigned"  # Block 2: Unassigned documents
 SUPPORTING_UNASSIGNED = "supporting:unassigned"  # Block 3: Unassigned supporting evidence
+CLIENT_UPLOADS = "supporting:client_uploads"  # BE-8: "Uploaded by client" (Supporting documents), like a General folder
+CLIENT_UPLOADS_LABEL = "Uploaded by client"
 ALL_PLACES = "*"  # a move's ``from`` that means every place the document is in (see ``apply_placements``)
 
 SCOPES: tuple[tuple[str, str], ...] = (("s1", "Scope 1"), ("s2", "Scope 2"), ("biogenic", "Biogenic"))
@@ -77,7 +79,7 @@ def general_target(category: str) -> str:
 
 
 GENERAL_TARGETS = frozenset(general_target(key) for key, _, _ in CATEGORIES)
-FIXED_TARGETS = frozenset({BLOCK_SUMMARY, BLOCK_UNASSIGNED, SUPPORTING_UNASSIGNED}) | GENERAL_TARGETS
+FIXED_TARGETS = frozenset({BLOCK_SUMMARY, BLOCK_UNASSIGNED, SUPPORTING_UNASSIGNED, CLIENT_UPLOADS}) | GENERAL_TARGETS
 CATEGORY_LABEL = {key: label for key, label, _ in CATEGORIES}
 CATEGORY_SCOPE = {key: scope for key, _, scope in CATEGORIES}
 ANCHOR_KINDS = ("facility", "vehicle_group", "company")

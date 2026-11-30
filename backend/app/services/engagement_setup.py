@@ -93,7 +93,7 @@ def _pick_id(entry: dict[str, Any], seen: set[str], code: str) -> str:
 def _comparable(entry: dict[str, Any]) -> dict[str, Any]:
     """An entry without its empty values and the derived flag, for 'is it unchanged'."""
 
-    return {k: v for k, v in entry.items() if k != "initialsDerived" and v is not None and v != ""}
+    return {k: v for k, v in entry.items() if k not in ("initialsDerived", "portal") and v is not None and v != ""}
 
 
 def _stored_match(entry: dict[str, Any], stored: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
@@ -445,7 +445,7 @@ async def prepare_setup_settings(db: AsyncSession, settings: dict[str, Any], org
     if wanted:
         rows = await db.execute(
             text("SELECT id FROM users WHERE id = ANY(:ids) AND org_id = :org AND status = 'active' "
-                 "AND deleted_at IS NULL"),
+                 "AND role <> 'client' AND deleted_at IS NULL"),
             {"ids": list(wanted), "org": org_id},
         )
         if wanted - {r[0] for r in rows}:
