@@ -215,6 +215,9 @@ async def export_workpaper(
     engagement = await methodology_gwp.attach_choice(db, engagement)
     if recalculation.get("gwp_blocked"):  # the workpaper must not state numbers Results does not show
         raise HTTPException(status_code=409, detail=recalculation["gwp_blocked"])
+    if recalculation.get("period_blocked"):  # BE-15a
+        raise HTTPException(status_code=409, detail={"code": "reporting_period_required",
+                                                     "message": recalculation["period_blocked"]})
     register = service.evidence_register(str(engagement["id"]), visible)
     settings = get_settings()
     request_id = getattr(request.state, "request_id", None)

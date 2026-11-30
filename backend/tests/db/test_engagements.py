@@ -188,7 +188,8 @@ def test_create_and_update_are_audited_without_values() -> None:
     {"name": "Ok", "settings": {"password": "nope"}},
     {"name": "Ok", "settings": {"facilities": "x" * (70 * 1024)}},
     {"name": "Ok", "reporting_period_start": "2024-12-31", "reporting_period_end": "2024-01-01"},
-    {"name": "Ok", "org_id": str(ORG_B)},  # ignored field must not choose the owner
+    {"name": "Ok", "reporting_period_start": "2024-01-01", "reporting_period_end": "2024-12-31",
+     "org_id": str(ORG_B)},  # ignored field must not choose the owner
 ])
 def test_create_validation(body: dict) -> None:
     response = call("POST", BASE, body=body)
@@ -402,3 +403,68 @@ def test_the_tree_names_the_creator_even_for_a_deleted_user_and_a_non_ascii_name
     assert named()["Propane at the cannery"] == "Müller Käserei – Zürich"  # a deleted user is still named
     asyncio.run(_admin("UPDATE users SET full_name = NULL WHERE id = $1", A_MEMBER))
     assert named()["Propane at the cannery"] == "member@acme.test"
+
+
+# --- BE-15a: the reporting period is required (legacy-tolerant on update) ---------------------
+
+def _code(response: Any) -> Any:
+    return response.json()["detail"]["code"]
+
+
+@pytest.mark.parametrize("period", [
+    {},
+    {"reporting_period_start": "2024-01-01"},
+    {"reporting_period_end": "2024-12-31"},
+    {"reporting_period_start": None, "reporting_period_end": None},
+])
+def test_create_without_a_full_reporting_period_is_422(period: dict) -> None:
+    response = call("POST", BASE, body={"name": "No period", **period})
+    assert response.status_code == 422, response.text
+    assert _code(response) == "reporting_period_required"
+    assert asyncio.run(_admin("SELECT id FROM engagements")) == []
+
+
+def test_create_with_the_end_before_the_start_is_422() -> None:
+    response = call("POST", BASE, body={"name": "Backwards", "reporting_period_start": "2024-12-31",
+                                        "reporting_period_end": "2024-01-01"})
+    assert response.status_code == 422
+
+
+@pytest.mark.parametrize("field", ["reporting_period_start", "reporting_period_end"])
+def test_clearing_the_period_of_an_engagement_that_has_one_is_422(field: str) -> None:
+    created = create()
+    response = call("PATCH", f"{BASE}/{created['id']}", body={field: None})
+    assert response.status_code == 422, response.text
+    assert _code(response) == "reporting_period_required"
+    assert call("GET", f"{BASE}/{created['id']}").json()[field] == created[field]  # nothing was saved
+
+
+def test_the_end_before_the_start_on_update_is_422() -> None:
+    created = create()
+    response = call("PATCH", f"{BASE}/{created['id']}", body={"reporting_period_end": "2023-12-31"})
+    assert response.status_code == 422
+
+
+def test_changing_the_period_to_other_dates_works() -> None:
+    created = create()
+    response = call("PATCH", f"{BASE}/{created['id']}", body={"reporting_period_start": "2024-02-01"})
+    assert response.status_code == 200, response.text
+    assert response.json()["reporting_period_start"] == "2024-02-01"
+
+
+def test_a_legacy_engagement_without_a_period_still_saves_other_fields() -> None:
+    created = create()
+    asyncio.run(_admin("UPDATE engagements SET reporting_period_start = NULL, reporting_period_end = NULL"))
+    legacy = call("GET", f"{BASE}/{created['id']}")
+    assert legacy.status_code == 200 and legacy.json()["reporting_period_start"] is None
+    renamed = call("PATCH", f"{BASE}/{created['id']}", body={"name": "Renamed"})
+    assert renamed.status_code == 200, renamed.text
+    assert renamed.json()["name"] == "Renamed" and renamed.json()["reporting_period_end"] is None
+    # an unchanged null passes (as BE-1 treats unchanged values); the Setup form may send both back as they were
+    same = call("PATCH", f"{BASE}/{created['id']}", body={"client_name": "Acme 2", "reporting_period_start": None,
+                                                          "reporting_period_end": None})
+    assert same.status_code == 200, same.text
+    # and setting the period works
+    fixed = call("PATCH", f"{BASE}/{created['id']}", body={"reporting_period_start": "2024-01-01",
+                                                           "reporting_period_end": "2024-12-31"})
+    assert fixed.status_code == 200 and fixed.json()["reporting_period_end"] == "2024-12-31"

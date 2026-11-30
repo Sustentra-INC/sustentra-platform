@@ -22,6 +22,7 @@ The engagement's emissions recalculated from the **reviewed** evidence. This is 
 | `engagement_id` | string | |
 | `gwp_set`, `gwp_refrigerant_set` | string or null | the GWP set from Methodology review; `null` when blocked |
 | `gwp_row`, `gwp_refrigerant_row`, `gwp_info`, `gwp_horizon`, `gwp_label`, `gwp_source` | various | how the GWP set was applied |
+| `period_blocked` | string or null | BE-15a: a sentence when the engagement has no reporting period (an old one; Setup now requires it). Then nothing is totalled: top-level `status` is `"reporting_period_missing"` (the key is absent otherwise), every `categories` value and `scope_totals` value is `null`, every `comparisons[]` row is `not_recalculated` with `inputs_incomplete: true` (never `within_tolerance`), every `rollup.categories[]` has `open_items > 0` and every `rollup.final_outputs[]` is `incomplete` with `reason: "reporting_period_missing"`, and `needs_input[]` has `{kind: "reporting_period", key: "reporting_period", message}`. `calculation_lines[]` still list their records and are `inputs_incomplete: true`. The flag `no_reporting_period` no longer occurs. Set the period in Setup and the next call is calculated again |
 | `gwp_blocked` | string or null | a sentence when Methodology review chose a set the data cannot calculate. When set, nothing is calculated and the Excel export refuses (`409`) |
 | `reporting_period` | `{start, end}` | dates or null |
 | `categories` | object | per emission category result (`stationary_combustion`, `mobile_combustion`, `fugitive_refrigerants`, `purchased_electricity_location_based`, `purchased_electricity_market_based`, steam, heating ...) or `null` |
@@ -92,7 +93,7 @@ The line's schedule: every value on it by month, with its rows, coverage and his
 |---|---|---|
 | `line` | object | as `lines[]` in the evidence tree |
 | `calculated` | bool | the recalculation counts this line |
-| `calculation_blocked` | string or null | the GWP-blocked sentence |
+| `calculation_blocked` | string or null | the GWP-blocked sentence, or the `period_blocked` sentence (BE-15a) |
 | `reporting_period` | `{start, end}` | |
 | `coverage` | array | months covered / missing |
 | `identifiers`, `identifier_groups` | arrays | account and meter numbers seen on the line's documents |

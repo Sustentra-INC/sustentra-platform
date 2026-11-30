@@ -785,7 +785,7 @@ Every `flags` code a line can carry:
 | `fuel_auto_matched` | The EPA fuel was matched from the extracted fuel code without a choice. |
 | `diesel_matched_to_distillate_fuel_oil_no_2` | Stationary diesel was matched to Distillate Fuel Oil No. 2. |
 | `prorated_to_reporting_period` | A record's service period runs past the reporting period; only its share inside counts. |
-| `no_reporting_period` | The engagement has no reporting period, so records count in full. |
+| `no_reporting_period` | Retired (BE-15a): with no reporting period the recalculation now returns `period_blocked` and no totals, so this flag no longer occurs. |
 | `no_service_period` | A record has no service period, so it counts in full. |
 | `service_period_reversed` | A record's service period ends before it starts, so it counts in full. |
 | `unit_converted` | The quantity was converted to the factor's unit (Step 2). |

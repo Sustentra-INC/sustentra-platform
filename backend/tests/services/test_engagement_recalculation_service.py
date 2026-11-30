@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any
 
@@ -310,6 +311,38 @@ def test_bills_spanning_the_reporting_period_are_prorated() -> None:
     line = result["categories"]["stationary_combustion"]["lines"][0]
     assert line["mass_t"]["CO2"] == pytest.approx(3100 * 18 / 31 * 53.06 / 1000)
     assert "prorated_to_reporting_period" in line["flags"]
+
+
+# --- BE-15a: no reporting period, no totals -------------------------------------------------
+def test_without_a_reporting_period_no_total_looks_complete() -> None:
+    store = FakeStore()
+    store.add_document("JAN", "CT-S1-FUELQTY", [_gas(1000)])
+    engagement = _engagement(recalculation={"reported": {"scope1_total": 53.06, "stationary_combustion_total": 53.06}})
+    engagement["reporting_period_start"] = engagement["reporting_period_end"] = None
+    result = _service(store).recalculate(engagement, _own)
+
+    assert result["period_blocked"] and result["status"] == "reporting_period_missing"
+    item = next(n for n in result["needs_input"] if n["kind"] == "reporting_period")
+    assert item["key"] == "reporting_period" and item["message"] == result["period_blocked"]
+    assert all(v is None for v in result["categories"].values())
+    assert all(v is None for v in result["scope_totals"].values())
+    assert all(c["status"] in ("not_recalculated", "not_in_scope") for c in result["comparisons"])
+    assert all(c["inputs_incomplete"] for c in result["comparisons"] if c["status"] != "not_in_scope")
+    assert all(c["open_items"] > 0 for c in result["rollup"]["categories"].values())
+    assert all(o["status"] in ("incomplete", "not_in_scope") for o in result["rollup"]["final_outputs"])
+    assert "within_tolerance" not in json.dumps(result)
+    assert not any("no_reporting_period" in json.dumps(ln) for ln in result["calculation_lines"])
+    assert any(ln["inputs_incomplete"] for ln in result["calculation_lines"])  # the lines are still there
+    assert result["calculation_lines"]
+
+
+def test_with_a_reporting_period_nothing_is_blocked() -> None:
+    store = FakeStore()
+    store.add_document("JAN", "CT-S1-FUELQTY", [_gas(1000)])
+    result = _service(store).recalculate(_engagement(), _own)
+    assert result["period_blocked"] is None and "status" not in result
+    assert not any(n["kind"] == "reporting_period" for n in result["needs_input"])
+    assert result["categories"]["stationary_combustion"] is not None
 
 
 # --- fuel matching -------------------------------------------------------------------------

@@ -108,6 +108,14 @@ def _check_period(start: date | None, end: date | None) -> None:
         raise ValueError("reporting_period_end must not be before reporting_period_start")
 
 
+PERIOD_REQUIRED_MESSAGE = "A reporting period (start and end date) is required."
+
+
+def _period_required() -> HTTPException:
+    return HTTPException(status_code=422, detail={"code": "reporting_period_required",
+                                                  "message": PERIOD_REQUIRED_MESSAGE})
+
+
 class EngagementCreate(BaseModel):
     name: str = Field(max_length=200)
     client_name: str | None = Field(default=None, max_length=200)
@@ -330,6 +338,8 @@ async def create_engagement(
     db: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> EngagementResponse:
     assert user.org_id is not None  # s1_writer excludes provider_admin
+    if payload.reporting_period_start is None or payload.reporting_period_end is None:
+        raise _period_required()  # BE-15a
     settings = await _prepare_settings(db, payload.settings, user.org_id)
     _give_group_ids(settings, None)
     row = await engagement_service.create_engagement(
@@ -383,6 +393,11 @@ async def update_engagement(
                 changes["settings"][kept_key] = kept
     start = changes.get("reporting_period_start", current["reporting_period_start"])
     end = changes.get("reporting_period_end", current["reporting_period_end"])
+    # BE-15a: legacy-tolerant, as BE-1. An old engagement with no period stays editable (an unchanged null passes);
+    # only clearing a period that is set is refused.
+    for field in ("reporting_period_start", "reporting_period_end"):
+        if field in changes and changes[field] is None and current[field] is not None:
+            raise _period_required()
     try:
         _check_period(start, end)
     except ValueError as exc:

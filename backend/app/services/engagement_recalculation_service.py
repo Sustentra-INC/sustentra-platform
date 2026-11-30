@@ -443,6 +443,10 @@ def rollup_category(canonical_type_id: str, energy_type: Any = None) -> str | No
             ELECTRICITY: "purchased_electricity"}.get(canonical_type_id)
 
 
+PERIOD_MISSING_MESSAGE = ("Not calculated: this engagement has no reporting period. Set the reporting period start "
+                          "and end in Setup; until then no total is shown as complete.")
+
+
 def _proration(start: Any, end: Any, period: tuple[date | None, date | None]) -> tuple[float, str | None]:
     """Share of a service period inside the reporting period (workbook: prorate to reporting year)."""
 
@@ -662,6 +666,9 @@ class EngagementRecalculationService:
 
         needs_input: list[dict[str, Any]] = []
         awaiting: list[dict[str, Any]] = []
+        period_blocked = None if period[0] is not None and period[1] is not None else PERIOD_MISSING_MESSAGE
+        if period_blocked:  # BE-15a: no totals without a reporting period; the lines still show their records
+            needs_input.append({"kind": "reporting_period", "key": "reporting_period", "message": period_blocked})
         if placement_unread:  # every category is partial, so every comparison reads "inputs incomplete"
             for number, source in enumerate(PLACEMENT_SOURCES):
                 needs_input.append({
@@ -770,7 +777,15 @@ class EngagementRecalculationService:
                     part.flags = sorted({*part.flags, *(f for line in part.lines for f in line.flags)})
 
         tolerance = materiality_tolerance(engagement.get("settings"))
-        open_items = Counter(str(item.get("category")) for item in needs_input + awaiting)
+
+        def count_open() -> Counter[str]:
+            counted = Counter(str(item.get("category")) for item in needs_input + awaiting)
+            if period_blocked:  # every category and scope is incomplete until a reporting period is set (BE-15a)
+                for source_key in rollup.SOURCE_BY_KEY:
+                    counted[source_key] += 1
+            return counted
+
+        open_items = count_open()
         # The calculation lines, then the reviewer's decisions on them into the categories (F3b): each category
         # is its lines plus the records on no line, so a decided line moves its category and every total after it.
         events = [e for e in line_decisions or [] if isinstance(e, Mapping) and e.get("line_key") is not None]
@@ -806,7 +821,7 @@ class EngagementRecalculationService:
             if answered:
                 needs_input[:] = [n for n in needs_input
                                   if not (n.get("kind") == "refrigerant_gwp" and n.get("key") in answered)]
-                open_items = Counter(str(item.get("category")) for item in needs_input + awaiting)
+                open_items = count_open()
                 for ln in built.lines:
                     if ln.get("counts_toward") == "fugitive":
                         ln["inputs_incomplete"] = open_items.get("fugitive_refrigerants", 0) > 0
@@ -819,10 +834,16 @@ class EngagementRecalculationService:
             if any(n.get("kind") == "steam_heat_content" and n.get("key") in answered_steam for n in needs_input):
                 needs_input[:] = [n for n in needs_input
                                   if not (n.get("kind") == "steam_heat_content" and n.get("key") in answered_steam)]
-                open_items = Counter(str(item.get("category")) for item in needs_input + awaiting)
+                open_items = count_open()
                 for ln in built.lines:
                     if ln.get("counts_toward") == "steam":
                         ln["inputs_incomplete"] = open_items.get("purchased_steam", 0) > 0
+        if period_blocked:  # BE-15a: nothing from the evidence is totalled; the lines above keep their records
+            categories = {k: None for k in categories}
+            for ln in [*built.lines, *built.unplaced]:
+                ln["inputs_incomplete"] = True
+                if isinstance(ln.get("flags"), list):  # the reason is the open item, not a per-bill proration flag
+                    ln["flags"] = [f for f in ln["flags"] if f != "no_reporting_period"]
         totals = self._scope_totals(categories)
         incomplete = bool(needs_input or awaiting)
         not_in_scope = out_of_scope(engagement.get("settings"))
@@ -837,6 +858,7 @@ class EngagementRecalculationService:
             "gwp_label": gwp_choice["label"],
             "gwp_source": gwp_choice["source"],
             "gwp_blocked": gwp_choice["message"],
+            "period_blocked": period_blocked,
             "reporting_period": {"start": period[0].isoformat() if period[0] else None,
                                  "end": period[1].isoformat() if period[1] else None},
             "categories": {k: (v.to_dict() if v is not None else None) for k, v in categories.items()},
@@ -868,6 +890,15 @@ class EngagementRecalculationService:
             order = {name: i for i, (name, _, _) in enumerate(cl.CATEGORIES)}
             # stable: the builder's order of the other lines is kept; stubs fall into their category's place
             built.lines.sort(key=lambda ln: order.get(ln["category"], 99))
+        if period_blocked:
+            response["status"] = "reporting_period_missing"
+        if period_blocked:  # no comparison is judged; no final output reads "within tolerance"
+            for item in response["comparisons"]:
+                if item["status"] != "not_in_scope":
+                    item["status"], item["inputs_incomplete"] = "not_recalculated", True
+            for output in response["rollup"]["final_outputs"]:
+                if output["status"] != "not_in_scope":
+                    output["status"], output["reason"] = "incomplete", "reporting_period_missing"
         response.update(calculation_lines=built.lines, calculation_unplaced=built.unplaced,
                         calculation_line_inputs=built.inputs)
         if events:
