@@ -6,6 +6,8 @@
 * POST /v1/portal/engagements/{engagement_id}/requests/{ask_id}/replies                         reply (multipart: ``body`` + 0-10 ``files``)
 * GET  /v1/portal/engagements/{engagement_id}/requests/{ask_id}/replies/{reply_id}/files/{file_id}/download | preview | pages/{n}/image
 * POST /v1/portal/engagements/{engagement_id}/uploads                                           a general upload (multipart ``files``)
+* GET  /v1/portal/notifications                                                                 the client's own notifications (BE-10)
+* POST /v1/portal/notifications/{notification_id}/read | /v1/portal/notifications/read-all      mark them read (BE-10)
 * POST /v1/portal/engagements/{engagement_id}/done                                              the client's "Done" button (BE-8b)
 
 Who may call: a ``client`` user with a live ``access = 'client'`` membership of the engagement in the path. Everyone
@@ -24,20 +26,22 @@ Errors are ``{"detail": "<code>"}``. No ``from __future__ import annotations``: 
 import json
 import logging
 import uuid
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Request, Response, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Header, HTTPException, Query, Request, Response, UploadFile
 from fastapi.concurrency import run_in_threadpool
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from backend.app.api import documents as documents_api
 from backend.app.api import request_replies as rr
 from backend.app.api.engagement_access import register_coded_errors
 from backend.app.core.auth import CLIENT_REFUSED_DETAIL, CurrentUser, allows_client, get_current_user
 from backend.app.core.config import get_settings
-from backend.app.core.db import get_db_session
+from backend.app.core.db import get_db_session, get_sessionmaker_dependency
 from backend.app.services import client_portal_service as portal
+from backend.app.services import request_notification_service as notifications
 from backend.app.services.client_portal_service import PortalError
+from backend.app.services.otp_delivery import TaskEmailSender, get_task_email_sender
 from backend.app.services.upload_validation import UploadRejected, refuses_macros
 
 logger = logging.getLogger("sustentra.portal")
@@ -104,11 +108,14 @@ async def add_reply(
     ask_id: str,
     request: Request,
     response: Response,
+    background: BackgroundTasks,
     body: str = Form(""),
     files: list[UploadFile] | None = File(None),
     idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
     user: CurrentUser = Depends(portal_user),
     db: AsyncSession = Depends(get_db_session, scope="function"),
+    sessions: async_sessionmaker[AsyncSession] = Depends(get_sessionmaker_dependency),
+    send_email: TaskEmailSender = Depends(get_task_email_sender),
 ) -> dict[str, Any]:
     engagement = await _engagement(db, engagement_id, user, write=True)
     try:
@@ -135,7 +142,8 @@ async def add_reply(
         meta = rr._meta(request)
         await portal.record_client_event(db, "client_reply_added", engagement, user, meta, {
             "ask_id": ask_id, "reply_id": reply["id"], "file_count": len(reply["files"])})
-        await portal.on_client_activity(db, engagement, user, kind="reply", ask_id=ask_id)
+        emails = await portal.on_client_activity(db, engagement, user, kind="reply", ask_id=ask_id)
+        notifications.schedule_emails(background, sessions, send_email, engagement["org_id"], emails)
     shown = portal.portal_reply(reply, user.id)
     assert shown is not None  # a reply that was just made is never deleted
     return shown
@@ -261,10 +269,13 @@ def _upload_view(document: dict[str, Any], checked: Any) -> dict[str, Any]:
 async def upload_documents(
     engagement_id: str,
     request: Request,
+    background: BackgroundTasks,
     files: list[UploadFile] | None = File(None),
     client_upload_id: str | None = Form(None),
     user: CurrentUser = Depends(portal_user),
     db: AsyncSession = Depends(get_db_session, scope="function"),
+    sessions: async_sessionmaker[AsyncSession] = Depends(get_sessionmaker_dependency),
+    send_email: TaskEmailSender = Depends(get_task_email_sender),
 ) -> dict[str, Any]:
     engagement = await _engagement(db, engagement_id, user, write=True)
     try:
@@ -305,7 +316,7 @@ async def upload_documents(
                 await portal.file_in_client_inbox(db, engagement, user, str(document["document_id"]))
             await portal.record_client_event(db, "client_upload", engagement, user, rr._meta(request), {
                 "document_ids": [str(d["document_id"]) for d in made], "file_count": len(made)})
-            await portal.on_client_activity(db, engagement, user, kind="upload")
+            emails = await portal.on_client_activity(db, engagement, user, kind="upload")
             if get_settings().s1_processing == "queued":  # the normal reading, last: nothing is read that is not filed
                 for document in made:
                     await run_in_threadpool(documents_api._queue_first_read, document, user)
@@ -313,6 +324,7 @@ async def upload_documents(
             logger.exception("portal upload: could not file or record %d documents", len(made))
             await run_in_threadpool(_discard_documents, made)
             raise HTTPException(status_code=503, detail="upload_failed") from exc
+        notifications.schedule_emails(background, sessions, send_email, engagement["org_id"], emails)
     return {"items": items}
 
 
@@ -323,6 +335,45 @@ def _upload_id(value: str | None) -> str | None:
         return str(uuid.UUID(value.strip()))
     except ValueError:
         raise PortalError(422, "invalid_client_upload_id") from None
+
+
+# --- notifications -----------------------------------------------------------------------------
+def _notification_failed(exc: notifications.NotificationError) -> HTTPException:
+    return HTTPException(status_code=exc.status, detail=exc.code)
+
+
+@router.get("/notifications", response_model=dict[str, Any])
+async def list_notifications(
+    unread_only: bool = False,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    offset: Annotated[int, Query(ge=0, le=100000)] = 0,
+    user: CurrentUser = Depends(portal_user),
+    db: AsyncSession = Depends(get_db_session, scope="function"),
+) -> dict[str, Any]:
+    """The client's own notifications, newest first, with the unread count (BE-10). Only those of engagements they
+    still have access to."""
+
+    return await notifications.client_notifications(db, user, unread_only=unread_only, limit=limit, offset=offset)
+
+
+@router.post("/notifications/read-all", response_model=dict[str, Any])
+async def read_all_notifications(
+    user: CurrentUser = Depends(portal_user),
+    db: AsyncSession = Depends(get_db_session, scope="function"),
+) -> dict[str, Any]:
+    return {"updated": await notifications.client_mark_all_read(db, user)}
+
+
+@router.post("/notifications/{notification_id}/read", response_model=dict[str, Any])
+async def read_notification(
+    notification_id: str,
+    user: CurrentUser = Depends(portal_user),
+    db: AsyncSession = Depends(get_db_session, scope="function"),
+) -> dict[str, Any]:
+    try:
+        return await notifications.client_mark_read(db, user, notification_id)
+    except notifications.NotificationError as exc:
+        raise _notification_failed(exc) from exc
 
 
 # --- the "Done" button (BE-8b) -----------------------------------------------------------------
@@ -366,14 +417,19 @@ def _done_note(body: Any) -> str | None:
 async def mark_done(
     engagement_id: str,
     request: Request,
+    background: BackgroundTasks,
     user: CurrentUser = Depends(portal_user),
     db: AsyncSession = Depends(get_db_session, scope="function"),
+    sessions: async_sessionmaker[AsyncSession] = Depends(get_sessionmaker_dependency),
+    send_email: TaskEmailSender = Depends(get_task_email_sender),
 ) -> dict[str, Any]:
     # The body is read here, not as a parameter: FastAPI parses a body parameter before the dependencies run, which
     # would answer a team user or an anonymous caller's malformed JSON with 422 instead of the denial.
     engagement = await _engagement(db, engagement_id, user, write=True)
     note = _done_note(await _json_body(request))
-    return await portal.mark_done(db, engagement, user, rr._meta(request), note)
+    shown, emails = await portal.mark_done(db, engagement, user, rr._meta(request), note)
+    notifications.schedule_emails(background, sessions, send_email, engagement["org_id"], emails)
+    return shown
 
 
 # Every route here is the client's: mark them (the function the router serves is the one that is marked).

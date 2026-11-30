@@ -30,17 +30,19 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, Request, Response
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StrictInt, StringConstraints, field_validator
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from backend.app.api.engagements import require_open_engagement
 from backend.app.api.request_categories import valid_category
 from backend.app.api.s1_access import s1_writer
 from backend.app.core.auth import CurrentUser
-from backend.app.core.db import get_db_session
+from backend.app.core.db import get_db_session, get_sessionmaker_dependency
 from backend.app.services import methodology_review, request_service, workpaper_item_service
+from backend.app.services import request_notification_service as notifications
 from backend.app.services.audit_log import write_audit_event
+from backend.app.services.otp_delivery import TaskEmailSender, get_task_email_sender
 from backend.app.services.request_service import RequestConflict, RequestInvalid
 from backend.app.services.workpaper_item_service import ITEM_KEY, MAX_PAYLOAD_BYTES
 
@@ -93,6 +95,9 @@ class RequestCreate(_Body):
     linkedFromAskId: AskId | None = None
     # The node of the Requests tree to file it under (validated against the tree); none: its default, worked out when read.
     category: str | None = None  # checked by ``valid_category`` (422 ``invalid_category``), not by the schema
+    # BE-10: team users the request is assigned to, and Setup client contacts it is tagged to (both optional).
+    assignees: list[Annotated[str, StringConstraints(max_length=64)]] | None = Field(default=None, max_length=200)
+    client_contacts: list[Annotated[str, StringConstraints(max_length=200)]] | None = Field(default=None, max_length=200)
 
 
 class RequestEdit(_Body):
@@ -258,19 +263,39 @@ async def _honour_category(db: AsyncSession, request: Request, user: CurrentUser
     return row["payload"]
 
 
+async def _tell_assignees(db: AsyncSession, engagement: dict[str, Any], ask: dict[str, Any], user: CurrentUser,
+                          background: BackgroundTasks, sessions: async_sessionmaker[AsyncSession],
+                          send_email: TaskEmailSender) -> None:
+    """BE-10: a request created with assignees tells each of them (never the person who made it)."""
+
+    emails = await notifications.notify_assigned(db, engagement, ask, notifications.assignees_of(ask), user)
+    notifications.schedule_emails(background, sessions, send_email, engagement["org_id"], emails)
+
+
 @router.post("/engagements/{engagement_id}/requests", status_code=201, response_model=dict[str, Any])
 async def create_request(
     body: RequestCreate,
     request: Request,
     response: Response,
+    background: BackgroundTasks,
     user: CurrentUser = Depends(s1_writer),
     engagement: dict[str, Any] = Depends(require_open_engagement),
     db: AsyncSession = Depends(get_db_session, scope="function"),
+    sessions: async_sessionmaker[AsyncSession] = Depends(get_sessionmaker_dependency),
+    send_email: TaskEmailSender = Depends(get_task_email_sender),
 ) -> dict[str, Any]:
     if body.category is not None:
         valid_category(engagement, body.category)
+    try:
+        people = await notifications.validate_people(db, engagement, body.assignees, body.client_contacts)
+    except notifications.NotificationError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.code) from exc
+    body = body.model_copy(update={"assignees": people[0], "client_contacts": people[1]})
     if body.source.origin == "methodology_row":
-        return await _methodology_follow_up(db, request, response, user, engagement, body)
+        made = await _methodology_follow_up(db, request, response, user, engagement, body)
+        if response.status_code != 200:  # a new request (200: the open one, whose people are not touched)
+            await _tell_assignees(db, engagement, made, user, background, sessions, send_email)
+        return made
     if body.linkedFromAskId is not None:
         rows = await workpaper_item_service.get_items(db, engagement["id"], KIND, [body.linkedFromAskId])
         with _rules():
@@ -294,6 +319,7 @@ async def create_request(
         "follow_up_of": body.linkedFromAskId,
         **({"category": body.category} if body.category else {}),  # the node it was filed under, when one was given
     })
+    await _tell_assignees(db, engagement, row["payload"], user, background, sessions, send_email)
     return row["payload"]
 
 
@@ -301,9 +327,12 @@ async def create_request(
 async def send_requests(
     body: RequestSend,
     request: Request,
+    background: BackgroundTasks,
     user: CurrentUser = Depends(s1_writer),
     engagement: dict[str, Any] = Depends(require_open_engagement),
     db: AsyncSession = Depends(get_db_session, scope="function"),
+    sessions: async_sessionmaker[AsyncSession] = Depends(get_sessionmaker_dependency),
+    send_email: TaskEmailSender = Depends(get_task_email_sender),
 ) -> SentRequest:
     # The numbering lock first, then the rows in key order: see lock_request_numbers.
     await workpaper_item_service.lock_request_numbers(db, engagement["id"])
@@ -332,6 +361,9 @@ async def send_requests(
         "ask_ids": body.askIds,
         "count": len(body.askIds),
     })
+    # BE-10: each tagged contact with portal access is told, one email however many requests.
+    emails = await notifications.notify_sent(db, engagement, asks)
+    notifications.schedule_emails(background, sessions, send_email, engagement["org_id"], emails)
     return SentRequest(requestNumber=number, sentAt=request_service.stamp(now), askIds=body.askIds, asks=asks)
 
 

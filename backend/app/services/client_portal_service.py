@@ -35,6 +35,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.app.core.auth import CurrentUser
 from backend.app.services import engagement_member_service as members
 from backend.app.services import invite_service
+from backend.app.services import request_notification_service as notifications
 from backend.app.services import request_reply_service as replies
 from backend.app.services import request_service as rs
 from backend.app.services import request_tree_service as rts
@@ -43,6 +44,7 @@ from backend.app.services.audit_log import write_audit_event
 from backend.app.services.engagement_setup import present_settings
 from backend.app.services.invite_service import PendingInvite
 from backend.app.services.org_user_service import revoke_user_sessions
+from backend.app.services.task_service import PendingEmail
 
 CLIENT = "client"
 SYSTEM_LINE = "Saved by the audit team"
@@ -556,12 +558,13 @@ async def record_client_event(db: AsyncSession, event: str, engagement: Mapping[
 
 
 async def on_client_activity(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUser, *, kind: str,
-                             ask_id: str | None = None) -> None:
-    """THE hook for BE-10 (notifications for client actions): called once after a client reply (``kind``
-    ``reply``, with ``ask_id``), a client upload (``kind`` ``upload``) or a recorded Done (``kind`` ``client_done``),
-    in the request's transaction. It does nothing yet; BE-10 puts the in-app notification and the email to the team here and nowhere else."""
+                             ask_id: str | None = None) -> list[PendingEmail]:
+    """THE hook for what a client did, called once, in the action's transaction: after a reply (``kind`` ``reply``,
+    with ``ask_id``), an upload (``upload``) or the client pressing "Done" (``client_done``, BE-8b). It writes the
+    team's in-app notifications (``request_notification_service``) and RETURNS the emails to send after the commit;
+    the route hands them to ``schedule_emails``. An unknown kind tells nobody."""
 
-    return None
+    return await notifications.on_client_activity(db, engagement, user, kind=kind, ask_id=ask_id)
 
 
 # --- "Done" -----------------------------------------------------------------------------------
@@ -572,7 +575,7 @@ def _done_view(row: Any) -> dict[str, Any]:
 
 
 async def mark_done(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUser, meta: Mapping[str, Any],
-                    note: str | None) -> dict[str, Any]:
+                    note: str | None) -> tuple[dict[str, Any], list[PendingEmail]]:
     """The client's Done button. Records a ``client_done_events`` row with the files and replies this client sent
     to the engagement since their previous Done, writes the audit event ``client_done`` (ids and counts, never the
     note) and calls the notification hook. Idempotent: a repeat within 10 minutes of the last Done with nothing new
@@ -600,7 +603,7 @@ async def mark_done(db: AsyncSession, engagement: Mapping[str, Any], user: Curre
     uploads = upload_total - (int(last["upload_total"]) if last else 0)
     replies_n = reply_total - (int(last["reply_total"]) if last else 0)
     if last is not None and last["recent"] and uploads <= 0 and replies_n <= 0:
-        return _done_view(last)
+        return _done_view(last), []  # nothing new: nobody is told again
     uploads, replies_n = max(uploads, 0), max(replies_n, 0)
     recorded = (await db.execute(
         text("SELECT count(*) AS n, min(created_at) AS oldest FROM client_done_events WHERE user_id = :uid "
@@ -616,5 +619,5 @@ async def mark_done(db: AsyncSession, engagement: Mapping[str, Any], user: Curre
          "replies": replies_n, "ut": upload_total, "rt": reply_total})).mappings().one()
     await record_client_event(db, "client_done", engagement, user, meta, {
         "done_id": str(made["id"]), "upload_count": uploads, "reply_count": replies_n})
-    await on_client_activity(db, engagement, user, kind="client_done")
-    return _done_view(made)
+    emails = await on_client_activity(db, engagement, user, kind="client_done")
+    return _done_view(made), emails
