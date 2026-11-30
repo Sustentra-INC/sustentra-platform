@@ -6234,3 +6234,14 @@ button.s1-sch-bar:focus-visible { outline: var(--focus-ring); outline-offset: va
   .s1-people__row--team > :last-child { grid-column: 3; grid-row: 1; }
   .s1-people__row--team > :not(.s1-people__name):not(.s1-people__initial):not(:last-child):not(.s1-people__avatar) { grid-column: 1 / -1; grid-row: 2; }
 }
+
+/* Supporting schedule (H2, approved): in a window 1280 wide or more, coverage and source identifiers sit side by side like the
+   demo's band. CSS grid only: the DOM order (header, coverage, identifiers, values, history) and so the reading and
+   keyboard order are unchanged. Narrower, they stay stacked. */
+@media (min-width: 80rem) { /* a 1280-wide window: media queries use the browser default rem, not the 82% root */
+  .s1-sch { display: grid; grid-template-columns: minmax(0, 1.9fr) minmax(0, 1fr); align-items: stretch; }
+  .s1-sch > * { grid-column: 1 / -1; min-width: 0; }
+  .s1-sch > .s1-sch-cov { grid-column: 1; }
+  .s1-sch > .s1-sch-ids { grid-column: 2; }
+  .s1-sch > .s1-backlink { justify-self: start; }
+}

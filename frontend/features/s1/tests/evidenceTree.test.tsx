@@ -1434,12 +1434,13 @@ describe("the data point review", () => {
     expect(within(cov).queryByText(/Waiting on/)).toBeNull();
   });
 
-  it("stacks the sections in the spec's order: header, coverage, identifiers, values, history", async () => {
+  it("keeps the sections in the spec's DOM order: header, coverage, identifiers, values, history", async () => {
     const { container } = render(<SupportingSchedule engagementId={ENG} lineKey={KENT.key} onBack={vi.fn()} onOpenDocument={vi.fn()} onOpenCalculationLine={vi.fn()} />);
     await screen.findByRole("heading", { name: "Kent · Natural gas" });
     const order = [...container.querySelectorAll("header.s1-sch-head, section[aria-label], details.s1-sch-history")].map((e) => e.getAttribute("aria-label") ?? e.tagName.toLowerCase());
     expect(order).toEqual(["header", "Coverage by month", "Source identifiers", "Accepted values", "Line history", "details"]);
-    // Siblings in one column: nothing is wrapped in a side-by-side band.
+    // Siblings, not wrapped in a band: the side-by-side look at wide widths is CSS grid only, so the
+    // reading and keyboard order stay the DOM order above.
     expect(container.querySelector(".s1-sch-top")).toBeNull();
   });
 
