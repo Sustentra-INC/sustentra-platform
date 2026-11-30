@@ -31,6 +31,7 @@ from backend.app.reference.emission_factor_loader import (
     DEFAULT_GWP_SET,
     GWP_SETS,
     default_emission_factor_reference,
+    emission_factor_sources,
 )
 from backend.app.services import calc_line_review, emissions_rollup, evidence_cache, methodology_gwp
 from backend.app.services import workpaper_export_service
@@ -333,6 +334,7 @@ def recalculation_reference(user: CurrentUser = Depends(s1_reader)) -> dict:
     ref = default_emission_factor_reference()
     return {
         "dataset": ref.dataset,
+        "ef_sources": emission_factor_sources(),  # additive: every source a calculation can read, by id
         "gwp_sets": list(GWP_SETS),
         "default_gwp_set": DEFAULT_GWP_SET,
         "egrid_subregions": ref.egrid_subregions(),
