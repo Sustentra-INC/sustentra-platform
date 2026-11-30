@@ -8,7 +8,7 @@ Conventions:
 - A **provider_admin** has no tasks or notifications of their own: the personal routes answer `403 {"detail": "Platform admins do not have tasks or notifications"}`. They may read the org-wide lists.
 - Error `detail` is a sentence unless a code is shown.
 - Who sees a task: the assignee, the requester, and org admins. Anyone else gets `404 {"detail": "Task not found"}`.
-- Emails never contain a title, note, file, client or engagement name. Two exceptions, both for request notices ([below](#request-notifications-be-10--merging-pr-412)): an email to a **client** carries the request's title, and the "client finished uploading" email names the client and the engagement.
+- Emails never contain a title, note, file, client or engagement name, or a value: they leave the platform. In-app notifications may carry names and titles.
 
 ---
 
@@ -226,7 +226,7 @@ A notification is **never sent to the person who caused it**. A client is told o
 | `kind` | Event | Goes to | Email |
 |---|---|---|---|
 | `request_assigned` | a user is put on a request (create or `PATCH .../people`) | that assignee | yes, team wording |
-| `request_sent` | the request is sent (`POST .../requests/send`), or a contact is tagged on a request that is already sent | the tagged contacts with portal access | yes, client wording: one email per client however many requests were sent together |
+| `request_sent` | the request is sent (`POST .../requests/send`), or a contact is tagged on a request that is already sent | the tagged contacts with portal access | yes, plain client wording: one email per client however many requests were sent together |
 | `request_reply` | a **client** replies | the request's assignees and the person who raised it | yes, one per ten minutes per request and person |
 | `request_reply` | the **team** replies | the tagged contacts with portal access (not for a draft or a withdrawn request) | yes, one per ten minutes per request and person |
 | `request_follow_up` | `POST .../requests/{ask_id}/follow-up` | the tagged contacts with portal access | yes |
@@ -253,7 +253,9 @@ Plain, professional, no values and no file names. `<title>` is the request's `so
 
 ### Emails
 
-One `request_notice` template. Team emails say only that something happened and link to the app ("<Name> assigned you a request in Sustentra.", "A client replied to a request in Sustentra.", "A client uploaded files in Sustentra.") and never carry a title, file name or client name. Client emails carry the request title and a portal link (`<base>/portal?e=...&ask=...`), and never a value or file content. `client_done` is the one team email that names the client and the engagement (`<Client name> has finished uploading for <engagement>.`), as agreed. The subject is the first sentence.
+One `request_notice` template. Emails leave the platform, so none carries a client name, engagement name, request title, value or file name. Team emails say only that something happened and link to the app ("<Name> assigned you a request in Sustentra." (the teammate's name, as for tasks), "A client replied to a request in Sustentra.", "A client uploaded files in Sustentra.", "A client has finished uploading in Sustentra."). Client emails are plain sentences ("Your audit team has sent you a request.", "... replied to a request.", "... is following up on a request.") with a portal link (`<base>/portal?e=...&ask=...`); they do not carry the request title, because an item label can hold a file name or a value. The named sentence for `client_done` (`<Client name> has finished uploading for <engagement>`) is the **in-app title only**. The subject is the first sentence.
+
+Only people who may still see the engagement are notified: live team members of it and org admins. Someone removed from the engagement (BE-9) gets nothing, even if still listed as an assignee. A notification that cannot be written is logged and skipped; the action it follows (an upload, a reply, Done) still succeeds.
 
 Emails are sent **after the commit**, in the background. A failure is recorded as `email_status: "failed"` (visible in the activity view and `GET /notifications/org`) and never fails the request. In-app notifications do not depend on email. Email delivery to some Microsoft mailboxes is currently failing in our tenant, so expect `failed` there.
 

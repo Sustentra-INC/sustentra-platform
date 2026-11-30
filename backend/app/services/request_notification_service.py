@@ -28,9 +28,10 @@ AFTER the commit by ``task_service.deliver_task_emails`` (the existing sender, s
 an email problem is recorded as ``email_status = failed`` and can never fail the action. In-app notifications do not
 depend on email at all.
 
-Emails to the team say only that something happened and link to the app (the task rules: no title, file or client name).
-The one exception is ``client_done``, whose sentence names the client and the engagement. Emails to a client carry the
-request's title and a portal link, never a value. A burst (many replies, many uploads) is ONE email per recipient per
+Emails leave the platform, so they never carry a client name, engagement name, request title, value or file name: they
+say only that something happened and link to the app or portal (a teammate's name in "<Name> assigned you a request" is
+the one name, as for tasks). The in-app title may carry names. A notification write that fails is logged and skipped
+(a savepoint), never failing the action it follows. A burst (many replies, many uploads) is ONE email per recipient per
 ten minutes: the later rows are written with ``email_status = not_sent``. A send of several requests is one email per
 client.
 
@@ -39,6 +40,7 @@ Audit events (ids and counts, never text): ``request_people_changed``, ``request
 
 from __future__ import annotations
 
+import logging
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -54,6 +56,8 @@ from backend.app.services import request_service as rs
 from backend.app.services import workpaper_item_service
 from backend.app.services.engagement_setup import present_settings
 from backend.app.services.task_service import PendingEmail, deliver_task_emails
+
+logger = logging.getLogger("sustentra.request_notifications")
 
 ASK = "ask"
 ASSIGNED = "request_assigned"
@@ -140,16 +144,20 @@ def requester_of(ask: Mapping[str, Any]) -> uuid.UUID | None:
 
 # --- who is who --------------------------------------------------------------------------------------
 
-async def _team_users(db: AsyncSession, org_id: Any, ids: Sequence[Any]) -> list[dict[str, Any]]:
-    """Of these ids, the active non-client users of the org (a suspended, erased or client user is not told)."""
+async def _team_users(db: AsyncSession, engagement: Mapping[str, Any], ids: Sequence[Any]) -> list[dict[str, Any]]:
+    """Of these ids, the people who may still see this engagement: active non-client users of the org who are live
+    team members of it or org admins (as ``validate_people``). Someone removed from the engagement, suspended or
+    erased is not told."""
 
     keys = [k for k in (_uuid(i) for i in ids) if k is not None]
     if not keys:
         return []
     rows = (await db.execute(
-        text("SELECT id, email, role FROM users WHERE org_id = :org AND status = 'active' AND role <> 'client' "
-             "AND id = ANY(CAST(:ids AS uuid[])) ORDER BY email"),
-        {"org": org_id, "ids": keys})).mappings().all()
+        text("SELECT u.id, u.email, u.role FROM users u WHERE u.org_id = :org AND u.status = 'active' "
+             "AND u.role <> 'client' AND u.id = ANY(CAST(:ids AS uuid[])) AND (u.role = 'org_admin' OR EXISTS ("
+             "SELECT 1 FROM engagement_members m WHERE m.engagement_id = :eid AND m.user_id = u.id "
+             "AND m.access = 'member' AND m.removed_at IS NULL)) ORDER BY u.email"),
+        {"org": engagement["org_id"], "eid": engagement["id"], "ids": keys})).mappings().all()
     return [dict(r) for r in rows]
 
 
@@ -266,12 +274,18 @@ async def _notify(db: AsyncSession, engagement: Mapping[str, Any], recipients: S
         send = mail is not None and not (only_first_email and person["id"] in emailed)
         if send and burst:
             send = not await _recently_emailed(db, engagement["org_id"], person["id"], kind, engagement["id"], ask_id)
-        nid = (await db.execute(
-            text("INSERT INTO notifications (org_id, user_id, kind, engagement_id, ask_id, title, link, email_status) "
-                 "VALUES (:org, :uid, :kind, :eid, :ask, :title, :link, :status) RETURNING id"),
-            {"org": engagement["org_id"], "uid": person["id"], "kind": kind, "eid": engagement["id"], "ask": ask_id,
-             "title": _clip(title, MAX_TITLE), "link": link, "status": "pending" if send else "not_sent"},
-        )).scalar_one()
+        try:
+            async with db.begin_nested():  # a failed write rolls back to here and never fails the action
+                nid = (await db.execute(
+                    text("INSERT INTO notifications (org_id, user_id, kind, engagement_id, ask_id, title, link, "
+                         "email_status) VALUES (:org, :uid, :kind, :eid, :ask, :title, :link, :status) RETURNING id"),
+                    {"org": engagement["org_id"], "uid": person["id"], "kind": kind, "eid": engagement["id"],
+                     "ask": ask_id, "title": _clip(title, MAX_TITLE), "link": link,
+                     "status": "pending" if send else "not_sent"},
+                )).scalar_one()
+        except Exception:  # noqa: BLE001
+            logger.exception("request notification could not be written (kind %s)", kind)
+            continue
         if send and mail is not None:
             emailed.add(person["id"])
             pending.append(PendingEmail(nid, str(person["email"]), "request_notice", {
@@ -284,7 +298,7 @@ async def _notify(db: AsyncSession, engagement: Mapping[str, Any], recipients: S
 
 async def notify_assigned(db: AsyncSession, engagement: Mapping[str, Any], ask: Mapping[str, Any],
                           assignee_ids: Sequence[str], actor: CurrentUser) -> list[PendingEmail]:
-    people = [p for p in await _team_users(db, engagement["org_id"], assignee_ids) if p["id"] != actor.id]
+    people = [p for p in await _team_users(db, engagement, assignee_ids) if p["id"] != actor.id]
     if not people:
         return []
     who, ask_id = name_of(actor), str(ask["id"])
@@ -294,9 +308,11 @@ async def notify_assigned(db: AsyncSession, engagement: Mapping[str, Any], ask: 
         mail=Mail(headline=f"{who} assigned you a request in Sustentra.", link_path=team_link(engagement["id"], ask_id)))
 
 
-def _client_mail(engagement: Mapping[str, Any], ask: Mapping[str, Any] | None, headline: str, detail: str) -> Mail:
-    ask_id = str(ask["id"]) if ask is not None and detail else None
-    return Mail(headline=headline, detail=detail, link_label="Open the request" if ask_id else "Open your requests",
+def _client_mail(engagement: Mapping[str, Any], ask: Mapping[str, Any] | None, headline: str) -> Mail:
+    """A client email: a plain sentence and a portal link. No title (an item label can hold a file name or a value)."""
+
+    ask_id = str(ask["id"]) if ask is not None else None
+    return Mail(headline=headline, link_label="Open the request" if ask_id else "Open your requests",
                 link_path=client_link(engagement["id"], ask_id), footer=CLIENT_FOOTER, subject=headline)
 
 
@@ -314,13 +330,12 @@ async def notify_sent(db: AsyncSession, engagement: Mapping[str, Any], asks: Seq
     for user_id, found in per_client.items():
         headline = "Your audit team has sent you a request." if len(found) == 1 else \
             f"Your audit team has sent you {len(found)} requests."
-        detail = title_of(found[0]) if len(found) == 1 else ""
         for position, ask in enumerate(found):
             ask_id = str(ask["id"])
             pending += await _notify(
                 db, engagement, [people[user_id]], kind=SENT, ask_id=ask_id, title=f"New request: {title_of(ask)}",
                 link=client_link(engagement["id"], ask_id),
-                mail=_client_mail(engagement, found[0] if detail else None, headline, detail) if position == 0 else None)
+                mail=_client_mail(engagement, found[0] if len(found) == 1 else None, headline) if position == 0 else None)
     return pending
 
 
@@ -356,7 +371,7 @@ async def notify_team_reply(db: AsyncSession, engagement: Mapping[str, Any], ask
     return await _notify(
         db, engagement, people, kind=kind, ask_id=ask_id,
         title=("Follow-up: " if follow_up else "Your audit team replied: ") + title_of(ask),
-        link=client_link(engagement["id"], ask_id), mail=_client_mail(engagement, ask, headline, title_of(ask)),
+        link=client_link(engagement["id"], ask_id), mail=_client_mail(engagement, ask, headline),
         burst=not follow_up)
 
 
@@ -365,7 +380,7 @@ async def notify_client_reply(db: AsyncSession, engagement: Mapping[str, Any], a
     """A client replied: the assignees and the person who raised the request."""
 
     wanted = [*assignees_of(ask), *([str(r)] if (r := requester_of(ask)) is not None else [])]
-    people = [p for p in await _team_users(db, engagement["org_id"], wanted) if p["id"] != author.id]
+    people = [p for p in await _team_users(db, engagement, wanted) if p["id"] != author.id]
     if not people:
         return []
     ask_id = str(ask["id"])
@@ -378,6 +393,19 @@ async def notify_client_reply(db: AsyncSession, engagement: Mapping[str, Any], a
 
 async def on_client_activity(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUser, *, kind: str,
                              ask_id: str | None = None) -> list[PendingEmail]:
+    """The hook, made safe: a failure while finding or writing the notifications is logged and tells nobody; the
+    client's upload, reply or Done has already happened and stands."""
+
+    try:
+        async with db.begin_nested():
+            return await _on_client_activity(db, engagement, user, kind=kind, ask_id=ask_id)
+    except Exception:  # noqa: BLE001
+        logger.exception("client activity notification failed (kind %s)", kind)
+        return []
+
+
+async def _on_client_activity(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUser, *, kind: str,
+                              ask_id: str | None = None) -> list[PendingEmail]:
     """What a client did, for the team. ``reply`` (with ``ask_id``), ``upload`` and ``client_done``. A kind this
     version does not know, or a request that is gone, tells nobody and never raises."""
 
@@ -397,7 +425,8 @@ async def on_client_activity(db: AsyncSession, engagement: Mapping[str, Any], us
         sentence = f"{who} has finished uploading for {engagement['name']}"
         return await _notify(
             db, engagement, await engagement_team(db, engagement), kind=CLIENT_DONE, ask_id=None, title=sentence,
-            link=team_link(engagement["id"]), mail=Mail(headline=sentence + ".", link_path=team_link(engagement["id"])))
+            link=team_link(engagement["id"]),
+            mail=Mail(headline="A client has finished uploading in Sustentra.", link_path=team_link(engagement["id"])))
     return []
 
 

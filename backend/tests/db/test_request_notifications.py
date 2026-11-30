@@ -212,7 +212,7 @@ def test_sending_tells_the_tagged_client_with_portal_access_and_nobody_else() ->
     assert dana is not None
     assert portal_kinds(dana) == ["request_sent"]
     (mail,) = emails_to(DANA["email"])
-    assert mail["detail"] == "August gap" and "Your audit team has sent you a request" in mail["headline"]
+    assert mail["detail"] == "" and "Your audit team has sent you a request" in mail["headline"]  # no title: labels can hold file names
     assert mail["link"].endswith(f"/portal?e={engagement}&ask=ASK-1")
     assert "Please explain" not in str(mail) and "Acme Foods" not in str(mail)  # the title, never the text or a value
     assert emails_to(SAM["email"]) == []
@@ -312,7 +312,7 @@ def test_a_team_reply_tells_the_tagged_clients_not_the_author() -> None:
     assert made.status_code == 201, made.text
     assert portal_kinds(dana) == ["request_reply", "request_sent"]
     (mail,) = emails_to(DANA["email"])
-    assert mail["detail"] == "August gap" and "Thanks Dana" not in str(mail)
+    assert mail["detail"] == "" and "August gap" not in str(mail) and "Thanks Dana" not in str(mail)
     assert kinds("colleague") == ["request_assigned"]  # the author hears nothing
     assert kinds("a_member") == []
     # a request nobody tagged tells no client; a draft is not there for a client at all
@@ -344,7 +344,7 @@ def test_follow_up_adds_a_team_reply_notifies_again_and_is_limited_to_one_an_hou
     assert first.json()["reply"]["body"] == "Any news on the August gap?"
     assert portal_kinds(dana) == ["request_follow_up", "request_sent"]
     (mail,) = emails_to(DANA["email"])
-    assert "following up" in mail["headline"] and mail["detail"] == "August gap"
+    assert "following up" in mail["headline"] and mail["detail"] == "" and "August gap" not in str(mail)
     assert "Any news" not in str(mail)
 
     second = post_follow_up(engagement)  # a double submit, or an impatient second click
@@ -563,7 +563,9 @@ def test_the_client_done_hook_tells_the_team_with_the_agreed_text() -> None:
 
     emails = asyncio.run(call_hook("client_done"))
     sentence = "Dana Reyes has finished uploading for FY2024 GHG verification"
-    assert [e.variables["headline"] for e in emails] == [sentence + "."] * 2  # a_member and Casey
+    generic = "A client has finished uploading in Sustentra."  # emails never name the client or the engagement
+    assert [e.variables["headline"] for e in emails] == [generic] * 2  # a_member and Casey
+    assert all("Dana" not in str(e.variables) and "GHG" not in str(e.variables) for e in emails)
     assert sorted(e.to for e in emails) == ["colleague@acme.test", "member@acme.test"]
     notes = rows("SELECT title, kind, user_id FROM notifications WHERE kind = 'client_done'")
     assert [n["title"] for n in notes] == [sentence] * 2
@@ -612,6 +614,56 @@ def test_the_done_button_tells_the_team_once_and_the_email_is_sent_after_the_com
     assert first.status_code == 200, first.text
     sentence = "Dana Reyes has finished uploading for FY2024 GHG verification"
     assert kinds("a_member").count("client_done") == 1 and kinds("colleague").count("client_done") == 1
-    assert {to for _t, to, v in MAILS if v.get("headline") == sentence + "."} == {"member@acme.test", "colleague@acme.test"}
+    done_mails = [(to, v) for _t, to, v in MAILS if "finished uploading" in v.get("headline", "")]
+    assert {to for to, _v in done_mails} == {"member@acme.test", "colleague@acme.test"}
+    assert all("Dana" not in str(v) and "GHG" not in str(v) and "Acme" not in str(v) for _to, v in done_mails)
+    done_note = [n for n in req("GET", ORG, "a_member").json()["items"] if n["kind"] == "client_done"][0]
+    assert done_note["title"] == sentence  # the named sentence is in-app only
     assert req("POST", f"{PORTAL}/engagements/{engagement}/done", dana, body={}).status_code == 200  # a double click
     assert kinds("a_member").count("client_done") == 1
+
+
+def test_someone_removed_from_the_engagement_is_no_longer_told() -> None:
+    engagement, ids, dana = scene()
+    assert dana is not None
+    # Casey (assigned) is removed from the engagement: BE-9 membership ends
+    assert req("DELETE", f"{BASE}/{engagement}/members/{COLLEAGUE}", "a_member").status_code == 204
+    MAILS.clear()
+    before = kinds("colleague")
+    reply = req("POST", f"{PORTAL}/engagements/{engagement}/requests/ASK-1/replies", dana, data={"body": "x"})
+    assert reply.status_code == 201
+    assert kinds("colleague") == before and not [m for m in MAILS if m[1] == "colleague@acme.test"]
+    assert "request_reply" in kinds("a_member")  # the requester is still on it
+    up = req("POST", f"{PORTAL}/engagements/{engagement}/uploads", dana, files=[pdf_file("z.pdf")])
+    assert up.status_code == 201 and kinds("colleague") == before
+    # an admin is never "removed": assigning an admin still tells them
+    assert req("PATCH", f"{BASE}/{engagement}/requests/ASK-1/people", "a_member",
+               body={"assignees": [str(A_ADMIN)]}).status_code == 200
+    assert kinds("a_admin") == ["request_assigned"]
+
+
+def test_a_failed_notification_write_never_fails_the_action(monkeypatch: Any) -> None:
+    from backend.app.services import request_notification_service as notifications
+
+    engagement, ids, dana = scene()
+    assert dana is not None
+    # a database error on the notification insert itself (a NULL title): rolled back to a savepoint, logged, skipped
+    monkeypatch.setattr(notifications, "_clip", lambda value, limit: None)
+    done = req("POST", f"{PORTAL}/engagements/{engagement}/done", dana, body={})
+    assert done.status_code == 200, done.text
+    up = req("POST", f"{PORTAL}/engagements/{engagement}/uploads", dana, files=[pdf_file("w.pdf")])
+    assert up.status_code == 201, up.text
+    reply = req("POST", f"{PORTAL}/engagements/{engagement}/requests/ASK-1/replies", dana, data={"body": "still here"})
+    assert reply.status_code == 201
+    assert rows("SELECT count(*) AS n FROM notifications WHERE kind IN ('client_done', 'client_upload')")[0]["n"] == 0
+    assert rows("SELECT count(*) AS n FROM client_done_events")[0]["n"] == 1  # the Done itself stands
+    assert rows("SELECT count(*) AS n FROM request_replies WHERE author_kind = 'client'")[0]["n"] == 1
+    monkeypatch.undo()
+
+    # a failure while finding the recipients is also contained
+    async def boom(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("lookup failed")
+
+    monkeypatch.setattr(notifications, "engagement_team", boom)
+    up2 = req("POST", f"{PORTAL}/engagements/{engagement}/uploads", dana, files=[pdf_file("v.pdf")])
+    assert up2.status_code == 201, up2.text

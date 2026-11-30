@@ -165,7 +165,7 @@ A client's own notifications: a request sent to them, a team reply, a follow-up.
 
 Errors: `401` (no session), `404` for a team user (the portal is for clients), `422` validation array (`limit`, `offset`). No email status is shown to a client.
 
-The email a client gets says "Your audit team has sent you a request." (or "replied to" / "is following up on") and shows the request title with a link to `/portal?e=<engagement_id>&ask=<ask_id>`; never a value or file content.
+The email a client gets says only "Your audit team has sent you a request." (or "replied to" / "is following up on") with a link to `/portal?e=<engagement_id>&ask=<ask_id>`; no request title, value or file name.
 
 **Hook for other client actions.** `client_portal_service.on_client_activity(db, engagement, user, kind=..., ask_id=None)` is the one function that turns a client's action into team notifications. It writes the in-app rows and **returns the emails**, which the route passes to `request_notification_service.schedule_emails(background, sessions, sender, org_id, emails)` so they go out after the commit. `kind` is `reply` (with `ask_id`), `upload` or `client_done` (BE-8b: "<client name> has finished uploading for <engagement>").
 
