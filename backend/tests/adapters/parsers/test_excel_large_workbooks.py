@@ -31,8 +31,9 @@ MIB = 1024 * 1024
 ROOT = Path(__file__).resolve().parents[4]
 GOLDEN = json.loads((Path(__file__).parent / "data" / "excel_golden_outputs.json").read_text(encoding="utf-8"))
 XLSX_MEDIA = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-# The ticket's target for one read of a 150,000 x 12 workbook.
-MAX_READ_GROWTH = 300 * MIB
+# One read, whatever the workbook: the output at the cell cap measures about 320 MiB; 350 MiB keeps it well under the
+# reader's 768m and the API's 896m.
+MAX_READ_GROWTH = 350 * MIB
 
 
 def _workbook(path: Path, sheets: dict[str, list[list[Any]]]) -> Path:
@@ -168,6 +169,14 @@ def test_a_rest_that_cannot_be_counted_is_reported_as_unknown_not_as_nothing(
     assert output["read_counts"]["cells"] == 4 and output["skipped_counts"] is None
 
 
+def test_counting_the_rest_stops_at_its_bound(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(excel_parser, "MAX_XLSX_CELLS", 4)
+    monkeypatch.setattr(excel_parser, "MAX_COUNTED_CELLS", 10)  # the two sheets hold 23 cells to parse
+    output = _parse(_two_sheets(tmp_path))
+    assert output["partial"] is True and output["read_counts"]["cells"] == 4
+    assert output["skipped_counts"] is None  # not counted, never reported as nothing skipped
+
+
 def test_a_partial_output_matches_the_parser_output_contract(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     jsonschema = pytest.importorskip("jsonschema")
     schema = json.loads((ROOT / "contracts" / "parser_output.schema.json").read_text(encoding="utf-8"))
@@ -219,7 +228,21 @@ def peak():
 
 path, what = Path(sys.argv[1]), sys.argv[2]
 before = peak()
-if what == "content":
+if what == "ai":  # the parse, then the lines Sustentra's AI reads (routing, then extraction), as the reader holds them
+    import hashlib
+    from backend.app.services import document_parts as dp
+    from backend.app.services.ai_locator import document_lines, row_lines
+    out = ExcelParser().parse(path, "DOC-1", "RUN-1")
+    for build in (document_lines, row_lines):
+        lines = build(out)
+        key = json.dumps([[line.alias, line.text] for line in lines], ensure_ascii=False)  # the read cache's key
+        hashlib.sha256(key.encode()).hexdigest()
+        del key
+        for part in dp.iter_parts(lines, max_chars=dp.part_chars(150_000, 8_000)):
+            chr(10).join(f"{line.alias}: {line.text}" for line in part.lines)
+        del lines
+    summary = {"status": out["status"], "cells": len(out["text_blocks"])}
+elif what == "content":
     content = document_content(path, sys.argv[3])
     summary = {"truncated": content["truncated"], "rows": sum(len(s["rows"]) for s in content["sheets"])}
 else:
@@ -254,8 +277,15 @@ def usage_exports(tmp_path_factory: pytest.TempPathFactory) -> dict[int, Path]:
     return paths
 
 
-@pytest.mark.parametrize("rows", [20_000, 60_000, 150_000])
-def test_a_large_utility_export_reads_in_part_with_bounded_memory(usage_exports: dict[int, Path], rows: int) -> None:
+def test_a_20000_row_export_reads_whole_as_it_did_before(usage_exports: dict[int, Path]) -> None:
+    result = _measure(usage_exports[20_000])
+    assert result["status"] == "parsed" and result["partial"] is None, result
+    assert result["cells"] == 20_001 * 12
+    assert result["growth"] < MAX_READ_GROWTH, result
+
+
+@pytest.mark.parametrize("rows", [60_000, 150_000])
+def test_a_larger_utility_export_reads_in_part_with_bounded_memory(usage_exports: dict[int, Path], rows: int) -> None:
     result = _measure(usage_exports[rows])
     assert result["growth"] < MAX_READ_GROWTH, result
     total_cells, total_rows = (rows + 1) * 12, rows + 1  # the header row too
@@ -264,6 +294,14 @@ def test_a_large_utility_export_reads_in_part_with_bounded_memory(usage_exports:
     assert result["read"]["cells"] + result["skipped"]["cells"] == total_cells
     assert result["read"]["rows"] + result["skipped"]["rows"] == total_rows
     assert result["read"]["sheets"] == 1 and result["skipped"]["sheets"] == 0
+
+
+def test_the_lines_sustentras_ai_reads_stay_bounded_at_the_cap(usage_exports: dict[int, Path]) -> None:
+    # Measured 494 MiB at the 300,000-cell cap: the parse, the AI's line lists and its read-cache key (the one
+    # place the whole text is joined into one string). The reader's limit is 768m.
+    result = _measure(usage_exports[60_000], "ai")
+    assert result["status"] == "partial" and result["cells"] == MAX_XLSX_CELLS
+    assert result["growth"] < 560 * MIB, result
 
 
 def test_the_content_viewer_streams_a_large_workbook(usage_exports: dict[int, Path]) -> None:

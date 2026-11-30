@@ -50,16 +50,20 @@ SheetCell = tuple[str | None, Any]
 # One worksheet: its name, then its rows from the top.
 Sheet = tuple[str, Iterable[Sequence[SheetCell]]]
 
-# What one .xlsx read keeps (RD-2). The output, not the sheet, is what takes memory: about 1.1 KiB per filled cell
-# (its text block, source reference and table slot), plus the cell's text twice (text and snippet). Measured on a
-# 150,000-row x 12-column utility export, 225,000 cells peak at about 260 MiB over the process, under the 300 MiB one
-# read may take in the API (896m) and reader (768m) containers. The largest real workbook we hold, the EPA
-# power-profiler tool (214,914 filled cells, 545,827 table slots, 0.7M characters), reads whole. Past any cap the read
-# stops, the output is ``partial`` with ``read_counts`` and ``skipped_counts``, and the pipeline marks it "Read in
-# part".
-MAX_XLSX_CELLS = 225_000  # filled cells, the whole workbook
-MAX_XLSX_TABLE_SLOTS = 2_000_000  # table cells, empty padding included (a sheet declared 16,384 columns wide)
-MAX_XLSX_TEXT_CHARS = 16_000_000  # characters of cell text, the whole workbook (long notes cells)
+# What one .xlsx read keeps (RD-2). The sheet is streamed, so the output is what takes memory, and it grows with the
+# cells read: about 1.05 KiB per filled cell (its text block, source reference and table slot). Measured at the cap
+# itself (a 60,000 x 12 utility export stopped there): 250,000 cells peak at 267 MiB over the process, 300,000 at
+# 319 MiB, 400,000 at 403 MiB; reading all 1.8M cells of a 150,000 x 12 export would take 1.4 GiB, past the API's
+# 896m and the reader's 768m. 300,000 keeps every workbook that read whole before RD-2 at its size class whole (a
+# 20,000 x 12 export is 240,012 cells; the EPA power-profiler tool 214,914) and one read under about 350 MiB. Past
+# any cap the read stops, the output is ``partial`` with ``read_counts`` and ``skipped_counts``, and the pipeline
+# marks it "Read in part".
+MAX_XLSX_CELLS = 300_000  # filled cells, the whole workbook
+MAX_XLSX_TABLE_SLOTS = 3_000_000  # table cells, empty padding included (10 per filled cell; a sheet declared wide)
+MAX_XLSX_TEXT_CHARS = 20_000_000  # characters of cell text, the whole workbook (long notes cells)
+# Counting what a stopped read skipped parses the rest of the workbook; past this many cells parsed (empty ones
+# included: about 30 s) it stops and the rest is reported as not counted (``skipped_counts: null``).
+MAX_COUNTED_CELLS = 10_000_000
 
 
 def mark_partial_read(output: dict, progress: ReadProgress, skipped: dict[str, int] | None) -> None:
@@ -614,9 +618,14 @@ class _NoRowDimensions(dict[str, Any]):
         return None
 
 
-def _filled_in_sheet(workbook: Any, worksheet: Any) -> tuple[int, int]:
+class _CountTooLong(RuntimeError):
+    """Counting the rest of a workbook went past ``MAX_COUNTED_CELLS``."""
+
+
+def _filled_in_sheet(workbook: Any, worksheet: Any, parsed: list[int]) -> tuple[int, int]:
     """(filled cells, rows holding one) in a worksheet, every cell the sheet holds, by openpyxl's own parser.
-    Only counts are kept: no row is padded and nothing is held, whatever the sheet's size or declared width."""
+    Only counts are kept: no row is padded and nothing is held, whatever the sheet's size or declared width.
+    ``parsed`` is the cells parsed so far across the count (one item); past ``MAX_COUNTED_CELLS`` it stops."""
 
     from openpyxl.worksheet._reader import WorkSheetParser
 
@@ -627,6 +636,9 @@ def _filled_in_sheet(workbook: Any, worksheet: Any) -> tuple[int, int]:
                                  timedelta_formats=workbook._timedelta_formats)
         parser.row_dimensions = _NoRowDimensions()
         for _number, row in parser.parse():
+            parsed[0] += len(row)
+            if parsed[0] > MAX_COUNTED_CELLS:
+                raise _CountTooLong
             filled = sum(1 for cell in row if not _is_blank(cell["value"]))
             if filled:
                 cells += filled
@@ -636,15 +648,17 @@ def _filled_in_sheet(workbook: Any, worksheet: Any) -> tuple[int, int]:
 
 def _skipped_counts(workbook: Any, progress: ReadProgress) -> dict[str, int] | None:
     """What a read that a limit stopped did not read: the filled cells, rows holding one and sheets holding one,
-    from where it stopped to the end of the workbook. None when the rest could not be counted."""
+    from where it stopped to the end of the workbook. None when the rest could not be counted (a damaged part, or
+    more than ``MAX_COUNTED_CELLS`` to parse)."""
 
     try:
         worksheets = workbook.worksheets
         cells = rows = sheets = 0
+        parsed = [0]
         for index, worksheet in enumerate(worksheets, start=1):
             if progress.stopped_sheet is None or index < progress.stopped_sheet:
                 continue
-            sheet_cells, sheet_rows = _filled_in_sheet(workbook, worksheet)
+            sheet_cells, sheet_rows = _filled_in_sheet(workbook, worksheet, parsed)
             if index == progress.stopped_sheet:
                 sheet_cells -= progress.stopped_sheet_cells
                 sheet_rows -= progress.stopped_sheet_rows
