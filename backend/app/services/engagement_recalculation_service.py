@@ -866,8 +866,8 @@ class EngagementRecalculationService:
         if locked and filing is not None:  # BE-14: a locked category's lines stay, as stubs with no figures
             built.lines.extend(category_lock.locked_line_stubs(filing.known.values(), locked, locked_documents))
             order = {name: i for i, (name, _, _) in enumerate(cl.CATEGORIES)}
-            built.lines.sort(key=lambda ln: (order.get(ln["category"], 99), str(ln["level2"]).lower(),
-                                             str(ln["label"]).lower(), str(ln["key"])))
+            # stable: the builder's order of the other lines is kept; stubs fall into their category's place
+            built.lines.sort(key=lambda ln: order.get(ln["category"], 99))
         response.update(calculation_lines=built.lines, calculation_unplaced=built.unplaced,
                         calculation_line_inputs=built.inputs)
         if events:

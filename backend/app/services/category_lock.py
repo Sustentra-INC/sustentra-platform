@@ -60,7 +60,7 @@ def normalize(value: Any, stored: Any = None) -> list[str] | None:
 def _all_means_none(keys: list[str]) -> list[str] | None:
     """Every category listed is the same as no lock: store null, so the sign-off hash does not move."""
 
-    return None if set(keys) == _KEY_SET else keys
+    return None if {k for k in keys if isinstance(k, str)} == _KEY_SET else keys
 
 
 def enabled_categories(settings: Mapping[str, Any] | None) -> list[str] | None:
@@ -197,7 +197,11 @@ def annotate(response: dict[str, Any], locked: frozenset[str]) -> None:
         if isinstance(part, dict):
             part["excludes_locked"] = _excluded_from_total(
                 "scope2_market" if key == "scope2_market" else key.replace("_location", ""), locked)
-    _annotate_nodes((response.get("rollup") or {}).get("nodes") or {}, locked)
+    rollup_part = response.get("rollup") or {}
+    nodes = rollup_part.get("nodes") or {}
+    _annotate_nodes(nodes, locked)
+    _annotate_outputs(rollup_part.get("final_outputs") or [], nodes)
+    _annotate_terms(nodes, locked)
 
 
 _LEAF_CATEGORY = {**SOURCE_CATEGORY, "fugitive_purchased_gases": "fugitive"}
@@ -246,6 +250,7 @@ def _annotate_nodes(nodes: dict[str, Any], locked: frozenset[str]) -> None:
             continue
         if primary and primary <= locked:
             node["status"], node["locked"], node["co2e_t"] = "locked", True, None
+            node["gases"] = node["lower_bound"] = None
             if "mass_t" in node:
                 node["mass_t"] = None
             node["reason"] = CODE_LOCKED
@@ -253,6 +258,48 @@ def _annotate_nodes(nodes: dict[str, Any], locked: frozenset[str]) -> None:
             node["excludes_locked"] = left_out
             if node.get("status") == "complete":
                 node["status"] = "partial"
+
+
+def _annotate_outputs(outputs: list[Any], nodes: Mapping[str, Any]) -> None:
+    """A final output reads what its node reads: locked (no figure, no difference) or partial (never complete)."""
+
+    for item in outputs:
+        node = nodes.get(str(item.get("node")))
+        if not node:
+            continue
+        if node.get("locked"):
+            item["status"], item["reason"], item["locked"] = "locked", CODE_LOCKED, True
+            item["completeness"] = "locked"
+            item["recalculated"] = item["difference"] = item["difference_pct"] = item["within_threshold"] = None
+            if "candidates" in item:
+                item["candidates"] = {k: None for k in item["candidates"]}
+        elif node.get("excludes_locked"):
+            item["excludes_locked"] = list(node["excludes_locked"])
+            if item.get("completeness") == "complete":
+                item["completeness"] = "partial"
+            if item.get("status") in JUDGED:
+                item["status"], item["reason"] = "incomplete", "locked_categories_excluded"
+        item.setdefault("locked", False)
+
+
+def _annotate_terms(nodes: Mapping[str, Any], locked: frozenset[str]) -> None:
+    """A node's terms that refer to a locked (or partial) part say so instead of showing a figure."""
+
+    for node in nodes.values():
+        for term in node.get("terms") or []:
+            if not isinstance(term, dict):
+                continue
+            kind, _, name = str(term.get("ref") or "").partition(":")
+            if kind == "node":
+                target = nodes.get(name) or {}
+                if target.get("locked"):
+                    term["status"], term["co2e_t"] = "locked", None
+                elif target.get("excludes_locked"):
+                    term["excludes_locked"] = list(target["excludes_locked"])
+                    if term.get("status") == "complete":
+                        term["status"] = "partial"
+            elif kind == "category" and _LEAF_CATEGORY.get(name) in locked:
+                term["status"], term["co2e_t"] = "locked", None
 
 
 def locked_line_stubs(lines: Iterable[Any], locked: frozenset[str], records: Mapping[str, int]) -> list[dict[str, Any]]:
@@ -268,4 +315,4 @@ def locked_line_stubs(lines: Iterable[Any], locked: frozenset[str], records: Map
             "level2_key": line.level2, "label": line.label, "facility_id": line.facility_id,
             "locked": True, "status": "locked", "reason": CODE_LOCKED, "results": None,
             "flags": [CODE_LOCKED], "records": int(records.get(line.key, 0)), "inputs_incomplete": False})
-    return stubs
+    return sorted(stubs, key=lambda x: (str(x["level2"]).lower(), str(x["label"]).lower(), str(x["key"])))

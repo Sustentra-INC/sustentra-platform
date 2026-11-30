@@ -147,3 +147,53 @@ def test_a_lock_check_that_fails_is_a_409_never_a_500_and_never_lets_the_accept_
     assert len(env["repository"].list_all()) == before
     # rejecting never needs the check
     assert _single(env, "D", "activity_quantity", "rejected", reviewer_note="wrong page").status_code == 200
+
+
+def test_without_a_lock_nothing_is_checked_and_nothing_is_caught(env: dict[str, Any],
+                                                                monkeypatch: pytest.MonkeyPatch) -> None:
+    from backend.app.services.evidence_tree_service import EvidenceTreeService
+
+    env["add"]("D", _bill("D"))
+
+    async def open_engagement(db: Any, engagement_id: str) -> dict[str, Any]:
+        return {"id": engagement_id, "org_id": ORG_A, "status": "active", "settings": {}}
+
+    def never(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("no lock: no check")
+
+    monkeypatch.setattr(reviews_api.engagement_service, "get_engagement", open_engagement)
+    monkeypatch.setattr(reviews_api.workpaper_item_service, "get_items", never)
+    monkeypatch.setattr(EvidenceTreeService, "document_targets", never)
+    assert _single(env, "D", "activity_quantity").status_code == 200
+    # an error while there is no lock is not turned into a lock answer: it propagates as it always did
+    async def broken(db: Any, engagement_id: str) -> dict[str, Any]:
+        raise RuntimeError("database down")
+
+    monkeypatch.setattr(reviews_api.engagement_service, "get_engagement", broken)
+    with pytest.raises(RuntimeError):
+        _single(env, "D", "fuel_type")
+
+
+def test_a_lock_timeout_while_a_lock_is_set_is_busy_try_again_and_other_read_errors_are_check_failed(
+        env: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    from sqlalchemy.exc import DBAPIError
+
+    env["add"]("D", _bill("D"))
+    _lock_stationary(env, monkeypatch, "D", place="stationary")
+
+    class Orig(Exception):
+        pgcode = "55P03"
+
+    async def timed_out(*args: Any, **kwargs: Any) -> Any:
+        raise DBAPIError("select", {}, Orig("lock"))
+
+    monkeypatch.setattr(reviews_api.workpaper_item_service, "get_items", timed_out)
+    response = _single(env, "D", "activity_quantity")
+    assert response.status_code == 409 and response.json() == {"detail": "busy_try_again"}
+
+    async def other(*args: Any, **kwargs: Any) -> Any:
+        raise DBAPIError("select", {}, Exception("connection reset"))
+
+    monkeypatch.setattr(reviews_api.workpaper_item_service, "get_items", other)
+    response = _single(env, "D", "activity_quantity")
+    assert response.status_code == 409 and response.json() == {"detail": "category_check_failed"}

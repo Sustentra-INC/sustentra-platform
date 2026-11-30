@@ -83,8 +83,8 @@ def _latest_run_id(evidence_id: str, document_id: str) -> str | None:
         return None
 
 
-async def _lock_inputs(db: AsyncSession, document: dict, decision: str, user: CurrentUser) -> tuple[Any, Any] | None:
-    """The engagement and this one document's saved decision, only when a lock could matter (else None)."""
+async def _locked_engagement(db: AsyncSession, document: dict, decision: str, user: CurrentUser) -> Any:
+    """The engagement, only when a lock could matter for this decision (else None). Errors are not caught."""
 
     engagement_id = document.get("engagement_id")
     if decision not in ("accepted", "edited") or not engagement_id:
@@ -92,23 +92,26 @@ async def _lock_inputs(db: AsyncSession, document: dict, decision: str, user: Cu
     engagement = await engagement_service.get_engagement(db, str(engagement_id))
     if engagement is None or (not user.is_provider and str(engagement["org_id"]) != str(user.org_id)):
         return None  # the engagement guard and the lookups above answer for these
-    if not category_lock.locked_set(engagement.get("settings")):
-        return None
+    return engagement if category_lock.locked_set(engagement.get("settings")) else None
+
+
+async def _saved_decision(db: AsyncSession, engagement: dict, document: dict) -> Any:
     items = await workpaper_item_service.get_items(db, engagement["id"], "document", [str(document["document_id"])])
-    return engagement, (items[0]["payload"] if items else None)
+    return items[0]["payload"] if items else None
 
 
 def _refuse_if_locked(db: AsyncSession, document: dict, decision: str, user: CurrentUser) -> None:
     """BE-14: accepting or editing a value creates a number, so it is refused (409 ``category_locked``) while the
     document is placed in a locked emission category. Rejecting and asking for more evidence stay allowed.
-    Reads this document's own placement only (not the engagement's whole tree). A check that cannot be made is
-    refused as 409 ``category_check_failed`` (never a 500, never let through)."""
+    Without a lock nothing is checked and nothing is caught. With one, this document's own placement is read (not the
+    engagement's whole tree); a failure of that read is refused as 409 ``category_check_failed`` (never a 500, never
+    let through), except a lock timeout (``busy_try_again``)."""
 
+    engagement = anyio.from_thread.run(_locked_engagement, db, document, decision, user)  # a worker's thread
+    if engagement is None:
+        return
     try:
-        found = anyio.from_thread.run(_lock_inputs, db, document, decision, user)  # this thread is a worker's
-        if found is None:
-            return
-        engagement, saved = found
+        saved = anyio.from_thread.run(_saved_decision, db, engagement, document)
         from backend.app.api import evidence_tree as tree_api  # imports the engagement routes: not at the top
 
         document_id = str(document["document_id"])
@@ -118,6 +121,10 @@ def _refuse_if_locked(db: AsyncSession, document: dict, decision: str, user: Cur
             visible(_service.list_by_document(document_id), user), saved)
     except HTTPException:
         raise
+    except DBAPIError as exc:
+        if is_lock_timeout(exc):
+            raise HTTPException(status_code=409, detail="busy_try_again") from None
+        raise HTTPException(status_code=409, detail="category_check_failed") from None
     except Exception:  # noqa: BLE001 - a lock that cannot be read refuses; it is not a 500
         raise HTTPException(status_code=409, detail="category_check_failed") from None
     category_lock.require_targets_unlocked(engagement.get("settings"), targets)

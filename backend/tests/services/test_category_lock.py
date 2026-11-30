@@ -278,3 +278,86 @@ def test_every_key_is_the_same_as_null() -> None:
     assert category_lock.normalize(ALL[:-1]) == ALL[:-1]
     saved = normalize_setup_settings({"enabledCategories": ALL}, {"enabledCategories": ["stationary"]})
     assert "enabledCategories" not in saved  # stored as absent: the sign-off hash does not move
+
+
+# --- second review: outputs, terms, stray data, parity ---------------------------------------------------------
+def test_final_outputs_and_terms_never_show_a_zero_for_a_locked_node() -> None:
+    reported = {"scope1_total": 5.0, "scope2_location_total": 7.0, "scope2_co2": 7.0, "scope2_market_total": 7.0}
+    grid = {"recalculation": {**GRID["recalculation"], "reported": reported}}
+    result = _service(_store()).recalculate(_engagement(**{**grid, "enabledCategories": ["stationary"]}), _own)
+    outputs = {o["key"]: o for o in result["rollup"]["final_outputs"]}
+    for key in ("scope2_location_total", "scope2_market_total", "scope2_co2", "scope2_market_ch4", "scope2_hfcs"):
+        out = outputs[key]
+        if key in ("scope2_hfcs",):  # structural zero, nothing of it can be locked: left alone
+            continue
+        assert out["status"] == "locked" and out["locked"] is True, key
+        assert out["recalculated"] is None and out["difference"] is None and out["difference_pct"] is None, key
+        assert out["completeness"] == "locked"
+    assert outputs["scope1_total"]["completeness"] == "partial"
+    assert outputs["scope1_total"]["excludes_locked"] == ["mobile", "fugitive", "process"]
+    assert outputs["scope1_total"]["status"] != "within_tolerance"
+    nodes = result["rollup"]["nodes"]
+    assert nodes["purchased_electricity_total"]["gases"] is None and nodes["purchased_electricity_total"]["lower_bound"] is None
+    for key in ("inventory_location_total", "inventory_market_total"):
+        terms = {t["ref"]: t for t in nodes[key]["terms"]}
+        assert terms["node:scope1_total"]["status"] == "partial"
+        assert terms["node:scope1_total"]["excludes_locked"]
+        other = next(t for r, t in terms.items() if r != "node:scope1_total")
+        assert other["status"] == "locked" and other["co2e_t"] is None
+
+
+def test_a_stored_list_with_a_non_string_item_does_not_raise() -> None:
+    assert category_lock._all_means_none([{}]) == [{}]  # type: ignore[list-item]
+    assert category_lock.locked_set({"enabledCategories": [{}]}) == frozenset(ALL)
+    assert category_lock.locked_set({"enabledCategories": [{}, ["x"], "stationary"]}) == frozenset(ALL) - {"stationary"}
+
+
+def test_the_builders_order_of_the_other_lines_is_kept() -> None:
+    store = _store()
+    store.add_document("GAS2", "CT-S1-FUELQTY", [_gas(50)])
+    plain = _service(store).recalculate(_engagement(**GRID), _own)["calculation_lines"]
+    locked = _service(store).recalculate(
+        _engagement(**{**GRID, "enabledCategories": ["stationary"]}), _own)["calculation_lines"]
+    kept = [ln["key"] for ln in locked if not ln["locked"]]
+    assert kept == [ln["key"] for ln in plain if ln["key"] in kept]
+
+
+def _parity(store: FakeStore, settings: dict, decisions: dict | None = None) -> None:
+    from backend.app.services.evidence_tree_service import EvidenceTreeService
+
+    service = EvidenceTreeService(store, store, store)
+    engagement = {"id": "ENG-1", "reporting_period_start": "2025-01-01", "reporting_period_end": "2025-12-31",
+                  "settings": settings}
+    loaded = service.load(engagement, _own, decisions)
+    assert loaded.docs
+    for doc in loaded.docs:
+        alone = service.document_targets(
+            engagement, doc.document, store.list_extraction_results_by_document(doc.document_id),
+            store.list_by_document(doc.document_id), (decisions or {}).get(doc.document_id))
+        assert sorted(alone) == sorted(s.target for s in doc.slots), doc.document_id
+
+
+def _mobile_rec(facility: str = "Kansas City Plant") -> dict:
+    return {"fuel_type": ("diesel", None), "activity_quantity": (50, "gal"), "activity_unit": ("gal", None),
+            "transaction_date": ("2025-02-03", None), "facility_name": (facility, None)}
+
+
+def test_one_document_reads_the_same_places_as_the_whole_tree() -> None:
+    kc = {"facilityId": "fac-kc01", "name": "Kansas City Plant", "address": "100 Main Street, Kansas City, MO 64105",
+          "accountNumber": "ACC-1", "meterNumber": "M-1"}
+    stl = {"facilityId": "fac-stl2", "name": "St Louis Plant", "address": "200 Oak Avenue, St Louis, MO 63101",
+           "accountNumber": "ACC-1", "meterNumber": "M-1"}  # the same identifier on two facilities
+    group = lambda label: {"fuel": "Diesel Fuel", "vehicle_type": "Medium- and Heavy-Duty Vehicles",  # noqa: E731
+                           "factor_fuel_type": "Diesel", "on_road": True, "label": label}
+    store = FakeStore()
+    store.add_document("M1", "CT-S1-MOBFUEL", [_mobile_rec()])  # a fuel shared by two vehicle groups
+    store.add_document("M2", "CT-S1-MOBFUEL", [_mobile_rec()])
+    store.add_document("G1", "CT-S1-FUELQTY", [{**_gas(100), "facility_name": (None, None),
+                                                 "account_number": ("ACC-1", None), "meter_number": ("M-1", None)}])
+    store.add_document("E1", "CT-S2-ELEC", [_elec(10, "Kansas City Plant", "100 Main Street, Kansas City, MO 64105")])
+    settings = {"facilities": [kc, stl],
+                "recalculation": {"vehicle_groups": [group("Delivery trucks"), group("Yard equipment")]}}
+    _parity(store, settings)
+    moved = {"M2": {"placements": [{"from": cl.SUPPORTING_UNASSIGNED, "to": "mobile:general"}]},
+             "G1": {"facilityId": "fac-stl2"}}
+    _parity(store, settings, moved)
