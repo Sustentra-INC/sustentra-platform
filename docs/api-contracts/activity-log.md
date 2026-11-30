@@ -4,7 +4,7 @@ Three sources of "what happened":
 
 | Source | Route | Status |
 |---|---|---|
-| The engagement's full activity log (plain-English sentences, filters, CSV export) | `GET /api/v1/engagements/{engagement_id}/activity` and `.../activity/export.csv` | `[merging: PR #396]` |
+| The engagement's full activity log (plain-English sentences, filters, CSV export) | `GET /api/v1/engagements/{engagement_id}/activity` and `.../activity/export.csv` | `[live on staging]` |
 | Evidence page changes (lines, fuels, folders, facilities, placements) | `GET /api/v1/engagements/{engagement_id}/evidence-activity` | `[live on staging]` (documented in [supporting-documents.md](supporting-documents.md)) |
 | The whole organization's audit log (admin screen) | `GET /api/v1/orgs/{org_id}/audit-logs` | `[live on staging]` |
 
@@ -14,7 +14,7 @@ Audit events are **add-only** and never contain values, notes, reasons or commen
 
 ---
 
-## GET /api/v1/engagements/{engagement_id}/activity  `[merging: PR #396]`
+## GET /api/v1/engagements/{engagement_id}/activity  `[live on staging]`
 
 Every audit event of one engagement as plain English, newest first, cursor-paginated. Also served at `/v1/...` locally; use `/api/v1`.
 
@@ -59,7 +59,7 @@ Event labels (event type to label), for filter chips: `engagement_created` Engag
 
 New events the PR starts writing (target is the engagement): `document_uploaded` (upload and metadata create; metadata `{document_id, via}`), `document_downloaded` (`GET /api/v1/documents/{document_id}/download`), `document_read_requested` (a read run is created). Not in this feed: sign-in and password events, organization and user administration, and (for now) `engagement_member_*`, `signoff_*`, `request_reply_*` and `request_file_downloaded` until the PRs that write them with the engagement as target merge.
 
-## GET /api/v1/engagements/{engagement_id}/activity/export.csv  `[merging: PR #396]`
+## GET /api/v1/engagements/{engagement_id}/activity/export.csv  `[live on staging]`
 
 The same events and filters, streamed as CSV for the audit file.
 

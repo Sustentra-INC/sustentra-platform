@@ -1,6 +1,6 @@
 # Frontend integration: after the demo-site merge (30 Nov 2026)
 
-For Debo. This page covers four things:
+For Debo. His ask was to bring the demo-site UI into staging without breaking it, so he can branch from staging. That is done (#401, #402). This page covers four things:
 - what changed when demo-site was merged into staging;
 - the design calls that are still open;
 - the places where the screens don't yet match the backend;
@@ -73,6 +73,7 @@ These run today, but they send or expect something different from the backend.
 | 5 | New request | `origin: "expected_item"` (works today). | `origin: "requests_tab"`, `source.itemLabel` = title, optional `category` node key. | requests.md |
 | 6 | Requests tree keys | `doc:unassigned`, `mr:unassigned`, `doc:general:<scope>:<category>`, … | `root:<tab>`, `<category>:general`, `methodology:<group>`, `verification:scope:<scope>`, `verification:<category>`, `cat-<12 hex>`. | requests.md |
 | 7 | Sign-off and notes targets | `methodology:page`, `verification:box:<key>`, `{screen, key: "field:<id>"…}`. | `target_type` (`page`, `verification_block`, `calc_line`, `methodology_field`, `methodology_section`, …) plus `target_key`. Sign-off has `stale` / `stale_parts`. Note edits are server versions; deletes are tombstones. | comments-and-signoff.md |
+| 8 | Locked categories | No lock; every number is shown as a figure. | Locked lines, nodes and outputs have null figures and `status: "locked"`; partial ones have `excludes_locked`. Say "Not in scope for this engagement", never "0" or "No reviewed evidence". 409 `category_locked` / `category_check_failed`. | locked-categories.md |
 
 ## 5. Screens on demo data only (wiring to do)
 
@@ -102,7 +103,3 @@ Demo materiality surviving a reload is demo state by design, so there's nothing 
 - About 60 CSS classes match no markup.
 - `app/error.tsx` is unstyled.
 - Setup tabs (if they return) need tabpanel roles and arrow keys.
-
-## 7. Debo's requirements
-
-_To be added: Debo's list of what he needs from the backend. Each item gets the endpoint that already covers it, or a ticket in `notes/plan-25nov/build.md`._
