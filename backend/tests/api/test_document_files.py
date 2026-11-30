@@ -525,7 +525,8 @@ def test_opening_at_a_far_cell_reads_only_its_window_in_bounded_time(tmp_path: P
     assert out["XFD1"][0] == "cell_not_found" and out["A1048576"][0] == "cell_not_found"
     assert out["C45000"][0] == ["45000", 201] and out["A1"][0][0] == "r1"
     # (Opening the workbook, which the #406 guards read through once, is most of what is left.)
-    assert all(seconds < 2.0 for _result, seconds in out.values()), out
+    # The point is "seconds, not minutes" (a full scan took ~14 min); CI runners are 2-3x slower than a laptop.
+    assert all(seconds < 6.0 for _result, seconds in out.values()), out
 
 
 def test_an_excel_97_2003_workbook_opens_at_a_cell_like_the_xlsx(env: dict) -> None:
