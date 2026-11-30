@@ -166,7 +166,9 @@ def _out(row: dict[str, Any]) -> "EngagementResponse":
     """The engagement as the API answers: old settings shapes read as the new ones (BE-1)."""
 
     settings = present_settings(row.get("settings"), row["id"])
-    return EngagementResponse(**{**row, "settings": settings, "enabledCategories": category_lock.enabled_categories(settings),
+    missing = row.get("reporting_period_start") is None or row.get("reporting_period_end") is None
+    open_items = [{"code": "reporting_period_missing", "message": PERIOD_REQUIRED_MESSAGE}] if missing else []
+    return EngagementResponse(**{**row, "settings": settings, "setup_open_items": open_items, "enabledCategories": category_lock.enabled_categories(settings),
                                  "categories": category_lock.categories_view(settings)})
 
 
@@ -190,6 +192,8 @@ class EngagementResponse(BaseModel):
     # BE-14: the emission category lock (null = every category enabled) and the derived list the page draws
     enabledCategories: list[str] | None = None
     categories: list[dict[str, Any]] = Field(default_factory=list)
+    # BE-15a: what Setup still needs ("reporting_period_missing" while either date is empty)
+    setup_open_items: list[dict[str, str]] = Field(default_factory=list)
     created_by: uuid.UUID | None
     created_at: datetime
     updated_at: datetime
@@ -338,8 +342,6 @@ async def create_engagement(
     db: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> EngagementResponse:
     assert user.org_id is not None  # s1_writer excludes provider_admin
-    if payload.reporting_period_start is None or payload.reporting_period_end is None:
-        raise _period_required()  # BE-15a
     settings = await _prepare_settings(db, payload.settings, user.org_id)
     _give_group_ids(settings, None)
     row = await engagement_service.create_engagement(

@@ -417,11 +417,21 @@ def _code(response: Any) -> Any:
     {"reporting_period_end": "2024-12-31"},
     {"reporting_period_start": None, "reporting_period_end": None},
 ])
-def test_create_without_a_full_reporting_period_is_422(period: dict) -> None:
+def test_create_without_a_full_reporting_period_is_a_draft_with_an_open_item(period: dict) -> None:
+    """The create-then-fill-Setup flow keeps working: no period at create is allowed, and Setup is told."""
+
     response = call("POST", BASE, body={"name": "No period", **period})
-    assert response.status_code == 422, response.text
-    assert _code(response) == "reporting_period_required"
-    assert asyncio.run(_admin("SELECT id FROM engagements")) == []
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert [i["code"] for i in body["setup_open_items"]] == ["reporting_period_missing"]
+    fixed = call("PATCH", f"{BASE}/{body['id']}", body={"reporting_period_start": "2024-01-01",
+                                                        "reporting_period_end": "2024-12-31"})
+    assert fixed.status_code == 200 and fixed.json()["setup_open_items"] == []
+    assert call("GET", f"{BASE}/{body['id']}").json()["setup_open_items"] == []
+
+
+def test_a_complete_period_has_no_setup_open_item() -> None:
+    assert create()["setup_open_items"] == []
 
 
 def test_create_with_the_end_before_the_start_is_422() -> None:
@@ -457,6 +467,7 @@ def test_a_legacy_engagement_without_a_period_still_saves_other_fields() -> None
     asyncio.run(_admin("UPDATE engagements SET reporting_period_start = NULL, reporting_period_end = NULL"))
     legacy = call("GET", f"{BASE}/{created['id']}")
     assert legacy.status_code == 200 and legacy.json()["reporting_period_start"] is None
+    assert [i["code"] for i in legacy.json()["setup_open_items"]] == ["reporting_period_missing"]
     renamed = call("PATCH", f"{BASE}/{created['id']}", body={"name": "Renamed"})
     assert renamed.status_code == 200, renamed.text
     assert renamed.json()["name"] == "Renamed" and renamed.json()["reporting_period_end"] is None
