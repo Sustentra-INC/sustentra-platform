@@ -99,3 +99,70 @@ def test_placement_never_changes_a_total() -> None:
     assert category["total_co2e"] == pytest.approx(base["total_co2e"], rel=1e-12)
     assert category["total_mass_t"] == base["total_mass_t"]
     assert [ln["key"] for ln in result["calculation_lines"]] == [GAS_KC]
+
+
+def test_a_move_out_of_unassigned_never_pulls_along_records_in_general() -> None:
+    slots = cl.document_slots("CT-S1-FUELQTY", [cl.RecordPlacement("stationary"), cl.RecordPlacement(None)])
+    assert sorted((s.target, sorted(s.records)) for s in slots) == [
+        ("stationary:general", [0]), (cl.SUPPORTING_UNASSIGNED, [1])]
+    moved = cl.apply_placements(slots, [{"from": cl.SUPPORTING_UNASSIGNED, "to": GAS_KC}], {GAS_KC})
+    assert sorted((s.target, sorted(s.records)) for s in moved) == [(GAS_KC, [1]), ("stationary:general", [0])]
+    # a document with nothing unassigned of its own: a move saved before this change still lands (compatibility)
+    only = cl.document_slots("CT-S1-FUELQTY", [cl.RecordPlacement("stationary")])
+    moved = cl.apply_placements(only, [{"from": cl.SUPPORTING_UNASSIGNED, "to": GAS_KC}], {GAS_KC})
+    assert [(s.target, sorted(s.records)) for s in moved] == [(GAS_KC, [0])]
+
+
+MOBILE_LINE = "s1:mobile:diesel-fuel:vg-trucks"
+
+
+def _fleet_store() -> FakeStore:
+    from backend.tests.services.test_calculation_lines import _mobile
+
+    store = FakeStore()
+    store.add_document("M1", "CT-S1-MOBFUEL", [_mobile()])  # one group uses the fuel: on the mobile line by default
+    store.add_document("D", "CT-S1-FUELQTY", [_gas(plant=UNKNOWN_SITE)])  # stationary General by default
+    return store
+
+
+def test_a_move_out_of_general_survives_the_category_being_locked_later() -> None:
+    from backend.tests.services.test_calculation_lines import _group
+
+    groups = {"vehicle_groups": [_group("Diesel Fuel", "Trucks")]}
+    move = {"D": {"placements": [{"from": "stationary:general", "to": MOBILE_LINE}]}}
+    everything = list(c for c, _, _ in cl.CATEGORIES)
+    unlocked = _tree(_fleet_store(), move, recalculation=groups)
+    locked = _tree(_fleet_store(), move, recalculation=groups,
+                   enabledCategories=[c for c in everything if c != "stationary"])
+    for tree in (unlocked, locked):
+        assert sorted(_lines_with_docs(tree)[MOBILE_LINE]) == ["D", "M1"]  # stays where the reviewer put it
+        assert _general(tree, "stationary") == []
+    # a document nobody moved is not filed into the locked General: unassigned, with the reason
+    free = _tree(_fleet_store(), None, recalculation=groups, enabledCategories=[c for c in everything if c != "stationary"])
+    assert _unassigned(free) == [("D", ["category_locked"])]
+    # and the mobile line's numbers are the same with or without the lock
+    def mobile_numbers(**settings: object) -> list[dict]:
+        result = _service(_fleet_store()).recalculate(
+            _engagement(recalculation=groups, **settings), _own, move)
+        return [ln for ln in result["calculation_lines"] if ln["key"] == MOBILE_LINE]
+    assert mobile_numbers(enabledCategories=[c for c in everything if c != "stationary"]) == mobile_numbers()
+    assert mobile_numbers()
+
+
+def test_a_general_placed_record_is_reported_beside_the_lines_with_the_reason_it_has_no_line() -> None:
+    """The open item and ``calculation_unplaced`` entry of a record the system filed in General keep their reason
+    (no facility, no vehicle group...): the reviewer needs it. A record a reviewer moved into General reads
+    ``not_on_a_line`` / ``in_general`` (BE-5, unchanged)."""
+
+    store = FakeStore()
+    store.add_document("LINE", "CT-S1-FUELQTY", [_gas(30000)])
+    store.add_document("NOFAC", "CT-S1-FUELQTY", [_gas(777, plant=UNKNOWN_SITE)])
+    result = _service(store).recalculate(_engagement(), _own, None)
+    keys = [i["key"] for i in result["needs_input"] if i["kind"] == "not_on_a_line"]
+    assert keys == ["not_on_a_line:stationary_combustion:facility_not_in_setup"]
+    assert [(d["document_id"], d["reason"]) for d in result["uncounted_values"]["documents"]] == [
+        ("NOFAC", "facility_not_in_setup")]
+    moved = _service(store).recalculate(_engagement(), _own, {"NOFAC": {"placements": [
+        {"from": "stationary:general", "to": "stationary:general"}, {"from": "stationary:general", "to": "mobile:general"}]}})
+    assert [i["key"] for i in moved["needs_input"] if i["kind"] == "not_on_a_line"] == [
+        "not_on_a_line:mobile_combustion:in_general"]

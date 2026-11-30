@@ -665,7 +665,8 @@ def test_a_document_with_a_real_unassigned_placement_and_an_unknown_line_placeme
     moves.append({"from": cl.SUPPORTING_UNASSIGNED, "to": GAS_STL})
     tree = _tree(store, {"MIX": {"placements": moves}})
     assert tree["blocks"]["supporting"]["unassigned"] == []
-    assert _rows(tree, GAS_STL)[0]["values"] == 12
+    assert _rows(tree, GAS_STL)[0]["values"] == 6  # only the unassigned record moves (BE-15h) ...
+    assert [r["values"] for r in _general_rows(tree, "stationary")] == [6]  # ... never the one in General
 
 
 def test_file_documents_is_the_one_pure_filing_function() -> None:

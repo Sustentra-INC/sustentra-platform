@@ -904,7 +904,8 @@ def build(ref: EmissionFactorReference, ledger: Ledger, records: list[ReviewedRe
     def reason_for(c: Contribution, slot: cl.Slot, line: cl.CalculationLine | None) -> str:
         if "unknown_line" in slot.flags:
             return "unknown_line"
-        if line is not None or slot.target in cl.FIXED_TARGETS and slot.target != cl.SUPPORTING_UNASSIGNED:
+        by_system = cl.PLACED_BY_CATEGORY in slot.flags  # BE-15h: in General because no line fits: say why, not "moved"
+        if line is not None or slot.target in cl.FIXED_TARGETS and slot.target != cl.SUPPORTING_UNASSIGNED and not by_system:
             return "moved_to_another_place"
         place = placements[id(c.record)]
         if c.family == "mobile" and place.level2_label:

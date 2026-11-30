@@ -709,6 +709,10 @@ class Slot:
     target: str
     records: set[int] = field(default_factory=set)
     flags: list[str] = field(default_factory=list)
+    # BE-15h: Generals this slot stands in for. A record of a locked category is filed in unassigned, but a move the
+    # reviewer saved from that category's General (before the lock) still applies to it: the lock stops new automatic
+    # filing into the folder, never an existing move out of it.
+    aliases: set[str] = field(default_factory=set)
 
 
 PLACED_BY_CATEGORY = "placed_by_category"  # BE-15h: the record is in its category's General (no line yet)
@@ -731,15 +735,18 @@ def document_slots(canonical_type_id: str | None, placements: list[RecordPlaceme
         return [Slot(BLOCK_SUMMARY, everything)]
     slots: dict[str, Slot] = {}
     for index, placement in enumerate(placements):
-        target, flags = placement.line_key, []
+        target, flags, alias = placement.line_key, [], None
         if target is None:
             if placement.category and placement.category in locked:
-                target, flags = SUPPORTING_UNASSIGNED, [CATEGORY_LOCKED_FLAG]
+                target, flags, alias = SUPPORTING_UNASSIGNED, [CATEGORY_LOCKED_FLAG], general_target(placement.category)
             elif placement.category:
                 target, flags = general_target(placement.category), [PLACED_BY_CATEGORY]
             else:
                 target = SUPPORTING_UNASSIGNED
-        slots.setdefault(target, Slot(target, flags=flags)).records.add(index)
+        slot = slots.setdefault(target, Slot(target, flags=flags))
+        slot.records.add(index)
+        if alias:
+            slot.aliases.add(alias)
     return list(slots.values()) or [Slot(SUPPORTING_UNASSIGNED)]
 
 
@@ -760,7 +767,7 @@ def apply_placements(slots: list[Slot], overrides: Any, known_lines: set[str] | 
     has merges the two."""
 
     known = known_lines if known_lines is not None else {s.target for s in slots} - FIXED_TARGETS
-    out = [Slot(s.target, set(s.records), list(s.flags)) for s in slots]
+    out = [Slot(s.target, set(s.records), list(s.flags), set(s.aliases)) for s in slots]
     for move in overrides if isinstance(overrides, list) else []:
         if not isinstance(move, dict):
             continue
@@ -768,9 +775,11 @@ def apply_placements(slots: list[Slot], overrides: Any, known_lines: set[str] | 
         if not isinstance(source, str) or not isinstance(target, str) or source == target:
             continue
         moving = list(out) if source == ALL_PLACES else [
-            s for s in out if s.target == source or _effective(s, known) == source
-            or (source == SUPPORTING_UNASSIGNED and PLACED_BY_CATEGORY in s.flags)]  # BE-15h: a move saved before
-        # General became the default still moves the document from where the system now files it
+            s for s in out if s.target == source or _effective(s, known) == source or source in s.aliases]
+        if not moving and source == SUPPORTING_UNASSIGNED:
+            # BE-15h: a move saved before General became the default still moves a document the system now files
+            # there, but only when the document has no unassigned record of its own (those it never pulls along)
+            moving = [s for s in out if PLACED_BY_CATEGORY in s.flags]
         if not moving:
             continue
         stay = [s for s in out if s not in moving]
