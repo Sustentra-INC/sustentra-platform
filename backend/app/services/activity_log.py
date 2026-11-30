@@ -151,7 +151,7 @@ TARGET_KEYS: dict[str, str] = {
 _ONLY_FOR = {"category": "request\\_category\\_%", "user": "engagement\\_member\\_%"}
 _ONLY_PREFIX = {"category": "request_category", "user": "engagement_member"}
 # Things only a comment or a sign-off can be about (their metadata names the type and key).
-ABOUT_ONLY_TYPES = ("verification_block", "page", "data_point", "methodology_section")
+ABOUT_ONLY_TYPES = ("verification_block", "page", "data_point", "methodology_section", "calc_box")
 TARGET_TYPES = ("engagement", *TARGET_KEYS, *ABOUT_ONLY_TYPES)
 _COMMENT = re.compile(r"^(comment|signoff)_")  # events about a thing named by metadata target_type/target_key
 
@@ -492,7 +492,8 @@ def _comment_target(ctx: Context, meta: Mapping[str, Any]) -> str:
         return _line(ctx, key)
     if kind == "document":
         return ctx.documents.get(str(key)) or DELETED
-    return {"verification_block": "a verification block"}.get(kind, "the engagement")
+    return {"verification_block": "a verification block", "calc_box": "a box of a calculation line"}.get(
+        kind, "the engagement")
 
 
 _VERBS = {"accept": "accepted", "choose": "chose an option for", "edit": "edited", "reject": "rejected",

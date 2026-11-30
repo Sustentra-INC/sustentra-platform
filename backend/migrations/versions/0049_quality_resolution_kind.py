@@ -8,7 +8,7 @@ event). The downgrade deletes the new kind's rows (as the table owner, which may
 be restored. Deploy order is migrate, then swap containers: the previous app version never reads or writes this kind.
 
 Revision ID: 0049_quality_resolution_kind
-Revises: 0041_ai_read_progress
+Revises: 0043_comment_calc_box
 Create Date: 2026-11-30
 """
 
@@ -19,7 +19,7 @@ from collections.abc import Sequence
 from alembic import op
 
 revision: str = "0049_quality_resolution_kind"
-down_revision: str | None = "0041_ai_read_progress"
+down_revision: str | None = "0043_comment_calc_box"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
