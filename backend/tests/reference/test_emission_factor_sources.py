@@ -409,3 +409,70 @@ def test_fuels_in_only_some_sources_are_recorded_not_invented(hub_2025, hub_2024
     assert entries["Subbituminous"] == "sub_bituminous" and entries["Petroleum Coke"] == "petroleum_coke_solid"
     assert entries["Natural gas (Weighted U.S. Average)"] == "natural_gas"
     assert entries["Wood and Wood Residuals (dry basis)"] == "wood_and_wood_residuals"
+
+
+# --- review fixes ---------------------------------------------------------------------------------
+def test_subpart_c_categories_are_the_hubs_exact_category_strings(subpart_c, hub_2025) -> None:
+    hub_categories = {r["category"] for r in hub_2025.data["stationary_combustion"]}
+    for row in subpart_c.data["stationary_combustion"]:
+        assert row["category"] in hub_categories, row["fuel_type"]
+        # and it is the category the Hub gives the same fuel, so a category filter picks the same fuels
+        assert row["category"] == hub_2025.stationary_fuel(row["fuel_type"])["category"]
+        assert row["c1_section"]  # Subpart C's own heading is kept
+    coal = [r["fuel_type"] for r in subpart_c.data["stationary_combustion"] if r["category"] == "Coal and Coke"]
+    assert len(coal) == 9
+    assert subpart_c.stationary_fuel("Wood and Wood Residuals")["category"].startswith("Biomass Fuels - Solid")
+
+
+def _ef_citations(result) -> dict[str, str]:
+    """gas -> the citation on the EF input of that gas's step."""
+
+    out = {}
+    for step in result.lines[0].steps:
+        ef = step.inputs.get("EF") or step.inputs.get("EF1")
+        if ef is not None:
+            out[step.label.split(" ")[0]] = ef.source
+    return out
+
+
+def test_subpart_c_ch4_and_n2o_cite_table_c2_and_hub_citations_are_unchanged(subpart_c, hub_2025) -> None:
+    from backend.app.services.emissions_calculator import Measure, StationaryFuel, stationary_combustion
+
+    fuel = StationaryFuel("Natural Gas", Measure(450_000, "therm"))
+    # Subpart C holds no GWP table; borrow Hub 2025's only so the calculator can total CO2e.
+    from backend.app.reference.emission_factor_loader import EmissionFactorReference
+    subpart_c = EmissionFactorReference({**subpart_c.data, "gwp_set": hub_2025.gwp_set, "gwp": hub_2025.data["gwp"],
+                                         "gwp_refrigerant_blends": hub_2025.data["gwp_refrigerant_blends"]})
+    # Subpart C: CO2 from Table C-1 (row 12), CH4 and N2O from Table C-2 (row 2)
+    assert _ef_citations(stationary_combustion([fuel], ref=subpart_c)) == {
+        "CO2": f"{subpart_c.dataset}, Table C-1, row 12",
+        "CH4": f"{subpart_c.dataset}, Table C-2, row 2",
+        "N2O": f"{subpart_c.dataset}, Table C-2, row 2",
+    }
+    # Hub 2025: every gas still cites Table 1, as before
+    assert _ef_citations(stationary_combustion([fuel], ref=hub_2025)) == {
+        gas: "EPA GHG Emission Factors Hub 2025, Table 1, row 38" for gas in ("CO2", "CH4", "N2O")}
+    # same numbers from both sources for natural gas
+    a = stationary_combustion([fuel], ref=subpart_c).lines[0].mass_t
+    b = stationary_combustion([fuel], ref=hub_2025).lines[0].mass_t
+    assert a == pytest.approx(b)
+
+
+def test_subpart_c_keeps_the_table_c1_footnotes_as_notes(subpart_c) -> None:
+    wood = subpart_c.stationary_fuel("Wood and Wood Residuals")
+    assert any(n["table"] == "Table C-1" and n["footnote"] == 5 and "wet basis HHV" in n["text"] for n in wood["notes"])
+    assert wood["source_fuel_name"] == "Wood and Wood Residuals (dry basis)"
+    msw = subpart_c.stationary_fuel("Municipal Solid Waste")
+    assert any(n["footnote"] == 3 and "allowed only for" in n["text"] for n in msw["notes"])
+    assert any(n["footnote"] == 4 for n in subpart_c.stationary_fuel("Fuel Gas")["notes"])
+    assert any(n["footnote"] == 1 and "subpart W" in n["text"] for n in subpart_c.stationary_fuel("Natural Gas")["notes"])
+    assert subpart_c.stationary_fuel("Anthracite")["notes"][0]["text"].startswith("Note: Those employing this table")
+    assert subpart_c.stationary_fuel("Kerosene")["notes"] == []
+
+
+def test_hub_blast_furnace_gas_ch4_carries_a_float_artefact_so_match_with_a_tolerance(hub_2025, subpart_c) -> None:
+    # Hub 2025 and 2024 store 0.022000000000000002 g CH4/mmBtu (2.2e-05 kg x 1000 in the workbook).
+    # Value-matching (BE-11l) must compare with a tolerance, not equality.
+    hub = hub_2025.stationary_fuel("Blast Furnace Gas")["per_energy"]["ch4_g_per_mmbtu"]
+    assert hub != 0.022 and hub == pytest.approx(0.022, rel=1e-12)
+    assert subpart_c.stationary_fuel("Blast Furnace Gas")["per_energy"]["ch4_g_per_mmbtu"] == 0.022

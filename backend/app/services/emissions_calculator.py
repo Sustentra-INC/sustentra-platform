@@ -295,6 +295,7 @@ def stationary_combustion(fuels: list[StationaryFuel], ref: EmissionFactorRefere
     for fuel in fuels:
         row = ref.stationary_fuel(fuel.fuel_type)
         cite = ref.cite(row)
+        cite_ch4_n2o = ref.cite_ch4_n2o(row)  # Subpart C reads CH4 and N2O from Table C-2; the Hub from Table 1
         energy = row["per_energy"]
         line = LineResult(fuel.fuel_type, {}, {})
         unit = _canonical(fuel.quantity.unit)
@@ -308,7 +309,8 @@ def stationary_combustion(fuels: list[StationaryFuel], ref: EmissionFactorRefere
             mass_t = mmbtu * ef / scale
             formula = "Fuel x HHV x EF2" if eq == "Eq 2" else "Fuel (mmBtu) x EF1"
             line.steps.append(Step(f"{gas} ({eq})", formula,
-                                   {"fuel energy": _inp(mmbtu, "mmBtu"), "EF": _inp(ef, per, cite)}, mass_t, "t"))
+                                   {"fuel energy": _inp(mmbtu, "mmBtu"),
+                                    "EF": _inp(ef, per, cite if gas == "CO2" else cite_ch4_n2o)}, mass_t, "t"))
             return mass_t
 
         def unit_route(gas: str, key: str, scale: float, per: str) -> float:
@@ -326,7 +328,8 @@ def stationary_combustion(fuels: list[StationaryFuel], ref: EmissionFactorRefere
             mass_t = quantity * ef / scale
             line.steps.append(Step(f"{gas} (Eq 1)", "Fuel x EF1",
                                    {"fuel": _inp(quantity, per_unit["unit"], fuel.quantity.source),
-                                    "EF1": _inp(ef, f"{per} per {per_unit['unit']}", cite)}, mass_t, "t"))
+                                    "EF1": _inp(ef, f"{per} per {per_unit['unit']}",
+                                                cite if gas == "CO2" else cite_ch4_n2o)}, mass_t, "t"))
             if quantity != fuel.quantity.value:
                 line.flags.append("unit_converted")
             return mass_t

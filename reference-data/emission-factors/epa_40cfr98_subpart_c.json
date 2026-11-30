@@ -12,7 +12,8 @@
     {
       "fuel_type": "Anthracite",
       "source_fuel_name": "Anthracite",
-      "category": "Coal and coke",
+      "category": "Coal and Coke",
+      "c1_section": "Coal and coke",
       "heat_content_hhv": {
         "value": 25.09,
         "unit": "mmBtu per short ton"
@@ -43,12 +44,20 @@
       "source_ch4_n2o": {
         "table": "Table C-2",
         "row": 1
-      }
+      },
+      "notes": [
+        {
+          "table": "Table C-2",
+          "footnote": null,
+          "text": "Note: Those employing this table are assumed to fall under the IPCC definitions of the \u201cEnergy Industry\u201d or \u201cManufacturing Industries and Construction\u201d. In all fuels except for coal the values for these two categories are identical. For coal combustion, those who fall within the IPCC \u201cEnergy Industry\u201d category may employ a value of 1g of CH4/mmBtu."
+        }
+      ]
     },
     {
       "fuel_type": "Bituminous",
       "source_fuel_name": "Bituminous",
-      "category": "Coal and coke",
+      "category": "Coal and Coke",
+      "c1_section": "Coal and coke",
       "heat_content_hhv": {
         "value": 24.93,
         "unit": "mmBtu per short ton"
@@ -79,12 +88,20 @@
       "source_ch4_n2o": {
         "table": "Table C-2",
         "row": 1
-      }
+      },
+      "notes": [
+        {
+          "table": "Table C-2",
+          "footnote": null,
+          "text": "Note: Those employing this table are assumed to fall under the IPCC definitions of the \u201cEnergy Industry\u201d or \u201cManufacturing Industries and Construction\u201d. In all fuels except for coal the values for these two categories are identical. For coal combustion, those who fall within the IPCC \u201cEnergy Industry\u201d category may employ a value of 1g of CH4/mmBtu."
+        }
+      ]
     },
     {
       "fuel_type": "Sub-bituminous",
       "source_fuel_name": "Subbituminous",
-      "category": "Coal and coke",
+      "category": "Coal and Coke",
+      "c1_section": "Coal and coke",
       "heat_content_hhv": {
         "value": 17.25,
         "unit": "mmBtu per short ton"
@@ -115,12 +132,20 @@
       "source_ch4_n2o": {
         "table": "Table C-2",
         "row": 1
-      }
+      },
+      "notes": [
+        {
+          "table": "Table C-2",
+          "footnote": null,
+          "text": "Note: Those employing this table are assumed to fall under the IPCC definitions of the \u201cEnergy Industry\u201d or \u201cManufacturing Industries and Construction\u201d. In all fuels except for coal the values for these two categories are identical. For coal combustion, those who fall within the IPCC \u201cEnergy Industry\u201d category may employ a value of 1g of CH4/mmBtu."
+        }
+      ]
     },
     {
       "fuel_type": "Lignite",
       "source_fuel_name": "Lignite",
-      "category": "Coal and coke",
+      "category": "Coal and Coke",
+      "c1_section": "Coal and coke",
       "heat_content_hhv": {
         "value": 14.21,
         "unit": "mmBtu per short ton"
@@ -151,12 +176,20 @@
       "source_ch4_n2o": {
         "table": "Table C-2",
         "row": 1
-      }
+      },
+      "notes": [
+        {
+          "table": "Table C-2",
+          "footnote": null,
+          "text": "Note: Those employing this table are assumed to fall under the IPCC definitions of the \u201cEnergy Industry\u201d or \u201cManufacturing Industries and Construction\u201d. In all fuels except for coal the values for these two categories are identical. For coal combustion, those who fall within the IPCC \u201cEnergy Industry\u201d category may employ a value of 1g of CH4/mmBtu."
+        }
+      ]
     },
     {
       "fuel_type": "Coal Coke",
       "source_fuel_name": "Coal Coke",
-      "category": "Coal and coke",
+      "category": "Coal and Coke",
+      "c1_section": "Coal and coke",
       "heat_content_hhv": {
         "value": 24.8,
         "unit": "mmBtu per short ton"
@@ -187,12 +220,20 @@
       "source_ch4_n2o": {
         "table": "Table C-2",
         "row": 1
-      }
+      },
+      "notes": [
+        {
+          "table": "Table C-2",
+          "footnote": null,
+          "text": "Note: Those employing this table are assumed to fall under the IPCC definitions of the \u201cEnergy Industry\u201d or \u201cManufacturing Industries and Construction\u201d. In all fuels except for coal the values for these two categories are identical. For coal combustion, those who fall within the IPCC \u201cEnergy Industry\u201d category may employ a value of 1g of CH4/mmBtu."
+        }
+      ]
     },
     {
       "fuel_type": "Mixed (Commercial Sector)",
       "source_fuel_name": "Mixed (Commercial sector)",
-      "category": "Coal and coke",
+      "category": "Coal and Coke",
+      "c1_section": "Coal and coke",
       "heat_content_hhv": {
         "value": 21.39,
         "unit": "mmBtu per short ton"
@@ -223,12 +264,20 @@
       "source_ch4_n2o": {
         "table": "Table C-2",
         "row": 1
-      }
+      },
+      "notes": [
+        {
+          "table": "Table C-2",
+          "footnote": null,
+          "text": "Note: Those employing this table are assumed to fall under the IPCC definitions of the \u201cEnergy Industry\u201d or \u201cManufacturing Industries and Construction\u201d. In all fuels except for coal the values for these two categories are identical. For coal combustion, those who fall within the IPCC \u201cEnergy Industry\u201d category may employ a value of 1g of CH4/mmBtu."
+        }
+      ]
     },
     {
       "fuel_type": "Mixed (Industrial Coking)",
       "source_fuel_name": "Mixed (Industrial coking)",
-      "category": "Coal and coke",
+      "category": "Coal and Coke",
+      "c1_section": "Coal and coke",
       "heat_content_hhv": {
         "value": 26.28,
         "unit": "mmBtu per short ton"
@@ -259,12 +308,20 @@
       "source_ch4_n2o": {
         "table": "Table C-2",
         "row": 1
-      }
+      },
+      "notes": [
+        {
+          "table": "Table C-2",
+          "footnote": null,
+          "text": "Note: Those employing this table are assumed to fall under the IPCC definitions of the \u201cEnergy Industry\u201d or \u201cManufacturing Industries and Construction\u201d. In all fuels except for coal the values for these two categories are identical. For coal combustion, those who fall within the IPCC \u201cEnergy Industry\u201d category may employ a value of 1g of CH4/mmBtu."
+        }
+      ]
     },
     {
       "fuel_type": "Mixed (Industrial Sector)",
       "source_fuel_name": "Mixed (Industrial sector)",
-      "category": "Coal and coke",
+      "category": "Coal and Coke",
+      "c1_section": "Coal and coke",
       "heat_content_hhv": {
         "value": 22.35,
         "unit": "mmBtu per short ton"
@@ -295,12 +352,20 @@
       "source_ch4_n2o": {
         "table": "Table C-2",
         "row": 1
-      }
+      },
+      "notes": [
+        {
+          "table": "Table C-2",
+          "footnote": null,
+          "text": "Note: Those employing this table are assumed to fall under the IPCC definitions of the \u201cEnergy Industry\u201d or \u201cManufacturing Industries and Construction\u201d. In all fuels except for coal the values for these two categories are identical. For coal combustion, those who fall within the IPCC \u201cEnergy Industry\u201d category may employ a value of 1g of CH4/mmBtu."
+        }
+      ]
     },
     {
       "fuel_type": "Mixed (Electric Power Sector)",
       "source_fuel_name": "Mixed (Electric Power sector)",
-      "category": "Coal and coke",
+      "category": "Coal and Coke",
+      "c1_section": "Coal and coke",
       "heat_content_hhv": {
         "value": 19.73,
         "unit": "mmBtu per short ton"
@@ -331,12 +396,20 @@
       "source_ch4_n2o": {
         "table": "Table C-2",
         "row": 1
-      }
+      },
+      "notes": [
+        {
+          "table": "Table C-2",
+          "footnote": null,
+          "text": "Note: Those employing this table are assumed to fall under the IPCC definitions of the \u201cEnergy Industry\u201d or \u201cManufacturing Industries and Construction\u201d. In all fuels except for coal the values for these two categories are identical. For coal combustion, those who fall within the IPCC \u201cEnergy Industry\u201d category may employ a value of 1g of CH4/mmBtu."
+        }
+      ]
     },
     {
       "fuel_type": "Natural Gas",
       "source_fuel_name": "Natural gas (Weighted U.S. Average)",
-      "category": "Natural gas",
+      "category": "Natural Gas",
+      "c1_section": "Natural gas",
       "heat_content_hhv": {
         "value": 0.001026,
         "unit": "mmBtu per scf"
@@ -367,12 +440,20 @@
       "source_ch4_n2o": {
         "table": "Table C-2",
         "row": 2
-      }
+      },
+      "notes": [
+        {
+          "table": "Table C-2",
+          "footnote": 1,
+          "text": "Reporters subject to subpart W of this part may only use the default CH4 emission factor for natural gas-fired combustion units that are not reciprocating internal combustion engines or gas turbines. For natural gas-fired reciprocating internal combustion engines or gas turbines, at facilities subject to subpart W of this part, reporters must use a CH4 emission factor determined in accordance with \u00a7 98.233(z)(4)."
+        }
+      ]
     },
     {
       "fuel_type": "Distillate Fuel Oil No. 1",
       "source_fuel_name": "Distillate Fuel Oil No. 1",
-      "category": "Petroleum products\u2014liquid",
+      "category": "Petroleum Products",
+      "c1_section": "Petroleum products\u2014liquid",
       "heat_content_hhv": {
         "value": 0.139,
         "unit": "mmBtu per gallon"
@@ -403,12 +484,14 @@
       "source_ch4_n2o": {
         "table": "Table C-2",
         "row": 3
-      }
+      },
+      "notes": []
     },
     {
       "fuel_type": "Distillate Fuel Oil No. 2",
       "source_fuel_name": "Distillate Fuel Oil No. 2",
-      "category": "Petroleum products\u2014liquid",
+      "category": "Petroleum Products",
+      "c1_section": "Petroleum products\u2014liquid",
       "heat_content_hhv": {
         "value": 0.138,
         "unit": "mmBtu per gallon"
@@ -439,12 +522,14 @@
       "source_ch4_n2o": {
         "table": "Table C-2",
         "row": 3
-      }
+      },
+      "notes": []
     },
     {
       "fuel_type": "Distillate Fuel Oil No. 4",
       "source_fuel_name": "Distillate Fuel Oil No. 4",
-      "category": "Petroleum products\u2014liquid",
+      "category": "Petroleum Products",
+      "c1_section": "Petroleum products\u2014liquid",
       "heat_content_hhv": {
         "value": 0.146,
         "unit": "mmBtu per gallon"
@@ -475,12 +560,14 @@
       "source_ch4_n2o": {
         "table": "Table C-2",
         "row": 3
-      }
+      },
+      "notes": []
     },
     {
       "fuel_type": "Residual Fuel Oil No. 5",
       "source_fuel_name": "Residual Fuel Oil No. 5",
-      "category": "Petroleum products\u2014liquid",
+      "category": "Petroleum Products",
+      "c1_section": "Petroleum products\u2014liquid",
       "heat_content_hhv": {
         "value": 0.14,
         "unit": "mmBtu per gallon"
@@ -511,12 +598,14 @@
       "source_ch4_n2o": {
         "table": "Table C-2",
         "row": 3
-      }
+      },
+      "notes": []
     },
     {
       "fuel_type": "Residual Fuel Oil No. 6",
       "source_fuel_name": "Residual Fuel Oil No. 6",
-      "category": "Petroleum products\u2014liquid",
+      "category": "Petroleum Products",
+      "c1_section": "Petroleum products\u2014liquid",
       "heat_content_hhv": {
         "value": 0.15,
         "unit": "mmBtu per gallon"
@@ -547,12 +636,14 @@
       "source_ch4_n2o": {
         "table": "Table C-2",
         "row": 3
-      }
+      },
+      "notes": []
     },
     {
       "fuel_type": "Used Oil",
       "source_fuel_name": "Used Oil",
-      "category": "Petroleum products\u2014liquid",
+      "category": "Petroleum Products",
+      "c1_section": "Petroleum products\u2014liquid",
       "heat_content_hhv": {
         "value": 0.138,
         "unit": "mmBtu per gallon"
@@ -583,12 +674,14 @@
       "source_ch4_n2o": {
         "table": "Table C-2",
         "row": 3
-      }
+      },
+      "notes": []
     },
     {
       "fuel_type": "Kerosene",
       "source_fuel_name": "Kerosene",
-      "category": "Petroleum products\u2014liquid",
+      "category": "Petroleum Products",
+      "c1_section": "Petroleum products\u2014liquid",
       "heat_content_hhv": {
         "value": 0.135,
         "unit": "mmBtu per gallon"
@@ -619,12 +712,14 @@
       "source_ch4_n2o": {
         "table": "Table C-2",
         "row": 3
-      }
+      },
+      "notes": []
     },
     {
       "fuel_type": "Liquefied Petroleum Gases (LPG)",
       "source_fuel_name": "Liquefied petroleum gases (LPG)",
-      "category": "Petroleum products\u2014liquid",
+      "category": "Petroleum Products",
+      "c1_section": "Petroleum products\u2014liquid",
       "heat_content_hhv": {
         "value": 0.092,
         "unit": "mmBtu per gallon"
@@ -655,12 +750,20 @@
       "source_ch4_n2o": {
         "table": "Table C-2",
         "row": 3
-      }
+      },
+      "notes": [
+        {
+          "table": "Table C-1",
+          "footnote": 1,
+          "text": "The HHV for components of LPG determined at 60 \u00b0F and saturation pressure with the exception of ethylene."
+        }
+      ]
     },
     {
       "fuel_type": "Propane",
       "source_fuel_name": "Propane",
-      "category": "Petroleum products\u2014liquid",
+      "category": "Petroleum Products",
+      "c1_section": "Petroleum products\u2014liquid",
       "heat_content_hhv": {
         "value": 0.091,
         "unit": "mmBtu per gallon"
@@ -691,12 +794,20 @@
       "source_ch4_n2o": {
         "table": "Table C-2",
         "row": 3
-      }
+      },
+      "notes": [
+        {
+          "table": "Table C-1",
+          "footnote": 1,
+          "text": "The HHV for components of LPG determined at 60 \u00b0F and saturation pressure with the exception of ethylene."
+        }
+      ]
     },
     {
       "fuel_type": "Propylene",
       "source_fuel_name": "Propylene",
-      "category": "Petroleum products\u2014liquid",
+      "category": "Petroleum Products",
+      "c1_section": "Petroleum products\u2014liquid",
       "heat_content_hhv": {
         "value": 0.091,
         "unit": "mmBtu per gallon"
@@ -727,12 +838,20 @@
       "source_ch4_n2o": {
         "table": "Table C-2",
         "row": 3
-      }
+      },
+      "notes": [
+        {
+          "table": "Table C-1",
+          "footnote": 2,
+          "text": "Ethylene HHV determined at 41 \u00b0F (5 \u00b0C) and saturation pressure."
+        }
+      ]
     },
     {
       "fuel_type": "Ethane",
       "source_fuel_name": "Ethane",
-      "category": "Petroleum products\u2014liquid",
+      "category": "Petroleum Products",
+      "c1_section": "Petroleum products\u2014liquid",
       "heat_content_hhv": {
         "value": 0.068,
         "unit": "mmBtu per gallon"
@@ -763,12 +882,20 @@
       "source_ch4_n2o": {
         "table": "Table C-2",
         "row": 3
-      }
+      },
+      "notes": [
+        {
+          "table": "Table C-1",
+          "footnote": 1,
+          "text": "The HHV for components of LPG determined at 60 \u00b0F and saturation pressure with the exception of ethylene."
+        }
+      ]
     },
     {
       "fuel_type": "Ethanol (100%)",
       "source_fuel_name": "Ethanol",
-      "category": "Biomass Fuels\u2014Liquid",
+      "category": "Biomass Fuels - Liquid",
+      "c1_section": "Biomass Fuels\u2014Liquid",
       "heat_content_hhv": {
         "value": 0.084,
         "unit": "mmBtu per gallon"
@@ -800,6 +927,7 @@
         "table": "Table C-2",
         "row": 11
       },
+      "notes": [],
       "also_listed": [
         {
           "source": {
@@ -814,7 +942,8 @@
     {
       "fuel_type": "Ethylene",
       "source_fuel_name": "Ethylene",
-      "category": "Petroleum products\u2014liquid",
+      "category": "Petroleum Products",
+      "c1_section": "Petroleum products\u2014liquid",
       "heat_content_hhv": {
         "value": 0.058,
         "unit": "mmBtu per gallon"
@@ -845,12 +974,20 @@
       "source_ch4_n2o": {
         "table": "Table C-2",
         "row": 3
-      }
+      },
+      "notes": [
+        {
+          "table": "Table C-1",
+          "footnote": 2,
+          "text": "Ethylene HHV determined at 41 \u00b0F (5 \u00b0C) and saturation pressure."
+        }
+      ]
     },
     {
       "fuel_type": "Isobutane",
       "source_fuel_name": "Isobutane",
-      "category": "Petroleum products\u2014liquid",
+      "category": "Petroleum Products",
+      "c1_section": "Petroleum products\u2014liquid",
       "heat_content_hhv": {
         "value": 0.099,
         "unit": "mmBtu per gallon"
@@ -881,12 +1018,20 @@
       "source_ch4_n2o": {
         "table": "Table C-2",
         "row": 3
-      }
+      },
+      "notes": [
+        {
+          "table": "Table C-1",
+          "footnote": 1,
+          "text": "The HHV for components of LPG determined at 60 \u00b0F and saturation pressure with the exception of ethylene."
+        }
+      ]
     },
     {
       "fuel_type": "Isobutylene",
       "source_fuel_name": "Isobutylene",
-      "category": "Petroleum products\u2014liquid",
+      "category": "Petroleum Products",
+      "c1_section": "Petroleum products\u2014liquid",
       "heat_content_hhv": {
         "value": 0.103,
         "unit": "mmBtu per gallon"
@@ -917,12 +1062,20 @@
       "source_ch4_n2o": {
         "table": "Table C-2",
         "row": 3
-      }
+      },
+      "notes": [
+        {
+          "table": "Table C-1",
+          "footnote": 1,
+          "text": "The HHV for components of LPG determined at 60 \u00b0F and saturation pressure with the exception of ethylene."
+        }
+      ]
     },
     {
       "fuel_type": "Butane",
       "source_fuel_name": "Butane",
-      "category": "Petroleum products\u2014liquid",
+      "category": "Petroleum Products",
+      "c1_section": "Petroleum products\u2014liquid",
       "heat_content_hhv": {
         "value": 0.103,
         "unit": "mmBtu per gallon"
@@ -953,12 +1106,20 @@
       "source_ch4_n2o": {
         "table": "Table C-2",
         "row": 3
-      }
+      },
+      "notes": [
+        {
+          "table": "Table C-1",
+          "footnote": 1,
+          "text": "The HHV for components of LPG determined at 60 \u00b0F and saturation pressure with the exception of ethylene."
+        }
+      ]
     },
     {
       "fuel_type": "Butylene",
       "source_fuel_name": "Butylene",
-      "category": "Petroleum products\u2014liquid",
+      "category": "Petroleum Products",
+      "c1_section": "Petroleum products\u2014liquid",
       "heat_content_hhv": {
         "value": 0.105,
         "unit": "mmBtu per gallon"
@@ -989,12 +1150,20 @@
       "source_ch4_n2o": {
         "table": "Table C-2",
         "row": 3
-      }
+      },
+      "notes": [
+        {
+          "table": "Table C-1",
+          "footnote": 1,
+          "text": "The HHV for components of LPG determined at 60 \u00b0F and saturation pressure with the exception of ethylene."
+        }
+      ]
     },
     {
       "fuel_type": "Naphtha (<401 deg F)",
       "source_fuel_name": "Naphtha (<401 deg F)",
-      "category": "Petroleum products\u2014liquid",
+      "category": "Petroleum Products",
+      "c1_section": "Petroleum products\u2014liquid",
       "heat_content_hhv": {
         "value": 0.125,
         "unit": "mmBtu per gallon"
@@ -1025,12 +1194,14 @@
       "source_ch4_n2o": {
         "table": "Table C-2",
         "row": 3
-      }
+      },
+      "notes": []
     },
     {
       "fuel_type": "Natural Gasoline",
       "source_fuel_name": "Natural Gasoline",
-      "category": "Petroleum products\u2014liquid",
+      "category": "Petroleum Products",
+      "c1_section": "Petroleum products\u2014liquid",
       "heat_content_hhv": {
         "value": 0.11,
         "unit": "mmBtu per gallon"
@@ -1061,12 +1232,14 @@
       "source_ch4_n2o": {
         "table": "Table C-2",
         "row": 3
-      }
+      },
+      "notes": []
     },
     {
       "fuel_type": "Other Oil (>401 deg F)",
       "source_fuel_name": "Other Oil (>401 deg F)",
-      "category": "Petroleum products\u2014liquid",
+      "category": "Petroleum Products",
+      "c1_section": "Petroleum products\u2014liquid",
       "heat_content_hhv": {
         "value": 0.139,
         "unit": "mmBtu per gallon"
@@ -1097,12 +1270,14 @@
       "source_ch4_n2o": {
         "table": "Table C-2",
         "row": 3
-      }
+      },
+      "notes": []
     },
     {
       "fuel_type": "Pentanes Plus",
       "source_fuel_name": "Pentanes Plus",
-      "category": "Petroleum products\u2014liquid",
+      "category": "Petroleum Products",
+      "c1_section": "Petroleum products\u2014liquid",
       "heat_content_hhv": {
         "value": 0.11,
         "unit": "mmBtu per gallon"
@@ -1133,12 +1308,14 @@
       "source_ch4_n2o": {
         "table": "Table C-2",
         "row": 3
-      }
+      },
+      "notes": []
     },
     {
       "fuel_type": "Petrochemical Feedstocks",
       "source_fuel_name": "Petrochemical Feedstocks",
-      "category": "Petroleum products\u2014liquid",
+      "category": "Petroleum Products",
+      "c1_section": "Petroleum products\u2014liquid",
       "heat_content_hhv": {
         "value": 0.125,
         "unit": "mmBtu per gallon"
@@ -1169,12 +1346,14 @@
       "source_ch4_n2o": {
         "table": "Table C-2",
         "row": 3
-      }
+      },
+      "notes": []
     },
     {
       "fuel_type": "Special Naphtha",
       "source_fuel_name": "Special Naphtha",
-      "category": "Petroleum products\u2014liquid",
+      "category": "Petroleum Products",
+      "c1_section": "Petroleum products\u2014liquid",
       "heat_content_hhv": {
         "value": 0.125,
         "unit": "mmBtu per gallon"
@@ -1205,12 +1384,14 @@
       "source_ch4_n2o": {
         "table": "Table C-2",
         "row": 3
-      }
+      },
+      "notes": []
     },
     {
       "fuel_type": "Unfinished Oils",
       "source_fuel_name": "Unfinished Oils",
-      "category": "Petroleum products\u2014liquid",
+      "category": "Petroleum Products",
+      "c1_section": "Petroleum products\u2014liquid",
       "heat_content_hhv": {
         "value": 0.139,
         "unit": "mmBtu per gallon"
@@ -1241,12 +1422,14 @@
       "source_ch4_n2o": {
         "table": "Table C-2",
         "row": 3
-      }
+      },
+      "notes": []
     },
     {
       "fuel_type": "Heavy Gas Oils",
       "source_fuel_name": "Heavy Gas Oils",
-      "category": "Petroleum products\u2014liquid",
+      "category": "Petroleum Products",
+      "c1_section": "Petroleum products\u2014liquid",
       "heat_content_hhv": {
         "value": 0.148,
         "unit": "mmBtu per gallon"
@@ -1277,12 +1460,14 @@
       "source_ch4_n2o": {
         "table": "Table C-2",
         "row": 3
-      }
+      },
+      "notes": []
     },
     {
       "fuel_type": "Lubricants",
       "source_fuel_name": "Lubricants",
-      "category": "Petroleum products\u2014liquid",
+      "category": "Petroleum Products",
+      "c1_section": "Petroleum products\u2014liquid",
       "heat_content_hhv": {
         "value": 0.144,
         "unit": "mmBtu per gallon"
@@ -1313,12 +1498,14 @@
       "source_ch4_n2o": {
         "table": "Table C-2",
         "row": 3
-      }
+      },
+      "notes": []
     },
     {
       "fuel_type": "Motor Gasoline",
       "source_fuel_name": "Motor Gasoline",
-      "category": "Petroleum products\u2014liquid",
+      "category": "Petroleum Products",
+      "c1_section": "Petroleum products\u2014liquid",
       "heat_content_hhv": {
         "value": 0.125,
         "unit": "mmBtu per gallon"
@@ -1349,12 +1536,14 @@
       "source_ch4_n2o": {
         "table": "Table C-2",
         "row": 3
-      }
+      },
+      "notes": []
     },
     {
       "fuel_type": "Aviation Gasoline",
       "source_fuel_name": "Aviation Gasoline",
-      "category": "Petroleum products\u2014liquid",
+      "category": "Petroleum Products",
+      "c1_section": "Petroleum products\u2014liquid",
       "heat_content_hhv": {
         "value": 0.12,
         "unit": "mmBtu per gallon"
@@ -1385,12 +1574,14 @@
       "source_ch4_n2o": {
         "table": "Table C-2",
         "row": 3
-      }
+      },
+      "notes": []
     },
     {
       "fuel_type": "Kerosene-Type Jet Fuel",
       "source_fuel_name": "Kerosene-Type Jet Fuel",
-      "category": "Petroleum products\u2014liquid",
+      "category": "Petroleum Products",
+      "c1_section": "Petroleum products\u2014liquid",
       "heat_content_hhv": {
         "value": 0.135,
         "unit": "mmBtu per gallon"
@@ -1421,12 +1612,14 @@
       "source_ch4_n2o": {
         "table": "Table C-2",
         "row": 3
-      }
+      },
+      "notes": []
     },
     {
       "fuel_type": "Asphalt and Road Oil",
       "source_fuel_name": "Asphalt and Road Oil",
-      "category": "Petroleum products\u2014liquid",
+      "category": "Petroleum Products",
+      "c1_section": "Petroleum products\u2014liquid",
       "heat_content_hhv": {
         "value": 0.158,
         "unit": "mmBtu per gallon"
@@ -1457,12 +1650,14 @@
       "source_ch4_n2o": {
         "table": "Table C-2",
         "row": 3
-      }
+      },
+      "notes": []
     },
     {
       "fuel_type": "Crude Oil",
       "source_fuel_name": "Crude Oil",
-      "category": "Petroleum products\u2014liquid",
+      "category": "Petroleum Products",
+      "c1_section": "Petroleum products\u2014liquid",
       "heat_content_hhv": {
         "value": 0.138,
         "unit": "mmBtu per gallon"
@@ -1493,12 +1688,14 @@
       "source_ch4_n2o": {
         "table": "Table C-2",
         "row": 3
-      }
+      },
+      "notes": []
     },
     {
       "fuel_type": "Petroleum Coke (Solid)",
       "source_fuel_name": "Petroleum Coke",
-      "category": "Petroleum products\u2014solid",
+      "category": "Other Fuels - Solid",
+      "c1_section": "Petroleum products\u2014solid",
       "heat_content_hhv": {
         "value": 30.0,
         "unit": "mmBtu per short ton"
@@ -1530,12 +1727,14 @@
         "table": "Table C-2",
         "row": 3
       },
+      "notes": [],
       "c2_note": "Table C-1 lists Petroleum Coke under 'Petroleum products - solid', so Table C-2's 'Petroleum Products (All fuel types in Table C-1)' row applies: CH4 3 g and N2O 0.6 g per mmBtu. The Hub's Table 1 puts it under 'Other Fuels - Solid' (CH4 32 g, N2O 4.2 g)."
     },
     {
       "fuel_type": "Propane Gas",
       "source_fuel_name": "Propane Gas",
-      "category": "Petroleum products\u2014gaseous",
+      "category": "Other Fuels - Gaseous",
+      "c1_section": "Petroleum products\u2014gaseous",
       "heat_content_hhv": {
         "value": 0.002516,
         "unit": "mmBtu per scf"
@@ -1566,12 +1765,14 @@
       "source_ch4_n2o": {
         "table": "Table C-2",
         "row": 3
-      }
+      },
+      "notes": []
     },
     {
       "fuel_type": "Municipal Solid Waste",
       "source_fuel_name": "Municipal Solid Waste",
-      "category": "Other fuels\u2014solid",
+      "category": "Other Fuels - Solid",
+      "c1_section": "Other fuels\u2014solid",
       "heat_content_hhv": {
         "value": 9.95,
         "unit": "mmBtu per short ton"
@@ -1602,12 +1803,20 @@
       "source_ch4_n2o": {
         "table": "Table C-2",
         "row": 5
-      }
+      },
+      "notes": [
+        {
+          "table": "Table C-1",
+          "footnote": 3,
+          "text": "Use of this default HHV is allowed only for: (a) Units that combust MSW, do not generate steam, and are allowed to use Tier 1; (b) units that derive no more than 10 percent of their annual heat input from MSW and/or tires; and (c) small batch incinerators that combust no more than 1,000 tons of MSW per year."
+        }
+      ]
     },
     {
       "fuel_type": "Tires",
       "source_fuel_name": "Tires",
-      "category": "Other fuels\u2014solid",
+      "category": "Other Fuels - Solid",
+      "c1_section": "Other fuels\u2014solid",
       "heat_content_hhv": {
         "value": 28.0,
         "unit": "mmBtu per short ton"
@@ -1638,12 +1847,14 @@
       "source_ch4_n2o": {
         "table": "Table C-2",
         "row": 5
-      }
+      },
+      "notes": []
     },
     {
       "fuel_type": "Plastics",
       "source_fuel_name": "Plastics",
-      "category": "Other fuels\u2014solid",
+      "category": "Other Fuels - Solid",
+      "c1_section": "Other fuels\u2014solid",
       "heat_content_hhv": {
         "value": 38.0,
         "unit": "mmBtu per short ton"
@@ -1674,12 +1885,14 @@
       "source_ch4_n2o": {
         "table": "Table C-2",
         "row": 5
-      }
+      },
+      "notes": []
     },
     {
       "fuel_type": "Blast Furnace Gas",
       "source_fuel_name": "Blast Furnace Gas",
-      "category": "Other fuels\u2014gaseous",
+      "category": "Other Fuels - Gaseous",
+      "c1_section": "Other fuels\u2014gaseous",
       "heat_content_hhv": {
         "value": 9.2e-05,
         "unit": "mmBtu per scf"
@@ -1710,12 +1923,14 @@
       "source_ch4_n2o": {
         "table": "Table C-2",
         "row": 6
-      }
+      },
+      "notes": []
     },
     {
       "fuel_type": "Coke Oven Gas",
       "source_fuel_name": "Coke Oven Gas",
-      "category": "Other fuels\u2014gaseous",
+      "category": "Other Fuels - Gaseous",
+      "c1_section": "Other fuels\u2014gaseous",
       "heat_content_hhv": {
         "value": 0.000599,
         "unit": "mmBtu per scf"
@@ -1746,12 +1961,14 @@
       "source_ch4_n2o": {
         "table": "Table C-2",
         "row": 7
-      }
+      },
+      "notes": []
     },
     {
       "fuel_type": "Fuel Gas",
       "source_fuel_name": "Fuel Gas",
-      "category": "Other fuels\u2014gaseous",
+      "category": "Other Fuels - Gaseous",
+      "c1_section": "Other fuels\u2014gaseous",
       "heat_content_hhv": {
         "value": 0.001388,
         "unit": "mmBtu per scf"
@@ -1782,12 +1999,20 @@
       "source_ch4_n2o": {
         "table": "Table C-2",
         "row": 4
-      }
+      },
+      "notes": [
+        {
+          "table": "Table C-1",
+          "footnote": 4,
+          "text": "Reporters subject to subpart X of this part that are complying with \u00a7 98.243(d) or subpart Y of this part may only use the default HHV and the default CO2 emission factor for fuel gas combustion under the conditions prescribed in \u00a7 98.243(d)(2)(i) and (d)(2)(ii) and \u00a7 98.252(a)(1) and (a)(2), respectively. Otherwise, reporters subject to subpart X or subpart Y shall use either Tier 3 (Equation C-5) or Tier 4."
+        }
+      ]
     },
     {
       "fuel_type": "Wood and Wood Residuals",
       "source_fuel_name": "Wood and Wood Residuals (dry basis)",
-      "category": "Biomass fuels\u2014solid",
+      "category": "Biomass Fuels - Solid",
+      "c1_section": "Biomass fuels\u2014solid",
       "heat_content_hhv": {
         "value": 17.48,
         "unit": "mmBtu per short ton"
@@ -1818,12 +2043,20 @@
       "source_ch4_n2o": {
         "table": "Table C-2",
         "row": 9
-      }
+      },
+      "notes": [
+        {
+          "table": "Table C-1",
+          "footnote": 5,
+          "text": "Use the following formula to calculate a wet basis HHV for use in Equation C-1: HHVw = ((100 \u2212 M)/100)*HHVd where HHVw = wet basis HHV, M = moisture content (percent) and HHVd = dry basis HHV from Table C-1."
+        }
+      ]
     },
     {
       "fuel_type": "Agricultural Byproducts",
       "source_fuel_name": "Agricultural Byproducts",
-      "category": "Biomass fuels\u2014solid",
+      "category": "Biomass Fuels - Solid",
+      "c1_section": "Biomass fuels\u2014solid",
       "heat_content_hhv": {
         "value": 8.25,
         "unit": "mmBtu per short ton"
@@ -1854,12 +2087,14 @@
       "source_ch4_n2o": {
         "table": "Table C-2",
         "row": 8
-      }
+      },
+      "notes": []
     },
     {
       "fuel_type": "Peat",
       "source_fuel_name": "Peat",
-      "category": "Biomass fuels\u2014solid",
+      "category": "Biomass Fuels - Solid",
+      "c1_section": "Biomass fuels\u2014solid",
       "heat_content_hhv": {
         "value": 8.0,
         "unit": "mmBtu per short ton"
@@ -1890,12 +2125,14 @@
       "source_ch4_n2o": {
         "table": "Table C-2",
         "row": 8
-      }
+      },
+      "notes": []
     },
     {
       "fuel_type": "Solid Byproducts",
       "source_fuel_name": "Solid Byproducts",
-      "category": "Biomass fuels\u2014solid",
+      "category": "Biomass Fuels - Solid",
+      "c1_section": "Biomass fuels\u2014solid",
       "heat_content_hhv": {
         "value": 10.39,
         "unit": "mmBtu per short ton"
@@ -1926,12 +2163,14 @@
       "source_ch4_n2o": {
         "table": "Table C-2",
         "row": 8
-      }
+      },
+      "notes": []
     },
     {
       "fuel_type": "Landfill Gas",
       "source_fuel_name": "Landfill Gas",
-      "category": "Biomass fuels\u2014gaseous",
+      "category": "Biomass Fuels - Gaseous",
+      "c1_section": "Biomass fuels\u2014gaseous",
       "heat_content_hhv": {
         "value": 0.000485,
         "unit": "mmBtu per scf"
@@ -1962,12 +2201,14 @@
       "source_ch4_n2o": {
         "table": "Table C-2",
         "row": 10
-      }
+      },
+      "notes": []
     },
     {
       "fuel_type": "Other Biomass Gases",
       "source_fuel_name": "Other Biomass Gases",
-      "category": "Biomass fuels\u2014gaseous",
+      "category": "Biomass Fuels - Gaseous",
+      "c1_section": "Biomass fuels\u2014gaseous",
       "heat_content_hhv": {
         "value": 0.000655,
         "unit": "mmBtu per scf"
@@ -1998,12 +2239,14 @@
       "source_ch4_n2o": {
         "table": "Table C-2",
         "row": 10
-      }
+      },
+      "notes": []
     },
     {
       "fuel_type": "Biodiesel (100%)",
       "source_fuel_name": "Biodiesel (100%)",
-      "category": "Biomass Fuels\u2014Liquid",
+      "category": "Biomass Fuels - Liquid",
+      "c1_section": "Biomass Fuels\u2014Liquid",
       "heat_content_hhv": {
         "value": 0.128,
         "unit": "mmBtu per gallon"
@@ -2034,12 +2277,14 @@
       "source_ch4_n2o": {
         "table": "Table C-2",
         "row": 11
-      }
+      },
+      "notes": []
     },
     {
       "fuel_type": "Rendered Animal Fat",
       "source_fuel_name": "Rendered Animal Fat",
-      "category": "Biomass Fuels\u2014Liquid",
+      "category": "Biomass Fuels - Liquid",
+      "c1_section": "Biomass Fuels\u2014Liquid",
       "heat_content_hhv": {
         "value": 0.125,
         "unit": "mmBtu per gallon"
@@ -2070,12 +2315,14 @@
       "source_ch4_n2o": {
         "table": "Table C-2",
         "row": 11
-      }
+      },
+      "notes": []
     },
     {
       "fuel_type": "Vegetable Oil",
       "source_fuel_name": "Vegetable Oil",
-      "category": "Biomass Fuels\u2014Liquid",
+      "category": "Biomass Fuels - Liquid",
+      "c1_section": "Biomass Fuels\u2014Liquid",
       "heat_content_hhv": {
         "value": 0.12,
         "unit": "mmBtu per gallon"
@@ -2106,7 +2353,8 @@
       "source_ch4_n2o": {
         "table": "Table C-2",
         "row": 11
-      }
+      },
+      "notes": []
     }
   ],
   "mobile_co2": [],

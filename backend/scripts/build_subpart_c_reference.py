@@ -135,6 +135,29 @@ def _table(root: ET.Element, label: str) -> list[list[str]]:
     raise ValueError(f"{label} not found")
 
 
+def _footnotes(root: ET.Element, label: str) -> dict[int, str]:
+    """The table's footnotes ("<sup>3</sup> Use of this default HHV ...") by number, and the unnumbered
+    note under it as number 0."""
+
+    for div in root.iter("DIV9"):
+        if div.get("N", "").startswith(label + " "):
+            out: dict[int, str] = {}
+            for td in div.findall(".//TFOOT//TD"):
+                sup = td.find("sup")
+                text = _text(td)
+                match = re.match(r"\^\{(\d+)\}\s*(.*)", text)
+                if match and sup is not None:
+                    out[int(match.group(1))] = match.group(2)
+                else:
+                    out[0] = text
+            return out
+    raise ValueError(f"{label} not found")
+
+
+def _marks(text: str) -> list[int]:
+    return [int(n) for n in re.findall(r"\^\{(\d+)\}", text)]
+
+
 def _float(value: Decimal) -> float:
     return float(value)
 
@@ -151,13 +174,14 @@ def read_table_c1(root: ET.Element) -> list[dict[str, Any]]:
             section, unit = cells[0], UNIT_AFTER_SLASH[cells[1]]
             continue
         assert section is not None and unit is not None
+        marks = _marks(cells[0]) + _marks(cells[1])  # footnote marks on the name and on the HHV
         name = _name(cells[0])
         if name.startswith("("):  # "(Weighted U.S. Average)" qualifies the section's only fuel
             name = f"{section} {name}"
         out.append({
             "c1_name": name, "section": section, "unit": unit, "row": index,
             "hhv": _number(cells[1]), "co2": _number(cells[2]),
-            "hhv_text": cells[1], "co2_text": cells[2],
+            "hhv_text": cells[1], "co2_text": cells[2], "marks": marks,
         })
     return out
 
@@ -187,8 +211,12 @@ def build(source: Path) -> dict[str, Any]:
     root = ET.fromstring(source.read_text(encoding="utf-8"))
     c1 = read_table_c1(root)
     c2 = read_table_c2(root)
+    c2_raw_labels = [" ".join(_text(td) for td in tr.findall("TD")[:1]) for tr in
+                     next(d for d in root.iter("DIV9") if d.get("N", "").startswith("Table C-2 ")).find(".//TBODY")]
+    c1_notes, c2_notes = _footnotes(root, "Table C-1"), _footnotes(root, "Table C-2")
     hub_2025 = json.loads(HUB_2025_JSON.read_text(encoding="utf-8"))
     hub_names = {r["fuel_type"] for r in hub_2025["stationary_combustion"]}
+    hub_category = {r["fuel_type"]: r["category"] for r in hub_2025["stationary_combustion"]}
 
     by_name: dict[str, dict[str, Any]] = {}
     for entry in c1:
@@ -212,7 +240,10 @@ def build(source: Path) -> dict[str, Any]:
         row: dict[str, Any] = {
             "fuel_type": hub_name,
             "source_fuel_name": primary["c1_name"],
-            "category": primary["section"],
+            # The Hub's own category string for the fuel, so pickers that filter on it work for every
+            # source; Subpart C's own section heading is kept in "c1_section".
+            "category": hub_category.get(hub_name, primary["section"]),
+            "c1_section": primary["section"],
             "heat_content_hhv": {"value": _float(primary["hhv"]), "unit": f"mmBtu per {primary['unit']}"},
             "per_energy": {"co2_kg_per_mmbtu": _float(primary["co2"]), "ch4_g_per_mmbtu": _float(ch4_g),
                            "n2o_g_per_mmbtu": _float(n2o_g)},
@@ -226,6 +257,12 @@ def build(source: Path) -> dict[str, Any]:
             "source": {"table": "Table C-1", "row": primary["row"]},
             "source_ch4_n2o": {"table": "Table C-2", "row": c2_row["row"]},
         }
+        notes = [{"table": "Table C-1", "footnote": n, "text": c1_notes[n]} for n in primary["marks"]]
+        c2_marks = _marks(next(k for k in c2_raw_labels if k.lower().startswith(c2_label.lower())))
+        notes += [{"table": "Table C-2", "footnote": n, "text": c2_notes[n]} for n in c2_marks]
+        if c2_label.startswith("Coal"):
+            notes.append({"table": "Table C-2", "footnote": None, "text": c2_notes[0]})
+        row["notes"] = notes
         if hub_name in C2_NOTES:
             row["c2_note"] = C2_NOTES[hub_name]
         extra = [e for e in listings if e is not primary]
