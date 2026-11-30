@@ -217,3 +217,135 @@ def test_a_client_may_upload_50_files_an_hour() -> None:
     other = invited_client(engagement, ids[SAM["email"]], SAM["email"])
     assert req("POST", url, other, files=[pdf_file("sam.pdf")]).status_code == 201
     assert INVITES  # (mail was captured, not sent)
+
+
+# --- review round 2 ----------------------------------------------------------------------------------
+
+def reply_with(engagement: str, token: str, count: int, name: str = "r") -> Any:
+    return req("POST", f"{PORTAL}/engagements/{engagement}/requests/ASK-1/replies", token, data={"body": "here"},
+               files=[pdf_file(f"{name}{i}.pdf") for i in range(count)])
+
+
+def test_reply_files_share_the_50_an_hour_budget_with_uploads() -> None:
+    engagement, ids = engagement_with_contacts()
+    raise_and_send(engagement, "ASK-1")
+    token = invited_client(engagement, ids[DANA["email"]])
+    for batch in range(3):
+        assert req("POST", f"{PORTAL}/engagements/{engagement}/uploads", token,
+                   files=[pdf_file(f"u{batch}-{i}.pdf") for i in range(10)]).status_code == 201
+    for batch in range(2):
+        assert reply_with(engagement, token, 10, f"b{batch}-").status_code == 201
+    refused = reply_with(engagement, token, 1, "over")
+    assert (refused.status_code, refused.json()) == (429, {"detail": "too_many_uploads"})
+    assert 1 <= int(refused.headers["Retry-After"]) <= 3600
+    again = req("POST", f"{PORTAL}/engagements/{engagement}/uploads", token, files=[pdf_file("late.pdf")])
+    assert (again.status_code, again.json()) == (429, {"detail": "too_many_uploads"})
+    assert req("POST", f"{PORTAL}/engagements/{engagement}/requests/ASK-1/replies", token,
+               data={"body": "text only"}).status_code == 201  # no files, no budget used
+
+
+def test_two_concurrent_replies_cannot_both_pass_the_budget() -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    engagement, ids = engagement_with_contacts()
+    raise_and_send(engagement, "ASK-1")
+    token = invited_client(engagement, ids[DANA["email"]])
+    for batch in range(4):
+        assert req("POST", f"{PORTAL}/engagements/{engagement}/uploads", token,
+                   files=[pdf_file(f"u{batch}-{i}.pdf") for i in range(10)]).status_code == 201
+    with ThreadPoolExecutor(2) as pool:  # 40 used: two replies of 6 files, only one fits
+        codes = sorted(f.result().status_code for f in [pool.submit(reply_with, engagement, token, 6, f"c{n}-")
+                                                        for n in range(2)])
+    assert codes == [201, 429]
+
+
+def test_a_team_user_of_another_org_cannot_become_a_client_and_a_client_cannot_become_a_team_user() -> None:
+    engagement, ids = engagement_with_contacts(contacts=[
+        {"name": "Beta Member", "email": "member@beta.test"}, {"name": "Ops", "email": "ops@sustentra.test"},
+        DANA])
+    for email in ("member@beta.test", "ops@sustentra.test"):
+        response = req("POST", invite_url(engagement, ids[email]))
+        assert (response.status_code, response.json()) == (409, {"detail": "email_is_team_user"}), email
+    assert rows("SELECT count(*) AS n FROM users WHERE role = 'client'")[0]["n"] == 0
+    assert INVITES == []
+    # the scope was put back: the same request keeps working as the org's user
+    assert req("POST", invite_url(engagement, ids[DANA["email"]])).status_code == 201
+    # a client of org A cannot be invited as a team user of org A (same org: the older check) ...
+    # ... and a client of ANOTHER org cannot either
+    rows("INSERT INTO users (org_id, email, role, status) VALUES ($1, 'cross@client.test', 'client', 'active')",
+         uuid.UUID("bbbbbbbb-0000-0000-0000-0000000000e1"))
+    team = req("POST", f"/api/v1/orgs/{ORG_A}/invites", "a_admin", body={
+        "email": "cross@client.test", "role": "org_member", "first_name": "X", "last_name": "Y"})
+    assert team.status_code == 409, team.text
+    assert team.json() == {"detail": "email_is_client_user"}
+
+
+def test_reactivating_a_suspended_client_counts_toward_the_cap() -> None:
+    engagement, ids = engagement_with_contacts()
+    token = invited_client(engagement, ids[DANA["email"]])
+    assert token
+    client_id = str(rows("SELECT id FROM users WHERE email = $1", DANA["email"])[0]["id"])
+    assert req("POST", f"/api/v1/orgs/{ORG_A}/users/{client_id}/suspend", "a_admin").status_code == 200
+    rows("INSERT INTO users (org_id, email, role, status) SELECT $1, 'c' || g || '@filler.test', 'client', 'active' "
+         "FROM generate_series(1, 200) g", ORG_A)
+    full = req("POST", f"/api/v1/orgs/{ORG_A}/users/{client_id}/reactivate", "a_admin")
+    assert (full.status_code, full.json()) == (422, {"detail": "client_limit_reached"})
+    rows("UPDATE users SET status = 'suspended' WHERE email = 'c1@filler.test'")
+    assert req("POST", f"/api/v1/orgs/{ORG_A}/users/{client_id}/reactivate", "a_admin").status_code == 200
+
+
+def test_a_failure_after_the_files_are_stored_leaves_no_unfiled_document(
+        uploads: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    from backend.app.services import client_portal_service as portal
+
+    engagement, ids = engagement_with_contacts()
+    token = invited_client(engagement, ids[DANA["email"]])
+
+    async def broken(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("audit write failed")
+
+    monkeypatch.setattr(portal, "record_client_event", broken)
+    response = req("POST", f"{PORTAL}/engagements/{engagement}/uploads", token,
+                   files=[pdf_file("a.pdf"), pdf_file("b.pdf")])
+    assert (response.status_code, response.json()) == (503, {"detail": "upload_failed"})
+    stored = uploads.list_documents(engagement)
+    assert all(d["processing_status"] == "failed" for d in stored)  # marked, never left to be read
+    assert audit_count("client_upload") == 0
+    assert rows("SELECT count(*) AS n FROM workpaper_items WHERE kind = 'document'")[0]["n"] == 0
+
+
+def test_macro_enabled_office_files_are_refused_from_a_client() -> None:
+    import io
+    import zipfile
+
+    engagement, ids = engagement_with_contacts()
+    raise_and_send(engagement, "ASK-1")
+    token = invited_client(engagement, ids[DANA["email"]])
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as package:
+        package.writestr("[Content_Types].xml", "<x/>")
+        package.writestr("xl/vbaProject.bin", b"macro")
+    macro = buffer.getvalue()
+    xlsx = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    for name in ("book.xlsm", "book.XLSB", "doc.docm", "deck.pptm", "disguised.xlsx"):
+        bad = req("POST", f"{PORTAL}/engagements/{engagement}/uploads", token, files=[(name, macro, xlsx)])
+        assert (bad.status_code, bad.json()) == (415, {"detail": "unsupported_type"}), name
+        reply = req("POST", f"{PORTAL}/engagements/{engagement}/requests/ASK-1/replies", token,
+                    data={"body": "x"}, files=[(name, macro, xlsx)])
+        assert (reply.status_code, reply.json()) == (415, {"detail": "unsupported_type"}), name
+    assert audit_count("client_upload") == 0 and audit_count("client_reply_added") == 0
+    assert req("POST", f"{PORTAL}/engagements/{engagement}/uploads", token, files=[pdf_file("ok.pdf")]
+               ).status_code == 201
+
+
+def test_the_team_engagement_list_ignores_a_client_membership_row_and_unknown_roles_see_nothing() -> None:
+    engagement, ids = engagement_with_contacts()
+    from backend.tests.db.test_engagements import A_MEMBER
+
+    # a stray client-access row on a team user must not make the engagement visible to them
+    rows("DELETE FROM engagement_members WHERE user_id = $1", A_MEMBER)
+    assert req("GET", "/api/v1/engagements", "a_member").json()["items"] == []
+    rows("INSERT INTO engagement_members (org_id, engagement_id, user_id, access) VALUES ($1, $2, $3, 'client')",
+         ORG_A, uuid.UUID(engagement), A_MEMBER)
+    assert req("GET", "/api/v1/engagements", "a_member").json()["items"] == []
+    assert [e["id"] for e in req("GET", "/api/v1/engagements", "a_admin").json()["items"]] == [engagement]

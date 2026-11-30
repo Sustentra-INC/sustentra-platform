@@ -36,7 +36,7 @@ from backend.app.core.config import get_settings
 from backend.app.core.db import get_db_session
 from backend.app.services import client_portal_service as portal
 from backend.app.services.client_portal_service import PortalError
-from backend.app.services.upload_validation import UploadRejected
+from backend.app.services.upload_validation import UploadRejected, refuses_macros
 
 logger = logging.getLogger("sustentra.portal")
 register_coded_errors(__name__)
@@ -112,8 +112,14 @@ async def add_reply(
         ask = await portal.sent_request_or_404(db, engagement, ask_id)  # a draft is not there for a client
         if ask.get("state") == "withdrawn":  # a resolved request still takes a reply (as for the team); a withdrawn one does not
             raise PortalError(409, "request_withdrawn")
+        sent_files = [u for u in files or [] if u.filename or u.size]
+        await _refuse_macros(sent_files, int(request.app.state.max_upload_bytes))
+        if sent_files:  # reply files share the client's 50-an-hour budget with general uploads
+            await portal.check_upload_rate(db, user, len(sent_files))
     except PortalError as exc:
         raise portal.http_error(exc) from exc
+    except UploadRejected as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.code) from exc
     reply = await rr.create_reply(engagement_id, ask_id, request, response, body, files, idempotency_key, user, db)
     if response.status_code != 200:  # 200: a double submit, the reply that was already there
         meta = rr._meta(request)
@@ -167,6 +173,17 @@ async def page_image(
     return await rr.page_image(engagement_id, ask_id, reply_id, file_id, n, user, db)
 
 
+async def _refuse_macros(uploads: list[UploadFile], max_bytes: int) -> None:
+    """A client may not send a macro-enabled Office file (415 ``unsupported_type``, as for an executable). Reads
+    the part and rewinds it, so the normal checks and storage see it whole."""
+
+    for upload in uploads:
+        content = await upload.read(max_bytes + 1)  # never more than one byte past the limit in memory
+        await upload.seek(0)
+        if refuses_macros(upload.filename, content):
+            raise UploadRejected(415, "unsupported_type")
+
+
 async def _gate(db: AsyncSession, engagement_id: str, ask_id: str, user: CurrentUser) -> None:
     """A file is served only through an engagement the client is on and a request that was sent."""
 
@@ -181,7 +198,7 @@ async def _gate(db: AsyncSession, engagement_id: str, ask_id: str, user: Current
 def _store_document(engagement: dict[str, Any], user: CurrentUser, content: bytes, checked: Any,
                     client_upload_id: str | None) -> tuple[dict[str, Any], bool]:
     """Runs in a worker thread (the document stores are synchronous, and read the S1 scope bound for the request):
-    one file becomes a document tagged ``uploaded_by_client``, and is queued for the normal reading. Returns
+    one file becomes a document tagged ``uploaded_by_client`` (queued for reading later, once filed). Returns
     (the document, whether it was made now: False for a replayed upload id)."""
 
     service = documents_api.current_upload_service()
@@ -199,9 +216,7 @@ def _store_document(engagement: dict[str, Any], user: CurrentUser, content: byte
             engagement_id=engagement_id, file_name=checked.file_name, content=content, mime_type=checked.content_type,
             document_role="source_evidence", uploaded_by=user.email, org_id=org_id,
             client_upload_id=client_upload_id, uploaded_by_client=True)
-        if get_settings().s1_processing == "queued":
-            return documents_api._queue_first_read(document, user), True  # the normal reading
-        return document, True
+        return document, True  # queued for reading only after its placement and audit row are written
 
     if guard is None:
         return store()
@@ -251,6 +266,8 @@ async def upload_documents(
             raise PortalError(422, "too_many_files")
         max_bytes = int(request.app.state.max_upload_bytes)
         checked = [await rr._checked(upload, max_bytes) for upload in uploads]  # all of them, before any is stored
+        if any(refuses_macros(info.file_name, content) for content, info in checked):
+            raise UploadRejected(415, "unsupported_type")
         await portal.check_upload_rate(db, user, len(checked))
     except PortalError as exc:
         raise portal.http_error(exc) from exc
@@ -273,11 +290,19 @@ async def upload_documents(
             made.append(document)
         items.append(_upload_view(document, info))
     if made:  # a replayed upload id changes nothing: no second placement, no second event, no second hook
-        for document in made:
-            await portal.file_in_client_inbox(db, engagement, user, str(document["document_id"]))
-        await portal.record_client_event(db, "client_upload", engagement, user, rr._meta(request), {
-            "document_ids": [str(d["document_id"]) for d in made], "file_count": len(made)})
-        await portal.on_client_activity(db, engagement, user, kind="upload")
+        try:
+            for document in made:
+                await portal.file_in_client_inbox(db, engagement, user, str(document["document_id"]))
+            await portal.record_client_event(db, "client_upload", engagement, user, rr._meta(request), {
+                "document_ids": [str(d["document_id"]) for d in made], "file_count": len(made)})
+            await portal.on_client_activity(db, engagement, user, kind="upload")
+            if get_settings().s1_processing == "queued":  # the normal reading, last: nothing is read that is not filed
+                for document in made:
+                    await run_in_threadpool(documents_api._queue_first_read, document, user)
+        except Exception as exc:  # the placement or the audit row failed: no document may stay without them
+            logger.exception("portal upload: could not file or record %d documents", len(made))
+            await run_in_threadpool(_discard_documents, made)
+            raise HTTPException(status_code=503, detail="upload_failed") from exc
     return {"items": items}
 
 

@@ -50,9 +50,11 @@ ENGAGEMENT_NOT_FOUND = "Engagement not found."
 
 
 def restricted(user: CurrentUser) -> bool:
-    """Org members (team memberships) and clients (client memberships) are limited to their engagements."""
+    """An allow-list: only an org admin and provider staff see every engagement. Everyone else is limited to the
+    engagements they hold a membership on (an org member a team one, a client a client one); any other or new
+    role holds no lookup below and so sees nothing."""
 
-    return user.role in ("org_member", CLIENT_ROLE)
+    return not (user.role == "org_admin" or user.is_provider)
 
 
 async def accessible_ids(db: AsyncSession, user: CurrentUser, engagement_ids: set[str]) -> bool:
@@ -70,9 +72,12 @@ async def accessible_ids(db: AsyncSession, user: CurrentUser, engagement_ids: se
     missing = wanted - confirmed
     if not missing:
         return True
-    lookup = (engagement_member_service.client_engagement_ids if user.role == CLIENT_ROLE
-              else engagement_member_service.member_engagement_ids)
-    own = await lookup(db, user.id, sorted(missing))
+    if user.role == CLIENT_ROLE:
+        own = await engagement_member_service.client_engagement_ids(db, user.id, sorted(missing))
+    elif user.role == "org_member":
+        own = await engagement_member_service.member_engagement_ids(db, user.id, sorted(missing))
+    else:
+        return False  # an unknown or new role: nothing, until it is given a rule here
     confirmed |= own
     return missing <= own
 
@@ -197,7 +202,7 @@ async def enforce(db: AsyncSession, user: CurrentUser, param: str, value: str) -
         if not await accessible_ids(db, user, {value}):
             raise refusal
         return
-    if user.role == CLIENT_ROLE:  # a client reaches records only through the portal's own routes: fail closed
+    if user.role != "org_member":  # a client reaches records only through the portal's own routes, and any other role has no rule: fail closed
         raise refusal
     try:
         # The stores are synchronous (and may use their own connections): off the event loop. The

@@ -202,6 +202,14 @@ async def reactivate_user(db: AsyncSession, actor: Actor, org_id: str, user_id: 
     has_password = (await db.execute(text("SELECT password_hash IS NOT NULL FROM users WHERE id = :id"),
                                      {"id": user["id"]})).scalar_one()
     new_status = "active" if has_password else "invited"
+    if user["role"] == "client":  # BE-8: a reactivated client counts toward the org's client cap again
+        from backend.app.services import client_portal_service, invite_service  # local: they import this module
+
+        await invite_service.lock_org_and_check_seat(db, org["id"], check_seat=False)
+        try:
+            await client_portal_service.check_client_cap(db, org["id"])
+        except client_portal_service.PortalError as exc:
+            raise client_portal_service.http_error(exc) from exc
     await db.execute(text("UPDATE users SET status = :status, updated_at = now() WHERE id = :id"),
                      {"status": new_status, "id": user["id"]})
     await _audit(db, actor, "user_reactivated", org["id"], user["id"], {"status": new_status})

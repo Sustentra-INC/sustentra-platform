@@ -53,7 +53,7 @@ async def list_engagements(
         params["org_id"] = org_id
     if member_user_id is not None:
         where.append("EXISTS (SELECT 1 FROM engagement_members m WHERE m.engagement_id = engagements.id "
-                     "AND m.user_id = :member_user_id AND m.removed_at IS NULL)")
+                     "AND m.user_id = :member_user_id AND m.access = 'member' AND m.removed_at IS NULL)")
         params["member_user_id"] = member_user_id
     rows = await db.execute(
         text(f"SELECT {_COLUMNS} FROM engagements WHERE {' AND '.join(where)} ORDER BY updated_at DESC, id"),

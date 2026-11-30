@@ -197,6 +197,10 @@ async def create_invite(db: AsyncSession, actor: Actor, org_id: str, *, email: s
     )).first()
     if taken:
         raise HTTPException(status_code=409, detail="A user with this email already exists in this organization")
+    from backend.app.services import client_portal_service  # local: it imports this module
+
+    if "client" in await client_portal_service.roles_of_email_anywhere(db, email):
+        raise HTTPException(status_code=409, detail="email_is_client_user")  # one email is one user, in any org
     await lock_org_and_check_seat(db, oid)
     user_id, expires, pending = await create_invited_user(
         db, actor, oid, email=email, role=role, first_name=first_name, last_name=last_name, source="invite"

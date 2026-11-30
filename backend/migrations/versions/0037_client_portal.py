@@ -11,6 +11,9 @@
 
 Down: refuses to run while any client user exists (their memberships, sessions and audit trail would be left
 pointing at a role the old schema forbids); remove or convert them first.
+Limit: deleting a client user is a soft delete that keeps ``role = 'client'``, so once any client user has existed
+(even a deleted one) the downgrade refuses to run. A rollback then needs a manual step first: change the role of
+the deleted client users (for example to ``org_member``), after removing the live ones. Put this in the runbook.
 
 Revision ID: 0037_client_portal
 Revises: 0036_audit_logs_engagement_id

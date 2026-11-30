@@ -308,6 +308,8 @@ async def list_engagements(
 ) -> EngagementListResponse:
     scope = org_id if user.is_provider else user.org_id
     # BE-9: an org member's list holds only their engagements (one query, no per-row lookups).
+    if not (user.is_provider or user.role in ("org_admin", "org_member")):
+        return EngagementListResponse(items=[])  # an allow-list: any other role sees nothing here
     rows = await engagement_service.list_engagements(
         db, include_archived=include_archived, org_id=scope,
         member_user_id=user.id if user.role == "org_member" else None)

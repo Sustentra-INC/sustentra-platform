@@ -16,6 +16,8 @@ All errors are `{"detail": "<code>"}`. All writes need the same-origin rule and 
 - Sign-in is the normal password + email code flow ([auth.md](auth.md)). The invite email says where to set the password. `GET /api/v1/auth/me` returns `role: "client"` and `home: "/portal"`: send the user to the portal.
 - **Central denial.** For a `client` session, every route outside `/api/v1/portal` (and `GET /api/v1/auth/me`, `POST /api/v1/auth/logout`, and the public sign-in routes) answers `404 {"detail": "not_found"}`. Treat `404 not_found` on a client session as "this is not for you". The portal routes themselves answer `404 not_found` to team users and provider admins.
 - Access is checked on every request: removing a client's access takes effect on their next call, with a live session. A client who loses their last engagement is signed out (sessions end) and gets 401 afterwards.
+- The reverse also holds: inviting a team user (`POST /api/v1/orgs/{org_id}/invites`, and bulk) with the email of a client of any organization is refused (`409`, `detail: "email_is_client_user"`; in bulk the row is `already_member`).
+- Reactivating a suspended client (`POST /api/v1/orgs/{org_id}/users/{user_id}/reactivate`) counts toward the cap: `422 {"detail": "client_limit_reached"}` when the org already has 200.
 - Clients take no paid team seat. An organization may have at most 200 client users (invited or active): the 201st is `422 client_limit_reached`.
 
 ---
@@ -34,7 +36,7 @@ Response `201` (new access) or `200` (the contact already had live access: nothi
 { "contactId": "c1f0...", "portal": { "status": "invited", "userId": "5d1c...", "invitedAt": "2026-11-30T09:00:00.000Z", "lastLoginAt": null } }
 ```
 
-Errors: `404 contact_not_found`, `422 contact_email_required` (no or invalid email), `409 email_is_team_user`, `409 client_suspended`, `409 portal_access_for_other_email` (the contact's email was edited after the invite: remove access first), `422 client_limit_reached`, `409 engagement_archived`, invite quota errors as for org invites (429).
+Errors: `404 contact_not_found`, `422 contact_email_required` (no or invalid email), `409 email_is_team_user` (the email belongs to a team user or provider staff of **any** organization: one email is one user), `409 client_suspended`, `409 portal_access_for_other_email` (the contact's email was edited after the invite: remove access first), `422 client_limit_reached`, `409 engagement_archived`, invite quota errors as for org invites (429).
 
 Side effects: audit `client_invited` (`contact_id`, `user_id`, `new_user`); invite email.
 
@@ -110,7 +112,7 @@ Multipart form: `body` (text), `files` (0 to 10). Optional header `Idempotency-K
 
 Response `201` (`200` for a repeated key): one reply object as in the thread, with `kind: "client"` and `mine: true`.
 
-Errors: `404 engagement_not_found`, `404 request_not_found` (draft or unknown), `409 request_withdrawn` (the request was withdrawn), `409 engagement_archived`, `409 idempotency_key_reused`, `413 file_too_large`, `415 unsupported_type`, `422 invalid_body`, `empty_reply`, `too_many_files`, `empty_file`, `invalid_file_name`, `invalid_idempotency_key`. A resolved request still takes a reply.
+Errors: `404 engagement_not_found`, `404 request_not_found` (draft or unknown), `409 request_withdrawn` (the request was withdrawn), `409 engagement_archived`, `409 idempotency_key_reused`, `413 file_too_large`, `415 unsupported_type` (also for macro-enabled Office files), `422 invalid_body`, `empty_reply`, `too_many_files`, `empty_file`, `invalid_file_name`, `invalid_idempotency_key`, `429 too_many_uploads` (the shared 50-files-per-hour budget; `Retry-After` in seconds). A resolved request still takes a reply.
 
 Side effects: audit `client_reply_added` (`ask_id`, `reply_id`, `file_count`; none for a repeated key). The notification hook for BE-10 is called here.
 
@@ -133,7 +135,7 @@ Response `201`:
                "uploadedAt": "2026-11-30T09:12:00.000Z", "uploadedByClient": true } ] }
 ```
 
-Errors: `404 engagement_not_found`, `409 engagement_archived`, `422 no_files`, `422 too_many_files`, `422 invalid_client_upload_id`, `422 invalid_file`, `413 file_too_large`, `415 unsupported_type` (these three as the other upload routes), `429 too_many_uploads` (more than 50 files per client per hour; has a `Retry-After` header in seconds), `503 upload_failed` (storage failed: the files of this request were removed; the client may retry the whole upload, ideally with the same `client_upload_id`).
+Errors: `404 engagement_not_found`, `409 engagement_archived`, `422 no_files`, `422 too_many_files`, `422 invalid_client_upload_id`, `422 invalid_file`, `413 file_too_large`, `415 unsupported_type` (these three as the other upload routes), `415 unsupported_type` also for macro-enabled Office files (`.xlsm`, `.xlsb`, `.docm`, `.pptm`, and similar, or any Office package holding a macro project, whatever its name), `429 too_many_uploads` (more than 50 files per client per hour, **counting general uploads and reply files together**; has a `Retry-After` header in seconds), `503 upload_failed` (storage, the filing or the audit write failed: the files of this request were removed and nothing was recorded; the client may retry the whole upload, ideally with the same `client_upload_id`).
 
 Side effects: audit `client_upload` (`document_ids`, `file_count`; none for a replay). The BE-10 notification hook is called here.
 

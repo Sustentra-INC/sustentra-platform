@@ -128,6 +128,21 @@ async def _client_row(db: AsyncSession, org_id: Any, email: str) -> dict[str, An
     return dict(row) if row else None
 
 
+async def roles_of_email_anywhere(db: AsyncSession, email: str) -> set[str]:
+    """The roles of the live users with this email in ANY org (one email is one user across orgs). Row-level
+    security hides other orgs, so the lookup runs in provider scope for this one read, then the request's own
+    scope is put back exactly as it was. Returns roles only."""
+
+    scope = (await db.execute(text("SELECT current_setting('app.is_provider', true) AS p, "
+                                   "current_setting('app.tenant_id', true) AS t"))).mappings().one()
+    await db.execute(text("SELECT set_config('app.is_provider', 'true', true), set_config('app.tenant_id', '', true)"))
+    found = (await db.execute(text("SELECT DISTINCT role FROM users WHERE email = :email AND status <> 'deleted'"),
+                              {"email": email})).scalars().all()
+    await db.execute(text("SELECT set_config('app.is_provider', :p, true), set_config('app.tenant_id', :t, true)"),
+                     {"p": scope["p"] or "false", "t": scope["t"] or ""})
+    return set(found)
+
+
 async def _live_membership(db: AsyncSession, engagement_id: Any, contact_id: str) -> dict[str, Any] | None:
     row = (await db.execute(
         text("SELECT m.user_id, u.email, u.status FROM engagement_members m JOIN users u ON u.id = m.user_id "
@@ -157,6 +172,8 @@ async def invite(db: AsyncSession, engagement: Mapping[str, Any], contact_id: st
     existing = await _client_row(db, org_id, email)
     if existing is not None and existing["role"] != CLIENT:
         raise PortalError(409, "email_is_team_user")
+    if existing is None and any(role != CLIENT for role in await roles_of_email_anywhere(db, email)):
+        raise PortalError(409, "email_is_team_user")  # a team user of another org is the same person
     if existing is not None and existing["status"] not in ("invited", "active"):
         raise PortalError(409, "client_suspended")
 
@@ -164,7 +181,7 @@ async def invite(db: AsyncSession, engagement: Mapping[str, Any], contact_id: st
     new_user = False
     if existing is None:
         await invite_service.enforce_invite_quota(db, actor, str(org_id), 1)
-        await _check_client_cap(db, org_id)
+        await check_client_cap(db, org_id)
         first, last = _split_name(contact.get("name"))
         user_id, _expires, pending = await invite_service.create_invited_user(
             db, actor, org_id, email=email, role=CLIENT, first_name=first, last_name=last, source="client_contact")
@@ -182,7 +199,7 @@ async def invite(db: AsyncSession, engagement: Mapping[str, Any], contact_id: st
     return statuses[contact_id], pending if added else None
 
 
-async def _check_client_cap(db: AsyncSession, org_id: Any) -> None:
+async def check_client_cap(db: AsyncSession, org_id: Any) -> None:
     """A separate cap for client users (they take no paid team seat): 422 ``client_limit_reached``."""
 
     used = (await db.execute(
@@ -486,12 +503,15 @@ async def sent_request_or_404(db: AsyncSession, engagement: Mapping[str, Any], a
 
 async def check_upload_rate(db: AsyncSession, user: CurrentUser, count: int) -> None:
     """429 ``too_many_uploads`` (with ``Retry-After``) when ``count`` more files would pass 50 per client per
-    hour. Counted from the audit trail (``client_upload`` events carry ``file_count``), serialized per client."""
+    hour, general uploads and reply files together. Counted from the audit trail (``client_upload`` and
+    ``client_reply_added`` events carry ``file_count``), serialized per client by an advisory lock held until the
+    request's transaction commits (which is when its own event becomes visible), so concurrent requests cannot
+    both pass."""
 
     await db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"), {"k": f"client-upload:{user.id}"})
     row = (await db.execute(
         text("SELECT COALESCE(sum((metadata->>'file_count')::int), 0) AS n, min(created_at) AS oldest "
-             "FROM audit_logs WHERE event_type = 'client_upload' AND actor_user_id = :uid "
+             "FROM audit_logs WHERE event_type IN ('client_upload', 'client_reply_added') AND actor_user_id = :uid "
              "AND created_at > now() - interval '1 hour'"), {"uid": user.id})).mappings().one()
     if int(row["n"]) + count > UPLOADS_PER_HOUR:
         wait = 3600
