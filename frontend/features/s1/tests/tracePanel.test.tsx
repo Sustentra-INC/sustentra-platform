@@ -115,7 +115,7 @@ describe("TracePanel", () => {
     fireEvent.click(factor);
     const dialog = screen.getByRole("dialog");
     expect(dialog.textContent).toContain("Company-prepared workbook · cell D14");
-    fireEvent.click(within(dialog).getByText("Open in Evidence →"));
+    fireEvent.click(within(dialog).getByText("Open in Supporting documents →"));
     expect(open).toHaveBeenCalledWith("WB-1", undefined);
     fireEvent.click(factor);
     fireEvent.keyDown(document, { key: "Escape" });

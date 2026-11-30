@@ -1,16 +1,19 @@
+import type { ReactNode } from "react";
+
 import type { StateDimension } from "../types";
 import { STATE_ROLE_BY_PAIR, type StateRole } from "../constants/stateIndicators";
 
 interface StateIndicatorProps {
   dimension: StateDimension;
   value: string;
-  label: string;
+  /** Text, or text with parts a tight layout can hide (the reviewer sign-off's date). */
+  label: ReactNode;
   explain?: string;
 }
 
 export function StateIndicator({ dimension, value, label, explain }: StateIndicatorProps) {
   const role = STATE_ROLE_BY_PAIR[dimension]?.[value] ?? "unmapped";
-  const displayLabel = role === "unmapped" ? `unmapped: ${label}` : label;
+  const displayLabel = role === "unmapped" ? <>unmapped: {label}</> : label;
 
   return (
     <span

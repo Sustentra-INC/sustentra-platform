@@ -87,7 +87,7 @@ export function SetupVehicleGroups({
   const drafts = withSavedIds(typed, engagement.recalculation?.vehicle_groups, removed);
   const unfinished = drafts.filter((d) => !isBlankDraft(d, fuels) && draftProblem(d, types) !== null).length;
   const problem = unfinished
-    ? `${unfinished === 1 ? "1 vehicle group is" : `${unfinished} vehicle groups are`} unfinished. Finish or remove ${unfinished === 1 ? "it" : "them"}; the rest of Setup is saved.`
+    ? `${unfinished === 1 ? "1 vehicle group is" : `${unfinished} vehicle groups are`} unfinished. Finish or remove ${unfinished === 1 ? "it" : "them"}; the rest of Engagement setup is saved.`
     : null;
   useEffect(() => {
     onProblem?.(problem);
@@ -132,7 +132,7 @@ export function SetupVehicleGroups({
         Vehicle groups
         <InfoTip label="Vehicle groups">
           A fleet document lands on a group&apos;s line when only one group uses its fuel. With several groups on one
-          fuel, place the document by hand on Evidence. A group keeps its line when you rename it or change the other
+          fuel, place the document by hand on Supporting documents. A group keeps its line when you rename it or change the other
           groups. Removing a group removes its line, and documents you placed on it go to Unassigned supporting evidence.
         </InfoTip>
       </h2>

@@ -75,13 +75,13 @@ describe("top bar search: pages", () => {
     const labels = screen.getAllByRole("option").map((o) => o.textContent);
     expect(labels).toEqual([
       "DashboardWorkflow",
-      "SetupWorkflow",
+      "Engagement setupWorkflow",
       "UploadWorkflow",
-      "EvidenceWorkflow",
-      "Coverage & requestsWorkflow",
+      "Supporting documentsWorkflow",
       "Methodology reviewAssurance",
-      "Verification resultsAssurance",
-      "OutputAssurance",
+      "VerificationAssurance",
+      "Findings and conclusionsAssurance",
+      "Requests",
       "Activity log",
       "Glossary",
     ]);
@@ -91,9 +91,9 @@ describe("top bar search: pages", () => {
   it("filters, bolds the match and opens with Enter through the sidebar's handler", async () => {
     const { onNavigate } = setup();
     fireEvent.click(field());
-    fireEvent.change(box(), { target: { value: "cov" } });
-    expect(active()).toHaveTextContent("Coverage & requests");
-    expect(active()?.querySelector("strong")).toHaveTextContent("Cov");
+    fireEvent.change(box(), { target: { value: "req" } });
+    expect(active()).toHaveTextContent("Requests");
+    expect(active()?.querySelector("strong")).toHaveTextContent("Req");
     fireEvent.keyDown(box(), { key: "Enter" });
     expect(onNavigate).toHaveBeenCalledWith("requests");
     expect(screen.queryByRole("combobox")).toBeNull();

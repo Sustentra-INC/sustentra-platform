@@ -96,7 +96,7 @@ export function TraceSourceNote({
   source?: TraceSourceRef;
   /** Which row the value sits on; it names a source the trace does not carry. */
   side?: "company" | "recomputed";
-  /** "Open in Evidence →" is shown for a document or workbook source when this is given. */
+  /** "Open in Supporting documents →" is shown for a document or workbook source when this is given. */
   onOpenDocument?: (documentId: string, valueId?: string) => void;
 }) {
   const [at, setAt] = useState<{ top: number; left: number } | null>(null);
@@ -149,7 +149,7 @@ export function TraceSourceNote({
                     onOpenDocument(source.document_id, source.candidate_id);
                   }}
                 >
-                  Open in Evidence →
+                  Open in Supporting documents →
                 </button>
               ) : null}
             </div>,

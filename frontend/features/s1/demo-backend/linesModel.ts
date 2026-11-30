@@ -18,12 +18,12 @@ import type { EngagementConfig, FacilityOption } from "../types/engagement";
 import type { EvidenceLineSetting } from "../api/evidenceTree";
 import type { EvidenceItem } from "../types/evidence";
 import { placeRecord } from "../utils/documentView";
-import { demoDecisions, demoEngagement } from "./state";
+import { demoAddedDocuments, demoDecisions, demoEngagement, demoValues } from "./state";
+import { valueCards } from "../utils/valueCards";
 
 export const BLOCK_SUMMARY = "block:summary";
 export const BLOCK_UNASSIGNED = "block:unassigned";
 export const SUPPORTING_UNASSIGNED = "supporting:unassigned";
-const FIXED = new Set([BLOCK_SUMMARY, BLOCK_UNASSIGNED, SUPPORTING_UNASSIGNED]);
 
 export const SCOPES: [string, string][] = [["s1", "Scope 1"], ["s2", "Scope 2"], ["biogenic", "Biogenic"]];
 export const CATEGORIES: [string, string, string][] = [
@@ -36,6 +36,8 @@ export const CATEGORIES: [string, string, string][] = [
   ["biogenic", "Biogenic CO₂", "biogenic"],
 ];
 export const CATEGORY_SCOPE = Object.fromEntries(CATEGORIES.map(([k, , s]) => [k, s]));
+// Fixed placements: the blocks, and every category's General folder ("general:s1:stationary", W-08).
+const FIXED = new Set([BLOCK_SUMMARY, BLOCK_UNASSIGNED, SUPPORTING_UNASSIGNED, ...CATEGORIES.map(([category, , scope]) => `general:${scope}:${category}`)]);
 
 export function slug(text: string): string {
   return text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60).replace(/-+$/g, "") || "none";
@@ -157,9 +159,10 @@ export function daysBetween(start: string, end: string): number {
 
 interface Built { records: ModelRecord[]; setAside: SetAside[] }
 
+/** Each document's values: the app's when it has handed them over, else the fixtures and added documents'. */
 function valuesByDocument() {
   const byDoc = new Map<string, typeof manufacturerValues>();
-  for (const v of manufacturerValues) byDoc.set(v.documentId, [...(byDoc.get(v.documentId) ?? []), v]);
+  for (const v of demoValues() ?? [...manufacturerValues, ...demoAddedDocuments().values]) byDoc.set(v.documentId, [...(byDoc.get(v.documentId) ?? []), v]);
   return byDoc;
 }
 
@@ -171,7 +174,10 @@ export function buildRecords(facilities: FacilityOption[]): Built {
   const address = (id: string | null) => facilities.find((f) => f.facilityId === id)?.address ?? null;
   const facName = (id: string | null) => facilities.find((f) => f.facilityId === id)?.name ?? null;
 
-  const docs = manufacturerEvidence.filter((d: EvidenceItem) => d.evidenceClass === "main");
+  // The fixture documents, then those saved from Requests (W-07), which may supersede a fixture one.
+  const added = demoAddedDocuments().items;
+  const supersededBy = new Map(added.flatMap((d) => d.relationships.filter((r) => r.kind === "supersedes").map((r) => [r.otherDocumentId, d.documentId] as const)));
+  const docs = [...manufacturerEvidence, ...added].filter((d: EvidenceItem) => d.evidenceClass === "main");
   const fileOf = new Map(docs.map((d) => [d.documentId, d.filename]));
   for (const doc of docs) {
     const decision = decisions.get(doc.documentId);
@@ -181,9 +187,9 @@ export function buildRecords(facilities: FacilityOption[]): Built {
       setAside.push({ document_id: doc.documentId, file_name: doc.filename, reason: `Withdrawn by the reviewer${why}` });
       continue;
     }
-    const rel = doc.relationships.find((r) => r.kind === "superseded_by");
-    if (rel) {
-      setAside.push({ document_id: doc.documentId, file_name: doc.filename, reason: `Superseded by ${fileOf.get(rel.otherDocumentId) ?? rel.otherDocumentId}.` });
+    const newer = doc.relationships.find((r) => r.kind === "superseded_by")?.otherDocumentId ?? supersededBy.get(doc.documentId);
+    if (newer) {
+      setAside.push({ document_id: doc.documentId, file_name: doc.filename, reason: `Superseded by ${fileOf.get(newer) ?? newer}.` });
       continue;
     }
     if (doc.documentId === "DOC-DUPE-B") {
@@ -214,6 +220,8 @@ export function buildRecords(facilities: FacilityOption[]): Built {
     else if (type === "Renewable energy certificate or retirement statement" || type === "Power purchase agreement or supplier contract") target = lineKey("s2", "contractual", "renewable-energy-certificates", "company", "company");
     else if (type === "Supplier-specific factor documentation") target = lineKey("s2", "contractual", "supplier-specific-factors", "company", "company");
 
+    if (doc.requestPlacement) target = doc.requestPlacement;
+
     const own = byDoc.get(doc.documentId) ?? [];
     const read = own.find((v) => /consumed|added on service/i.test(v.whatItIs) && (v.scope !== "scope2_market"));
     let quantity: number | null = read ? parseNumber(read.value) : null;
@@ -235,6 +243,7 @@ export function buildRecords(facilities: FacilityOption[]): Built {
     const waitingFields = accepted ? waiting.map(fieldName) : kind !== "other" && doc.processingState !== "blocked" && quantity !== null ? ["activity_quantity"] : [];
     const edited = review.edited;
     const fields = doc.fieldsExtracted;
+    const liveValues = own.filter((v) => !v.withdrawn);
     const accountMap = kind === "gas" ? GAS_ACCOUNT : kind === "electricity" ? ELEC_ACCOUNT : kind === "propane" ? PROPANE_ACCOUNT : null;
     const utility = kind === "gas" || kind === "electricity";
     records.push({
@@ -244,7 +253,10 @@ export function buildRecords(facilities: FacilityOption[]): Built {
       reviewedAt: accepted ? review.at : null,
       candidateId: read?.id ?? null, page: read?.page ?? 1,
       waiting, waitingFields,
-      values: fields, acceptedValues: accepted ? fields : 0, issues: doc.filename === "modesto_refrigerant_service.pdf" ? 1 : 0,
+      // Counted as the document view's cards (utils/valueCards), from the values as the app holds
+      // them: % accepted moves with every Accept, and "N of M accepted" matches "N values to accept"
+      // and Accept all (W-13). A document with no values keeps the number of fields read.
+      values: valueCards(liveValues).length || fields, acceptedValues: valueCards(liveValues.filter((v) => v.reviewState === "accepted" || v.reviewState === "corrected")).length, issues: doc.filename === "modesto_refrigerant_service.pdf" ? 1 : 0,
       account: accountMap && facilityId ? accountMap[code] ?? null : null,
       meter: utility && facilityId && doc.documentId !== "DOC-PARTIAL" ? (kind === "gas" ? GAS_METERS[facilityId] : ELEC_METER[code]) ?? null : null,
       address: utility ? address(facilityId) : null,
@@ -320,12 +332,12 @@ export function newLineProblem(engagement: EngagementConfig, lines: EvidenceLine
     if (e.anchor_kind === "company" && e.category !== "contractual") {
       return "Only contractual instruments can apply to the whole company.";
     }
-    if (e.anchor_kind === "facility" && !facilities.length) return "Add a facility in Setup first, then add the line.";
+    if (e.anchor_kind === "facility" && !facilities.length) return "Add a facility in Engagement setup first, then add the line.";
     if (e.anchor_kind === "facility" && !facilityIds.has(e.anchor_id)) {
-      return "That facility isn't in Setup. Pick a facility from the list, or add it in Setup first.";
+      return "That facility isn't in Engagement setup. Pick a facility from the list, or add it in Engagement setup first.";
     }
     if (e.anchor_kind === "vehicle_group" && !groupIds.has(e.anchor_id)) {
-      return "That vehicle group isn't in Setup. Pick one from the list, or add it in Setup first.";
+      return "That vehicle group isn't in Engagement setup. Pick one from the list, or add it in Engagement setup first.";
     }
   }
   return null;

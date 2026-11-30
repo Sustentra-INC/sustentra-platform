@@ -14,11 +14,9 @@ import { draftsFrom, settingsFrom } from "../components/VehicleGroupsFieldset";
 import { engagementConfig } from "../fixtures/engagementConfig";
 import type { EngagementConfig, VehicleGroupSetting } from "../types";
 
-/** Setup opens on its Engagement tab; facilities, vehicle groups and the team are on "Facilities and people". */
+/** Engagement setup is one page since W-03 (no tabs): every section renders at once. */
 function renderSetup(ui: Parameters<typeof render>[0]) {
-  const result = render(ui);
-  fireEvent.click(screen.getByRole("tab", { name: "Facilities and people" }));
-  return result;
+  return render(ui);
 }
 
 
@@ -186,15 +184,16 @@ describe("Setup save: vehicle groups round-trip", () => {
 });
 
 describe("Setup: inputs keep focus while typing", () => {
-  it("the engagement team's login keeps focus across several keystrokes", async () => {
+  // W-03: a team row is Name, Initial and Title (the login is no longer shown); the row keeps its element while typed in.
+  it("the engagement team's title keeps focus across several keystrokes", async () => {
     const user = userEvent.setup();
     renderSetup(<Harness team={[{ name: "Ada", login: "ada@x.org" }, { name: "Bo", login: "bo@x.org" }]} />);
-    const login = screen.getAllByLabelText("Login")[0];
-    await user.click(login);
-    await user.type(login, "abc");
-    expect(screen.getAllByLabelText("Login")[0]).toBe(login); // the same element, never re-created
-    expect(login).toHaveFocus();
-    expect(login).toHaveValue("ada@x.orgabc");
+    const title = screen.getAllByLabelText("Title")[0];
+    await user.click(title);
+    await user.type(title, "abc");
+    expect(screen.getAllByLabelText("Title")[0]).toBe(title); // the same element, never re-created
+    expect(title).toHaveFocus();
+    expect(title).toHaveValue("abc");
   });
 
   it("the team's name, a facility's name and a vehicle group's name keep focus too", async () => {
@@ -215,8 +214,9 @@ describe("Setup: inputs keep focus while typing", () => {
   it("a removed member does not hand its row to the next", () => {
     renderSetup(<Harness team={[{ name: "Ada", login: "ada@x.org" }, { name: "Bo", login: "bo@x.org" }]} />);
     fireEvent.click(screen.getByRole("button", { name: "Remove Ada" }));
-    expect(screen.getAllByLabelText("Login")).toHaveLength(1);
-    expect(screen.getByLabelText("Login")).toHaveValue("bo@x.org");
+    const team = screen.getByText("Engagement team").closest(".s1-setup-card") as HTMLElement;
+    expect(within(team).getAllByLabelText("Name")).toHaveLength(1);
+    expect(within(team).getByLabelText("Name")).toHaveValue("Bo");
   });
 });
 
@@ -234,18 +234,15 @@ describe("Setup save: the save state", () => {
 
   it("shows Saving… at the top and on every section", () => {
     renderSetup(<Harness save={info({ state: "saving" })} />);
-    expect(screen.getAllByText("Saving…")).toHaveLength(4); // top, facilities, vehicle groups, team
-    fireEvent.click(screen.getByRole("tab", { name: "Engagement" }));
-    expect(screen.getAllByText("Saving…")).toHaveLength(2); // top, details
+    // One page since W-03: top, details, team, facilities, vehicle groups.
+    expect(screen.getAllByText("Saving…")).toHaveLength(5);
     expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
   });
 
   it("shows Saved with the time", () => {
     renderSetup(<Harness save={info({ state: "saved", savedAt: new Date(2026, 10, 20, 14, 41) })} />);
     expect(screen.getByRole("status", { name: "Setup save state" })).toHaveTextContent("Saved · 2:41 PM"); // one, named
-    expect(screen.getAllByText("Saved · 2:41 PM")).toHaveLength(4); // top, facilities, vehicle groups, team
-    fireEvent.click(screen.getByRole("tab", { name: "Engagement" }));
-    expect(screen.getAllByText("Saved · 2:41 PM")).toHaveLength(2); // top, details
+    expect(screen.getAllByText("Saved · 2:41 PM")).toHaveLength(5); // top, details, team, facilities, vehicle groups (one page since W-03)
   });
 
   it("shows the reason on the section that failed, with Retry, while the others say Saved", () => {
@@ -256,7 +253,6 @@ describe("Setup save: the save state", () => {
       />
     );
     expect(screen.getAllByText("Saved · 9:05 AM")).toHaveLength(3); // facilities, vehicle groups, team
-    fireEvent.click(screen.getByRole("tab", { name: "Engagement" }));
     expect(screen.getAllByText(/Not saved: The reporting period ends before it starts\./)).toHaveLength(2); // top + details
     fireEvent.click(screen.getAllByRole("button", { name: "Retry" })[0]);
     expect(onSaveNow).toHaveBeenCalledTimes(1);

@@ -71,7 +71,7 @@ export function BackendOutputScreen({
     return (
       <section className="s1-content s1-output">
         <div className="s1-ws-empty">
-          <p>Pick or create an engagement in Setup to see its output.</p>
+          <p>Pick or create an engagement in Engagement setup to see its output.</p>
         </div>
       </section>
     );

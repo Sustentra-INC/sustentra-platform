@@ -20,7 +20,7 @@ describe("the AI is called Sustentra's AI on screen", () => {
   it("has no 'Claude' in the copy constants", () => {
     const all = [
       AI_TYPE.suggested, AI_TYPE.disagreesOn("Gas bill", "Water bill"), AI_FACILITY.suggested,
-      ...Object.values(AI_VALUE).map((v) => (typeof v === "function" ? v(3) : v)),
+      ...Object.values(AI_VALUE).map((v: unknown) => (typeof v === "function" ? (v as (n: number) => string)(3) : String(v))),
     ];
     for (const text of all) expect(text).not.toMatch(/claude/i);
   });

@@ -3,6 +3,7 @@
 import { ProvenanceLabel } from "./ProvenanceLabel";
 import { useState } from "react";
 
+import { SHOW_COVERAGE } from "../constants/features";
 import type { EngagementConfig } from "../types";
 import { SavedCopies } from "./SavedCopies";
 import { useFileDownload } from "./useFileDownload";
@@ -63,7 +64,7 @@ export function OutputScreen({
     <section className="s1-content s1-output">
       <header className="s1-ws-header">
         <div className="s1-ws-header__id">
-          <h1>Output</h1>
+          <h1>Findings and conclusions</h1>
           <span className="s1-muted">The assurance deliverable this engagement produces.</span>
         </div>
         <div className="s1-out-actions">
@@ -164,7 +165,7 @@ export function OutputScreen({
             </table>
           </div>
           <p className="s1-muted s1-out-foot">
-            Figures in tCO2e, as on Verification results. Scope 2 location-based uses eGRID subregion factors; biogenic CO₂ is
+            Figures in tCO2e, as on Verification. Scope 2 location-based uses eGRID subregion factors; biogenic CO₂ is
             reported outside the scopes.
           </p>
         </section>
@@ -195,7 +196,7 @@ export function OutputScreen({
                 <li>
                   <strong>{figures.valuesReviewed}</strong> of {figures.valuesReviewed + figures.valuesToReview} values reviewed
                 </li>
-                {figures.coverage ? (
+                {SHOW_COVERAGE && figures.coverage ? (
                   <li>
                     <strong>{figures.coverage.present}</strong> of {figures.coverage.inScope} in-scope data
                     points with their inputs present
@@ -281,7 +282,7 @@ function LiveOutputScreen({
     <section className="s1-content s1-output">
       <header className="s1-ws-header">
         <div className="s1-ws-header__id">
-          <h1>Output</h1>
+          <h1>Findings and conclusions</h1>
           <span className="s1-muted">The assurance deliverable this engagement produces, from the reviewed evidence.</span>
         </div>
         <div className="s1-out-actions">
@@ -446,7 +447,7 @@ function LiveOutputScreen({
             </table>
           </div>
           <p className="s1-muted s1-out-foot">
-            Figures in tCO2e, as on Verification results: recalculated from reviewed evidence on the EPA GHG Emission Factors
+            Figures in tCO2e, as on Verification: recalculated from reviewed evidence on the EPA GHG Emission Factors
             Hub 2025. Reported figures are the client&rsquo;s totals entered under Recalculation inputs. Biogenic CO₂ is reported
             outside the scopes.
           </p>
@@ -506,7 +507,7 @@ function LiveOutputScreen({
                   <li>
                     <strong>{figures.valuesReviewed}</strong> of {figures.valuesReviewed + figures.valuesToReview} values reviewed
                   </li>
-                  {figures.coverage ? (
+                  {SHOW_COVERAGE && figures.coverage ? (
                     <li>
                       <strong>{figures.coverage.present}</strong> of {figures.coverage.inScope} in-scope
                       data points with their inputs present

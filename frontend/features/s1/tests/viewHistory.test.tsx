@@ -78,7 +78,7 @@ describe("workpaper browser history", () => {
     expect(viewLabel(result.current.previous!)).toBe("data point review");
     act(() => result.current.back({ name: "evidence" }));
     expect(result.current.view).toEqual({ name: "schedule", lineKey: "scope1" });
-    expect(viewLabel(result.current.previous!)).toBe("evidence");
+    expect(viewLabel(result.current.previous!)).toBe("supporting documents");
   });
 
   it("the label follows the previous view: a review opened from the dashboard says dashboard", () => {

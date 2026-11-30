@@ -308,7 +308,7 @@ export const evidenceActionRoutes: DemoRoute[] = [
       const model = buildModel();
       if (!model.records.some((r) => r.documentId === params.doc)) demoError(404, "That document isn't on the Evidence page for this engagement.");
       const facility = model.facilities.find((f) => f.facilityId === facilityId);
-      if (!facility) demoError(422, "That facility is not in Setup. Reload Evidence and pick another.");
+      if (!facility) demoError(422, "That facility is not in Engagement setup. Reload Supporting documents and pick another.");
       const existing = demoDecisions().get(params.doc);
       if (existing?.facilityId === facilityId) return { document_id: params.doc, payload: existing }; // already there: nothing written or logged
       const expected = (body as { expected_facility_id?: string | null } | undefined)?.expected_facility_id;

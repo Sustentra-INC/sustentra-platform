@@ -17,11 +17,9 @@ import {
   splitPasted,
 } from "../utils/facilityNumbers";
 
-/** Setup opens on its Engagement tab; facilities, vehicle groups and the team are on "Facilities and people". */
+/** Engagement setup is one page since W-03 (no tabs): every section renders at once. */
 function renderSetup(ui: Parameters<typeof render>[0]) {
-  const result = render(ui);
-  fireEvent.click(screen.getByRole("tab", { name: "Facilities and people" }));
-  return result;
+  return render(ui);
 }
 
 
