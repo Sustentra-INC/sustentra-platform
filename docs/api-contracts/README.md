@@ -32,6 +32,7 @@ Text shown to users says "Sustentra's AI", never a model or vendor name. Some re
 | [tasks-and-notifications.md](tasks-and-notifications.md) | Tasks and the notification bell |
 | [provider-admin.md](provider-admin.md) | Sustentra staff: organizations and spend |
 | [flows.md](flows.md) | End-to-end call sequences |
+| [frontend-integration.md](frontend-integration.md) | After the demo-site merge: open design calls, contract mismatches, wiring left |
 | [changelog.md](changelog.md) | What changed in this book |
 
 Client portal: `[coming]`. See [requests.md](requests.md#client-portal--coming).

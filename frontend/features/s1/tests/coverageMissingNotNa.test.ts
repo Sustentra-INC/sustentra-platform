@@ -65,7 +65,7 @@ describe("coverage: an in-scope source with no documents is missing, not 'not ap
     const rules = rulesOf({ ...BASE, comparisons: notInScope("mobile_combustion_total", "fugitive_total") });
     expect(rules[ids.mobile]).toMatchObject({ status: "not_applicable" });
     expect(rules[ids.mobile].missingBecause).toBeUndefined();
-    expect(rules[ids.mobile].reason).toContain("Setup");
+    expect(rules[ids.mobile].reason).toContain("Engagement setup");
     expect(rules[ids.refrigerant].status).toBe("not_applicable");
     // The sources still in scope stay missing.
     expect(rules[ids.stationary].status).toBe("inputs_missing");

@@ -64,7 +64,7 @@ async function settle() {
 
 const sidebarItem = (title: string) => document.querySelector(`.s1-side__item[title="${title}"]`) as HTMLElement;
 
-async function open(view: "Dashboard" | "Evidence" | "Coverage & requests" | "Verification results" | "Output") {
+async function open(view: "Dashboard" | "Supporting documents" | "Requests" | "Verification" | "Findings and conclusions") {
   render(<S1WorkpaperApp user={USER} />);
   await settle();
   if (view !== "Dashboard") fireEvent.click(sidebarItem(view));
@@ -90,8 +90,8 @@ afterEach(() => {
 const EMPTY_WORDS = /No documents yet|0 documents|Nothing needs you|Drop the client/;
 
 describe("workspace still loading", () => {
-  it("Evidence shows loading, not the empty state, then the documents", async () => {
-    await open("Evidence");
+  it("Supporting documents shows loading, not the empty state, then the documents", async () => {
+    await open("Supporting documents");
     expect(screen.getByLabelText("Loading evidence")).toBeInTheDocument();
     expect(screen.queryByText(EMPTY_WORDS)).toBeNull();
 
@@ -99,7 +99,7 @@ describe("workspace still loading", () => {
     await settle();
     expect(screen.queryByLabelText("Loading evidence")).toBeNull();
     expect(screen.queryByText("No documents yet")).toBeNull();
-    expect(screen.getByRole("heading", { name: "Evidence" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Supporting documents" })).toBeInTheDocument();
   });
 
   it("the dashboard shows loading, not 0 documents or an all-clear, until the documents are in", async () => {
@@ -111,10 +111,11 @@ describe("workspace still loading", () => {
     releaseDocuments(json(200, { items: [DOC] }));
     await settle();
     expect(screen.queryByText("Nothing uploaded yet")).toBeNull();
-    expect(screen.getByText("1 documents in")).toBeInTheDocument();
+    // The Evidence intake card counts the document once it is in.
+    expect(screen.getByRole("button", { name: /Evidence intake/ })).toHaveTextContent(/of 1 documents/);
   });
 
-  it.each(["Coverage & requests", "Verification results", "Output"] as const)(
+  it.each(["Requests", "Verification", "Findings and conclusions"] as const)(
     "%s shows loading while the documents are fetched",
     async (view) => {
       await open(view);
@@ -129,7 +130,7 @@ describe("workspace still loading", () => {
 
 describe("workspace loaded", () => {
   it("an engagement with no documents shows the empty state once loaded", async () => {
-    await open("Evidence");
+    await open("Supporting documents");
     releaseDocuments(json(200, { items: [] }));
     await settle();
     expect(screen.queryByLabelText("Loading evidence")).toBeNull();
@@ -139,7 +140,7 @@ describe("workspace loaded", () => {
 
 describe("workspace failed to load", () => {
   it("says what went wrong, offers a retry, and does not call the engagement empty", async () => {
-    await open("Evidence");
+    await open("Supporting documents");
     releaseDocuments(json(500, { detail: "The database is busy." }));
     await settle();
     expect(screen.getByRole("alert")).toHaveTextContent("Couldn't load the evidence");

@@ -249,9 +249,12 @@ describe("Accept all and values with a warning", () => {
       candidate("meter_number", "M-1", ["unit_ambiguous"]),
       candidate("statement_date", "2025-02-01", ["estimated_read"]),
     ]);
-    expect(screen.getByRole("button", { name: "Accept all 2" })).toBeInTheDocument();
+    // W-11: "Accept all (N)" confirms first; the held-back values are one count, the warning reason beside it.
+    expect(screen.getByRole("button", { name: "Accept all (2)" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "2 values need a look first" })).toBeInTheDocument();
     expect(screen.getByText("2 with a warning need individual review: unit unclear, estimated reading")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Accept all 2" }));
+    fireEvent.click(screen.getByRole("button", { name: "Accept all (2)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Accept 2 values" }));
     await waitFor(() => expect(onPersistAccept).toHaveBeenCalledTimes(2));
     expect(screen.getByRole("button", { name: /^2\s*To review/ })).toBeInTheDocument();
   });
@@ -262,27 +265,29 @@ describe("Accept all and values with a warning", () => {
       candidate("supplier_name", "Meridian", ["biofuel_blend"]),
       candidate("meter_number", "M-1", ["a_flag_added_later"]),
     ]);
-    expect(screen.getByRole("button", { name: "Accept all 2" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Accept all (2)" })).toBeInTheDocument();
     expect(screen.getByText("1 with a warning need individual review: flagged by the reading")).toBeInTheDocument();
   });
 
-  it("names Sustentra's AI readings and warnings separately, and offers nothing when all are held back", () => {
+  it("counts Sustentra's AI readings and warnings as one, names the warning, and offers nothing when all are held back", () => {
     render3([
       candidate("account_number", "5521-8890", ["ai_suggested"]),
       candidate("meter_number", "M-1", ["unit_missing"]),
     ]);
     expect(screen.queryByRole("button", { name: /Accept all/ })).toBeNull();
-    expect(screen.getByText("1 suggested by Sustentra's AI need individual review")).toBeInTheDocument();
+    // W-11: one count for every value that needs a look first; the warning still says why.
+    expect(screen.getByRole("button", { name: "2 values need a look first" })).toBeInTheDocument();
     expect(screen.getByText("1 with a warning need individual review: unit missing")).toBeInTheDocument();
   });
 
-  it("never sweeps up a rejected value", () => {
+  it("never sweeps up a rejected value", async () => {
     const rejected = valuesOf([candidate("supplier_name", "Meridian"), candidate("meter_number", "M-1"), candidate("account_number", "A-1")]);
     rejected[0] = { ...rejected[0], reviewState: "rejected" };
     const onPersistAccept = vi.fn(() => Promise.resolve());
     render(<Harness initial={rejected} onPersistAccept={onPersistAccept} />);
-    fireEvent.click(screen.getByRole("button", { name: "Accept all 2" }));
-    expect(onPersistAccept).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole("button", { name: "Accept all (2)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Accept 2 values" }));
+    await waitFor(() => expect(onPersistAccept).toHaveBeenCalledTimes(2));
     expect(screen.getByRole("button", { name: /^1\s*Rejected/ })).toBeInTheDocument();
   });
 });

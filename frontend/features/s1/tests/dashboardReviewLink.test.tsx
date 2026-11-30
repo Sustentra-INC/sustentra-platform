@@ -41,7 +41,9 @@ describe('the dashboard item "N values waiting for review"', () => {
         onOpenReview={onOpenReview}
       />
     );
-    fireEvent.click(screen.getByRole("button", { name: /can.t be read/ }));
+    // The blocked documents lead, in the focus card; its button opens Evidence.
+    expect(screen.getByRole("heading", { name: /can.t be read/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Open document" }));
     expect(onNavigate).toHaveBeenCalledWith("evidence");
     expect(onOpenReview).not.toHaveBeenCalled();
   });

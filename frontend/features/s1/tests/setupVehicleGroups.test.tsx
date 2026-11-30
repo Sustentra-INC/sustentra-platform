@@ -10,6 +10,12 @@ import { forgetKeptVehicleDrafts } from "../components/SetupVehicleGroups";
 import { engagementConfig } from "../fixtures/engagementConfig";
 import type { EngagementConfig, VehicleGroupSetting } from "../types";
 
+/** Engagement setup is one page since W-03 (no tabs): every section renders at once. */
+function renderSetup(ui: Parameters<typeof render>[0]) {
+  return render(ui);
+}
+
+
 const TYPES: VehicleTypeOption[] = [
   { vehicle_type: "Medium- and Heavy-Duty Vehicles", fuel_type: "Diesel", on_road: true, by_model_year: true, first_model_year: 2007, last_model_year: 2022 },
   { vehicle_type: "Industrial/Commercial Equipment", fuel_type: "LPG", on_road: false, by_model_year: false, first_model_year: null, last_model_year: null },
@@ -75,22 +81,22 @@ describe("Setup: vehicle groups", () => {
   beforeEach(() => forgetKeptVehicleDrafts());
 
   it("shows the section only when the fuels and vehicle types are known", () => {
-    const { unmount } = render(<Harness reference={null} />);
+    const { unmount } = renderSetup(<Harness reference={null} />);
     expect(screen.queryByRole("heading", { name: /Vehicle groups/ })).toBeNull();
     unmount();
-    render(<Harness />);
+    renderSetup(<Harness />);
     expect(screen.getByRole("heading", { name: /Vehicle groups/ })).toBeInTheDocument();
   });
 
   it("loads the groups already saved on the engagement (the same data as Recalculation inputs)", () => {
-    render(<Harness groups={[group("Delivery trucks"), group("Yard equipment")]} />);
+    renderSetup(<Harness groups={[group("Delivery trucks"), group("Yard equipment")]} />);
     expect(within(screen.getByRole("group", { name: "Vehicle group 1" })).getByLabelText("Group")).toHaveValue("Delivery trucks");
     expect(within(screen.getByRole("group", { name: "Vehicle group 2" })).getByLabelText("Group")).toHaveValue("Yard equipment");
   });
 
   it("does not save a group until it is complete, then saves it beside the other recalculation inputs", () => {
     const onChange = vi.fn();
-    render(<Harness onChange={onChange} />);
+    renderSetup(<Harness onChange={onChange} />);
     fireEvent.click(screen.getByRole("button", { name: "Add vehicle group" }));
     const g = fillFirstGroup("Delivery trucks");
     expect(screen.getByText(/Not saved: 1 vehicle group is unfinished\. Finish or remove it/)).toBeInTheDocument();
@@ -107,7 +113,7 @@ describe("Setup: vehicle groups", () => {
 
   it("keeps a non-ASCII or CJK name as typed", () => {
     const onChange = vi.fn();
-    render(<Harness onChange={onChange} groups={[group("Delivery trucks")]} />);
+    renderSetup(<Harness onChange={onChange} groups={[group("Delivery trucks")]} />);
     for (const name of ["Lieferwagen – Zürich", "配送トラック"]) {
       fireEvent.change(within(screen.getByRole("group", { name: "Vehicle group 1" })).getByLabelText("Group"), { target: { value: name } });
       expect(lastGroups(onChange)?.[0].label).toBe(name);
@@ -115,7 +121,7 @@ describe("Setup: vehicle groups", () => {
   });
 
   it("says when two groups share a name, however they are spaced or cased, and stops saying it once they differ", () => {
-    render(<Harness groups={[group("Delivery  trucks"), group("delivery trucks"), group("Yard equipment")]} />);
+    renderSetup(<Harness groups={[group("Delivery  trucks"), group("delivery trucks"), group("Yard equipment")]} />);
     expect(screen.getAllByText(/More than one group is called/)).toHaveLength(1);
     expect(screen.getByText(/More than one group is called "Delivery {1,2}trucks"/)).toBeInTheDocument();
     fireEvent.change(within(screen.getByRole("group", { name: "Vehicle group 2" })).getByLabelText("Group"), { target: { value: "Vans" } });
@@ -124,7 +130,7 @@ describe("Setup: vehicle groups", () => {
 
   it("asks before removing, saying the documents fall to Unassigned supporting evidence, and removes only on confirm", () => {
     const onChange = vi.fn();
-    render(<Harness onChange={onChange} groups={[group("Delivery trucks"), group("Yard equipment")]} />);
+    renderSetup(<Harness onChange={onChange} groups={[group("Delivery trucks"), group("Yard equipment")]} />);
     const first = screen.getByRole("group", { name: "Vehicle group 1" });
     fireEvent.click(within(first).getByRole("button", { name: "Remove group" }));
     expect(within(first).getByRole("alert")).toHaveTextContent("move to Unassigned supporting evidence");
@@ -139,7 +145,7 @@ describe("Setup: vehicle groups", () => {
 
   it("can remove the last group, saving an empty list", () => {
     const onChange = vi.fn();
-    render(<Harness onChange={onChange} groups={[group("Delivery trucks")]} />);
+    renderSetup(<Harness onChange={onChange} groups={[group("Delivery trucks")]} />);
     fireEvent.click(screen.getByRole("button", { name: "Remove group" }));
     fireEvent.click(screen.getByRole("button", { name: "Confirm remove" }));
     expect(lastGroups(onChange)).toEqual([]);
@@ -147,7 +153,7 @@ describe("Setup: vehicle groups", () => {
 
   it("removing the unfinished group lets the rest save", () => {
     const onChange = vi.fn();
-    render(<Harness onChange={onChange} groups={[group("Delivery trucks")]} />);
+    renderSetup(<Harness onChange={onChange} groups={[group("Delivery trucks")]} />);
     fireEvent.click(screen.getByRole("button", { name: "Add vehicle group" }));
     fillFirstGroupAt(2, "Vans");
     expect(screen.getByText(/Not saved: 1 vehicle group is unfinished/)).toBeInTheDocument();
@@ -160,17 +166,17 @@ describe("Setup: vehicle groups", () => {
 
   it("lists 50 groups, and stops adding at the API's limit of 200", () => {
     const fifty = Array.from({ length: 50 }, (_, i) => group(`Fleet ${i + 1}`));
-    const { unmount } = render(<Harness groups={fifty} />);
+    const { unmount } = renderSetup(<Harness groups={fifty} />);
     expect(screen.getAllByRole("group", { name: /Vehicle group \d/ })).toHaveLength(50);
     expect(screen.getByRole("button", { name: "Add vehicle group" })).toBeEnabled();
     unmount();
-    render(<Harness groups={Array.from({ length: 200 }, (_, i) => group(`Fleet ${i + 1}`))} />);
+    renderSetup(<Harness groups={Array.from({ length: 200 }, (_, i) => group(`Fleet ${i + 1}`))} />);
     expect(screen.getByRole("button", { name: "Add vehicle group" })).toBeDisabled();
     expect(screen.getByText("A company can have at most 200 vehicle groups.")).toBeInTheDocument();
   }, 30_000); // renders 250 groups inside the whole Setup screen; slow on a busy machine
 
   it("offers only the fuels the recalculation accepts", () => {
-    render(<Harness groups={[group("Delivery trucks")]} />);
+    renderSetup(<Harness groups={[group("Delivery trucks")]} />);
     const select = within(screen.getByRole("group", { name: "Vehicle group 1" })).getByLabelText("Fuel (from the evidence)") as HTMLSelectElement;
     expect(Array.from(select.options).map((o) => o.value)).toEqual(["", "Diesel Fuel", "Motor Gasoline"]);
   });

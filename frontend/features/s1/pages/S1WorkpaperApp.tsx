@@ -76,8 +76,8 @@ import { verificationRows } from "../fixtures/verification/verificationResults";
 import { seedExaminations, verificationLines } from "../fixtures/verification/resultsDataset";
 import { useVerificationStore } from "../verification/verificationStore";
 import { useWorkpaperSync } from "../verification/useWorkpaperSync";
-import { StateIndicator } from "../components/StateIndicator";
-import { AI_TYPE, EXACT_COPY } from "../constants/copy";
+import { AI_TYPE } from "../constants/copy";
+import { GlossaryPage } from "../components/GlossaryPage";
 import { uploadProblemTitle } from "../constants/uploads";
 import { engagementConfig } from "../fixtures/engagementConfig";
 import { inScopeFieldPlaceholders } from "../fixtures/scope/inScopeFields";
@@ -112,14 +112,13 @@ import type {
   EvidenceItem,
   ExtractedField,
   ReviewValue,
-  StateDimension,
 } from "../types";
 import { setAuditActor, type SessionAuditEntry } from "../utils/auditIntent";
 import { useOpenEngagement } from "../utils/useOpenEngagement";
 import { dashboardFigures, engagementActivity, firstValueToReview } from "../utils/engagementActivity";
 import { SupportingSchedule } from "../components/SupportingSchedule";
 import { withDemoGroupIds } from "../demo-backend/groupIds";
-import { demoEngagement, setDemoEngagement } from "../demo-backend/state";
+import { demoEngagement, setDemoAddedDocuments, setDemoEngagement, setDemoValues } from "../demo-backend/state";
 import { adoptGroupIds } from "../utils/vehicleGroupIds";
 import {
   createEvidenceFolder,
@@ -149,6 +148,18 @@ import {
   type TreeFolder,
 } from "../api/evidenceTree";
 import { useViewHistory, viewLabel } from "../utils/viewHistory";
+import { REPLY_FILE_DOCUMENTS } from "../fixtures/requests/replyFileDocuments";
+import type { ReplyFileSave } from "../components/EvidenceRequests";
+import { getMethodologyReview } from "../api/methodologyReview";
+import { askStatus, EMPTY_LAYOUT, type RequestLayout, type RequestSources } from "../requests/requestTree";
+import { SEED_THREADS, type RequestThreads } from "../requests/threads";
+import { markReplaced, requestArrivals } from "../requests/arrivals";
+import type { NoteThreads } from "../notes/notes";
+import type { SignOffs } from "../signoff/signoffs";
+import { SignOffContext, type SignOffContextValue } from "../components/SignOff";
+import { NotesContext, type NotesContextValue } from "../components/Notes";
+import { initials as personInitials } from "../utils/personAvatar";
+import { clearDemoFiles, fileBlob } from "../requests/threadFiles";
 import { resultsViewForLine, scheduleViewForLine } from "./lineLinks";
 import { ContainerStateSurface } from "../components/ContainerStateSurface";
 import { WorkspaceStateGate } from "../components/WorkspaceStateGate";
@@ -250,6 +261,8 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   const [uploadSummary, setUploadSummary] = useState<string[]>([]);
   const [unpackNote, setUnpackNote] = useState<string | null>(null);
   const uploadItems = useRef(new Map<string, UploadItem>());
+  /** The upload id of each reply file saved from Requests, by engagement, request and file (M-2). */
+  const replyUploadIds = useRef(new Map<string, string>());
   const uploadAbort = useRef<AbortController | null>(null);
   const uploadBatchRef = useRef<string | undefined>(undefined);
   const uploadRetryIds = useRef(new Set<string>());
@@ -264,6 +277,15 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   // saved decisions per document, laid over the machine's view of the evidence.
   const [workspaceFields, setWorkspaceFields] = useState<ExtractedField[]>([]);
   const [documentDecisions, setDocumentDecisions] = useState<Record<string, DocumentDecision>>({});
+  // Demo: the documents saved from Requests (W-07) reach the demo backend's Supporting documents
+  // tree with their values as the app holds them. Set while rendering, before any screen asks for the tree.
+  if (dataMode === "fixture") {
+    const fromRequests = evidenceItems.filter((d) => d.fromRequestId);
+    const ids = new Set(fromRequests.map((d) => d.documentId));
+    setDemoAddedDocuments(fromRequests, reviewValues.filter((v) => ids.has(v.documentId)));
+    // Every value as the app holds it: the tree's % accepted follows each Accept (W-13).
+    setDemoValues(reviewValues);
+  }
   const decisionsRef = useRef(documentDecisions);
   useEffect(() => {
     decisionsRef.current = documentDecisions;
@@ -292,6 +314,9 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
         ? engagementConfig
         : EMPTY_ENGAGEMENT
   );
+  // Demo: the demo backend reads the engagement as the app holds it, a reload included (the
+  // materiality from Engagement setup reaches Verification and Findings). Set while rendering.
+  if (dataMode === "fixture") setDemoEngagement(engagement);
   // Backend mode: the org's engagements (S1-BE-002); null until loaded.
   const [engagements, setEngagements] = useState<BackendEngagement[] | null>(dataMode === "backend" ? null : []);
 
@@ -301,7 +326,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   const history = useViewHistory(engagement.engagementId);
   const { view: activeView, navigate: setActiveView, previous: previousView } = history;
   const goBack = history.back;
-  const backLabel = previousView ? viewLabel(previousView) : "evidence";
+  const backLabel = previousView ? viewLabel(previousView) : "supporting documents";
 
   // Reference lists for Setup (backend mode): eGRID subregions for the facility picker and
   // the workbook's reported data points for the in-scope list.
@@ -330,6 +355,27 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     onSessionEnded: handleSessionEnded,
   });
   const requests = dataMode === "backend" ? backendRequests : fixtureRequests;
+  // Requests' user categories and moves, per engagement. The demo saves them with its state.
+  // TODO(backend): store request categories and moves, see W-12. Live mode keeps them in this state only.
+  const [requestLayouts, setRequestLayouts] = useState<Record<string, RequestLayout>>(() => persisted?.requestLayouts ?? {});
+  const requestLayout = requestLayouts[engagement.engagementId] ?? EMPTY_LAYOUT;
+  // Request threads (W-05), per engagement. The demo starts with one client reply and saves them with its state.
+  // TODO(backend): store request threads, see W-12. Live mode keeps them in this state only.
+  const [requestThreads, setRequestThreads] = useState<Record<string, RequestThreads>>(
+    () => persisted?.requestThreads ?? (dataMode === "fixture" ? { [engagementConfig.engagementId]: SEED_THREADS } : {})
+  );
+  const threadsHere = requestThreads[engagement.engagementId] ?? {};
+  // Supporting documents' "arrived from requests" banner (W-08): the documents it was dismissed for.
+  // The demo saves this with its state; it shows again when a new document arrives.
+  // TODO(backend): remember the dismissal per user, see W-12. Live mode keeps it in this state only.
+  const [arrivalsDismissed, setArrivalsDismissed] = useState<Record<string, string[]>>(() => persisted?.arrivalsDismissed ?? {});
+  // Internal notes on Methodology review and Verification (W-09), per engagement. The demo saves them with its state.
+  // TODO(backend): store notes with their history per target, see W-12. Live mode keeps them in this state only.
+  const [noteThreads, setNoteThreads] = useState<Record<string, NoteThreads>>(() => persisted?.notes ?? {});
+  // Reviewer sign-offs (W-10), per engagement, with their history. The demo saves them with its state.
+  // TODO(backend): store reviewer sign-offs with their history, see W-12. Live mode keeps them in this state only.
+  const [signOffs, setSignOffs] = useState<Record<string, SignOffs>>(() => persisted?.signOffs ?? {});
+  const awaitingReview = requests.asks.filter((a) => askStatus(a, threadsHere[a.id]) === "awaiting_review").length;
 
   // Findings and examination states are saved per engagement (backend mode). Requests are not:
   // the server's request actions keep them.
@@ -414,6 +460,11 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       examinations: verification.examinations,
       findings: verification.findings,
       methodology,
+      requestLayouts,
+      requestThreads,
+      arrivalsDismissed,
+      notes: noteThreads,
+      signOffs,
     });
   }, [
     dataMode,
@@ -426,13 +477,21 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     verification.examinations,
     verification.findings,
     methodology,
+    requestLayouts,
+    requestThreads,
+    arrivalsDismissed,
+    noteThreads,
+    signOffs,
   ]);
 
 
   function resetDemo() {
     clearDemoState();
     resetDemoDecisions();
-    if (typeof window !== "undefined") window.location.reload();
+    // Files attached to request replies live in the browser too; reload once they are gone.
+    void clearDemoFiles().finally(() => {
+      if (typeof window !== "undefined") window.location.reload();
+    });
   }
 
   // The scripted "upload one invoice" beat: add the prepared doc + values, play
@@ -1104,6 +1163,68 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     else if (key === "evidence") setActiveView({ name: "evidence" });
   }
 
+  /**
+   * A reply file saved to Supporting documents, or replacing a document there (W-07). The demo adds
+   * it as a document in the chosen folder, with values only for the seeded client file. Live mode
+   * uploads it through the normal upload and saves the supersede decision for a replace; the folder
+   * isn't sent (the backend files a document when it reads it).
+   */
+  async function saveReplyFile(save: ReplyFileSave): Promise<{ documentId: string; filed: boolean }> {
+    if (dataMode === "fixture") {
+      const fixture = REPLY_FILE_DOCUMENTS[save.file.name];
+      const id = `DOC-REQ-${Date.now().toString(36)}`;
+      const base = makeUploadItem(new File([], save.file.name));
+      const item: EvidenceItem = {
+        ...base,
+        documentId: id,
+        downloadUrl: save.file.url ?? `#/${id}`,
+        // A file the demo can't read lands like an upload that couldn't be read: no type, no values.
+        processingState: fixture ? "extracted" : "ingested",
+        ...(fixture?.item ?? {}),
+        relationships: save.replaces ? [{ kind: "supersedes", otherDocumentId: save.replaces.documentId }] : [],
+        fromRequestId: save.askId,
+        requestPlacement: save.target ?? undefined,
+      };
+      setEvidenceItems((cur) => [
+        item,
+        ...cur.map((d) =>
+          d.documentId === save.replaces?.documentId
+            ? { ...d, relationships: [...d.relationships, { kind: "superseded_by" as const, otherDocumentId: id }] }
+            : d
+        ),
+      ]);
+      if (fixture) setReviewValues((cur) => [...cur, ...fixture.values(id, save.file.name)]);
+      return { documentId: id, filed: true };
+    }
+    const blob = await fileBlob(save.file);
+    if (!blob) throw new Error("This file is no longer available in this browser. Ask for it again, or upload it on Upload.");
+    // One upload id per reply file, reused on a retry, so a Save to after a dropped connection gets the stored document.
+    const uploadKey = `${engagement.engagementId}|${save.askId}|${save.file.id}`;
+    const clientUploadId = replyUploadIds.current.get(uploadKey) ?? newUploadId();
+    replyUploadIds.current.set(uploadKey, clientUploadId);
+    const uploaded = await uploadDocumentWithProgress(
+      engagement.engagementId,
+      new File([blob], save.file.name, { type: save.file.type }),
+      () => {},
+      undefined,
+      clientUploadId
+    );
+    if (save.replaces) {
+      // The real supersede decision: the new document supersedes the old one, which is set aside.
+      const replaced = save.replaces.documentId;
+      setDocumentDecisions((cur) => ({
+        ...cur,
+        [uploaded.document_id]: {
+          ...(cur[uploaded.document_id] ?? { documentId: uploaded.document_id }),
+          relationships: [{ kind: "supersedes", otherDocumentId: replaced }],
+        },
+      }));
+    }
+    // TODO(backend): accept a placement on upload, so the folder chosen on Requests is kept; see W-12.
+    void refreshBackendWorkspace("populated");
+    return { documentId: uploaded.document_id, filed: false };
+  }
+
   // Follow-up: a problem that came back becomes a new ask linked to the old one.
   function raiseFollowUp(fromAsk: (typeof requests.asks)[number]) {
     return requests.saveAsk({
@@ -1297,7 +1418,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   async function handleUploadFiles(pick: UploadPick) {
     if (dataMode !== "backend") return;
     if (!engagement.engagementId) {
-      setBackendError({ title: "Couldn't upload", message: "Create or pick an engagement in Setup before uploading." });
+      setBackendError({ title: "Couldn't upload", message: "Create or pick an engagement in Engagement setup before uploading." });
       return;
     }
     if (pick.sources.length === 0 && pick.refused.length === 0) return;
@@ -1515,7 +1636,9 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   const reviewValuesView = useMemo(() => {
     // A card's latest request decides whether it is requested, in the session and after a reload.
     // Block 1 documents are reference only: none of their values is offered for review or counted.
-    const settled = withRequestsFromAsks(reviewValues, requests.asks).filter((v) => placements?.get(v.documentId) !== "summary");
+    const settled = markReplaced(withRequestsFromAsks(reviewValues, requests.asks), requestThreads[engagement.engagementId] ?? {}).filter(
+      (v) => placements?.get(v.documentId) !== "summary"
+    );
     if (dataMode !== "backend") return settled;
     const byId = new Map(evidenceView.map((item) => [item.documentId, item]));
     return settled.map((value) => {
@@ -1526,16 +1649,42 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
         facilityId: item.facilityId,
         notYetKnown: !item.facilityId,
         documentType: item.detectedType ?? value.documentType,
-        withdrawn: item.disposition === "withdrawn",
-        withdrawnReason: item.disposition === "withdrawn" ? "Document withdrawn; it is left out of the results." : undefined,
+        withdrawn: item.disposition === "withdrawn" || Boolean(value.withdrawn),
+        withdrawnReason: item.disposition === "withdrawn" ? "Document withdrawn; it is left out of the results." : value.withdrawnReason,
       };
     });
-  }, [dataMode, reviewValues, evidenceView, requests.asks, placements]);
+  }, [dataMode, reviewValues, evidenceView, requests.asks, requestThreads, engagement.engagementId, placements]);
+  const arrivals = useMemo(
+    () => requestArrivals(requestThreads[engagement.engagementId] ?? {}, reviewValuesView),
+    [requestThreads, engagement.engagementId, reviewValuesView]
+  );
   const backendCoverage = useBackendCoverage(
     engagement.engagementId,
     dataMode === "backend" && (activeView.name === "requests" || activeView.name === "coverage"),
     handleSessionEnded
   );
+  // Requests' sub-tabs mirror Supporting documents and Methodology review: read their structure
+  // each time Requests opens, so a request follows its document to a new line.
+  const requestsOpen = activeView.name === "requests" || activeView.name === "coverage";
+  const [requestSources, setRequestSources] = useState<RequestSources>({});
+  useEffect(() => {
+    const id = engagement.engagementId;
+    if (!requestsOpen || !id) return;
+    let live = true;
+    void Promise.allSettled([getEvidenceTree(id), getMethodologyReview(id)]).then(([tree, review]) => {
+      if (!live) return;
+      const data = review.status === "fulfilled" ? review.value : null;
+      const filled = new Set((data?.fields ?? []).map((f) => f.fieldId));
+      setRequestSources({
+        tree: tree.status === "fulfilled" ? tree.value : null,
+        // The sections Methodology review shows: those with at least one field.
+        methodologyGroups: data ? data.groups.filter((g) => data.catalog.some((d) => d.group === g.group && filled.has(d.fieldId))) : null,
+      });
+    });
+    return () => {
+      live = false;
+    };
+  }, [requestsOpen, engagement.engagementId]);
   // What the demo's assistant may look things up in: the engagement as the screens show it.
   const assistantData = useMemo(
     () =>
@@ -1605,7 +1754,24 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
         }
       : engagement;
 
+  // The signed-in person writes the notes, and edits or deletes only their own.
+  const noteAuthorMember = (engagementForUser.engagementTeam ?? []).find((m) => m.login === engagementForUser.signedInLogin);
+  const noteAuthorName = noteAuthorMember?.name ?? engagementForUser.signedInName ?? (dataMode === "fixture" ? DEMO_ACTOR : undefined) ?? "You";
+  const notesContext: NotesContextValue = {
+    threads: noteThreads[engagement.engagementId] ?? {},
+    me: { name: noteAuthorName, initials: noteAuthorMember?.initials || personInitials(noteAuthorName), login: engagementForUser.signedInLogin },
+    onChange: (update) =>
+      setNoteThreads((cur) => ({ ...cur, [engagement.engagementId]: update(cur[engagement.engagementId] ?? {}) })),
+  };
+  const signOffContext: SignOffContextValue = {
+    signOffs: signOffs[engagement.engagementId] ?? {},
+    me: { name: notesContext.me.name, initials: notesContext.me.initials },
+    onChange: (update) => setSignOffs((cur) => ({ ...cur, [engagement.engagementId]: update(cur[engagement.engagementId] ?? {}) })),
+  };
+
   return (
+    <NotesContext.Provider value={notesContext}>
+    <SignOffContext.Provider value={signOffContext}>
     <main className="s1-app">
       <AssignTaskProvider
         orgId={dataMode === "backend" ? (user?.orgId ?? null) : null}
@@ -1623,12 +1789,16 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
           setActivityOpen(true);
           void refreshEvidenceActivity();
         }}
+        navCounts={{ requests: awaitingReview }}
         assistant={assistantData ? { data: assistantData, onOpenDocument: openExtraction, onNavigate } : undefined}
         onOpenGlossary={() =>
           setActiveView((current) =>
             current.name === "glossary" ? current : { name: "glossary", previous: current }
           )
         }
+        glossaryOpen={activeView.name === "glossary"}
+        // Top-bar search: the documents and facilities already loaded, in both modes.
+        search={{ evidence: evidenceView, facilities: engagement.facilities, onOpenDocument: openExtraction }}
       >
         {waitsForWorkspace && workspaceStatus !== "ready" ? (
           <WorkspaceStateGate status={workspaceStatus} problem={backendError} onRetry={retryWorkspace} />
@@ -1668,6 +1838,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             onChange={changeEngagement}
             teamDirectory={teamDirectory}
             save={dataMode === "backend" && engagement.engagementId ? { ...setupSave, onSaveNow: saveSetupNow } : undefined}
+            backend={dataMode === "backend"}
             picker={
               dataMode === "backend" && engagements !== null ? (
                 <EngagementPicker
@@ -1703,6 +1874,14 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             valuesToReview={reviewValuesView.filter((v) => !v.withdrawn && v.reviewState === "to_review").length}
             onReview={() => openFirstReview()}
             onReviewRule={(rule) => openFirstReview(rule.awaitingDocumentIds)}
+            sources={requestSources}
+            layout={requestLayout}
+            onLayoutChange={(next) => setRequestLayouts((cur) => ({ ...cur, [engagement.engagementId]: next }))}
+            threads={threadsHere}
+            onThreadsChange={(next) => setRequestThreads((cur) => ({ ...cur, [engagement.engagementId]: next }))}
+            keepFilesInBrowser={dataMode === "fixture"}
+            resolveWithNote={dataMode === "backend"}
+            onSaveReplyFile={saveReplyFile}
             onSaveAsk={requests.saveAsk}
             onSend={(ids, lineNumbers) => andThen(requests.sendAsks(ids, lineNumbers), (sent) => sent.requestNumber)}
             onResolve={requests.resolveAsk}
@@ -1797,6 +1976,9 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             onOpenExtraction={openExtraction}
             onOpenSetup={() => setActiveView({ name: "setup" })}
             onOpenMethodology={() => setActiveView({ name: "methodology" })}
+            arrivals={arrivals}
+            arrivalsDismissed={arrivalsDismissed[engagement.engagementId] ?? []}
+            onDismissArrivals={(ids) => setArrivalsDismissed((cur) => ({ ...cur, [engagement.engagementId]: ids }))}
             tree={
               STAGING_SCREENS
                 ? {
@@ -2099,218 +2281,16 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             hasOlder={evidenceOlder !== null}
             onShowOlder={() => void showOlderEvidenceActivity()}
             onClose={() => setActivityOpen(false)}
+            you={engagement.signedInName ?? null}
           />
         ) : null}
       </S1Chrome>
       </AssignTaskProvider>
     </main>
+    </SignOffContext.Provider>
+    </NotesContext.Provider>
   );
 }
-
-function GlossaryPage({ onBack }: { onBack: () => void }) {
-  return (
-    <section className="s1-content s1-glossary-page">
-      <button className="s1-linklike" type="button" onClick={onBack}>
-        Back
-      </button>
-      <div className="s1-glossary">
-        <h2>Glossary</h2>
-        <p>{EXACT_COPY.glossaryIntro}</p>
-        <section>
-          <h3>Vocabulary</h3>
-          <table className="s1-printable-table s1-glossary-table">
-            <thead>
-              <tr>
-                <th>Term</th>
-                <th>Means</th>
-              </tr>
-            </thead>
-            <tbody>
-              {VOCABULARY_ROWS.map((row) => (
-                <tr key={row.term}>
-                  <th>{row.term}</th>
-                  <td>{row.means}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </section>
-        <section>
-          <h3>State enumerations</h3>
-          <table className="s1-printable-table s1-glossary-table">
-            <thead>
-              <tr>
-                <th>Enumeration</th>
-                <th>Attaches to</th>
-                <th>Values</th>
-              </tr>
-            </thead>
-            <tbody>
-              {STATE_ENUMERATION_ROWS.map((row) => (
-                <tr key={row.dimension}>
-                  <th>{row.enumeration}</th>
-                  <td>{row.attachesTo}</td>
-                  <td>
-                    <div className="s1-chip-stack">
-                      {row.values.map((value) => (
-                        <StateIndicator
-                          key={`${row.dimension}-${value.value}`}
-                          dimension={row.dimension}
-                          value={value.value}
-                          label={value.label}
-                        />
-                      ))}
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </section>
-      </div>
-    </section>
-  );
-}
-
-const VOCABULARY_ROWS = [
-  {
-    term: "Document typing",
-    means: "Detecting what a file is · utility bill, contractual instrument, workbook",
-  },
-  {
-    term: "Classification",
-    means: "Reserved for scope classification: Scope 1/2/3, and within Scope 2, location- vs market-based",
-  },
-  { term: "Gap", means: "User-facing label for an open finding. Not a separate object" },
-  { term: "Finding", means: "The object carrying review state, failure cause, impact, disposition" },
-  {
-    term: "Request",
-    means: "Engagement-level client ask. Many-to-many with findings · one request bundles gaps across several review items",
-  },
-  { term: "Main evidence", means: "Extractable, system-verifiable, links to specific Field_IDs" },
-  {
-    term: "Supportive evidence",
-    means: "Enters the workpaper, no extraction expected, links to a coarse review area",
-  },
-  { term: "Type review", means: "The classifier's confidence against the vocabulary threshold" },
-  { term: "Fields extracted", means: "How many required fields were found inside a typed document" },
-] as const;
-
-const STATE_ENUMERATION_ROWS: Array<{
-  dimension: StateDimension;
-  enumeration: string;
-  attachesTo: string;
-  values: Array<{ value: string; label: string }>;
-}> = [
-  {
-    dimension: "processing",
-    enumeration: "processing",
-    attachesTo: "Evidence item / extraction",
-    values: [
-      { value: "not_ingested", label: "Not ingested" },
-      { value: "ingested", label: "Ingested" },
-      { value: "typed", label: "Typed" },
-      { value: "extracted", label: "Extracted" },
-      { value: "blocked", label: "Blocked" },
-    ],
-  },
-  {
-    dimension: "review",
-    enumeration: "review",
-    attachesTo: "Field / finding",
-    values: [
-      { value: "unreviewed", label: "Unreviewed" },
-      { value: "accepted", label: "Accepted" },
-      { value: "corrected", label: "Corrected" },
-      { value: "keyed_by_reviewer", label: "human-keyed" },
-    ],
-  },
-  {
-    dimension: "check",
-    enumeration: "check",
-    attachesTo: "Verification check",
-    values: [
-      { value: "not_system_verified", label: "Not system-verified" },
-      { value: "not_applicable", label: "Not applicable" },
-      { value: "passed", label: "Passed" },
-      { value: "failed", label: "Failed" },
-      { value: "not_evaluable", label: "Not evaluable" },
-    ],
-  },
-  {
-    dimension: "field",
-    enumeration: "field",
-    attachesTo: "Schema field",
-    values: [
-      { value: "populated", label: "Populated" },
-      { value: "missing_requestable", label: "Missing · requestable" },
-      { value: "missing_not_requestable", label: "Missing · not requestable" },
-      { value: "system_key", label: "System key" },
-      { value: "not_applicable", label: "Not applicable" },
-    ],
-  },
-  {
-    dimension: "facilityResolution",
-    enumeration: "facilityResolution",
-    attachesTo: "Evidence item",
-    values: [
-      { value: "resolved", label: "Resolved" },
-      { value: "unresolved", label: "Unresolved" },
-      { value: "multiple", label: "Multiple" },
-      { value: "not_facility_scoped", label: "Not facility-scoped" },
-    ],
-  },
-  {
-    dimension: "periodResolution",
-    enumeration: "periodResolution",
-    attachesTo: "Evidence item",
-    values: [
-      { value: "resolved", label: "Resolved" },
-      { value: "unresolved", label: "Unresolved" },
-      { value: "spans_multiple", label: "Spans multiple" },
-    ],
-  },
-  {
-    dimension: "valueProperty",
-    enumeration: "valueProperty",
-    attachesTo: "Extracted value",
-    values: [
-      { value: "estimated_read", label: "Estimated read" },
-      { value: "unit_missing", label: "Unit missing" },
-      { value: "unit_ambiguous", label: "Unit ambiguous" },
-      { value: "format_mismatch", label: "Format mismatch" },
-    ],
-  },
-  {
-    dimension: "readiness",
-    enumeration: "readiness",
-    attachesTo: "Finding / conclusion readiness",
-    values: [
-      { value: "non-blocking", label: "Non-blocking" },
-      { value: "blocking", label: "Blocking" },
-    ],
-  },
-  {
-    dimension: "disposition",
-    enumeration: "disposition",
-    attachesTo: "Evidence item / finding",
-    values: [
-      { value: "active", label: "Active" },
-      { value: "withdrawn", label: "Withdrawn" },
-    ],
-  },
-  {
-    dimension: "request",
-    enumeration: "request",
-    attachesTo: "Client request",
-    values: [
-      { value: "requested", label: "Requested" },
-      { value: "fulfilled", label: "Fulfilled" },
-      { value: "cancelled", label: "Cancelled" },
-      { value: "waived_below_threshold", label: "Waived below threshold" },
-    ],
-  },
-];
 
 /** Upload is never blocked, but without a period and facilities documents cannot be placed or checked against the year. */
 export function setupGapWarning(config: EngagementConfig): string | null {

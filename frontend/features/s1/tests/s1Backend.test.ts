@@ -255,7 +255,7 @@ describe("halted documents (unreadable / unsupported)", () => {
     const run = { status: "partial", candidate_count: 0, target_count: 0,
       halt_reason: { code: "unsupported_document", message: "Unsupported document type: ..." } };
     expect(mapBackendDocumentToEvidenceItem(DOCUMENT, run).haltReason).toBe(
-      "We couldn't tell what kind of document this is. Choose its type in Evidence."
+      "We couldn't tell what kind of document this is. Choose its type in Supporting documents."
     );
   });
 
@@ -269,6 +269,6 @@ describe("halted documents (unreadable / unsupported)", () => {
     expect(userFacingApiError(new ApiError(422, "Unreadable document: no text could be extracted ...", null, null)))
       .toBe("File could not be read.");
     expect(userFacingApiError(new ApiError(422, "Unsupported document type: it does not match ...", null, null)))
-      .toBe("We couldn't tell what kind of document this is. Choose its type in Evidence.");
+      .toBe("We couldn't tell what kind of document this is. Choose its type in Supporting documents.");
   });
 });
