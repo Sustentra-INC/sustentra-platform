@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -130,9 +131,29 @@ class PartLog:
             logger.warning("ai read finish failed (%s)", type(exc).__name__)
 
 
+def _sound(state: ReadState, check: Callable[[Mapping[str, Any]], Any] | None) -> bool:
+    """The saved parts can be replayed: one dict per part done, each one readable by ``check`` (the read's own
+    replay, run on a throwaway). Anything else is corrupt and is never merged."""
+
+    if state.parts_done != len(state.parts) or state.parts_done > state.parts_total:
+        return False
+    for entry in state.parts:
+        if not isinstance(entry, dict):
+            return False
+        if check is not None:
+            try:
+                check(entry)
+            except Exception:
+                return False
+    return True
+
+
 def open_log(scope: ReadScope | None, feature: str, digest: str, parts_total: int,
-             header: str | None = None) -> PartLog | None:
-    """The saved progress of this read, opened (or started) for this pass; ``None`` when nothing is saved."""
+             header: str | None = None, check: Callable[[Mapping[str, Any]], Any] | None = None) -> PartLog | None:
+    """The saved progress of this read, opened (or started) for this pass; ``None`` when nothing is saved.
+
+    ``check`` parses one saved part the way the read replays it. When any saved part is corrupt (or the row does not
+    add up) the row is started again: the read goes from part 1 and nothing of the old parts is merged."""
 
     if scope is None or scope.store is None or parts_total < 1:
         return None
@@ -140,6 +161,11 @@ def open_log(scope: ReadScope | None, feature: str, digest: str, parts_total: in
         state = scope.store.open(org_id=scope.org_id, engagement_id=scope.engagement_id, run_id=scope.run_id,
                                  document_id=scope.document_id, feature=feature, digest=digest,
                                  parts_total=parts_total, header=header)
+        if state.parts_done and not _sound(state, check):
+            logger.warning("ai read progress for run %s was unusable and is started again", scope.run_id)
+            state = scope.store.open(org_id=scope.org_id, engagement_id=scope.engagement_id, run_id=scope.run_id,
+                                     document_id=scope.document_id, feature=feature, digest=digest,
+                                     parts_total=parts_total, header=header, reset=True)
     except Exception as exc:  # the read goes on as a single pass, as before
         logger.warning("ai read progress unavailable (%s)", type(exc).__name__)
         return None

@@ -154,6 +154,34 @@ def test_a_changed_input_starts_the_read_again(engine: Engine) -> None:
     assert (resized.parts_done, resized.parts_total) == (0, 9)
 
 
+def test_a_row_whose_saved_parts_are_corrupt_is_started_again_on_the_real_store(engine: Engine) -> None:
+    from backend.app.services import ai_read_progress as arp
+
+    repo = AiReadRepository(engine)
+    scope = arp.ReadScope(repo, str(ORG_A), "ENG-1", "RUN-1", "DOC-1")
+    state = open_read(repo)
+    for index in (1, 2):
+        assert repo.claim_part(state, index, "w", 60)
+        assert repo.commit_part(state, index, "w", {"found": [], "dropped": {}}, 4_000)
+    # Hostile: the database refuses a row whose parts are not an array that adds up, so the damage that can reach
+    # the app is wrong content: two parts saved as strings.
+    run(_admin, "UPDATE s1_ai_reads SET parts = '[\"stale\", \"stale\"]'::jsonb WHERE run_id = 'RUN-1'")
+    log = arp.open_log(scope, "extraction", "d", 6, "Document header")
+    assert log is not None and (log.done_at_open, log.state.parts, log.state.cost_microusd) == (0, (), 0)
+    assert log.claim(1)  # it reads on from part 1 again
+
+    # Corrupt content in one saved part: the read's own parse refuses it.
+    other = open_read(repo, run_id="RUN-2")
+    assert repo.claim_part(other, 1, "w", 60) and repo.commit_part(other, 1, "w", {"junk": 1}, 5)
+
+    def strict(entry: Any) -> None:
+        entry["found"]
+
+    again = arp.open_log(arp.ReadScope(repo, str(ORG_A), "ENG-1", "RUN-2", "DOC-1"), "extraction", "d", 6,
+                         "Document header", check=strict)
+    assert again is not None and again.done_at_open == 0 and again.state.cost_microusd == 0
+
+
 def test_the_run_ending_closes_its_open_reads(engine: Engine) -> None:
     repo = AiReadRepository(engine)
     open_read(repo, feature="routing", total=2)

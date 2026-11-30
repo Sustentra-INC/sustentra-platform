@@ -300,7 +300,7 @@ class AiFacility:
 
         log = ai_read_progress.open_log(progress, ai_read_progress.FACILITY,
                                         ai_read_cache.digest(FEATURE, settings, ["parts", shown, max_chars]),
-                                        sum(1 for _ in make_parts()))
+                                        sum(1 for _ in make_parts()), check=_check_saved)
         if capped and (log is None or log.done_at_open == 0):
             if log is not None:
                 log.stop(ai_read_progress.LIMIT)
@@ -381,6 +381,15 @@ def _pack_candidate(found: FacilitySuggestion | None, reply: Any) -> dict[str, A
                 "facility_id": found.facility_id, "quote": found.quote, "source": found.source,
                 "page_number": found.page_number},
             "reason": str(getattr(reply.output, "reason", "") or ""), "model": reply.model or None}
+
+
+def _check_saved(entry: Mapping[str, Any]) -> None:
+    """A saved part is in the shape ``_pack_candidate`` writes (a site found, or ``None``); anything else is corrupt."""
+
+    if "found" not in entry or "reason" not in entry:
+        raise ValueError("saved part is not in the shape _pack_candidate writes")
+    if entry["found"] is not None and _saved_candidate(entry) is None:
+        raise ValueError("saved site is unreadable")
 
 
 def _saved_candidate(entry: Mapping[str, Any]) -> tuple[FacilitySuggestion, Any] | None:

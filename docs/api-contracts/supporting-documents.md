@@ -166,6 +166,21 @@ Run object (also on the upload response as `processing_run`; field list in `cont
 
 `status`: `queued`, `in_progress`, `waiting_on_chunks`, `completed`, `failed`. `chunks` appears only for a large PDF read in page chunks. `error` is a plain sentence for the user when `failed`.
 
+**`ai_read` (additive, RD-1).** A very long document is read by Sustentra's AI in parts across several reader passes, and nothing already read is read or paid for again. A run, and the document it reads (`GET /documents/{id}`, the document lists), carry `ai_read` once Sustentra's AI has started reading it; it is absent for a document whose reads kept no progress (older reads, a short document read inline, AI off). Between passes the run is `queued` again (it does not use up an attempt), so keep polling.
+
+```json
+"ai_read": {
+  "state": "reading", "parts_done": 12, "parts_total": 40,
+  "stop_reason": null, "stop_reason_text": null,
+  "features": [
+    {"feature": "routing", "state": "complete", "parts_done": 3, "parts_total": 3, "stop_reason": null, "stop_reason_text": null},
+    {"feature": "extraction", "state": "reading", "parts_done": 12, "parts_total": 40, "stop_reason": null, "stop_reason_text": null}
+  ]
+}
+```
+
+`state`: `reading` while passes continue, `complete` when every part is read, `stopped` when it ended early. `stop_reason` (only when `stopped`): `limit` (the monthly limit on Sustentra's AI), `failed` (Sustentra's AI could not be reached or gave no usable answer), `passes` (too many passes) or `ended` (the run ended first); `stop_reason_text` is a plain sentence to show. "Read in part" is shown only for `stopped`; while `reading`, show "Reading, 12 of 40 parts". Values read in later passes are suggestions like any other; an accepted value is never changed by them.
+
 ### POST /api/v1/documents/{document_id}/processing-runs  `[live on staging]`
 
 Ask for the document to be read, or read again as another type.

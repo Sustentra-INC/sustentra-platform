@@ -36,7 +36,7 @@ import dataclasses
 import logging
 import time
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any, Literal, Protocol
@@ -322,7 +322,7 @@ class AiRouting:
         log = ai_read_progress.open_log(
             progress, ai_read_progress.ROUTING,
             ai_read_cache.digest(FEATURE, settings, ["parts", [[ln.alias, ln.text] for ln in lines], max_chars]),
-            sum(1 for _ in dp.iter_parts(lines, max_chars=max_chars)))
+            sum(1 for _ in dp.iter_parts(lines, max_chars=max_chars)), check=_saved_verdict)
         if capped and (log is None or log.done_at_open == 0):
             if log is not None:
                 log.stop(ai_read_progress.LIMIT)
@@ -408,9 +408,11 @@ class AiRouting:
                                    parts_read=replayed + read, warning=failure.warning if failure else None)
 
 
-def _saved_verdict(entry: dict[str, Any]) -> RoutingResult:
+def _saved_verdict(entry: Mapping[str, Any]) -> RoutingResult:
     """A part's verdict as an earlier pass saved it (``dataclasses.asdict`` of ``_verified``'s result)."""
 
+    if entry.get("status") not in ("off", "unavailable", "none", "ignored", "suggested"):
+        raise ValueError("saved part has no valid status")  # corrupt: ``open_log`` starts the read again
     return RoutingResult(**{**entry, "other_types": tuple(entry.get("other_types") or ())})
 
 

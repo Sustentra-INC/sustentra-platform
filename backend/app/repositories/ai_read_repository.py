@@ -1,4 +1,4 @@
-"""Saved progress of Sustentra's AI reads of a document, across reader passes (migration 0038, ``s1_ai_reads``).
+"""Saved progress of Sustentra's AI reads of a document, across reader passes (migration 0041, ``s1_ai_reads``).
 
 One row per (processing run, feature): which parts are read, what each verified to, the carried header, the cost so
 far, and whether the read is still going (``reading``), whole (``complete``) or ended early (``stopped``, with the
@@ -9,7 +9,8 @@ organization scope) and ``InMemoryAiReadRepository`` (the same rules, for tests)
 
 The rules both keep:
 
-* ``open`` creates the row, or returns it; a row whose input digest or part count differs is started again (empty).
+* ``open`` creates the row, or returns it; a row whose input digest or part count differs, or whose saved parts are unusable (``reset``), is started again
+  (empty).
 * ``claim_part(index)`` succeeds only for the next part (``parts_done == index - 1``) and only when nobody holds a live
   claim on the row: one worker at a time pays for a part. The claim is a lease (``claim_expires_at``).
 * ``commit_part`` is fenced on that claim: it appends the part and clears the claim, or does nothing (returns False)
@@ -63,8 +64,9 @@ _COLUMNS = ("run_id", "feature", "org_id", "engagement_id", "document_id", "inpu
 def _state(row: Any) -> ReadState:
     values = dict(row._mapping)
     parts = values.get("parts")
-    parts = json.loads(parts) if isinstance(parts, str) else parts or []
-    values["parts"] = tuple(dict(p) for p in parts)
+    parts = json.loads(parts) if isinstance(parts, str) else parts
+    # Kept as saved, whatever its shape: a corrupt row is caught by ``ai_read_progress.open_log`` and started again.
+    values["parts"] = tuple(parts) if isinstance(parts, list) else ()
     values["org_id"] = str(values["org_id"])
     return ReadState(**{name: values[name] for name in _COLUMNS})
 
@@ -126,7 +128,9 @@ class AiReadRepository:
         return tenant_transaction(S1Scope.tenant(org_id), self._engine or get_sync_engine())
 
     def open(self, *, org_id: str, engagement_id: str, run_id: str, document_id: str, feature: str, digest: str,
-             parts_total: int, header: str | None) -> ReadState:
+             parts_total: int, header: str | None, reset: bool = False) -> ReadState:
+        """``reset``: start the row again whatever it holds (its saved parts were found unusable)."""
+
         key = {"run_id": run_id, "feature": feature}
         with self._of(org_id) as connection:
             connection.execute(_INSERT, {**key, "org_id": uuid.UUID(str(org_id)), "engagement_id": engagement_id,
@@ -135,7 +139,7 @@ class AiReadRepository:
             row = connection.execute(_LOCK, key).first()
             assert row is not None
             current = _state(row)
-            if current.input_digest != digest or current.parts_total != parts_total:
+            if reset or current.input_digest != digest or current.parts_total != parts_total:
                 connection.execute(_RESET, {**key, "input_digest": digest, "parts_total": parts_total,
                                             "header": header})
             row = connection.execute(_PASS, key).first()
@@ -215,7 +219,7 @@ class InMemoryAiReadRepository:
         self._lock = threading.RLock()
 
     def open(self, *, org_id: str, engagement_id: str, run_id: str, document_id: str, feature: str, digest: str,
-             parts_total: int, header: str | None) -> ReadState:
+             parts_total: int, header: str | None, reset: bool = False) -> ReadState:
         with self._lock:
             now = self._clock()
             row = self._rows.get((run_id, feature))
@@ -224,7 +228,7 @@ class InMemoryAiReadRepository:
                 row = _Row(ReadState(run_id, feature, str(org_id), engagement_id, document_id, digest, parts_total,
                                      header=header, created_at=now, updated_at=now), seq=self._seq)
                 self._rows[(run_id, feature)] = row
-            elif row.state.input_digest != digest or row.state.parts_total != parts_total:
+            elif reset or row.state.input_digest != digest or row.state.parts_total != parts_total:
                 row.state = replace(row.state, input_digest=digest, parts_total=parts_total, parts_done=0, parts=(),
                                     cost_microusd=0, status=READING, stop_reason=None, header=header, updated_at=now)
                 row.claim_index = row.claim_by = row.claim_expires_at = None

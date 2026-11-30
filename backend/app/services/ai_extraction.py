@@ -644,7 +644,7 @@ class AiExtraction:
             ai_read_cache.digest(FEATURE, settings, ["parts", canonical_type_id, file_name, header, settings.ai_part_tokens,
                                                      settings.ai_window_pages, [[ln.alias, ln.text] for ln in lines],
                                                      [f.name for f in asked]]),
-            planned, header)
+            planned, header, check=lambda e: _replay(e, by_name, {}, Counter()))
         if log is not None and log.header is not None:
             header = log.header  # the header the first pass showed, carried so every part sees the same
         if capped and (log is None or log.done_at_open == 0):
@@ -810,13 +810,16 @@ def _replay(entry: Mapping[str, Any], by_name: Mapping[str, AskField], found: di
             dropped: Counter[str]) -> None:
     """Add a saved part's readings to ``found`` and ``dropped`` exactly as reading it again would have."""
 
-    for item in entry.get("found") or []:
+    saved, saved_dropped = entry["found"], entry["dropped"]  # ``_pack`` always writes both: a part without is corrupt
+    if not isinstance(saved, list) or not isinstance(saved_dropped, Mapping):
+        raise ValueError("saved part is not in the shape _pack writes")
+    for item in saved:
         field_ = by_name.get(str(item.get("field")))
         if field_ is not None:
             found.setdefault(field_.name, []).append(Verified(
                 field_, item["raw"], item["normalized"], item.get("unit"), dict(item.get("source_reference") or {}),
                 float(item["confidence"])))
-    for code, count in (entry.get("dropped") or {}).items():
+    for code, count in saved_dropped.items():
         dropped[str(code)] += int(count)
 
 

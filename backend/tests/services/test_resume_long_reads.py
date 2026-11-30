@@ -424,6 +424,81 @@ def test_the_facility_read_resumes_and_decides_once_across_passes() -> None:
     assert len(ledger.rows) == len(single_claude.calls)  # each part paid once
 
 
+# --- hostile: saved progress that is corrupt, or from another version of the document ---------------------------
+
+def _damage(store: InMemoryAiReadRepository, feature: str, parts: list[Any]) -> None:
+    row = store._rows[("RUN-1", feature)]  # noqa: SLF001 - the test reaches into the fake to corrupt it
+    row.state = row.state.__class__(**{**row.state.__dict__, "parts": tuple(parts)})
+
+
+def _poison(store: InMemoryAiReadRepository, how: str) -> None:
+    """Damage the saved row of RUN-1 after two good parts, the way a bad write or an old build could."""
+
+    bogus = {"found": [{"field": "activity_quantity", "raw": "999,999", "normalized": 999999, "unit": "kWh",
+                        "source_reference": {"line": "L1"}, "confidence": 0.9}], "dropped": {}}
+    parts = list(store._rows[("RUN-1", arp.EXTRACTION)].state.parts)  # noqa: SLF001
+    if how == "missing_keys":
+        parts[1] = {"unexpected": 1}
+    elif how == "wrong_shape":
+        parts[1] = {"found": "not a list", "dropped": []}
+    elif how == "not_a_dict":
+        parts[1] = "garbage"
+    elif how == "count_mismatch":
+        parts = [bogus]  # one part saved, but two said to be done
+    elif how == "item_missing_value":
+        parts[1] = {"found": [{"field": "activity_quantity"}], "dropped": {}}
+    parts[0] = bogus  # a stale value in the part before the damage: it must not be merged either
+    _damage(store, arp.EXTRACTION, parts)
+
+
+@pytest.mark.parametrize("how", ["missing_keys", "wrong_shape", "not_a_dict", "count_mismatch", "item_missing_value"])
+def test_corrupt_saved_parts_restart_the_read_cleanly_and_are_never_merged(how: str) -> None:
+    single, _ = one_pass(None, LINES, Ledger())
+    store, ledger = InMemoryAiReadRepository(), Ledger()
+    one_pass(store, LINES, ledger, parts=2)
+    _poison(store, how)
+    outcome, claude = one_pass(store, LINES, ledger)
+    assert len(claude.calls) == 6 and not outcome.reading  # nothing of the damaged row was trusted: all six asked
+    assert normal(outcome) == normal(single)
+    assert 999999 not in [i["normalized_value"] for i in items(outcome)]  # no stale value got in
+    state = store.get("RUN-1", arp.EXTRACTION)
+    assert (state.status, state.parts_done) == ("complete", 6)
+
+
+def test_saved_parts_of_another_version_of_the_document_are_not_merged() -> None:
+    store, ledger = InMemoryAiReadRepository(), Ledger()
+    one_pass(store, LINES, ledger, parts=2)
+    changed = bundle(30, at={3: "Total usage 11,111 kWh this period", 14: OTHER, 28: SUMMARY})  # same size, new text
+    outcome, claude = one_pass(store, changed, ledger, responder=lambda i, c: {"readings": []})
+    assert len(claude.calls) == 6
+    assert outcome.suggested == 0  # the old 48,200 read of version one is not in version two's result
+    assert 48200 not in [i.get("normalized_value") for i in items(outcome)]
+
+
+def test_a_corrupt_routing_part_restarts_the_type_read() -> None:
+    store, ledger = InMemoryAiReadRepository(), Ledger()
+    routing_pass(store, ledger, parts=2)
+    parts = list(store._rows[("RUN-1", arp.ROUTING)].state.parts)  # noqa: SLF001
+    parts[0] = {"status": "no such status"}
+    _damage(store, arp.ROUTING, parts)
+    found, claude = routing_pass(store, ledger)
+    assert not found.reading and len(claude.calls) == 4  # started again from part 1
+
+
+def test_a_corrupt_facility_part_restarts_the_facility_read() -> None:
+    lines = _log({8: "Site: Fresno Plant", 18: "Site: Tacoma Distribution Center"})
+    store, ledger = InMemoryAiReadRepository(), Ledger()
+    facility_pass(store, ledger, lines, parts=2)
+    parts = list(store._rows[("RUN-1", arp.FACILITY)].state.parts)  # noqa: SLF001
+    parts[0] = {"junk": True}
+    _damage(store, arp.FACILITY, parts)
+    single_found, single_claude, _ = facility_pass(None, Ledger(), lines)
+    found, claude, warnings = facility_pass(store, ledger, lines)
+    assert warnings == [] and found is not None and single_found is not None
+    assert len(claude.calls) == len(single_claude.calls)
+    assert found.as_record()["candidates"] == single_found.as_record()["candidates"]  # type: ignore[index]
+
+
 # --- the run: passes, attempts, the API -----------------------------------------------------------------------
 
 class _Pipeline:
@@ -447,12 +522,14 @@ class _Pipeline:
 
 
 class _Uploads:
-    def __init__(self) -> None:
+    def __init__(self, uploaded_by_client: bool = False) -> None:
         self.status: dict[str, str] = {}
+        self.uploaded_by_client = uploaded_by_client  # BE-8: a client's upload is read by the same reader
 
     def get_document(self, document_id: str) -> dict[str, Any]:
         return {"document_id": document_id, "engagement_id": "ENG-1", "evidence_id": "EV-1", "file_name": "b.pdf",
-                "storage_uri": "x", "mime_type": "application/pdf"}
+                "storage_uri": "x", "mime_type": "application/pdf",
+                "uploaded_by_client": self.uploaded_by_client}
 
     def update_processing_status(self, document_id: str, status: str) -> dict[str, Any]:
         self.status[document_id] = status
@@ -473,9 +550,10 @@ def _service(pipeline: Any, runs: InMemoryProcessingRunRepository, uploads: _Upl
     return DocumentProcessingService(runs, uploads, pipeline, _Storage(), worker_id="reader:test")
 
 
-def test_a_run_whose_ai_is_still_reading_is_queued_again_without_using_an_attempt() -> None:
+@pytest.mark.parametrize("by_client", [False, True], ids=["reviewer_upload", "client_portal_upload"])
+def test_a_run_whose_ai_is_still_reading_is_queued_again_without_using_an_attempt(by_client: bool) -> None:
     clock = Clock()
-    runs, uploads, pipeline = InMemoryProcessingRunRepository(clock), _Uploads(), _Pipeline(passes=3)
+    runs, uploads, pipeline = InMemoryProcessingRunRepository(clock), _Uploads(by_client), _Pipeline(passes=3)
     service = _service(pipeline, runs, uploads)
     run, _ = service.request(document={"document_id": "DOC-1", "engagement_id": "ENG-1"}, org_id=ORG,
                              requested_by="a@b.test", params=RunParams())
