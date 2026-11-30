@@ -13,7 +13,7 @@ export const INFORMATIONAL_FLAGS: ReadonlySet<string> = new Set([
   "biofuel_blend", // the fuel is a blend; its share is read as its own value
 ]);
 
-/** Sustentra's AI flags have their own note and their own rule (needsOwnAccept). */
+/** Sustentra's AI flags have their own rule (needsALook in ExtractionReview). */
 const AI_FLAGS: ReadonlySet<string> = new Set(["ai_suggested", "ai_conflict"]);
 
 /** Plain words for the flags that hold a value back. A flag not named here reads "flagged by the reading". */

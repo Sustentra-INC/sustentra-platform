@@ -13,7 +13,7 @@ Rules for every flow:
 
 [auth.md](auth.md)
 
-1. `POST /auth/login` with `{email, password, org_slug}` (omit `org_slug` for Sustentra staff). `200` returns `challenge_id`. `401 Invalid credentials` for any failure; `429` with `Retry-After` when locked.
+1. `POST /auth/login` with `{email, password, org_slug}` (omit `org_slug` for Sustentra staff). `200` returns `challenge_id`. `401 Invalid credentials` for any failure; `429` with `Retry-After` during a wait after repeated failures.
 2. Show the code field. `POST /auth/login/resend` with `{challenge_id}` if the user asks for another code (60 seconds apart, 3 at most). `410` means start again at step 1.
 3. `POST /auth/login/verify` with `{challenge_id, code}`. `200` sets the cookie `__Host-session` and returns `{user_id, org_id, role}`. `401 Invalid or expired code` otherwise (3 wrong codes end the challenge: go back to step 1).
 4. `GET /auth/me` for the name, role and `org_slug`.
@@ -73,7 +73,7 @@ Password reset: `POST /auth/password-reset/request` (always `200`), then `POST /
 
 1. Raise: `POST /engagements/{E}/requests` with a client-made `id`, `type`, `whatIsNeeded`, `source`, `category`. It is a draft (`not_yet_sent`). Edit text with `PATCH .../requests/{ask_id}` while it is a draft.
 2. Send: `POST /engagements/{E}/requests/send` with `{askIds}`. `200` returns `requestNumber`. This marks it sent; it does not email anyone. Reload `GET /engagements/{E}/requests/tree?tab=...`.
-3. The client replies with a file. The client portal is `[coming]`; until it merges, team members can post replies themselves. `[live on staging]` `POST /engagements/{E}/requests/{ask_id}/replies` (multipart `body`, `files`, header `Idempotency-Key`). Show the thread: `GET .../requests/{ask_id}/thread`; show a file with `GET .../replies/{reply_id}/files/{file_id}/preview` or `/download`.
+3. The client replies with a file. The client portal (`[merging: PR #399]`, see [client-portal.md](client-portal.md)) lets the client reply with `POST /api/v1/portal/engagements/{E}/requests/{ask_id}/replies`; team members can also post replies themselves. `[live on staging]` `POST /engagements/{E}/requests/{ask_id}/replies` (multipart `body`, `files`, header `Idempotency-Key`). Show the thread: `GET .../requests/{ask_id}/thread`; show a file with `GET .../replies/{reply_id}/files/{file_id}/preview` or `/download`.
 4. `[live on staging]` Ask where it belongs: `GET .../replies/{reply_id}/files/{file_id}/placement-suggestions` (if `ai_pending` is true, ask again later).
 5. `[live on staging]` Save: `POST .../files/{file_id}/save` with `{folder_key}`, or replace: `POST .../files/{file_id}/replace` with `{document_id}`. `201` returns the new `document_id`; if `document.processing_run` is null, `POST /documents/{document_id}/processing-runs`. `409 already_placed` means it was already done: reload.
 6. `[live on staging]` Banner: `GET /engagements/{E}/evidence/arrivals?since=<last seen>` on Supporting documents; "Dismiss" is `POST /engagements/{E}/evidence/arrivals/dismiss`.
@@ -95,7 +95,7 @@ Password reset: `POST /auth/password-reset/request` (always `200`), then `POST /
 
 [activity-log.md](activity-log.md)
 
-1. `[merging: PR #396]` `GET /engagements/{E}/activity?limit=50` (add filters `types`, `user_id`, `from`, `to`, `target_type`, `target_id`).
+1. `[live on staging]` `GET /engagements/{E}/activity?limit=50` (add filters `types`, `user_id`, `from`, `to`, `target_type`, `target_id`).
 2. "Load more": the same call with the same filters plus `cursor=<next_cursor>` until `next_cursor` is `null`. A changed filter means a new list: drop the cursor (`400 cursor_mismatch` otherwise).
 3. Export: navigate to `GET /engagements/{E}/activity/export.csv` with the same filters (a normal download).
 4. Until PR #396 merges: `GET /engagements/{E}/evidence-activity` for Evidence changes, and the organization's `GET /orgs/{org_id}/audit-logs` for admins.

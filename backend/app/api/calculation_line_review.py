@@ -39,6 +39,7 @@ from backend.app.api.s1_access import s1_reader, s1_writer
 from backend.app.core.auth import CurrentUser
 from backend.app.core.db import get_db_session
 from backend.app.services import calc_line_review as rules
+from backend.app.services import category_lock
 from backend.app.services.audit_log import write_audit_event
 from backend.app.services.calculation_lines import LINE_KEY
 from backend.app.services.request_service import actor_of
@@ -128,6 +129,8 @@ async def _act(request: Request, user: CurrentUser, engagement: dict[str, Any], 
     (409 ``state_changed``), and the add-only write."""
 
     line_key = _line_key(line_key)
+    # BE-14: a decision would change a number; a locked category's lines take none (409 category_locked)
+    category_lock.require_unlocked(engagement.get("settings"), category_lock.category_of_target(line_key))
     with _rules():
         target_id = rules.clean_id(target_id, "choice id" if target == rules.CHOICE else "input id")
     stream = rules.stream_of(target, target_id, side)
@@ -254,5 +257,8 @@ async def list_decisions(
     engagement = await _visible(db, engagement_id, user)
     result = await recalculation_api.traced_recalculation(db, engagement, user, with_line_decisions=False)
     keys = [str(ln["key"]) for ln in result.get("calculation_lines", []) if ln.get("key") is not None]
-    placed, orphaned = rules.split_orphans(await rules.current(db, engagement["id"]), keys)
+    events = await rules.current(db, engagement["id"])
+    locked = category_lock.locked_set(engagement.get("settings"))  # BE-14: a locked line is not built, not orphaned
+    keys += [str(e["line_key"]) for e in events if category_lock.category_of_target(str(e["line_key"])) in locked]
+    placed, orphaned = rules.split_orphans(events, keys)
     return {"decisions": placed, "orphaned_decisions": orphaned}

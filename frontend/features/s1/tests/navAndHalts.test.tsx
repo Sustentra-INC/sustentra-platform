@@ -26,12 +26,12 @@ describe("unsupported-document wording (N22, N23)", () => {
     "Unsupported document type: the closest match was CT-S1-REFRSVC with confidence 0.48, below the 0.55 needed to extract automatically. Set the document type manually if it is a supported type.";
   it("never shows the classifier's code or score", () => {
     const plain = plainBatchHalt(raw);
-    expect(plain).toBe("We couldn't tell what kind of document this is. Choose its type in Evidence.");
+    expect(plain).toBe("We couldn't tell what kind of document this is. Choose its type in Supporting documents.");
     expect(plain).not.toMatch(/CT-S1|0\.48/);
   });
   it("prefers the halt code, whatever the sentence says", () => {
     expect(plainBatchHalt(raw, "unsupported_document")).toBe(
-      "We couldn't tell what kind of document this is. Choose its type in Evidence."
+      "We couldn't tell what kind of document this is. Choose its type in Supporting documents."
     );
     expect(plainBatchHalt("Parser said: CT-S1-X 0.2", "unreadable_document")).toBe("File could not be read.");
     expect(plainBatchHalt("Something Müller 電気", "ocr_required")).toMatch(/^Photo or scan/);

@@ -1,4 +1,4 @@
-"""Migration 0038 on the real database, as ``app_user``: the saved progress of Sustentra's AI reads (``s1_ai_reads``)
+"""Migration 0041 on the real database, as ``app_user``: the saved progress of Sustentra's AI reads (``s1_ai_reads``)
 isolated per organization by RLS, the claim and commit fences under real concurrency, the checks that keep a row
 honest, and a long document read across several passes on the real store (no live AI call: a fake client).
 

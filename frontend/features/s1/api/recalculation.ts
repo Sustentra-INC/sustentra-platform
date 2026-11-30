@@ -444,7 +444,7 @@ export const UNCOUNTED_REASON: Record<UncountedReason, string> = {
   awaiting_reread: "moved onto a line of another type and not read as that type yet",
   no_vehicle_group: "no vehicle group set up",
   fuel_shared_by_vehicle_groups: "more than one vehicle group uses the fuel, so none was chosen",
-  facility_not_in_setup: "facility not in Setup",
+  facility_not_in_setup: "facility not in Engagement setup",
   identifier_on_several_facilities: "the account or meter number is listed on more than one Setup facility",
   facility_ambiguous: "more than one Setup facility matches the name or address",
   facility_suggested_not_confirmed: "Sustentra's AI suggested a facility and nobody has confirmed it",
@@ -456,15 +456,15 @@ export function uncountedHint(reason: UncountedReason, records: number): string 
   const one = records === 1;
   const it = one ? "it" : "them";
   const hints: Record<UncountedReason, string> = {
-    not_on_a_line: `Place ${it} in Evidence.`,
-    awaiting_reread: "Re-read in Evidence.",
-    no_calculation_line: "Answer the fuel or energy type question in Evidence.",
-    no_vehicle_group: `Add ${it} in Setup.`,
-    fuel_shared_by_vehicle_groups: "Choose the vehicle group in Evidence.",
-    facility_not_in_setup: `Add ${it} in Setup.`,
-    identifier_on_several_facilities: `Choose the facility in Evidence (${one ? "its" : "their"} account or meter number is on more than one facility in Setup).`,
-    facility_ambiguous: "Choose the facility in Evidence.",
-    facility_suggested_not_confirmed: "Confirm the suggested facility in Evidence.",
+    not_on_a_line: `Place ${it} in Supporting documents.`,
+    awaiting_reread: "Re-read in Supporting documents.",
+    no_calculation_line: "Answer the fuel or energy type question in Supporting documents.",
+    no_vehicle_group: `Add ${it} in Engagement setup.`,
+    fuel_shared_by_vehicle_groups: "Choose the vehicle group in Supporting documents.",
+    facility_not_in_setup: `Add ${it} in Engagement setup.`,
+    identifier_on_several_facilities: `Choose the facility in Supporting documents (${one ? "its" : "their"} account or meter number is on more than one facility in Engagement setup).`,
+    facility_ambiguous: "Choose the facility in Supporting documents.",
+    facility_suggested_not_confirmed: "Confirm the suggested facility in Supporting documents.",
   };
   return hints[reason];
 }
@@ -949,7 +949,7 @@ const DATA_POINT_TYPE: Record<string, string> = {
 function outcomeOf(c: RecalcComparison, result?: Recalculation): { outcome: CheckOutcome; reason: string } {
   const tolerance = c.tolerance_pct ?? 5;
   if (c.status === "not_in_scope") {
-    return { outcome: "out_of_scope", reason: "Not in scope for this engagement (set in Setup)." };
+    return { outcome: "out_of_scope", reason: "Not in scope for this engagement (set in Engagement setup)." };
   }
   if (c.status === "not_recalculated") {
     return {
@@ -1270,7 +1270,7 @@ function nothingCounted(
   leftOut: { reason?: ExcludedReason }[]
 ): Pick<CoverageRule, "status" | "reason" | "missingBecause"> {
   if (result.comparisons.some((c) => c.key === scope.dataPoint && c.status === "not_in_scope")) {
-    return { status: "not_applicable", reason: "Setup marks this data point as not in scope for the engagement." };
+    return { status: "not_applicable", reason: "Engagement setup marks this data point as not in scope for the engagement." };
   }
   const absent = result.rollup?.categories?.[scope.source];
   if (absent?.status === "confirmed_absent") {
@@ -1454,7 +1454,7 @@ export function coverageFromRecalculation(result: Recalculation): CoverageRule[]
           (excluded.length
             ? ` ${count(excluded.length, "record")} ${excluded.length === 1 ? "falls" : "fall"} entirely outside it and ${excluded.length === 1 ? "is" : "are"} not counted: ${listed(excluded.map((e) => `${e.record} (${e.period})`))}.`
             : "")
-        : "Set the reporting period in Setup; until then bills are counted in full.",
+        : "Set the reporting period in Engagement setup; until then bills are counted in full.",
   });
 
   rules.push({

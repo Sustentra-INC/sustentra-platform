@@ -83,6 +83,12 @@ def invite_link(token: str) -> str:
     return f"{get_settings().public_base_url.rstrip('/')}/invite/accept?token={quote(token)}"
 
 
+def portal_link() -> str:
+    """Where a client user who already has a password goes (BE-8): the portal, which asks them to sign in."""
+
+    return f"{get_settings().public_base_url.rstrip('/')}/portal"
+
+
 def _uuid(value: str, not_found: HTTPException) -> uuid.UUID:
     try:
         return uuid.UUID(str(value))
@@ -156,6 +162,25 @@ async def _check_engagements(db: AsyncSession, oid: uuid.UUID, engagement_ids: l
     return wanted
 
 
+async def lock_org_and_check_seat(db: AsyncSession, oid: uuid.UUID, *, check_seat: bool = True) -> None:
+    """Lock the org (serializes seat checks against other invites and max_users edits) and, unless told not
+    to, refuse (422) when every seat is taken."""
+
+    org = (await db.execute(text("SELECT id, max_users FROM organizations WHERE id = :id FOR UPDATE"),
+                            {"id": oid})).mappings().first()
+    if org is None:
+        raise _ORG_NOT_FOUND
+    if not check_seat:
+        return
+    used = (await db.execute(text(f"SELECT count(*) FROM users WHERE org_id = :org_id AND role <> 'client' AND status IN ({_SEATED})"),
+                             {"org_id": oid})).scalar_one()
+    if used >= org["max_users"]:
+        raise HTTPException(
+            status_code=422,
+            detail=f"All {org['max_users']} seats are in use. Remove a user or ask your provider for more seats.",
+        )
+
+
 async def create_invite(db: AsyncSession, actor: Actor, org_id: str, *, email: str, role: str, first_name: str,
                         last_name: str, engagement_ids: list[uuid.UUID] | None = None
                         ) -> tuple[dict[str, Any], PendingInvite]:
@@ -165,24 +190,18 @@ async def create_invite(db: AsyncSession, actor: Actor, org_id: str, *, email: s
 
     oid = _uuid(org_id, _ORG_NOT_FOUND)
     engagements = await _check_engagements(db, oid, engagement_ids or [])
-    # Lock the org: serializes seat checks against other invites and max_users edits.
-    org = (await db.execute(text("SELECT id, max_users FROM organizations WHERE id = :id FOR UPDATE"),
-                            {"id": oid})).mappings().first()
-    if org is None:
-        raise _ORG_NOT_FOUND
+    await lock_org_and_check_seat(db, oid, check_seat=False)
     taken = (await db.execute(
         text("SELECT 1 FROM users WHERE org_id = :org_id AND email = :email AND status <> 'deleted'"),
         {"org_id": oid, "email": email},
     )).first()
     if taken:
         raise HTTPException(status_code=409, detail="A user with this email already exists in this organization")
-    used = (await db.execute(text(f"SELECT count(*) FROM users WHERE org_id = :org_id AND status IN ({_SEATED})"),
-                             {"org_id": oid})).scalar_one()
-    if used >= org["max_users"]:
-        raise HTTPException(
-            status_code=422,
-            detail=f"All {org['max_users']} seats are in use. Remove a user or ask your provider for more seats.",
-        )
+    from backend.app.services import client_portal_service  # local: it imports this module
+
+    if "client" in await client_portal_service.roles_of_email_anywhere(db, email):
+        raise HTTPException(status_code=409, detail="email_is_client_user")  # one email is one user, in any org
+    await lock_org_and_check_seat(db, oid)
     user_id, expires, pending = await create_invited_user(
         db, actor, oid, email=email, role=role, first_name=first_name, last_name=last_name, source="invite"
     )

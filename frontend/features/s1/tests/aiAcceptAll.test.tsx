@@ -50,7 +50,7 @@ function review(candidates: BackendExtractionCandidateLike[]) {
 }
 
 describe("Accept all and Claude's readings", () => {
-  it("skips a suggested value and both sides of a conflict, and says how many it skipped", () => {
+  it("skips a suggested value and both sides of a conflict, and says how many need a look", () => {
     const { values, onValuesChange } = review([
       candidate("account_number", "5521-8890"),
       candidate("supplier_name", "Meridian"),
@@ -58,10 +58,12 @@ describe("Accept all and Claude's readings", () => {
       candidate("activity_quantity", "12400", ["ai_suggested", "ai_conflict"], "q1"),
       candidate("activity_quantity", "13100", ["ai_suggested", "ai_conflict"], "q2"),
     ]);
-    expect(screen.getByRole("button", { name: "Accept all 2" })).toBeInTheDocument();
-    expect(screen.getByText("3 suggested by Sustentra's AI need individual review")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Accept all (2)" })).toBeInTheDocument();
+    // The suggested meter number and both sides of the conflict need a look first.
+    expect(screen.getByRole("button", { name: "3 values need a look first" })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Accept all 2" }));
+    fireEvent.click(screen.getByRole("button", { name: "Accept all (2)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Accept 2 values" }));
     const next = (onValuesChange.mock.calls[0][0] as (cur: ReviewValue[]) => ReviewValue[])(values);
     const states = Object.fromEntries(next.map((v) => [v.reviewToken ? v.whatItIs + v.value : v.id, v.reviewState]));
     expect(states).toEqual({
@@ -76,6 +78,6 @@ describe("Accept all and Claude's readings", () => {
   it("offers no Accept all when only Claude's readings are left, but still says so", () => {
     review([candidate("account_number", "5521-8890", ["ai_suggested"]), candidate("meter_number", "MTR-1", ["ai_suggested"])]);
     expect(screen.queryByRole("button", { name: /Accept all/ })).toBeNull();
-    expect(screen.getByText("2 suggested by Sustentra's AI need individual review")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "2 values need a look first" })).toBeInTheDocument();
   });
 });

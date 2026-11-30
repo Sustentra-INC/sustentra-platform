@@ -19,8 +19,8 @@ document (the type, the values, the facility) keeps its progress here, one row p
 Keyed by the processing run, so a new read of the document (a re-read, another type) starts clean. ``run_id`` has no
 foreign key, as the other s1 tables. RLS and grants as ``s1_processing_runs``; nothing is ever deleted by the app.
 
-Revision ID: 0038_ai_read_progress
-Revises: 0036_audit_logs_engagement_id
+Revision ID: 0041_ai_read_progress
+Revises: 0039_client_done_events
 Create Date: 2026-11-29
 """
 
@@ -32,9 +32,9 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0038_ai_read_progress"
+revision: str = "0041_ai_read_progress"
 # Re-point when another PR lands first: 0036 is the head of staging at the time of writing (0037 is reserved).
-down_revision: str | None = "0036_audit_logs_engagement_id"
+down_revision: str | None = "0039_client_done_events"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

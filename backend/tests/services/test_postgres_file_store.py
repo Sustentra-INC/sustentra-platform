@@ -129,3 +129,12 @@ def test_unsafe_storage_uris_are_never_looked_up(uri: str, tmp_path: Path) -> No
     assert not store.is_owned_by(uri, str(ORG))
     with pytest.raises(ValueError):
         store.resolve_storage_uri(uri)
+
+
+def test_a_stored_file_belongs_to_its_own_engagement_only(store: PostgresFileStore) -> None:
+    uri = _save(store)["storage_uri"]  # ENG 1 of ORG
+    assert store.is_in_engagement(uri, str(ORG), "ENG 1")
+    assert not store.is_in_engagement(uri, str(ORG), "ENG 2")
+    assert not store.is_in_engagement(uri, str(OTHER_ORG), "ENG 1")
+    assert not store.is_in_engagement("", str(ORG), "ENG 1")
+    assert not store.is_in_engagement(f"{ORG}/ENG 1", str(ORG), "ENG 1")  # a folder, not a file

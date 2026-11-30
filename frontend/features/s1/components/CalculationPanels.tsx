@@ -34,6 +34,7 @@ import type { VerificationStore } from "../verification/verificationStore";
 import { NotAppliedNote } from "./calc-trace/NotApplied";
 import { TraceSection } from "./calc-trace/TraceSection";
 import { InfoTip } from "./InfoTip";
+import { NoteButton } from "./Notes";
 import { AddNote, RecordExamination, formatWhen } from "./VerificationWorkspace";
 
 /**
@@ -125,8 +126,8 @@ const UNPLACED_TEXT: Record<CalcUnplacedReason, string> = {
   moved_to_another_place: "A reviewer filed it somewhere else.",
   fuel_shared_by_vehicle_groups: "Two or more vehicle groups use this fuel, so it can't go on one.",
   no_vehicle_group: "No vehicle group uses this fuel. Add one under Recalculation inputs.",
-  no_facility_match: "No facility in Setup matches it.",
-  identifier_on_two_facilities: "Its account or meter number points at more than one facility in Setup, so it is not placed.",
+  no_facility_match: "No facility in Engagement setup matches it.",
+  identifier_on_two_facilities: "Its account or meter number points at more than one facility in Engagement setup, so it is not placed.",
   no_calculation_line: "It has no calculation line.",
 };
 
@@ -216,7 +217,7 @@ function referenceKind(entry: string): string {
 
 /**
  * A dotted-underlined input that opens its source beside it: a document (file and page), a reference
- * entry, or the company's own figures. The popover ends with "Open in Evidence →" when Evidence can be
+ * entry, or the company's own figures. The popover ends with "Open in Supporting documents →" when Evidence can be
  * opened. Closes on Escape or a click elsewhere.
  */
 function SourceNote({
@@ -296,7 +297,7 @@ function SourceNote({
                     onOpen();
                   }}
                 >
-                  Open in Evidence →
+                  Open in Supporting documents →
                 </button>
               ) : null}
             </div>,
@@ -708,7 +709,7 @@ function warnings(inputs: CalcLineInputs | undefined): string[] {
   const what: Record<string, string> = { reported_lines: "company total", reported_activity: "company activity" };
   return [
     ...inputs.unknown_line_keys.map((u) => `A ${what[u.setting] ?? "company figure"} is entered for "${u.key}", which matches no calculation line, so it is not used.`),
-    ...inputs.unknown_facility_ids.map((id) => `A consolidated share is set for facility "${id}", which is not in Setup, so it is not used.`),
+    ...inputs.unknown_facility_ids.map((id) => `A consolidated share is set for facility "${id}", which is not in Engagement setup, so it is not used.`),
   ];
 }
 
@@ -898,10 +899,10 @@ function LineDetail({
         {onOpenEvidence ? (
           <button className="s1-button s1-vw-action" type="button" onClick={() => onOpenEvidence(line.key)}>
             <ExternalLink className="s1-vw-ico" aria-hidden />
-            Open in Evidence
+            Open in Supporting documents
           </button>
         ) : null}
-        <span className="s1-muted s1-cp-hint">Dotted-underlined inputs open their source. Document-backed inputs link to Evidence; reference entries show their citation.</span>
+        <span className="s1-muted s1-cp-hint">Dotted-underlined inputs open their source. Document-backed inputs link to Supporting documents; reference entries show their citation.</span>
       </div>
       {box === "examination" ? (
         <RecordExamination
@@ -1069,40 +1070,45 @@ export function CalculationPanels({
         const open = bare || openPanel === panel.id;
         return (
           <div key={panel.id} className={`${bare ? "" : "s1-vw-box "}s1-cp-cat${open ? " is-open" : ""}`}>
-            {bare ? null : <button
-              className="s1-cp-head"
-              type="button"
-              aria-expanded={open}
-              aria-controls={`s1-cp-cat-${panel.id}`}
-              onClick={() => setOpenPanel(open ? null : panel.id)}
-            >
-              <ChevronRight className="s1-vw-ico s1-vw-box__chev" aria-hidden />
-              <span className="s1-vw-box__title">{panel.title}</span>
-              <span className="s1-cp-figures">
-                <span>
-                  <span className="s1-muted">Reported </span>
-                  {reported === null ? <span className="s1-muted">Not entered</span> : formatGasTonnes(reported)}
-                  {head?.reported_source?.document ? (
-                    <span className="s1-muted s1-cp-source">
-                      {" "}· {reportedSourceWords(head.reported_source.document)}
-                      {head.reported_source.excluded
-                        ? ` \u00b7 ${head.reported_source.excluded}`
-                        : head.reported_source.used === "manual" && head.reported_source.differs
-                          ? " (the figure entered differs)"
-                          : ""}
+            {bare ? null : (
+              <div className="s1-vw-box__headrow">
+                <button
+                  className="s1-cp-head"
+                  type="button"
+                  aria-expanded={open}
+                  aria-controls={`s1-cp-cat-${panel.id}`}
+                  onClick={() => setOpenPanel(open ? null : panel.id)}
+                >
+                  <ChevronRight className="s1-vw-ico s1-vw-box__chev" aria-hidden />
+                  <span className="s1-vw-box__title">{panel.title}</span>
+                  <span className="s1-cp-figures">
+                    <span>
+                      <span className="s1-muted">Reported </span>
+                      {reported === null ? <span className="s1-muted">Not entered</span> : formatGasTonnes(reported)}
+                      {head?.reported_source?.document ? (
+                        <span className="s1-muted s1-cp-source">
+                          {" "}· {reportedSourceWords(head.reported_source.document)}
+                          {head.reported_source.excluded
+                            ? ` \u00b7 ${head.reported_source.excluded}`
+                            : head.reported_source.used === "manual" && head.reported_source.differs
+                              ? " (the figure entered differs)"
+                              : ""}
+                        </span>
+                      ) : null}
                     </span>
-                  ) : null}
-                </span>
-                <span>
-                  <span className="s1-muted">Recomputed </span>
-                  {recomputed === null ? <span className="s1-muted">Not calculated</span> : formatGasTonnes(recomputed)}
-                </span>
-                <span>
-                  <span className="s1-muted">Difference </span>
-                  <DiffChip value={difference} status={status} incomplete={head?.inputs_incomplete} />
-                </span>
-              </span>
-            </button>}
+                    <span>
+                      <span className="s1-muted">Recomputed </span>
+                      {recomputed === null ? <span className="s1-muted">Not calculated</span> : formatGasTonnes(recomputed)}
+                    </span>
+                    <span>
+                      <span className="s1-muted">Difference </span>
+                      <DiffChip value={difference} status={status} incomplete={head?.inputs_incomplete} />
+                    </span>
+                  </span>
+                </button>
+                <NoteButton target={{ screen: "verification", key: `panel:${panel.id}` }} name={panel.title} />
+              </div>
+            )}
             {open ? (
               <div className={bare ? undefined : "s1-vw-box__body"} id={`s1-cp-cat-${panel.id}`}>
                 <div className={`s1-vw-scroll s1-cp-scroll${panelLines.some((l) => l.key === openLine) ? " is-expanded" : ""}`}>
@@ -1116,6 +1122,7 @@ export function CalculationPanels({
                         <th className="s1-vw-num">Recomputed (t CO₂e)</th>
                         <th className="s1-vw-num">Difference</th>
                         <th>Examined</th>
+                        <th className="s1-cp-notes-col" aria-label="Notes" />
                       </tr>
                     </thead>
                     <tbody>
@@ -1127,7 +1134,7 @@ export function CalculationPanels({
                           <Fragment key={line.key}>
                             {firstBiogenic ? (
                               <tr className="s1-vw-group">
-                                <td colSpan={7}>Biogenic CO₂, reported separately</td>
+                                <td colSpan={8}>Biogenic CO₂, reported separately</td>
                               </tr>
                             ) : null}
                             <tr className={`s1-vw-row${isOpen ? " is-selected" : ""}`} ref={line.key === focusLineKey ? focusRef : undefined}>
@@ -1157,10 +1164,13 @@ export function CalculationPanels({
                                   "Not examined"
                                 )}
                               </td>
+                              <td className="s1-cp-notes-col">
+                                <NoteButton target={{ screen: "verification", key: `line:${line.key}` }} name={`${line.level2} · ${line.label}`} />
+                              </td>
                             </tr>
                             {isOpen ? (
                               <tr className="s1-cp-expanded">
-                                <td colSpan={7}>
+                                <td colSpan={8}>
                                   <LineDetail
                                     line={line}
                                     settings={settings}
@@ -1185,7 +1195,7 @@ export function CalculationPanels({
                       {panelUnplaced.length ? (
                         <>
                           <tr className="s1-vw-group">
-                            <td colSpan={7}>
+                            <td colSpan={8}>
                               <button
                                 className="s1-vw-rowbtn"
                                 type="button"
@@ -1213,6 +1223,7 @@ export function CalculationPanels({
                                   </td>
                                   <td />
                                   <td />
+                                  <td />
                                 </tr>
                               ))
                             : null}
@@ -1226,10 +1237,11 @@ export function CalculationPanels({
                           <DiffChip value={difference} status={status} incomplete={head?.inputs_incomplete} />
                         </td>
                         <td />
+                        <td />
                       </tr>
                       {panelLines.some((l) => l.consolidated_share_pct < 100) ? (
                         <tr>
-                          <td colSpan={7} className="s1-muted">
+                          <td colSpan={8} className="s1-muted">
                             Totals shown after consolidated share; the category total reconciles before share.
                           </td>
                         </tr>

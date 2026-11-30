@@ -107,9 +107,14 @@ export function buildTree(facilityId: string | null): EvidenceTree {
           level2.created_by_name = first?.created_by_name ?? null;
         }
       }
-      return { category, label: clabel, counts: countsOf(inCategory.map((l) => l.key)), level2s: [...level2s.values()] };
+      const general = `general:${scope}:${category}`;
+      return {
+        category, label: clabel, counts: countsOf([...inCategory.map((l) => l.key), general]), level2s: [...level2s.values()],
+        general: { key: general, counts: countsOf([general]), documents: documents(general) },
+      };
     });
-    return { scope, label, categories, counts: countsOf(shown.filter((l) => CATEGORY_SCOPE[l.category] === scope).map((l) => l.key)) };
+    const generals = categories.map((c) => c.general.key);
+    return { scope, label, categories, counts: countsOf([...shown.filter((l) => CATEGORY_SCOPE[l.category] === scope).map((l) => l.key), ...generals]) };
   });
 
   const folders = demoEngagement()?.evidenceFolders ?? [];

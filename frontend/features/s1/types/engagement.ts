@@ -19,7 +19,7 @@ export interface FacilityOption {
   meterNumbers?: string[];
 }
 
-/** The client's point of contact — one recipient for all Evidence requests. */
+/** A client contact. The first one is the recipient of every request. */
 export interface ClientContact {
   name: string;
   email: string;
@@ -30,8 +30,16 @@ export interface ClientContact {
 export interface TeamMember {
   /** The chosen display name. */
   name: string;
-  /** The login that saved the action; stored alongside the chosen name. */
+  /** The login that saved the action; stored alongside the chosen name. The member's key. */
   login: string;
+  /** Short initials, 1-4 letters, e.g. "MO" (the API's `initials`). When missing the server derives them from the name. */
+  initials?: string;
+  /** Set by the server: true while the initials are the ones it derived from the name. Sent back unchanged. */
+  initialsDerived?: boolean;
+  /** The server's id for this entry (32 hex). Sent back unchanged; left out for a new member. */
+  id?: string;
+  /** Role on the engagement, e.g. "Senior Associate". */
+  title?: string;
 }
 
 export interface EngagementConfig {
@@ -54,8 +62,10 @@ export interface EngagementConfig {
   /** Regulation shown by full name + jurisdiction; drives the in-scope list. */
   regulationJurisdiction?: string;
   methodology?: string;
-  /** Screen-4 precondition: one recipient for the whole engagement. */
+  /** Screen-4 precondition: one recipient for the whole engagement. Always the first of clientContacts. */
   clientContact?: ClientContact;
+  /** Every client contact, the first being clientContact. Not stored by the API yet (see W-12). */
+  clientContacts?: ClientContact[];
   /** Screen-4 precondition: the "raised by" options, typically up to four. */
   engagementTeam?: TeamMember[];
   /** The signed-in user's login, pre-selected as "raised by". */

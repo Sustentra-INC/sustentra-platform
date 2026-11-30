@@ -194,7 +194,7 @@ describe("calculation panels in Verification results", () => {
     expect(within(pop).getByText("Document")).toBeTruthy();
     // The response carries no page number: the popover says so instead of guessing.
     expect(within(pop).getByText("Page: Not available")).toBeTruthy();
-    fireEvent.click(within(pop).getByRole("button", { name: "Open in Evidence →" }));
+    fireEvent.click(within(pop).getByRole("button", { name: "Open in Supporting documents →" }));
     expect(opened).toEqual([["GAS-JAN", "cand-jan"]]);
     // Escape closes a popover left open.
     fireEvent.click(within(screen.getByRole("region", { name: "Step 1 · Activity data" })).getByRole("button", { name: "GAS-JAN.pdf" }));
@@ -297,7 +297,7 @@ describe("calculation panels in Verification results", () => {
     // The electricity panel is open with its line expanded, with no click.
     const row = await screen.findByRole("button", { name: "Kent Cannery · MWh" });
     expect(row.getAttribute("aria-expanded")).toBe("true");
-    fireEvent.click(screen.getByRole("button", { name: "Open in Evidence" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open in Supporting documents" }));
     expect(opened).toEqual([ELECTRICITY]);
   });
 
@@ -364,10 +364,10 @@ describe("calculation panels in Verification results", () => {
     renderScreen();
     await panel(/Scope 1 › Stationary combustion/);
     const region = screen.getByRole("region", { name: "Calculation by line" });
-    expect(within(region).queryByText(/No facility in Setup matches it/)).toBeNull();
+    expect(within(region).queryByText(/No facility in Engagement setup matches it/)).toBeNull();
     fireEvent.click(within(region).getByRole("button", { name: "Not on a calculation line · 1" }));
     const row = within(region).getByText("Old boiler house").closest("tr")!;
-    expect(row.textContent).toContain("No facility in Setup matches it.");
+    expect(row.textContent).toContain("No facility in Engagement setup matches it.");
     expect(row.textContent).toContain("12.5");
     // The mobile panel has its own: a fuel two vehicle groups use.
     fireEvent.click(within(region).getByRole("button", { name: /Scope 1 › Mobile combustion/ }));
@@ -482,7 +482,7 @@ describe("calculation panels in Verification results", () => {
     const tab = block("Step 1 · Activity data");
     expect(within(tab).getByText("Not convertible")).toBeTruthy();
     fireEvent.click(within(tab).getByRole("button", { name: "GAS-FEB.pdf" }));
-    fireEvent.click(screen.getByRole("button", { name: "Open in Evidence →" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open in Supporting documents →" }));
     expect(opened).toEqual([["GAS-FEB", undefined]]);
   });
 

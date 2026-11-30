@@ -107,7 +107,7 @@ async function settle() {
 async function moveWorkbookOntoKent() {
   render(<S1WorkpaperApp user={USER} />);
   await settle();
-  fireEvent.click(document.querySelector(`.s1-side__item[title="Evidence"]`) as HTMLElement);
+  fireEvent.click(document.querySelector(`.s1-side__item[title="Supporting documents"]`) as HTMLElement);
   await settle();
   fireEvent.click(screen.getByRole("tab", { name: "Summary documents and workbook" })); // Block 1 has its own tab
   fireEvent.click(screen.getByRole("button", { name: "Expand all" }));

@@ -267,7 +267,8 @@ RAW_UNSUPPORTED = ("Unsupported document type: the closest match was CT-S1-ONSGE
                    "type. It reads as stationary fuel use (natural gas): CT-S1-FUELQTY is likely.")
 RAW_UNREADABLE = ("Unreadable document: no text could be extracted. Parser said: Müller Käserei – Zürich 電気 "
                   "page 3 empty_page_text")
-LEAK = re.compile(r"CT-S\d|0\.41|0\.55|Parser said|pikepdf|Textract")
+# Digits are bounded so a timestamp such as 11:27:50.558 never matches 0.55.
+LEAK = re.compile(r"CT-S\d|(?<![\d.:])0\.41(?!\d)|(?<![\d.:])0\.55(?!\d)|Parser said|pikepdf|Textract")
 
 
 @pytest.mark.parametrize(("code", "raw", "plain"), [

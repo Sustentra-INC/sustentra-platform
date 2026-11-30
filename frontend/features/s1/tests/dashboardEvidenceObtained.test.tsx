@@ -1,5 +1,5 @@
 /* @vitest-environment jsdom */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import { render, screen } from "@testing-library/react";
 
@@ -7,6 +7,12 @@ import { coverageFromRecalculation, type RecalcAwaitingReview, type Recalculatio
 import { DashboardScreen } from "../components/DashboardScreen";
 import { engagementConfig } from "../fixtures/engagementConfig";
 import { dashboardFigures } from "../utils/engagementActivity";
+
+// These tests cover the coverage-based dashboard figures: run them with coverage shown (constants/features.ts, W-02).
+vi.mock("../constants/features", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../constants/features")>()),
+  SHOW_COVERAGE: true,
+}));
 
 const BASE: Recalculation = {
   engagement_id: "ENG-X",
@@ -78,10 +84,10 @@ describe("dashboard: documents in, values not yet accepted", () => {
     });
 
     show(figuresOf(ALL_AWAITING));
-    expect(screen.getByText("4 of 4 in-scope data points have their evidence")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Evidence intake/ })).toHaveTextContent("4 of 4 data points");
     expect(screen.getByText("data points waiting for review")).toBeInTheDocument();
     expect(screen.queryByText(/missing evidence/)).toBeNull();
-    const step = screen.getByText("Assessment").closest("li");
+    const step = screen.getByRole("button", { name: /Assessment/ });
     expect(step).toHaveTextContent("4 data points waiting for review");
     expect(step).not.toHaveTextContent("missing evidence");
   });
@@ -123,14 +129,14 @@ describe("dashboard: a choice is needed, or evidence is absent", () => {
     show(figuresOf(result));
     expect(screen.getByText("data point needs a choice")).toBeInTheDocument();
     expect(screen.queryByText(/missing evidence/)).toBeNull();
-    expect(screen.getByText("Assessment").closest("li")).toHaveTextContent("1 data point needs a choice");
+    expect(screen.getByRole("button", { name: /Assessment/ })).toHaveTextContent("1 data point needs a choice");
   });
 
   it("a rule with no recorded reason still counts as missing evidence", () => {
     const figures = figuresFor([rule("COV-A", "inputs_present"), rule("COV-B", "inputs_missing")]);
     expect(figures.coverage).toMatchObject({ present: 1, missing: 1, obtained: 1, inScope: 2 });
     show(figures);
-    expect(screen.getByText("1 of 2 in-scope data points have their evidence")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Evidence intake/ })).toHaveTextContent("1 of 2 data points");
     expect(screen.getByText("data point missing evidence")).toBeInTheDocument();
   });
 
@@ -151,7 +157,7 @@ describe("dashboard: a choice is needed, or evidence is absent", () => {
         rule("COV-C", "inputs_missing", "no_evidence"),
       ])
     );
-    expect(screen.getByText("2 of 3 in-scope data points have their evidence")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Evidence intake/ })).toHaveTextContent("2 of 3 data points");
     expect(screen.getByText("data point waiting for review")).toBeInTheDocument();
     expect(screen.getByText("data point needs a choice")).toBeInTheDocument();
     expect(screen.getByText("data point missing evidence")).toBeInTheDocument();

@@ -4,6 +4,7 @@ For the frontend developer. This is the contract for every route the staging bac
 
 ## How to use this book
 
+0. For the screen-by-screen list of calls, start with [screens.md](screens.md).
 1. Find your screen in the [index](#index). Each file lists every route that screen calls, in the order the screen uses them.
 2. [flows.md](flows.md) has the main sequences as numbered call lists (sign in, open an engagement, upload and review, sign-off, requests, comments, activity). Read the flow for your screen first.
 3. Each route gives: who may call it, parameters, request body, response, every error status with its `detail`, side effects, idempotency, and UI notes. JSON examples show real field names and types; ids and times are illustrative.
@@ -29,17 +30,21 @@ Text shown to users says "Sustentra's AI", never a model or vendor name. Some re
 | [workpaper-and-output.md](workpaper-and-output.md) | Excel workpaper, kept copies, workpaper items (findings, examinations) |
 | [assistant.md](assistant.md) | The assistant's read-only view of Methodology suggestions |
 | [members-and-invites.md](members-and-invites.md) | Org users, invites (with `engagement_ids`), engagement members, member directory, org settings |
+| [client-portal.md](client-portal.md) | Client contact invites, and the client's portal routes |
 | [tasks-and-notifications.md](tasks-and-notifications.md) | Tasks and the notification bell |
 | [provider-admin.md](provider-admin.md) | Sustentra staff: organizations and spend |
+| [screens.md](screens.md) | Screen by screen: every endpoint each screen needs, with frontend wiring status, and the routes no screen uses |
 | [flows.md](flows.md) | End-to-end call sequences |
+| [locked-categories.md](locked-categories.md) | Emission category lock: how locked and partial figures read, and its 409 codes |
+| [frontend-integration.md](frontend-integration.md) | After the demo-site merge: open design calls, contract mismatches, wiring left |
 | [changelog.md](changelog.md) | What changed in this book |
 
-Client portal: `[coming]`. See [requests.md](requests.md#client-portal--coming).
+Client portal: `[merging: PR #399]`. See [client-portal.md](client-portal.md).
 
 ## Base URL and authentication
 
 - **Base URL**: `https://staging.sustentra.com`. The API is under `/api` on the **same origin** as the app. Every path in this book starts with `/api/v1`. (The older `/v1/...` mount exists only in local development and is never on staging.) There is no OpenAPI page on staging (`/api/v1/docs` is local only).
-- **Sign-in** is two steps: `POST /api/v1/auth/login` (email, password, company slug), then `POST /api/v1/auth/login/verify` with the 6-digit code emailed to the user. See [auth.md](auth.md). Lockout after 5 failed attempts (15 minutes), codes valid 10 minutes.
+- **Sign-in** is two steps: `POST /api/v1/auth/login` (email, password, company slug), then `POST /api/v1/auth/login/verify` with the 6-digit code emailed to the user. See [auth.md](auth.md). Waits after repeated failures (5 password attempts per email and IP, then 1, 5, 15 minutes; 10 wrong codes per user in 30 minutes), codes valid 10 minutes. No account lock.
 - **Session cookie**: `__Host-session`, set by `login/verify`. `HttpOnly`, `Secure`, `SameSite=Strict`, path `/`. Absolute lifetime 7 days, idle timeout 8 hours (any request renews it). Browser code cannot read it: use `fetch(url, { credentials: "include" })` (same origin) and nothing else. There is no token and no `Authorization` header.
 - **CSRF**: every `POST`, `PUT`, `PATCH`, `DELETE` must come from the app's own origin. The server checks the `Origin` header (or `Referer`); a browser sends it itself. A missing or foreign origin is `403 {"detail": "Forbidden origin"}`. So scripts (curl, Postman) need `Origin: https://staging.sustentra.com`.
 - **Content type**: a write with a body must be `Content-Type: application/json`, otherwise `415 {"detail": "Content-Type must be application/json"}`. The only exceptions are the multipart routes: `POST .../documents/upload` and (`[live on staging]`) `POST .../requests/{ask_id}/replies`. For those, let the browser set `Content-Type` (with its boundary) from a `FormData`; never set it by hand.
@@ -54,7 +59,7 @@ Client portal: `[coming]`. See [requests.md](requests.md#client-portal--coming).
 | `org_admin` | a company's administrator | everything in their own org: every engagement of the org, users, invites, org settings, org audit log, all tasks |
 | `org_member` | a company's team member | work on the engagements they are assigned to (read and write); see only those engagements; create engagements (and are added to what they create); personal tasks and notifications; comment, sign off |
 | `provider_admin` | Sustentra staff (no organization: `org_id` is `null`) | read-only support across every org (engagements, documents, activity, audit logs); manage organizations and see spend ([provider-admin.md](provider-admin.md)). **Gets `403` on every write to an engagement** (upload, review, requests, comments, sign-off ...) and has no tasks or notifications of their own |
-| `client` | the client's own user, in the client portal | `[coming]`. Will see only their own requests, replies and files. Never the team-internal routes (comments, activity, Methodology) |
+| `client` | the client's own user, in the client portal | `[merging: PR #399]`. Only the `/api/v1/portal` routes, `GET /auth/me` and `POST /auth/logout`; every other route is `404 not_found`. See [client-portal.md](client-portal.md) |
 
 How routes say it: "readers" = org_admin, org_member (if assigned) and provider_admin; "writers" = org_admin and org_member (if assigned). "Org admin only" routes (users, invites, org settings, org audit log, all tasks) also accept a provider_admin acting on any org, unless the page says otherwise.
 
@@ -95,7 +100,7 @@ Which routes use which:
 
 | Style | Routes |
 |---|---|
-| Code | engagement comments, sign-offs, accept-all and its preview (`engagement_not_found`, `engagement_archived`, ...); request categories (`invalid_category`, `category_exists` ...); engagement members (`user_not_in_org`, `member_not_found`, `last_member` only); Setup settings saves (`invalid_materiality`, `contact_*`, `team_*`, `settings_too_large`); invites (`engagement_not_in_org`); tasks (`assignee_not_member`); review save (`busy_try_again`); `[live on staging]` request threads and replies; `[live on staging]` save or replace and arrivals; `[merging: PR #396]` activity log |
+| Code | engagement comments, sign-offs, accept-all and its preview (`engagement_not_found`, `engagement_archived`, ...); request categories (`invalid_category`, `category_exists` ...); engagement members (`user_not_in_org`, `member_not_found`, `last_member` only); Setup settings saves (`invalid_materiality`, `contact_*`, `team_*`, `settings_too_large`); invites (`engagement_not_in_org`); tasks (`assignee_not_member`); review save (`busy_try_again`); `[live on staging]` request threads and replies; `[live on staging]` save or replace and arrivals; `[live on staging]` activity log |
 | Code plus data | sign-off `already_signed`; accept-all `count_changed`; `[live on staging]` `already_placed`; calculation line decisions (`code`); password reset and invite acceptance (`violations`) |
 | Object detail | Evidence actions: rename fuel (`name_reserved`, `level2_name_taken`), create line (`name_reserved`), delete fuel (`level2_system_created`) |
 | Sentence | everything else: auth, org users and invites, tasks and notifications, engagements, documents and upload, processing runs, review decisions, Evidence actions (other errors), Methodology review, calculation line decisions (state errors), requests actions (create, edit, send, resolve, withdraw, move), workpaper items, export, provider admin, org audit log |
@@ -111,7 +116,7 @@ Five conventions. Each list route's page says which one it uses.
 |---|---|---|---|
 | Page number | org users, provider orgs | `page` (from 1), `page_size` (1-100, default 20) | `items`, `total`, `page`, `page_size` (users also `max_users`, `seats_used`) |
 | Limit and offset | tasks (`/mine`, org list), notifications (own and org), workpaper copies | `limit`, `offset` | `items` (tasks and notifications org list also `total`; own notifications `unread_count`; copies `total`, `limit`, `offset`) |
-| Cursor | org audit log, Evidence activity, `[merging: PR #396]` engagement activity | `cursor` (opaque), `limit` | `items`, `next_cursor` (`null` on the last page). Send the same filters with every page; a cursor from other filters is `400` |
+| Cursor | org audit log, Evidence activity, `[live on staging]` engagement activity | `cursor` (opaque), `limit` | `items`, `next_cursor` (`null` on the last page). Send the same filters with every page; a cursor from other filters is `400` |
 | Capped list | comments (`limit` up to 1000, with `total` and `truncated`), member directory (200), assignees (500), signoff history (5000) | `limit` where offered | `items` |
 | None | engagements, documents, processing runs, workpaper items, signoffs, the trees | none | the whole list. Large lists are bounded server-side |
 

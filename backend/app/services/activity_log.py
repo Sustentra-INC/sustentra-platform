@@ -86,6 +86,11 @@ EVENT_LABELS: dict[str, str] = {
     "request_reply_added": "Reply added",  # PR 395
     "request_reply_deleted": "Reply deleted",  # PR 395
     "request_file_downloaded": "Request file downloaded",  # PR 395
+    "client_invited": "Client invited",  # BE-8
+    "client_access_revoked": "Client access removed",  # BE-8
+    "client_reply_added": "Client replied",  # BE-8
+    "client_upload": "Client uploaded files",  # BE-8
+    "client_done": "Client marked uploads as done",  # BE-8b
     "request_category_created": "Category created",
     "request_category_renamed": "Category renamed",
     "request_category_deleted": "Category deleted",
@@ -118,7 +123,7 @@ EVENT_LABELS: dict[str, str] = {
 # Events no engagement owns: they are never in an engagement's log (sign-in, organisation and user administration).
 # Listed so the test that finds every event type in the code can tell "left out on purpose" from "forgotten".
 NOT_ENGAGEMENT_EVENTS = frozenset({
-    "login_fail", "account_locked", "login_password_ok", "login_success", "otp_fail", "otp_resend_expired",
+    "login_fail", "account_locked", "login_throttled", "login_password_ok", "login_success", "otp_fail", "otp_resend_expired",
     "otp_resent", "logout", "password_reset_requested", "password_reset",
     "org_created", "org_updated", "org_suspended", "org_activated", "org_settings_updated",
     "user_invited", "user_invite_resent", "users_bulk_invited", "invite_accepted", "user_role_changed",
@@ -579,6 +584,18 @@ def _summary(event: str, a: str, meta: Mapping[str, Any], ctx: Context, *, autom
             return f"{a} deleted a reply on {ask()}"
         case "request_file_downloaded":
             return f"{a} downloaded a file from {ask()}"
+        case "client_invited":
+            return f"{a} gave a client contact access to the client portal"
+        case "client_access_revoked":
+            why = {"contact_removed": " (the contact was removed from Setup)",
+                   "contact_email_changed": " (the contact's email changed)"}.get(str(meta.get("reason")), "")
+            return f"{a} removed a client contact's access to the client portal{why}"
+        case "client_reply_added":
+            return f"{a} (client) replied to {ask()}"
+        case "client_upload":
+            return f"{a} (client) uploaded {_count(meta.get('file_count'), 'file')} through the portal"
+        case "client_done":
+            return f"{a} marked their uploads as done"
         case "request_category_created":
             return f"{a} created the request category '{name('label')}'"
         case "request_category_renamed":

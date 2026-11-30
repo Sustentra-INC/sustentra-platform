@@ -35,7 +35,7 @@ from backend.app.api.engagements import _check_line_anchors, _reject_system_line
 from backend.app.api.s1_access import can_see, s1_reader, s1_writer
 from backend.app.core.auth import CurrentUser
 from backend.app.core.db import get_db_session
-from backend.app.services import audit_query, engagement_service, workpaper_item_service
+from backend.app.services import audit_query, category_lock, engagement_service, workpaper_item_service
 from backend.app.services import calculation_lines as cl
 from backend.app.services.audit_log import write_audit_event
 from backend.app.services.ai_facility import FACILITY_TYPES
@@ -61,6 +61,7 @@ BLOCK_NAMES = {
     cl.BLOCK_SUMMARY: "Summary documents and workbook",
     cl.BLOCK_UNASSIGNED: "Unassigned documents",
     cl.SUPPORTING_UNASSIGNED: "Unassigned supporting evidence",
+    cl.CLIENT_UPLOADS: cl.CLIENT_UPLOADS_LABEL,
 }
 # A document in one of these states is already being read: moving it asks for no new read.
 NO_REREAD_STATES = frozenset({"queued", "in_progress"})
@@ -539,6 +540,8 @@ async def move_document(
         raise HTTPException(status_code=422, detail="That line no longer exists. Reload Evidence and pick another place.")
     if source == target:
         raise HTTPException(status_code=422, detail="The document is already there.")
+    if target not in cl.GENERAL_TARGETS:  # BE-14: a locked category's lines take no document (its General can: no numbers)
+        category_lock.require_unlocked(engagement.get("settings"), category_lock.category_of_target(target))
     existing = decisions.get(document_id) or {}
     move = {"from": source, "to": target}
     hint = _reread_for(loaded, doc, target)
