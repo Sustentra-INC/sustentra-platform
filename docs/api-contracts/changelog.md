@@ -1,5 +1,9 @@
 # Changelog
 
+## BE-15d: date missing red dot, accept-all holds undated records
+
+No route is new or renamed. Additive. `GET …/calculation-lines/{line_key}/schedule`: `rows[].date_missing` and `values[].date_missing` (bool): the record has no accepted or present service period (a rejected period counts as none; a period Sustentra's AI read and nobody has decided is awaiting, not missing). It is a red dot, not a warning: it is not in `waiting_on` or `rejected_fields`, and what counts is unchanged. `GET …/accept-all/preview` and `POST …/accept-all`: new `skipped[].reason` `date_missing` for the values of such a record (unless `include_flagged`), and a new `held` object (count by reason); `would_accept` excludes them. The user can still accept them one at a time. Nothing in the system accepts a value without a user action (regression test). See [supporting-documents.md](supporting-documents.md#get-apiv1engagementsengagement_iddocumentsdocument_idaccept-allpreview--live-on-staging). Calculation-line records get the same `date_missing` in BE-11k.
+
 ## BE-11a: stationary combustion panel shape
 
 No route is new or renamed. Additive, stationary lines only (nothing existing changes, nothing is rounded). `GET …/recalculation` and `GET …/recalculation/lines/{line_key}/trace`: `results.share_adjusted` (`mass_t`, `co2e_t` per gas in the order CH4, N2O, CO2, and `biogenic_co2_t`); trace results blocks `results.gas.<gas>.mass`, `results.gas.<gas>.co2e` and `results.gas_total`; `TraceBlock.display_name` (the total is named "Total mtCO₂e of <facility or vehicle> / <fuel> / <scope>"); `Column.display_unit` and `trace.result.display_unit` (`mt`, `mtCO₂e`); `TraceInput.depends_on` and `Choice.depends_on` (`method`, `ef_source`, `gwp_set`, `share`) for the Methodology purple. Category, scope and roll-up totals are unchanged (BE-11b). See [verification.md](verification.md#get-apiv1engagementsengagement_idrecalculationlinesline_keytrace). Tagged `[merging]`.
