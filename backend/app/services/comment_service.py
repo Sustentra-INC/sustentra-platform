@@ -12,6 +12,7 @@ Audit events carry ids and the target, never the body.
 
 from __future__ import annotations
 
+import hashlib
 import re
 import uuid
 from collections.abc import Mapping
@@ -32,6 +33,7 @@ TARGET_TYPES = (
     "document",
     "data_point",
     "page",
+    "calc_box",
 )
 MAX_BODY = 5000
 MAX_KEY = 200
@@ -40,6 +42,12 @@ MAX_LIST = 1000
 MAX_RAW_BODY = 64 * 1024  # abuse bound on the untrimmed text; the real limit is MAX_BODY after the trim
 # A safe charset only; ".." is refused on top of it so a key can never read as a path going up.
 TARGET_KEY = re.compile(r"[A-Za-z0-9_:.\-/]{1,200}")
+
+# BE-11j: a note on one box of a calculation line's panel. The key is "<sha1 hex of the line key>:<box id>": a line key
+# alone can be 200 characters, the whole target_key holds 200. The box id is a trace block id; a character the key
+# charset does not allow (the "#" of a second fuel run, "emissions.CO2#2") is written "-".
+_BOX_KEY = re.compile(r"([0-9a-f]{40}):(.+)")
+_BOX_UNSAFE = re.compile(r"[^A-Za-z0-9_:.\-/]")
 
 _COLUMNS = (
     "id, engagement_id, target_type, target_key, body, author_user_id, author_name, "
@@ -113,6 +121,63 @@ async def _document_in_engagement(engagement: Mapping[str, Any], key: str, user:
         or not can_see(document, user)
     ):
         raise CommentError(404, "document_not_found")
+
+
+def box_prefix(line_key: str) -> str:
+    return hashlib.sha1(line_key.encode("utf-8"), usedforsecurity=False).hexdigest()
+
+
+def box_key(line_key: str, block_id: str) -> str:
+    """The ``calc_box`` target_key of one block of one line's trace (the frontend builds the same)."""
+
+    return f"{box_prefix(line_key)}:{_BOX_UNSAFE.sub('-', block_id)}"
+
+
+def _blocks_of(trace: Any) -> list[dict[str, Any]]:
+    if not isinstance(trace, dict):
+        return []
+    return [b for step in trace.get("steps") or [] for b in step.get("blocks") or [] if isinstance(b, dict)]
+
+
+async def _box_in_engagement(db: AsyncSession, engagement: Mapping[str, Any], key: str, user: CurrentUser) -> None:
+    """A ``calc_box`` key must name a block of a calculation line of this engagement, as the line's trace has it now
+    (404 ``calc_line_not_found`` / ``calc_box_not_found``; 409 ``category_locked`` for a BE-14 locked line). A line
+    that cannot be traced has no blocks, so no boxes. One engine run, the one the trace endpoint reads."""
+
+    found = _BOX_KEY.fullmatch(key)
+    if found is None:
+        raise CommentError(422, "invalid_target_key")
+    from backend.app.api import recalculation as recalculation_api  # lazy: the api package imports this service
+
+    result = await recalculation_api.traced_recalculation(db, dict(engagement), user)
+    line = next((ln for ln in result.get("calculation_lines", [])
+                 if ln.get("key") is not None and box_prefix(str(ln["key"])) == found.group(1)), None)
+    if line is None:
+        raise CommentError(404, "calc_line_not_found")
+    if line.get("locked"):  # BE-14: a locked category's line is a stub, with no panel to write on
+        raise CommentError(409, "category_locked")
+    if not any(box_key(str(line["key"]), str(b.get("id"))) == key for b in _blocks_of(line.get("trace"))):
+        raise CommentError(404, "calc_box_not_found")
+
+
+async def box_note_counts(db: AsyncSession, engagement_id: Any, line_key: str) -> dict[str, int]:
+    """Live (not deleted) notes per box of one line: ``{target_key: count}``. One query for the whole line."""
+
+    rows = await db.execute(
+        text("SELECT target_key, count(*) AS n FROM engagement_comments WHERE engagement_id = :eid "
+             "AND target_type = 'calc_box' AND deleted_at IS NULL AND target_key LIKE :p GROUP BY target_key"),
+        {"eid": engagement_id, "p": box_prefix(line_key) + ":%"},
+    )
+    return {r["target_key"]: int(r["n"]) for r in rows.mappings()}
+
+
+def with_note_counts(trace: dict[str, Any], line_key: str, counts: Mapping[str, int]) -> dict[str, Any]:
+    """``notes_count`` on every block of ``trace`` (in place; the caller's own copy). A number only, never a note's
+    text."""
+
+    for block in _blocks_of(trace):
+        block["notes_count"] = counts.get(box_key(line_key, str(block.get("id"))), 0)
+    return trace
 
 
 async def validate_target(
@@ -245,6 +310,8 @@ async def create(
 
     kind, key = await validate_target(engagement, target_type, target_key, user)
     text_body = clean_body(body)
+    if kind == "calc_box":
+        await _box_in_engagement(db, engagement, key, user)
     # Two submits at once take turns here, so the second one sees the first.
     await db.execute(
         text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),

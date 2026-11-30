@@ -33,7 +33,7 @@ from backend.app.reference.emission_factor_loader import (
     default_emission_factor_reference,
     emission_factor_sources,
 )
-from backend.app.services import calc_line_review, emissions_rollup, evidence_cache, methodology_gwp
+from backend.app.services import calc_line_review, comment_service, emissions_rollup, evidence_cache, methodology_gwp
 from backend.app.services import workpaper_export_service
 from backend.app.services import workpaper_item_service
 from backend.app.services import workpaper_copy_service
@@ -157,6 +157,9 @@ async def get_line_trace(
     if trace:
         events = await calc_line_review.current(db, engagement["id"], line_key)
         trace = calc_line_review.with_decisions(trace, calc_line_review.records_of(events))
+        # BE-11j: how many live notes each box has (one query for the line; counts only, never a note's text)
+        counts = await comment_service.box_note_counts(db, engagement["id"], line_key)
+        trace = comment_service.with_note_counts(trace, line_key, counts)
     out = {"line_key": line_key, "trace": trace}
     if line.get("decisions"):
         out["decisions"] = line["decisions"]
