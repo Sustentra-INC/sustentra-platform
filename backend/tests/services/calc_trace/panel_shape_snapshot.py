@@ -47,7 +47,7 @@ def _scenarios() -> dict[str, Any]:
 
 
 NEW_BLOCKS = ("results.gas.", "results.gas_total")
-NEW_KEYS = {"depends_on", "display_unit", "display_name"}
+NEW_KEYS = {"depends_on", "display_unit", "display_name", "ef_source"}  # "ef_source": a stationary line's source (BE-11e)
 
 
 def without_new(value: Any) -> Any:
@@ -62,7 +62,8 @@ def without_new(value: Any) -> Any:
         return out
     if isinstance(value, list):
         return [without_new(v) for v in value if not (isinstance(v, dict) and str(v.get("id", "")).startswith(
-            NEW_BLOCKS) and "columns" in v)]
+            NEW_BLOCKS) and "columns" in v) and not (isinstance(v, dict) and v.get("id") == "ef_source"
+                                                     and "options" in v)]  # the line's source choice (BE-11e)
     return value
 
 

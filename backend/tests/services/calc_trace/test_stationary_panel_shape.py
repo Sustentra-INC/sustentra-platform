@@ -191,8 +191,9 @@ def test_values_that_follow_a_methodology_decision_are_marked() -> None:
         assert marks[plain] is None  # not a Methodology value
     # only the calculation method is a Methodology decision; the equation of a gas is a per-line choice
     assert {c["id"]: c.get("depends_on") for c in trace["choices"]} == {
-        "method": ["method"], "equation:CO2": None, "equation:CH4": None, "equation:N2O": None}
-    assert {c["id"] for c in trace["choices"]} == {"method", "equation:CO2", "equation:CH4", "equation:N2O"}
+        "method": ["method"], "equation:CO2": None, "equation:CH4": None, "equation:N2O": None,
+        "ef_source": ["ef_source"]}  # the line's emission factor source follows Methodology until it is chosen (BE-11e)
+    assert {c["id"] for c in trace["choices"]} == {"method", "equation:CO2", "equation:CH4", "equation:N2O", "ef_source"}
     jsonschema.validate(trace, SCHEMA)
 
 

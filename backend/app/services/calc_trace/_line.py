@@ -20,7 +20,7 @@ from backend.app.services.calc_trace.model import (
 GAS_LABEL = {"CO2": "CO₂", "CH4": "CH₄", "N2O": "N₂O"}
 GASES = ("CO2", "CH4", "N2O")
 _UNIT_ALIASES = {"vehicle-mile": "mi", "mile": "mi", "gallon": "gal", "mmBtu": "MMBtu"}
-_SOURCE = re.compile(r"^(?P<dataset>.*?)(?:,\s*(?P<table>Table\s+\d+))?(?:,\s*row\s+(?P<row>\d+))?(?:\s*\((?P<note>[^)]*)\))?$")
+_SOURCE = re.compile(r"^(?P<dataset>.*?)(?:,\s*(?P<table>Table\s+(?:\d+|[A-Z]-\d+)))?(?:,\s*row\s+(?P<row>\d+))?(?:\s*\((?P<note>[^)]*)\))?$")
 _YEAR = re.compile(r"\b(20\d\d)\b")
 
 

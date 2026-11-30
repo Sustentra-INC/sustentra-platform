@@ -169,7 +169,7 @@ def test_eq3_is_not_offered_for_ch4_and_n2o() -> None:
 
 def test_a_fuel_measured_in_energy_has_no_eq2_or_eq3() -> None:
     trace = line_of(run(gas_store()), GAS_KC)["trace"]
-    for choice in trace["choices"][1:]:
+    for choice in [c for c in trace["choices"][1:] if c["id"].startswith("equation:")]:
         by_id = {o["id"]: o for o in choice["options"]}
         assert by_id["eq_1"]["available"] and not by_id["eq_2"]["available"] and not by_id["eq_3"]["available"]
     assert "hhv" not in trace["inputs"] and "cc" not in trace["inputs"]
@@ -376,7 +376,7 @@ def test_a_line_that_mixes_units_offers_no_equation_but_eq1() -> None:
     trace = plain["trace"]
     if trace is None:
         pytest.skip("this mix is not traced")
-    for choice in trace["choices"][1:]:
+    for choice in [c for c in trace["choices"][1:] if c["id"].startswith("equation:")]:
         assert [o["available"] for o in choice["options"]] == [True, False, False]
     assert "hhv" not in trace["inputs"]
     after = line_of(worked(store, COAL, [hhv(), pick("CO2", "eq_2")]), COAL)
@@ -389,7 +389,7 @@ def test_a_line_with_no_evidence_offers_no_equation_but_eq1() -> None:
     for line in plain["calculation_lines"]:
         trace = line.get("trace")
         if trace and trace["panel"] == "stationary":
-            for choice in trace["choices"][1:]:
+            for choice in [c for c in trace["choices"][1:] if c["id"].startswith("equation:")]:
                 assert [o["available"] for o in choice["options"]] == [True, False, False]
 
 
@@ -435,8 +435,8 @@ def test_a_stale_hhv_after_the_unit_of_the_line_changed_is_not_applied() -> None
 
 def test_the_equation_choice_is_a_choice_with_a_stable_id_per_gas() -> None:
     trace = line_of(run(coal_store(), **COAL_KW), COAL)["trace"]
-    assert [c["id"] for c in trace["choices"]] == ["method", "equation:CO2", "equation:CH4", "equation:N2O"]
-    assert all([o["id"] for o in c["options"]] == ["eq_1", "eq_2", "eq_3"] for c in trace["choices"][1:])
+    assert [c["id"] for c in trace["choices"]] == ["method", "equation:CO2", "equation:CH4", "equation:N2O", "ef_source"]
+    assert all([o["id"] for o in c["options"]] == ["eq_1", "eq_2", "eq_3"] for c in trace["choices"][1:-1])
     assert [b["choice_id"] for b in next(s for s in trace["steps"] if s["id"] == "emissions")["blocks"]] == [
         "equation:CO2", "equation:CH4", "equation:N2O"]
     assert math.isfinite(trace["result"]["recomputed"])

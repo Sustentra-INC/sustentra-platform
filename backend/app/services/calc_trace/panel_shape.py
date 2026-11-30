@@ -75,7 +75,8 @@ def complete(trace: LineTrace, line: dict[str, Any]) -> None:
 
     trace.result.display_unit = CO2E_UNIT
     for choice in trace.choices:
-        choice.depends_on = ["method"] if choice.id == "method" else None
+        choice.depends_on = (["method"] if choice.id == "method" else
+                             ["ef_source"] if choice.id == "ef_source" and choice.chosen_by == "default" else None)
     for item_id, item in trace.inputs.items():
         item.depends_on = depends_on(item_id)
         entered = item.recomputed is not None and item.recomputed.source is not None \

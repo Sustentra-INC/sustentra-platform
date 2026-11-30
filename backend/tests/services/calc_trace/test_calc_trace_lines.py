@@ -41,9 +41,12 @@ def _settled(value: Any) -> Any:
         return float(format(value, ".12g"))
     if isinstance(value, dict):  # "locked": every calculation line says (BE-14, added since); the rest is as before
         # "share_adjusted": a stationary line's figures after the consolidated share (BE-11a, added since)
+        # "ef_source" / "ef_sources": the emission factor source of a stationary line and of the engagement (BE-11e)
         return {k: _settled(v) for k, v in value.items()
                 if not (k == "locked" and v is False) and not (k == "share_adjusted" and isinstance(v, dict)
-                                                               and "mass_t" in v)}
+                                                               and "mass_t" in v)
+                and not (k == "ef_source" and isinstance(v, dict) and "scope_default" in v)
+                and not (k == "ef_sources" and isinstance(v, dict) and "scopes" in v)}
     if isinstance(value, list):
         return [_settled(v) for v in value]
     return value
