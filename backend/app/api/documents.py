@@ -26,7 +26,13 @@ from backend.app.core.security import upload_too_large_detail
 from backend.app.repositories.document_chunk_repository import DocumentChunkRepository
 from backend.app.repositories.processing_run_repository import ProcessingRunRepository
 from backend.app.services import document_audit
-from backend.app.services.document_content_service import UnreadableContent, UnsupportedContent, document_content
+from backend.app.services.document_content_service import (
+    FocusError,
+    UnreadableContent,
+    UnsupportedContent,
+    document_content,
+    document_content_at,
+)
 from backend.app.services import file_renderer as renderer
 from backend.app.services.ai_read_progress import summary as ai_read_summary
 from backend.app.services.reviewed_evidence import mark_reread_items, reviews_for_latest_type
@@ -508,13 +514,22 @@ def document_page_image(document_id: str, page: int, user: CurrentUser = Depends
 
 
 @router.get("/documents/{document_id}/content")
-def document_content_view(document_id: str, response: Response, user: CurrentUser = Depends(s1_reader)) -> dict:
+def document_content_view(document_id: str, response: Response, sheet: str | None = None,
+                          cell: str | None = None, user: CurrentUser = Depends(s1_reader)) -> dict:
     """A spreadsheet, CSV or Word/text file's content (sheets or lines), so the source pane
-    can show where a value was read: these files have no page to outline it on."""
+    can show where a value was read: these files have no page to outline it on.
+
+    With ``sheet`` (exact name) and optionally ``cell`` (A1), a workbook opens at that cell: only
+    that sheet, a bounded window of rows around the cell, and ``focus`` marking the cell."""
 
     document, path = _stored_file(document_id, user)
     try:
-        content = document_content(path, document.get("mime_type"))
+        if sheet is None and cell is None:
+            content = document_content(path, document.get("mime_type"))
+        else:
+            content = document_content_at(path, document.get("mime_type"), sheet, cell)
+    except FocusError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.code) from exc
     except UnsupportedContent as exc:
         raise HTTPException(status_code=415, detail=str(exc)) from exc
     except UnreadableContent as exc:

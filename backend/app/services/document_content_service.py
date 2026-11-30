@@ -19,6 +19,7 @@ files whose text parts are too large are not drawn. A cut file says so (``trunca
 from __future__ import annotations
 
 import csv
+import re
 import zipfile
 from collections.abc import Iterable, Iterator
 from itertools import islice
@@ -53,6 +54,16 @@ MAX_CHARS = 2_000_000  # in the whole response
 MAX_CELL_CHARS = 500
 MAX_LINE_CHARS = 2_000
 
+# Opening a workbook at a cell: the rows either side of it, the columns around it, and how much
+# of the rest of the sheet is read to know its used range. Excel's own limits bound the cell.
+FOCUS_ROWS_BEFORE = 100
+FOCUS_ROWS_SPAN = 201  # rows returned at most, the target row included
+FOCUS_TAIL_ROWS = 50_000  # rows read after the window, to find the sheet's used range
+MAX_EXCEL_ROW = 1_048_576
+MAX_EXCEL_COLUMN = 16_384  # XFD
+MAX_SHEET_NAME_CHARS = 255
+_A1 = re.compile(r"\$?([A-Za-z]{1,3})\$?([0-9]{1,7})")
+
 
 class UnsupportedContent(ValueError):
     """The file is shown as pages (PDF, image), or cannot be shown at all."""
@@ -60,6 +71,18 @@ class UnsupportedContent(ValueError):
 
 class UnreadableContent(ValueError):
     """The file could not be opened, or is too large to draw."""
+
+
+class FocusError(ValueError):
+    """A sheet/cell request that cannot be served. ``code`` is the ``detail`` of the response and
+    ``status`` its HTTP status: 404 ``sheet_not_found``, 422 ``invalid_cell`` (not A1 notation, or outside
+    Excel's limits), ``cell_not_found`` (inside the limits but outside the sheet's used range),
+    ``sheet_required`` (a cell without a sheet) and ``focus_not_supported`` (a CSV, Word, text or email file)."""
+
+    def __init__(self, status: int, code: str) -> None:
+        super().__init__(code)
+        self.status = status
+        self.code = code
 
 
 class _Budget:
@@ -261,4 +284,153 @@ def document_content(path: Path, mime_type: str | None = None) -> dict[str, Any]
             return _lines(email_text(read_email_file(path)), budget)
         except EmailError as exc:
             raise UnreadableContent(exc.message) from exc
+    raise UnsupportedContent("This file is shown as pages, not as content.")
+
+
+def parse_cell(cell: str) -> tuple[int, int]:
+    """A1 notation (``B12``, ``$B$12``, ``xfd1048576``) as (row, 0-based column), within Excel's limits."""
+
+    match = _A1.fullmatch(cell) if isinstance(cell, str) else None
+    if match is None:
+        raise FocusError(422, "invalid_cell")
+    column = 0
+    for letter in match.group(1).upper():
+        column = column * 26 + (ord(letter) - 64)
+    row = int(match.group(2))
+    if not 1 <= row <= MAX_EXCEL_ROW or not 1 <= column <= MAX_EXCEL_COLUMN:
+        raise FocusError(422, "invalid_cell")
+    return row, column - 1
+
+
+def _column_letters(column: int) -> str:
+    letters = ""
+    number = column + 1
+    while number:
+        number, rest = divmod(number - 1, 26)
+        letters = chr(65 + rest) + letters
+    return letters
+
+
+def _focused(name: str, rows: Iterator[tuple[int | None, dict[int, Any]]], row: int | None, column: int | None
+             ) -> dict[str, Any]:
+    """One sheet's window. ``rows`` are every row from row 1 (empty ones included), each with
+    its non-empty values by 0-based column. With no ``row``, the window is the top of the sheet."""
+
+    first = 1 if row is None else max(1, row - FOCUS_ROWS_BEFORE)
+    last = first + FOCUS_ROWS_SPAN - 1
+    start = 0 if column is None else max(0, column - MAX_COLUMNS // 2)
+    end = start + MAX_COLUMNS
+    budget = _Budget()
+    drawn: list[dict[str, Any]] = []
+    used_row = used_col = 0
+    scanned = 0
+    exhausted = True
+    width = 0
+    value: str | None = None
+    for position, (number, values) in enumerate(rows, start=1):
+        number = position  # every row is yielded in order from row 1, empty ones included
+        if number > last + FOCUS_TAIL_ROWS:
+            exhausted = False
+            break
+        scanned = number
+        if values:
+            used_row = number
+            used_col = max(used_col, max(values) + 1)
+        if not first <= number <= last:
+            continue
+        placed = {c: t for c, v in values.items() if start <= c < end and (t := _cell(v)) is not None}
+        if number == row and column is not None:
+            value = placed.get(column)
+        if not placed and number != row:
+            continue
+        cells = [placed.get(i) for i in range(start, max(placed) + 1)] if placed else []
+        budget.take(cells)  # at most 201 rows of 60 cells: far under the response budget
+        width = max(width, len(cells))
+        drawn.append({"number": number, "cells": cells})
+    if row is not None and column is not None and exhausted and (row > used_row or column >= used_col):
+        raise FocusError(422, "cell_not_found")
+    sheet: dict[str, Any] = {"name": name, "columns": width, "first_column": start, "rows": drawn,
+                             "first_row": first, "last_row": min(last, scanned) if scanned else first - 1}
+    content: dict[str, Any] = {"kind": "sheets", "sheets": [sheet],
+                               "truncated": first > 1 or not exhausted or used_row > last}
+    if row is not None and column is not None:
+        content["focus"] = {"sheet": name, "row": row, "column": column, "cell": f"{_column_letters(column)}{row}",
+                            "value": value}
+    return content
+
+
+def _focus_workbook(path: Path, sheet: str, row: int | None, column: int | None) -> dict[str, Any]:
+    try:
+        workbook = read_only_workbook(path)
+    except WorkbookUnsafe as exc:
+        raise UnreadableContent("This workbook contains content that can't be read safely.") from exc
+    except WorkbookTooLarge as exc:
+        raise UnreadableContent("This workbook is too large to show here. Download it to check the value.") from exc
+    except Exception as exc:  # noqa: BLE001 - any load failure is "unreadable"
+        raise UnreadableContent("The workbook could not be opened.") from exc
+    try:
+        worksheet = next((w for w in workbook.worksheets if w.title == sheet), None)
+        if worksheet is None:
+            raise FocusError(404, "sheet_not_found")
+        worksheet.reset_dimensions()
+        # The columns of the window only are read: nothing left of it is shown, nothing right of it is looked at.
+        wanted = (0 if column is None else max(0, column - MAX_COLUMNS // 2)) + MAX_COLUMNS
+        return _focused(worksheet.title, _openpyxl_all_rows(worksheet, wanted), row, column)
+    finally:
+        workbook.close()
+
+
+def _openpyxl_all_rows(worksheet: Any, max_col: int) -> Iterator[tuple[int | None, dict[int, Any]]]:
+    for cells in worksheet.iter_rows(min_row=1, max_col=max_col):
+        values: dict[int, Any] = {}
+        for cell in cells:
+            value = _coerce_cell_value(cell.value)
+            index = getattr(cell, "column", None)
+            if not _is_blank(value) and isinstance(index, int):
+                values[index - 1] = value
+        yield None, values
+
+
+def _focus_xls(path: Path, sheet: str, row: int | None, column: int | None) -> dict[str, Any]:
+    if is_zip(path):
+        return _focus_workbook(path, sheet, row, column)
+    try:
+        book, _notes = open_xls(path)
+    except XlsError as exc:
+        raise UnreadableContent(exc.message) from exc
+    try:
+        wanted = (0 if column is None else max(0, column - MAX_COLUMNS // 2)) + MAX_COLUMNS
+        for name, rows in xls_worksheets(book, XlsBudget(), max_columns=wanted):
+            if name == sheet:
+                return _focused(name, _xls_rows(rows), row, column)
+        raise FocusError(404, "sheet_not_found")
+    except XlsError as exc:
+        raise UnreadableContent(exc.message) from exc
+    except FocusError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - a damaged sheet stream
+        raise UnreadableContent("The workbook could not be opened.") from exc
+    finally:
+        book.release_resources()
+
+
+def document_content_at(path: Path, mime_type: str | None, sheet: str | None, cell: str | None) -> dict[str, Any]:
+    """A workbook's ``sheet`` as a window of rows around ``cell`` (A1 notation), the cell marked in ``focus`` with
+    the value read there. The sheet name is matched exactly. Nothing but that one sheet is returned, at most
+    ``FOCUS_ROWS_SPAN`` rows and ``MAX_COLUMNS`` columns, whatever the workbook holds. A sheet with no cell
+    is its top rows. Raises ``FocusError`` for a request that cannot be served."""
+
+    if cell is not None and sheet is None:
+        raise FocusError(422, "sheet_required")
+    row, column = parse_cell(cell) if cell is not None else (None, None)
+    assert sheet is not None
+    if len(sheet) > MAX_SHEET_NAME_CHARS:
+        raise FocusError(404, "sheet_not_found")
+    kind = ParserService.parser_kind(path, mime_type)
+    if kind == "excel":
+        return _focus_workbook(path, sheet, row, column)
+    if kind == "xls":
+        return _focus_xls(path, sheet, row, column)
+    if kind in ("csv", "docx", "text", "email"):
+        raise FocusError(422, "focus_not_supported")
     raise UnsupportedContent("This file is shown as pages, not as content.")
