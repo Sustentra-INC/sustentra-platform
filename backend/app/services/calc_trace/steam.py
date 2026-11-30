@@ -38,7 +38,7 @@ from backend.app.domain import fuel_units
 from backend.app.reference.emission_factor_loader import EmissionFactorReference
 from backend.app.services.calc_trace import _thermal_ef as ef
 from backend.app.services.calc_trace import ops
-from backend.app.services.calc_trace._line import GAS_LABEL, GASES, _annotate, reference_source
+from backend.app.services.calc_trace._line import GAS_LABEL, GASES, _annotate, reference_source, row_facts
 from backend.app.services.calc_trace.model import (
     Blocking, Choice, ChoiceOption, Column, InputRow, LineTrace, Operand, Operation, Side, SourceRef, Term, TraceBlock,
     TraceInput, TraceResult, TraceStep,
@@ -320,8 +320,7 @@ def _open(terms: list[Term], column: str, unit: str | None) -> Operation:
 
 
 def _sum(values: list[float], column: str, unit: str, input_id: str) -> Operation:
-    return ops.make_operation([Term(None if i == 0 else "+", Operand(column, v, unit, input_id=input_id))
-                               for i, v in enumerate(values)], column, unit, input_id=input_id)
+    return ops.make_operation(ops.signed_terms(values, column, unit, input_id), column, unit, input_id=input_id)
 
 
 def _num(op: Operation | None) -> float | None:
@@ -426,7 +425,7 @@ def _rows(line: dict[str, Any], kind: str, unit: str, decided: Decided, input_id
         if f"{input_id}/{row_id}" in decided:
             value, side = decided[f"{input_id}/{row_id}"]
         label = " · ".join(str(x) for x in (r.get("file_name") or r["document_id"], r.get("period_start")) if x)
-        rows.append(InputRow(row_id, label, recomputed=side))
+        rows.append(InputRow(row_id, label, recomputed=side, **row_facts(r, value)))
         values.append(value)
     return rows, values
 

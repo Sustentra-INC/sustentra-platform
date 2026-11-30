@@ -446,7 +446,7 @@ def rollup_category(canonical_type_id: str, energy_type: Any = None) -> str | No
 
 def _proration(start: Any, end: Any, period: tuple[date | None, date | None]) -> tuple[float, str | None]:
     """Where a service period sits against the reporting period, as (share, flag): (1.0, None) inside, (1.0,
-    "crosses_reporting_period") across a boundary, (1.0, "outside_reporting_period") entirely outside.
+    "crosses_reporting_period") across a boundary, (1.0, "counted_outside_reporting_period") entirely outside.
 
     BE-11k: the share is always 1.0. The system flags, the user decides: an accepted value counts as accepted, a
     bill across or outside the boundary is neither prorated nor left out. The flag (and ``period_facts``) is for the
@@ -465,7 +465,7 @@ def _proration(start: Any, end: Any, period: tuple[date | None, date | None]) ->
         return 1.0, "service_period_reversed"
     overlap = (min(last, period[1]) - max(first, period[0])).days + 1
     if overlap <= 0:
-        return 1.0, "outside_reporting_period"
+        return 1.0, "counted_outside_reporting_period"
     return 1.0, None if overlap == days else "crosses_reporting_period"
 
 
@@ -874,6 +874,9 @@ class EngagementRecalculationService:
             "comparisons": self._comparisons(inputs, totals, categories, incomplete, tolerance, not_in_scope),
             "needs_input": needs_input,
             "awaiting_review": awaiting,
+            # BE-11k: bills wholly outside the reporting period that count because the user accepted them. An open
+            # item to look at, never a reason for a category to read incomplete: the user decides.
+            "outside_period_items": self._outside_period_items(period),
             "excluded": set_aside + not_counted + left_out.pop("excluded"),
             "not_recalculated": ["Scope 1 fugitive sources other than refrigerants and fire suppression",
                                  "Scope 1 process sources", "Scope 2 cooling"],
@@ -1193,6 +1196,40 @@ class EngagementRecalculationService:
             return None
         return number, unit
 
+    def _outside_period_items(self, period: tuple[date | None, date | None]) -> list[dict[str, Any]]:
+        """One item per counted record whose service period lies wholly outside the reporting period."""
+
+        out: list[dict[str, Any]] = []
+        seen: set[tuple[str, str]] = set()
+        for c in self._ledger.contributions:
+            if not c.outside_period or (c.record.document_id, c.record.label) in seen:
+                continue
+            seen.add((c.record.document_id, c.record.label))
+            bound = c.period_boundary or {}
+            out.append({
+                "kind": "outside_reporting_period", "key": f"outside_reporting_period:{c.record.label}",
+                "document_id": c.record.document_id, "record": c.record.label,
+                "canonical_type_id": c.record.canonical_type_id, "counted": True,
+                "period": f"{bound.get('service_start')} to {bound.get('service_end')}",
+                "reporting_period": {"start": bound.get("reporting_start"), "end": bound.get("reporting_end")},
+                "message": f"{c.record.label}: its service period ({bound.get('service_start')} to "
+                           f"{bound.get('service_end')}) is outside the reporting period. It is counted because "
+                           "you accepted it. Check that it belongs to this engagement."})
+        return out
+
+    @staticmethod
+    def _no_net_activity(total: float, what: str, key: str, category: str, needs_input: list[dict[str, Any]]) -> bool:
+        """True (with an open item and no figure) when the credits and corrections on ``what`` leave its net
+        activity at 0 or below (BE-11k). A negative record counts with its sign; a total that is not above 0 has
+        no emission to show, and the rest of the recalculation goes on."""
+
+        if total > 0:
+            return False
+        needs_input.append({"kind": "negative_activity_total", "key": key, "category": category,
+                            "message": f"{what}: the accepted records add up to {total:g} or less, so there is "
+                                       "no figure to show. Check the credits and corrections among them."})
+        return True
+
     def _require_reviewed(self, record: ReviewedRecord, names: tuple[str, ...], awaiting: list[dict[str, Any]]
                           ) -> bool:
         missing = [n for n in names if n in record.fields and record.fields[n].status not in REVIEWED]
@@ -1242,6 +1279,9 @@ class EngagementRecalculationService:
             return None
         usable: dict[tuple[str, str], dict[str, Any]] = {}
         for (fuel, base), entry in totals.items():
+            if self._no_net_activity(entry["quantity"], f"{fuel} ({base})", f"stationary:{fuel}",
+                                     "stationary_combustion", needs_input):
+                continue
             try:  # one unusable fuel line must not stop the others
                 calc.stationary_combustion([calc.StationaryFuel(fuel, calc.Measure(entry["quantity"], base))],
                                            self.reference, gwp_set=inputs.gwp_set)
@@ -1299,6 +1339,9 @@ class EngagementRecalculationService:
                 "mobile", record, (fuel, base), _number(record.reviewed("activity_quantity")) or 0.0, quantity, unit,
                 prorate[0], day, day, sorted(flags + ([prorate[1]] if prorate[1] else [])),
                 **period_facts(day, day, period)))
+        for (fuel, base) in [k for k, e in totals.items() if self._no_net_activity(
+                e["quantity"], f"{k[0]} ({k[1]})", f"mobile:{k[0]}", "mobile_combustion", needs_input)]:
+            del totals[(fuel, base)]
         lines = {fuel.lower() for fuel, _ in totals}
         for group in inputs.vehicle_groups:  # a group for a fuel with no reviewed records adds nothing
             fuel_name = str(group.get("fuel", "")).strip()
@@ -1442,6 +1485,9 @@ class EngagementRecalculationService:
                 **period_facts(record.best("service_period_start"), record.best("service_period_end"), period)))
         out: list[calc.FacilityElectricity] = []
         for key, entry in facilities.items():
+            if self._no_net_activity(entry["mwh"], f"{key} (electricity, MWh)", f"electricity:{key}",
+                                     "purchased_electricity", needs_input):
+                continue
             # A choice on the results screen wins, then the facility's region from Setup, then
             # its ZIP code when EPA maps that ZIP code to a single subregion.
             region = inputs.grid_regions.get(key)
@@ -1563,6 +1609,12 @@ class EngagementRecalculationService:
                 self._ledger.contributions.append(part)
         out: dict[str, list[calc.FacilityThermal]] = {}
         for (source, facility), entry in totals.items():
+            if self._no_net_activity(entry["mmbtu"], f"{facility} ({source.replace('_', ' ')}, MMBtu)",
+                                     f"{source}:{facility}", source, needs_input):
+                if source == "purchased_steam":  # its line shows no figure either
+                    self._ledger.contributions[:] = [c for c in self._ledger.contributions
+                                                     if not (c.family == "steam" and c.sub == (facility,))]
+                continue
             bills[f"{source}:{facility}"] = entry["documents"]
             out.setdefault(source, []).append(calc.FacilityThermal(
                 facility, calc.Measure(entry["mmbtu"], "MMBtu", _reviewed_count(len(entry["documents"]), "bill"))))

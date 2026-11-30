@@ -52,7 +52,8 @@ NEW_KEYS = {"depends_on", "display_unit", "display_name"}
 
 # BE-11k: a Step 1 row says whether it is negative, has no date or crosses the period. Left at its usual value the row
 # is what it was before, so a comparison with an older output drops these keys only when they hold the usual value.
-BE11K_USUAL = {"operator": "+", "date_missing": False, "crosses_period": False, "outside_period": False, "period_boundary": None}
+BE11K_USUAL = {"operator": "+", "date_missing": False, "crosses_period": False, "outside_period": False, "period_boundary": None,
+               "outside_period_items": []}
 
 
 def be11k_usual(key: str, value: Any) -> bool:

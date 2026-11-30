@@ -69,7 +69,7 @@ from backend.app.domain import fuel_units
 from backend.app.domain.refrigerants import mass_unit
 from backend.app.reference.emission_factor_loader import EmissionFactorReference
 from backend.app.services.calc_trace import ops
-from backend.app.services.calc_trace._line import _annotate, reference_source
+from backend.app.services.calc_trace._line import _annotate, reference_source, row_facts
 from backend.app.services.calc_trace.model import (
     Blocking, Choice, ChoiceOption, Column, InputRow, LineTrace, Operand, Operation, Side, SourceRef, Term, TraceBlock,
     TraceInput, TraceResult, TraceStep,
@@ -405,7 +405,7 @@ def line_parts(contribs: list[Any], *, gas: str, gwp: Mapping[str, Any] | None, 
             "candidate_id": getattr(main, "candidate_id", None),
             "review": getattr(main, "status", None), "quantity": c.quantity, "unit": unit, "share_in_period": 1.0,
             "counted_quantity": c.counted, "counted_in_base": c.counted, "service_type": kind, "terms": own,
-            "date_missing": c.date_missing, "crosses_period": c.crosses_period, "outside_period": c.outside_period, "period_boundary": c.period_boundary,
+            "operator": "−" if c.counted < 0 else "+", "date_missing": c.date_missing, "crosses_period": c.crosses_period, "outside_period": c.outside_period, "period_boundary": c.period_boundary,
             "candidates": {k: getattr(fields.get(_TERM_FIELD[k]), "candidate_id", None) for k in own}})
     emitted = totals["P_N"] - totals["C_N"] + totals["P_S"] + totals["C_D"] - totals["R_D"]
     factor = fuel_units.convert_exact(1, unit, "metric_ton")
@@ -910,14 +910,13 @@ def _build(line: dict[str, Any], context: dict[str, Any], decided: Decided,
             if f"{term}/{row_id}" in decided:
                 value, side = decided[f"{term}/{row_id}"]
             label = " · ".join(str(x) for x in (r.get("file_name") or r["document_id"], r.get("period_start")) if x)
-            rows.append(InputRow(row_id, label, recomputed=side))
+            rows.append(InputRow(row_id, label, recomputed=side, **row_facts(r, value)))
             parts.append(value)
         if term in decided:
             total, total_side = decided[term]
             op = _single("amount", total, unit, input_id=term)
         elif parts:
-            op = ops.make_operation([Term(None if i == 0 else "+", Operand("amount", v, unit, input_id=term))
-                                     for i, v in enumerate(parts)], "amount", unit, input_id=term)
+            op = ops.make_operation(ops.signed_terms(parts, "amount", unit, term), "amount", unit, input_id=term)
             total = float(op.result.value)  # type: ignore[arg-type]
             total_side = Side(total, unit, "accepted", SourceRef("derived", from_=[r.id for r in rows]))
         else:

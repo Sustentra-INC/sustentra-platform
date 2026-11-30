@@ -13,8 +13,9 @@ the documents and says what to look at. The numbers are unchanged by it.
   printed twice in a file (``duplicate_statement_in_same_file``).
 - Q-004 Overlapping periods: two bills for the same facility and source covering the same
   days (``overlap_same_source_different_document_id`` / ``overlapping_period``).
-- Q-005 Cross-year allocation: a bill running across the reporting period's start or end,
-  counted by its share of days (``cross_year_without_allocation_support``).
+- Q-005 Bills across or outside the reporting period (BE-11k: counted in full as accepted, never split by days
+  or left out; the user decides): a bill running across the period's start or end
+  (``cross_year_counted_in_full``), and a bill wholly outside it (``outside_period_counted``).
 - Q-003 Revised bill: a bill that says it replaces an earlier one (its reference is on the record),
   while that earlier bill is also in the evidence (``revised_bill_replaces_earlier``). The finding
   suggests marking the earlier bill as superseded; the reviewer decides, nothing is marked here.
@@ -387,16 +388,23 @@ def _cutoff(records: list[EvidenceRecord], period: tuple[date, date] | None) -> 
         if period is None or span is None:
             continue
         crosses = span[0] < period[0] <= span[1] or span[0] <= period[1] < span[1]
-        if not crosses:
-            continue
         days = (span[1] - span[0]).days + 1
         inside = _overlap_days(span, period)
+        if inside == 0:
+            message = (f"{record.label} runs {span[0].isoformat()} to {span[1].isoformat()}, outside the reporting "
+                       f"period ({period[0].isoformat()} to {period[1].isoformat()}). It is counted in full because "
+                       "it was accepted. Check that this bill belongs to this engagement.")
+            out.append(_finding("Q-005", "outside_period_counted", "warning", [record], message,
+                                days_inside=0, days_total=days, counted="in_full"))
+            continue
+        if not crosses:
+            continue
         share = round(100 * inside / days, 1)
         message = (f"{record.label} runs {span[0].isoformat()} to {span[1].isoformat()} ({days} days); "
                    f"{inside} days ({share}%) fall in the reporting period. The accepted amount is counted in full, "
                    "not split by days. Confirm that is right for this bill.")
-        out.append(_finding("Q-005", "cross_year_without_allocation_support", "info", [record], message,
-                            allocation_method="days_in_service_period", share_percent=share))
+        out.append(_finding("Q-005", "cross_year_counted_in_full", "info", [record], message,
+                            days_inside=inside, days_total=days, share_percent=share, counted="in_full"))
     return out
 
 

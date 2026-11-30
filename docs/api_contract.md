@@ -788,8 +788,7 @@ Every `flags` code a line can carry:
 | `fuel_auto_matched` | The EPA fuel was matched from the extracted fuel code without a choice. |
 | `diesel_matched_to_distillate_fuel_oil_no_2` | Stationary diesel was matched to Distillate Fuel Oil No. 2. |
 | `crosses_reporting_period` | A record's service period runs past the reporting period. It counts in full as accepted (BE-11k; before: `prorated_to_reporting_period`, only its share inside counted); the Evidence screen flags it and the user decides. |
-| `outside_reporting_period` | A record's service period lies wholly outside the reporting period. It counts as accepted (BE-11k; before: left out and listed under `excluded`). |
-| `negative_activity_total` | The credits and corrections on a line outweigh its bills: the total is negative and counted as it is (BE-11k). |
+| `counted_outside_reporting_period` | A record's service period lies wholly outside the reporting period. It counts as accepted (BE-11k; before: left out and listed under `excluded`) and is listed under `outside_period_items`. |
 | `no_reporting_period` | The engagement has no reporting period, so records count in full. |
 | `no_service_period` | A record has no service period, so it counts in full. |
 | `service_period_reversed` | A record's service period ends before it starts, so it counts in full. |

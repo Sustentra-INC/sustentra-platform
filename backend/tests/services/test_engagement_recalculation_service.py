@@ -407,7 +407,7 @@ def test_records_outside_the_reporting_period_count_as_accepted_and_say_so() -> 
     assert result["excluded"] == []
     line = result["categories"]["stationary_combustion"]["lines"][0]
     assert line["mass_t"]["CO2"] == pytest.approx(1500 * 53.06 / 1000, rel=1e-12)
-    assert "outside_reporting_period" in line["flags"]
+    assert "counted_outside_reporting_period" in line["flags"]
     # the electricity bill counts too, so it asks for its grid region
     assert any(item["kind"] == "grid_region" for item in result["needs_input"])
 

@@ -69,6 +69,38 @@ def test_a_bill_wholly_outside_the_period_still_counts_and_is_flagged() -> None:
     assert line["results"]["mass_t"]["CO2"] == pytest.approx(200 * CO2_T_PER_MMBTU, rel=1e-12)  # 10.612 t
 
 
+def test_a_counted_outside_bill_is_an_open_item_that_never_blocks_and_never_reads_as_left_out() -> None:
+    store = _store(("OLD", _gas_record(200, "2024-02-01", "2024-02-29")),
+                   ("NOW", _gas_record(1000, "2025-01-01", "2025-01-31")))
+    result = _run(store)
+    line = _by_key(result)[GAS_KC]
+    assert "counted_outside_reporting_period" in line["flags"] and "outside_reporting_period" not in line["flags"]
+    (item,) = result["outside_period_items"]
+    assert item["kind"] == "outside_reporting_period" and item["document_id"] == "OLD" and item["counted"] is True
+    assert item["period"] == "2024-02-01 to 2024-02-29"
+    assert item["reporting_period"] == {"start": "2025-01-01", "end": "2025-12-31"}
+    assert "left out" not in item["message"] and "counted" in item["message"]
+    assert result["needs_input"] == [] and result["awaiting_review"] == [] and result["excluded"] == []
+    (finding,) = [f for f in result["quality_checks"] if f["check"] == "Q-005"]
+    assert finding["trigger"] == "outside_period_counted" and finding["severity"] == "warning"
+    assert finding["detail"] == {"days_inside": 0, "days_total": 29, "counted": "in_full"}
+    assert result["calculation_lines"] and _run(_store(("NOW", _gas_record(1000)))).get("outside_period_items") == []
+
+
+def test_steam_and_fugitive_rows_carry_the_operator_of_a_negative_record() -> None:
+    from backend.tests.services.test_thermal import _thermal
+    from backend.tests.services.test_engagement_recalculation_service import _engagement, _service
+    store = FakeStore()
+    store.add_document("S1", "CT-S2-THERMAL", [_thermal("steam", 900, "MMBtu")])
+    store.add_document("S2", "CT-S2-THERMAL", [_thermal("steam", -100, "MMBtu", start="2025-02-01", end="2025-02-28")])
+    response = _service(store).recalculate(_engagement(), _own, None, with_traces=True)
+    (line,) = [ln for ln in response["calculation_lines"] if ln.get("steam")]
+    assert [(r["quantity"], r["operator"]) for r in line["step1"]["rows"]] == [(900, "+"), (-100, "−")]
+    rows = {r["label"]: r for i in line["trace"]["inputs"].values() for r in i.get("rows") or []}
+    assert rows["S2.pdf · 2025-02-01"]["operator"] == "−" and "operator" not in rows["S1.pdf · 2025-01-01"]
+    jsonschema.validate(line["trace"], SCHEMA)
+
+
 def test_the_trace_row_carries_the_boundary_dates() -> None:
     line = line_of(run(_store(("CROSS", _gas_record(1000, "2024-12-22", "2025-01-10")))), GAS_KC)
     jsonschema.validate(line["trace"], SCHEMA)
@@ -134,12 +166,71 @@ def test_a_credit_that_comes_first_is_the_first_term_with_its_sign() -> None:
     assert line["results"]["mass_t"]["CO2"] == pytest.approx(1804.04, rel=1e-12)
 
 
-def test_credits_beyond_the_bills_leave_a_negative_total_that_is_flagged_not_hidden() -> None:
+def _negative_items(result: dict) -> list[dict]:
+    return [i for i in result["needs_input"] if i["kind"] == "negative_activity_total"]
+
+
+def test_stationary_credits_beyond_the_bills_show_no_figure_and_the_rest_still_returns() -> None:
+    """100 - 300 = -200 MMBtu of natural gas: an open item, no figure. Diesel (a separate fuel line) still counts."""
+
     store = _store(("JAN", _gas_record(100, "2025-01-01", "2025-01-31")),
-                   ("CREDIT", _gas_record(-300, "2025-02-01", "2025-02-28")))
-    line = _line(store)
-    assert line["step1"]["total"]["quantity"] == -200 and "negative_activity_total" in line["flags"]
-    assert line["results"]["mass_t"]["CO2"] == pytest.approx(-200 * CO2_T_PER_MMBTU, rel=1e-12)  # -10.612 t
+                   ("CREDIT", _gas_record(-300, "2025-02-01", "2025-02-28")),
+                   ("OIL", _gas_record(1000, "2025-01-01", "2025-01-31", fuel="kerosene")))
+    result = _run(store)
+    (item,) = _negative_items(result)
+    assert item["key"] == "stationary:Natural Gas" and item["category"] == "stationary_combustion"
+    lines = {ln["key"]: ln for ln in result["categories"]["stationary_combustion"]["lines"]}
+    assert set(lines) == {"Kerosene"}
+    assert lines["Kerosene"]["mass_t"]["CO2"] > 0
+    assert GAS_KC not in {k for k, ln in _by_key(result).items() if ln["step1"]["rows"]}
+
+
+def test_stationary_net_of_exactly_zero_shows_no_figure_either() -> None:
+    store = _store(("JAN", _gas_record(500, "2025-01-01", "2025-01-31")),
+                   ("CREDIT", _gas_record(-500, "2025-02-01", "2025-02-28")))
+    result = _run(store)
+    assert [i["key"] for i in _negative_items(result)] == ["stationary:Natural Gas"]
+    assert result["categories"]["stationary_combustion"] is None
+
+
+def test_electricity_credits_beyond_the_bills_never_break_the_recalculation() -> None:
+    """10 + -30 MWh at Kansas City: no figure, no 500. St Louis (20 MWh) still counts."""
+
+    from backend.tests.services.test_calculation_lines import _elec
+    store = FakeStore()
+    store.add_document("E1", "CT-S2-ELEC", [_elec(10, "Kansas City Plant", "2025-01-01", "2025-01-31")])
+    store.add_document("E2", "CT-S2-ELEC", [_elec(-30, "Kansas City Plant", "2025-02-01", "2025-02-28")])
+    store.add_document("E3", "CT-S2-ELEC", [_elec(20, "St Louis Plant", "2025-01-01", "2025-01-31")])
+    result = _run(store, grid_regions={"Kansas City Plant": "NYUP", "St Louis Plant": "RFCE"})
+    (item,) = _negative_items(result)
+    assert item["category"] == "purchased_electricity" and "Kansas City Plant" in item["message"]
+    location = result["categories"]["purchased_electricity_location_based"]
+    assert [ln["key"] for ln in location["lines"]] == ["St Louis Plant"]
+    only_credit = FakeStore()
+    only_credit.add_document("E2", "CT-S2-ELEC", [_elec(-30, "Kansas City Plant", "2025-02-01", "2025-02-28")])
+    alone = _run(only_credit, grid_regions={"Kansas City Plant": "NYUP"})
+    assert alone["categories"]["purchased_electricity_location_based"] is None and _negative_items(alone)
+    assert alone["categories"]["purchased_electricity_market_based"] is None
+
+
+def test_steam_credits_beyond_the_bills_show_no_figure_and_a_smaller_net_counts_with_the_sign() -> None:
+    from backend.tests.services.test_thermal import _thermal
+    from backend.tests.services.test_engagement_recalculation_service import _engagement, _service
+    broken = FakeStore()
+    broken.add_document("S1", "CT-S2-THERMAL", [_thermal("steam", 900, "MMBtu")])
+    broken.add_document("S2", "CT-S2-THERMAL", [_thermal("steam", -1000, "MMBtu", start="2025-02-01", end="2025-02-28")])
+    result = _service(broken).recalculate(_engagement(), _own)
+    (item,) = _negative_items(result)
+    assert item["category"] == "purchased_steam" and "Facility C" in item["message"]
+    assert result["categories"].get("purchased_steam_location_based") is None
+
+    net = FakeStore()
+    net.add_document("S1", "CT-S2-THERMAL", [_thermal("steam", 900, "MMBtu")])
+    net.add_document("S2", "CT-S2-THERMAL", [_thermal("steam", -100, "MMBtu", start="2025-02-01", end="2025-02-28")])
+    counted = _service(net).recalculate(_engagement(), _own)
+    assert _negative_items(counted) == []
+    (entry,) = counted["categories"]["purchased_steam_location_based"]["details"]["inputs"]
+    assert entry["quantity"] == 800  # 900 - 100 MMBtu
 
 
 def test_a_reviewer_may_edit_a_record_to_a_negative_and_the_sum_follows() -> None:

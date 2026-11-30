@@ -266,7 +266,7 @@ def test_a_value_that_would_reach_the_arithmetic_is_checked_first(act_as, rows: 
                      f"{BASE}/{key}/inputs/activity.total/{row}/recomputed"):
             for value in (0, -1, -0.0, "0", "-5", "NaN", "nan", "Infinity", "-inf"):
                 if path.endswith(f"/{row}/recomputed") and value in (-1, "-5"):
-                    continue  # BE-11k: one record of Step 1 may be negative (a credit); see below
+                    continue  # BE-11k: one record of Step 1 may be negative (a credit); see the test after this one
                 bad = client.post(path, json={"action": "edit", "value": value, "unit": "x", "reason": "r"})
                 assert bad.status_code == 422, (path, value)
                 assert ("above 0" in bad.json()["detail"] or "between" in bad.json()["detail"]
@@ -284,6 +284,31 @@ def test_a_value_that_would_reach_the_arithmetic_is_checked_first(act_as, rows: 
         # the company's side is never an operand: a company that reported 0 can be recorded as such
         company = client.post(f"{BASE}/{key}/inputs/activity.total/company", json={"action": "edit", "value": 0})
         assert company.status_code == 200, company.text
+
+
+def test_a_step1_record_may_be_edited_to_a_negative_value_but_not_the_total(  # noqa: ANN001
+        act_as, rows: Rows, wired: FakeStore) -> None:  # noqa: F811
+    """BE-11k: a credit or a correction is a negative record (operator "-"). Zero is still refused, and so is an
+    edit that leaves the line's net at 0 or below (nothing is written)."""
+
+    from backend.tests.services.test_engagement_recalculation_service import _elec
+    wired.add_document("BILL-B", "CT-S2-ELEC", [_elec(800, "Facility A", "Albany, NY")], org_id=str(ORG_A))
+    act_as("org_member", ORG_A)
+    with TestClient(app) as client:
+        key, t = trace_of(client)
+        unit = t["inputs"]["activity.total"]["recomputed"]["unit"]
+        small = next(r["id"] for r in t["inputs"]["activity.total"]["rows"] if r["recomputed"]["value"] == 800)
+        big = next(r["id"] for r in t["inputs"]["activity.total"]["rows"] if r["recomputed"]["value"] == 1200)
+        body = {"action": "edit", "unit": unit, "reason": "Credit note"}
+        ok = client.post(f"{BASE}/{key}/inputs/activity.total/{small}/recomputed", json={**body, "value": -5})
+        assert ok.status_code == 200, ok.text  # 1,200 - 5 = 1,195 MWh
+        zero = client.post(f"{BASE}/{key}/inputs/activity.total/{big}/recomputed", json={**body, "value": 0})
+        assert zero.status_code == 422 and "not 0" in zero.json()["detail"]
+        total = client.post(f"{BASE}/{key}/inputs/activity.total/recomputed", json={**body, "value": -5})
+        assert total.status_code == 422 and "above 0" in total.json()["detail"]
+        events = len(rows.events)
+        net_zero = client.post(f"{BASE}/{key}/inputs/activity.total/{big}/recomputed", json={**body, "value": -900})
+        assert net_zero.status_code == 409 and len(rows.events) == events  # -900 - 5 < 0: refused, nothing written
 
 
 def test_a_hand_written_row_that_slips_past_the_checks_never_reaches_a_total(act_as, rows: Rows) -> None:  # noqa: ANN001

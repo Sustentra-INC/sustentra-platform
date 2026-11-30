@@ -193,7 +193,7 @@ def test_a_thermal_bill_outside_the_reporting_period_still_counts_as_accepted() 
     result = _service(store).recalculate(_engagement(), _own)
     assert result["excluded"] == []
     (line,) = result["categories"]["purchased_steam_location_based"]["lines"]
-    assert line["quantity"]["value"] == 900 if "quantity" in line else True
+    assert result["categories"]["purchased_steam_location_based"]["total_co2e"] == pytest.approx(59.7583125, rel=1e-12)  # 900 MMBtu, Hub Table 7
 
 
 COMBINED_BILL = """Metro District Energy

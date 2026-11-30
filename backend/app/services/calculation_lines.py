@@ -962,7 +962,7 @@ def _months(first: date, last: date) -> list[tuple[int, int]]:
 
 
 def month_coverage(period: tuple[date | None, date | None], values: list[Covered]) -> list[dict[str, Any]]:
-    """Per month of the reporting period (else the months the values span): counted when
+    """Display only (BE-11k): feeds no total. Per month of the reporting period (else the months the values span): counted when
     accepted values cover all its days, counted in part when they cover some, not reviewed
     when a document covers it but no accepted value does, no document otherwise. A value's
     quantity is spread evenly over its service period's days."""
