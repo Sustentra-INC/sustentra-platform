@@ -184,14 +184,26 @@ def test_values_that_follow_a_methodology_decision_are_marked() -> None:
     marks = {k: v.get("depends_on") for k, v in trace["inputs"].items()}
     for gas in ORDER:
         assert marks[f"ef.{gas}"] == ["ef_source"]
-        assert marks[f"ef2.{gas}"] == ["method", "ef_source"]
+        assert marks[f"ef2.{gas}"] == ["ef_source"]
         assert marks[f"gwp.{gas}"] == ["gwp_set"]
     assert marks["share"] == ["share"]
     for plain in ("activity.total", "unit_conversion", "hhv", "cc", "co2_per_c", "fuel_to_kg"):
         assert marks[plain] is None  # not a Methodology value
-    assert [c["depends_on"] for c in trace["choices"]] == [["method"]] * len(trace["choices"])
+    # only the calculation method is a Methodology decision; the equation of a gas is a per-line choice
+    assert {c["id"]: c.get("depends_on") for c in trace["choices"]} == {
+        "method": ["method"], "equation:CO2": None, "equation:CH4": None, "equation:N2O": None}
     assert {c["id"] for c in trace["choices"]} == {"method", "equation:CO2", "equation:CH4", "equation:N2O"}
     jsonschema.validate(trace, SCHEMA)
+
+
+def test_a_reviewer_entered_ef_is_no_longer_a_methodology_value() -> None:
+    from backend.tests.services.calc_trace.test_calc_trace_decisions import event
+
+    edited = event(COAL, "input|ef.CO2|recomputed", "edited", 100.0, "kg/short_ton")
+    trace = line_of(worked(coal_store(), COAL, [edited]), COAL)["trace"]
+    assert trace["inputs"]["ef.CO2"]["recomputed"]["source"]["kind"] == "entered"
+    assert "depends_on" not in trace["inputs"]["ef.CO2"]
+    assert trace["inputs"]["ef.CH4"]["depends_on"] == ["ef_source"]  # the others still follow the source
 
 
 def test_the_share_operand_of_the_new_blocks_points_at_the_marked_input() -> None:
@@ -235,6 +247,17 @@ def test_a_biogenic_co2_term_stays_zero() -> None:
     total_terms = blocks["results.gas_total"]["recomputed"]["terms"]
     assert total_terms[-1]["operand"]["value"] == 0.0
     assert _value(blocks["results.gas_total"]) == pytest.approx(line["results"]["total_co2e_t"], rel=1e-9)
+    # the CO2 mass block matches share_adjusted.mass_t.CO2 (0): biogenic mass is never ordinary CO2 mass
+    mass_block = blocks["results.gas.CO2.mass"]
+    assert _value(mass_block) == 0.0 == line["results"]["share_adjusted"]["mass_t"]["CO2"]
+    assert mass_block["recomputed"]["terms"][0]["operand"]["value"] == 0.0
+    bio = blocks["results.gas.CO2.biogenic"]
+    assert bio["display_name"] == "Biogenic CO₂ (mt) (share-adjusted)"
+    assert _value(bio) == pytest.approx(820.0, rel=1e-12)  # 1,640 t at 50%
+    assert _value(bio) == line["results"]["share_adjusted"]["biogenic_co2_t"]
+    assert bio["columns"][-1]["is_result"] and bio["columns"][-1]["display_unit"] == "mt"
+    assert [b for b in blocks if b.startswith("results.gas.CO2")] == [
+        "results.gas.CO2.mass", "results.gas.CO2.co2e", "results.gas.CO2.biogenic"]
     shaped = line["results"]["share_adjusted"]
     assert shaped["mass_t"]["CO2"] == 0.0 and shaped["co2e_t"]["CO2"] == 0.0
     assert shaped["biogenic_co2_t"] == pytest.approx(1640.0 / 2, rel=1e-12)  # reported apart, after the share
@@ -301,6 +324,18 @@ def test_complete_is_idempotent_and_never_duplicates_blocks() -> None:
     assert trace.to_dict() == first
     ids = [b["id"] for s in first["steps"] for b in s["blocks"]]
     assert len(ids) == len(set(ids))
+
+
+def test_a_panel_shape_failure_never_breaks_the_trace(monkeypatch: pytest.MonkeyPatch) -> None:
+    def boom(*_: Any) -> None:
+        raise RuntimeError("boom")
+
+    line = line_of(run(propane_store()), PROPANE)
+    monkeypatch.setattr(panel_shape, "complete", boom)
+    from backend.app.services.calc_trace import build_trace
+    trace = build_trace("stationary", line)
+    assert trace is not None and trace["result"]["recomputed"] == line["results"]["total_co2e_t"]
+    assert "display_unit" not in trace["result"]
 
 
 def test_a_trace_that_cannot_add_the_shape_is_left_as_built() -> None:
