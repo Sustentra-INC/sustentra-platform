@@ -280,7 +280,7 @@ def test_an_event_that_commits_late_with_an_old_timestamp_is_still_counted(
     assert second.json()["doneAt"] > first["doneAt"] and len(events()) == 2
 
 
-async def _raw_post(url: str, token: str | None, content: bytes) -> Any:
+async def _raw_post(url: str, token: str | None, content: Any) -> Any:
     from backend.app.core import db
     from backend.app.services.sessions import SESSION_COOKIE
     from backend.tests.db.test_client_portal import APP_URL, ORIGIN, _app, httpx
@@ -305,4 +305,23 @@ def test_the_body_is_read_after_the_denial(scene: tuple[str, dict[str, str], str
     assert asyncio.run(_raw_post(url, None, b"{not json")).status_code == 401
     garbled = asyncio.run(_raw_post(url, token, b"{not json"))
     assert (garbled.status_code, garbled.json()) == (422, {"detail": "invalid_body"})
+    assert events() == []
+
+
+def test_an_oversize_body_is_413_declared_or_chunked(scene: tuple[str, dict[str, str], str]) -> None:
+    import asyncio
+
+    engagement, _ids, token = scene
+    url = f"{PORTAL}/engagements/{engagement}/done"
+    big = b'{"note": "' + b"x" * (17 * 1024) + b'"}'
+    declared = asyncio.run(_raw_post(url, token, big))  # httpx sends a Content-Length
+    assert (declared.status_code, declared.json()) == (413, {"detail": "body_too_large"})
+
+    async def chunks() -> Any:  # no Content-Length: sent chunked
+        for _ in range(40):
+            yield b"x" * 1024
+
+    chunked = asyncio.run(_raw_post(url, token, chunks()))
+    assert (chunked.status_code, chunked.json()) == (413, {"detail": "body_too_large"})
+    assert asyncio.run(_raw_post(url, "a_member", big)).status_code == 404  # the denial still comes first
     assert events() == []

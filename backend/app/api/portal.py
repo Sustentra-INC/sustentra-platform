@@ -45,6 +45,7 @@ register_coded_errors(__name__)
 router = APIRouter(prefix="/v1/portal", tags=["client-portal"])
 
 MAX_UPLOAD_FILES = 10
+MAX_DONE_BODY = 16 * 1024  # bytes: a 2000-character note is at most 8 KB in UTF-8
 
 
 async def portal_user(user: CurrentUser = Depends(get_current_user)) -> CurrentUser:
@@ -326,7 +327,14 @@ def _upload_id(value: str | None) -> str | None:
 
 # --- the "Done" button (BE-8b) -----------------------------------------------------------------
 async def _json_body(request: Request) -> Any:
-    raw = await request.body()
+    declared = request.headers.get("content-length", "")
+    if declared.isdigit() and int(declared) > MAX_DONE_BODY:
+        raise HTTPException(status_code=413, detail="body_too_large")
+    raw = b""
+    async for chunk in request.stream():  # a chunked body has no Content-Length: stop reading at the cap
+        raw += chunk
+        if len(raw) > MAX_DONE_BODY:
+            raise HTTPException(status_code=413, detail="body_too_large")
     if not raw.strip():
         return None
     if "json" not in request.headers.get("content-type", "").lower():

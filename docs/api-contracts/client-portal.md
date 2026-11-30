@@ -165,7 +165,7 @@ Response `200`:
 
 **Idempotent.** A repeat within 10 minutes of the last Done, with no new upload and no new reply since, answers `200` with the **same** body and writes nothing (a double click notifies the team once). New files or replies make a new Done (new `doneAt`, counts of the new ones only). After 10 minutes with nothing new, a press is a new Done with zero counts.
 
-Errors: `404 engagement_not_found` (also for a revoked client), `404 not_found` (a team user), `409 engagement_archived`, `422 note_too_long` (over 2000 characters), `422 invalid_note` (not text, or holds a NUL character), `422 invalid_body` (the body is not a JSON object, or not valid JSON), `415 unsupported_type` (a body that is not JSON), `429 too_many_requests` (more than 20 recorded Dones per client per hour, all engagements together; has a `Retry-After` header in seconds; a repeat answered as above does not count).
+Errors: `404 engagement_not_found` (also for a revoked client), `404 not_found` (a team user), `409 engagement_archived`, `422 note_too_long` (over 2000 characters), `422 invalid_note` (not text, or holds a NUL character), `422 invalid_body` (the body is not a JSON object, or not valid JSON), `415 unsupported_type` (a body that is not JSON), `413 body_too_large` (the body is over 16 KB, whether or not it declares its length), `429 too_many_requests` (more than 20 recorded Dones per client per hour, all engagements together; has a `Retry-After` header in seconds; a repeat answered as above does not count).
 
 Side effects: a row in `client_done_events`; audit `client_done` (`done_id`, `upload_count`, `reply_count`; no note; none for a repeat); the BE-10 notification hook is called with kind `client_done` (once per recorded Done).
 
