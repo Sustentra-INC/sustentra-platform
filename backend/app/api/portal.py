@@ -114,10 +114,17 @@ async def add_reply(
             raise PortalError(409, "request_withdrawn")
         sent_files = [u for u in files or [] if u.filename or u.size]
         await _refuse_macros(sent_files, int(request.app.state.max_upload_bytes))
-        if sent_files:  # reply files share the client's 50-an-hour budget with general uploads
+        replay = False
+        if idempotency_key is not None:  # a replayed submit returns the earlier reply: no budget check, none used
+            key = rr.replies.clean_idempotency_key(idempotency_key)
+            await rr.replies.lock_submission(db, engagement, user, key)
+            replay = await rr.replies.existing_reply(db, engagement, user, key, ask_id) is not None
+        if sent_files and not replay:  # reply files share the client's 50-an-hour budget with general uploads
             await portal.check_upload_rate(db, user, len(sent_files))
     except PortalError as exc:
         raise portal.http_error(exc) from exc
+    except rr.replies.ReplyError as exc:
+        raise rr._fail(exc) from exc
     except UploadRejected as exc:
         raise HTTPException(status_code=exc.status, detail=exc.code) from exc
     reply = await rr.create_reply(engagement_id, ask_id, request, response, body, files, idempotency_key, user, db)

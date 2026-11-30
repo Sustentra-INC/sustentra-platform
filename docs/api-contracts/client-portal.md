@@ -112,7 +112,7 @@ Multipart form: `body` (text), `files` (0 to 10). Optional header `Idempotency-K
 
 Response `201` (`200` for a repeated key): one reply object as in the thread, with `kind: "client"` and `mine: true`.
 
-Errors: `404 engagement_not_found`, `404 request_not_found` (draft or unknown), `409 request_withdrawn` (the request was withdrawn), `409 engagement_archived`, `409 idempotency_key_reused`, `413 file_too_large`, `415 unsupported_type` (also for macro-enabled Office files), `422 invalid_body`, `empty_reply`, `too_many_files`, `empty_file`, `invalid_file_name`, `invalid_idempotency_key`, `429 too_many_uploads` (the shared 50-files-per-hour budget; `Retry-After` in seconds). A resolved request still takes a reply.
+Errors: `404 engagement_not_found`, `404 request_not_found` (draft or unknown), `409 request_withdrawn` (the request was withdrawn), `409 engagement_archived`, `409 idempotency_key_reused`, `413 file_too_large`, `415 unsupported_type` (also for macro-enabled Office files), `422 invalid_body`, `empty_reply`, `too_many_files`, `empty_file`, `invalid_file_name`, `invalid_idempotency_key`, `429 too_many_uploads` (the shared 50-files-per-hour budget; `Retry-After` in seconds); a replay with the same `Idempotency-Key` returns the first reply with `200` before this check, and uses no budget). A resolved request still takes a reply.
 
 Side effects: audit `client_reply_added` (`ask_id`, `reply_id`, `file_count`; none for a repeated key). The notification hook for BE-10 is called here.
 

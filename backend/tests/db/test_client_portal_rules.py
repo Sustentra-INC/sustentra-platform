@@ -349,3 +349,24 @@ def test_the_team_engagement_list_ignores_a_client_membership_row_and_unknown_ro
          ORG_A, uuid.UUID(engagement), A_MEMBER)
     assert req("GET", "/api/v1/engagements", "a_member").json()["items"] == []
     assert [e["id"] for e in req("GET", "/api/v1/engagements", "a_admin").json()["items"]] == [engagement]
+
+
+def test_a_replayed_reply_at_the_limit_returns_the_first_reply_and_uses_no_budget() -> None:
+    engagement, ids = engagement_with_contacts()
+    raise_and_send(engagement, "ASK-1")
+    token = invited_client(engagement, ids[DANA["email"]])
+    url = f"{PORTAL}/engagements/{engagement}/requests/ASK-1/replies"
+    key = {"Idempotency-Key": str(uuid.uuid4())}
+    first = req("POST", url, token, data={"body": "here"}, files=[pdf_file("one.pdf")], headers=key)
+    assert first.status_code == 201, first.text
+    for batch in range(4):
+        assert req("POST", f"{PORTAL}/engagements/{engagement}/uploads", token,
+                   files=[pdf_file(f"u{batch}-{i}.pdf") for i in range(10)]).status_code == 201
+    assert reply_with(engagement, token, 9, "fill").status_code == 201  # 1 + 40 + 9 = 50: the budget is spent
+    assert reply_with(engagement, token, 1, "over").status_code == 429
+    again = req("POST", url, token, data={"body": "here"}, files=[pdf_file("one.pdf")], headers=key)
+    assert (again.status_code, again.json()["id"]) == (200, first.json()["id"])  # not a 429
+    assert audit_count("client_reply_added") == 2  # the replay wrote nothing and counted nothing
+    other = req("POST", f"{PORTAL}/engagements/{engagement}/requests/ASK-1/replies", token, data={"body": "x"},
+                files=[pdf_file("two.pdf")], headers={"Idempotency-Key": str(uuid.uuid4())})
+    assert other.status_code == 429  # a new key still meets the limit
