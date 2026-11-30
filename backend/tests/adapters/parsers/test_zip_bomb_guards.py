@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import io
-import time
 import tracemalloc
 import zipfile
 from pathlib import Path
@@ -309,7 +308,7 @@ def test_a_pretty_printed_real_sheet_with_many_known_elements_still_parses(tmp_p
     _check_workbook_budget(path.read_bytes())
 
 
-# --- every part is scanned, and a hard-limited child process is the backstop ---------------------------------
+# --- every entry is scanned, whatever it is called ------------------------------------------------------------
 
 def _xlsx_with_parts(tmp_path: Path, parts: dict, name: str) -> Path:
     path = tmp_path / name
@@ -366,69 +365,6 @@ def test_every_xml_part_gets_the_same_scan(tmp_path: Path) -> None:
         _check_workbook_budget(path.read_bytes())
 
 
-def test_the_child_process_backstop_stops_a_parse_the_scan_would_have_refused(tmp_path: Path, monkeypatch) -> None:
-    """Switch the scan off: openpyxl now really tries to load 12.9M unknown elements in the child, which dies at its
-    memory limit (Linux, RLIMIT_AS) or at the wall-clock limit (elsewhere) and is answered as too large."""
-
-    import sys
-
-    from backend.app.adapters.parsers import excel_parser
-
-    openpyxl = pytest.importorskip("openpyxl")
-    real = tmp_path / "base.xlsx"
-    workbook = openpyxl.Workbook()
-    workbook.active.append(["a", 1])
-    workbook.save(real)
-    path = tmp_path / "backstop.xlsx"  # a real workbook whose styles part is swapped for the bomb
-    with zipfile.ZipFile(real) as source, zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as target:
-        for info in source.infolist():
-            if info.filename != "xl/styles.xml":
-                target.writestr(info.filename, source.read(info))
-        with target.open("xl/styles.xml", "w", force_zip64=True) as handle:
-            for chunk in _repeat('<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="1"><font>',
-                                 "<b/>", 12_900_000, "</font></fonts></styleSheet>"):
-                handle.write(chunk.encode())
-    monkeypatch.setattr(excel_parser, "_check_workbook_budget", lambda data: None)
-    if sys.platform != "linux":
-        monkeypatch.setattr(excel_parser, "CHILD_TIMEOUT_SECONDS", 3)  # RLIMIT_AS is not enforced here
-    started = time.perf_counter()
-    output = ExcelParser().parse(path, "DOC-1", "RUN-1")
-    elapsed = time.perf_counter() - started
-    assert output["status"] == "failed" and output["warnings"][0]["code"] == "workbook_too_large"
-    assert elapsed < 30
-
-
-def test_a_real_workbook_goes_through_the_child_and_comes_back_whole(tmp_path: Path) -> None:
-    openpyxl = pytest.importorskip("openpyxl")
-    workbook = openpyxl.Workbook()
-    workbook.active.title = "Bills"
-    workbook.active.append(["Fuel", "Quantity"])
-    workbook.active.append(["Natural gas", 28100.5])
-    path = tmp_path / "real.xlsx"
-    workbook.save(path)
-    via_child = ExcelParser().parse(path, "DOC-1", "RUN-1")
-    in_process = ExcelParser().parse_in_process(path, "DOC-1", "RUN-1")
-    assert via_child["status"] == "parsed"
-    assert {**via_child, "created_at": None} == {**in_process, "created_at": None}
-
-
-def test_the_child_adds_a_fraction_of_a_second_per_workbook(tmp_path: Path) -> None:
-    openpyxl = pytest.importorskip("openpyxl")
-    workbook = openpyxl.Workbook()
-    workbook.active.append(["a", 1])
-    path = tmp_path / "small.xlsx"
-    workbook.save(path)
-    ExcelParser().parse(path, "DOC-1", "RUN-1")  # warm the file cache
-    started = time.perf_counter()
-    ExcelParser().parse(path, "DOC-1", "RUN-1")
-    isolated = time.perf_counter() - started
-    started = time.perf_counter()
-    ExcelParser().parse_in_process(path, "DOC-1", "RUN-1")
-    in_process = time.perf_counter() - started
-    print(f"child adds {isolated - in_process:.2f}s")
-    assert isolated - in_process < 3
-
-
 def test_docx_with_millions_of_empty_runs_is_refused_with_bounded_memory(tmp_path: Path) -> None:
     path = tmp_path / "runs.docx"
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
@@ -448,3 +384,109 @@ def test_docx_with_millions_of_empty_runs_is_refused_with_bounded_memory(tmp_pat
         archive.writestr("word/document.xml", f"<w:document {NS}><w:body><w:p>" + "<w:r/>" * 1_200_000 + "</w:p></w:body></w:document>")
     with pytest.raises(DocxError, match="too large"):  # under the byte budget, over the element cap
         docx_text(small)
+
+
+def _rename_sheet(tmp_path: Path, new_name: str, name: str, extra_content_types: str = "") -> Path:
+    """A real workbook whose worksheet part is replaced by the one-huge-row bomb under ``new_name``; the workbook
+    relationships point at ``new_name`` as the worksheet."""
+
+    openpyxl = pytest.importorskip("openpyxl")
+    base = tmp_path / f"base-{name}"
+    workbook = openpyxl.Workbook()
+    workbook.active.append(["a", 1])
+    workbook.save(base)
+    path = tmp_path / name
+    with zipfile.ZipFile(base) as source, zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as target:
+        for info in source.infolist():
+            data = source.read(info)
+            if info.filename == "xl/worksheets/sheet1.xml":
+                continue
+            if info.filename == "xl/_rels/workbook.xml.rels":
+                data = data.replace(b"/xl/worksheets/sheet1.xml", f"/{new_name}".encode()).replace(
+                    b"worksheets/sheet1.xml", new_name.removeprefix("xl/").encode())
+            if info.filename == "[Content_Types].xml" and extra_content_types:
+                data = data.replace(b"</Types>", extra_content_types.encode() + b"</Types>")
+            target.writestr(info.filename, data)
+        with target.open(new_name, "w", force_zip64=True) as handle:
+            for chunk in _one_huge_row(30):
+                handle.write(chunk.encode())
+    return path
+
+
+@pytest.mark.parametrize("new_name,extra", [
+    ("xl/worksheets/sheet1.dat", ""),
+    ("xl/worksheets/sheet1", ""),
+    ("xl/pivotCache/pivotCacheRecords9.xml", ""),
+    ("xl/media/sheet1.png", '<Default Extension="png" ContentType="image/png"/>'),
+])
+def test_a_renamed_worksheet_is_still_scanned_as_one(tmp_path: Path, new_name: str, extra: str) -> None:
+    path = _rename_sheet(tmp_path, new_name, "renamed.xlsx", extra)
+    assert path.stat().st_size < 400 * 1024
+    output = ExcelParser().parse(path, "DOC-1", "RUN-1")
+    assert output["status"] == "failed" and output["warnings"][0]["code"] == "workbook_too_large"
+    with pytest.raises(UnreadableContent, match="too large"):  # the /content viewer runs the same scan
+        document_content(path, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+def test_an_unreferenced_entry_with_any_name_is_scanned_too(tmp_path: Path) -> None:
+    from backend.app.adapters.parsers.excel_parser import WorkbookTooLarge, WorkbookUnsafe, _check_workbook_budget
+
+    bomb = _xlsx_with_parts(tmp_path, {"customXml/item1.dat": _repeat("<a>", "<b/>", 2_000_000, "</a>")}, "u.xlsx")
+    with pytest.raises(WorkbookTooLarge):
+        _check_workbook_budget(bomb.read_bytes())
+    junk = _xlsx_with_parts(tmp_path, {"xl/worksheets/sheet9.xml": ["\x00\x01 not xml at all"]}, "j.xlsx")
+    with pytest.raises(WorkbookUnsafe):
+        _check_workbook_budget(junk.read_bytes())
+    disguised = tmp_path / "d.xlsx"  # image content type on an entry that is really XML text, never referenced
+    with zipfile.ZipFile(disguised, "w") as archive:
+        archive.writestr("[Content_Types].xml", '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="png" ContentType="image/png"/></Types>')
+        archive.writestr("xl/media/x.png", "<a>" + "<b/>" * 1_200_000 + "</a>")
+    _check_workbook_budget(disguised.read_bytes())  # exempt as media: sized, not scanned, and never read as a part
+
+
+def test_real_binary_entries_and_workbooks_with_extras_still_pass(tmp_path: Path) -> None:
+    from backend.app.adapters.parsers.excel_parser import _check_workbook_budget
+
+    path = tmp_path / "extras.xlsx"
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("[Content_Types].xml",
+                         '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="png" ContentType="image/png"/>'
+                         '<Default Extension="jpeg" ContentType="image/jpeg"/><Default Extension="bin" '
+                         'ContentType="application/vnd.ms-office.vbaProject"/></Types>')
+        archive.writestr("xl/workbook.xml", "<workbook/>")
+        archive.writestr("xl/media/image1.png", b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 400)
+        archive.writestr("docProps/thumbnail.jpeg", b"\xff\xd8\xff" + bytes(range(256)) * 50)
+        archive.writestr("xl/vbaProject.bin", bytes(range(256)) * 1000)
+        archive.writestr("xl/printerSettings/printerSettings1.bin", b"\x00\x01\x02" * 100)
+    _check_workbook_budget(path.read_bytes())
+
+
+def test_a_relationship_cannot_turn_an_exempt_binary_into_a_part_openpyxl_reads(tmp_path: Path) -> None:
+    from backend.app.adapters.parsers.excel_parser import WorkbookUnsafe, _check_workbook_budget
+
+    path = tmp_path / "rel.xlsx"
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("[Content_Types].xml", '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="bin" ContentType="application/octet-stream"/></Types>')
+        archive.writestr("xl/_rels/workbook.xml.rels",
+                         '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                         '<Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" '
+                         'Target="worksheets/sheet1.bin"/></Relationships>')
+        archive.writestr("xl/worksheets/sheet1.bin", b"\x00\x01\x02 not xml")
+    with pytest.raises(WorkbookUnsafe):  # a .bin named as a worksheet is not exempt: it is scanned, and is not XML
+        _check_workbook_budget(path.read_bytes())
+
+
+def test_docx_every_entry_is_scanned_not_only_the_parts_read(tmp_path: Path) -> None:
+    path = tmp_path / "extra.docx"
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("word/document.xml", f"<w:document {NS}><w:body><w:p><w:r><w:t>Bill</w:t></w:r></w:p></w:body></w:document>")
+        archive.writestr("customXml/item1.dat", "<a>" + "<b/>" * 1_200_000 + "</a>")
+    with pytest.raises(DocxError, match="too large"):
+        docx_text(path)
+    ok = tmp_path / "ok.docx"
+    with zipfile.ZipFile(ok, "w") as archive:
+        archive.writestr("[Content_Types].xml", '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="png" ContentType="image/png"/></Types>')
+        archive.writestr("word/document.xml", f"<w:document {NS}><w:body><w:p><w:r><w:t>Bill</w:t></w:r></w:p></w:body></w:document>")
+        archive.writestr("word/media/image1.png", b"\x89PNG" + bytes(range(256)) * 100)
+        archive.writestr("word/embeddings/oleObject1.bin", b"\x00\x01" * 1000)
+    assert docx_text(ok) == "Bill"

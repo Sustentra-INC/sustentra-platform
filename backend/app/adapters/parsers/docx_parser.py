@@ -13,7 +13,6 @@ header-part zip bomb is small on disk and huge once inflated), and refused unrea
 
 from __future__ import annotations
 
-import io
 import zipfile
 from pathlib import Path
 from xml.etree import ElementTree
@@ -22,6 +21,7 @@ from backend.app.adapters.parsers.base import build_failed_parser_output, build_
 from backend.app.adapters.parsers.zip_budget import (
     ArchiveTooLarge,
     ArchiveUnsafe,
+    PackageMap,
     check_budget,
     read_bounded,
     scan_part,
@@ -32,6 +32,9 @@ PARSER_NAME = "docx_parser"
 _W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 _MAX_PART_BYTES = 8 * 1024 * 1024
 MAX_DOCX_TEXT_BYTES = 10 * 1024 * 1024  # uncompressed body, header and footer parts together
+_MAX_XML_TOTAL_BYTES = 64 * 1024 * 1024  # every XML entry together, read or not
+_MAX_BINARY_PART_BYTES = 25 * 1024 * 1024
+_MAX_BINARY_TOTAL_BYTES = 128 * 1024 * 1024
 _MAX_ELEMENTS = 1_000_000  # per part: about 100 MB once ElementTree holds them
 _MAX_HEADER_FOOTER_PARTS = 200  # three of each per section; the byte budget is what stops a bomb
 
@@ -44,6 +47,29 @@ def _is_read_part(name: str) -> bool:
     return name == "word/document.xml" or (name.startswith(("word/header", "word/footer")) and name.endswith(".xml"))
 
 
+def _scan_every_entry(archive: zipfile.ZipFile) -> None:
+    """Every entry, whatever its name, is size-budgeted and scanned as XML (ElementTree keeps every element, so
+    their number is bounded first); only clearly binary entries (media, fonts, .bin) are budgeted by size alone."""
+
+    package = PackageMap(archive)
+    xml_total = 0
+    binary_total = 0
+    for info in archive.infolist():
+        name = info.filename
+        if info.is_dir() or name == "[Content_Types].xml" or name.endswith(".rels"):
+            continue
+        if package.exempt(name):
+            binary_total += info.file_size
+            if info.file_size > _MAX_BINARY_PART_BYTES or binary_total > _MAX_BINARY_TOTAL_BYTES:
+                raise ArchiveTooLarge("A part of the file is too large to read.")
+            continue
+        xml_total += info.file_size
+        if info.file_size > _MAX_PART_BYTES or xml_total > _MAX_XML_TOTAL_BYTES:
+            raise ArchiveTooLarge("A part of the file is too large to read.")
+        with archive.open(info) as stream:
+            scan_part(stream, max_elements=_MAX_ELEMENTS, strict=True)
+
+
 def _read_part(archive: zipfile.ZipFile, name: str) -> bytes | None:
     try:
         info = archive.getinfo(name)
@@ -52,7 +78,6 @@ def _read_part(archive: zipfile.ZipFile, name: str) -> bytes | None:
     data = read_bounded(archive, info, _MAX_PART_BYTES)
     if b"<!DOCTYPE" in data[:4096].upper():
         raise DocxError("The Word document declares a DOCTYPE, which is not accepted.")
-    scan_part(io.BytesIO(data), max_elements=_MAX_ELEMENTS)  # ElementTree keeps every element: bound them first
     return data
 
 
@@ -99,6 +124,7 @@ def docx_text(path: Path) -> str:
                 counted=_is_read_part,
                 max_parts=_MAX_HEADER_FOOTER_PARTS + 1,
             )
+            _scan_every_entry(archive)
             names = archive.namelist()
             body = _read_part(archive, "word/document.xml")
             if body is None:
@@ -116,7 +142,7 @@ def docx_text(path: Path) -> str:
                 if part:
                     lines.extend(_lines(part))
     except ArchiveUnsafe as exc:
-        raise DocxError("The Word document contains content that can't be read safely.") from exc
+        raise DocxError("The Word document contains content that can't be read safely (for example a DOCTYPE).") from exc
     except ArchiveTooLarge as exc:
         raise DocxError("The Word document is too large to read.") from exc
     except zipfile.BadZipFile as exc:

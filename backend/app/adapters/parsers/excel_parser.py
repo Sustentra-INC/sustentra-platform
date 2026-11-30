@@ -20,9 +20,10 @@ from pathlib import Path
 from typing import Any
 
 from backend.app.adapters.parsers.zip_budget import (
+    MAX_ARCHIVE_ENTRIES,
     ArchiveTooLarge,
     ArchiveUnsafe,
-    check_budget,
+    PackageMap,
     scan_part,
 )
 from backend.app.adapters.parsers.base import (
@@ -202,13 +203,16 @@ def parser_output_from_sheets(
 
 
 # openpyxl's read-only mode streams worksheets but loads every other XML part whole, and keeps unknown
-# elements. So EVERY xml/rels part is size-budgeted and streamed through ``scan_part`` before openpyxl opens
-# the file; a hard-limited child process (below) is the backstop for anything the scan does not foresee.
+# elements. So EVERY entry of the zip, whatever its name or extension, is size-budgeted and streamed through
+# ``scan_part`` before openpyxl opens the file. Only clearly binary entries (see ``PackageMap.exempt``) are
+# budgeted by size alone.
 _MAX_SHEET_PART_BYTES = 256 * 1024 * 1024  # a worksheet, and all worksheets together
+_MAX_PIVOT_RECORDS_BYTES = 256 * 1024 * 1024  # pivot cache records (not loaded by openpyxl): own total
 _MAX_SHARED_STRINGS_BYTES = 50 * 1024 * 1024
 _MAX_OTHER_PART_BYTES = 4 * 1024 * 1024  # styles, workbook, chartsheets, drawings, charts, themes, rels ...
 _MAX_NON_SHEET_TOTAL_BYTES = 64 * 1024 * 1024
-_NOT_READ = ("xl/pivotCache/pivotCacheRecords",)  # openpyxl's read-only mode never loads these
+_MAX_BINARY_PART_BYTES = 25 * 1024 * 1024  # images, vbaProject.bin, printer settings
+_MAX_BINARY_TOTAL_BYTES = 128 * 1024 * 1024
 
 
 class WorkbookTooLarge(ValueError):
@@ -217,10 +221,6 @@ class WorkbookTooLarge(ValueError):
 
 class WorkbookUnsafe(WorkbookTooLarge):
     """The workbook has content that cannot be read safely (not only a size)."""
-
-
-def _is_sheet(name: str) -> bool:
-    return name.startswith("xl/worksheets/") and name.endswith(".xml")
 
 
 def _check_workbook_budget(data: bytes) -> None:
@@ -232,49 +232,58 @@ def _check_workbook_budget(data: bytes) -> None:
         return  # not a zip: openpyxl names the problem
     with archive:
         try:
-            check_budget(
-                archive,
-                max_part_bytes=_MAX_SHEET_PART_BYTES,
-                max_total_bytes=_MAX_SHEET_PART_BYTES,
-                counted=_is_sheet,
-            )
-            non_sheet_total = 0
+            if len(archive.infolist()) > MAX_ARCHIVE_ENTRIES:
+                raise ArchiveTooLarge("The file holds too many parts to read.")
+            package = PackageMap(archive)
+            kwargs: dict[str, Any] | None
+            totals = {"sheet": 0, "pivot": 0, "other": 0, "binary": 0}
             for info in archive.infolist():
                 name = info.filename
-                if not name.lower().endswith((".xml", ".rels")) or name.startswith(_NOT_READ):
-                    continue
-                if _is_sheet(name):
-                    kwargs: dict[str, Any] = {"row_tag": "row", "cell_tag": "c", "is_sheet": True}
+                if info.is_dir() or name == "[Content_Types].xml" or name.endswith(".rels"):
+                    continue  # the package map scanned these
+                if package.exempt(name):
+                    kind, limit, total_limit, kwargs = "binary", _MAX_BINARY_PART_BYTES, _MAX_BINARY_TOTAL_BYTES, None
                 else:
-                    limit = _MAX_SHARED_STRINGS_BYTES if name == "xl/sharedStrings.xml" else _MAX_OTHER_PART_BYTES
-                    if info.file_size > limit:
-                        raise ArchiveTooLarge("A part of the file is too large to read.")
-                    non_sheet_total += info.file_size
-                    if non_sheet_total > _MAX_NON_SHEET_TOTAL_BYTES:
-                        raise ArchiveTooLarge("The file is too large to read once unpacked.")
-                    kwargs = ({"row_tag": "sst", "cell_tag": "si"} if name == "xl/sharedStrings.xml" else {})
-                with archive.open(info) as stream:
-                    scan_part(stream, **kwargs)
+                    kind = package.kind(name) or "other"
+                    if kind == "sheet":
+                        limit, total_limit = _MAX_SHEET_PART_BYTES, _MAX_SHEET_PART_BYTES
+                        kwargs = {"row_tag": "row", "cell_tag": "c", "is_sheet": True}
+                    elif kind == "pivot":
+                        limit, total_limit = _MAX_PIVOT_RECORDS_BYTES, _MAX_PIVOT_RECORDS_BYTES
+                        kwargs = {"max_elements": 10**12}  # many small records: not held by openpyxl
+                    elif kind == "sst":
+                        limit, total_limit = _MAX_SHARED_STRINGS_BYTES, _MAX_NON_SHEET_TOTAL_BYTES
+                        kwargs = {"row_tag": "sst", "cell_tag": "si"}
+                        kind = "other"
+                    else:
+                        limit, total_limit, kwargs = _MAX_OTHER_PART_BYTES, _MAX_NON_SHEET_TOTAL_BYTES, {}
+                if info.file_size > limit:
+                    raise ArchiveTooLarge("A part of the file is too large to read.")
+                totals[kind] += info.file_size
+                if totals[kind] > total_limit:
+                    raise ArchiveTooLarge("The file is too large to read once unpacked.")
+                if kwargs is not None:
+                    with archive.open(info) as stream:
+                        scan_part(stream, strict=True, **kwargs)
         except ArchiveUnsafe as exc:
             raise WorkbookUnsafe(str(exc)) from exc
         except ArchiveTooLarge as exc:
             raise WorkbookTooLarge(str(exc)) from exc
 
 
-def read_only_workbook(path: Path, *, checked: bool = False) -> Any:
+def read_only_workbook(path: Path) -> Any:
     """openpyxl's read-only, values-only workbook, opened from the file's bytes. The caller
     closes it.
 
     openpyxl refuses a file *name* without an Excel extension (an .xlsx saved as .xls, an
     upload with no extension that its media type routed here); given the bytes, it goes by
-    the contents. ``checked``: the caller already ran ``_check_workbook_budget`` on this file.
+    the contents.
     """
 
     from openpyxl import load_workbook
 
     data = path.read_bytes()
-    if not checked:
-        _check_workbook_budget(data)
+    _check_workbook_budget(data)
     return load_workbook(io.BytesIO(data), data_only=True, read_only=True)
 
 
@@ -307,30 +316,7 @@ class ExcelParser:
                                 "openpyxl is not installed; cannot parse Excel workbook.")
 
         try:
-            _check_workbook_budget(path.read_bytes())
-            if ISOLATE_PARSING:
-                return run_isolated(path, document_id, processing_run_id)
-        except WorkbookUnsafe:
-            return self._failed(document_id, processing_run_id, "workbook_unsafe",
-                                "This workbook contains content that can't be read safely.")
-        except WorkbookTooLarge:
-            return self._failed(document_id, processing_run_id, "workbook_too_large",
-                                "The workbook is too large to read once unpacked.")
-        return self.parse_in_process(path, document_id, processing_run_id, checked=True)
-
-    def _failed(self, document_id: str, processing_run_id: str, code: str, message: str) -> dict:
-        return build_failed_parser_output(
-            document_id=document_id,
-            processing_run_id=processing_run_id,
-            parser_name=self.parser_name,
-            warnings=[build_warning(code, message, severity="error")],
-        )
-
-    def parse_in_process(self, path: Path, document_id: str, processing_run_id: str, *, checked: bool = False) -> dict:
-        """The read itself, in this process. ``parse`` runs it in a child process with a hard memory limit."""
-
-        try:
-            workbook = read_only_workbook(path, checked=checked)
+            workbook = read_only_workbook(path)
         except WorkbookUnsafe:
             return self._failed(document_id, processing_run_id, "workbook_unsafe",
                                 "This workbook contains content that can't be read safely.")
@@ -351,33 +337,10 @@ class ExcelParser:
         finally:
             workbook.close()
 
-
-# Reading a workbook happens in a child process with a hard memory limit and a wall-clock limit. Whatever the
-# scan above did not foresee (openpyxl keeps more than it should) can then only take the child down, never the
-# API or the reader. A child that is killed, runs out of memory or times out is answered as workbook_too_large.
-ISOLATE_PARSING = True
-CHILD_TIMEOUT_SECONDS = 60
-CHILD_MEMORY_BYTES = 512 * 1024 * 1024  # RLIMIT_AS, where the platform enforces it (Linux)
-
-
-def run_isolated(path: Path, document_id: str, processing_run_id: str) -> dict:
-    """``ExcelParser.parse_in_process`` in a child process; the extracted output comes back as JSON."""
-
-    import json
-    import os
-    import subprocess
-    import sys
-
-    command = [sys.executable, "-m", "backend.app.adapters.parsers.excel_child", str(path), document_id,
-               processing_run_id, str(CHILD_MEMORY_BYTES)]
-    env = {"PYTHONPATH": os.pathsep.join(p for p in sys.path if p), "PATH": os.environ.get("PATH", ""),
-           "PYTHONDONTWRITEBYTECODE": "1"}
-    try:
-        done = subprocess.run(command, capture_output=True, env=env, timeout=CHILD_TIMEOUT_SECONDS, check=False)
-        if done.returncode == 0:
-            output = json.loads(done.stdout)
-            if isinstance(output, dict):
-                return output
-    except (subprocess.TimeoutExpired, ValueError, OSError):
-        pass
-    raise WorkbookTooLarge("The workbook could not be read within its memory and time limits.")
+    def _failed(self, document_id: str, processing_run_id: str, code: str, message: str) -> dict:
+        return build_failed_parser_output(
+            document_id=document_id,
+            processing_run_id=processing_run_id,
+            parser_name=self.parser_name,
+            warnings=[build_warning(code, message, severity="error")],
+        )

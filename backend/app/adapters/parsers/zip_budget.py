@@ -12,6 +12,7 @@ Nothing is read or inflated by these checks.
 
 from __future__ import annotations
 
+import posixpath
 import zipfile
 from collections.abc import Callable
 from typing import Any
@@ -87,7 +88,7 @@ _SCAN_FEED = 16 * 1024
 
 
 def scan_part(stream: Any, *, row_tag: str = "", cell_tag: str = "", is_sheet: bool = False,
-              max_elements: int = MAX_OTHER_ELEMENTS) -> None:
+              max_elements: int = MAX_OTHER_ELEMENTS, strict: bool = False) -> None:
     """Stream one XML part through expat and refuse what openpyxl would hold in memory without limit: a row
     over MAX_ROW_CELLS cells, more than MAX_SHEET_ROWS rows, a cell (or shared string) over MAX_CELL_CHARS
     characters, too many elements it keeps whole, long text outside cells, or a single token (tag, attribute)
@@ -165,5 +166,81 @@ def scan_part(stream: Any, *, row_tag: str = "", cell_tag: str = "", is_sheet: b
             if fed - parser.CurrentByteIndex > MAX_PENDING_BYTES:
                 raise ArchiveTooLarge("The workbook has content too large to read.")
         parser.Parse(b"", True)
-    except expat.ExpatError:
+    except expat.ExpatError as exc:
+        if strict:  # an entry that is not well-formed XML is not read at all
+            raise ArchiveUnsafe("This file contains content that can't be read safely.") from exc
         return
+
+
+# --- the package map: what each entry is, from [Content_Types].xml and the .rels files ---------------------------
+
+_TYPES_NS = "{http://schemas.openxmlformats.org/package/2006/content-types}"
+_RELS_NS = "{http://schemas.openxmlformats.org/package/2006/relationships}"
+# Relationship types of parts that are binary by nature, so a relationship to a non-XML entry is fine for them.
+_BINARY_RELATIONSHIPS = frozenset({"image", "vbaProject", "printerSettings", "oleObject", "thumbnail", "font"})
+MAX_PACKAGE_MAP_PART_BYTES = 4 * 1024 * 1024
+
+
+class PackageMap:
+    """What every entry of an Office zip is. Built from ``[Content_Types].xml`` and every ``.rels`` file (each
+    scanned strictly first), so that no entry can hide from the XML scan by being renamed: an entry is exempt from
+    it only when it is clearly binary (``.bin``, or an image or font content type) AND no relationship points at
+    it as anything but a binary part. A relationship that names a worksheet, shared strings or a pivot cache's
+    records decides how that entry is read, whatever the entry is called."""
+
+    def __init__(self, archive: zipfile.ZipFile) -> None:
+        from xml.etree import ElementTree
+
+        self.defaults: dict[str, str] = {}
+        self.overrides: dict[str, str] = {}
+        self.targets: dict[str, set[str]] = {}  # resolved entry name -> relationship types (last path segment)
+        for info in archive.infolist():
+            name = info.filename
+            if name != "[Content_Types].xml" and not name.endswith(".rels"):
+                continue
+            if info.file_size > MAX_PACKAGE_MAP_PART_BYTES:
+                raise ArchiveTooLarge("A part of the file is too large to read.")
+            with archive.open(info) as stream:
+                scan_part(stream, strict=True)
+            try:
+                root = ElementTree.fromstring(read_bounded(archive, info, MAX_PACKAGE_MAP_PART_BYTES))
+            except ElementTree.ParseError as exc:
+                raise ArchiveUnsafe("This file contains content that can't be read safely.") from exc
+            if name == "[Content_Types].xml":
+                for node in root:
+                    if node.tag == f"{_TYPES_NS}Default":
+                        self.defaults[node.get("Extension", "").lower()] = node.get("ContentType", "")
+                    elif node.tag == f"{_TYPES_NS}Override":
+                        self.overrides[node.get("PartName", "").lstrip("/")] = node.get("ContentType", "")
+                continue
+            base = posixpath.dirname(posixpath.dirname(name))  # the part the .rels file belongs to
+            for node in root.iter(f"{_RELS_NS}Relationship"):
+                target = node.get("Target", "")
+                if node.get("TargetMode") == "External" or not target:
+                    continue
+                resolved = target.lstrip("/") if target.startswith("/") else posixpath.normpath(posixpath.join(base, target))
+                self.targets.setdefault(resolved, set()).add(node.get("Type", "").rsplit("/", 1)[-1])
+
+    def content_type(self, name: str) -> str:
+        return self.overrides.get(name) or self.defaults.get(name.rsplit(".", 1)[-1].lower() if "." in name else "", "")
+
+    def kind(self, name: str) -> str:
+        """``sheet``, ``sst`` or ``pivot`` when a relationship (or, failing that, the usual name) says so, else ``""``."""
+
+        types = self.targets.get(name, set())
+        if "worksheet" in types or (not types and name.startswith("xl/worksheets/")):
+            return "sheet"
+        if "sharedStrings" in types or (not types and name == "xl/sharedStrings.xml"):
+            return "sst"
+        if "pivotCacheRecords" in types or (not types and name.startswith("xl/pivotCache/pivotCacheRecords")):
+            return "pivot"
+        return ""
+
+    def exempt(self, name: str) -> bool:
+        """Clearly binary and read only as binary: size-budgeted, not scanned as XML."""
+
+        content_type = self.content_type(name)
+        binary = name.lower().endswith(".bin") or content_type.startswith("image/") or "font" in content_type
+        if not binary:
+            return False
+        return self.targets.get(name, set()) <= _BINARY_RELATIONSHIPS
