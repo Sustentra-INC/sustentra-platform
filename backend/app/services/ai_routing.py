@@ -343,6 +343,7 @@ class AiRouting:
                 verdicts.append(verdict)
                 replayed += 1
                 if verdict.status == "suggested" and verdict.confidence == HIGH:
+                    log.complete()  # decided: a crash between the last commit and complete() is recovered here
                     break
                 continue
             if log is not None and log.closed:  # an earlier pass ended the read (the limit, a failed call)

@@ -632,3 +632,40 @@ def test_the_summary_for_the_api() -> None:
     assert arp.summary([]) is None
     assert store.summaries_by_documents(["DOC-9"])["DOC-9"][0].run_id == "RUN-9"
     assert store.summaries_by_documents(["nope"]) == {}
+
+
+# --- review fixes: digest fencing, verifier version, crash before complete() ---------------------------------
+
+def test_a_pass_of_an_older_version_cannot_claim_commit_or_finish_after_a_restart() -> None:
+    store = InMemoryAiReadRepository()
+    kw = dict(org_id=ORG, engagement_id="ENG-1", run_id="RUN-1", document_id="DOC-1", feature="extraction",
+              parts_total=4, header=None)
+    old = store.open(digest="old", **kw)
+    assert store.claim_part(old, 1, "old-pass", 60)
+    new = store.open(digest="new", **kw)  # a newer pass restarts the row under the new version
+    assert new.parts_done == 0
+    assert not store.commit_part(old, 1, "old-pass", {"found": [], "dropped": {}}, 5)  # refused: another version
+    assert not store.claim_part(old, 1, "old-pass", 60)
+    assert not store.finish(old, "old-pass", "stopped", "limit")
+    assert store.get("RUN-1", "extraction").parts_done == 0 and store.get("RUN-1", "extraction").status == "reading"
+    assert store.claim_part(new, 1, "new-pass", 60) and store.commit_part(new, 1, "new-pass", {"found": [], "dropped": {}}, 5)
+
+
+def test_a_change_to_the_verifier_code_starts_the_read_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    from backend.app.services import ai_extraction as ax
+
+    store, ledger = InMemoryAiReadRepository(), Ledger()
+    one_pass(store, LINES, ledger, parts=2)
+    monkeypatch.setattr(ax, "VERIFY_VERSION", ax.VERIFY_VERSION + 1)
+    outcome, claude = one_pass(store, LINES, ledger)
+    assert len(claude.calls) == 6 and not outcome.reading  # nothing read under the old checks is merged
+
+
+def test_a_routing_read_decided_before_a_crash_is_recovered_as_complete() -> None:
+    store, ledger = InMemoryAiReadRepository(), Ledger()
+    routing_pass(store, ledger, parts=2)
+    state = store.get("RUN-1", arp.ROUTING)
+    # Replaying a saved high-confidence verdict closes the read even if complete() was lost in a crash.
+    found, _ = routing_pass(store, ledger, parts=10)
+    assert not found.reading and store.get("RUN-1", arp.ROUTING).status == "complete"
+    assert state is not None

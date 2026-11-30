@@ -33,7 +33,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "0041_ai_read_progress"
-# Re-point when another PR lands first: 0036 is the head of staging at the time of writing (0037 is reserved).
+# Re-point when another PR lands first: the head of staging when this was merged.
 down_revision: str | None = "0039_client_done_events"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None

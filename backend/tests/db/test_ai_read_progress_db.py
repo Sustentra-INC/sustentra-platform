@@ -7,6 +7,7 @@ Needs TEST_DATABASE_URL (owner, for seeding) and TEST_APP_DATABASE_URL (app_user
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime, timedelta
 import os
 import threading
 import uuid
@@ -182,6 +183,50 @@ def test_a_row_whose_saved_parts_are_corrupt_is_started_again_on_the_real_store(
     assert again is not None and again.done_at_open == 0 and again.state.cost_microusd == 0
 
 
+def test_a_newer_run_that_kept_no_progress_does_not_show_the_older_runs_read(engine: Engine) -> None:
+    repo = AiReadRepository(engine)
+    open_read(repo, org=ORG_A, run_id="RUN-1")
+    insert = ("INSERT INTO s1_processing_runs (run_id, org_id, engagement_id, document_id, requested_by, status, "
+              "pipeline_run_id, created_at) VALUES ($1, $2, 'ENG-1', 'DOC-1', 'r', 'completed', 'PR', $3)")
+    run(_admin, insert, "RUN-1", ORG_A, datetime.now(UTC) - timedelta(hours=1))
+    with scoped(S1Scope.tenant(ORG_A)):
+        assert "DOC-1" in repo.summaries_by_documents(["DOC-1"])
+    run(_admin, insert, "RUN-2", ORG_A, datetime.now(UTC))  # a newer run (inline, or AI off): no progress rows
+    with scoped(S1Scope.tenant(ORG_A)):
+        assert repo.summaries_by_documents(["DOC-1"]) == {}
+
+
+def test_an_older_version_cannot_commit_after_a_restart_on_the_real_store(engine: Engine) -> None:
+    repo = AiReadRepository(engine)
+    old = open_read(repo, digest="old")
+    assert repo.claim_part(old, 1, "old-pass", 60)
+    new = open_read(repo, digest="new")  # the row starts again under the new version
+    assert not repo.commit_part(old, 1, "old-pass", {"found": [], "dropped": {}}, 5)
+    assert not repo.claim_part(old, 1, "old-pass", 60)
+    assert not repo.finish(old, "old-pass", "stopped", "limit")
+    assert (new.parts_done, repo.claim_part(new, 1, "new-pass", 60)) == (0, True)
+
+
+def test_a_restart_and_a_resumed_completion_write_audit_events_with_ids_and_counts_only(engine: Engine) -> None:
+    AUD_ID = uuid.uuid4().hex  # audit rows are append-only: a unique run id keeps reruns apart
+    repo = AiReadRepository(engine)
+    state = open_read(repo, total=2, run_id=AUD_ID)
+    assert repo.claim_part(state, 1, "w", 60) and repo.commit_part(state, 1, "w", {"found": []}, 1)
+    open_read(repo, total=2, digest="changed", run_id=AUD_ID)  # parts_done was 1: discarded, audited
+    again = open_read(repo, total=2, digest="changed", run_id=AUD_ID)  # pass 3 of the row
+    for index in (1, 2):
+        assert repo.claim_part(again, index, "w2", 60) and repo.commit_part(again, index, "w2", {"found": []}, 1)
+    rows = run(_admin, "SELECT event_type, target_id, metadata FROM audit_logs "
+                       "WHERE event_type LIKE 'ai_read_%' AND metadata ->> 'run_id' = $1 ORDER BY id", AUD_ID)
+    assert [r["event_type"] for r in rows] == ["ai_read_restarted", "ai_read_resumed_completed"]
+    import json as _json
+    restarted, completed = (_json.loads(r["metadata"]) if isinstance(r["metadata"], str) else r["metadata"]
+                            for r in rows)
+    assert restarted["reason"] == "changed" and restarted["parts_discarded"] == 1 and rows[0]["target_id"] == "DOC-1"
+    assert completed["parts_total"] == 2 and completed["passes"] >= 2
+    assert set(restarted) | set(completed) <= {"run_id", "feature", "reason", "parts_discarded", "parts_total", "passes"}
+
+
 def test_the_run_ending_closes_its_open_reads(engine: Engine) -> None:
     repo = AiReadRepository(engine)
     open_read(repo, feature="routing", total=2)
@@ -194,6 +239,8 @@ def test_the_run_ending_closes_its_open_reads(engine: Engine) -> None:
 def test_another_organization_sees_and_changes_nothing(engine: Engine) -> None:
     repo = AiReadRepository(engine)
     open_read(repo, org=ORG_A)
+    run(_admin, "INSERT INTO s1_processing_runs (run_id, org_id, engagement_id, document_id, requested_by, status) "
+                "VALUES ('RUN-1', $1, 'ENG-1', 'DOC-1', 'r', 'queued')", ORG_A)
     with scoped(S1Scope.tenant(ORG_B)):
         assert repo.summaries_by_runs(["RUN-1"]) == {}
         assert repo.summaries_by_documents(["DOC-1"]) == {}

@@ -192,13 +192,14 @@ class DocumentProcessingService:
         started = self._runs.start(run, self._worker_id, INLINE_LEASE_SECONDS)
         if started is None:
             return self._runs.get(run.run_id) or run, None
-        outcome = self.execute(started)
+        outcome = self.execute(started, resume=False)  # nothing reads on after a request: no saved progress
         return self.finish(started, outcome, retry=False), outcome
 
     # --- reading ------------------------------------------------------------------------------
 
-    def execute(self, run: ProcessingRun) -> Outcome:
-        """Read the run's document (one attempt). Never raises: every ending is an ``Outcome``."""
+    def execute(self, run: ProcessingRun, resume: bool = True) -> Outcome:
+        """Read the run's document (one attempt). Never raises: every ending is an ``Outcome``. ``resume``: the
+        background reader's pass (AI read progress is kept and a later pass goes on); ``run_inline`` passes ``False``."""
 
         document = self._uploads.get_document(run.document_id)
         if document is None:
@@ -238,6 +239,7 @@ class DocumentProcessingService:
                 include_deprecated=params.include_deprecated,
                 persist_run=params.persist_run,
                 org_id=run.org_id,
+                resume=resume,
                 **chunked,
             )
         except ValueError as exc:

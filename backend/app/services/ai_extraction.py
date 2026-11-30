@@ -86,6 +86,9 @@ from backend.app.services.extraction_target_service import DISPLAY_ONLY_FIELDS
 logger = logging.getLogger(__name__)
 
 FEATURE = "extraction"
+# Bump when the code that checks and normalises a reading (verify_reading, printed numbers, the decimal-comma rules)
+# changes: parts saved under the old code are then read again rather than merged with parts the new code checked.
+VERIFY_VERSION = 1
 MIN_QUOTE = 8  # characters
 MAX_OUTPUT_TOKENS = 4_000
 RESERVED_TOKENS = 4_000 + MAX_OUTPUT_TOKENS  # the system prompt, the document header and the reply
@@ -641,7 +644,7 @@ class AiExtraction:
         # Saved progress (RD-1): what a pass before this one read is replayed, not asked again.
         log = ai_read_progress.open_log(
             progress, ai_read_progress.EXTRACTION,
-            ai_read_cache.digest(FEATURE, settings, ["parts", canonical_type_id, file_name, header, settings.ai_part_tokens,
+            ai_read_cache.digest(FEATURE, settings, ["parts", VERIFY_VERSION, canonical_type_id, file_name, header, settings.ai_part_tokens,
                                                      settings.ai_window_pages, [[ln.alias, ln.text] for ln in lines],
                                                      [f.name for f in asked]]),
             planned, header, check=lambda e: _replay(e, by_name, {}, Counter()))

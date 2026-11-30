@@ -10,7 +10,9 @@ organization scope) and ``InMemoryAiReadRepository`` (the same rules, for tests)
 The rules both keep:
 
 * ``open`` creates the row, or returns it; a row whose input digest or part count differs, or whose saved parts are unusable (``reset``), is started again
-  (empty).
+  (empty), and the discard is audited.
+* ``claim_part``, ``commit_part`` and ``finish`` are all fenced on the digest the caller opened the row with: a pass
+  of an older version that overlaps a newer one changes nothing.
 * ``claim_part(index)`` succeeds only for the next part (``parts_done == index - 1``) and only when nobody holds a live
   claim on the row: one worker at a time pays for a part. The claim is a lease (``claim_expires_at``).
 * ``commit_part`` is fenced on that claim: it appends the part and clears the claim, or does nothing (returns False)
@@ -89,7 +91,7 @@ _CLAIM = text(
     "UPDATE s1_ai_reads SET claim_index = :index, claim_by = :worker, "
     "claim_expires_at = now() + make_interval(secs => :ttl), updated_at = now() "
     "WHERE run_id = :run_id AND feature = :feature AND status = 'reading' AND parts_done = :index - 1 "
-    "AND :index <= parts_total "
+    "AND :index <= parts_total AND input_digest = :digest "
     "AND (claim_by IS NULL OR claim_expires_at < now() OR claim_by = :worker) RETURNING parts_done"
 )
 _COMMIT = text(
@@ -98,24 +100,39 @@ _COMMIT = text(
     "status = CASE WHEN parts_done + 1 >= parts_total THEN 'complete' ELSE status END, "
     "claim_index = NULL, claim_by = NULL, claim_expires_at = NULL, updated_at = now() "
     "WHERE run_id = :run_id AND feature = :feature AND status = 'reading' AND parts_done = :index - 1 "
-    "AND claim_by = :worker AND claim_index = :index RETURNING parts_done"
+    "AND input_digest = :digest AND claim_by = :worker AND claim_index = :index "
+    "RETURNING parts_done, parts_total, passes, status"
 )
 _FINISH = text(
     "UPDATE s1_ai_reads SET status = :status, stop_reason = :reason, claim_index = NULL, claim_by = NULL, "
     "claim_expires_at = NULL, updated_at = now() "
-    "WHERE run_id = :run_id AND feature = :feature AND status = 'reading' "
-    "AND (claim_by IS NULL OR claim_expires_at < now() OR claim_by = :worker) RETURNING parts_done"
+    "WHERE run_id = :run_id AND feature = :feature AND status = 'reading' AND input_digest = :digest "
+    "AND (claim_by IS NULL OR claim_expires_at < now() OR claim_by = :worker) "
+    "RETURNING parts_done, parts_total, passes"
 )
 _END = text(
     "UPDATE s1_ai_reads SET status = 'stopped', stop_reason = :reason, claim_index = NULL, claim_by = NULL, "
     "claim_expires_at = NULL, updated_at = now() WHERE run_id = :run_id AND status = 'reading'"
 )
 _BY_RUNS = text("SELECT * FROM s1_ai_reads WHERE run_id = ANY(:ids) ORDER BY run_id, feature")
+# A document shows the reads of its newest processing run only: a newer run that kept none leaves the field out
+# rather than showing an older run's progress.
 _BY_DOCUMENTS = text(
     "SELECT r.* FROM s1_ai_reads r WHERE r.document_id = ANY(:ids) AND r.run_id = ("
-    "SELECT l.run_id FROM s1_ai_reads l WHERE l.document_id = r.document_id "
-    "ORDER BY l.created_at DESC, l.run_id DESC LIMIT 1) ORDER BY r.document_id, r.feature"
+    "SELECT p.run_id FROM s1_processing_runs p WHERE p.document_id = r.document_id AND p.org_id = r.org_id "
+    "ORDER BY p.created_at DESC, p.run_id DESC LIMIT 1) ORDER BY r.document_id, r.feature"
 )
+
+
+def _audit(connection: Any, event_type: str, state: ReadState, metadata: dict[str, Any]) -> None:
+    """An audit event in the same transaction: ids and counts only (no engagement id, so it stays out of the
+    engagement's activity feed)."""
+
+    from backend.app.services.audit_log import write_audit_event_sync
+
+    write_audit_event_sync(connection, event_type, org_id=state.org_id, target_type="document",
+                           target_id=state.document_id,
+                           metadata={"run_id": state.run_id, "feature": state.feature, **metadata})
 
 
 class AiReadRepository:
@@ -142,6 +159,10 @@ class AiReadRepository:
             if reset or current.input_digest != digest or current.parts_total != parts_total:
                 connection.execute(_RESET, {**key, "input_digest": digest, "parts_total": parts_total,
                                             "header": header})
+                if current.parts_done:  # saved parts were thrown away: say so (ids and counts only)
+                    _audit(connection, "ai_read_restarted", current,
+                           {"reason": "unusable" if reset else "changed", "parts_discarded": current.parts_done,
+                            "parts_total": parts_total})
             row = connection.execute(_PASS, key).first()
         assert row is not None
         return _state(row)
@@ -149,7 +170,8 @@ class AiReadRepository:
     def claim_part(self, state: ReadState, index: int, worker: str, ttl_seconds: float) -> bool:
         with self._of(state.org_id) as connection:
             row = connection.execute(_CLAIM, {"run_id": state.run_id, "feature": state.feature, "index": index,
-                                              "worker": worker, "ttl": ttl_seconds}).first()
+                                              "worker": worker, "ttl": ttl_seconds,
+                                              "digest": state.input_digest}).first()
         return row is not None
 
     def commit_part(self, state: ReadState, index: int, worker: str, payload: dict[str, Any],
@@ -158,13 +180,20 @@ class AiReadRepository:
             row = connection.execute(_COMMIT, {
                 "run_id": state.run_id, "feature": state.feature, "index": index, "worker": worker,
                 "payload": json.dumps(payload, ensure_ascii=False, default=str),
-                "cost": int(cost_microusd)}).first()
+                "cost": int(cost_microusd), "digest": state.input_digest}).first()
+            if row is not None and row.status == COMPLETE and row.passes > 1:
+                _audit(connection, "ai_read_resumed_completed", state,
+                       {"parts_total": row.parts_total, "passes": row.passes})
         return row is not None
 
     def finish(self, state: ReadState, worker: str, status: str, reason: str | None) -> bool:
         with self._of(state.org_id) as connection:
             row = connection.execute(_FINISH, {"run_id": state.run_id, "feature": state.feature, "status": status,
-                                               "reason": reason, "worker": worker}).first()
+                                               "reason": reason, "worker": worker,
+                                               "digest": state.input_digest}).first()
+            if row is not None and status == COMPLETE and row.passes > 1:
+                _audit(connection, "ai_read_resumed_completed", state,
+                       {"parts_total": row.parts_total, "passes": row.passes})
         return row is not None
 
     def end_reading(self, org_id: str, run_id: str, reason: str) -> int:
@@ -244,7 +273,7 @@ class InMemoryAiReadRepository:
             row = self._row(state)
             now = self._clock()
             if row is None or row.state.status != READING or row.state.parts_done != index - 1 \
-                    or index > row.state.parts_total:
+                    or index > row.state.parts_total or row.state.input_digest != state.input_digest:
                 return False
             if row.claim_by not in (None, worker) and row.claim_expires_at is not None and row.claim_expires_at >= now:
                 return False
@@ -257,7 +286,8 @@ class InMemoryAiReadRepository:
         with self._lock:
             row = self._row(state)
             if row is None or row.state.status != READING or row.state.parts_done != index - 1 \
-                    or row.claim_by != worker or row.claim_index != index:
+                    or row.claim_by != worker or row.claim_index != index \
+                    or row.state.input_digest != state.input_digest:
                 return False
             current = row.state
             done = current.parts_done + 1
@@ -271,7 +301,7 @@ class InMemoryAiReadRepository:
     def finish(self, state: ReadState, worker: str, status: str, reason: str | None) -> bool:
         with self._lock:
             row = self._row(state)
-            if row is None or row.state.status != READING:
+            if row is None or row.state.status != READING or row.state.input_digest != state.input_digest:
                 return False
             if row.claim_by not in (None, worker) and row.claim_expires_at is not None \
                     and row.claim_expires_at >= self._clock():

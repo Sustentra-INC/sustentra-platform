@@ -207,6 +207,7 @@ class PipelineOrchestrationService:
         prebuilt_parser_output: dict | None = None,
         unread_pages: list[tuple[int, int]] | None = None,
         halt_override: dict[str, str] | None = None,
+        resume: bool = False,
     ) -> dict:
         """Read a stored file: parse, classify, plan targets, extract, record the run.
 
@@ -216,6 +217,10 @@ class PipelineOrchestrationService:
         read; the run is then ``partial`` with a ``pages_unread`` warning, never ``completed``.
         ``halt_override``: stop before parsing, with this halt (the document is too long): a
         ``partial`` run with no candidates.
+
+        ``resume``: only the background reader sets it (RD-1). Sustentra's AI then keeps the progress of a long read
+        and the reader's next pass goes on. Without it (a read in the request, tools, tests) nothing is saved and a read
+        that runs out of time says "Read in part", as before.
         """
 
         path = Path(local_file_path)
@@ -237,7 +242,8 @@ class PipelineOrchestrationService:
         ai_deadline = dp.deadline_for(getattr(self._ai_routing, "settings", None) or get_settings(), started,
                                       time.monotonic)
         read_scope = self._read_scope(org_id, engagement_id, resolved_processing_run_id, resolved_document_id,
-                                      persist_run)
+                                      persist_run and resume)
+        type_pending = False  # Sustentra's AI is still reading the document to name its type (RD-1)
         created_at = self._clock()
         stage_statuses = PipelineStageStatuses()
         warnings: list[str] = []
@@ -543,6 +549,7 @@ class PipelineOrchestrationService:
                         # reader passes): nothing is decided or halted yet; the run says so and the next pass goes on.
                         canonical_type_id = None
                         canonical_type_source = "none"
+                        type_pending = True
                     else:
                         canonical_type_id = None
                         canonical_type_source = "none"
@@ -556,7 +563,9 @@ class PipelineOrchestrationService:
                 # A note from a person (prose, however many quantities it quotes) is not a bill or a record,
                 # whoever suggested the type: the rules, the content check or Claude. It stops here, with a
                 # plain reason, and waits in Unassigned documents.
-                if ((canonical_type_id is None or canonical_type_id in LAYOUT_EXTRACTOR_TYPE_IDS)
+                # (Not while the type read is unfinished: the type is empty only because the read goes on, and a halt
+                # now would end it. These checks run once the read has named a type or given up.)
+                if (not type_pending and (canonical_type_id is None or canonical_type_id in LAYOUT_EXTRACTOR_TYPE_IDS)
                         and looks_like_a_note(parser_output)):
                     canonical_type_id = None
                     canonical_type_source = "none"
@@ -569,7 +578,7 @@ class PipelineOrchestrationService:
 
                 # A contract or agreement (an electric service agreement, a supply contract) is not a bill either:
                 # it states terms, not quantities used. It is never typed as a fuel or electricity record.
-                if ((canonical_type_id is None or canonical_type_id in LAYOUT_EXTRACTOR_TYPE_IDS)
+                if (not type_pending and (canonical_type_id is None or canonical_type_id in LAYOUT_EXTRACTOR_TYPE_IDS)
                         and looks_like_a_contract(parser_output)):
                     canonical_type_id = None
                     canonical_type_source = "none"
