@@ -22,6 +22,7 @@ from urllib.parse import quote
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from starlette.concurrency import run_in_threadpool
 
 from ..core.config import get_settings
 from ..core.db import set_provider, set_tenant
@@ -148,7 +149,7 @@ async def confirm_reset(db: AsyncSession, token: str, new_password: str, meta: R
     await db.execute(
         text("UPDATE users SET password_hash = :hash, failed_login_count = 0, locked_until = NULL, "
              "updated_at = :now WHERE id = :id"),
-        {"hash": hash_password(new_password), "now": now, "id": user_id},
+        {"hash": await run_in_threadpool(hash_password, new_password), "now": now, "id": user_id},
     )
     await db.execute(text("UPDATE auth_tokens SET consumed_at = :now WHERE id = :id"),
                      {"now": now, "id": row["token_id"]})

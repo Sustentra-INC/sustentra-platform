@@ -34,6 +34,7 @@ from urllib.parse import quote
 from fastapi import HTTPException
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.concurrency import run_in_threadpool
 
 from ..core.config import get_settings
 from ..core.db import set_tenant
@@ -384,7 +385,7 @@ async def accept_invite(db: AsyncSession, token: str, password: str, *, request_
     await db.execute(
         text("UPDATE users SET password_hash = :hash, status = 'active', failed_login_count = 0, "
              "locked_until = NULL, updated_at = :now WHERE id = :id"),
-        {"hash": hash_password(password), "now": now, "id": invite["user_id"]},
+        {"hash": await run_in_threadpool(hash_password, password), "now": now, "id": invite["user_id"]},
     )
     await write_audit_event(
         db, "invite_accepted", org_id=invite["org_id"], actor_user_id=invite["user_id"], actor_role=invite["role"],
