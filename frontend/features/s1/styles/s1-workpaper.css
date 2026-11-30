@@ -6213,3 +6213,9 @@ button.s1-sch-bar:focus-visible { outline: var(--focus-ring); outline-offset: va
 /* The facility · unit cell wraps (as on the demo) so the one-line difference leaves room for the Examined and note columns. */
 .s1-cp-lines td:nth-child(2) { min-width: 8rem; }
 .s1-cp-lines td:nth-child(2) .s1-vw-rowbtn { white-space: normal; text-align: left; }
+
+/* Findings and conclusions: the paper is as wide as the demo's (58rem of text plus its padding); border-box
+   still keeps it inside the page at tablet and phone widths. */
+.s1-out-doc { max-width: calc(58rem + 2 * var(--sp-7)); }
+.s1-out-saved { max-width: calc(58rem + 2 * var(--sp-7)); }
+@media (max-width: 48rem) { .s1-out-doc { max-width: 100%; } }
