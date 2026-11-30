@@ -369,6 +369,9 @@ def test_certificates_with_a_facility_below_100_always_raise_the_open_item() -> 
     a, b = grid(1200, NYUP), grid(800, RFCE)
     assert with_certs["categories"]["purchased_electricity_market_based"]["total_co2e"] == close(
         co2e(total([scaled(a, 70), scaled(b, 35)])))
+    # a stationary-only facility below 100% does not raise it: certificates do not touch stationary combustion
+    only_gas = run(gas_store(), EQUITY, SETUP, certificates=[{"label": "RECs", "mwh": 600}])
+    assert not [i for i in only_gas["needs_input"] if i["kind"] == "certificates_vs_boundary"]
     # no certificates, or every share at 100: no item
     assert not [i for i in run(energy_store(), EQUITY, SETUP)["needs_input"] if i["kind"] == "certificates_vs_boundary"]
     full = methodology("Equity Share", {k: entity(n, [f], equity=100.0) for k, n, f in (
@@ -378,29 +381,45 @@ def test_certificates_with_a_facility_below_100_always_raise_the_open_item() -> 
                 if i["kind"] == "certificates_vs_boundary"]
 
 
-# --- a record moved off an excluded facility ------------------------------------------------------------------------
-def moved_store() -> FakeStore:
-    store = gas_store()
-    return store
-
-
-def test_a_record_of_an_excluded_facility_moved_elsewhere_is_never_added_silently() -> None:
+# --- a record moved across shares -------------------------------------------------------------------------------------
+def moved(from_to: tuple[str, str, str], basis: dict[str, Any] | None = EQUITY, setup: dict[str, float] | None = None,
+          ) -> dict[str, Any]:
+    doc, source, destination = from_to
     engagement: dict[str, Any] = {
         "id": "ENG-1", "reporting_period_start": "2025-01-01", "reporting_period_end": "2025-12-31",
-        "settings": {"facilities": [KC, STL, CHI], "recalculation": {"grid_regions": REGIONS}},
-        cb.ATTACHED: EQUITY}  # Chicago is at 0%
-    decisions = {"G-C": {"documentId": "G-C", "facilityId": C, "placements": [
-        {"from": "s1:stationary:natural-gas:fac-chi3", "to": "s1:stationary:natural-gas:fac-kc01"}]}}
-    service = EngagementRecalculationService(moved_store(), moved_store(), moved_store())
-    moved = service.recalculate(engagement, _own, decisions)
-    items = [i for i in moved["needs_input"] if i["kind"] == "moved_from_excluded_facility"]
+        "settings": {"facilities": [KC, STL, CHI], "recalculation": {
+            "grid_regions": REGIONS, **({"consolidated_shares": setup} if setup else {})}}}
+    if basis is not None:
+        engagement[cb.ATTACHED] = basis
+    decisions = {doc: {"documentId": doc, "placements": [{
+        "from": f"s1:stationary:natural-gas:{source}", "to": f"s1:stationary:natural-gas:{destination}"}]}}
+    store = gas_store()
+    return EngagementRecalculationService(store, store, store).recalculate(engagement, _own, decisions)
+
+
+def test_a_record_moved_off_a_facility_at_0_percent_is_never_added_silently() -> None:
+    result = moved(("G-C", C, A))  # Chicago (equity 0%) to Kansas City (100%)
+    items = [i for i in result["needs_input"] if i["kind"] == "moved_across_share"]
     assert len(items) == 1 and items[0]["document_id"] == "G-C" and items[0]["category"] == "stationary_combustion"
-    assert "Chicago Plant" in items[0]["message"]
+    assert (items[0]["from_share_pct"], items[0]["to_share_pct"]) == (0.0, 100.0) and "Chicago Plant" in items[0]["message"]
     # it takes the destination line's share (Kansas City, 100%): Chicago's 200 MMBtu now count, and the item says so
-    kc = line(moved, A, "natural-gas")
-    assert kc["results"]["total_co2e_t"] == close(53.1145 + 10.6229)
-    # unmoved: no item
-    assert not [i for i in run(gas_store(), EQUITY, SETUP)["needs_input"] if i["kind"] == "moved_from_excluded_facility"]
+    assert line(result, A, "natural-gas")["results"]["total_co2e_t"] == close(53.1145 + 10.6229)
+
+
+def test_a_record_moved_off_a_facility_at_50_percent_onto_a_line_at_100_names_both_shares() -> None:
+    result = moved(("G-B", B, A))  # St Louis (50%) to Kansas City (100%)
+    [item] = [i for i in result["needs_input"] if i["kind"] == "moved_across_share"]
+    assert (item["from_share_pct"], item["to_share_pct"]) == (50.0, 100.0)
+    assert "50%" in item["message"] and "100%" in item["message"]
+    assert line(result, A, "natural-gas")["results"]["total_co2e_t"] == close(53.1145 + 21.2458)  # at 100%, not 50%
+
+
+def test_a_record_moved_between_facilities_with_the_same_share_or_not_moved_raises_nothing() -> None:
+    same = methodology("Financial Control", {k: entity(n, [f], included="Yes") for k, n, f in (
+        ("aaaa", "Acme Holdings", "Kansas City Plant"), ("bbbb", "Acme Midwest JV", "St Louis Plant"),
+        ("cccc", "Acme Windy City", "Chicago Plant"))})
+    assert not [i for i in moved(("G-B", B, A), same)["needs_input"] if i["kind"] == "moved_across_share"]
+    assert not [i for i in run(gas_store(), EQUITY, SETUP)["needs_input"] if i["kind"] == "moved_across_share"]
 
 
 # --- the shares can never take the recalculation down -----------------------------------------------------------------

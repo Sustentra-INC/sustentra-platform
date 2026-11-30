@@ -4,8 +4,9 @@ entity (BE-11b), add-only like ``calc_line`` (0028).
 When a consolidation approach is confirmed and a facility's name does not tie it to exactly one entity, a reviewer
 decides which entity it belongs to. The decision is evidence of what was reviewed and by whom, so each one is a NEW
 row ({facility_id, entity_field, seq}); the highest ``seq`` of a facility is its current mapping. A row trigger refuses
-UPDATE and DELETE of this kind for every role, as for ``calc_line``. The downgrade drops the trigger, deletes these
-rows (as the owner) and restores the narrower CHECK.
+UPDATE and DELETE of this kind for every role, as for ``calc_line``. The downgrade refuses, naming the count, while any
+row of this kind exists (a reviewer's decision is never deleted by a migration); with none it drops the trigger and
+restores the narrower CHECK.
 
 Revision ID: 0042_consolidation_map_kind
 Revises: 0043_comment_calc_box
@@ -71,10 +72,18 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    # FORCE ROW LEVEL SECURITY applies to the owner too: without the provider flag this count would see no rows.
+    op.execute("SELECT set_config('app.is_provider', 'true', true)")
+    found = op.get_bind().exec_driver_sql("SELECT count(*) FROM workpaper_items WHERE kind = 'consolidation_map'").scalar_one()
+    op.execute("SELECT set_config('app.is_provider', '', true)")
+    if found:
+        raise RuntimeError(
+            f"Refusing to downgrade 0042_consolidation_map_kind: {found} consolidation_map decision(s) exist in "
+            "workpaper_items and the older schema cannot hold them. Decisions are never deleted by a migration; "
+            "export or remove them deliberately first.")
     op.execute(f"DROP INDEX IF EXISTS {INDEX}")
     op.execute("DROP TRIGGER IF EXISTS workpaper_items_consolidation_map_no_delete ON workpaper_items")
     op.execute("DROP TRIGGER IF EXISTS workpaper_items_consolidation_map_no_update ON workpaper_items")
     op.execute(f"DROP FUNCTION IF EXISTS {FUNCTION}()")
-    op.execute("DELETE FROM workpaper_items WHERE kind = 'consolidation_map'")
     op.drop_constraint("ck_workpaper_items_kind", "workpaper_items", type_="check")
     op.create_check_constraint("ck_workpaper_items_kind", "workpaper_items", _check(OLD_KINDS))

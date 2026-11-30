@@ -1019,9 +1019,9 @@ def build(ref: EmissionFactorReference, ledger: Ledger, records: list[ReviewedRe
     built.lines.sort(key=lambda ln: (order.get(ln["category"], 99), ln["level2"].lower(), str(ln["label"]).lower(),
                                      ln["key"]))
     built.unplaced.sort(key=lambda ln: (ln["counts_toward"], ln["level2"].lower(), str(ln["label"]), ln["reason"]))
-    # A record a reviewer moved onto another line takes the destination's facility share. When its own facility is
-    # outside the boundary (or has no share yet) and the destination is another facility, or no line, a reviewer
-    # confirms it: it is never added silently.
+    # A record a reviewer moved onto another facility's line (or off every line) takes the destination's share, not
+    # its own facility's. When the two shares differ (or its own has none yet) a reviewer confirms it: a different
+    # share is never applied silently.
     noted: set[int] = set()
     for c, bucket in filed:
         place = placements.get(id(c.record))
@@ -1032,16 +1032,18 @@ def build(ref: EmissionFactorReference, ledger: Ledger, records: list[ReviewedRe
         if goes_to == own:
             continue
         own_share = share_of_facility(own)
-        if own_share.excluded or own_share.unmapped or own_share.pct == 0.0:
+        if own_share.unmapped or own_share.pct != bucket.share:
             noted.add(id(c.record))
             where = bucket.line.label if bucket.line is not None else "no calculation line of its own kind"
+            was = "no share yet" if own_share.unmapped else f"{own_share.pct:g}%"
             built.share_items.append({
-                "kind": "moved_from_excluded_facility", "category": ROLLUP_SOURCE[c.family],
-                "key": f"moved_from_excluded_facility:{c.record.document_id}:{c.record.label}",
+                "kind": "moved_across_share", "category": ROLLUP_SOURCE[c.family],
+                "key": f"moved_across_share:{c.record.document_id}:{c.record.label}",
                 "document_id": c.record.document_id, "record": c.record.label, "facility": facility_names.get(own),
-                "message": f"{c.record.label}: this record belongs to {facility_names.get(own) or own}, which is "
-                           f"outside the consolidation boundary (or has no share yet), but it was moved to {where}. "
-                           "Confirm it: it counts at the destination's share."})
+                "from_share_pct": None if own_share.unmapped else own_share.pct, "to_share_pct": bucket.share,
+                "message": f"{c.record.label}: this record belongs to {facility_names.get(own) or own} ({was}), but it "
+                           f"was moved to {where} ({bucket.share:g}%), so it counts at {bucket.share:g}%. "
+                           "Confirm it."})
     known_facilities = set(facility_names)
     built.inputs = {
         "consolidated_shares": dict(inputs.consolidated_shares),
