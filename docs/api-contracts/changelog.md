@@ -3,6 +3,7 @@
 ## RD-1: long documents are read across reader passes
 
 No route is new or renamed. Additive: processing-run responses and document responses gain `ai_read` (`state`, `parts_done`, `parts_total`, `stop_reason`, `stop_reason_text`, `features`) when Sustentra's AI kept progress reading the document. A run waiting for its next pass is `queued` again. See [supporting-documents.md](supporting-documents.md#processing-runs).
+
 ## 2026-11-30: request notifications (BE-10, PR #412)
 
 New request people and notifications, tagged `[merging: PR #412]`. Migration `0040_request_notifications`.
