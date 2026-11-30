@@ -9,7 +9,7 @@ client sent since their previous Done, and the optional note (kept here only: ne
 - ``user_id`` keeps no cascade (SET NULL on erasure), so removing a user never erases that the engagement was marked done.
 
 Revision ID: 0039_client_done_events
-Revises: 0037_client_portal
+Revises: 0038_login_throttle
 Create Date: 2026-11-30
 """
 
@@ -22,8 +22,8 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "0039_client_done_events"
-# Re-point when it merges after the login-throttle migration (PR #408, numbered 0038): down_revision becomes that one.
-down_revision: str | None = "0037_client_portal"
+# Follows 0038 (login throttle, #408).
+down_revision: str | None = "0038_login_throttle"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

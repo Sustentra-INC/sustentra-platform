@@ -37,10 +37,10 @@ Keep `challenge_id` in memory for step 2. `expires_in` is seconds.
 |---|---|---|
 | 401 | `Invalid credentials` | any failure: unknown company, unknown user, wrong password, inactive user or company, user with no password yet. One identical body for all of them, on purpose |
 | 422 | (validation array) | malformed body |
-| 429 | `Too many failed attempts. Try again later.` plus `Retry-After` header (seconds) | 5 consecutive failures lock the account for 15 minutes, even with the right password |
+| 429 | `Too many failed attempts. Try again later.` plus `Retry-After` header (seconds) | a wait from the sign-in throttle: 5 password attempts per (email, company, IP address), then a wait of 1, then 5, then 15 minutes (the cap), even with the right password. The same answer for a real and an unknown email, so it does not show which emails exist. It applies to that IP address only (nobody can lock a user out from elsewhere), and attempts made during a wait do not extend it. Also given, only to someone who passed the password check, while the user's wrong-code budget is spent (see verify). `Retry-After` is the exact wait in seconds |
 | 429 | `{"error": "Rate limit exceeded: ..."}` (no `detail`) | per-IP limit |
 
-- Side effects: audit `login_password_ok`, `login_fail`, `account_locked`. The code is emailed after the response. Earlier unused codes for this user stop working.
+- Side effects: audit `login_password_ok`, `login_fail`, `login_throttled` (once, when a wait begins; no email or code in it). The code is emailed after the response. Earlier unused codes for this user stop working.
 - Idempotency: not idempotent (each call makes a new challenge and voids the old one). Do not auto-retry; let the user press the button again.
 - UI notes: Sign-in screen, step 1. On `200` switch to the code field. Show `detail` as the error. When `Retry-After` is present, show the wait.
 
@@ -61,15 +61,15 @@ Step 2: exchange the code for a session.
 | Status | `detail` | When |
 |---|---|---|
 | 401 | `Invalid or expired code` | wrong code, expired (10 minutes), already used, unknown challenge, user or company no longer active |
-| 429 | `Too many failed attempts. Try again later.` plus `Retry-After` | account locked |
+| 429 | `Too many failed attempts. Try again later.` plus `Retry-After` | the user has used up the wrong-code budget: 10 wrong codes in 30 minutes across all challenges and resends (not per challenge), then a wait of 5, 15, then 30 minutes. Even the right code is refused during the wait; after it, sign in again |
 
-- Side effects: audit `login_success` or `otp_fail` (3 wrong codes kill the challenge and count as one failed login); a session row is created.
+- Side effects: audit `login_success` or `otp_fail` (3 wrong codes kill the challenge, however many resends there were; every wrong code also counts against the user's budget; `login_throttled` once when a wait begins); a session row is created.
 - Idempotency: a used challenge cannot be used again. If the request fails in transit, start again from step 1.
 - UI notes: after `200`, call `GET /api/v1/auth/me` and route by `role`.
 
 ## POST /api/v1/auth/login/resend  `[live on staging]`
 
-Send a new code for the same challenge. The old code stops working.
+Send a new code for the same challenge. The old code stops working. A resend does not give new guesses: the challenge still ends after 3 wrong codes in all.
 
 - Body: `{ "challenge_id": "<uuid>" }`
 - Response `202`: `{ "status": "accepted" }`
