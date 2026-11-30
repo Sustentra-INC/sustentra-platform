@@ -581,21 +581,27 @@ async def mark_done(db: AsyncSession, engagement: Mapping[str, Any], user: Curre
     client per hour. Serialized per client by an advisory lock held to the end of the transaction."""
 
     await db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"), {"k": f"client-done:{user.id}"})
+    # Wait for an upload of this client that is in flight (the lock check_upload_rate holds until its commit).
+    await db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"), {"k": f"client-upload:{user.id}"})
     last = (await db.execute(
-        text("SELECT id, created_at, upload_count, reply_count, created_at > now() - make_interval(secs => :win) "
-             "AS recent FROM client_done_events WHERE engagement_id = :eid AND user_id = :uid "
-             "ORDER BY created_at DESC, id DESC LIMIT 1"),
+        text("SELECT id, created_at, upload_count, reply_count, upload_total, reply_total, "
+             "created_at > now() - make_interval(secs => :win) AS recent FROM client_done_events "
+             "WHERE engagement_id = :eid AND user_id = :uid ORDER BY created_at DESC, id DESC LIMIT 1"),
         {"eid": engagement["id"], "uid": user.id, "win": DONE_REPEAT_WINDOW.total_seconds()})).mappings().first()
-    since = (await db.execute(
-        text("SELECT COALESCE(sum(CASE WHEN event_type = 'client_upload' "
-             "THEN COALESCE((metadata->>'file_count')::int, 0) ELSE 0 END), 0) AS uploads, "
+    # Running totals of everything this client sent to this engagement (files of uploads AND of replies; replies):
+    # the audit trail is add-only, and "since the last Done" is the difference of totals, never a time comparison.
+    totals = (await db.execute(
+        text("SELECT COALESCE(sum(COALESCE((metadata->>'file_count')::int, 0)), 0) AS uploads, "
              "count(*) FILTER (WHERE event_type = 'client_reply_added') AS replies "
              "FROM audit_logs WHERE event_type IN ('client_upload', 'client_reply_added') AND actor_user_id = :uid "
-             "AND engagement_id = :eid AND (CAST(:after AS timestamptz) IS NULL OR created_at > :after)"),
-        {"uid": user.id, "eid": engagement["id"], "after": last["created_at"] if last else None})).mappings().one()
-    uploads, replies_n = int(since["uploads"]), int(since["replies"])
-    if last is not None and last["recent"] and uploads == 0 and replies_n == 0:
+             "AND engagement_id = :eid"),
+        {"uid": user.id, "eid": engagement["id"]})).mappings().one()
+    upload_total, reply_total = int(totals["uploads"]), int(totals["replies"])
+    uploads = upload_total - (int(last["upload_total"]) if last else 0)
+    replies_n = reply_total - (int(last["reply_total"]) if last else 0)
+    if last is not None and last["recent"] and uploads <= 0 and replies_n <= 0:
         return _done_view(last)
+    uploads, replies_n = max(uploads, 0), max(replies_n, 0)
     recorded = (await db.execute(
         text("SELECT count(*) AS n, min(created_at) AS oldest FROM client_done_events WHERE user_id = :uid "
              "AND created_at > now() - interval '1 hour'"), {"uid": user.id})).mappings().one()
@@ -603,10 +609,11 @@ async def mark_done(db: AsyncSession, engagement: Mapping[str, Any], user: Curre
         wait = max(1, int((recorded["oldest"] + timedelta(hours=1) - datetime.now(UTC)).total_seconds()) + 1)
         raise HTTPException(status_code=429, detail="too_many_requests", headers={"Retry-After": str(wait)})
     made = (await db.execute(
-        text("INSERT INTO client_done_events (org_id, engagement_id, user_id, note, upload_count, reply_count) "
-             "VALUES (:org, :eid, :uid, :note, :uploads, :replies) RETURNING id, created_at, upload_count, reply_count"),
+        text("INSERT INTO client_done_events (org_id, engagement_id, user_id, note, upload_count, reply_count, "
+             "upload_total, reply_total) VALUES (:org, :eid, :uid, :note, :uploads, :replies, :ut, :rt) "
+             "RETURNING id, created_at, upload_count, reply_count"),
         {"org": engagement["org_id"], "eid": engagement["id"], "uid": user.id, "note": note, "uploads": uploads,
-         "replies": replies_n})).mappings().one()
+         "replies": replies_n, "ut": upload_total, "rt": reply_total})).mappings().one()
     await record_client_event(db, "client_done", engagement, user, meta, {
         "done_id": str(made["id"]), "upload_count": uploads, "reply_count": replies_n})
     await on_client_activity(db, engagement, user, kind="client_done")

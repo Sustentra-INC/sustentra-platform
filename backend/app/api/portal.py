@@ -21,11 +21,12 @@ never reads comments, review decisions, values, calculations or another engageme
 Errors are ``{"detail": "<code>"}``. No ``from __future__ import annotations``: FastAPI resolves these at runtime.
 """
 
+import json
 import logging
 import uuid
 from typing import Any
 
-from fastapi import APIRouter, Body, Depends, File, Form, Header, HTTPException, Request, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Request, Response, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -324,6 +325,18 @@ def _upload_id(value: str | None) -> str | None:
 
 
 # --- the "Done" button (BE-8b) -----------------------------------------------------------------
+async def _json_body(request: Request) -> Any:
+    raw = await request.body()
+    if not raw.strip():
+        return None
+    if "json" not in request.headers.get("content-type", "").lower():
+        raise HTTPException(status_code=415, detail="unsupported_type")
+    try:
+        return json.loads(raw)
+    except ValueError:
+        raise HTTPException(status_code=422, detail="invalid_body") from None
+
+
 def _done_note(body: Any) -> str | None:
     """The optional ``{note}``: no body, ``{}`` or a blank note is no note. Anything else wrong is a coded 422."""
 
@@ -345,12 +358,13 @@ def _done_note(body: Any) -> str | None:
 async def mark_done(
     engagement_id: str,
     request: Request,
-    body: Any = Body(None),
     user: CurrentUser = Depends(portal_user),
     db: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> dict[str, Any]:
+    # The body is read here, not as a parameter: FastAPI parses a body parameter before the dependencies run, which
+    # would answer a team user or an anonymous caller's malformed JSON with 422 instead of the denial.
     engagement = await _engagement(db, engagement_id, user, write=True)
-    note = _done_note(body)
+    note = _done_note(await _json_body(request))
     return await portal.mark_done(db, engagement, user, rr._meta(request), note)
 
 

@@ -49,8 +49,14 @@ def upgrade() -> None:
         sa.Column("note", sa.Text(), nullable=True),
         sa.Column("upload_count", sa.Integer(), nullable=False, server_default="0"),
         sa.Column("reply_count", sa.Integer(), nullable=False, server_default="0"),
+        # The client's running totals (files, replies) at this Done. The next Done reports the difference, so what
+        # it counts does not depend on timestamps (an upload that began before a Done and committed after it is
+        # still counted by the next one).
+        sa.Column("upload_total", sa.Integer(), nullable=False, server_default="0"),
+        sa.Column("reply_total", sa.Integer(), nullable=False, server_default="0"),
         sa.CheckConstraint("note IS NULL OR char_length(note) BETWEEN 1 AND 2000", name=f"ck_{TABLE}_note_length"),
-        sa.CheckConstraint("upload_count >= 0 AND reply_count >= 0", name=f"ck_{TABLE}_counts"),
+        sa.CheckConstraint("upload_count >= 0 AND reply_count >= 0 AND upload_total >= 0 AND reply_total >= 0",
+                           name=f"ck_{TABLE}_counts"),
     )
     op.execute(f"CREATE INDEX ix_{TABLE}_engagement_user ON {TABLE} (engagement_id, user_id, created_at DESC)")
     op.execute(f"ALTER TABLE {TABLE} ENABLE ROW LEVEL SECURITY")

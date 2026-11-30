@@ -250,3 +250,59 @@ def test_the_hook_is_called_with_kind_client_done(scene: tuple[str, dict[str, st
     done(engagement, token)
     assert calls == ["client_done"]
 
+
+
+def test_files_on_replies_count_as_uploads(scene: tuple[str, dict[str, str], str]) -> None:
+    engagement, _ids, token = scene
+    upload(engagement, token)
+    made = req("POST", f"{PORTAL}/engagements/{engagement}/requests/ASK-1/replies", token, data={"body": "two files"},
+               files=[pdf_file("a.pdf"), pdf_file("b.pdf")])
+    assert made.status_code == 201, made.text
+    body = done(engagement, token).json()
+    assert (body["uploadsSinceLastDone"], body["repliesSinceLastDone"]) == (3, 1)
+    assert events()[0]["upload_count"] == 3
+
+
+def test_an_event_that_commits_late_with_an_old_timestamp_is_still_counted(
+        scene: tuple[str, dict[str, str], str]) -> None:
+    """An upload that began before a Done and committed after it has an audit time older than the Done. The next
+    Done must still count it (counts are differences of running totals, not time comparisons)."""
+
+    engagement, _ids, token = scene
+    first = done(engagement, token).json()
+    assert first["uploadsSinceLastDone"] == 0
+    user = rows("SELECT id FROM users WHERE email = $1", DANA["email"])[0]["id"]
+    rows("INSERT INTO audit_logs (org_id, actor_user_id, actor_role, event_type, target_type, target_id, "
+         "metadata, created_at) VALUES ($1, $2, 'client', 'client_upload', 'engagement', $3, "
+         "'{\"file_count\": 2}'::jsonb, now() - interval '1 hour')", ORG_A, user, engagement)
+    second = done(engagement, token)  # inside the 10 minutes, but something new arrived
+    assert second.status_code == 200 and second.json()["uploadsSinceLastDone"] == 2
+    assert second.json()["doneAt"] > first["doneAt"] and len(events()) == 2
+
+
+async def _raw_post(url: str, token: str | None, content: bytes) -> Any:
+    from backend.app.core import db
+    from backend.app.services.sessions import SESSION_COOKIE
+    from backend.tests.db.test_client_portal import APP_URL, ORIGIN, _app, httpx
+
+    engine = db.create_engine(APP_URL or "", pool_size=2, max_overflow=0)
+    try:
+        transport = httpx.ASGITransport(app=_app(engine))
+        async with httpx.AsyncClient(transport=transport, base_url="https://testserver") as client:
+            return await client.post(url, content=content, cookies={SESSION_COOKIE: token} if token else None,
+                                     headers={"Origin": ORIGIN, "Content-Type": "application/json"})
+    finally:
+        await engine.dispose()
+
+
+def test_the_body_is_read_after_the_denial(scene: tuple[str, dict[str, str], str]) -> None:
+    import asyncio
+
+    engagement, _ids, token = scene
+    url = f"{PORTAL}/engagements/{engagement}/done"
+    for who in ("a_member", "a_admin", "provider"):  # malformed JSON from a non-client is still the denial
+        assert asyncio.run(_raw_post(url, who, b"{not json")).status_code == 404, who
+    assert asyncio.run(_raw_post(url, None, b"{not json")).status_code == 401
+    garbled = asyncio.run(_raw_post(url, token, b"{not json"))
+    assert (garbled.status_code, garbled.json()) == (422, {"detail": "invalid_body"})
+    assert events() == []
