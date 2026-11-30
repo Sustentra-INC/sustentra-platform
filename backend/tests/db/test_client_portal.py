@@ -203,7 +203,8 @@ def test_invite_accept_sign_in_list_thread_reply_upload() -> None:
     assert listed.status_code == 200
     assert listed.json()["items"] == [{
         "id": engagement, "name": "FY2024 GHG verification", "clientName": "Acme Foods",
-        "periodStart": "2024-01-01", "periodEnd": "2024-12-31", "status": "active", "auditorName": "Acme"}]
+        "periodStart": "2024-01-01", "periodEnd": "2024-12-31", "status": "active", "auditorName": "Acme",
+        "lastDoneAt": None}]
 
     asks = portal_requests(engagement, token)
     assert asks.status_code == 200

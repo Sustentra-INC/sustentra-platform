@@ -6,6 +6,7 @@
 * POST /v1/portal/engagements/{engagement_id}/requests/{ask_id}/replies                         reply (multipart: ``body`` + 0-10 ``files``)
 * GET  /v1/portal/engagements/{engagement_id}/requests/{ask_id}/replies/{reply_id}/files/{file_id}/download | preview | pages/{n}/image
 * POST /v1/portal/engagements/{engagement_id}/uploads                                           a general upload (multipart ``files``)
+* POST /v1/portal/engagements/{engagement_id}/done                                              the client's "Done" button (BE-8b)
 
 Who may call: a ``client`` user with a live ``access = 'client'`` membership of the engagement in the path. Everyone
 else (a team user, a client of another engagement, another org's client, an unknown id) gets 404. The membership is
@@ -24,7 +25,7 @@ import logging
 import uuid
 from typing import Any
 
-from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Request, Response, UploadFile
+from fastapi import APIRouter, Body, Depends, File, Form, Header, HTTPException, Request, Response, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -320,6 +321,37 @@ def _upload_id(value: str | None) -> str | None:
         return str(uuid.UUID(value.strip()))
     except ValueError:
         raise PortalError(422, "invalid_client_upload_id") from None
+
+
+# --- the "Done" button (BE-8b) -----------------------------------------------------------------
+def _done_note(body: Any) -> str | None:
+    """The optional ``{note}``: no body, ``{}`` or a blank note is no note. Anything else wrong is a coded 422."""
+
+    if body is None:
+        return None
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=422, detail="invalid_body")
+    note = body.get("note")
+    if note is None:
+        return None
+    if not isinstance(note, str) or "\x00" in note:
+        raise HTTPException(status_code=422, detail="invalid_note")
+    if len(note) > portal.MAX_DONE_NOTE:
+        raise HTTPException(status_code=422, detail="note_too_long")
+    return note.strip() or None
+
+
+@router.post("/engagements/{engagement_id}/done", response_model=dict[str, Any])
+async def mark_done(
+    engagement_id: str,
+    request: Request,
+    body: Any = Body(None),
+    user: CurrentUser = Depends(portal_user),
+    db: AsyncSession = Depends(get_db_session, scope="function"),
+) -> dict[str, Any]:
+    engagement = await _engagement(db, engagement_id, user, write=True)
+    note = _done_note(body)
+    return await portal.mark_done(db, engagement, user, rr._meta(request), note)
 
 
 # Every route here is the client's: mark them (the function the router serves is the one that is marked).

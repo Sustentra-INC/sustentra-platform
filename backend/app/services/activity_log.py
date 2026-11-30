@@ -90,6 +90,7 @@ EVENT_LABELS: dict[str, str] = {
     "client_access_revoked": "Client access removed",  # BE-8
     "client_reply_added": "Client replied",  # BE-8
     "client_upload": "Client uploaded files",  # BE-8
+    "client_done": "Client marked uploads as done",  # BE-8b
     "request_category_created": "Category created",
     "request_category_renamed": "Category renamed",
     "request_category_deleted": "Category deleted",
@@ -593,6 +594,8 @@ def _summary(event: str, a: str, meta: Mapping[str, Any], ctx: Context, *, autom
             return f"{a} (client) replied to {ask()}"
         case "client_upload":
             return f"{a} (client) uploaded {_count(meta.get('file_count'), 'file')} through the portal"
+        case "client_done":
+            return f"{a} marked their uploads as done"
         case "request_category_created":
             return f"{a} created the request category '{name('label')}'"
         case "request_category_renamed":

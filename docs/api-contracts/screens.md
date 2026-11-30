@@ -498,7 +498,12 @@ Notes:
 
 ### 13d. Client portal view
 
-`[coming]`. No routes exist yet. A `client` user will see only their own requests, replies and files, and never the team-internal routes (comments, sign-off, activity, Methodology). Do not build against it yet. See [requests.md, Client portal](requests.md#client-portal--coming).
+A `client` user sees only their own requests, replies and files, and never the team-internal routes (comments, sign-off, activity, Methodology). All portal routes are in [client-portal.md](client-portal.md).
+
+| Action | Method | Path | Key request fields | Key response fields | Error codes to handle | Contract | Frontend status |
+|---|---|---|---|---|---|---|---|
+| The client presses **Done** (page then shows "All files received. <auditorName> has been notified. You can close this page.") | `POST` | `/api/v1/portal/engagements/{engagement_id}/done` | optional `note` (up to 2000 characters) | `doneAt`, `uploadsSinceLastDone`, `repliesSinceLastDone` | 404 `engagement_not_found`, 409 `engagement_archived`, 422 `note_too_long`, `invalid_note`, 429 `too_many_requests` (`Retry-After`) | [client-portal.md](client-portal.md#post-apiv1portalengagementsengagement_iddone) | to wire |
+| "You marked this done on ..." | `GET` | `/api/v1/portal/engagements` | none | `items[].lastDoneAt` (`null` if never) | none | [client-portal.md](client-portal.md#get-apiv1portalengagements) | to wire |
 
 Permissions for Requests: readers read. Writers write. `provider_admin` is `403`. Archived engagement: writes are `409`. The request actions answer **sentences**; categories, threads, replies and file routes answer **codes** (see the table in the README).
 
