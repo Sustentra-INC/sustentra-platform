@@ -74,6 +74,7 @@ These run today, but they send or expect something different from the backend.
 | 6 | Requests tree keys | `doc:unassigned`, `mr:unassigned`, `doc:general:<scope>:<category>`, … | `root:<tab>`, `<category>:general`, `methodology:<group>`, `verification:scope:<scope>`, `verification:<category>`, `cat-<12 hex>`. | requests.md |
 | 7 | Sign-off and notes targets | `methodology:page`, `verification:box:<key>`, `{screen, key: "field:<id>"…}`. | `target_type` (`page`, `verification_block`, `calc_line`, `methodology_field`, `methodology_section`, …) plus `target_key`. Sign-off has `stale` / `stale_parts`. Note edits are server versions; deletes are tombstones. | comments-and-signoff.md |
 | 8 | Locked categories | No lock; every number is shown as a figure. | Locked lines, nodes and outputs have null figures and `status: "locked"`; partial ones have `excludes_locked`. Say "Not in scope for this engagement", never "0" or "No reviewed evidence". 409 `category_locked` / `category_check_failed`. | locked-categories.md |
+| 9 | Stationary calculation panel | `calcTrace.ts` types and `__fixtures__/calcTraceStationary.json` predate BE-11a. | Adopt the new optional fields (and refresh the fixture): `results.share_adjusted`, trace blocks `results.gas.<gas>.mass` / `.co2e` / `.biogenic` and `results.gas_total`, `TraceBlock.display_name`, `Column.display_unit`, `TraceResult.display_unit`, `TraceInput.depends_on` and `Choice.depends_on` (purple). Differences only on `is_result` columns. | verification.md |
 
 ## 5. Screens on demo data only (wiring to do)
 

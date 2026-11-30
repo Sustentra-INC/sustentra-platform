@@ -1,0 +1,237 @@
+"""The stationary combustion panel's shape (BE-11a), added to a trace that is already worked.
+
+Everything here is additive and only restates numbers the trace already holds; no value that was there changes and
+nothing is rounded:
+
+* per gas, the mass and the mtCO2e after the consolidated share (``results.gas.<gas>.mass`` and ``.co2e`` blocks),
+  always in the order CH4, N2O, CO2, and the total block that adds the three share-adjusted mtCO2e, named from the
+  line ("Total mtCO₂e of <facility or vehicle> / <fuel> / <scope>");
+* the output units as the panel writes them (``display_unit``: mt, mtCO₂e), the data's own ``t`` and ``t CO2e`` kept;
+* which values follow a Methodology Review decision (``depends_on``), so the panel can draw them purple;
+* a difference only on the result of each new block (outputs only).
+
+How totals roll up into categories and scopes is not touched here (BE-11b).
+
+``complete`` is idempotent: it takes away what an earlier call added and works it again from the trace as it stands,
+so it can run after a reviewer's decisions were worked in.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from backend.app.services.calc_trace import ops
+from backend.app.services.calc_trace._line import GAS_LABEL
+from backend.app.services.calc_trace.model import Column, LineTrace, Operand, Operation, Term, TraceBlock
+
+GAS_ORDER = ("CH4", "N2O", "CO2")  # the spec's order, for every list of gases on the panel
+MASS_UNIT, CO2E_UNIT = "mt", "mtCO₂e"
+DISPLAY_UNITS = {"t": MASS_UNIT, "t CO2e": CO2E_UNIT}
+BLOCK_PREFIX = "results.gas."
+TOTAL_BLOCK = "results.gas_total"
+SCOPE_NAME = {"s1": "Scope 1", "s2": "Scope 2", "s3": "Scope 3", "biogenic": "Biogenic (outside scopes)"}
+
+
+def share_adjusted(mass_t: dict[str, float], gas_co2e_t: dict[str, float], share_pct: float,
+                   biogenic_co2_t: float = 0.0) -> dict[str, Any]:
+    """A line's mass and CO2e per gas after the consolidated share (``mass × share ÷ 100``), in panel order.
+    ``line.results.share_adjusted``: the pre-share figures stay as they were. As in ``results.mass_t``, a biogenic
+    line's CO2 is not in ``mass_t`` (it counts 0 toward CO2e) and is given apart, after the share."""
+
+    factor = share_pct / 100.0
+    return {"mass_t": {gas: float(mass_t.get(gas, 0.0)) * factor for gas in GAS_ORDER},
+            "co2e_t": {gas: float(gas_co2e_t.get(gas, 0.0)) * factor for gas in GAS_ORDER},
+            "biogenic_co2_t": float(biogenic_co2_t) * factor}
+
+
+def total_name(line: dict[str, Any]) -> str:
+    """"Total mtCO₂e of [facility or vehicle] / [fuel] / [scope]", from the line. A part the line lacks is left out."""
+
+    scope = str(line.get("scope") or "")
+    parts = [str(line.get("label") or "").strip(), str(line.get("level2") or "").strip(),
+             SCOPE_NAME.get(scope, scope.strip())]
+    named = " / ".join(p for p in parts if p)
+    return f"Total {CO2E_UNIT} of {named}" if named else f"Total {CO2E_UNIT}"
+
+
+def depends_on(input_id: str) -> list[str] | None:
+    """The Methodology Review decisions an input's value follows: the factor follows the factor source, the GWP the
+    GWP set, the share the consolidated share. The equation a gas is worked on is a per-line choice, not a
+    Methodology decision, so it is not marked."""
+
+    base = input_id.split("#", 1)[0]
+    if base.startswith(("ef2.", "ef.")):
+        return ["ef_source"]
+    if base.startswith("gwp."):
+        return ["gwp_set"]
+    if base == "share":
+        return ["share"]
+    return None
+
+
+def complete(trace: LineTrace, line: dict[str, Any]) -> None:
+    """Add the panel shape to ``trace`` in place. A failure here leaves the trace as it was built (it never takes
+    a trace away)."""
+
+    trace.result.display_unit = CO2E_UNIT
+    for choice in trace.choices:
+        choice.depends_on = ["method"] if choice.id == "method" else None
+    for item_id, item in trace.inputs.items():
+        item.depends_on = depends_on(item_id)
+        entered = item.recomputed is not None and item.recomputed.source is not None \
+            and item.recomputed.source.kind == "entered"
+        if entered:  # a reviewer's own value no longer follows the Methodology decision
+            item.depends_on = None
+    for step in trace.steps:
+        for block in step.blocks:
+            for column in block.columns:
+                column.display_unit = DISPLAY_UNITS.get(column.unit or "")
+    results = next((s for s in trace.steps if s.id == "results"), None)
+    if results is None:
+        return
+    results.blocks = [b for b in results.blocks if not (b.id.startswith(BLOCK_PREFIX) or b.id == TOTAL_BLOCK)]
+    try:
+        added = _blocks(trace, line)
+    except (ops.TraceError, KeyError, TypeError, ValueError, AttributeError):
+        return
+    for block in added:
+        for column in block.columns:
+            column.display_unit = DISPLAY_UNITS.get(column.unit or "")
+    results.blocks.extend(added)
+
+
+def _runs(trace: LineTrace) -> dict[str, tuple[list[TraceBlock], list[TraceBlock]]]:
+    """Per gas: its Step 3 blocks (one per fuel or unit run) and its Step 4 blocks."""
+
+    out: dict[str, tuple[list[TraceBlock], list[TraceBlock]]] = {}
+    for step in trace.steps:
+        for block in step.blocks:
+            kind, _, rest = block.id.partition(".")
+            if kind not in ("emissions", "gwp") or not rest:
+                continue
+            gas = rest.split("#", 1)[0]
+            out.setdefault(gas, ([], []))[0 if kind == "emissions" else 1].append(block)
+    return out
+
+
+def _value(op: Operation | None) -> float | None:
+    value = op.result.value if op is not None else None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value)
+
+
+def _sum(values: list[float | None]) -> float | None:
+    return None if not values or any(v is None for v in values) else sum(v for v in values if v is not None)
+
+
+def _output(column: str, value: float, unit: str, **kw: Any) -> Operand:
+    return Operand(column=column, value=value, unit=unit, **kw)
+
+
+def _scaled(label: str, quantity: float | None, unit: str, share: float | None, step_ref: str | None,
+            ) -> Operation | None:
+    """``quantity × share``, or None when the quantity or the share is not there."""
+
+    if quantity is None or share is None:
+        return None
+    return ops.make_operation([
+        Term(None, _output(label, quantity, unit, step_ref=step_ref)),
+        Term("×", Operand(column="share", value=share, unit=None, input_id="share"))], f"{label}_share", unit)
+
+
+def _blocks(trace: LineTrace, line: dict[str, Any]) -> list[TraceBlock]:
+    share_side = trace.inputs["share"].recomputed
+    if share_side is None or isinstance(share_side.value, bool) or not isinstance(share_side.value, (int, float)):
+        return []
+    share = float(share_side.value) / 100.0  # the operand the Results step's own total uses
+    runs = _runs(trace)
+    gases = [g for g in GAS_ORDER if g in runs and runs[g][0]]
+    if not gases:
+        return []
+    out: list[TraceBlock] = []
+    totals_mine: list[Term] = []
+    totals_company: list[Term] = []
+    for gas in gases:
+        emissions, gwps = runs[gas]
+        single = len(emissions) == 1
+        # a biogenic CO2 run has no Step 4 block: its mass is reported apart (never as ordinary CO2 mass)
+        counted = {b.id.partition(".")[2] for b in gwps}
+        fossil = [b for b in emissions if b.id.partition(".")[2] in counted]
+        biogenic = [b for b in emissions if b.id.partition(".")[2] not in counted]
+        mass = _sum([_value(b.recomputed) for b in fossil]) if fossil else 0.0
+        mass_company = _sum([_value(b.company) for b in fossil]) if fossil else 0.0
+        # a biogenic CO2 run has no Step 4 block: its CO2e is 0 and is reported apart
+        co2e = _sum([_value(b.recomputed) for b in gwps]) if gwps else 0.0
+        co2e_company = (_sum([_value(b.company) for b in gwps]) if gwps else 0.0)
+        label = GAS_LABEL[gas]
+        gas_blocks = (
+            ("mass", "t", "Mass (mt) (share-adjusted)", mass, mass_company,
+             f"emissions.{gas}" if single and fossil else None),
+            ("co2e", "t CO2e", "mtCO₂e (share-adjusted)", co2e, co2e_company,
+             f"gwp.{gas}" if single and gwps else None))
+        for kind, unit, name, mine, theirs, ref in gas_blocks:
+            op = _scaled(kind, mine, unit, share, ref)
+            their_op = _scaled(kind, theirs, unit, share, ref)
+            if op is None:
+                raise ops.TraceError(f"no {kind} for {gas}")
+            if their_op is not None:
+                _annotate_result(op, their_op)
+            out.append(TraceBlock(
+                f"{BLOCK_PREFIX}{gas}.{kind}", label,
+                [Column(kind, "Mass" if kind == "mass" else "CO₂e", unit), Column("share", "Share"),
+                 Column(f"{kind}_share", name, unit, True, {"sig": 6} if kind == "mass" else {"dp": 2})],
+                recomputed=op, company=their_op, display_name=name))
+            if kind == "co2e":
+                totals_mine.append(Term("+" if totals_mine else None,
+                                        _output("co2e_share", _f(op.result.value), "t CO2e",
+                                                step_ref=f"{BLOCK_PREFIX}{gas}.co2e")))
+                if their_op is not None:
+                    totals_company.append(Term("+" if totals_company else None,
+                                               _output("co2e_share", _f(their_op.result.value), "t CO2e",
+                                                       step_ref=f"{BLOCK_PREFIX}{gas}.co2e")))
+        if biogenic:
+            name = f"Biogenic {label} (mt) (share-adjusted)"
+            b_mass = _sum([_value(b.recomputed) for b in biogenic])
+            b_op = _scaled("biogenic", b_mass, "t", share, f"emissions.{gas}" if single else None)
+            b_theirs = _scaled("biogenic", _sum([_value(b.company) for b in biogenic]), "t", share,
+                               f"emissions.{gas}" if single else None)
+            if b_op is None:
+                raise ops.TraceError(f"no biogenic mass for {gas}")
+            if b_theirs is not None:
+                _annotate_result(b_op, b_theirs)
+            out.append(TraceBlock(
+                f"{BLOCK_PREFIX}{gas}.biogenic", f"{label} (biogenic)",
+                [Column("biogenic", "Biogenic mass", "t"), Column("share", "Share"),
+                 Column("biogenic_share", name, "t", True, {"sig": 6})],
+                recomputed=b_op, company=b_theirs, display_name=name))
+    total = ops.make_operation(totals_mine, "total", "t CO2e")
+    if isinstance(trace.result.recomputed, (int, float)):
+        ops.verify(total, float(trace.result.recomputed))  # the share-adjusted gases add to the line's total
+    their_total = None
+    if len(totals_company) == len(totals_mine) and isinstance(trace.result.company, (int, float)):
+        their_total = ops.make_operation(totals_company, "total", "t CO2e")
+        ops.verify(their_total, float(trace.result.company))
+        _annotate_result(total, their_total)
+    name = total_name(line)
+    out.append(TraceBlock(
+        TOTAL_BLOCK, name,
+        [Column("co2e_share", "mtCO₂e (share-adjusted)", "t CO2e"), Column("total", "Total (mtCO₂e)", "t CO2e", True,
+                                                                           {"dp": 2})],
+        recomputed=total, company=their_total, display_name=name))
+    return out
+
+
+def _f(value: float | str | None) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ops.TraceError(f"not a number: {value!r}")
+    return float(value)
+
+
+def _annotate_result(mine: Operation, theirs: Operation) -> None:
+    """``recomputed − company`` and ``differs`` on the result only: a difference belongs to an output."""
+
+    if _value(mine) is None or _value(theirs) is None:
+        return
+    d = ops.difference(_f(mine.result.value), _f(theirs.result.value), mine.result.unit, theirs.result.unit)
+    mine.result.difference, mine.result.differs = d, ops.differs(d, _f(mine.result.value))

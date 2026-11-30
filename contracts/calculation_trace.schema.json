@@ -148,6 +148,13 @@
             "number",
             "null"
           ]
+        },
+        "display_unit": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "\"mtCO₂e\" on the stationary panel; `unit` stays \"t CO2e\"."
         }
       }
     },
@@ -208,6 +215,21 @@
               "$ref": "#/$defs/Decision"
             }
           ]
+        },
+        "depends_on": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "enum": [
+              "method",
+              "ef_source",
+              "gwp_set",
+              "share"
+            ]
+          },
+          "description": "The Methodology Review decisions this value follows (calculation method, emission factor source, GWP set, consolidated share), or the emission factor or GWP they select: the panel draws it purple. Stationary panel only; left out elsewhere."
         }
       }
     },
@@ -385,6 +407,21 @@
               }
             }
           ]
+        },
+        "depends_on": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "enum": [
+              "method",
+              "ef_source",
+              "gwp_set",
+              "share"
+            ]
+          },
+          "description": "The Methodology Review decisions this value follows (calculation method, emission factor source, GWP set, consolidated share), or the emission factor or GWP they select: the panel draws it purple. Stationary panel only; left out elsewhere."
         }
       }
     },
@@ -878,6 +915,13 @@
               "$ref": "#/$defs/Operation"
             }
           ]
+        },
+        "display_name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The block's name as the panel shows it, where it is generated from the line (\"Total mtCO₂e of <facility or vehicle> / <fuel> / <scope>\"). Stationary panel only."
         }
       }
     },
@@ -918,6 +962,13 @@
               "minimum": 1
             }
           }
+        },
+        "display_unit": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The unit as the panel writes it (\"mt\", \"mtCO₂e\") where `unit` (the data's own label, \"t\", \"t CO2e\") differs. Stationary panel only."
         }
       }
     },
