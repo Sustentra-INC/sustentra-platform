@@ -185,8 +185,19 @@ only suggests.
   `ai_usage` with its `document_id` (migration 0030), so a document's cost is the sum of its rows
   (`ai_usage.document_spend_microusd_sync`). The type and facility reads do the same, under the run's one
   time budget (`document_parts.deadline_for`): inline, what the upload's budget allows is read and the rest is
-  marked read in part. Any AI read in part makes the run `partial`. A read that runs out of time is not resumed
-  in a later reader pass: the run keeps the honest partial state (see PR #373 for why).
+  marked read in part. Any AI read in part makes the run `partial`.
+- **Resumed across reader passes (RD-1, queued mode only).** A read that runs out of its pass's time does not end:
+  each AI read of the document (type, values, facility) keeps its progress in `s1_ai_reads` (migration 0038, one row per
+  processing run and feature: parts done, each part's verified result, the carried header, the cost, the state). The
+  reader queues the run again (`continue_reading`: no attempt used, due in 5 s; 30 s when another reader holds the next
+  part) and the next pass replays the saved parts without asking again and reads the rest. The run stays `partial` with
+  the warning `ai_reading` while it goes on; `ai_read` on the run and document responses says `reading`, `complete` or
+  `stopped` with `parts_done / parts_total`. It is final only when the monthly limit (`limit`), a failed call (`failed`)
+  or the pass limit of 100 (`passes`) stops it, and that reason is kept. A part is claimed before its call (a lease) and
+  committed after it, fenced on the claim, so two workers never read the same part and a pass killed midway resumes
+  from the last committed part. The values are merged in part order exactly as one pass would, so the result is
+  identical. The facility read waits until the values are read. Inline reads, and a multi-record file filled record by
+  record (`ai_record_fill`), are still one pass and keep the honest "Read in part" ending.
 - **What is asked.** Fields whose document-level candidate is empty (`normalized_value` and
   `raw_value` null), each as an enum value with its label and allowed units, plus the known-gap
   fields of the type (extraction-config rows with `ai_only: true`: `heat_content`

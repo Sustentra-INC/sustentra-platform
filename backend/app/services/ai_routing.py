@@ -36,7 +36,7 @@ import dataclasses
 import logging
 import time
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any, Literal, Protocol
@@ -51,7 +51,7 @@ from backend.app.core.config import Settings, get_settings
 from backend.app.core.db import tenant_transaction
 from backend.app.core.s1_scope import S1Scope
 from backend.app.reference.vocabulary_loader import load_default_vocabulary_library
-from backend.app.services import ai_read_cache, ai_usage
+from backend.app.services import ai_read_cache, ai_read_progress, ai_usage
 from backend.app.services import document_parts as dp
 from backend.app.services.ai_locator import DocumentLine, NotLocated, document_lines, locate_quote
 
@@ -211,6 +211,10 @@ class RoutingResult:
     stop_reason: str = dp.LIMIT_REASON
     parts_read: int = 0
     confidence: str | None = None
+    # True when the read stopped for time and its progress is kept: the reader's next pass goes on, and the type is
+    # not decided until it has (RD-1). ``not_read`` says what is left so far.
+    reading: bool = False
+    busy: bool = False  # ... because another reader has the next part
 
     def as_record(self, *, used: bool, disagrees: bool) -> dict[str, Any]:
         """The part of the answer stored on the pipeline run for the review page."""
@@ -225,6 +229,8 @@ class RoutingResult:
         """The run warnings this result adds besides its own ``warning``: several types, read in part."""
 
         out: list[str] = []
+        if self.reading and self.not_read:
+            return [dp.reading(self.not_read, busy=self.busy)]
         if self.status == "suggested" and self.other_types:
             out.append(f"{SEVERAL_TYPES}: Sustentra's AI read more than one document type in this document, so it "
                        "may hold several documents. Confirm the type.")
@@ -271,9 +277,11 @@ class AiRouting:
 
     def suggest(self, parser_output: dict[str, Any], *, org_id: str | None, engagement_id: str,
                 has_targets: Callable[[str], bool], quick: bool = False,
-                document_id: str | None = None, deadline: dp.Deadline | None = None) -> RoutingResult:
+                document_id: str | None = None, deadline: dp.Deadline | None = None,
+                progress: ai_read_progress.ReadScope | None = None) -> RoutingResult:
         """Ask Claude which type the document is. Never raises. ``quick``: the optional double-check,
-        with the short timeout and no retry."""
+        with the short timeout and no retry. ``progress``: the run's saved-progress scope (the reader): the parts read
+        are kept and a read out of time goes on in the next pass (RD-1)."""
 
         settings = self.settings
         if not settings.ai_suggestions_enabled or not org_id:
@@ -285,7 +293,8 @@ class AiRouting:
             if kept is not None:  # the same text was read for a request's file: Sustentra's AI is not asked again
                 return RoutingResult(**{**kept, "other_types": tuple(kept.get("other_types") or ())})
             result = self._suggest(settings, parser_output, org_id, engagement_id, has_targets, quick,
-                                   document_id or str(parser_output.get("document_id") or "") or None, deadline)
+                                   document_id or str(parser_output.get("document_id") or "") or None, deadline,
+                                   None if quick else progress)
             if shown and result.status in ("suggested", "none", "ignored") and not result.not_read \
                     and result.warning is None:
                 ai_read_cache.store(org_id, FEATURE, key, dataclasses.asdict(result))
@@ -296,7 +305,8 @@ class AiRouting:
 
     def _suggest(self, settings: Settings, parser_output: dict[str, Any], org_id_text: str, engagement_id: str,
                  has_targets: Callable[[str], bool], quick: bool = False,
-                 document_id: str | None = None, deadline: dp.Deadline | None = None) -> RoutingResult:
+                 document_id: str | None = None, deadline: dp.Deadline | None = None,
+                 progress: ai_read_progress.ReadScope | None = None) -> RoutingResult:
         org_id = uuid.UUID(org_id_text)
         ledger = self._ledger or DbLedger()
         client = (self._quick_client_factory if quick else self._client_factory)(settings)
@@ -307,22 +317,53 @@ class AiRouting:
             return RoutingResult("off")
         # The cap check: its own short transaction, closed before the call; again before every later part.
         spend = dp.Spend(ledger, org_id, settings.ai_monthly_cap_usd)
-        if spend.reached(fresh=False):
+        capped = spend.reached(fresh=False)
+        max_chars = part_chars(settings)
+        log = ai_read_progress.open_log(
+            progress, ai_read_progress.ROUTING,
+            ai_read_cache.digest(FEATURE, settings, ["parts", [[ln.alias, ln.text] for ln in lines], max_chars]),
+            sum(1 for _ in dp.iter_parts(lines, max_chars=max_chars)), check=_saved_verdict)
+        if capped and (log is None or log.done_at_open == 0):
+            if log is not None:
+                log.stop(ai_read_progress.LIMIT)
             return RoutingResult("off", warning=f"{CAP_REACHED}: this month's limit on Sustentra's AI and scans is reached, so the type was not read by Sustentra's AI.")
 
         verdicts: list[RoutingResult] = []
         not_read: str | None = None
         stop_reason = dp.LIMIT_REASON
         read = 0
+        replayed = 0
+        reading = False
+        busy = False
         failure: RoutingResult | None = None
         worst_case = REQUEST_TIMEOUT_S if quick else CALL_WORST_CASE_S
-        for part in dp.iter_parts(lines, max_chars=part_chars(settings)):
-            if read and spend.reached():
+        for part in dp.iter_parts(lines, max_chars=max_chars):
+            if log is not None and part.index <= log.done_at_open:  # read by an earlier pass: not asked again
+                verdict = _saved_verdict(log.parts[part.index - 1])
+                verdicts.append(verdict)
+                replayed += 1
+                if verdict.status == "suggested" and verdict.confidence == HIGH:
+                    log.complete()  # decided: a crash between the last commit and complete() is recovered here
+                    break
+                continue
+            if log is not None and log.closed:  # an earlier pass ended the read (the limit, a failed call)
                 not_read = dp.not_read(lines, part)
+                stop_reason = dp.STOP_REASONS.get(str(log.stop_reason), dp.LIMIT_REASON)
+                if log.stop_reason == ai_read_progress.FAILED:
+                    failure = RoutingResult("unavailable", warning=f"{UNAVAILABLE}: Sustentra's AI could not be reached.")
+                break
+            if (read and spend.reached()) or (not read and capped):
+                not_read = dp.not_read(lines, part)
+                if log is not None:
+                    log.stop(ai_read_progress.LIMIT)
                 break
             if deadline is not None and not deadline.allows(worst_case):
                 # Out of time (inline: inside the upload request): what was read decides, the rest is said
                 not_read, stop_reason = dp.not_read(lines, part), dp.TIME_REASON
+                reading = log is not None  # a read that is kept goes on in the next pass instead
+                break
+            if log is not None and not log.claim(part.index):  # another worker holds this part
+                not_read, reading, busy = dp.not_read(lines, part), True, True
                 break
             started = time.monotonic()
             try:
@@ -332,6 +373,8 @@ class AiRouting:
                 logger.warning("ai routing: Claude call failed (%s)", type(exc).__name__)
                 failure = RoutingResult("unavailable", warning=f"{UNAVAILABLE}: Sustentra's AI could not be reached.")
                 not_read, stop_reason = dp.not_read(lines, part), dp.FAILED_REASON
+                if log is not None:
+                    log.stop(ai_read_progress.FAILED)
                 break
             ledger.record(org_id=org_id, engagement_id=_uuid_or_none(engagement_id), provider=client.provider,
                           reply=reply, document_id=document_id)  # committed whatever the answer is
@@ -342,17 +385,36 @@ class AiRouting:
             if reply.outcome != "ok" or reply.output is None:
                 failure = RoutingResult("unavailable", warning=f"{UNAVAILABLE}: Sustentra's AI gave no usable answer ({reply.outcome}).")
                 not_read, stop_reason = dp.not_read(lines, part), dp.FAILED_REASON
+                if log is not None:
+                    log.stop(ai_read_progress.FAILED)
                 break
             verdict = _verified(reply.output, part.lines, has_targets)
+            if log is not None and not log.commit(part.index, dataclasses.asdict(verdict),
+                                                  int(getattr(reply, "cost_microusd", 0) or 0)):
+                not_read, reading, busy = dp.not_read(lines, part), True, True  # claim lost: nothing kept, stop here
+                break
             verdicts.append(verdict)
             if verdict.status == "suggested" and verdict.confidence == HIGH:
+                if log is not None:
+                    log.complete()  # decided: the remaining parts are not needed, and the read is over
                 break  # decided with high confidence: the remaining parts are not needed
+        if reading:  # the type is decided only when the read has gone on: nothing is used from the parts so far
+            return RoutingResult("off", not_read=not_read, stop_reason=stop_reason, parts_read=replayed + read,
+                                 reading=True, busy=busy)
         if not verdicts:
             if failure is None and not_read is not None:  # out of time before the first part: said, not silent
                 return RoutingResult("off", warning=dp.read_in_part(not_read, stop_reason))
             return failure or RoutingResult("off")
-        return dataclasses.replace(combine(verdicts), not_read=not_read, stop_reason=stop_reason, parts_read=read,
-                                   warning=failure.warning if failure else None)
+        return dataclasses.replace(combine(verdicts), not_read=not_read, stop_reason=stop_reason,
+                                   parts_read=replayed + read, warning=failure.warning if failure else None)
+
+
+def _saved_verdict(entry: Mapping[str, Any]) -> RoutingResult:
+    """A part's verdict as an earlier pass saved it (``dataclasses.asdict`` of ``_verified``'s result)."""
+
+    if entry.get("status") not in ("off", "unavailable", "none", "ignored", "suggested"):
+        raise ValueError("saved part has no valid status")  # corrupt: ``open_log`` starts the read again
+    return RoutingResult(**{**entry, "other_types": tuple(entry.get("other_types") or ())})
 
 
 def combine(verdicts: Sequence[RoutingResult]) -> RoutingResult:

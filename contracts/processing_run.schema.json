@@ -143,6 +143,117 @@
           }
         }
       }
+    },
+    "ai_read": {
+      "description": "Only when Sustentra's AI read the document in parts and kept its progress (a long document read by the background reader, RD-1). `state` is `reading` while reader passes continue (the run is `queued` again between passes), `complete` when every part is read, `stopped` when the monthly limit, a failed call or the pass limit ended it early (`stop_reason`: `limit`, `failed`, `passes`; `ended` when the run itself ended first). `parts_done` / `parts_total` are the values read's (else the longest read's). `features` has each read's own progress.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "state",
+        "parts_done",
+        "parts_total",
+        "stop_reason",
+        "stop_reason_text",
+        "features"
+      ],
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "reading",
+            "complete",
+            "stopped"
+          ]
+        },
+        "parts_done": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "parts_total": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "stop_reason": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "limit",
+            "failed",
+            "passes",
+            "ended",
+            null
+          ]
+        },
+        "stop_reason_text": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "features": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "feature",
+              "state",
+              "parts_done",
+              "parts_total",
+              "stop_reason",
+              "stop_reason_text"
+            ],
+            "properties": {
+              "feature": {
+                "type": "string",
+                "enum": [
+                  "routing",
+                  "facility",
+                  "extraction"
+                ],
+                "description": "Which of Sustentra's AI reads of the document: the type (routing), the facility, or the values (extraction)."
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "reading",
+                  "complete",
+                  "stopped"
+                ]
+              },
+              "parts_done": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "parts_total": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "stop_reason": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "limit",
+                  "failed",
+                  "passes",
+                  "ended",
+                  null
+                ]
+              },
+              "stop_reason_text": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          }
+        }
+      }
     }
   }
 }

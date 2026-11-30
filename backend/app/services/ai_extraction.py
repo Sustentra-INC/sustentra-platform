@@ -26,6 +26,12 @@ is checked before every part; when it is reached, when the time runs out (80% of
 ``S1_READER_MAX_RUN_SECONDS``, or the inline budget) or a call fails, the read stops, what was read is
 kept, and the document is marked ``ai_read_in_part`` with the pages not read (``AssistOutcome.not_read``).
 
+Resuming (RD-1): the queued reader passes ``progress`` (``ai_read_progress.ReadScope``). Each part is then claimed
+before its call and committed after it (what it verified to), and a read that runs out of time is not an ending:
+``AssistOutcome.reading`` is set, the warning is ``ai_reading``, and the reader's next pass replays the committed parts
+(no new call, no new cost) and reads the rest. The merge takes the parts in order, so the result is the one a single
+pass gives. Only the monthly limit, a failed call or the pass limit end it (``ai_read_in_part``).
+
 A file with several records (a bundle, a log, a fuel card) is filled record by record from each record's own
 rows by ``ai_record_fill`` (MVP-238): only a record's empty fields, never its facility or period placement.
 
@@ -59,7 +65,7 @@ from pydantic import BaseModel, ConfigDict, create_model
 
 from backend.app.adapters.llm.base import MAX_RETRIES, REQUEST_TIMEOUT_S, LlmClient
 from backend.app.core.config import Settings, get_settings
-from backend.app.services import ai_read_cache, ai_record_fill, ai_usage
+from backend.app.services import ai_read_cache, ai_read_progress, ai_record_fill, ai_usage
 from backend.app.services import document_parts as dp
 from backend.app.services import printed_numbers as pn
 from backend.app.services.ai_locator import (
@@ -80,6 +86,9 @@ from backend.app.services.extraction_target_service import DISPLAY_ONLY_FIELDS
 logger = logging.getLogger(__name__)
 
 FEATURE = "extraction"
+# Bump when the code that checks and normalises a reading (verify_reading, printed numbers, the decimal-comma rules)
+# changes: parts saved under the old code are then read again rather than merged with parts the new code checked.
+VERIFY_VERSION = 1
 MIN_QUOTE = 8  # characters
 MAX_OUTPUT_TOKENS = 4_000
 RESERVED_TOKENS = 4_000 + MAX_OUTPUT_TOKENS  # the system prompt, the document header and the reply
@@ -529,6 +538,9 @@ class AssistOutcome:
     windows_read: int = 0
     # What was not read when the read stopped in the document ("pages 12–40"); None when it was read whole.
     not_read: str | None = None
+    # True when the read stopped for time and its progress is kept: the reader's next pass reads the rest (RD-1).
+    # ``not_read`` then says what is left so far; it is not an ending.
+    reading: bool = False
 
 
 class AiExtraction:
@@ -548,8 +560,12 @@ class AiExtraction:
                extraction_targets: Sequence[Mapping[str, Any]], canonical_type_id: str, file_name: str,
                org_id: str | None, engagement_id: str, started: float | None = None,
                gap_targets: Callable[[], Sequence[Mapping[str, Any]]] = lambda: (),
-               independent: bool = False) -> AssistOutcome:
+               independent: bool = False, progress: ai_read_progress.ReadScope | None = None) -> AssistOutcome:
         """Add Claude's verified readings to the extraction result. Never raises.
+
+        ``progress``: the processing run's saved-progress scope (the reader, ``S1_PROCESSING=queued``). With it a
+        read that runs out of time keeps the parts it read and the next pass goes on from there (RD-1); without it
+        the read is one pass, as before.
 
         ``independent`` is for the accuracy harness only (default off, production never sets it): every field is
         asked of every part, the header says nothing of what the rules read, and the result's candidates start
@@ -574,7 +590,7 @@ class AiExtraction:
                                      int(data.get("windows_read") or 0), None)
             outcome = self._assist(settings, parser_output, extraction_result, extraction_targets, canonical_type_id,
                                    file_name, org_id, engagement_id, self._clock() if started is None else started,
-                                   gap_targets, independent)
+                                   gap_targets, independent, None if independent else progress)
             if shown[2] and not independent and outcome.not_read is None and outcome.windows_read \
                     and not any(str(w).startswith(UNAVAILABLE) for w in outcome.warnings):
                 result = {k: v for k, v in outcome.result.items() if k not in ids}
@@ -589,7 +605,8 @@ class AiExtraction:
     def _assist(self, settings: Settings, parser_output: dict[str, Any], extraction_result: dict[str, Any],
                 targets: Sequence[Mapping[str, Any]], canonical_type_id: str, file_name: str, org_text: str,
                 engagement_id: str, started: float,
-                gap_targets: Callable[[], Sequence[Mapping[str, Any]]], independent: bool = False) -> AssistOutcome:
+                gap_targets: Callable[[], Sequence[Mapping[str, Any]]], independent: bool = False,
+                progress: ai_read_progress.ReadScope | None = None) -> AssistOutcome:
         org_id = uuid.UUID(org_text)
         client = self._client_factory(settings)
         lines = row_lines(parser_output)
@@ -613,10 +630,7 @@ class AiExtraction:
             return AssistOutcome(extraction_result)
         ledger = self._ledger or DbLedger(feature=FEATURE)
         spend = dp.Spend(ledger, org_id, settings.ai_monthly_cap_usd)
-        if spend.reached(fresh=False):
-            return AssistOutcome(extraction_result, [f"{CAP_REACHED}: this month's limit on Sustentra's AI and scans is "
-                                                     "reached, so the values were not read by Sustentra's AI."])
-
+        capped = spend.reached(fresh=False)
         max_chars = part_chars(settings)
 
         def parts() -> Iterator[dp.Part]:
@@ -626,9 +640,23 @@ class AiExtraction:
         warnings: list[str] = []
         document_id = str(extraction_result.get("document_id") or parser_output.get("document_id") or "") or None
         by_name = {f.name: f for f in asked}
+        header = document_header(canonical_type_id, file_name, items, hints=not independent)
+        # Saved progress (RD-1): what a pass before this one read is replayed, not asked again.
+        log = ai_read_progress.open_log(
+            progress, ai_read_progress.EXTRACTION,
+            ai_read_cache.digest(FEATURE, settings, ["parts", VERIFY_VERSION, canonical_type_id, file_name, header, settings.ai_part_tokens,
+                                                     settings.ai_window_pages, [[ln.alias, ln.text] for ln in lines],
+                                                     [f.name for f in asked]]),
+            planned, header, check=lambda e: _replay(e, by_name, {}, Counter()))
+        if log is not None and log.header is not None:
+            header = log.header  # the header the first pass showed, carried so every part sees the same
+        if capped and (log is None or log.done_at_open == 0):
+            if log is not None:
+                log.stop(ai_read_progress.LIMIT)
+            return AssistOutcome(extraction_result, [f"{CAP_REACHED}: this month's limit on Sustentra's AI and scans is "
+                                                     "reached, so the values were not read by Sustentra's AI."])
         system = system_prompt(asked, sheets=any(isinstance(line, RowLine) for line in lines))
         output_type = reading_output(tuple(by_name))
-        header = document_header(canonical_type_id, file_name, items, hints=not independent)
         confidence_of = _confidence_of(parser_output)
         convention = pn.convention_of(line.text for line in lines)
         decimal_comma = convention.decimal_comma
@@ -639,16 +667,37 @@ class AiExtraction:
         first_rows = sheet_first_rows(lines)
         found: dict[str, list[Verified]] = {}
         dropped: Counter[str] = Counter()
-        read = 0
+        read = 0  # parts this pass sent
+        replayed = 0  # parts an earlier pass read, taken from the saved progress
         not_read: str | None = None
+        reading = False
         for part in parts():
+            if log is not None and part.index <= log.done_at_open:
+                _replay(log.parts[part.index - 1], by_name, found, dropped)
+                replayed += 1
+                continue
+            if log is not None and log.closed:  # an earlier pass ended the read (the limit, a failed call): it stays so
+                not_read = dp.not_read(lines, part)
+                warnings.append(dp.read_in_part(not_read, dp.STOP_REASONS.get(str(log.stop_reason), dp.LIMIT_REASON)))
+                break
             if not deadline.allows(CALL_WORST_CASE_S):
                 not_read = dp.not_read(lines, part)
-                warnings.append(dp.read_in_part(not_read, dp.TIME_REASON))
+                if log is not None:  # out of time, not out of parts: the next pass goes on from here
+                    reading = True
+                    warnings.append(dp.reading(not_read))
+                else:
+                    warnings.append(dp.read_in_part(not_read, dp.TIME_REASON))
                 break
-            if read and spend.reached():
+            if (read and spend.reached()) or (not read and capped):
                 not_read = dp.not_read(lines, part)
                 warnings.append(dp.read_in_part(not_read))
+                if log is not None:
+                    log.stop(ai_read_progress.LIMIT)
+                break
+            if log is not None and not log.claim(part.index):  # another worker holds this part: it is being read
+                not_read = dp.not_read(lines, part)
+                reading = True
+                warnings.append(dp.reading(not_read, busy=True))
                 break
             window_lines = with_sheet_headers(list(part.lines), first_rows)
             content = render_window(header, f"Part {part.index} of {planned}: {part.label()}", window_lines)
@@ -658,9 +707,11 @@ class AiExtraction:
                                           max_tokens=MAX_OUTPUT_TOKENS)
             except Exception as exc:  # network, auth, rate limit: no reply, so nothing to record
                 logger.warning("ai extraction: Claude call failed (%s)", type(exc).__name__)
-                warnings.append(f"{UNAVAILABLE}: Sustentra's AI could not be reached after {read} of {planned} parts.")
+                warnings.append(f"{UNAVAILABLE}: Sustentra's AI could not be reached after {replayed + read} of {planned} parts.")
                 not_read = dp.not_read(lines, part)
                 warnings.append(dp.read_in_part(not_read, dp.FAILED_REASON))
+                if log is not None:
+                    log.stop(ai_read_progress.FAILED)
                 break
             ledger.record(org_id=org_id, engagement_id=_uuid_or_none(engagement_id), provider=client.provider,
                           reply=reply, document_id=document_id)  # committed whatever the answer is
@@ -673,22 +724,39 @@ class AiExtraction:
                 warnings.append(f"{UNAVAILABLE}: Sustentra's AI gave no usable answer ({reply.outcome}) for part {part.index}.")
                 not_read = dp.not_read(lines, part)
                 warnings.append(dp.read_in_part(not_read, dp.FAILED_REASON))
+                if log is not None:
+                    log.stop(ai_read_progress.FAILED)
                 break
-            for reading in getattr(reply.output, "readings"):
-                verdict = verify_reading(reading, by_name, window_lines, confidence_of, decimal_comma)
+            part_found: list[Verified] = []
+            part_dropped: Counter[str] = Counter()
+            for reading_ in getattr(reply.output, "readings"):
+                verdict = verify_reading(reading_, by_name, window_lines, confidence_of, decimal_comma)
                 if isinstance(verdict, str):
-                    dropped[verdict] += 1
+                    part_dropped[verdict] += 1
                 else:
-                    found.setdefault(verdict.field.name, []).append(verdict)
+                    part_found.append(verdict)
+            if log is not None and not log.commit(part.index, _pack(part_found, part_dropped),
+                                                  int(getattr(reply, "cost_microusd", 0) or 0)):
+                # The claim was lost (this pass was too slow): nothing was kept, so the part is read again by whoever
+                # holds it now. This pass stops here.
+                not_read = dp.not_read(lines, part)
+                reading = True
+                warnings.append(dp.reading(not_read, busy=True))
+                break
+            for verdict in part_found:
+                found.setdefault(verdict.field.name, []).append(verdict)
+            dropped.update(part_dropped)
 
-        cost = spend.cost
+        parts_read = replayed + read
+        cost = (log.cost_at_open if log is not None else 0) + spend.cost
         result, counts = merge(extraction_result, found, by_name, record) if found else (extraction_result, Counter())
-        if read:
-            warnings.append(_summary(counts, dropped, cost, read, planned))
+        if parts_read:
+            warnings.append(_summary(counts, dropped, cost, parts_read, planned))
             result = {**result, NUMBER_CONVENTION: convention.as_record()}
-        logger.info("ai extraction: suggested=%d disagrees=%d conflicts=%d dropped=%d parts=%d cost_microusd=%d",
-                    counts["suggested"], counts["disagrees"], counts["conflicts"], sum(dropped.values()), read, cost)
-        return AssistOutcome(result, warnings, counts["suggested"], dict(dropped), cost, read, not_read)
+        logger.info("ai extraction: suggested=%d disagrees=%d conflicts=%d dropped=%d parts=%d replayed=%d cost_microusd=%d",
+                    counts["suggested"], counts["disagrees"], counts["conflicts"], sum(dropped.values()), read,
+                    replayed, cost)
+        return AssistOutcome(result, warnings, counts["suggested"], dict(dropped), cost, parts_read, not_read, reading)
 
     def _fill_records(self, settings: Settings, client: LlmClient, lines: Sequence[DocumentLine],
                       parser_output: Mapping[str, Any], extraction_result: dict[str, Any],
@@ -731,6 +799,31 @@ class AiExtraction:
                     sum(filled.dropped.values()), filled.calls, filled.cost_microusd)
         return AssistOutcome(result, warnings, filled.suggested, filled.dropped, filled.cost_microusd,
                              filled.calls, filled.not_read)
+
+
+def _pack(found: Sequence[Verified], dropped: Mapping[str, int]) -> dict[str, Any]:
+    """One part's verified readings as saved progress (JSON), so a later pass replays them (``_replay``)."""
+
+    return {"found": [{"field": v.field.name, "raw": v.raw, "normalized": v.normalized, "unit": v.unit,
+                       "source_reference": v.source_reference, "confidence": v.confidence} for v in found],
+            "dropped": dict(dropped)}
+
+
+def _replay(entry: Mapping[str, Any], by_name: Mapping[str, AskField], found: dict[str, list[Verified]],
+            dropped: Counter[str]) -> None:
+    """Add a saved part's readings to ``found`` and ``dropped`` exactly as reading it again would have."""
+
+    saved, saved_dropped = entry["found"], entry["dropped"]  # ``_pack`` always writes both: a part without is corrupt
+    if not isinstance(saved, list) or not isinstance(saved_dropped, Mapping):
+        raise ValueError("saved part is not in the shape _pack writes")
+    for item in saved:
+        field_ = by_name.get(str(item.get("field")))
+        if field_ is not None:
+            found.setdefault(field_.name, []).append(Verified(
+                field_, item["raw"], item["normalized"], item.get("unit"), dict(item.get("source_reference") or {}),
+                float(item["confidence"])))
+    for code, count in saved_dropped.items():
+        dropped[str(code)] += int(count)
 
 
 def _confidence_of(parser_output: Mapping[str, Any]) -> Callable[[DocumentLine], float]:
