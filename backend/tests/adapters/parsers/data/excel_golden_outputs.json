@@ -1,0 +1,120 @@
+{
+ "_comment": "sha256 of json.dumps(ExcelParser().parse(path, \"DOC-G\", \"RUN-G\") with created_at=\"T\", ensure_ascii=False), recorded with the reader on staging at 2724491f, before RD-2. A workbook under the RD-2 caps must still read to exactly these bytes.",
+ "outputs": {
+  "frontend/public/demo/cascade-provisions-2025-workpaper.xlsx": {
+   "sha256": "2b1aa2ed3e1b609e89e0bbf96ac98c7f1f1c55183a8e019b0a03aa85584d760f",
+   "status": "parsed",
+   "text_blocks": 10710
+  },
+  "parser_reliability_test_set/raw_documents/excel/XLSX-FORMULA-001.xlsx": {
+   "sha256": "3b0cbca3c79e65dc5866424327b4e3ed2d86201977b6a1757b36114028c80653",
+   "status": "parsed",
+   "text_blocks": 12
+  },
+  "parser_reliability_test_set/raw_documents/excel/XLSX-FUEL-001.xlsx": {
+   "sha256": "7101a65aeee5ea62c208437c5ff016f2a210a83d6846c9797fae95bf1f4d63db",
+   "status": "parsed",
+   "text_blocks": 12
+  },
+  "parser_reliability_test_set/raw_documents/excel/XLSX-HIDDEN-001.xlsx": {
+   "sha256": "b007f0e8632dca50cee887b32628f6686dff84f0f19d00e27545b48d9aec4cd6",
+   "status": "parsed",
+   "text_blocks": 20
+  },
+  "parser_reliability_test_set/raw_documents/excel/XLSX-INV-001.xlsx": {
+   "sha256": "5cb268de1fbb4b14d616c6fbb374a03bd286aa99e4b14ebe9a059eb93f61eb51",
+   "status": "parsed",
+   "text_blocks": 40
+  },
+  "parser_reliability_test_set/raw_documents/excel/XLSX-INV-002.xlsx": {
+   "sha256": "cd2a2da7bc80df18c0045475e3d9e1aaca01ae333f137abdc40e301e36469aae",
+   "status": "parsed",
+   "text_blocks": 16
+  },
+  "parser_reliability_test_set/raw_documents/excel/XLSX-MERGED-001.xlsx": {
+   "sha256": "100fe84f604c4dcb3e49ba05d25554b4c600a2d9f721964e8a2a24ff0c87930e",
+   "status": "parsed",
+   "text_blocks": 33
+  },
+  "parser_reliability_test_set/raw_documents/excel/XLSX-MULTI-001.xlsx": {
+   "sha256": "f40149d4ecbcd977bd503a98c1e5a0ac45bda695c1314f8d568f8f82bd22b4a9",
+   "status": "parsed",
+   "text_blocks": 44
+  },
+  "parser_reliability_test_set/raw_documents/excel/XLSX-MULTI-002.xlsx": {
+   "sha256": "f67420110676b305d6181b0ba7a817efc48c86f776b72c69899b49ca9b5dd7b5",
+   "status": "parsed",
+   "text_blocks": 56
+  },
+  "parser_reliability_test_set/raw_documents/excel/XLSX-NG-001.xlsx": {
+   "sha256": "cd2f071672d19786ff6d973a648382b053052772cd2f968adb49937c614ed477",
+   "status": "parsed",
+   "text_blocks": 65
+  },
+  "parser_reliability_test_set/raw_documents/excel/XLSX-NOTES-001.xlsx": {
+   "sha256": "5349b7c9ae79f0dc77a124943b7d5fc7de3e2679313d8c134f77408df2f1a557",
+   "status": "parsed",
+   "text_blocks": 31
+  },
+  "reference-data/emission-factors/source/ghg-emission-factors-hub-2025.xlsx": {
+   "sha256": "c738a9a704aaf3412eb2f47de7df69cb6627de5829bce444423bba17c8ae1029",
+   "status": "parsed",
+   "text_blocks": 2260
+  },
+  "reference-data/emission-factors/source/power_profiler_zipcode_tool_v14.2.xlsx": {
+   "sha256": "30ebd16db2a5f9a6754f776b9c6bcb4e1fe9add6296df8bce610dc84c5767a04",
+   "status": "parsed",
+   "text_blocks": 214914
+  },
+  "reference-data/methodology/S2_Cross_Layer_Edge_Table_v1.xlsx": {
+   "sha256": "2d46fd98c4efc1e2a638ae0fb365dc22a26f1e541a0592604ff97df8fa1b7177",
+   "status": "parsed",
+   "text_blocks": 1713
+  },
+  "reference-data/methodology/S2_General_Methodology_Schema_v.1.xlsx": {
+   "sha256": "cd2cffcff707771fadac898a296c0a094978ce1f7fa837c0a0a454a87afdeef8",
+   "status": "parsed",
+   "text_blocks": 1035
+  },
+  "reference-data/methodology/S2_Scope1_Data_Schema_v.1.xlsx": {
+   "sha256": "ba2bb4981d08a3ed9349f065d27e9a83c51fe6a6c84655e577bc3e64b69b9a83",
+   "status": "parsed",
+   "text_blocks": 5623
+  },
+  "reference-data/methodology/S2_Scope2_Data_Schema_v.1.xlsx": {
+   "sha256": "3a4e2c8a8d0662e990de645bc39b0a318496be857f9e8608fdb0520adf7a0b24",
+   "status": "parsed",
+   "text_blocks": 1979
+  },
+  "reference-data/methodology/S2_Verification_Rules_v.1.xlsx": {
+   "sha256": "3428814f9ad1b68894e5700c3bdfd5dab87d828f60ceef2c54bdff16157e31d5",
+   "status": "parsed",
+   "text_blocks": 921
+  },
+  "reference-data/regulatory/S2_SB253_Regulatory_Schema_v.1.xlsx": {
+   "sha256": "0c5b8120983c7b23284ef3b7ff72f849278dc03a1bf8e740aedbe58be9ebc8bc",
+   "status": "parsed",
+   "text_blocks": 574
+  },
+  "reference-data/regulatory/S2_SB253_Statute_Database_v.1.xlsx": {
+   "sha256": "6e186d0a163d8e1e3d383c0ada00063c33d47539e98111c651cde6cf9845571c",
+   "status": "parsed",
+   "text_blocks": 762
+  },
+  "reference-data/vocab library/Vocabulary_Library_v1.0.xlsx": {
+   "sha256": "b4c9d415cdc2a46062759567773bac7b26a14882bcf205bfcaeae6f0a882fa79",
+   "status": "parsed",
+   "text_blocks": 2025
+  },
+  "s1-test-suite/s1-test-suite-converted-inputs/production_inputs/EV-INV-2023-001_parser_test_fixture.xlsx": {
+   "sha256": "3fa1faa87dc49e78359c92382ae1fc96ddf1348d29cc19e90680d26daabd9100",
+   "status": "parsed",
+   "text_blocks": 34
+  },
+  "generated:usage_3000": {
+   "sha256": "0c4f4516e543b784d09cfac5ae90694507665826791caef9e02f48244c58c808",
+   "status": "parsed",
+   "text_blocks": 36012
+  }
+ }
+}

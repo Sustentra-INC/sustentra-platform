@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-11-30: large workbooks read in part (RD-2)
+
+Additive, no route is new or renamed. An `.xlsx` past the reader's caps (225,000 filled cells, 2,000,000 table cells, 16,000,000 characters of cell text) is read up to the cap instead of running the server out of memory. Its parser output (returned by `POST /api/v1/documents/{document_id}/pipeline/process`) gains `partial: true`, `read_counts` and `skipped_counts` (`{sheets, rows, cells}`; `skipped_counts` may be `null`); the run is `partial` and its `warnings` carry the existing `ai_read_in_part: Read in part: … not read because the workbook is too large to read whole.` note. Workbooks under the caps are unchanged. See [supporting-documents.md](supporting-documents.md) under `POST /api/v1/documents/{document_id}/pipeline/process`. Tagged `[merging: RD-2]`.
+
 ## 2026-11-30: request notifications (BE-10, PR #412)
 
 New request people and notifications, tagged `[merging: PR #412]`. Migration `0040_request_notifications`.

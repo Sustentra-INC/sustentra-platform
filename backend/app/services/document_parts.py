@@ -291,3 +291,25 @@ def not_read(lines: Sequence[DocumentLine], part: Part) -> str:
     """What is left unread when the read stops before ``part``: its own lines to the document's end."""
 
     return describe_lines(lines[part.start:])
+
+
+WORKBOOK_REASON = "the workbook is too large to read whole"
+
+
+def workbook_read_in_part(parser_output: dict[str, Any]) -> str | None:
+    """The "Read in part" warning for a workbook whose parser stopped at its size limit (RD-2), or None when it was
+    read whole. Its counts are the parser's ``skipped_counts`` (an .xlsx); without them (an .xls, or a rest that
+    could not be counted) it names the end of the workbook."""
+
+    truncated = parser_output.get("partial") is True or any(
+        isinstance(w, dict) and w.get("code") == "workbook_truncated" for w in parser_output.get("warnings") or [])
+    if not truncated:
+        return None
+    skipped = parser_output.get("skipped_counts")
+    if isinstance(skipped, dict) and skipped.get("cells"):
+        cells, rows, sheets = (int(skipped.get(key) or 0) for key in ("cells", "rows", "sheets"))
+        not_read_text = f"{cells:,} filled cells ({rows:,} rows"
+        not_read_text += f", {sheets:,} sheets)" if sheets else ")"
+    else:
+        not_read_text = "the end of the workbook"
+    return read_in_part(not_read_text, WORKBOOK_REASON)
