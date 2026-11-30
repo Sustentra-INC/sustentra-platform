@@ -54,6 +54,11 @@ class Ledger:
     # (fuel, base unit) -> [(index into settings vehicle_groups, the group the category used)]
     mobile_groups: dict[tuple[str, str], list[tuple[int, calc.VehicleGroup]]] = field(default_factory=dict)
     regions: dict[str, str] = field(default_factory=dict)  # electricity facility -> eGRID subregion
+    # BE-11k: calculation lines whose accepted records net to 0 or below (credits beyond the bills). Their records are
+    # here (the Step 1 rows stay visible) but counted in no category, and the line shows no figure. ``steam_no_figure``
+    # holds the facilities of steam lines in that state.
+    no_figure: set[str] = field(default_factory=set)
+    steam_no_figure: set[str] = field(default_factory=set)
     # refrigerant -> the GWP the fugitive category counted it with ({value, source}). A refrigerant with records but no
     # GWP (the category asked for one) is not here, and its lines count nothing.
     refrigerant_gwp: dict[str, dict[str, Any]] = field(default_factory=dict)

@@ -704,6 +704,16 @@ class EngagementRecalculationService:
             for item in needs_input[asked:] + awaiting[waiting:]:
                 item.setdefault("category", source)
 
+        # BE-11k: a calculation line whose accepted records net to 0 or below shows no figure and counts in no category,
+        # whatever the other lines of its fuel or facility hold (a credit never offsets another facility's bills).
+        no_figure: set[str] = set()
+        held_back: list[Contribution] = []
+        if filing is not None and records:
+            no_figure, held_back = self._lines_without_figure(
+                records, placed, inputs, period, filing, settings, decisions, line_decisions, locked)
+            if no_figure:
+                records = [r for r in records
+                           if getattr(filing.slot_of.get(id(r)), "target", None) not in no_figure]
         mark = (len(needs_input), len(awaiting))
         stationary = self._stationary(records, inputs, period, needs_input, awaiting)
         tag("stationary_combustion", *mark)
@@ -724,6 +734,10 @@ class EngagementRecalculationService:
         thermal = self._thermal(records, inputs, period, needs_input, awaiting, not_counted, thermal_bills)
         tag("purchased_steam", *mark)  # only what the thermal builder did not already file under its own source
 
+        if no_figure and filing is not None:  # the lines are built from the ledger: theirs stay, but no category counted them
+            self._ledger.contributions.extend(held_back)
+            self._ledger.no_figure |= no_figure
+            needs_input.extend(self._no_figure_items(filing, no_figure, held_back))
         # A record not on a line still raises its own questions (a fuel to choose, a value awaiting review):
         # a fuel it cannot resolve is what keeps it off a line, so it must stay answerable.
         extra_inputs, extra_awaiting = self._off_line_questions(off_line, inputs, period)
@@ -1217,6 +1231,83 @@ class EngagementRecalculationService:
                            "you accepted it. Check that it belongs to this engagement."})
         return out
 
+    def _lines_without_figure(self, records: list[ReviewedRecord], placed: list[ReviewedRecord],
+                              inputs: RecalculationInputs, period: tuple[date | None, date | None],
+                              filing: recalculation_lines.Filing, settings: dict[str, Any],
+                              decisions: dict[str, dict[str, Any]],
+                              line_decisions: Iterable[Mapping[str, Any]] | None, locked: frozenset[str]
+                              ) -> tuple[set[str], list[Contribution]]:
+        """The calculation lines (fuel x facility, vehicle group, electricity x facility) whose accepted records net
+        to 0 or below, and their contributions. Judged per line: a credit never offsets another line. Also the lines
+        a reviewer's stored decisions bring to 0 or below. The categories are worked on a scratch ledger here and the
+        numbers thrown away, as ``_off_line_questions`` does."""
+
+        kept = self._ledger
+        self._ledger = Ledger()
+        try:
+            scratch_needs: list[dict[str, Any]] = []
+            scratch_wait: list[dict[str, Any]] = []
+            self._stationary(records, inputs, period, scratch_needs, scratch_wait)
+            self._mobile(records, inputs, period, scratch_needs, scratch_wait)
+            self._electricity(records, inputs, period, scratch_needs, scratch_wait, {}, {})
+            contributions = list(self._ledger.contributions)
+            nets: dict[tuple[str, tuple[str, ...]], float] = {}
+            keys: dict[int, str] = {}
+            for c in contributions:
+                line = recalculation_lines.line_for(filing.known, filing.slot_of, c)
+                if line is None:
+                    continue
+                keys[id(c)] = line.key
+                if c.family == "electricity":
+                    amount = c.counted / 1000 if c.unit == "kWh" else c.counted
+                else:
+                    amount = fuel_units.convert_exact(c.counted, c.unit, c.sub[1])
+                nets[(line.key, c.sub)] = nets.get((line.key, c.sub), 0.0) + amount
+            bad = {key for (key, _), net in nets.items() if net <= 0}
+            events = [e for e in line_decisions or [] if isinstance(e, Mapping) and e.get("line_key") is not None
+                      and category_lock.category_of_target(str(e["line_key"])) not in locked]
+            if events:  # decisions stored earlier may bring a line to 0 or below, too
+                by_line: dict[str, dict[str, dict[str, Any]]] = {}
+                for event in events:
+                    by_line.setdefault(str(event["line_key"]), {})[str(event.get("stream"))] = event.get("record") or {}
+                try:
+                    probe = recalculation_lines.build(
+                        self.reference, self._ledger, placed, inputs, settings, decisions, materiality_tolerance(settings),
+                        {}, self._facilities, self._company, filing, False, by_line, None)
+                    bad |= {str(item.line["key"]) for item in probe.decided
+                            if item.family in ("stationary", "mobile", "electricity")
+                            and item.figures.activity_total <= 0 and item.line.get("key")}
+                except Exception as exc:  # noqa: BLE001 - the probe must never take the recalculation down
+                    log.warning("line decisions could not be probed: %s", type(exc).__name__)
+            held = [c for c in contributions if keys.get(id(c)) in bad]
+            return bad, held
+        finally:
+            self._ledger = kept
+
+    @staticmethod
+    def _no_figure_items(filing: recalculation_lines.Filing, keys: set[str], held: list[Contribution]
+                         ) -> list[dict[str, Any]]:
+        """One open item per line with no figure (its category reads incomplete)."""
+
+        category = {"stationary": "stationary_combustion", "mobile": "mobile_combustion",
+                    "electricity": "purchased_electricity"}
+        family_of: dict[str, str] = {}
+        for c in held:
+            found = recalculation_lines.line_for(filing.known, filing.slot_of, c)
+            if found is not None:
+                family_of[found.key] = c.family
+        out = []
+        for key in sorted(keys):
+            line = filing.known.get(key)
+            family = family_of.get(key)
+            if line is None or family not in category:
+                continue
+            out.append({"kind": "negative_activity_total", "key": key, "category": category[family],
+                        "message": f"{line.level2_label}, {line.label}: the accepted records add up to 0 or less, so "
+                                   "this line shows no figure and counts in no total. Check the credits and "
+                                   "corrections among them."})
+        return out
+
     @staticmethod
     def _no_net_activity(total: float, what: str, key: str, category: str, needs_input: list[dict[str, Any]]) -> bool:
         """True (with an open item and no figure) when the credits and corrections on ``what`` leave its net
@@ -1279,9 +1370,6 @@ class EngagementRecalculationService:
             return None
         usable: dict[tuple[str, str], dict[str, Any]] = {}
         for (fuel, base), entry in totals.items():
-            if self._no_net_activity(entry["quantity"], f"{fuel} ({base})", f"stationary:{fuel}",
-                                     "stationary_combustion", needs_input):
-                continue
             try:  # one unusable fuel line must not stop the others
                 calc.stationary_combustion([calc.StationaryFuel(fuel, calc.Measure(entry["quantity"], base))],
                                            self.reference, gwp_set=inputs.gwp_set)
@@ -1339,9 +1427,6 @@ class EngagementRecalculationService:
                 "mobile", record, (fuel, base), _number(record.reviewed("activity_quantity")) or 0.0, quantity, unit,
                 prorate[0], day, day, sorted(flags + ([prorate[1]] if prorate[1] else [])),
                 **period_facts(day, day, period)))
-        for (fuel, base) in [k for k, e in totals.items() if self._no_net_activity(
-                e["quantity"], f"{k[0]} ({k[1]})", f"mobile:{k[0]}", "mobile_combustion", needs_input)]:
-            del totals[(fuel, base)]
         lines = {fuel.lower() for fuel, _ in totals}
         for group in inputs.vehicle_groups:  # a group for a fuel with no reviewed records adds nothing
             fuel_name = str(group.get("fuel", "")).strip()
@@ -1485,9 +1570,6 @@ class EngagementRecalculationService:
                 **period_facts(record.best("service_period_start"), record.best("service_period_end"), period)))
         out: list[calc.FacilityElectricity] = []
         for key, entry in facilities.items():
-            if self._no_net_activity(entry["mwh"], f"{key} (electricity, MWh)", f"electricity:{key}",
-                                     "purchased_electricity", needs_input):
-                continue
             # A choice on the results screen wins, then the facility's region from Setup, then
             # its ZIP code when EPA maps that ZIP code to a single subregion.
             region = inputs.grid_regions.get(key)
@@ -1611,9 +1693,8 @@ class EngagementRecalculationService:
         for (source, facility), entry in totals.items():
             if self._no_net_activity(entry["mmbtu"], f"{facility} ({source.replace('_', ' ')}, MMBtu)",
                                      f"{source}:{facility}", source, needs_input):
-                if source == "purchased_steam":  # its line shows no figure either
-                    self._ledger.contributions[:] = [c for c in self._ledger.contributions
-                                                     if not (c.family == "steam" and c.sub == (facility,))]
+                if source == "purchased_steam":  # its line stays, with its Step 1 rows, and shows no figure
+                    self._ledger.steam_no_figure.add(facility)
                 continue
             bills[f"{source}:{facility}"] = entry["documents"]
             out.setdefault(source, []).append(calc.FacilityThermal(

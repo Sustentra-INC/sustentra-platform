@@ -18,7 +18,7 @@ from backend.app.services.engagement_recalculation_service import EngagementReca
 from backend.app.services.review_field import ReviewInvalid
 from backend.tests.services.calc_trace.recalc_scenarios import run
 from backend.tests.services.calc_trace.test_calc_trace_decisions import block, event, line_of
-from backend.tests.services.test_calculation_lines import GAS_KC, KC, STL
+from backend.tests.services.test_calculation_lines import GAS_KC, GAS_STL, KC, STL
 from backend.tests.services.test_calculation_lines import _gas as _gas_record
 from backend.tests.services.test_engagement_recalculation_service import FakeStore, _own
 from backend.tests.services.test_recalculation_lines import _by_key, _run
@@ -170,27 +170,52 @@ def _negative_items(result: dict) -> list[dict]:
     return [i for i in result["needs_input"] if i["kind"] == "negative_activity_total"]
 
 
-def test_stationary_credits_beyond_the_bills_show_no_figure_and_the_rest_still_returns() -> None:
-    """100 - 300 = -200 MMBtu of natural gas: an open item, no figure. Diesel (a separate fuel line) still counts."""
+def test_a_line_that_nets_to_zero_or_below_shows_no_figure_and_never_offsets_another_line() -> None:
+    """KC +300 and STL -100 MMBtu of gas. STL has no figure; KC is 300 x 53.06 / 1000 = 15.918 t CO2 (not 200's)."""
 
-    store = _store(("JAN", _gas_record(100, "2025-01-01", "2025-01-31")),
-                   ("CREDIT", _gas_record(-300, "2025-02-01", "2025-02-28")),
-                   ("OIL", _gas_record(1000, "2025-01-01", "2025-01-31", fuel="kerosene")))
+    store = _store(("KC", _gas_record(300, "2025-01-01", "2025-01-31")),
+                   ("STL", _gas_record(-100, "2025-02-01", "2025-02-28", plant="St Louis Plant")))
     result = _run(store)
+    lines = _by_key(result)
+    stl = lines[GAS_STL]
+    assert stl["results"] is None and stl["flags"] == ["negative_activity_total"] and stl["inputs_incomplete"] is True
+    assert [(r["quantity"], r["operator"]) for r in stl["step1"]["rows"]] == [(-100, "−")]  # the credit is visible
+    assert stl["step1"]["total"]["quantity"] == -100
+    assert lines[GAS_KC]["results"]["mass_t"]["CO2"] == pytest.approx(15.918, rel=1e-12)
+    category = result["categories"]["stationary_combustion"]
+    assert category["total_mass_t"]["CO2"] == pytest.approx(15.918, rel=1e-12)
     (item,) = _negative_items(result)
-    assert item["key"] == "stationary:Natural Gas" and item["category"] == "stationary_combustion"
-    lines = {ln["key"]: ln for ln in result["categories"]["stationary_combustion"]["lines"]}
-    assert set(lines) == {"Kerosene"}
-    assert lines["Kerosene"]["mass_t"]["CO2"] > 0
-    assert GAS_KC not in {k for k, ln in _by_key(result).items() if ln["step1"]["rows"]}
+    assert item["key"] == GAS_STL and item["category"] == "stationary_combustion"
+    assert result["rollup"] is not None
 
 
-def test_stationary_net_of_exactly_zero_shows_no_figure_either() -> None:
+def test_a_fuel_whose_every_line_nets_to_zero_or_below_has_no_category_figure() -> None:
     store = _store(("JAN", _gas_record(500, "2025-01-01", "2025-01-31")),
                    ("CREDIT", _gas_record(-500, "2025-02-01", "2025-02-28")))
     result = _run(store)
-    assert [i["key"] for i in _negative_items(result)] == ["stationary:Natural Gas"]
+    assert [i["key"] for i in _negative_items(result)] == [GAS_KC]
     assert result["categories"]["stationary_combustion"] is None
+    line = _by_key(result)[GAS_KC]
+    assert line["results"] is None and [r["quantity"] for r in line["step1"]["rows"]] == [500, -500]
+
+
+def test_a_reviewers_stored_edit_that_brings_a_line_to_zero_or_below_leaves_it_without_a_figure() -> None:
+    """JAN 30,000 and FEB 35,000 MMBtu; FEB is stored as edited to -40,000: the line nets to -10,000. A second
+    facility keeps its figure, and the API's 409 is untouched (it refuses the edit when it is made)."""
+
+    store = _store(("JAN", _gas_record(30000, "2025-01-01", "2025-01-31")),
+                   ("FEB", _gas_record(35000, "2025-02-01", "2025-02-28")),
+                   ("STL", _gas_record(200, "2025-01-01", "2025-01-31", plant="St Louis Plant")))
+    edit = event(GAS_KC, "input|activity.total/FEB/FEB:1:activity_quantity|recomputed", "edited", -40000, "MMBtu")
+    result = run(store, line_decisions=[edit])
+    lines = {ln["key"]: ln for ln in result["calculation_lines"]}
+    kc = lines[GAS_KC]
+    assert kc["results"] is None and "negative_activity_total" in kc["flags"]
+    assert lines[GAS_STL]["results"]["mass_t"]["CO2"] == pytest.approx(
+        200 * CO2_T_PER_MMBTU, rel=1e-12)
+    assert result["categories"]["stationary_combustion"]["total_mass_t"]["CO2"] == pytest.approx(
+        200 * CO2_T_PER_MMBTU, rel=1e-12)
+    assert [i["key"] for i in _negative_items(result)] == [GAS_KC]
 
 
 def test_electricity_credits_beyond_the_bills_never_break_the_recalculation() -> None:

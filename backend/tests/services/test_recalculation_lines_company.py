@@ -161,7 +161,7 @@ def test_a_failed_run_keeps_the_line_flagged(monkeypatch: pytest.MonkeyPatch) ->
 
     def flaky(*args: Any, **kwargs: Any) -> Any:
         calls["n"] += 1
-        if calls["n"] > 2:  # the category's own two runs work; the line's run fails
+        if calls["n"] > 4:  # the net-activity check (BE-11k) and the category each run twice and work; the line fails
             raise calc.CalculationError("no")
         return real(*args, **kwargs)
 
