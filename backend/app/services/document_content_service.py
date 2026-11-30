@@ -30,6 +30,7 @@ from backend.app.adapters.parsers.email_parser import email_text, read_email_fil
 from backend.app.adapters.parsers.email_reader import EmailError
 from backend.app.adapters.parsers.excel_parser import (
     WorkbookTooLarge,
+    WorkbookUnsafe,
     _coerce_cell_value,
     _is_blank,
     read_only_workbook,
@@ -124,6 +125,8 @@ def _sheets(sheets: Iterable[PaneSheet], sheet_count: int, budget: _Budget) -> d
 def _workbook(path: Path, budget: _Budget) -> dict[str, Any]:
     try:
         workbook = read_only_workbook(path)
+    except WorkbookUnsafe as exc:
+        raise UnreadableContent("This workbook contains content that can't be read safely.") from exc
     except WorkbookTooLarge as exc:
         raise UnreadableContent("This workbook is too large to show here. Download it to check the value.") from exc
     except Exception as exc:  # noqa: BLE001 - any load failure is "unreadable"

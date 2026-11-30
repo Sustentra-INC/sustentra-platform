@@ -222,3 +222,87 @@ def test_archive_with_too_many_entries_is_refused(tmp_path: Path) -> None:
     path.write_bytes(buffer.getvalue())
     with pytest.raises(DocxError, match="too large"):
         docx_text(path)
+
+
+# --- what openpyxl keeps whole, and what expat buffers, in the pre-scan itself ----------------------------
+
+_SHEET_OPEN = '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+
+
+def _unknown_elements(count: int):
+    yield _SHEET_OPEN + "<sheetPr>"
+    block = "<b/>" * 65_536
+    for _ in range(count // 65_536 + 1):
+        yield block
+    yield "</sheetPr><sheetData/></worksheet>"
+
+
+def _huge_attribute(megabytes: int):
+    yield _SHEET_OPEN + '<sheetPr x="'
+    block = "A" * (1024 * 1024)
+    for _ in range(megabytes):
+        yield block
+    yield '"/><sheetData/></worksheet>'
+
+
+_PEAK_SCRIPT = """
+import resource, sys
+from pathlib import Path
+from backend.app.adapters.parsers.excel_parser import ExcelParser
+before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+out = ExcelParser().parse(Path(sys.argv[1]), "DOC-1", "RUN-1")
+after = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+scale = 1 if sys.platform == "darwin" else 1024
+print(out["status"], out["warnings"][0]["code"], (after - before) // scale)
+"""
+
+
+def _parse_in_subprocess(path: Path) -> tuple[str, str, int]:
+    """(status, warning code, growth of the process's peak memory in bytes): a real process, so memory held
+    inside expat or openpyxl (which tracemalloc cannot see) counts."""
+
+    import subprocess
+    import sys
+
+    root = Path(__file__).resolve().parents[4]
+    done = subprocess.run([sys.executable, "-c", _PEAK_SCRIPT, str(path)], cwd=root, capture_output=True,
+                          text=True, env={"PYTHONPATH": str(root), "PATH": ""}, timeout=300)
+    assert done.returncode == 0, done.stderr[-2000:]
+    status, code, peak = done.stdout.split()
+    return status, code, int(peak)
+
+
+def test_twenty_million_empty_elements_in_sheetpr_are_refused_with_bounded_memory(tmp_path: Path) -> None:
+    path = _sheet_xlsx(tmp_path, _unknown_elements(20_000_000), "elements.xlsx")
+    assert path.stat().st_size < 200 * 1024
+    status, code, growth = _parse_in_subprocess(path)
+    assert (status, code) == ("failed", "workbook_too_large")
+    assert growth < 200 * MIB
+
+
+def test_a_190_mib_attribute_is_refused_before_expat_buffers_it(tmp_path: Path) -> None:
+    path = _sheet_xlsx(tmp_path, _huge_attribute(190), "attribute.xlsx")
+    assert path.stat().st_size < 400 * 1024
+    status, code, growth = _parse_in_subprocess(path)
+    assert (status, code) == ("failed", "workbook_too_large")
+    assert growth < 200 * MIB
+
+
+def test_a_doctype_is_refused_as_unsafe_not_as_too_large(tmp_path: Path) -> None:
+    path = _sheet_xlsx(tmp_path, ['<!DOCTYPE x [<!ENTITY a "a">]>' + _SHEET_OPEN + "<sheetData/></worksheet>"], "doctype.xlsx")
+    output = ExcelParser().parse(path, "DOC-1", "RUN-1")
+    assert output["status"] == "failed" and output["warnings"][0]["code"] == "workbook_unsafe"
+    assert "large" not in output["warnings"][0]["message"]
+    assert "safely" in output["warnings"][0]["message"]
+    with pytest.raises(UnreadableContent, match="safely"):
+        document_content(path, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+def test_a_pretty_printed_real_sheet_with_many_known_elements_still_parses(tmp_path: Path) -> None:
+    rows = "\n  ".join(f'<row r="{r}">\n    <c r="A{r}" t="inlineStr"><is><t>v{r}</t></is></c>\n  </row>' for r in range(1, 3001))
+    merges = "".join(f'<mergeCell ref="C{r}:D{r}"/>' for r in range(1, 3001))
+    sheet = f'{_SHEET_OPEN}<sheetPr><tabColor rgb="FF0000"/></sheetPr><sheetData>\n  {rows}\n</sheetData><mergeCells>{merges}</mergeCells></worksheet>'
+    path = _sheet_xlsx(tmp_path, [sheet], "pretty.xlsx")
+    from backend.app.adapters.parsers.excel_parser import _check_workbook_budget
+
+    _check_workbook_budget(path.read_bytes())

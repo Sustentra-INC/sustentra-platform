@@ -227,20 +227,35 @@ def _loaded_whole(name: str) -> bool:
 MAX_ROW_CELLS = 16_384
 MAX_SHEET_ROWS = 1_048_576
 MAX_CELL_CHARS = 32_767
-_SCAN_CHUNK = 1024 * 1024
+
+
+_STRUCTURAL = frozenset({"worksheet", "sheetData", "row", "c", "v", "f", "is", "t", "r", "rPr", "rPh", "si", "sst"})
+MAX_OTHER_ELEMENTS = 500_000  # elements openpyxl keeps whole (sheetPr, cols, mergeCells ...): ~80 B each
+MAX_CELL_ELEMENTS = 100_000  # inside one cell: rich-text runs of a 32,767-character string
+MAX_TEXT_OUTSIDE_CELLS = 1024 * 1024  # non-blank text outside cells, per part
+MAX_TEXT_RUN = 1024 * 1024  # one unbroken text node (blank or not)
+MAX_PENDING_BYTES = 256 * 1024  # bytes expat holds for one unfinished token (a tag, an attribute, a comment)
+_SCAN_FEED = 16 * 1024
+
+
+class WorkbookUnsafe(WorkbookTooLarge):
+    """The workbook has content that cannot be read safely (not only a size)."""
 
 
 def _scan_part(stream: Any, *, row_tag: str, cell_tag: str, is_sheet: bool) -> None:
-    """Stream one XML part through expat and raise ``WorkbookTooLarge`` for a row over MAX_ROW_CELLS
-    cells, more than MAX_SHEET_ROWS rows, or a cell (or shared string) over MAX_CELL_CHARS characters.
-    Nothing is kept, so memory stays flat whatever the part holds. A DOCTYPE is refused. A part that is
-    not well-formed is left to openpyxl to report."""
+    """Stream one XML part through expat and refuse what openpyxl would hold in memory without limit: a row
+    over MAX_ROW_CELLS cells, more than MAX_SHEET_ROWS rows, a cell (or shared string) over MAX_CELL_CHARS
+    characters, too many elements it keeps whole, long text outside cells, or a single token (tag, attribute)
+    over MAX_PENDING_BYTES, which expat would buffer entire. Nothing is kept, so memory stays flat. A part that
+    is not well-formed is left to openpyxl to report."""
 
     from xml.parsers import expat
 
-    state = {"cells": 0, "rows": 0, "chars": 0, "in_cell": False}
+    state = {"cells": 0, "rows": 0, "chars": 0, "in_cell": False, "other": 0, "in_cell_elements": 0,
+             "outside_text": 0, "run": 0}
 
     def start(name: str, _attrs: Any) -> None:
+        state["run"] = 0
         local = name.rsplit(" ", 1)[-1]
         if local == row_tag:
             state["rows"] += 1
@@ -251,30 +266,53 @@ def _scan_part(stream: Any, *, row_tag: str, cell_tag: str, is_sheet: bool) -> N
             state["cells"] += 1
             state["chars"] = 0
             state["in_cell"] = True
+            state["in_cell_elements"] = 0
             if is_sheet and state["cells"] > MAX_ROW_CELLS:
                 raise WorkbookTooLarge("A row of the workbook has too many cells to read.")
+        elif state["in_cell"]:
+            state["in_cell_elements"] += 1
+            if state["in_cell_elements"] > MAX_CELL_ELEMENTS:
+                raise WorkbookTooLarge("A cell of the workbook is too large to read.")
+        elif local not in _STRUCTURAL:
+            state["other"] += 1
+            if state["other"] > MAX_OTHER_ELEMENTS:
+                raise WorkbookTooLarge("The workbook has too many elements to read.")
 
     def end(name: str) -> None:
+        state["run"] = 0
         if name.rsplit(" ", 1)[-1] == cell_tag:
             state["in_cell"] = False
 
     def text(data: str) -> None:
+        state["run"] += len(data)
+        if state["run"] > MAX_TEXT_RUN:
+            raise WorkbookTooLarge("The workbook has too much text to read.")
         if state["in_cell"]:
             state["chars"] += len(data)
             if state["chars"] > MAX_CELL_CHARS:
                 raise WorkbookTooLarge("A cell of the workbook is too large to read.")
+        elif data.strip():
+            state["outside_text"] += len(data)
+            if state["outside_text"] > MAX_TEXT_OUTSIDE_CELLS:
+                raise WorkbookTooLarge("The workbook has too much text to read.")
 
     def doctype(*_args: Any) -> None:
-        raise WorkbookTooLarge("The workbook declares a DOCTYPE, which is not accepted.")
+        raise WorkbookUnsafe("This workbook contains content that can't be read safely.")
 
     parser = expat.ParserCreate(namespace_separator=" ")
     parser.StartElementHandler = start
     parser.EndElementHandler = end
     parser.CharacterDataHandler = text
     parser.StartDoctypeDeclHandler = doctype
+    fed = 0
     try:
-        while chunk := stream.read(_SCAN_CHUNK):
+        while chunk := stream.read(_SCAN_FEED):
             parser.Parse(chunk, False)
+            fed += len(chunk)
+            # Expat keeps an unfinished token whole. CurrentByteIndex is where the last event began, so what
+            # lies beyond it is still buffered (a huge attribute or comment never produces an event).
+            if fed - parser.CurrentByteIndex > MAX_PENDING_BYTES:
+                raise WorkbookTooLarge("The workbook has content too large to read.")
         parser.Parse(b"", True)
     except expat.ExpatError:
         return
@@ -372,6 +410,19 @@ class ExcelParser:
 
         try:
             workbook = read_only_workbook(path)
+        except WorkbookUnsafe:
+            return build_failed_parser_output(
+                document_id=document_id,
+                processing_run_id=processing_run_id,
+                parser_name=self.parser_name,
+                warnings=[
+                    build_warning(
+                        "workbook_unsafe",
+                        "This workbook contains content that can't be read safely.",
+                        severity="error",
+                    )
+                ],
+            )
         except WorkbookTooLarge:
             return build_failed_parser_output(
                 document_id=document_id,
