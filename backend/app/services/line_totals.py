@@ -1,9 +1,10 @@
 """Category totals from the calculation lines, so a reviewer's decision on a line moves its category (F3b).
 
 For stationary combustion, mobile combustion and location-based electricity, a family's category is the sum of its
-calculation lines (each line's trace total, pre-share) plus the records on no line (``calculation_unplaced``). Today
-both are made from the same ledger by the same calculator, so they agree; ``adds_up`` checks that they do, to 1e-9,
-on every recalculation that carries a decision.
+calculation lines (each after its consolidated share: ``share_totals``, BE-11b) plus the records on no line
+(``calculation_unplaced``). Both are made from the same ledger by the same calculator, so they agree; ``adds_up``
+checks that they do, to 1e-9, on every recalculation that carries a decision. ``apply`` itself runs on the categories
+as the calculators made them, before the shares, so it adds the lines up before their shares (``after_share=False``).
 
 ``apply`` then moves each category by its lines' decisions. A decided line is counted at its decided figures instead
 of its calculated ones: the category line of its calculator run (its fuel, or its facility) takes the difference, gas
@@ -37,6 +38,7 @@ from typing import Any
 from backend.app.reference.emission_factor_loader import EmissionFactorNotFoundError, EmissionFactorReference
 from backend.app.services import emissions_calculator as calc
 from backend.app.services.recalculation_lines import DecidedLine
+from backend.app.services.share_totals import scaled
 
 FAMILY_CATEGORY = {"stationary": "stationary_combustion", "mobile": "mobile_combustion",
                    "electricity": "purchased_electricity_location_based"}
@@ -52,9 +54,12 @@ def _close(a: float, b: float) -> bool:
 
 
 def line_sums(lines: Iterable[Mapping[str, Any]], counts_toward: str,
-              results_of: Mapping[int, Mapping[str, Any]] | None = None) -> dict[str, float]:
-    """Σ of the lines' (and unplaced records') results that count toward one category: mass by gas, pre-share, and
-    biogenic CO2. ``results_of`` (by ``id`` of the line) puts other results in place of a line's own."""
+              results_of: Mapping[int, Mapping[str, Any]] | None = None, *, after_share: bool = True
+              ) -> dict[str, float]:
+    """Σ of the lines' (and unplaced records') results that count toward one category: mass by gas and biogenic CO2,
+    each line after its consolidated share (BE-11b: the category is the sum of the share-adjusted lines), or before it
+    (``after_share=False``: the categories as the calculators made them, which is how ``apply`` meets them).
+    ``results_of`` (by ``id`` of the line) puts other results in place of a line's own."""
 
     out = {gas: 0.0 for gas in calc.GASES} | {"biogenic": 0.0}
     for line in lines:
@@ -62,8 +67,10 @@ def line_sums(lines: Iterable[Mapping[str, Any]], counts_toward: str,
             continue
         results = (results_of or {}).get(id(line)) or line["results"]
         for gas in calc.GASES:
-            out[gas] += float(results["mass_t"].get(gas, 0.0))
-        out["biogenic"] += float(results.get("biogenic_co2_t") or 0.0)
+            mass = float(results["mass_t"].get(gas, 0.0))
+            out[gas] += scaled(mass, line) if after_share else mass
+        biogenic = float(results.get("biogenic_co2_t") or 0.0)
+        out["biogenic"] += scaled(biogenic, line) if after_share else biogenic
     return out
 
 
@@ -133,7 +140,7 @@ def apply(categories: dict[str, calc.CategoryResult | None], decided: list[Decid
         if not mine:
             continue
         category = categories.get(name)
-        if category is None or not adds_up(line_sums(every, COUNTS_TOWARD[family]), category):
+        if category is None or not adds_up(line_sums(every, COUNTS_TOWARD[family], after_share=False), category):
             for item in mine:
                 _refuse(item, "category_does_not_add_up", "Not applied: this category's lines do not add up to its "
                         "total, so a change on one line cannot be counted. Check the lines marked as not calculated.")
@@ -320,16 +327,17 @@ def _first_decided(item: DecidedLine) -> datetime:
     return min(times) if times else datetime.max.replace(tzinfo=UTC)
 
 
-def fugitive_sums(lines: Iterable[Mapping[str, Any]]) -> dict[str, float]:
-    """Σ of the fugitive lines' (and unplaced records') mass by refrigerant. A line whose refrigerant has no GWP holds
-    no mass: the category does not count it either."""
+def fugitive_sums(lines: Iterable[Mapping[str, Any]], *, after_share: bool = True) -> dict[str, float]:
+    """Σ of the fugitive lines' (and unplaced records') mass by refrigerant, each after its consolidated share (or
+    before it: ``after_share=False``). A line whose refrigerant has no GWP holds no mass: the category does not count
+    it either."""
 
     out: dict[str, float] = {}
     for line in lines:
         if line.get("counts_toward") != "fugitive":
             continue
         for gas, mass in (line["results"].get("mass_t") or {}).items():
-            out[gas] = out.get(gas, 0.0) + float(mass)
+            out[gas] = out.get(gas, 0.0) + (scaled(float(mass), line) if after_share else float(mass))
     return out
 
 
@@ -342,7 +350,7 @@ def _apply_fugitive(categories: dict[str, calc.CategoryResult | None], mine: lis
 
     category = categories.get(FUGITIVE)
     counted = {line.key: float(line.mass_t.get(line.key, 0.0)) for line in category.lines} if category else {}
-    sums = fugitive_sums(every)
+    sums = fugitive_sums(every, after_share=False)
     # a refrigerant missing on one side counts 0 there (a line with the company's figures and no record holds 0 t)
     if (category is not None and len(counted) != len(category.lines)) or any(
             not _close(sums.get(gas, 0.0), counted.get(gas, 0.0)) for gas in {*sums, *counted}):
@@ -454,7 +462,7 @@ def _apply_steam(categories: dict[str, calc.CategoryResult | None], mine: list[D
     then each facility that does is noted."""
 
     location = categories.get(STEAM_LOCATION)
-    if not adds_up(line_sums(every, "steam"), location):
+    if not adds_up(line_sums(every, "steam", after_share=False), location):
         for item in mine:
             _refuse(item, "category_does_not_add_up", "Not applied: this category's lines do not add up to its "
                     "total, so a change on one line cannot be counted. Check the lines marked as not calculated.")

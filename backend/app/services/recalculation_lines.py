@@ -11,7 +11,8 @@ from the recalculation's ledger (what the categories counted), the line of a rec
 ``calculation_lines.place_record`` and the reviewer's moves (``file_documents``), the numbers from
 ``emissions_calculator`` and unit conversions from ``fuel_units``. A record with no line is reported
 under ``unplaced`` with its quantity and its own result, so lines plus unplaced add up to the
-category (on ``sum_co2e_t``: a consolidated share below 100% scales ``total_co2e_t`` only).
+category (on ``sum_co2e_t``, the figure before each line's consolidated share: a line's ``total_co2e_t`` and the
+category are after it, BE-11b: ``share_totals`` lays the categories out from the share-adjusted lines).
 
 Fugitive refrigerants: one line per refrigerant and facility, from each service record's simplified material balance
 terms (``calc_trace/fugitive.line_parts``); its results are by refrigerant, not by gas.
@@ -35,6 +36,7 @@ from backend.app.domain import fuel_units
 from backend.app.domain.refrigerants import find_refrigerant
 from backend.app.reference.emission_factor_loader import EmissionFactorNotFoundError, EmissionFactorReference
 from backend.app.services import calculation_lines as cl
+from backend.app.services import consolidation_basis as basis
 from backend.app.services import emissions_calculator as calc
 from backend.app.services.calc_trace import (
     Decided, build_trace, decided_trace, electricity, fugitive, stationary, steam,
@@ -196,6 +198,10 @@ class Built:
     inputs: dict[str, Any] = field(default_factory=dict)
     needs_input: list[dict[str, Any]] = field(default_factory=list)
     decided: list[DecidedLine] = field(default_factory=list)  # lines whose decisions change a number (not yet written)
+    # BE-11b: what each line's calculator runs gave, by the category line (fuel and base unit, or facility) that holds
+    # them: ``id(line)`` -> [(sub, mass by gas in t, biogenic CO2 in t)]. ``share_totals`` adds the lines up after
+    # their consolidated shares. Stationary, mobile and electricity lines only (fugitive and steam lines have one run).
+    parts: dict[int, list[tuple[tuple[str, ...], dict[str, float], float]]] = field(default_factory=dict)
 
 
 @dataclass
@@ -222,6 +228,10 @@ class _Bucket:
     groups: dict[tuple[str, ...], calc.VehicleGroup] = field(default_factory=dict)
     # Facility lines only: where a zero-evidence electricity line finds its eGRID subregion.
     facility: dict[str, Any] | None = None
+    # BE-11b: the line's consolidated share (percent), where it came from, and whether the line is outside the boundary.
+    share: float = 100.0
+    share_source: dict[str, Any] = field(default_factory=lambda: {"kind": "none"})
+    excluded: bool = False
 
 
 # --- unit and step helpers -----------------------------------------------------------------------
@@ -290,6 +300,7 @@ class _Builder:
         self.open_sources = open_sources
         self.gwp = {gas: self._gwp(gas) for gas in calc.GASES}
         self.needs_input: list[dict[str, Any]] = []
+        self.parts: dict[int, list[tuple[tuple[str, ...], dict[str, float], float]]] = {}
         # (fuel, base) -> everything the category counted of it, to tell a line that holds all of a fuel
         self.fuel_totals: dict[tuple[str, ...], float] = {}
         for c in ledger.contributions:
@@ -391,6 +402,7 @@ class _Builder:
             "label": bucket.anchor or (line.label if line else bucket.level2),
             "facility_id": line.facility_id if line else None,
             "consolidated_share_pct": share_pct,
+            "consolidated_share_source": bucket.share_source, "excluded_from_boundary": bucket.excluded,
             "method": {"route": self._route(family, primary, bucket),
                        "equations": {gas: _eq(eq) for gas, eq in (primary.result.equations.items() if primary
                                                                   else []) if eq}},
@@ -410,6 +422,7 @@ class _Builder:
             out["results"]["share_adjusted"] = share_adjusted(
                 out["results"]["mass_t"], out["results"]["gas_co2e_t"], share_pct,
                 out["results"]["biogenic_co2_t"])
+        self.parts[id(out)] = [(s.sub, dict(s.result.mass_t), float(s.result.biogenic_co2_t)) for s in subs]
         return self._finish(out, family, bucket, primary, primary.sub if primary is not None else None)
 
     def _finish(self, out: dict[str, Any], family: str, bucket: _Bucket, primary: _Sub | None,
@@ -467,6 +480,7 @@ class _Builder:
             "level2_key": line.level2 if line else cl.slug(bucket.level2),
             "label": bucket.anchor or (line.label if line else bucket.level2),
             "facility_id": line.facility_id if line else None, "consolidated_share_pct": share_pct,
+            "consolidated_share_source": bucket.share_source, "excluded_from_boundary": bucket.excluded,
             "method": parts["method"], "step1": parts["step1"], "step2": parts["step2"], "step3": parts["step3"],
             "results": parts["results"], "smb": parts["smb"],
             "company": None, "reported_total_co2e_t": None, "difference_t": None,
@@ -518,6 +532,7 @@ class _Builder:
             "level2": line.level2_label if line else STEAM_LEVEL2, "level2_key": line.level2 if line else "steam",
             "label": bucket.anchor or (line.label if line else facility),
             "facility_id": line.facility_id if line else None, "consolidated_share_pct": share_pct,
+            "consolidated_share_source": bucket.share_source, "excluded_from_boundary": bucket.excluded,
             "method": parts["method"], "step1": parts["step1"], "step2": parts["step2"], "step3": parts["step3"],
             "results": parts["results"], "steam": parts["steam"],
             "company": None, "reported_total_co2e_t": None, "difference_t": None,
@@ -958,10 +973,14 @@ def build(ref: EmissionFactorReference, ledger: Ledger, records: list[ReviewedRe
 
     built = Built()
     for bucket in buckets.values():
-        share = 100.0
         if bucket.line is not None and bucket.line.anchor_kind == "facility":
-            share = inputs.consolidated_shares.get(bucket.line.anchor_id, 100.0)
-        item = builder.assemble(bucket, share)
+            # BE-11b: the confirmed consolidation approach decides it; Setup's share is only the fallback
+            resolved = basis.resolve(inputs.consolidation_basis, facility_names.get(bucket.line.anchor_id),
+                                     inputs.consolidated_shares.get(bucket.line.anchor_id))
+            bucket.share, bucket.share_source, bucket.excluded = resolved.pct, resolved.source, resolved.excluded
+        item = builder.assemble(bucket, bucket.share)
+        if bucket.excluded:  # outside the consolidation boundary: kept and marked, counted nowhere
+            item["flags"] = sorted({*item["flags"], "outside_consolidation_boundary"})
         if bucket.no_evidence and "calculation_failed" in item["flags"]:
             builder.needs_input.append({
                 "kind": "company_activity", "key": item["key"],
@@ -975,9 +994,11 @@ def build(ref: EmissionFactorReference, ledger: Ledger, records: list[ReviewedRe
     known_facilities = set(facility_names)
     built.inputs = {
         "consolidated_shares": dict(inputs.consolidated_shares),
+        "consolidation_approach": (inputs.consolidation_basis or {}).get("approach"),
         "unknown_line_keys": sorted(unknown, key=lambda e: (e["setting"], e["key"])),
         "unknown_facility_ids": sorted(set(inputs.consolidated_shares) - known_facilities),
     }
     built.needs_input = builder.needs_input
     built.decided = builder.decided
+    built.parts = builder.parts
     return built

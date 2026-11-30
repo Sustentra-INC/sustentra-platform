@@ -41,9 +41,14 @@ def _settled(value: Any) -> Any:
         return float(format(value, ".12g"))
     if isinstance(value, dict):  # "locked": every calculation line says (BE-14, added since); the rest is as before
         # "share_adjusted": a stationary line's figures after the consolidated share (BE-11a, added since)
+        # BE-11b, added since: where each line's share comes from, whether it is outside the boundary, and which
+        # basis the totals add up (``share_basis``, ``consolidation_approach``)
         return {k: _settled(v) for k, v in value.items()
                 if not (k == "locked" and v is False) and not (k == "share_adjusted" and isinstance(v, dict)
-                                                               and "mass_t" in v)}
+                                                               and "mass_t" in v)
+                and not (k == "consolidated_share_source" and isinstance(v, dict))
+                and not (k == "excluded_from_boundary" and v is False)
+                and k not in ("share_basis", "consolidation_approach")}
     if isinstance(value, list):
         return [_settled(v) for v in value]
     return value
@@ -59,6 +64,8 @@ def test_the_default_response_is_byte_identical_to_before_traces_existed(name: s
     """``recalculation_before_trace.json`` was produced by the code before traces were added (same scenarios).
     The default recalculation response, with nothing stripped, hashes the same, every total included."""
 
+    # BE-11b changed only the "share" entry (Kansas City at 60%: its category totals are now share-adjusted, worked by
+    # hand in test_share_totals); every other scenario is unchanged.
     response = scenarios(with_traces=False)[name]
     assert "trace" not in json.dumps(response)
     assert _digest(response) == BEFORE[name]["sha256"]

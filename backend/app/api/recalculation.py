@@ -33,7 +33,7 @@ from backend.app.reference.emission_factor_loader import (
     default_emission_factor_reference,
     emission_factor_sources,
 )
-from backend.app.services import calc_line_review, emissions_rollup, evidence_cache, methodology_gwp
+from backend.app.services import calc_line_review, consolidation_basis, emissions_rollup, evidence_cache, methodology_gwp
 from backend.app.services import workpaper_export_service
 from backend.app.services import workpaper_item_service
 from backend.app.services import workpaper_copy_service
@@ -109,6 +109,7 @@ async def run_recalculation(db: AsyncSession, engagement: dict, user: CurrentUse
         for item in await workpaper_item_service.list_items(db, engagement["id"], "document")
     }
     engagement = await methodology_gwp.attach_choice(db, engagement)  # the Methodology review's GWP set
+    engagement = await consolidation_basis.attach_basis(db, engagement)  # and its consolidation approach (BE-11b)
     events = await calc_line_review.current(db, engagement["id"]) if line_decisions == LOAD else line_decisions
     assert not isinstance(events, str)
     result = await run_in_threadpool(partial(
