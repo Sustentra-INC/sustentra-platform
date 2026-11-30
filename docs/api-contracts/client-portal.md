@@ -61,8 +61,10 @@ Side effects: the client loses access on their next request; if this was their l
 `GET /api/v1/engagements` and `GET /api/v1/engagements/{engagement_id}` (and the update responses) add `portal` to each entry of `settings.clientContacts[]`. It is derived, never stored in settings, so do not send it back in a Setup save:
 
 ```json
-{ "status": "none | invited | active | revoked", "userId": null, "invitedAt": null, "lastLoginAt": null }
+{ "status": "none | invited | active | revoked", "userId": null, "invitedAt": null, "lastLoginAt": null, "lastDoneAt": null }
 ```
+
+`lastDoneAt` (BE-8b, additive): when this contact's client user last pressed **Done** on this engagement, as an ISO time; `null` if never (or never invited). The Requests tree and the arrivals feed do not change.
 
 `none`: never invited. `invited`: live access, invite not accepted. `active`: live access, signed in at least once. `revoked`: access removed, or the client user suspended.
 
@@ -78,8 +80,10 @@ Who may call: a `client` user with a live membership of the engagement in the pa
 { "items": [ {
   "id": "7a1e...", "name": "Kent Cannery FY2025", "clientName": "Kent Cannery",
   "periodStart": "2025-01-01", "periodEnd": "2025-12-31", "status": "active",
-  "auditorName": "Example Audit LLP" } ] }
+  "auditorName": "Example Audit LLP", "lastDoneAt": null } ] }
 ```
+
+`lastDoneAt` (BE-8b, additive): when **this client** last pressed Done on that engagement (ISO time), `null` if never. Use it for "You marked this done on ...".
 
 ### GET /api/v1/portal/engagements/{engagement_id}/requests
 
@@ -165,8 +169,34 @@ The email a client gets says "Your audit team has sent you a request." (or "repl
 
 **Hook for other client actions.** `client_portal_service.on_client_activity(db, engagement, user, kind=..., ask_id=None)` is the one function that turns a client's action into team notifications. It writes the in-app rows and **returns the emails**, which the route passes to `request_notification_service.schedule_emails(background, sessions, sender, org_id, emails)` so they go out after the commit. `kind` is `reply` (with `ask_id`), `upload` or `client_done` (BE-8b: "<client name> has finished uploading for <engagement>").
 
+### POST /api/v1/portal/engagements/{engagement_id}/done
+
+The client's **Done** button (BE-8b). The label on the page is "Done", never "I'm done". After a `200` show "All files received. <auditorName> has been notified. You can close this page." Who may call: a `client` user with a live client membership of the engagement; anyone else (a team user, another client, another org's client, a revoked client, an unknown id) gets `404`.
+
+Body: optional JSON, `{}` or none is fine.
+
+```json
+{ "note": "That is everything for the boiler." }
+```
+
+`note`: optional text, at most 2000 characters, trimmed; a blank note is no note. It is stored for the team and never written to the audit log. Other fields are ignored. The note is client-typed text: **escape it wherever it is shown** (never insert it as HTML). Nothing returns it yet.
+
+Response `200`:
+
+```json
+{ "doneAt": "2026-11-30T14:05:09.123Z", "uploadsSinceLastDone": 3, "repliesSinceLastDone": 1 }
+```
+
+`uploadsSinceLastDone`: files this client uploaded (general uploads and reply files) to this engagement since their previous Done (since the start for a first Done). `repliesSinceLastDone`: replies they sent in the same time.
+
+**Idempotent.** A repeat within 10 minutes of the last Done, with no new upload and no new reply since, answers `200` with the **same** body and writes nothing (a double click notifies the team once). New files or replies make a new Done (new `doneAt`, counts of the new ones only). After 10 minutes with nothing new, a press is a new Done with zero counts.
+
+Errors: `404 engagement_not_found` (also for a revoked client), `404 not_found` (a team user), `409 engagement_archived`, `422 note_too_long` (over 2000 characters), `422 invalid_note` (not text, or holds a NUL character), `422 invalid_body` (the body is not a JSON object, or not valid JSON), `415 unsupported_type` (a body that is not JSON), `413 body_too_large` (the body is over 16 KB, whether or not it declares its length), `429 too_many_requests` (more than 20 recorded Dones per client per hour, all engagements together; has a `Retry-After` header in seconds; a repeat answered as above does not count).
+
+Side effects: a row in `client_done_events`; audit `client_done` (`done_id`, `upload_count`, `reply_count`; no note; none for a repeat); the BE-10 notification hook is called with kind `client_done` (once per recorded Done).
+
 ---
 
 ## Audit events
 
-`client_invited`, `client_access_revoked`, `client_reply_added`, `client_upload`: ids and counts only, each with `engagement_id`, so they appear in the engagement activity log ([activity-log.md](activity-log.md)) as "Client invited", "Client access removed", "Client replied", "Client uploaded files".
+`client_invited`, `client_access_revoked`, `client_reply_added`, `client_upload`, `client_done`: ids and counts only, each with `engagement_id`, so they appear in the engagement activity log ([activity-log.md](activity-log.md)) as "Client invited", "Client access removed", "Client replied", "Client uploaded files", "Client marked uploads as done" (the sentence reads "<client name> marked their uploads as done").

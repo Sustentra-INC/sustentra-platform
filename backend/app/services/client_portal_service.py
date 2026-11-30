@@ -52,6 +52,9 @@ _EMAIL = re.compile(r"^[^@\s,;<>\"'\\\x00-\x1f\x7f]+@[^@\s,;<>\"'\\\x00-\x1f\x7f
 _SENT_STATES = (rs.REQUESTED, rs.RESOLVED, rs.WITHDRAWN)
 MAX_CLIENT_USERS = 200  # active + invited client users per org; they take no paid team seat
 UPLOADS_PER_HOUR = 50  # files one client may upload through the portal per hour
+DONES_PER_HOUR = 20  # "Done" presses one client may have recorded per hour (all engagements)
+DONE_REPEAT_WINDOW = timedelta(minutes=10)  # a repeat inside it with nothing new is the same Done
+MAX_DONE_NOTE = 2000
 
 
 def was_sent(ask: Mapping[str, Any]) -> bool:
@@ -320,12 +323,13 @@ def _stamp(value: datetime | None) -> str | None:
 
 
 async def portal_statuses(db: AsyncSession, engagement_id: Any, contact_ids: Sequence[str]) -> dict[str, dict[str, Any]]:
-    """``{contact_id: {status, userId, invitedAt, lastLoginAt}}`` for these contacts, in one query. ``status``:
+    """``{contact_id: {status, userId, invitedAt, lastLoginAt, lastDoneAt}}`` for these contacts, in one query. ``status``:
     ``none`` (never invited), ``invited`` (live access, invite not accepted), ``active`` (live access, signed up),
-    ``revoked`` (access removed, or the client user suspended). Derived from the memberships and the user, never
-    stored in settings."""
+    ``revoked`` (access removed, or the client user suspended). ``lastDoneAt``: when that client last pressed Done on
+    this engagement (None if never). Derived from the memberships and the user, never stored in settings."""
 
-    out = {cid: {"status": "none", "userId": None, "invitedAt": None, "lastLoginAt": None} for cid in contact_ids}
+    out = {cid: {"status": "none", "userId": None, "invitedAt": None, "lastLoginAt": None, "lastDoneAt": None}
+           for cid in contact_ids}
     if not contact_ids:
         return out
     rows = (await db.execute(
@@ -334,6 +338,9 @@ async def portal_statuses(db: AsyncSession, engagement_id: Any, contact_ids: Seq
              "WHERE m.engagement_id = :eid AND m.access = 'client' AND m.contact_id = ANY(:cids) "
              "AND u.status <> 'deleted' ORDER BY m.added_at, m.id"),
         {"eid": engagement_id, "cids": list(contact_ids)})).mappings().all()
+    done = {str(r["user_id"]): r["last_done"] for r in (await db.execute(
+        text("SELECT user_id, max(created_at) AS last_done FROM client_done_events WHERE engagement_id = :eid "
+             "GROUP BY user_id"), {"eid": engagement_id})).mappings().all()}
     for row in rows:  # oldest first: the latest membership of a contact wins
         if row["removed_at"] is not None:
             status = "revoked"
@@ -344,7 +351,8 @@ async def portal_statuses(db: AsyncSession, engagement_id: Any, contact_ids: Seq
         else:
             status = "revoked"
         out[row["contact_id"]] = {"status": status, "userId": str(row["user_id"]), "invitedAt": _stamp(row["added_at"]),
-                                  "lastLoginAt": _stamp(row["last_login_at"])}
+                                  "lastLoginAt": _stamp(row["last_login_at"]),
+                                  "lastDoneAt": _stamp(done.get(str(row["user_id"])))}
     return out
 
 
@@ -367,12 +375,14 @@ async def attach_portal(db: AsyncSession, engagement: dict[str, Any]) -> dict[st
 # --- the client's side ---------------------------------------------------------------------
 
 async def engagements_of(db: AsyncSession, user: CurrentUser) -> list[dict[str, Any]]:
-    """The engagements the client holds a live client membership of: name, client name, period, status and the
-    auditor organization's display name. Nothing else about the engagement."""
+    """The engagements the client holds a live client membership of: name, client name, period, status, the
+    auditor organization's display name and when this client last pressed Done (``lastDoneAt``, None if never).
+    Nothing else about the engagement."""
 
     rows = (await db.execute(
         text("SELECT e.id, e.name, e.client_name, e.reporting_period_start, e.reporting_period_end, e.status, "
-             "o.name AS auditor_name FROM engagements e "
+             "o.name AS auditor_name, (SELECT max(d.created_at) FROM client_done_events d WHERE d.engagement_id = e.id "
+             "AND d.user_id = :uid) AS last_done_at FROM engagements e "
              "JOIN engagement_members m ON m.engagement_id = e.id AND m.user_id = :uid AND m.access = 'client' "
              "AND m.removed_at IS NULL JOIN organizations o ON o.id = e.org_id "
              "WHERE e.org_id = :org ORDER BY e.updated_at DESC, e.id"),
@@ -381,7 +391,7 @@ async def engagements_of(db: AsyncSession, user: CurrentUser) -> list[dict[str, 
         "id": str(r["id"]), "name": r["name"], "clientName": r["client_name"],
         "periodStart": r["reporting_period_start"].isoformat() if r["reporting_period_start"] else None,
         "periodEnd": r["reporting_period_end"].isoformat() if r["reporting_period_end"] else None,
-        "status": r["status"], "auditorName": r["auditor_name"],
+        "status": r["status"], "auditorName": r["auditor_name"], "lastDoneAt": _stamp(r["last_done_at"]),
     } for r in rows]
 
 
@@ -541,7 +551,7 @@ async def file_in_client_inbox(db: AsyncSession, engagement: Mapping[str, Any], 
 
 async def record_client_event(db: AsyncSession, event: str, engagement: Mapping[str, Any], user: CurrentUser,
                               meta: Mapping[str, Any], metadata: dict[str, Any]) -> None:
-    """``client_reply_added`` / ``client_upload``: ids and counts only."""
+    """``client_reply_added`` / ``client_upload`` / ``client_done``: ids and counts only."""
 
     await _audit(db, event, org_id=engagement["org_id"], actor=actor_of(user, meta), engagement_id=engagement["id"],
                  metadata=metadata)
@@ -555,3 +565,59 @@ async def on_client_activity(db: AsyncSession, engagement: Mapping[str, Any], us
     the route hands them to ``schedule_emails``. An unknown kind tells nobody."""
 
     return await notifications.on_client_activity(db, engagement, user, kind=kind, ask_id=ask_id)
+
+
+# --- "Done" -----------------------------------------------------------------------------------
+
+def _done_view(row: Any) -> dict[str, Any]:
+    return {"doneAt": rs.stamp(row["created_at"]), "uploadsSinceLastDone": int(row["upload_count"]),
+            "repliesSinceLastDone": int(row["reply_count"])}
+
+
+async def mark_done(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUser, meta: Mapping[str, Any],
+                    note: str | None) -> tuple[dict[str, Any], list[PendingEmail]]:
+    """The client's Done button. Records a ``client_done_events`` row with the files and replies this client sent
+    to the engagement since their previous Done, writes the audit event ``client_done`` (ids and counts, never the
+    note) and calls the notification hook. Idempotent: a repeat within 10 minutes of the last Done with nothing new
+    since (no upload, no reply) answers that Done again and writes nothing, so a double click notifies once; new
+    files or replies make a new Done. 429 ``too_many_requests`` (with ``Retry-After``) past 20 recorded Dones per
+    client per hour. Serialized per client by an advisory lock held to the end of the transaction."""
+
+    await db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"), {"k": f"client-done:{user.id}"})
+    # Wait for an upload of this client that is in flight (the lock check_upload_rate holds until its commit).
+    await db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"), {"k": f"client-upload:{user.id}"})
+    last = (await db.execute(
+        text("SELECT id, created_at, upload_count, reply_count, upload_total, reply_total, "
+             "created_at > now() - make_interval(secs => :win) AS recent FROM client_done_events "
+             "WHERE engagement_id = :eid AND user_id = :uid ORDER BY created_at DESC, id DESC LIMIT 1"),
+        {"eid": engagement["id"], "uid": user.id, "win": DONE_REPEAT_WINDOW.total_seconds()})).mappings().first()
+    # Running totals of everything this client sent to this engagement (files of uploads AND of replies; replies):
+    # the audit trail is add-only, and "since the last Done" is the difference of totals, never a time comparison.
+    totals = (await db.execute(
+        text("SELECT COALESCE(sum(COALESCE((metadata->>'file_count')::int, 0)), 0) AS uploads, "
+             "count(*) FILTER (WHERE event_type = 'client_reply_added') AS replies "
+             "FROM audit_logs WHERE event_type IN ('client_upload', 'client_reply_added') AND actor_user_id = :uid "
+             "AND engagement_id = :eid"),
+        {"uid": user.id, "eid": engagement["id"]})).mappings().one()
+    upload_total, reply_total = int(totals["uploads"]), int(totals["replies"])
+    uploads = upload_total - (int(last["upload_total"]) if last else 0)
+    replies_n = reply_total - (int(last["reply_total"]) if last else 0)
+    if last is not None and last["recent"] and uploads <= 0 and replies_n <= 0:
+        return _done_view(last), []  # nothing new: nobody is told again
+    uploads, replies_n = max(uploads, 0), max(replies_n, 0)
+    recorded = (await db.execute(
+        text("SELECT count(*) AS n, min(created_at) AS oldest FROM client_done_events WHERE user_id = :uid "
+             "AND created_at > now() - interval '1 hour'"), {"uid": user.id})).mappings().one()
+    if int(recorded["n"]) >= DONES_PER_HOUR:
+        wait = max(1, int((recorded["oldest"] + timedelta(hours=1) - datetime.now(UTC)).total_seconds()) + 1)
+        raise HTTPException(status_code=429, detail="too_many_requests", headers={"Retry-After": str(wait)})
+    made = (await db.execute(
+        text("INSERT INTO client_done_events (org_id, engagement_id, user_id, note, upload_count, reply_count, "
+             "upload_total, reply_total) VALUES (:org, :eid, :uid, :note, :uploads, :replies, :ut, :rt) "
+             "RETURNING id, created_at, upload_count, reply_count"),
+        {"org": engagement["org_id"], "eid": engagement["id"], "uid": user.id, "note": note, "uploads": uploads,
+         "replies": replies_n, "ut": upload_total, "rt": reply_total})).mappings().one()
+    await record_client_event(db, "client_done", engagement, user, meta, {
+        "done_id": str(made["id"]), "upload_count": uploads, "reply_count": replies_n})
+    emails = await on_client_activity(db, engagement, user, kind="client_done")
+    return _done_view(made), emails

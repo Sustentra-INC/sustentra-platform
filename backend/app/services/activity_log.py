@@ -92,6 +92,7 @@ EVENT_LABELS: dict[str, str] = {
     "client_upload": "Client uploaded files",  # BE-8
     "request_people_changed": "Request people changed",  # BE-10
     "request_follow_up": "Follow-up sent",  # BE-10
+    "client_done": "Client marked uploads as done",  # BE-8b
     "request_category_created": "Category created",
     "request_category_renamed": "Category renamed",
     "request_category_deleted": "Category deleted",
@@ -124,7 +125,7 @@ EVENT_LABELS: dict[str, str] = {
 # Events no engagement owns: they are never in an engagement's log (sign-in, organisation and user administration).
 # Listed so the test that finds every event type in the code can tell "left out on purpose" from "forgotten".
 NOT_ENGAGEMENT_EVENTS = frozenset({
-    "login_fail", "account_locked", "login_password_ok", "login_success", "otp_fail", "otp_resend_expired",
+    "login_fail", "account_locked", "login_throttled", "login_password_ok", "login_success", "otp_fail", "otp_resend_expired",
     "otp_resent", "logout", "password_reset_requested", "password_reset",
     "org_created", "org_updated", "org_suspended", "org_activated", "org_settings_updated",
     "user_invited", "user_invite_resent", "users_bulk_invited", "invite_accepted", "user_role_changed",
@@ -599,6 +600,8 @@ def _summary(event: str, a: str, meta: Mapping[str, Any], ctx: Context, *, autom
             return f"{a} changed who {ask()} is assigned to or tagged to"
         case "request_follow_up":
             return f"{a} followed up on {ask()}"
+        case "client_done":
+            return f"{a} marked their uploads as done"
         case "request_category_created":
             return f"{a} created the request category '{name('label')}'"
         case "request_category_renamed":

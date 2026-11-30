@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -8,6 +9,7 @@ from typing import Any, Awaitable, Callable
 import pytest
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.pool import NullPool
 
 from backend.app.core import db as core_db
 from backend.app.core.config import Settings, get_settings
@@ -177,8 +179,28 @@ def seeded_identity_template() -> SeedIdentities:
     )
 
 
+def clear_login_throttle() -> None:
+    """Sign-in waits (migration 0038) outlive a test unless cleared, and a wrong password in one test must not
+    slow the next one down. A database without the table yet (a migration test) has nothing to clear."""
+
+    url = os.environ.get("TEST_DATABASE_URL")
+    if not url:
+        return
+    from sqlalchemy import create_engine, text
+
+    engine = create_engine(core_db.to_sync_url(url), poolclass=NullPool)
+    try:
+        with engine.begin() as connection:
+            connection.execute(text(
+                "DO $$ BEGIN IF to_regclass('login_throttle') IS NOT NULL THEN TRUNCATE login_throttle; "
+                "END IF; END $$"))
+    finally:
+        engine.dispose()
+
+
 @pytest.fixture(autouse=True)
 def reset_test_state(monkeypatch: pytest.MonkeyPatch) -> None:
+    clear_login_throttle()
     limiter.reset()
     monkeypatch.setenv("OTP_HMAC_SECRET", "test-only-otp-hmac-secret")
     monkeypatch.setenv("PUBLIC_BASE_URL", TEST_ORIGIN)

@@ -44,7 +44,7 @@ from .core.db import dispose_engine
 from .core.rate_limit import limiter
 from .api.engagement_access import engagement_guard
 from .core.s1_scope import bind_s1_scope
-from .core.security import JSONContentTypeMiddleware, OriginCheckMiddleware, UploadSizeLimitMiddleware
+from .core.security import ExactRetryAfterMiddleware, JSONContentTypeMiddleware, OriginCheckMiddleware, UploadSizeLimitMiddleware
 
 APP_TITLE = "Sustentra Evidence Extraction API"
 
@@ -121,6 +121,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     #   -> upload size limit
     app.state.max_upload_bytes = settings.max_upload_bytes  # the upload route checks the exact file size
     app.add_middleware(UploadSizeLimitMiddleware, max_bytes=settings.max_upload_bytes)
+    app.add_middleware(ExactRetryAfterMiddleware)  # sign-in waits: Retry-After is the real wait, not slowapi's reset
     app.add_middleware(JSONContentTypeMiddleware)
     app.add_middleware(OriginCheckMiddleware, allowed_origins=settings.allowed_origins)
     if not settings.is_production_like:

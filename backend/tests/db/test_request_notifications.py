@@ -602,3 +602,16 @@ def test_request_notifications_show_in_the_team_bell_with_their_engagement_and_r
     assert note["link"].startswith("/?view=evidence&e=" + engagement) and note["email_status"] == "sent"
     assert req("POST", f"{ORG}/{note['id']}/read", "colleague").json()["read_at"] is not None
     assert req("GET", f"{ORG}/unread-count", "colleague").json() == {"unread_count": 0}
+
+
+def test_the_done_button_tells_the_team_once_and_the_email_is_sent_after_the_commit() -> None:
+    engagement, ids, dana = scene()
+    assert dana is not None
+    MAILS.clear()
+    first = req("POST", f"{PORTAL}/engagements/{engagement}/done", dana, body={})
+    assert first.status_code == 200, first.text
+    sentence = "Dana Reyes has finished uploading for FY2024 GHG verification"
+    assert kinds("a_member").count("client_done") == 1 and kinds("colleague").count("client_done") == 1
+    assert {to for _t, to, v in MAILS if v.get("headline") == sentence + "."} == {"member@acme.test", "colleague@acme.test"}
+    assert req("POST", f"{PORTAL}/engagements/{engagement}/done", dana, body={}).status_code == 200  # a double click
+    assert kinds("a_member").count("client_done") == 1

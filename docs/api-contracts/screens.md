@@ -124,7 +124,7 @@ Two steps: email and password, then a 6-digit code from email. Staff sign in at 
 
 | Action | Method | Path | Key request fields | Key response fields | Error codes to handle | Contract | Frontend status |
 |---|---|---|---|---|---|---|---|
-| Submit email and password | `POST` | `/api/v1/auth/login` | `email`, `password`, `org_slug` (omit for staff) | `challenge_id`, `expires_in` | 401 `Invalid credentials` (one body for every failure), 429 with `Retry-After` (locked 15 min after 5 failures), 422 | [auth.md: login](auth.md#post-apiv1authlogin--live-on-staging) | wired |
+| Submit email and password | `POST` | `/api/v1/auth/login` | `email`, `password`, `org_slug` (omit for staff) | `challenge_id`, `expires_in` | 401 `Invalid credentials` (one body for every failure), 429 with `Retry-After` (a wait after 5 failed attempts from this IP, growing to 15 min), 422 | [auth.md: login](auth.md#post-apiv1authlogin--live-on-staging) | wired |
 | Ask for another code | `POST` | `/api/v1/auth/login/resend` | `challenge_id` | `202 {status}` | 410 start again at step 1, 429 wait 60 s (3 resends at most) | [auth.md: resend](auth.md#post-apiv1authloginresend--live-on-staging) | wired |
 | Submit the code | `POST` | `/api/v1/auth/login/verify` | `challenge_id`, `code` | `user_id`, `org_id` (null for staff), `role`; sets the cookie | 401 `Invalid or expired code` (3 wrong codes end the challenge: back to step 1), 429 | [auth.md: verify](auth.md#post-apiv1authloginverify--live-on-staging) | wired |
 | Learn who signed in, route by role | `GET` | `/api/v1/auth/me` | none | `id`, `email`, `full_name`, `role`, `org_id`, `org_slug` | 401 | [auth.md: me](auth.md#get-apiv1authme--live-on-staging) | wired |
@@ -502,7 +502,12 @@ Notes:
 
 ### 13d. Client portal view
 
-`[coming]`. No routes exist yet. A `client` user will see only their own requests, replies and files, and never the team-internal routes (comments, sign-off, activity, Methodology). Do not build against it yet. See [requests.md, Client portal](requests.md#client-portal--coming).
+A `client` user sees only their own requests, replies and files, and never the team-internal routes (comments, sign-off, activity, Methodology). All portal routes are in [client-portal.md](client-portal.md).
+
+| Action | Method | Path | Key request fields | Key response fields | Error codes to handle | Contract | Frontend status |
+|---|---|---|---|---|---|---|---|
+| The client presses **Done** (page then shows "All files received. <auditorName> has been notified. You can close this page.") | `POST` | `/api/v1/portal/engagements/{engagement_id}/done` | optional `note` (up to 2000 characters) | `doneAt`, `uploadsSinceLastDone`, `repliesSinceLastDone` | 404 `engagement_not_found`, 409 `engagement_archived`, 422 `note_too_long`, `invalid_note`, 429 `too_many_requests` (`Retry-After`) | [client-portal.md](client-portal.md#post-apiv1portalengagementsengagement_iddone) | to wire |
+| "You marked this done on ..." | `GET` | `/api/v1/portal/engagements` | none | `items[].lastDoneAt` (`null` if never) | none | [client-portal.md](client-portal.md#get-apiv1portalengagements) | to wire |
 
 The client's own bell (`client` role, portal): `GET /api/v1/portal/notifications` (`unread_only`, `limit`, `offset`; `items[]` with `kind`, `title`, `link`, `engagementId`, `askId`, `readAt`, `createdAt`, and `unreadCount`), `POST /api/v1/portal/notifications/{notification_id}/read` (404 `notification_not_found`) and `POST /api/v1/portal/notifications/read-all` (`updated`). See [client-portal.md, Notifications](client-portal.md#notifications-be-10--merging-pr-BE10).
 

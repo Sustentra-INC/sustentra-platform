@@ -8,6 +8,7 @@
 * POST /v1/portal/engagements/{engagement_id}/uploads                                           a general upload (multipart ``files``)
 * GET  /v1/portal/notifications                                                                 the client's own notifications (BE-10)
 * POST /v1/portal/notifications/{notification_id}/read | /v1/portal/notifications/read-all      mark them read (BE-10)
+* POST /v1/portal/engagements/{engagement_id}/done                                              the client's "Done" button (BE-8b)
 
 Who may call: a ``client`` user with a live ``access = 'client'`` membership of the engagement in the path. Everyone
 else (a team user, a client of another engagement, another org's client, an unknown id) gets 404. The membership is
@@ -22,6 +23,7 @@ never reads comments, review decisions, values, calculations or another engageme
 Errors are ``{"detail": "<code>"}``. No ``from __future__ import annotations``: FastAPI resolves these at runtime.
 """
 
+import json
 import logging
 import uuid
 from typing import Annotated, Any
@@ -47,6 +49,7 @@ register_coded_errors(__name__)
 router = APIRouter(prefix="/v1/portal", tags=["client-portal"])
 
 MAX_UPLOAD_FILES = 10
+MAX_DONE_BODY = 16 * 1024  # bytes: a 2000-character note is at most 8 KB in UTF-8
 
 
 async def portal_user(user: CurrentUser = Depends(get_current_user)) -> CurrentUser:
@@ -371,6 +374,62 @@ async def read_notification(
         return await notifications.client_mark_read(db, user, notification_id)
     except notifications.NotificationError as exc:
         raise _notification_failed(exc) from exc
+
+
+# --- the "Done" button (BE-8b) -----------------------------------------------------------------
+async def _json_body(request: Request) -> Any:
+    declared = request.headers.get("content-length", "")
+    if declared.isdigit() and int(declared) > MAX_DONE_BODY:
+        raise HTTPException(status_code=413, detail="body_too_large")
+    raw = b""
+    async for chunk in request.stream():  # a chunked body has no Content-Length: stop reading at the cap
+        raw += chunk
+        if len(raw) > MAX_DONE_BODY:
+            raise HTTPException(status_code=413, detail="body_too_large")
+    if not raw.strip():
+        return None
+    if "json" not in request.headers.get("content-type", "").lower():
+        raise HTTPException(status_code=415, detail="unsupported_type")
+    try:
+        return json.loads(raw)
+    except ValueError:
+        raise HTTPException(status_code=422, detail="invalid_body") from None
+
+
+def _done_note(body: Any) -> str | None:
+    """The optional ``{note}``: no body, ``{}`` or a blank note is no note. Anything else wrong is a coded 422."""
+
+    if body is None:
+        return None
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=422, detail="invalid_body")
+    note = body.get("note")
+    if note is None:
+        return None
+    if not isinstance(note, str) or "\x00" in note:
+        raise HTTPException(status_code=422, detail="invalid_note")
+    if len(note) > portal.MAX_DONE_NOTE:
+        raise HTTPException(status_code=422, detail="note_too_long")
+    return note.strip() or None
+
+
+@router.post("/engagements/{engagement_id}/done", response_model=dict[str, Any])
+async def mark_done(
+    engagement_id: str,
+    request: Request,
+    background: BackgroundTasks,
+    user: CurrentUser = Depends(portal_user),
+    db: AsyncSession = Depends(get_db_session, scope="function"),
+    sessions: async_sessionmaker[AsyncSession] = Depends(get_sessionmaker_dependency),
+    send_email: TaskEmailSender = Depends(get_task_email_sender),
+) -> dict[str, Any]:
+    # The body is read here, not as a parameter: FastAPI parses a body parameter before the dependencies run, which
+    # would answer a team user or an anonymous caller's malformed JSON with 422 instead of the denial.
+    engagement = await _engagement(db, engagement_id, user, write=True)
+    note = _done_note(await _json_body(request))
+    shown, emails = await portal.mark_done(db, engagement, user, rr._meta(request), note)
+    notifications.schedule_emails(background, sessions, send_email, engagement["org_id"], emails)
+    return shown
 
 
 # Every route here is the client's: mark them (the function the router serves is the one that is marked).
