@@ -1558,13 +1558,13 @@ function ResolveBox({
         <span className="s1-field-label">
           What answered it <span className="s1-optional">(optional)</span>
         </span>
-        <input className="s1-input" value={link} autoFocus onChange={(e) => setLink(e.target.value)} placeholder="e.g. the re-sent file, or the client's reply" />
+        <input className="s1-input" value={link} maxLength={2000} autoFocus onChange={(e) => setLink(e.target.value)} placeholder="e.g. the re-sent file, or the client's reply" />
       </label>
       <label className="s1-req-box__field">
         <span className="s1-field-label">
           Note <span className="s1-optional">(optional)</span>
         </span>
-        <input className="s1-input" value={note} onChange={(e) => setNote(e.target.value)} />
+        <input className="s1-input" value={note} maxLength={2000} onChange={(e) => setNote(e.target.value)} />
       </label>
       <div className="s1-req-box__actions">
         <button className="s1-button s1-req-box__cancel" type="button" onClick={onCancel}>
