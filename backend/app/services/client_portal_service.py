@@ -35,6 +35,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.app.core.auth import CurrentUser
 from backend.app.services import engagement_member_service as members
 from backend.app.services import invite_service
+from backend.app.services import request_notification_service as notifications
 from backend.app.services import request_reply_service as replies
 from backend.app.services import request_service as rs
 from backend.app.services import request_tree_service as rts
@@ -43,6 +44,7 @@ from backend.app.services.audit_log import write_audit_event
 from backend.app.services.engagement_setup import present_settings
 from backend.app.services.invite_service import PendingInvite
 from backend.app.services.org_user_service import revoke_user_sessions
+from backend.app.services.task_service import PendingEmail
 
 CLIENT = "client"
 SYSTEM_LINE = "Saved by the audit team"
@@ -546,9 +548,10 @@ async def record_client_event(db: AsyncSession, event: str, engagement: Mapping[
 
 
 async def on_client_activity(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUser, *, kind: str,
-                             ask_id: str | None = None) -> None:
-    """THE hook for BE-10 (notifications for client actions): called once after a client reply (``kind``
-    ``reply``, with ``ask_id``) or a client upload (``kind`` ``upload``), in the request's transaction. It does
-    nothing yet; BE-10 puts the in-app notification and the email to the team here and nowhere else."""
+                             ask_id: str | None = None) -> list[PendingEmail]:
+    """THE hook for what a client did, called once, in the action's transaction: after a reply (``kind`` ``reply``,
+    with ``ask_id``), an upload (``upload``) or the client pressing "Done" (``client_done``, BE-8b). It writes the
+    team's in-app notifications (``request_notification_service``) and RETURNS the emails to send after the commit;
+    the route hands them to ``schedule_emails``. An unknown kind tells nobody."""
 
-    return None
+    return await notifications.on_client_activity(db, engagement, user, kind=kind, ask_id=ask_id)

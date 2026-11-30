@@ -85,7 +85,7 @@ class PendingEmail:
 
     notification_id: uuid.UUID
     to: str
-    template: str  # task_assigned | task_completed
+    template: str  # task_assigned | task_completed | request_notice (BE-10)
     variables: dict[str, Any]
 
 
@@ -354,8 +354,8 @@ async def deliver_task_emails(sessionmaker: async_sessionmaker[AsyncSession], se
 
 # --- notifications ------------------------------------------------------------------------------
 
-_NOTIFICATION_SELECT = ("SELECT n.id, n.kind, n.task_id, n.title, n.link, n.read_at, n.email_status, n.created_at "
-                        "FROM notifications n")
+_NOTIFICATION_SELECT = ("SELECT n.id, n.kind, n.task_id, n.engagement_id, n.ask_id, n.title, n.link, n.read_at, "
+                        "n.email_status, n.created_at FROM notifications n")
 
 
 async def list_notifications(db: AsyncSession, org_id: uuid.UUID, user_id: uuid.UUID, *, unread_only: bool,
@@ -399,7 +399,8 @@ async def list_org_notifications(db: AsyncSession, org_id: str, *, user_id: uuid
     total = (await db.execute(text(f"SELECT count(*) FROM notifications n WHERE {where}"),
                               {"org": oid, "uid": user_id})).scalar_one()
     rows = (await db.execute(
-        text("SELECT n.id, n.kind, n.task_id, n.title, n.link, n.read_at, n.email_status, n.created_at, n.user_id, "
+        text("SELECT n.id, n.kind, n.task_id, n.engagement_id, n.ask_id, n.title, n.link, n.read_at, n.email_status, "
+             "n.created_at, n.user_id, "
              f"COALESCE({_NAME.format(a='u')}, u.email) AS user_name FROM notifications n JOIN users u ON u.id = n.user_id "
              f"WHERE {where} ORDER BY n.created_at DESC, n.id LIMIT :limit OFFSET :offset"),
         {"org": oid, "uid": user_id, "limit": limit, "offset": offset})).mappings().all()

@@ -41,7 +41,8 @@ RESET_TTL_MINUTES = 15
 INVITE_TTL_HOURS = 24
 SENDER_NAME = "Sustentra Team"
 
-EmailTemplateName = Literal["login_otp", "invite", "client_invite", "password_reset", "task_assigned", "task_completed"]
+EmailTemplateName = Literal["login_otp", "invite", "client_invite", "password_reset", "task_assigned", "task_completed",
+                              "request_notice"]
 
 
 @dataclass(frozen=True)
@@ -83,6 +84,13 @@ TEMPLATE_SPECS: dict[str, _TemplateSpec] = {
         subject="A task was completed in Sustentra",
         text_template="task_completed.txt.j2",
         html_template="task_completed.html.j2",
+    ),
+    # BE-10: request notices (assigned, sent, replied, follow-up, client finished). One template: the sentence, an
+    # optional request title (client emails only), the link and the footer come in as variables.
+    "request_notice": _TemplateSpec(
+        subject="You have an update in Sustentra",
+        text_template="request_notice.txt.j2",
+        html_template="request_notice.html.j2",
     ),
 }
 
@@ -290,8 +298,8 @@ def deliver_client_invite(to: str, link: str) -> None:
 
 
 def deliver_task_email(template: str, to: str, variables: dict[str, Any]) -> bool:
-    """Task assigned / completed email. Returns whether it was sent; never raises."""
-    if template not in ("task_assigned", "task_completed"):
+    """Task and request notice emails. Returns whether it was sent; never raises."""
+    if template not in ("task_assigned", "task_completed", "request_notice"):
         raise ValueError(f"Not a task email template: {template!r}")
     return _deliver(template, to, {**variables, "sender_name": SENDER_NAME})
 

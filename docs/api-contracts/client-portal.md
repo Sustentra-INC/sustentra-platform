@@ -114,7 +114,7 @@ Response `201` (`200` for a repeated key): one reply object as in the thread, wi
 
 Errors: `404 engagement_not_found`, `404 request_not_found` (draft or unknown), `409 request_withdrawn` (the request was withdrawn), `409 engagement_archived`, `409 idempotency_key_reused`, `413 file_too_large`, `415 unsupported_type` (also for macro-enabled Office files), `422 invalid_body`, `empty_reply`, `too_many_files`, `empty_file`, `invalid_file_name`, `invalid_idempotency_key`, `429 too_many_uploads` (the shared 50-files-per-hour budget; `Retry-After` in seconds); a replay with the same `Idempotency-Key` returns the first reply with `200` before this check, and uses no budget). A resolved request still takes a reply.
 
-Side effects: audit `client_reply_added` (`ask_id`, `reply_id`, `file_count`; none for a repeated key). The notification hook for BE-10 is called here.
+Side effects: audit `client_reply_added` (`ask_id`, `reply_id`, `file_count`; none for a repeated key). BE-10 `[merging: PR #BE10]`: the request's assignees and the person who raised it get a `request_reply` notification (and a single email per ten minutes); nobody is told for a repeated key.
 
 ### Reply files: download, preview, page image
 
@@ -137,7 +137,33 @@ Response `201`:
 
 Errors: `404 engagement_not_found`, `409 engagement_archived`, `422 no_files`, `422 too_many_files`, `422 invalid_client_upload_id`, `422 invalid_file`, `413 file_too_large`, `415 unsupported_type` (these three as the other upload routes), `415 unsupported_type` also for macro-enabled Office files (`.xlsm`, `.xlsb`, `.docm`, `.pptm`, and similar, or any Office package holding a macro project, whatever its name), `429 too_many_uploads` (more than 50 files per client per hour, **counting general uploads and reply files together**; has a `Retry-After` header in seconds), `503 upload_failed` (storage, the filing or the audit write failed: the files of this request were removed and nothing was recorded; the client may retry the whole upload, ideally with the same `client_upload_id`).
 
-Side effects: audit `client_upload` (`document_ids`, `file_count`; none for a replay). The BE-10 notification hook is called here.
+Side effects: audit `client_upload` (`document_ids`, `file_count`; none for a replay). BE-10 `[merging: PR #BE10]`: the engagement's team gets a `client_upload` notification (one email per ten minutes).
+
+### Notifications (BE-10)  `[merging: PR #BE10]`
+
+A client's own notifications: a request sent to them, a team reply, a follow-up. Only those of engagements the client still has access to (a revoked client reads none of that engagement's). Kinds and texts: [tasks-and-notifications.md](tasks-and-notifications.md#request-notifications-be-10).
+
+- `GET /api/v1/portal/notifications`: query `unread_only` (bool), `limit` 1-100 (default 20), `offset`. Response `200`:
+
+```json
+{
+  "items": [
+    { "id": "b3c40000-0000-4000-8000-000000000002", "kind": "request_follow_up", "title": "Follow-up: Gas bill, Aug 2025",
+      "link": "/portal?e=7c3f0000-0000-4000-8000-000000000010&ask=ASK-1", "engagementId": "7c3f0000-0000-4000-8000-000000000010",
+      "askId": "ASK-1", "readAt": null, "createdAt": "2026-11-30T10:00:00.000Z" }
+  ],
+  "unreadCount": 2
+}
+```
+
+- `POST /api/v1/portal/notifications/{notification_id}/read`: no body; response `200`: the notification with `readAt` set. Idempotent. `404 notification_not_found` (unknown, malformed, another client's, or of an engagement the client lost).
+- `POST /api/v1/portal/notifications/read-all`: no body; response `200`: `{ "updated": 2 }`. Idempotent.
+
+Errors: `401` (no session), `404` for a team user (the portal is for clients), `422` validation array (`limit`, `offset`). No email status is shown to a client.
+
+The email a client gets says "Your audit team has sent you a request." (or "replied to" / "is following up on") and shows the request title with a link to `/portal?e=<engagement_id>&ask=<ask_id>`; never a value or file content.
+
+**Hook for other client actions.** `client_portal_service.on_client_activity(db, engagement, user, kind=..., ask_id=None)` is the one function that turns a client's action into team notifications. It writes the in-app rows and **returns the emails**, which the route passes to `request_notification_service.schedule_emails(background, sessions, sender, org_id, emails)` so they go out after the commit. `kind` is `reply` (with `ask_id`), `upload` or `client_done` (BE-8b: "<client name> has finished uploading for <engagement>").
 
 ---
 

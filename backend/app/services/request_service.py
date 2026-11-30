@@ -167,6 +167,9 @@ def new_ask(ask_id: str, body: Mapping[str, Any], actor: Actor, at: datetime) ->
     category = body.get("category")
     return {
         **({"category": category} if category else {}),  # the Requests tree node (BE-5); absent: its default at read time
+        # BE-10: who the request is assigned to / tagged to; already checked by the route. Absent when none was given.
+        **({"assignees": list(body["assignees"])} if body.get("assignees") is not None else {}),
+        **({"client_contacts": list(body["client_contacts"])} if body.get("client_contacts") is not None else {}),
         "id": ask_id,
         "type": body["type"],
         "whatIsNeeded": body["whatIsNeeded"],

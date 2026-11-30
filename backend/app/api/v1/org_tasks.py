@@ -119,6 +119,8 @@ class NotificationResponse(BaseModel):
     id: UUID
     kind: str
     task_id: UUID | None
+    engagement_id: UUID | None = None  # BE-10: request notifications say which engagement and request they are about
+    ask_id: str | None = None
     title: str
     link: str | None
     read_at: datetime | None
