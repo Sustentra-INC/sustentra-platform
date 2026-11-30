@@ -158,6 +158,12 @@ _RETRY_LATER = text(
     "lease_expires_at = NULL, run_after = now() + make_interval(secs => :delay_seconds), updated_at = now() "
     f"WHERE {_FENCE} RETURNING *"
 )
+_CONTINUE = text(
+    "UPDATE s1_processing_runs SET status = 'queued', attempts = greatest(attempts - 1, 0), "
+    "pipeline_run_id = coalesce(:pipeline_run_id, pipeline_run_id), error_code = NULL, worker_id = NULL, "
+    "lease_expires_at = NULL, run_after = now() + make_interval(secs => :delay_seconds), updated_at = now() "
+    f"WHERE {_FENCE} RETURNING *"
+)
 _RELEASE = text(
     "UPDATE s1_processing_runs SET status = 'queued', attempts = greatest(attempts - 1, 0), worker_id = NULL, "
     f"lease_expires_at = NULL, run_after = now(), updated_at = now() WHERE {_FENCE} RETURNING *"
@@ -270,6 +276,16 @@ class ProcessingRunRepository:
         """Back to queued, due again after ``delay_seconds``; the attempt still counts."""
 
         return self._one(run, _RETRY_LATER, worker_id=worker_id, delay_seconds=delay_seconds, error_code=error_code)
+
+    def continue_reading(
+        self, run: ProcessingRun, worker_id: str, delay_seconds: float, pipeline_run_id: str | None = None
+    ) -> ProcessingRun | None:
+        """Back to queued, due after ``delay_seconds``, without counting the attempt: this pass read what its time
+        allowed of a long document and its AI reads kept their progress (``s1_ai_reads``); the next pass goes on
+        (RD-1). ``pipeline_run_id``: the pipeline run this pass recorded (the suggestions read so far)."""
+
+        return self._one(run, _CONTINUE, worker_id=worker_id, delay_seconds=delay_seconds,
+                         pipeline_run_id=pipeline_run_id)
 
     def release(self, run: ProcessingRun, worker_id: str) -> ProcessingRun | None:
         """Back to queued and due now, without counting the attempt (the reader is stopping)."""
@@ -414,6 +430,17 @@ class InMemoryProcessingRunRepository:
     ) -> ProcessingRun | None:
         return self._update(run, worker_id, status="queued", error_code=error_code, worker_id=None,
                             lease_expires_at=None, run_after=self._now() + timedelta(seconds=delay_seconds))
+
+    def continue_reading(
+        self, run: ProcessingRun, worker_id: str, delay_seconds: float, pipeline_run_id: str | None = None
+    ) -> ProcessingRun | None:
+        with self._lock:
+            current = self._runs.get(run.run_id)
+            attempts = max((current.run.attempts if current else run.attempts) - 1, 0)
+            recorded = pipeline_run_id or (current.run.pipeline_run_id if current else None)
+            return self._update(run, worker_id, status="queued", attempts=attempts, pipeline_run_id=recorded,
+                                error_code=None, worker_id=None, lease_expires_at=None,
+                                run_after=self._now() + timedelta(seconds=delay_seconds))
 
     def release(self, run: ProcessingRun, worker_id: str) -> ProcessingRun | None:
         with self._lock:

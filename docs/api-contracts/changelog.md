@@ -4,6 +4,10 @@
 
 Additive, no route is new or renamed. An `.xlsx` past the reader's caps (300,000 filled cells, 3,000,000 table cells, 20,000,000 characters of cell text) is read up to the cap instead of running the server out of memory. Its parser output (returned by `POST /api/v1/documents/{document_id}/pipeline/process`) gains `partial: true`, `read_counts` and `skipped_counts` (`{sheets, rows, cells}`; `skipped_counts` may be `null`); the run is `partial` and its `warnings` carry the existing `ai_read_in_part: Read in part: … not read because the workbook is too large to read whole.` note. Workbooks under the caps are unchanged. See [supporting-documents.md](supporting-documents.md) under `POST /api/v1/documents/{document_id}/pipeline/process`. Tagged `[merging: RD-2]`.
 
+## RD-1: long documents are read across reader passes
+
+No route is new or renamed. Additive: processing-run responses and document responses gain `ai_read` (`state`, `parts_done`, `parts_total`, `stop_reason`, `stop_reason_text`, `features`) when Sustentra's AI kept progress reading the document. A run waiting for its next pass is `queued` again. See [supporting-documents.md](supporting-documents.md#processing-runs).
+
 ## 2026-11-30: request notifications (BE-10, PR #412)
 
 New request people and notifications, tagged `[merging: PR #412]`. Migration `0040_request_notifications`.

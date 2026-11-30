@@ -8,12 +8,17 @@
 * GET /processing-runs/{run_id}: one run (404 for another organization's). A large PDF read in
   page chunks has status ``waiting_on_chunks`` while they are read and carries
   ``chunks: {total, completed, failed, failed_pages}``.
+* A long document is read by Sustentra's AI in parts across reader passes (RD-1): a run (and a document) whose AI reads
+  kept progress carries ``ai_read: {state, parts_done, parts_total, stop_reason, stop_reason_text, features}``.
+  ``state`` is ``reading`` while passes continue (the run is ``queued`` again between passes), ``complete`` when every
+  part is read, ``stopped`` when the monthly limit, a failed call or the pass limit ended it (``stop_reason`` says which).
 * GET /engagements/{id}/processing-runs: each document's latest run, the one call the
   workspace polls while reads are in flight.
 """
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime
 from typing import Any
 
@@ -28,7 +33,10 @@ from backend.app.repositories.document_chunk_repository import ChunkSummary
 from backend.app.repositories.processing_run_repository import ProcessingRun
 from backend.app.services import document_audit
 from backend.app.services.document_processing_service import RunConflict, RunParams
+from backend.app.services.ai_read_progress import summary as ai_read_summary
 from backend.app.services.halt_text import is_halt_code, plain_halt
+
+logger = logging.getLogger("sustentra.processing_runs")
 
 router = APIRouter(prefix="/v1", tags=["processing-runs"])
 
@@ -43,9 +51,11 @@ def _iso(value: datetime | None) -> str | None:
     return value.isoformat() if value is not None else None
 
 
-def run_view(run: ProcessingRun, chunks: ChunkSummary | None = None) -> dict[str, Any]:
+def run_view(run: ProcessingRun, chunks: ChunkSummary | None = None,
+             ai_read: dict[str, Any] | None = None) -> dict[str, Any]:
     """A run as the API returns it (ProcessingRun in contracts/processing_run.schema.json).
-    ``chunks``: the run's page chunks, when it was read in chunks."""
+    ``chunks``: the run's page chunks, when it was read in chunks. ``ai_read``: the progress of Sustentra's AI reading
+    a long document (``ai_read_progress.summary``), when its reads kept any."""
 
     view: dict[str, Any] = {
         "run_id": run.run_id,
@@ -70,6 +80,8 @@ def run_view(run: ProcessingRun, chunks: ChunkSummary | None = None) -> dict[str
     if chunks is not None:
         view["chunks"] = {"total": chunks.total, "completed": chunks.completed, "failed": chunks.failed,
                           "failed_pages": chunks.failed_pages}
+    if ai_read is not None:
+        view["ai_read"] = ai_read
     return view
 
 
@@ -77,7 +89,22 @@ def run_views(runs: list[ProcessingRun]) -> list[dict[str, Any]]:
     """The runs as the API returns them, with their chunk summaries (one query for all)."""
 
     summaries = documents_api.current_chunk_repository().summaries([run.run_id for run in runs])
-    return [run_view(run, summaries.get(run.run_id)) for run in runs]
+    reads = _ai_reads([run.run_id for run in runs])
+    return [run_view(run, summaries.get(run.run_id), reads.get(run.run_id)) for run in runs]
+
+
+def _ai_reads(run_ids: list[str]) -> dict[str, dict[str, Any]]:
+    """Each run's AI read progress, by run id. Never raises: a progress store that cannot be read leaves the field out."""
+
+    store = getattr(documents_api.current_pipeline_service(), "progress_store", None)
+    if store is None or not run_ids:
+        return {}
+    try:
+        grouped = store.summaries_by_runs(run_ids)
+    except Exception as exc:
+        logger.warning("ai_read_progress_unavailable", extra={"error_type": type(exc).__name__})
+        return {}
+    return {run_id: view for run_id, states in grouped.items() if (view := ai_read_summary(states)) is not None}
 
 
 def _visible(run: ProcessingRun, user: CurrentUser) -> bool:
