@@ -13,7 +13,7 @@ Rules for every flow:
 
 [auth.md](auth.md)
 
-1. `POST /auth/login` with `{email, password, org_slug}` (omit `org_slug` for Sustentra staff). `200` returns `challenge_id`. `401 Invalid credentials` for any failure; `429` with `Retry-After` when locked.
+1. `POST /auth/login` with `{email, password, org_slug}` (omit `org_slug` for Sustentra staff). `200` returns `challenge_id`. `401 Invalid credentials` for any failure; `429` with `Retry-After` during a wait after repeated failures.
 2. Show the code field. `POST /auth/login/resend` with `{challenge_id}` if the user asks for another code (60 seconds apart, 3 at most). `410` means start again at step 1.
 3. `POST /auth/login/verify` with `{challenge_id, code}`. `200` sets the cookie `__Host-session` and returns `{user_id, org_id, role}`. `401 Invalid or expired code` otherwise (3 wrong codes end the challenge: go back to step 1).
 4. `GET /auth/me` for the name, role and `org_slug`.

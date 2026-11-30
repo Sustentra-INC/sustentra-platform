@@ -124,7 +124,7 @@ Two steps: email and password, then a 6-digit code from email. Staff sign in at 
 
 | Action | Method | Path | Key request fields | Key response fields | Error codes to handle | Contract | Frontend status |
 |---|---|---|---|---|---|---|---|
-| Submit email and password | `POST` | `/api/v1/auth/login` | `email`, `password`, `org_slug` (omit for staff) | `challenge_id`, `expires_in` | 401 `Invalid credentials` (one body for every failure), 429 with `Retry-After` (locked 15 min after 5 failures), 422 | [auth.md: login](auth.md#post-apiv1authlogin--live-on-staging) | wired |
+| Submit email and password | `POST` | `/api/v1/auth/login` | `email`, `password`, `org_slug` (omit for staff) | `challenge_id`, `expires_in` | 401 `Invalid credentials` (one body for every failure), 429 with `Retry-After` (a wait after 5 failed attempts from this IP, growing to 15 min), 422 | [auth.md: login](auth.md#post-apiv1authlogin--live-on-staging) | wired |
 | Ask for another code | `POST` | `/api/v1/auth/login/resend` | `challenge_id` | `202 {status}` | 410 start again at step 1, 429 wait 60 s (3 resends at most) | [auth.md: resend](auth.md#post-apiv1authloginresend--live-on-staging) | wired |
 | Submit the code | `POST` | `/api/v1/auth/login/verify` | `challenge_id`, `code` | `user_id`, `org_id` (null for staff), `role`; sets the cookie | 401 `Invalid or expired code` (3 wrong codes end the challenge: back to step 1), 429 | [auth.md: verify](auth.md#post-apiv1authloginverify--live-on-staging) | wired |
 | Learn who signed in, route by role | `GET` | `/api/v1/auth/me` | none | `id`, `email`, `full_name`, `role`, `org_id`, `org_slug` | 401 | [auth.md: me](auth.md#get-apiv1authme--live-on-staging) | wired |
