@@ -1,5 +1,5 @@
 /* @vitest-environment jsdom */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import { render, screen } from "@testing-library/react";
 
@@ -7,6 +7,12 @@ import { coverageFromRecalculation, type RecalcAwaitingReview, type Recalculatio
 import { DashboardScreen } from "../components/DashboardScreen";
 import { engagementConfig } from "../fixtures/engagementConfig";
 import { dashboardFigures } from "../utils/engagementActivity";
+
+// These tests cover the coverage-based dashboard figures: run them with coverage shown (constants/features.ts, W-02).
+vi.mock("../constants/features", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../constants/features")>()),
+  SHOW_COVERAGE: true,
+}));
 
 const BASE: Recalculation = {
   engagement_id: "ENG-X",

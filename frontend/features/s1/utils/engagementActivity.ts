@@ -64,8 +64,20 @@ export function engagementActivity(input: {
       kind: "upload",
     });
   }
+  // An "Accept all" is one line for the whole batch, not one per value (W-11).
+  const batches = new Map<string, { entry: ActivityEntry; cards: Set<string> }>();
   for (const value of input.values) {
     for (const entry of value.record) {
+      if (entry.kind === "human" && entry.at && entry.batch) {
+        const seen = batches.get(entry.batch.id);
+        if (seen) seen.cards.add(entry.batch.card);
+        else
+          batches.set(entry.batch.id, {
+            entry: { at: entry.at, who: entry.actor, what: value.filename, documentId: value.documentId, kind: "review" },
+            cards: new Set([entry.batch.card]),
+          });
+        continue;
+      }
       // A request's outcome on a card ("Request 3 resolved") is the request's own event, which
       // its history logs once below: it is not a review, and not one entry per value.
       if (entry.kind === "human" && entry.at && !entry.outcomeOf) {
@@ -80,6 +92,9 @@ export function engagementActivity(input: {
         });
       }
     }
+  }
+  for (const { entry, cards } of batches.values()) {
+    log.push({ ...entry, what: `accepted ${cards.size} ${cards.size === 1 ? "value" : "values"} in ${entry.what} (Accept all)` });
   }
   for (const ask of input.asks) {
     for (const event of ask.history) {

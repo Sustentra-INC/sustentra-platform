@@ -10,11 +10,9 @@ import { forgetKeptVehicleDrafts } from "../components/SetupVehicleGroups";
 import { engagementConfig } from "../fixtures/engagementConfig";
 import type { EngagementConfig, VehicleGroupSetting } from "../types";
 
-/** Setup opens on its Engagement tab; facilities, vehicle groups and the team are on "Facilities and people". */
+/** Engagement setup is one page since W-03 (no tabs): every section renders at once. */
 function renderSetup(ui: Parameters<typeof render>[0]) {
-  const result = render(ui);
-  fireEvent.click(screen.getByRole("tab", { name: "Facilities and people" }));
-  return result;
+  return render(ui);
 }
 
 

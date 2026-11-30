@@ -43,7 +43,7 @@ export interface BackendRequestsStore {
  *  call that never answers would keep its window locked. */
 export const REQUEST_TIMEOUT_MS = 30_000;
 
-const NO_ENGAGEMENT = "Create or pick an engagement in Setup before raising requests.";
+const NO_ENGAGEMENT = "Create or pick an engagement in Engagement setup before raising requests.";
 const BLANK_TEXT = "Write what is needed. The request keeps its earlier text.";
 const LONG_TEXT = "Keep what is needed under 2,000 characters.";
 const TEXT_MAX = 2000;

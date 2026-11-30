@@ -1,5 +1,6 @@
 "use client";
 
+import { CountBadge } from "./CountBadge";
 import { ChevronDown } from "lucide-react";
 import { IconSearch, IconSparkle, IconTrash } from "./icons";
 import Link from "next/link";
@@ -68,13 +69,14 @@ interface S1ChromeProps {
 
 const DESTINATIONS: Array<{ key: NavKey; label: string }> = [
   { key: "dashboard", label: "Dashboard" },
-  { key: "setup", label: "Setup" },
+  { key: "setup", label: "Engagement setup" },
   { key: "upload", label: "Upload" },
-  { key: "evidence", label: "Evidence" },
-  { key: "requests", label: "Coverage & requests" },
+  { key: "evidence", label: "Supporting documents" },
   { key: "methodology", label: "Methodology review" },
-  { key: "results", label: "Verification results" },
-  { key: "output", label: "Output" },
+  { key: "results", label: "Verification" },
+  { key: "output", label: "Findings and conclusions" },
+  // In the bottom-left group, first, before Activity log and Glossary.
+  { key: "requests", label: "Requests" },
 ];
 
 const TABLET = "(min-width: 48rem) and (max-width: 64rem)";
@@ -84,7 +86,7 @@ function subscribeTablet(onChange: () => void) {
   query?.addEventListener?.("change", onChange);
   return () => query?.removeEventListener?.("change", onChange);
 }
-const WORKFLOW_KEYS: NavKey[] = ["dashboard", "setup", "upload", "evidence", "requests"];
+const WORKFLOW_KEYS: NavKey[] = ["dashboard", "setup", "upload", "evidence"];
 const ASSURANCE_KEYS: NavKey[] = ["methodology", "results", "output"];
 
 export function S1Chrome({
@@ -272,6 +274,9 @@ function Sidebar({
   const assuranceDests = DESTINATIONS.filter(
     (d) => ASSURANCE_KEYS.includes(d.key) && !hidden?.includes(d.key),
   );
+  const showRequests = !hidden?.includes("requests");
+  // Requests waiting on the team: a client replied last (W-05 brings replies).
+  const awaitingReview = navCounts?.requests ?? 0;
 
   return (
     <aside className={`s1-side${expanded ? "" : " s1-side--min"}`}>
@@ -309,10 +314,7 @@ function Sidebar({
           <span className="s1-side__group" aria-hidden="true">WORKFLOW</span>
         )}
         {workflowDests.map((dest) => {
-          const count =
-            dest.key === "evidence" || dest.key === "requests"
-              ? navCounts?.[dest.key]
-              : undefined;
+          const count = dest.key === "evidence" ? navCounts?.evidence : undefined;
           return (
             <button
               key={dest.key}
@@ -357,9 +359,26 @@ function Sidebar({
       {/* Spacer */}
       <div className="s1-side__spacer" aria-hidden="true" />
 
-      {/* Footer links — Activity log and Glossary */}
-      {(onOpenActivity || onOpenGlossary) && (
+      {/* Footer links: Requests, Activity log and Glossary */}
+      {(showRequests || onOpenActivity || onOpenGlossary) && (
         <div className="s1-side__footer">
+          {showRequests && (
+            <button
+              className={`s1-side__item${current === "requests" ? " is-on" : ""}`}
+              type="button"
+              title="Requests"
+              aria-current={current === "requests" ? "page" : undefined}
+              onClick={() => onNavigate?.("requests")}
+            >
+              <span className="s1-side__icon"><NavIcon nav="requests" /></span>
+              <span className="s1-side__label">Requests</span>
+              {awaitingReview > 0 && (
+                <CountBadge variant={current === "requests" ? "on-indigo" : "indigo"} aria-label={`${awaitingReview} awaiting your review`}>
+                  {awaitingReview}
+                </CountBadge>
+              )}
+            </button>
+          )}
           {onOpenActivity && (
             <button className="s1-side__item" type="button" onClick={onOpenActivity}>
               <span className="s1-side__icon"><ActivityIcon /></span>

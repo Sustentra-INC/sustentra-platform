@@ -140,10 +140,10 @@ export function UploadDialog({
   const notUploaded = tasks.filter((t) => t.stage === "not_uploaded").length;
   const doneHint =
     notUploaded === 0
-      ? "Done. Each file is a row in Evidence."
+      ? "Done. Each file is a row in Supporting documents."
       : notUploaded === tasks.length && added.length === 0
         ? "Nothing was uploaded."
-        : "Done. Each uploaded file is a row in Evidence.";
+        : "Done. Each uploaded file is a row in Supporting documents.";
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -382,7 +382,7 @@ export function UploadDialog({
                   onClose();
                 }}
               >
-                Go to Evidence
+                Go to Supporting documents
               </button>
             ) : null}
           </span>
@@ -436,7 +436,7 @@ function UploadProgress({
         <span className="s1-muted">
           {finished} of {tasks.length} done{failed ? ` · ${failed} failed` : ""}
           {notUploaded ? ` · ${notUploaded} not uploaded` : ""}
-          {needsYou ? ` · ${needsYou} need${needsYou === 1 ? "s" : ""} you in Evidence` : ""}
+          {needsYou ? ` · ${needsYou} need${needsYou === 1 ? "s" : ""} you in Supporting documents` : ""}
         </span>
         {onCancel && running && waiting ? (
           <button className="s1-linklike" type="button" onClick={onCancel}>
@@ -516,7 +516,7 @@ const UploadRow = memo(function UploadRow({ task: t, outcome }: { task: UploadTa
       </div>
       {t.error ? <span className="s1-upq__error">{t.error}</span> : null}
       {blocked ? (
-        <span className="s1-upq__note">{outcome?.haltReason ?? "Could not be read. Choose its type in Evidence to try again."}</span>
+        <span className="s1-upq__note">{outcome?.haltReason ?? "Could not be read. Choose its type in Supporting documents to try again."}</span>
       ) : null}
       {showStages ? (
         <ol className="s1-upq__stages" aria-label="Stages">

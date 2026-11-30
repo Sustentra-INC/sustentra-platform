@@ -159,8 +159,6 @@ describe("an engagement with only one date set", () => {
         engagement={{ ...engagementConfig, reportingPeriod: { start: "", end: "2025-12-31" } }}
         asks={seedAsks}
         coverage={{ rules: coverageRules }}
-        valuesToReview={0}
-        onReview={vi.fn()}
         onSaveAsk={vi.fn()}
         onSend={vi.fn(() => 1)}
         onResolve={vi.fn()}
@@ -170,8 +168,7 @@ describe("an engagement with only one date set", () => {
         onOpenSource={vi.fn()}
       />
     );
-    fireEvent.click(screen.getByRole("checkbox", { name: "Select all not yet sent" }));
-    fireEvent.click(screen.getByRole("button", { name: /^Send \(/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Send \d+ not yet sent/ }));
     const panel = screen.getByRole("dialog", { name: "Send requests" });
     expect(within(panel).getByRole("textbox", { name: "Subject" })).toHaveValue(
       "Cascade Provisions Co.: emissions verification"

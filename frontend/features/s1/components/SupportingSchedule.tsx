@@ -68,7 +68,7 @@ const STATUS_COUNT: Record<DisplayStatus, { chip: string; text: string }> = {
 };
 const STATUS_ORDER: DisplayStatus[] = ["counted", "counted_in_part", "not_reviewed", "rejected", "no_document"];
 
-export function SupportingSchedule({ engagementId, lineKey, onBack, backLabel = "evidence", onOpenEvidence, onMissing, onOpenDocument, onOpenCalculationLine, onError }: SupportingScheduleProps) {
+export function SupportingSchedule({ engagementId, lineKey, onBack, backLabel = "supporting documents", onOpenEvidence, onMissing, onOpenDocument, onOpenCalculationLine, onError }: SupportingScheduleProps) {
   const assign = useAssignTask();
   const [schedule, setSchedule] = useState<LineSchedule | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -157,7 +157,7 @@ export function SupportingSchedule({ engagementId, lineKey, onBack, backLabel = 
         <div className="s1-sch-head__id">
           <nav className="s1-sch-crumbs" aria-label="Breadcrumb">
             <button className="s1-linklike s1-sch-crumbs__root" type="button" onClick={onOpenEvidence ?? onBack}>
-              Evidence
+              Supporting documents
             </button>
             {crumbs.map((c, i) => (
               <Fragment key={`${i}:${c}`}>
@@ -219,7 +219,7 @@ export function SupportingSchedule({ engagementId, lineKey, onBack, backLabel = 
             <p className="s1-sch-waiting" role="status">
               {plural(waitingDocuments, "document", "documents")} on this line {waitingDocuments === 1 ? "has" : "have"} values not yet reviewed.{" "}
               <button className="s1-linklike" type="button" onClick={onOpenEvidence ?? onBack}>
-                Review in Evidence
+                Review in Supporting documents
               </button>
             </p>
           ) : null

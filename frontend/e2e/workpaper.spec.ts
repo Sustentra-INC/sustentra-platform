@@ -62,8 +62,7 @@ test("create an engagement -> upload a bill -> accept a value -> see the recalcu
     await page.getByRole("button", { name: "Create", exact: true }).click();
     await page.getByLabel("Company name").fill(FACILITY);
     await setReportingPeriod(page, { y: 2024, m: 1, d: 1 }, { y: 2024, m: 12, d: 31 });
-    // Facilities sit on their own tab now.
-    await page.getByRole("tab", { name: "Facilities and people" }).click();
+    // Engagement setup is one page (W-03): the Facilities card is below the details, no tab to open.
     await page.getByRole("button", { name: "Add facility" }).click();
     await page.getByLabel("Facility name").fill(FACILITY);
     await page.getByLabel("Street address").fill("210 Dock Street, Erie, PA 16507");
@@ -78,7 +77,7 @@ test("create an engagement -> upload a bill -> accept a value -> see the recalcu
     // The upload list reports the batch's status; poll it (expect retries) instead of sleeping.
     await expect(dialog.getByText("1 of 1 file uploaded and read")).toBeVisible({ timeout: 30_000 });
     await expect(dialog.getByText("1 of 1 done")).toBeVisible();
-    await dialog.getByRole("button", { name: "Go to Evidence" }).click();
+    await dialog.getByRole("button", { name: "Go to Supporting documents" }).click();
   });
 
   await test.step("the bill is filed on the facility's natural gas line", async () => {
@@ -101,13 +100,19 @@ test("create an engagement -> upload a bill -> accept a value -> see the recalcu
   });
 
   await test.step("accept the rest of the bill's values: the calculation needs the fuel and the period", async () => {
-    await page.getByRole("button", { name: /^Accept all/ }).click();
+    // W-11: "Accept all (N)" asks first ("Accept N values?"), then saves the values one at a time.
+    await page.getByRole("button", { name: /^Accept all \(\d+\)$/ }).click();
+    const confirm = page.getByRole("dialog", { name: /^Accept \d+ values?\?$/ });
+    await confirm.getByRole("button", { name: /^Accept \d+ values?$/ }).click();
+    await expect(confirm).toBeHidden();
+    await expect(page.getByRole("button", { name: /^Accepting / })).toHaveCount(0, { timeout: 30_000 });
     await expect(page.getByRole("button", { name: /^Accept all/ })).toHaveCount(0);
     await expect(page.getByRole("button", { name: /^Select Fuel type: natural_gas, accepted/ })).toBeVisible();
   });
 
-  await test.step("Verification results recomputes the natural gas line", async () => {
-    await page.getByRole("button", { name: "Verification results" }).click();
+  await test.step("Verification recomputes the natural gas line", async () => {
+    // W-01 renamed "Verification results" to "Verification".
+    await page.getByRole("button", { name: "Verification", exact: true }).click();
     const lines = page.getByRole("region", { name: "Calculation by line" });
     await expect(page.getByText("1 recomputed line")).toBeVisible();
     // 128.4 MMBtu x 53.06 kg CO2/MMBtu (EPA 2025, natural gas) plus CH4 and N2O: about 6.8 tCO2e.

@@ -21,6 +21,8 @@ interface DropdownProps {
   searchable?: boolean;
   disabled?: boolean;
   name?: string;
+  /** false: the field shows only the chosen label; descriptions stay in the menu. */
+  descriptionInTrigger?: boolean;
 }
 
 export function Dropdown({
@@ -32,6 +34,7 @@ export function Dropdown({
   searchable = false,
   disabled = false,
   name,
+  descriptionInTrigger = true,
 }: DropdownProps) {
   const uid = useId();
   const panelId = `${uid}-panel`;
@@ -46,7 +49,7 @@ export function Dropdown({
   const [place, setPlace] = useState<{ top: number; left: number; width: number; up: boolean } | null>(null);
 
   const selected = options.find((o) => o.value === value);
-  const hasDesc = !!selected?.description;
+  const hasDesc = descriptionInTrigger && !!selected?.description;
 
   const filtered =
     searchable && search
@@ -196,7 +199,7 @@ export function Dropdown({
           {selected ? (
             <>
               <span className="s1-dd__primary">{selected.label}</span>
-              {selected.description ? (
+              {hasDesc ? (
                 <span className="s1-dd__secondary">{selected.description}</span>
               ) : null}
             </>

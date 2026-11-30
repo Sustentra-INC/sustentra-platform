@@ -7,7 +7,7 @@ export const HALT_REASONS = {
   scanLimitUnchecked: "Not read: the scan limit could not be checked. It will be retried.",
   passwordProtected: "Password-protected: ask the client for a copy without a password.",
   noTemplate: "No extraction template exists for this document type.",
-  typeUnknown: "We couldn't tell what kind of document this is. Choose its type in Evidence.",
+  typeUnknown: "We couldn't tell what kind of document this is. Choose its type in Supporting documents.",
   multiFacility: "Multi-facility document · splitting is not supported in V1.",
   pipeline: "Processing failed. Retry available.",
   documentTooLong: "Too many pages to read in one file. Split it into smaller files and upload them separately.",
@@ -43,7 +43,6 @@ export const AI_VALUE = {
   disagrees: "Sustentra's AI read a different value here",
   disagreesHelp: "The rules read the value above and kept it. Sustentra's AI read another: check the page.",
   readBy: "Read by Sustentra's AI",
-  needIndividual: (n: number) => `${n} suggested by Sustentra's AI need individual review`,
 } as const;
 
 /** Rejecting a value read from a document (a reviewer's decision, with a reason). */

@@ -5,6 +5,8 @@ import type { InScopeField } from "../types/scope";
 import type { Ask } from "../types/requests";
 import type { Examination, Finding } from "../types/verification";
 import type { MethodologyState } from "../types/methodology";
+import type { RequestLayout } from "../requests/requestTree";
+import type { RequestThreads } from "../requests/threads";
 
 /**
  * Demo-only persistence. The fixture demo has no backend, so a browser refresh
@@ -17,6 +19,9 @@ import type { MethodologyState } from "../types/methodology";
  */
 
 const KEY = "sustentra-demo-v1";
+
+import type { NoteThreads } from "../notes/notes";
+import type { SignOffs } from "../signoff/signoffs";
 
 export interface DemoSnapshot {
   /** 3: the demo runs the staging screens with review decisions in the fixtures (13 Nov 2026);
@@ -32,6 +37,16 @@ export interface DemoSnapshot {
   findings: Finding[];
   /** Added later: absent in snapshots saved before Methodology review. */
   methodology?: MethodologyState;
+  /** Requests' user categories and moves, per engagement (W-04). Absent in older snapshots. */
+  requestLayouts?: Record<string, RequestLayout>;
+  /** Request replies and notes, per engagement (W-05). Absent in older snapshots: the demo seed applies. */
+  requestThreads?: Record<string, RequestThreads>;
+  /** Documents from requests whose Supporting documents banner was dismissed, per engagement (W-08). */
+  arrivalsDismissed?: Record<string, string[]>;
+  /** Internal notes on Methodology review and Verification, per engagement (W-09). */
+  notes?: Record<string, NoteThreads>;
+  /** Reviewer sign-offs with their history, per engagement (W-10). */
+  signOffs?: Record<string, SignOffs>;
 }
 
 export function loadDemoState(): DemoSnapshot | null {

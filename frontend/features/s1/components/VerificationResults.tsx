@@ -114,8 +114,8 @@ export function VerificationResults({
     <section className="s1-content s1-vr">
       <header className="s1-ws-header">
         <div className="s1-ws-header__id">
-          <h1>Verification results</h1>
-          <InfoTip label="Verification results">
+          <h1>Verification</h1>
+          <InfoTip label="Verification">
             {lines
               ? "What the client reported against what the evidence recomputes, down to the input that explains each difference."
               : "Every data point: reported, recomputed, and your position on each."}

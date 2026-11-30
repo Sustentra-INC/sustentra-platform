@@ -42,6 +42,8 @@ import { ActionMenu, type ActionMenuEntry } from "./ActionMenu";
 import { AddToRequestsModal, type AddToRequestsTarget } from "./AddToRequestsModal";
 import { AiExplainPopover } from "./AiExplainPopover";
 import { InfoTip } from "./InfoTip";
+import { NoteButton } from "./Notes";
+import { SignOffControl } from "./SignOff";
 
 /**
  * Methodology review in backend mode: what the client's reports state about the inventory
@@ -518,6 +520,7 @@ function ClampText({ children }: { children: ReactNode }) {
 
 export function FieldRow({
   engagementId,
+  groupLabel,
   def,
   record,
   busy,
@@ -542,6 +545,8 @@ export function FieldRow({
   /** A line under a quote (entry null: the suggestion's own), such as "Quote not located on this page". */
   quoteNote?: (entry: number | null) => string | null;
   engagementId: string;
+  /** The card it sits in: internal notes name a field "<group> › <field>" (the field alone when not given). */
+  groupLabel?: string;
   def: CatalogField;
   record: MethodologyRecord;
   busy: boolean;
@@ -704,6 +709,9 @@ export function FieldRow({
             </>
           ) : null}
           {entries.length ? <ActionMenu label={`More actions: ${def.label}`} entries={entries} isOpen={menuOpen} onOpenChange={setMenuOpen} /> : null}
+          <span className="s1-mb-notes">
+            <NoteButton target={{ screen: "methodology", key: `field:${def.fieldId}` }} name={groupLabel ? `${groupLabel} › ${def.label}` : def.label} />
+          </span>
         </span>
       ) : null;
   const editor = (
@@ -1132,7 +1140,7 @@ export function BackendMethodologyReview({
   }
 
   const rowFor = (def: CatalogField, layout: "table" | "entity" | "factor" | "gwp" | "cell", statusCol = true) => (
-    <FieldRow layout={layout} statusCol={statusCol} key={def.fieldId} engagementId={engagementId} def={def} record={records.get(def.fieldId)!} busy={busy} entitiesNamed={entitiesNamed} followUp={followUp} onMarkFollowUp={setRequestFor} onAct={(run) => void act(run)} onOpenDocument={onOpenDocument} />
+    <FieldRow layout={layout} statusCol={statusCol} key={def.fieldId} engagementId={engagementId} groupLabel={data?.groups.find((g) => g.group === def.group)?.label} def={def} record={records.get(def.fieldId)!} busy={busy} entitiesNamed={entitiesNamed} followUp={followUp} onMarkFollowUp={setRequestFor} onAct={(run) => void act(run)} onOpenDocument={onOpenDocument} />
   );
   const addButton = (rowGroup: string) =>
     data.rowGroups.includes(rowGroup) ? (
@@ -1291,6 +1299,7 @@ export function BackendMethodologyReview({
           </button>
           {aiOff ? <span className="s1-mb-ai">{aiOff}</span> : null}
           {spendLine ? <span className="s1-mr-muted">{spendLine}</span> : null}
+          <SignOffControl target="methodology:page" name="Methodology review" />
         </span>
       </header>
 
@@ -1411,6 +1420,9 @@ export function BackendMethodologyReview({
                           Accept all suggestions in this section
                         </button>
                       ) : null}
+                      <span className="s1-mr-card__notes">
+                        <NoteButton target={{ screen: "methodology", key: `group:${group}` }} name={label} />
+                      </span>
                     </div>
                     {acceptingAll === group && toAccept.length ? (
                       <div className="s1-mb-confirm s1-mb-confirm--section" role="alertdialog" aria-label={`Accept all suggestions in ${label}`}>
