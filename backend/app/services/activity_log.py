@@ -86,6 +86,10 @@ EVENT_LABELS: dict[str, str] = {
     "request_reply_added": "Reply added",  # PR 395
     "request_reply_deleted": "Reply deleted",  # PR 395
     "request_file_downloaded": "Request file downloaded",  # PR 395
+    "client_invited": "Client invited",  # BE-8
+    "client_access_revoked": "Client access removed",  # BE-8
+    "client_reply_added": "Client replied",  # BE-8
+    "client_upload": "Client uploaded files",  # BE-8
     "request_category_created": "Category created",
     "request_category_renamed": "Category renamed",
     "request_category_deleted": "Category deleted",
@@ -579,6 +583,16 @@ def _summary(event: str, a: str, meta: Mapping[str, Any], ctx: Context, *, autom
             return f"{a} deleted a reply on {ask()}"
         case "request_file_downloaded":
             return f"{a} downloaded a file from {ask()}"
+        case "client_invited":
+            return f"{a} gave a client contact access to the client portal"
+        case "client_access_revoked":
+            why = {"contact_removed": " (the contact was removed from Setup)",
+                   "contact_email_changed": " (the contact's email changed)"}.get(str(meta.get("reason")), "")
+            return f"{a} removed a client contact's access to the client portal{why}"
+        case "client_reply_added":
+            return f"{a} (client) replied to {ask()}"
+        case "client_upload":
+            return f"{a} (client) uploaded {_count(meta.get('file_count'), 'file')} through the portal"
         case "request_category_created":
             return f"{a} created the request category '{name('label')}'"
         case "request_category_renamed":

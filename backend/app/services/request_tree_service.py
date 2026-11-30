@@ -37,7 +37,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from backend.app.services import calculation_lines as cl
-from backend.app.services import methodology_review
+from backend.app.services import category_lock, methodology_review
 from backend.app.services.request_service import (
     NO_ACTIVITY,
     NOT_YET_SENT,
@@ -488,6 +488,11 @@ def build_tree(tab: str, settings: Mapping[str, Any] | None, asks: Iterable[Mapp
     stored = stored_categories(settings)
     user_tabs = {e["key"]: e["tab"] for e in stored}
     nodes = system_nodes(tab, context.lines if context is not None else None)
+    locked = category_lock.locked_set(settings)  # BE-14: each emission category node says whether it is locked
+    for node in walk(nodes):
+        category = node["key"].removeprefix("verification:")
+        if category in cl.CATEGORY_LABEL and node["key"] in (category, verification_key(category)):
+            node["locked"] = category in locked  # type: ignore[index]
     by_key: dict[str, dict[str, Any]] = {}
     for node in walk(nodes):
         by_key[node["key"]] = node  # type: ignore[assignment]

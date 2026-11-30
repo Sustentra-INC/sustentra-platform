@@ -180,7 +180,7 @@ def seeded_identity_template() -> SeedIdentities:
 
 
 def clear_login_throttle() -> None:
-    """Sign-in waits (migration 0037) outlive a test unless cleared, and a wrong password in one test must not
+    """Sign-in waits (migration 0038) outlive a test unless cleared, and a wrong password in one test must not
     slow the next one down. A database without the table yet (a migration test) has nothing to clear."""
 
     url = os.environ.get("TEST_DATABASE_URL")

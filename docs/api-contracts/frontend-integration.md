@@ -73,6 +73,7 @@ These run today, but they send or expect something different from the backend.
 | 5 | New request | `origin: "expected_item"` (works today). | `origin: "requests_tab"`, `source.itemLabel` = title, optional `category` node key. | requests.md |
 | 6 | Requests tree keys | `doc:unassigned`, `mr:unassigned`, `doc:general:<scope>:<category>`, … | `root:<tab>`, `<category>:general`, `methodology:<group>`, `verification:scope:<scope>`, `verification:<category>`, `cat-<12 hex>`. | requests.md |
 | 7 | Sign-off and notes targets | `methodology:page`, `verification:box:<key>`, `{screen, key: "field:<id>"…}`. | `target_type` (`page`, `verification_block`, `calc_line`, `methodology_field`, `methodology_section`, …) plus `target_key`. Sign-off has `stale` / `stale_parts`. Note edits are server versions; deletes are tombstones. | comments-and-signoff.md |
+| 8 | Locked categories | No lock; every number is shown as a figure. | Locked lines, nodes and outputs have null figures and `status: "locked"`; partial ones have `excludes_locked`. Say "Not in scope for this engagement", never "0" or "No reviewed evidence". 409 `category_locked` / `category_check_failed`. | locked-categories.md |
 
 ## 5. Screens on demo data only (wiring to do)
 
@@ -102,3 +103,10 @@ Demo materiality surviving a reload is demo state by design, so there's nothing 
 - About 60 CSS classes match no markup.
 - `app/error.tsx` is unstyled.
 - Setup tabs (if they return) need tabpanel roles and arrow keys.
+
+## 7. Sign-in throttle (backend PR for security sweep M2/M4), for Debo
+
+- The org audit log (`frontend/features/admin/AuditLog.tsx`) needs a label for the new event `login_throttled` (for example "Sign-in paused"). `account_locked` is no longer written (keep the old label for existing rows). The engagement activity log already lists `login_throttled` as an event no engagement owns.
+- `Retry-After` on a sign-in `429` is now the exact wait in seconds: show "Try again in N minutes" from it.
+- The code screen must not promise 3 fresh tries after "Resend code": a challenge ends after 3 wrong codes in all, resends included. After that, send the user back to step 1.
+- A `429` on the password step can also mean the user's wrong-code budget is spent (only shown after the right password). The body is the same: `Too many failed attempts. Try again later.`

@@ -110,7 +110,7 @@ async def _audit_wait(db: AsyncSession, meta: RequestMeta, scope: str, began: th
 
 def _throttled_response(wait: throttle.Throttled) -> LoginOutcome:
     return LoginOutcome(429, {"detail": "Too many failed attempts. Try again later."},
-                        headers={"Retry-After": str(wait.retry_after)})
+                        headers={"Retry-After": str(wait.retry_after), "X-Exact-Retry-After": str(wait.retry_after)})
 
 
 # --- step 1: password -------------------------------------------------------------

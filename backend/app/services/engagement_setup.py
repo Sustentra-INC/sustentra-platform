@@ -24,6 +24,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.security.passwords import EMAIL_RE
+from backend.app.services import category_lock
 
 MAX_CONTACTS = 25
 MAX_TEAM = 50
@@ -92,7 +93,7 @@ def _pick_id(entry: dict[str, Any], seen: set[str], code: str) -> str:
 def _comparable(entry: dict[str, Any]) -> dict[str, Any]:
     """An entry without its empty values and the derived flag, for 'is it unchanged'."""
 
-    return {k: v for k, v in entry.items() if k != "initialsDerived" and v is not None and v != ""}
+    return {k: v for k, v in entry.items() if k not in ("initialsDerived", "portal") and v is not None and v != ""}
 
 
 def _stored_match(entry: dict[str, Any], stored: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
@@ -408,6 +409,17 @@ def _normalize(settings: dict[str, Any], stored: dict[str, Any] | None, engageme
             del out["materialityThreshold"]
         elif not (isinstance(raw, str) and raw == stored.get("materialityThreshold")):  # unchanged: kept verbatim
             out["materialityThreshold"] = _materiality_text(parse_materiality(raw))
+    if "enabledCategories" not in out and stored.get("enabledCategories") is not None:
+        out["enabledCategories"] = stored["enabledCategories"]  # a save that does not know the key keeps the lock
+    if "enabledCategories" in out:  # BE-14: only an explicit null clears it
+        try:
+            enabled = category_lock.normalize(out["enabledCategories"], stored.get("enabledCategories"))
+        except category_lock.EnabledCategoriesError as exc:
+            raise SetupSettingsError(exc.code) from exc
+        if enabled is None:
+            del out["enabledCategories"]
+        else:
+            out["enabledCategories"] = enabled
     return out, check_users
 
 
@@ -433,7 +445,7 @@ async def prepare_setup_settings(db: AsyncSession, settings: dict[str, Any], org
     if wanted:
         rows = await db.execute(
             text("SELECT id FROM users WHERE id = ANY(:ids) AND org_id = :org AND status = 'active' "
-                 "AND deleted_at IS NULL"),
+                 "AND role <> 'client' AND deleted_at IS NULL"),
             {"ids": list(wanted), "org": org_id},
         )
         if wanted - {r[0] for r in rows}:

@@ -19,10 +19,14 @@ Scopes (``subject`` is always a SHA-256 hex digest, never an email or an id):
 A wait is never extended by attempts made during it. Rows are not tenant data (no org id; digests and IPs only), so
 there is no RLS, like ``organizations``. Old rows are deleted by the sign-in code after a day.
 
+The per-IP scopes assume the API sees the real client IP: Caddy is the edge and uvicorn runs with --proxy-headers.
+Put another proxy (ALB, CloudFront) in front of Caddy and every client looks like one IP, so pin
+--forwarded-allow-ips to the proxy network first.
+
 Deploy order is migrate, then swap containers: the previous app version never touches the table.
 
-Revision ID: 0037_login_throttle
-Revises: 0036_audit_logs_engagement_id
+Revision ID: 0038_login_throttle
+Revises: 0037_client_portal
 Create Date: 2026-11-30
 """
 
@@ -33,8 +37,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0037_login_throttle"
-down_revision: str | None = "0036_audit_logs_engagement_id"
+revision: str = "0038_login_throttle"
+down_revision: str | None = "0037_client_portal"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

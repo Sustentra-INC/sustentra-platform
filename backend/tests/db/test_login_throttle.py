@@ -175,6 +175,20 @@ def test_waiting_and_unknown_accounts_answer_alike() -> None:
     run(scenario)
 
 
+def test_retry_after_is_the_real_wait_not_the_rate_limiters_reset() -> None:
+    async def scenario(world: World) -> None:
+        for _ in range(5):
+            await world.login(ATTACKER, password="wrong wrong wrong")
+        refused = await world.login(ATTACKER)
+        assert refused.status_code == 429
+        assert "x-exact-retry-after" not in refused.headers
+        header = int(refused.headers["Retry-After"])
+        assert header == await wait_left("pw") or header == await wait_left("pw") + 1
+        assert 0 < header <= 60  # slowapi's window reset would have said about 300
+
+    run(scenario)
+
+
 def test_waiting_answers_take_alike_for_real_and_unknown_accounts() -> None:
     async def scenario(world: World) -> None:
         for email in ("alice@acme.test", "nobody@acme.test"):
