@@ -159,8 +159,9 @@ def mark_decidable(trace: LineTrace) -> None:
         # A fugitive line blocked on a GWP still has its working: its terms and missing component GWPs can be decided.
         if why is None and trace.panel == "fugitive" and fugitive.MIXED_FLAG in trace.flags:
             why = MIXED_REFRIGERANTS
-        if why is None and (mixed or (trace.state == "blocked" and (trace.panel not in ("fugitive", "steam")
-                                                                    or not trace.steps))):
+        heat = input_id == "hhv" and any(b.input_id == sources.CHOICE_ID for b in trace.blocking)  # BE-11e
+        if why is None and not heat and (mixed or (trace.state == "blocked" and (
+                trace.panel not in ("fugitive", "steam") or not trace.steps))):
             why = MIXED_RUNS if mixed else "this line has no working to calculate from"
         item.decidable, item.why_not = why is None, why
 
@@ -301,7 +302,15 @@ def apply(trace: LineTrace, records: Mapping[str, Mapping[str, Any]], panel: str
         if input_id in values and input_id in out.inputs:
             number, decision, record = values.pop(input_id)
             out.inputs[input_id].recomputed = _decided_side(out.inputs[input_id].recomputed, number, decision, record)
-            if option not in used:
+            info = (context or {}).get("ef_source") or {}
+            by_default = (option == stationary.EQ2 and option not in used and info.get("hhv") is not None
+                          and info.get("effective") != sources.DEFAULT_SOURCE_ID and any(
+                              c.chosen == stationary.EQ2 for c in out.choices if c.id.startswith("equation:")))
+            if by_default:  # the line is calculated on Eq. 2 (a source with no per-unit factor): this HHV drives it
+                for item in outcome.applied:
+                    if item["id"] == input_id:
+                        item["uses"] = "the heat content drives this line's Eq. 2 factors"
+            elif option not in used:
                 for item in outcome.applied:
                     if item["id"] == input_id:
                         item["uses"] = "held: no equation chosen for this line uses it"

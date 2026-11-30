@@ -535,3 +535,38 @@ def test_a_pick_that_cannot_be_counted_in_the_totals_is_reported_not_applied(mon
     assert response["categories"]["stationary_combustion"]["total_co2e"] == pytest.approx(
         SUBPART_C[COKE][3], rel=1e-12)  # the category still counts the line on its source, at its calculated figure
     assert plain["categories"]["stationary_combustion"]["total_co2e"] == pytest.approx(HUB[COKE][3], rel=1e-12)
+
+
+def test_an_implausible_heat_content_blocks_the_subpart_c_line_instead_of_driving_a_number() -> None:
+    """138 for 0.138 MMBtu per gallon would make the line 1,000 times too high: it is blocked, not counted."""
+
+    store = physical_store("Distillate Fuel Oil No. 2", 1000, "gal")
+    response = run(store, CFR, events=[event(DIESEL, "input|hhv|recomputed", "edited", 138.0, "MMBtu/gal")])
+    line = line_of(response, DIESEL)
+    assert line["results"]["total_co2e_t"] == 0 and response["categories"]["stationary_combustion"] is None
+    asked = [n for n in response["needs_input"] if n["kind"] == "ef_source_choice"]
+    assert len(asked) == 1 and asked[0]["reason"] == "hhv_implausible" and asked[0]["missing"] == "hhv"
+    assert "outside" in asked[0]["message"] and asked[0]["line_keys"] == [DIESEL]
+    assert line["ef_source"]["issue"]["reason"] == "hhv_implausible" and "hhv_implausible" in line["flags"]
+    assert line["trace"]["state"] == "blocked" and line["inputs_incomplete"] is True
+    option = next(o for c in line["trace"]["choices"] if c["id"] == "ef_source" for o in c["options"] if o["id"] == CFR)
+    assert option["available"] is False and option["code"] == "hhv_implausible"
+    # the same value is refused on the Hub-built line too (the existing check), and Btu per gallon likewise
+    on_hub = line_of(run(store, events=[event(DIESEL, "input|hhv|recomputed", "edited", 138.0, "MMBtu/gal")]), DIESEL)
+    assert [n["reason"] for n in on_hub["decisions"]["not_applied"]] == ["invalid_value"]
+    assert ef_source.availability(CFR, "Distillate Fuel Oil No. 2", "gal", hhv=138000.0).missing == "hhv"
+    assert ef_source.availability(CFR, "Distillate Fuel Oil No. 2", "gal", hhv=0.138).available
+
+
+def test_a_plausible_heat_content_is_applied_and_cited_on_the_line_it_drives() -> None:
+    store = physical_store("Distillate Fuel Oil No. 2", 1000, "gal")
+    response = run(store, CFR, events=[event(DIESEL, "input|hhv|recomputed", "edited", 0.14, "MMBtu/gal")])
+    line = line_of(response, DIESEL)
+    assert masses(response, DIESEL)[0] == pytest.approx(1000 * 0.14 * 73.96 / 1000, rel=1e-12)  # 10.3544 t
+    applied = [a for a in line["decisions"]["applied"] if a["id"] == "hhv"]
+    assert applied and applied[0]["value"] == 0.14 and "drives" in applied[0]["uses"]
+    assert not [n for n in line["decisions"]["not_applied"] if n["id"] == "hhv"]
+    trace = line["trace"]
+    hhv = trace["inputs"]["hhv"]["recomputed"]
+    assert hhv["value"] == 0.14 and hhv["status"] == "edited" and hhv["source"]["kind"] == "entered"
+    assert line["step2"]["source"] == "Heat content (HHV) decided for this line" and line["step2"]["factor"] == 0.14

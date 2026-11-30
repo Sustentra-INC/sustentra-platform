@@ -381,3 +381,35 @@ def test_the_trace_without_a_bill_hhv_is_what_it_was() -> None:
 def test_the_same_run_twice_gives_the_same_response(monkeypatch: pytest.MonkeyPatch) -> None:
     company(monkeypatch, CompanyMethod(known=True, equations=ALL_EQ2, hhv_basis="bill"))
     assert run(store_of(ONE)) == run(store_of(ONE))
+
+
+# --- the line's figure and its category use the same HHV, the per-record mix included ----------------------------------
+@pytest.mark.parametrize("via", ["reviewer", "company"])
+def test_the_line_and_its_category_total_agree_on_a_mixed_bill_and_default_line(
+        via: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    from backend.app.services import line_totals
+
+    store = store_of(("B1", 10_000, (0.00103, "MMBtu/scf")), ("B2", 30_000, (1.05, "therm/ccf")), ("B3", 20_000, None))
+    events: list[dict[str, Any]] = []
+    if via == "reviewer":
+        events = [*(pick(g, "eq_2") for g in ALL_EQ2), hhv_source("bill")]
+    else:
+        company(monkeypatch, CompanyMethod(known=True, equations=ALL_EQ2, hhv_basis="bill"))
+    after = run(store, line_decisions=events)
+    line, category = line_of(after, GAS_KC), after["categories"]["stationary_combustion"]
+    energy = 1e6 * 0.00103 + 3e6 * 0.00105 + 2e6 * 0.001026  # the per-record mix: 6,232 MMBtu
+    expected = {"CO2": energy * 53.06 / 1e3, "CH4": energy * 1 / 1e6, "N2O": energy * 0.1 / 1e6}
+    for gas, value in expected.items():
+        assert mass(line, gas) == pytest.approx(value, rel=1e-12)  # the figure the trace shows
+        assert line["results"]["mass_t"][gas] == pytest.approx(value, rel=1e-12)  # the line's result
+        assert category["total_mass_t"][gas] == pytest.approx(value, rel=1e-12)  # what the category counted of it
+    assert category["total_co2e"] == pytest.approx(line["results"]["total_co2e_t"], rel=1e-12)
+    assert line["trace"]["inputs"]["hhv"]["recomputed"]["value"] == pytest.approx(energy / 6e6, rel=1e-12)
+    assert line_totals.adds_up(line_totals.line_sums([*after["calculation_lines"], *after["calculation_unplaced"]],
+                                                     "stationary"), category)
+
+
+def test_a_bill_hhv_refused_by_the_shared_range_check_is_named_once() -> None:
+    line = line_of(run(store_of(("B1", 10_000, (1030, "MMBtu/scf"))), line_decisions=[hhv_source("bill")]), GAS_KC)
+    why = next(o for o in choice(line, "hhv_source")["options"] if o["id"] == "bill")["why_unavailable"]
+    assert why.count("is outside") == 1 and "Check the unit" in why

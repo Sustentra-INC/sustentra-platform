@@ -101,6 +101,9 @@ def _shape(line: dict[str, Any], context: dict[str, Any]) -> Shape | None:
     if not isinstance(fuel, str) or not line["step3"]["gases"]:
         return None
     to_unit = normalise_unit(str(line["step2"]["to_unit"]))
+    if (context.get("ef_source") or {}).get("hhv") is not None and to_unit == "MMBtu":
+        # Eq. 2 on a decided heat content (a source with no per-unit factor): the fuel is still measured in Step 1's unit
+        to_unit = normalise_unit(str(line["step2"]["from_unit"]))
     try:
         dimension = fuel_units.dimension_of(to_unit)
         row: dict[str, Any] | None = _row_of(fuel, context)
@@ -163,7 +166,7 @@ def source_choice(context: dict[str, Any], to_unit: str | None) -> Choice | None
         found = sources.availability(source_id, fuel, unit, hhv=info.get("hhv"))
         options.append(ChoiceOption(
             source_id, sources.label_of(source_id), available=found.available,
-            why_unavailable=None if found.available else found.why, code=None if found.available else sources.NO_FACTOR,
+            why_unavailable=None if found.available else found.why, code=None if found.available else sources.reason_of(found.missing),
             citation=SourceRef("reference", dataset=sources.label_of(source_id),
                                edition=sources.SHORT_EDITION.get(source_id), citation=sources.edition_of(source_id))))
     # ``Choice.company`` (the database the company's workbook names) is left empty: the company column is BE-11c.
@@ -244,6 +247,22 @@ def _inputs(line: dict[str, Any], shape: Shape | None, context: dict[str, Any] |
     return out
 
 
+def _heat_content_input(trace: LineTrace, issue: dict[str, Any], context: dict[str, Any]) -> None:
+    """A line blocked for want of an energy basis (or for an implausible heat content) keeps its ``hhv`` input, so the
+    reviewer can enter, correct or clear it on the line (the existing decision route). The entered value is not
+    shown as the automatic one: the hint says what was entered and what is expected."""
+
+    unit = str(issue["unit"])
+    expected = issue.get("expected_range")
+    hint = (f"Expected {expected[0]:g} to {expected[1]:g} MMBtu per {unit}." if expected else
+            f"Enter it in MMBtu per {unit}.")
+    if issue.get("reason") == "hhv_implausible" and issue.get("entered") is not None:
+        hint = f"The heat content entered ({issue['entered']:g}) is implausible. {hint}"
+    trace.inputs["hhv"] = TraceInput(
+        "hhv", "Site heat content (HHV)", "reviewer_entered", symbol="HHV", required_for=[EQ2],
+        recomputed=Side(None, f"MMBtu/{unit}", "awaiting_review"), source_hint=hint)
+
+
 def build(line: dict[str, Any], context: dict[str, Any] | None = None) -> LineTrace | None:
     from backend.app.services.calc_trace import _line
 
@@ -256,6 +275,8 @@ def build(line: dict[str, Any], context: dict[str, Any] | None = None) -> LineTr
         # the generic "no accepted activity data" reason is not why this line is blocked; any other stays
         trace.blocking = [b for b in trace.blocking if b.input_id != "activity.total"] + [
             Blocking(sources.CHOICE_ID, str(issue["message"]))]
+    if trace is not None and trace.state == "blocked" and issue and issue.get("missing") in ("unit", "hhv"):
+        _heat_content_input(trace, issue, context)
     flag = (context.get("ef_source") or {}).get("flag")
     if trace is not None and flag:  # the scope's source is no confirmed Methodology decision (not shown as one)
         trace.flags = sorted({*trace.flags, str(flag)})
@@ -558,4 +579,4 @@ def hhv_offer(contribs: list[Any], to_unit: str, context: dict[str, Any]) -> hhv
         default = None
     if default is not None and not (math.isfinite(default) and default > 0):
         default = None
-    return hhv_source.build(contribs, to_unit, default, cite)
+    return hhv_source.build(contribs, to_unit, default, cite, str(context.get("fuel")))

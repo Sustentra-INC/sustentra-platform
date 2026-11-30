@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from backend.app.domain import fuel_units
+from backend.app.services import ef_source
 from backend.app.services.calc_trace.company_method import BILL, DEFAULT
 from backend.app.services.calc_trace.model import SourceRef
 from backend.app.services.reviewed_evidence import to_number
@@ -140,7 +141,8 @@ def to_mmbtu_per(value: float, unit_text: str | None, to_unit: str) -> float:
         raise ValueError(f"its unit ({unit_text}) cannot be taken per {to_unit}") from exc
 
 
-def build(contribs: Iterable[Any], to_unit: str, default: float | None, default_cite: str | None) -> Offer:
+def build(contribs: Iterable[Any], to_unit: str, default: float | None, default_cite: str | None,
+          fuel: str | None = None) -> Offer:
     """The offer for a line's counted records (``Contribution``s of one run): each record's accepted heat content,
     checked against the source's typical one (``default``) when there is one."""
 
@@ -167,6 +169,11 @@ def build(contribs: Iterable[Any], to_unit: str, default: float | None, default_
             continue
         if not (math.isfinite(value) and value > 0 and math.isfinite(quantity) and quantity > 0):
             offer.refused.append(f"{label}: the heat content is not used, it must be a number above 0.")
+            offer.gaps.append((label, quantity_any))
+            continue
+        shared = ef_source.hhv_problem(fuel, to_unit, value) if fuel else None  # the check every line HHV passes
+        if shared is not None:
+            offer.refused.append(f"{label}: the heat content is not used. {shared}")
             offer.gaps.append((label, quantity_any))
             continue
         if default is not None and not default * BAND[0] <= value <= default * BAND[1]:
