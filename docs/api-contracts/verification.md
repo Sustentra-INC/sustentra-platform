@@ -96,7 +96,7 @@ The line's schedule: every value on it by month, with its rows, coverage and his
 | `reporting_period` | `{start, end}` | |
 | `coverage` | array | months covered / missing |
 | `identifiers`, `identifier_groups` | arrays | account and meter numbers seen on the line's documents |
-| `values` | array | `{record_key, service_period_start, service_period_end, days, quantity, unit, document_id, file_name, page, candidate_id, decided_by, decided_at, decision, waiting_on, rejected_fields}`; `decision` is `accepted`, `edited`, `rejected`, `needs_more_evidence`, `not_reviewed` or `awaiting_other_fields`. A record that may be counted twice also has `quality[]` (BE-15c) |
+| `values` | array | `{service_period_start, service_period_end, days, quantity, unit, document_id, file_name, page, candidate_id, decided_by, decided_at, decision, waiting_on, rejected_fields}`; `decision` is `accepted`, `edited`, `rejected`, `needs_more_evidence`, `not_reviewed` or `awaiting_other_fields`. A value whose record may be counted twice also has `record_key` and `quality[]` (BE-15c) |
 | `rows` | array | one per record: `record_key`, `record_index`, `accepted`, `date`, `file_name`, `cells`, ... A record that may be counted twice also has `quality[]` (BE-15c) |
 | `columns` | array | the extra columns to show |
 | `activity_quantity_note` | string or null | |

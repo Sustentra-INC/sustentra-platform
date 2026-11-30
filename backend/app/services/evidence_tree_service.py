@@ -618,20 +618,24 @@ class EvidenceTreeService:
                 if held:
                     decision = "awaiting_other_fields"
                 values.append({
-                    "record_key": f"{doc.document_id}:{0 if record.record_index is None else record.record_index}",
                     "service_period_start": _iso(start), "service_period_end": _iso(end),
                     "days": (end - start).days + 1 if start and end and end >= start else None,
                     "quantity": shown, "unit": unit, "document_id": doc.document_id,
                     "file_name": doc.document.get("file_name"), "page": page, "candidate_id": item.candidate_id,
                     "decided_by": who, "decided_at": _iso(item.reviewed_at), "decision": decision,
                     "waiting_on": waiting, "rejected_fields": rejected,
+                    "_record_key": f"{doc.document_id}:{0 if record.record_index is None else record.record_index}",
                 })
                 history.extend(self._decision_entries(doc, record, name_of))
         # BE-15c: a record that may be counted twice (a possible duplicate, or overlapping days) says so, with the
         # other record and why; the flag stays until the pair is resolved. Present only on a flagged record.
         flags = data_quality_checks.flags_by_record(recalculation.get("quality_checks") or [])
-        for entry in (*values, *rows):
-            if entry.get("record_key") in flags:
+        for entry in values:  # a value has no key of its own: only a flagged one is given its record's
+            key = entry.pop("_record_key")
+            if key in flags:
+                entry["record_key"], entry["quality"] = key, flags[key]
+        for entry in rows:
+            if entry["record_key"] in flags:
                 entry["quality"] = flags[entry["record_key"]]
         values.sort(key=lambda v: (v["service_period_start"] or "9999", str(v["file_name"] or "")))
         rows.sort(key=lambda r: (r["date"]["start"] or "9999", str(r["file_name"] or ""), r["record_key"]))
