@@ -1,6 +1,6 @@
 # Frontend integration: after the demo-site merge (30 Nov 2026)
 
-For Debo. This page covers four things:
+For Debo. His ask was to bring the demo-site UI into staging without breaking it, so he can branch from staging. That is done (#401, #402). This page covers four things:
 - what changed when demo-site was merged into staging;
 - the design calls that are still open;
 - the places where the screens don't yet match the backend;
@@ -103,7 +103,3 @@ Demo materiality surviving a reload is demo state by design, so there's nothing 
 - About 60 CSS classes match no markup.
 - `app/error.tsx` is unstyled.
 - Setup tabs (if they return) need tabpanel roles and arrow keys.
-
-## 7. Debo's requirements
-
-_To be added: Debo's list of what he needs from the backend. Each item gets the endpoint that already covers it, or a ticket in `notes/plan-25nov/build.md`._

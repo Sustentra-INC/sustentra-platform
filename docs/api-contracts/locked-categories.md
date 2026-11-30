@@ -1,4 +1,4 @@
-# Locked categories (BE-14) `[merging: PR #400]`
+# Locked categories (BE-14) `[live on staging]`
 
 An engagement can enable only some emission categories (`settings.enabledCategories`, `null` = all). A category that is not enabled is **locked**: visible, documents can still be filed, read, commented and requested, but nothing there produces numbers.
 

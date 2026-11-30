@@ -1,6 +1,6 @@
 # Changelog
 
-## BE-14 (PR #400): emission category lock `[merging: PR #400]`
+## BE-14 (PR #400): emission category lock `[live on staging]`
 
 Additive response changes; no route is new or renamed.
 
@@ -8,6 +8,10 @@ Additive response changes; no route is new or renamed.
 - Evidence and Requests tree category nodes carry `locked`.
 - Recalculation: every `calculation_lines` and `calculation_unplaced` entry carries `locked`. A locked category's lines stay in `calculation_lines` as stubs (`locked: true`, `status: "locked"`, `results: null`, `records`). `rollup.nodes` entries carry `locked`; a node made only of locked categories reads `status: "locked"` with `co2e_t: null`, a node that left one out reads `partial` with `excludes_locked`. Inventory totals list what they left out. Certificates do not apply while `contractual` is locked.
 - 409 `category_locked` on calc-line decisions, placing a document into a locked line, and a single accept or edit in a locked category. A single accept whose lock check cannot be made answers 409 `category_check_failed`. Accept-all skips with reason `category_locked`.
+
+## 2026-11-30: screen-by-screen guide
+
+Added [screens.md](screens.md): every screen's endpoints in sidebar order, with the frontend wiring status of each call, and the 18 routes no screen uses (all 154 routes are accounted for). Docs only. PR #396 (activity log) is now tagged [live on staging] everywhere.
 
 ## 2026-11-29: first version
 
@@ -27,7 +31,7 @@ Everything the app serves under `/api/v1` at that commit (152 routes: `python sc
 | PR | Area | Tag | Where |
 |---|---|---|---|
 | #397 (BE-7, merged, `457ec9a3`) | save or replace a reply's file into Supporting documents; arrivals banner; tree additions | `[live on staging]` | [requests.md](requests.md) |
-| #396 (BE-12) | engagement activity log and CSV export; three new document audit events | `[merging: PR #396]` | [activity-log.md](activity-log.md) |
+| #396 (BE-12) | engagement activity log and CSV export; three new document audit events | `[live on staging]` | [activity-log.md](activity-log.md) |
 
 Both were checked against their PR branches' code (`git show origin/<branch>:<path>`), not only their PR bodies. #397 branch head when written: `55d51124`; #396: `826dc4c9`. When either merges, change its tags to `[live on staging]`. Both carry migrations that need renumbering when they land; that does not change any route.
 
