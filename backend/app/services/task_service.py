@@ -85,7 +85,7 @@ class PendingEmail:
 
     notification_id: uuid.UUID
     to: str
-    template: str  # task_assigned | task_completed
+    template: str  # task_assigned | task_completed | request_notice (BE-10)
     variables: dict[str, Any]
 
 
@@ -177,7 +177,7 @@ async def assignable_members(db: AsyncSession, org_id: str) -> list[dict[str, An
     oid = _uuid(org_id, HTTPException(status_code=404, detail="Organization not found"))
     rows = (await db.execute(
         text(f"SELECT u.id, u.email, COALESCE({_NAME.format(a='u')}, u.email) AS name, u.role FROM users u "
-             "WHERE u.org_id = :org AND u.status = 'active' ORDER BY lower(COALESCE(u.first_name, u.email)), u.email "
+             "WHERE u.org_id = :org AND u.status = 'active' AND u.role <> 'client' ORDER BY lower(COALESCE(u.first_name, u.email)), u.email "
              "LIMIT 500"),
         {"org": oid})).mappings().all()
     return [dict(r) for r in rows]
@@ -198,7 +198,8 @@ async def create_task(db: AsyncSession, actor: Actor, org_id: str, *, title: str
     if made["total"] >= limits.task_create_per_hour or made["to_assignee"] >= limits.task_per_assignee_per_hour:
         raise _TOO_MANY
     assignee = (await db.execute(
-        text("SELECT id, email, role FROM users WHERE id = :id AND org_id = :org AND status = 'active'"),
+        text("SELECT id, email, role FROM users WHERE id = :id AND org_id = :org AND status = 'active' "
+             "AND role <> 'client'"),
         {"id": assignee_user_id, "org": oid})).mappings().first()
     if assignee is None:
         raise _NOT_ASSIGNABLE
@@ -297,7 +298,7 @@ async def complete_task(db: AsyncSession, actor: Actor, org_id: str, task_id: st
 
     # The requester, plus every active admin who is neither the requester nor the person who finished it.
     recipients = (await db.execute(
-        text("SELECT id, email FROM users WHERE org_id = :org AND status = 'active' AND id <> :completer "
+        text("SELECT id, email FROM users WHERE org_id = :org AND status = 'active' AND role <> 'client' AND id <> :completer "
              "AND (id = :requester OR role = 'org_admin') ORDER BY email"),
         {"org": oid, "completer": actor.user_id, "requester": task["requested_by_user_id"]})).mappings().all()
     completer = await _user_name(db, oid, actor.user_id)
@@ -353,8 +354,8 @@ async def deliver_task_emails(sessionmaker: async_sessionmaker[AsyncSession], se
 
 # --- notifications ------------------------------------------------------------------------------
 
-_NOTIFICATION_SELECT = ("SELECT n.id, n.kind, n.task_id, n.title, n.link, n.read_at, n.email_status, n.created_at "
-                        "FROM notifications n")
+_NOTIFICATION_SELECT = ("SELECT n.id, n.kind, n.task_id, n.engagement_id, n.ask_id, n.title, n.link, n.read_at, "
+                        "n.email_status, n.created_at FROM notifications n")
 
 
 async def list_notifications(db: AsyncSession, org_id: uuid.UUID, user_id: uuid.UUID, *, unread_only: bool,
@@ -398,7 +399,8 @@ async def list_org_notifications(db: AsyncSession, org_id: str, *, user_id: uuid
     total = (await db.execute(text(f"SELECT count(*) FROM notifications n WHERE {where}"),
                               {"org": oid, "uid": user_id})).scalar_one()
     rows = (await db.execute(
-        text("SELECT n.id, n.kind, n.task_id, n.title, n.link, n.read_at, n.email_status, n.created_at, n.user_id, "
+        text("SELECT n.id, n.kind, n.task_id, n.engagement_id, n.ask_id, n.title, n.link, n.read_at, n.email_status, "
+             "n.created_at, n.user_id, "
              f"COALESCE({_NAME.format(a='u')}, u.email) AS user_name FROM notifications n JOIN users u ON u.id = n.user_id "
              f"WHERE {where} ORDER BY n.created_at DESC, n.id LIMIT :limit OFFSET :offset"),
         {"org": oid, "uid": user_id, "limit": limit, "offset": offset})).mappings().all()

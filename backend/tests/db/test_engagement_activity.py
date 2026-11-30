@@ -240,7 +240,7 @@ def test_a_client_gets_404_without_touching_the_database() -> None:
     with pytest.raises(Exception) as caught:
         asyncio.run(activity_reader(make_user("client")))
     assert getattr(caught.value, "status_code", None) == 404
-    assert getattr(caught.value, "detail", None) == "engagement_not_found"
+    assert getattr(caught.value, "detail", None) == "not_found"  # the client role's central denial
     assert asyncio.run(activity_reader(make_user("org_member"))).role == "org_member"
 
 

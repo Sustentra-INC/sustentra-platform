@@ -38,8 +38,8 @@ def _settled(value: Any) -> Any:
 
     if isinstance(value, float):
         return float(format(value, ".12g"))
-    if isinstance(value, dict):
-        return {k: _settled(v) for k, v in value.items()}
+    if isinstance(value, dict):  # "locked": every calculation line says (BE-14, added since); the rest is as before
+        return {k: _settled(v) for k, v in value.items() if not (k == "locked" and v is False)}
     if isinstance(value, list):
         return [_settled(v) for v in value]
     return value

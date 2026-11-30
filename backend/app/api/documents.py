@@ -28,6 +28,7 @@ from backend.app.repositories.processing_run_repository import ProcessingRunRepo
 from backend.app.services import document_audit
 from backend.app.services.document_content_service import UnreadableContent, UnsupportedContent, document_content
 from backend.app.services import file_renderer as renderer
+from backend.app.services.ai_read_progress import summary as ai_read_summary
 from backend.app.services.reviewed_evidence import mark_reread_items, reviews_for_latest_type
 from backend.app.services.document_processing_service import (
     STILL_READING_MESSAGE,
@@ -113,7 +114,8 @@ class CreateDocumentRequest(BaseModel):
     # Ignored: the uploader is the signed-in user (SEC-001). Kept for older clients.
     uploaded_by: str | None = None
     evidence_id: str | None = None
-    processing_status: str = "queued"
+    # Ignored: a new document always starts queued; the pipeline sets the status. Kept for older clients.
+    processing_status: str | None = None
 
 
 class ProcessUploadedDocumentRequest(BaseModel):
@@ -177,6 +179,16 @@ def _require_evidence_slot(evidence_id: str | None, user: CurrentUser, engagemen
         raise HTTPException(status_code=404, detail="Evidence not found.")
 
 
+def _require_attachable_file(storage_uri: str, org_id: str, engagement_id: str) -> None:
+    """The metadata route may only name a file stored for THIS engagement of the caller's organization,
+    and that exists. Anything else (another engagement's file, another org's, a made-up path)
+    looks like it does not exist: a file's address must never be enough to read it from another
+    engagement's wall."""
+
+    if not _storage_service.is_in_engagement(storage_uri, org_id, engagement_id) or not _storage_service.exists(storage_uri):
+        raise HTTPException(status_code=404, detail="File not found.")
+
+
 @router.post("/engagements/{engagement_id}/documents")
 def create_document(
     engagement_id: str,
@@ -187,8 +199,7 @@ def create_document(
 ) -> dict:
     org_id = org_of(user)
     _require_evidence_slot(payload.evidence_id, user, engagement_id)
-    if not _storage_service.is_owned_by(payload.storage_uri, org_id):
-        raise HTTPException(status_code=400, detail="storage_uri must point to a file uploaded by your organization.")
+    _require_attachable_file(payload.storage_uri, org_id, engagement_id)
     try:
         created = _upload_service.create_document_metadata(
             engagement_id=engagement_id,
@@ -199,7 +210,6 @@ def create_document(
             uploaded_by=_uploader(user),
             evidence_id=payload.evidence_id,
             document_type=payload.document_type,
-            processing_status=payload.processing_status,
             org_id=org_id,
         )
     except ValueError as exc:
@@ -359,17 +369,37 @@ async def upload_document(
     return await run_in_threadpool(first_read_of, document, user, request)
 
 
+def with_ai_read(documents: list[dict]) -> list[dict]:
+    """Each document with ``ai_read`` (``ai_read_progress.summary``) when Sustentra's AI kept progress reading it in
+    parts across reader passes. Additive; never raises: a progress store that cannot be read leaves the field out."""
+
+    store = getattr(_pipeline_service, "progress_store", None)
+    ids = [str(d.get("document_id")) for d in documents if d.get("document_id")]
+    if store is None or not ids:
+        return documents
+    try:
+        grouped = store.summaries_by_documents(ids)
+    except Exception as exc:
+        logger.warning("ai_read_progress_unavailable", extra={"error_type": type(exc).__name__})
+        return documents
+    out: list[dict] = []
+    for document in documents:
+        view = ai_read_summary(grouped.get(str(document.get("document_id")), []))
+        out.append({**document, "ai_read": view} if view is not None else document)
+    return out
+
+
 @router.get("/engagements/{engagement_id}/documents")
 def list_documents(engagement_id: str, user: CurrentUser = Depends(s1_reader)) -> dict:
     return {
         "engagement_id": engagement_id,
-        "items": visible(_upload_service.list_documents(engagement_id), user),
+        "items": with_ai_read(visible(_upload_service.list_documents(engagement_id), user)),
     }
 
 
 @router.get("/documents/{document_id}")
 def get_document(document_id: str, user: CurrentUser = Depends(s1_reader)) -> dict:
-    return require_visible(_upload_service.get_document(document_id), user, "Document not found.")
+    return with_ai_read([require_visible(_upload_service.get_document(document_id), user, "Document not found.")])[0]
 
 
 @router.get("/documents/{document_id}/extraction-result/latest")
@@ -536,7 +566,7 @@ def outcome_response(outcome: Outcome) -> dict:
     """What POST .../pipeline/process has always answered for a read: the pipeline's result,
     or 400 (refused input), 404 (document gone), 422 (a halt) and 500 (anything else)."""
 
-    if outcome.status == "completed":
+    if outcome.status in ("completed", "continue"):  # inline never continues: the read is as far as it got
         return plain_pipeline_result(outcome.result)
     if outcome.error_code == "invalid_request":
         raise HTTPException(status_code=400, detail=outcome.detail or outcome.error)

@@ -11,6 +11,7 @@ from .services import auto_read
 from .api import (
     assistant,
     calculation_line_review,
+    client_contacts,
     document_batches,
     documents,
     engagement_activity,
@@ -25,10 +26,12 @@ from .api import (
     methodology_assistant,
     methodology_review,
     pipeline,
+    portal,
     processing_runs,
     recalculation,
     request_categories,
     request_file_placement,
+    request_people,
     request_replies,
     requests,
     review_bulk,
@@ -41,7 +44,7 @@ from .core.db import dispose_engine
 from .core.rate_limit import limiter
 from .api.engagement_access import engagement_guard
 from .core.s1_scope import bind_s1_scope
-from .core.security import JSONContentTypeMiddleware, OriginCheckMiddleware, UploadSizeLimitMiddleware
+from .core.security import ExactRetryAfterMiddleware, JSONContentTypeMiddleware, OriginCheckMiddleware, UploadSizeLimitMiddleware
 
 APP_TITLE = "Sustentra Evidence Extraction API"
 
@@ -51,6 +54,8 @@ APP_TITLE = "Sustentra Evidence Extraction API"
 S1_ROUTERS = (
     engagements.router,
     engagement_members.router,  # BE-9
+    client_contacts.router,  # BE-8: invite / resend / revoke a client contact's portal access
+    portal.router,  # BE-8: the client portal (the only routes a client user may call)
     documents.router,
     document_batches.router,
     processing_runs.router,
@@ -69,6 +74,7 @@ S1_ROUTERS = (
     workpaper_items.router,
     requests.router,
     request_replies.router,
+    request_people.router,  # BE-10: assignees, tagged clients, follow-up, request notifications
     request_file_placement.router,
     request_categories.router,
     methodology_assistant.router,
@@ -115,6 +121,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     #   -> upload size limit
     app.state.max_upload_bytes = settings.max_upload_bytes  # the upload route checks the exact file size
     app.add_middleware(UploadSizeLimitMiddleware, max_bytes=settings.max_upload_bytes)
+    app.add_middleware(ExactRetryAfterMiddleware)  # sign-in waits: Retry-After is the real wait, not slowapi's reset
     app.add_middleware(JSONContentTypeMiddleware)
     app.add_middleware(OriginCheckMiddleware, allowed_origins=settings.allowed_origins)
     if not settings.is_production_like:

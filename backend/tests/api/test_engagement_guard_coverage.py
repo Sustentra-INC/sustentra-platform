@@ -50,6 +50,8 @@ ALLOWED: dict[tuple[str, str, str], str] = {
         "local development tool: 404 on staging and production; engagement_id is guarded",
     ("POST", r"^/(api/)?v1/pipeline/local/process-document$", "processing_run_id"):
         "local development tool: 404 on staging and production; engagement_id is guarded",
+    ("POST", r"^/(api/)?v1/portal/notifications/\{notification_id\}/read$", "notification_id"):
+        "a client's own notification: the update is filtered on the caller's user id, org and live client memberships",
     ("PUT", r"^/(api/)?v1/evidence/\{evidence_id\}/fields/\{field_name\}/review$", "reviewer_id"):
         "ignored by the route (the reviewer is the signed-in user); evidence_id in the path is guarded",
 }
@@ -184,6 +186,24 @@ def test_the_body_guarded_routes_are_the_ones_the_audit_found(client: TestClient
              if any(w == "body" and needs_guard(n) and not allowed(method.upper(), path, n)
                     for w, n in inputs(op, schemas))}
     assert found == listed
+
+
+# A client-supplied storage address names a file, and a file's address must never be enough to read it from another
+# engagement. Every route that takes one lists here how it checks the address belongs to the engagement in its path.
+STORAGE_FIELDS = frozenset({"storage_uri", "storage_key"})
+STORAGE_FIELD_ROUTES: dict[tuple[str, str, str], str] = {
+    ("POST", "/v1/engagements/{engagement_id}/documents", "storage_uri"):
+        "documents._require_attachable_file: the file must sit under <org>/<engagement_id of the path>/",
+}
+
+
+def test_every_body_field_that_names_a_stored_file_is_checked_against_the_engagement() -> None:
+    spec = app.openapi()
+    schemas = spec.get("components", {}).get("schemas", {})
+    found = {(method.upper(), re.sub(r"^/api", "", path), name)
+             for path, ops in spec["paths"].items() for method, op in ops.items()
+             for where, name in inputs(op, schemas) if where in ("body", "query") and name in STORAGE_FIELDS}
+    assert found == set(STORAGE_FIELD_ROUTES)
 
 
 # --- the check is not vacuous: three routes that forget the guard are flagged ----------------------------

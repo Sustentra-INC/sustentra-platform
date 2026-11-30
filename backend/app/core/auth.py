@@ -22,11 +22,38 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..services.sessions import SESSION_COOKIE, resolve_session, touch_session, utcnow
 from .db import get_db_session, set_provider, set_tenant
 
-Role = Literal["provider_admin", "org_admin", "org_member"]
-ROLES: tuple[Role, ...] = ("provider_admin", "org_admin", "org_member")
+Role = Literal["provider_admin", "org_admin", "org_member", "client"]
+ROLES: tuple[Role, ...] = ("provider_admin", "org_admin", "org_member", "client")
+CLIENT_ROLE = "client"
 
 _UNAUTHENTICATED = HTTPException(status_code=401, detail="Not authenticated")
 _FORBIDDEN = HTTPException(status_code=403, detail="Forbidden")
+# What a client user gets from every route that is not theirs: the answer for a route that does not exist.
+CLIENT_REFUSED_DETAIL = "not_found"
+
+
+def allows_client(endpoint: Callable[..., object]) -> Callable[..., object]:
+    """Mark a route function as one a ``client`` user may call (the portal routes, and the session routes every
+    signed-in user needs: ``/auth/me``, ``/auth/logout``). Every other route refuses the client role with 404:
+    see ``client_refused``. Apply it innermost (before rate-limit or route decorators wrap the function)."""
+
+    endpoint.allows_client = True  # type: ignore[attr-defined]
+    return endpoint
+
+
+def client_refused(request: Request, user: CurrentUser) -> bool:
+    """True when ``user`` is a client and the route being served is not marked ``allows_client``. The one rule
+    behind the central denial: ``get_current_user`` (real sessions), ``require_role`` and ``engagement_guard``
+    each apply it, so a client is refused whichever of them a route is built on."""
+
+    if user.role != CLIENT_ROLE:
+        return False
+    return not getattr(request.scope.get("endpoint"), "allows_client", False)
+
+
+def refuse_client(request: Request, user: CurrentUser) -> None:
+    if client_refused(request, user):
+        raise HTTPException(status_code=404, detail=CLIENT_REFUSED_DETAIL)
 
 
 @dataclass(frozen=True)
@@ -95,6 +122,7 @@ async def get_current_user(request: Request, db: AsyncSession = Depends(get_db_s
     )
     request.state.user_id = str(user.id)
     request.state.org_id = str(user.org_id) if user.org_id else None
+    refuse_client(request, user)  # BE-8: a client user is refused (404) by every route that is not theirs
     return user
 
 
@@ -108,7 +136,8 @@ def require_role(*roles: Role) -> Callable[..., Awaitable[CurrentUser]]:
     if unknown or not roles:
         raise ValueError(f"require_role needs known roles, got {roles!r}")
 
-    async def dependency(user: CurrentUser = Depends(get_current_user)) -> CurrentUser:
+    async def dependency(request: Request, user: CurrentUser = Depends(get_current_user)) -> CurrentUser:
+        refuse_client(request, user)  # also for a user injected by a test: 404, never the 403 below
         if not role_allowed(user.role, roles):
             raise _FORBIDDEN
         return user

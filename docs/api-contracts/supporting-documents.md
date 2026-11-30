@@ -66,7 +66,7 @@ Upload one file and register it as a document.
 | 422 | `client_upload_id must be a UUID.` | |
 | 400 | sentence | the upload service refused the input |
 
-- Side effects: file stored, document row created, first read queued (when queued mode); audit `document_uploaded` and `document_read_requested` `[merging: PR #396]` (until then none).
+- Side effects: file stored, document row created, first read queued (when queued mode); audit `document_uploaded` and `document_read_requested` `[live on staging]` (until then none).
 - Idempotency: **idempotent with `client_upload_id`** (same id returns the same document with `200`, also while the first attempt is still storing). Without it every call is a new document. Never retry an upload without the id.
 - UI notes: Supporting documents upload area. For many files, make a batch first (below), upload each with the same `batch_id` and its own `client_upload_id`, then poll the batch.
 
@@ -115,7 +115,7 @@ Item `status`: `queued`, `reading`, `done`, `partial` (read, but some pages fail
 
 ### GET /api/v1/documents/{document_id}/download  `[live on staging]`
 
-The original file as an attachment (locked-down headers, `Cache-Control: private, no-store`). Errors: `404 Document not found.`, `404 Stored document file is missing.` Side effects: audit `document_downloaded` `[merging: PR #396]`. UI notes: "Download original".
+The original file as an attachment (locked-down headers, `Cache-Control: private, no-store`). Errors: `404 Document not found.`, `404 Stored document file is missing.` Side effects: audit `document_downloaded` `[live on staging]`. UI notes: "Download original".
 
 ### GET /api/v1/documents/{document_id}/preview  `[live on staging]`
 
@@ -141,7 +141,7 @@ or `{ "kind": "lines", "lines": ["…"], "truncated": false }` for Word, text an
 
 ### POST /api/v1/engagements/{engagement_id}/documents  `[live on staging]`
 
-Registers metadata for a file that is already stored. **Not for the UI** (the upload route does this); listed here for completeness. Body: `file_name`, `mime_type`, `storage_uri`, `document_role` (all required), optional `document_type`, `evidence_id`, `processing_status`. `400 storage_uri must point to a file uploaded by your organization.`
+Registers metadata for a file that is already stored. **Not for the UI** (the upload route does this); listed here for completeness. Body: `file_name`, `mime_type`, `storage_uri`, `document_role` (all required), optional `document_type`, `evidence_id`; `processing_status` and `uploaded_by` are ignored (a new document starts `queued`, the uploader is the signed-in user). `storage_uri` must be a stored file of **this engagement** of the caller's organization (`<org>/<engagement>/...`) that exists; anything else (another engagement's file, another org's, a made-up path) is `404` with `detail` `File not found.` (it was `400` for another org's file).
 
 ---
 
@@ -166,6 +166,21 @@ Run object (also on the upload response as `processing_run`; field list in `cont
 
 `status`: `queued`, `in_progress`, `waiting_on_chunks`, `completed`, `failed`. `chunks` appears only for a large PDF read in page chunks. `error` is a plain sentence for the user when `failed`.
 
+**`ai_read` (additive, RD-1).** A very long document is read by Sustentra's AI in parts across several reader passes, and nothing already read is read or paid for again. A run, and the document it reads (`GET /documents/{id}`, the document lists), carry `ai_read` once Sustentra's AI has started reading it; it is absent for a document whose reads kept no progress (older reads, a short document read inline, AI off). Between passes the run is `queued` again (it does not use up an attempt), so keep polling.
+
+```json
+"ai_read": {
+  "state": "reading", "parts_done": 12, "parts_total": 40,
+  "stop_reason": null, "stop_reason_text": null,
+  "features": [
+    {"feature": "routing", "state": "complete", "parts_done": 3, "parts_total": 3, "stop_reason": null, "stop_reason_text": null},
+    {"feature": "extraction", "state": "reading", "parts_done": 12, "parts_total": 40, "stop_reason": null, "stop_reason_text": null}
+  ]
+}
+```
+
+`state`: `reading` while passes continue, `complete` when every part is read, `stopped` when it ended early. `stop_reason` (only when `stopped`): `limit` (the monthly limit on Sustentra's AI), `failed` (Sustentra's AI could not be reached or gave no usable answer), `passes` (too many passes) or `ended` (the run ended first); `stop_reason_text` is a plain sentence to show. "Read in part" is shown only for `stopped`; while `reading`, show "Reading, 12 of 40 parts". The inline read-now route (`POST /documents/{document_id}/pipeline/process`) is for local tools and tests: it keeps no `ai_read` progress, and if the document has an active run (including one queued between reader passes) it takes that run over and reads it again within the request budget, ending as "Read in part". The UI must use `processing-runs`. Values read in later passes are suggestions like any other; an accepted value is never changed by them.
+
 ### POST /api/v1/documents/{document_id}/processing-runs  `[live on staging]`
 
 Ask for the document to be read, or read again as another type.
@@ -181,7 +196,7 @@ Ask for the document to be read, or read again as another type.
 | 404 | `Document not found.` | |
 | 409 | `This document is still being read. Choose its type again once reading finishes.` | an active run reads it differently (a different type) |
 
-- Side effects: run queued; audit `document_read_requested` `[merging: PR #396]`.
+- Side effects: run queued; audit `document_read_requested` `[live on staging]`.
 - Idempotency: asking again while a run is active returns that run (`202`). Safe to repeat.
 - UI notes: "Read again" and "Choose type".
 

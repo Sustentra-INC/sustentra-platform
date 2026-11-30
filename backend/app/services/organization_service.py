@@ -39,7 +39,7 @@ __all__ = ["Actor", "PendingInvite", "activate_org", "create_org", "get_org", "g
 _SEATED = ", ".join(f"'{s}'" for s in SEATED_USER_STATUSES)
 _SELECT = f"""
     SELECT o.id, o.name, o.slug, o.status, o.max_users, o.created_at, o.updated_at,
-           (SELECT count(*) FROM users u WHERE u.org_id = o.id AND u.status IN ({_SEATED})) AS user_count
+           (SELECT count(*) FROM users u WHERE u.org_id = o.id AND u.role <> 'client' AND u.status IN ({_SEATED})) AS user_count
       FROM organizations o
 """
 _NOT_FOUND = HTTPException(status_code=404, detail="Organization not found")
@@ -100,7 +100,7 @@ async def get_org_detail(db: AsyncSession, org_id: uuid.UUID) -> dict[str, Any]:
     org = await _get(db, org_id)
     counts = {"active": 0, "invited": 0, "suspended": 0}
     for row in (await db.execute(
-        text("SELECT status, count(*) AS n FROM users WHERE org_id = :id AND status IN ('active', 'invited', "
+        text("SELECT status, count(*) AS n FROM users WHERE org_id = :id AND role <> 'client' AND status IN ('active', 'invited', "
              "'suspended') GROUP BY status"), {"id": org_id},
     )).mappings():
         counts[str(row["status"])] = int(row["n"])

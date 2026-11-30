@@ -8,8 +8,10 @@ header. Pure functions; the routes turn ``UploadRejected`` into ``{"detail": "<c
 
 from __future__ import annotations
 
+import io
 import re
 import unicodedata
+import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -44,6 +46,27 @@ _EXTENSIONS = {
     "xls": LEGACY_EXCEL_EXTENSIONS, "docx": DOCX_EXTENSIONS, "csv": CSV_EXTENSIONS, "text": TEXT_EXTENSIONS,
     "email": EMAIL_EXTENSIONS,
 }
+
+
+# Office files that carry macros (or are binary containers that can): refused from clients (BE-8).
+MACRO_EXTENSIONS = frozenset({".xlsm", ".xlsb", ".xltm", ".xlam", ".docm", ".dotm", ".pptm", ".potm", ".ppam",
+                              ".ppsm", ".sldm"})
+
+
+def refuses_macros(file_name: str | None, content: bytes | None = None) -> bool:
+    """True for a macro-enabled Office file: by its extension, or (when the bytes are given) an Office Open XML
+    package that holds a ``vbaProject.bin`` whatever it is called. Same refusal as an executable:
+    415 ``unsupported_type``."""
+
+    if isinstance(file_name, str) and Path(file_name.strip().lower()).suffix in MACRO_EXTENSIONS:
+        return True
+    if content and content.startswith(b"PK\x03\x04"):
+        try:
+            with zipfile.ZipFile(io.BytesIO(content)) as package:
+                return any(n.lower().endswith("vbaproject.bin") for n in package.namelist())
+        except (zipfile.BadZipFile, ValueError, OSError):
+            return False
+    return False
 
 
 class UploadRejected(Exception):
