@@ -121,11 +121,11 @@ describe("frontend contract checks", () => {
     const reset = rules.find((r) => r.selector.startsWith(".s1-app :where(button, input, select, textarea"));
     const explicit = rules.find((r) => r.selector === ".s1-app input, .s1-app select, .s1-app textarea");
     expect(reset, "the app-wide control reset").toBeDefined();
-    expect(explicit?.size).toBe("var(--text-sm)");
+    expect(explicit?.size).toBe("var(--text-md)");
     expect(explicit!.line).toBeGreaterThan(reset!.line);
     // The methodology fields name the size themselves too.
     for (const selector of [".s1-mr-input", ".s1-mr-select"]) {
-      expect(rules.find((r) => r.selector === selector)?.size, selector).toBe("var(--text-sm)");
+      expect(rules.find((r) => r.selector === selector)?.size, selector).toBe("var(--text-md)");
     }
   });
 

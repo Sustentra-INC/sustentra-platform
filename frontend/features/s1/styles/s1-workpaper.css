@@ -4601,13 +4601,13 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 .s1-mr-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
 
 /* Fields */
-.s1-mr-input { box-sizing: border-box; width: 100%; min-height: 2.25rem; padding: 0.375rem var(--sp-2); font: inherit; font-size: var(--text-sm); color: var(--ink); background: var(--sf-card); border: var(--hairline-width) solid var(--line-strong); border-radius: var(--radius-input); }
+.s1-mr-input { box-sizing: border-box; width: 100%; min-height: 2.25rem; padding: 0.375rem var(--sp-2); font: inherit; font-size: var(--text-md); color: var(--ink); background: var(--sf-card); border: var(--hairline-width) solid var(--line-strong); border-radius: var(--radius-input); }
 .s1-mr-input:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
 textarea.s1-mr-input { resize: vertical; line-height: var(--leading-body); }
 .s1-mr-input--period { width: 17.5rem; }
 .s1-mr-input--pct { width: 4.5rem; font-variant-numeric: tabular-nums; }
 .s1-mr-pct { display: inline-flex; align-items: center; gap: 0.375rem; color: var(--ink-2); }
-.s1-mr-select { min-height: 2.25rem; max-width: 10rem; font-size: var(--text-sm); color: var(--ink); background-color: var(--sf-card); border: var(--hairline-width) solid var(--line-strong); border-radius: var(--radius-input); }
+.s1-mr-select { min-height: 2.25rem; max-width: 10rem; font-size: var(--text-md); color: var(--ink); background-color: var(--sf-card); border: var(--hairline-width) solid var(--line-strong); border-radius: var(--radius-input); }
 .s1-mr-select--wide { width: 17.5rem; max-width: 100%; min-height: 2.5rem; }
 .s1-mr-select--fill { max-width: none; }
 
@@ -4690,10 +4690,10 @@ textarea.s1-mr-input { resize: vertical; line-height: var(--leading-body); }
    not the browser's defaults (Arial in selects, 700 in <strong>). */
 .s1-app :where(button, input, select, textarea, optgroup) { font-family: inherit; font-size: inherit; }
 .s1-app :where(strong, b, th, h1, h2, h3, h4, h5, h6) { font-weight: var(--weight-strong); }
-/* The text in a form field is the small size (design standard, section 2). The reset above has the
-   same specificity as a single-class field rule (.s1-mr-input, .s1-inline-input) and comes later, so it
-   would win and leave the field at the body size; this rule is more specific, so it holds everywhere. */
-.s1-app input, .s1-app select, .s1-app textarea { font-size: var(--text-sm); }
+/* The text in a form field is --text-md, the body size (design standard, section 2; the demo's fields). The reset
+   above has the same specificity as a single-class field rule (.s1-mr-input, .s1-inline-input) and comes later, so
+   it would win and leave the field inheriting; this rule is more specific, so it holds everywhere. */
+.s1-app input, .s1-app select, .s1-app textarea { font-size: var(--text-md); }
 .s1-xr-key .s1-xr-key__pick { font-size: var(--text-sm); font-weight: var(--weight-strong); }
 
 /* Icons sized by their box, not by a text size (design standard: three text sizes). */
@@ -6136,3 +6136,112 @@ button.s1-sch-bar:focus-visible { outline: var(--focus-ring); outline-offset: va
 .s1-xr-values:focus { outline: none; }
 /* A narrow values pane: Accept all takes its own line under the file name, on the right. */
 @media (max-width: 64rem) { .s1-xr-doc:has(.s1-xr-acceptall) { flex-wrap: wrap; } }
+
+/* ===================================================================
+   UI parity with the demo site (looks only). Staging's structure and behaviour stay; these rules
+   give the same folds, tabs and rows the demo's card frames, type and colours.
+   =================================================================== */
+/* Supporting documents: the tree's blocks are cards on the page, like the demo's. */
+.s1-et-icon { flex: none; display: inline-flex; align-items: center; justify-content: center; color: var(--ink-2); }
+.s1-et-node--sumrow, .s1-et-node--uncard { border: 0; border-radius: var(--r-pop); box-shadow: var(--shadow-card-soft); }
+.s1-et-node--sumrow > .s1-et-head, .s1-et-node--uncard > .s1-et-head { min-height: calc(var(--et-node-min-h) + var(--sp-3)); }
+.s1-et-node--sumrow > .s1-et-head .s1-et-title,
+.s1-et-node--uncard > .s1-et-head .s1-et-title { font-size: var(--text-title); font-weight: var(--weight-strong); color: var(--ink); }
+.s1-et-node--sumrow > .s1-et-head .s1-chip {
+  height: var(--et-sumrow-tag-h); padding: 0 var(--sp-2); border-radius: var(--r-pill); border: 0;
+  background: var(--sf-inset); color: var(--ink-2); font-size: var(--text-sm); font-weight: var(--weight-medium);
+  display: inline-flex; align-items: center;
+}
+.s1-et-node--sumrow > .s1-et-head .s1-et-n { font-size: var(--text-base); }
+/* "Unassigned documents": the demo's amber card; its files sit on white rows inside it. */
+.s1-et-node--uncard { background: var(--ws-gr-warn-bg); box-shadow: inset 0 0 0 var(--hairline-width) var(--ws-gr-warn-line); }
+.s1-et-node--uncard > .s1-et-head .s1-et-toggle:hover { background: transparent; }
+.s1-et-node--uncard > .s1-et-head .s1-et-icon {
+  width: var(--et-uncard-tile); height: var(--et-uncard-tile); border-radius: var(--r-md);
+  background: var(--et-uncard-tile-bg); color: var(--state-open-fg);
+}
+.s1-et-node--uncard > .s1-et-body { border-top: 0; padding: 0 var(--sp-4) var(--sp-4); }
+.s1-et-node--uncard > .s1-et-body > .s1-et-docs { gap: var(--sp-2); }
+.s1-et-node--uncard > .s1-et-body .s1-et-doc {
+  border-top: 0; border-radius: var(--r-card-sm); background: var(--sf-card);
+  padding-inline-start: var(--sp-3);
+}
+.s1-et-node--uncard .s1-et-doc .s1-doc-link { font-size: var(--text-md); font-weight: var(--weight-strong); }
+.s1-et-node--uncard .s1-et-uncard__pill { font-weight: var(--weight-strong); }
+.s1-et-node--uncard .s1-et-none { padding-inline-start: var(--sp-3); }
+/* Supporting evidence card: scopes are sunken group rows in sentence case, categories and fuels plain, like the demo. */
+.s1-et-supp { display: flex; flex-direction: column; }
+.s1-et-supp .s1-et-node { border-width: var(--hairline-width) 0 0 0; box-shadow: none; }
+.s1-et-supp .s1-et-node--d1 > .s1-et-head .s1-et-title,
+.s1-et-supp .s1-et-node--d2 > .s1-et-head .s1-et-title {
+  font-size: var(--text-md); font-weight: var(--weight-regular); color: var(--ink); text-transform: none; letter-spacing: 0;
+}
+.s1-et-supp .s1-et-n { font-size: var(--text-sm); color: var(--ink-2); }
+.s1-et-supp > .s1-et-nofac { padding-inline-start: var(--sp-4); }
+@media (max-width: 64rem) {
+  .s1-et-supp .s1-et-head { grid-template-columns: 1fr auto auto; }
+  .s1-et-supp__cols { display: none; }
+}
+/* The page tabs and the tree's toolbar share one row; the toolbar wraps before it can widen the page. */
+.s1-ws { grid-template-columns: auto minmax(0, 1fr); }
+.s1-ws > .s1-et > .s1-et-bar { min-width: 0; justify-self: stretch; justify-content: flex-end; flex-wrap: wrap; }
+.s1-ws > .s1-et > .s1-et-bar .s1-et-bar__fold { margin-inline-start: 0; }
+@media (max-width: 48rem) {
+  /* Phone: the page tabs take the full row (scrolling sideways if they must), the toolbar goes under them. */
+  .s1-ws > .s1-ws-factabs--page, .s1-ws > .s1-et > .s1-et-bar { grid-column: 1 / -1; }
+  .s1-ws > .s1-ws-factabs--page { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+  .s1-ws > .s1-et > .s1-et-bar { justify-content: flex-start; }
+  .s1-et-views.s1-ws-factabs--seg { flex-wrap: nowrap; }
+}
+/* Documents on a line, in Unassigned supporting evidence and in Unassigned documents: the demo's file-type tag
+   leads the row and the name is the strong text; every staging part of the row (meta, status, menu) keeps its column. */
+.s1-et-doc--tagged { grid-template-columns: auto fit-content(50%) minmax(0, 1fr) 7.5rem 5.5rem; }
+.s1-et-doc--tagged .s1-doc-link { font-weight: var(--weight-medium); }
+.s1-et-supp .s1-et-doc { background: var(--sf-sunken); min-height: var(--et-doc-row-min-h); }
+.s1-et-supp .s1-et-doc--new { background: var(--arrival-row-bg); }
+
+/* Verification and calculation-line tables: the difference reads on one line, number and note in one chip, like the demo. */
+.s1-cp-diffcell { flex-direction: row; align-items: center; justify-content: flex-end; gap: 0; white-space: nowrap; }
+.s1-cp-diffcell > .s1-cp-sr { position: static; width: auto; height: auto; overflow: visible; clip: auto; white-space: pre; }
+.s1-cp-diffcell > .s1-cp-diffnote { font-size: inherit; white-space: nowrap; }
+.s1-cp-diffcell > .s1-vw-delta:not(.s1-vw-delta--zero) { border-start-end-radius: 0; border-end-end-radius: 0; padding-inline-end: 0; }
+.s1-cp-diffcell > .s1-vw-delta:not(.s1-vw-delta--zero) ~ :is(.s1-cp-sr, .s1-cp-diffnote) {
+  padding-block: 0.1rem; color: var(--state-blocking-fg); background: var(--state-blocking-bg);
+}
+.s1-cp-diffcell > .s1-vw-delta:not(.s1-vw-delta--zero) ~ .s1-cp-diffnote { padding-inline-end: 0.45rem; border-start-end-radius: var(--state-chip-radius); border-end-end-radius: var(--state-chip-radius); }
+.s1-cp-diffcell > .s1-vw-delta--below ~ :is(.s1-cp-sr, .s1-cp-diffnote) { color: var(--state-open-fg); background: var(--state-open-bg); }
+/* The facility · unit cell wraps (as on the demo) so the one-line difference leaves room for the Examined and note columns. */
+.s1-cp-lines td:nth-child(2) { min-width: 8rem; }
+.s1-cp-lines td:nth-child(2) .s1-vw-rowbtn { white-space: normal; text-align: left; }
+
+/* Findings and conclusions: the paper is as wide as the demo's (58rem of text plus its padding); border-box
+   still keeps it inside the page at tablet and phone widths. */
+.s1-out-doc { max-width: calc(58rem + 2 * var(--sp-7)); }
+.s1-out-saved { max-width: calc(58rem + 2 * var(--sp-7)); }
+@media (max-width: 48rem) { .s1-out-doc { max-width: 100%; } }
+
+/* Phone: with --text-md fields, the contact and team rows would cut every value to a few letters. Each row stacks its
+   fields instead (same order, same controls); the column labels above are dropped because the fields keep their own
+   names (aria-label, placeholder). */
+@media (max-width: 30rem) {
+  .s1-people__head { display: none; }
+  .s1-people__row--contact, .s1-people__row--team { grid-template-columns: minmax(0, 1fr) var(--button-h); }
+  .s1-people__row--team { grid-template-columns: minmax(0, 1fr) var(--setup-initial-w-narrow) var(--button-h); }
+  .s1-people__row--contact > :not(:last-child) { grid-column: 1; }
+  .s1-people__row--contact > :last-child { grid-column: 2; grid-row: 1; }
+  .s1-people__row--team > .s1-people__name { grid-column: 1; grid-row: 1; }
+  .s1-people__row--team > .s1-people__initial { grid-column: 2; grid-row: 1; }
+  .s1-people__row--team > :last-child { grid-column: 3; grid-row: 1; }
+  .s1-people__row--team > :not(.s1-people__name):not(.s1-people__initial):not(:last-child):not(.s1-people__avatar) { grid-column: 1 / -1; grid-row: 2; }
+}
+
+/* Supporting schedule (H2, approved): in a window 1280 wide or more, coverage and source identifiers sit side by side like the
+   demo's band. CSS grid only: the DOM order (header, coverage, identifiers, values, history) and so the reading and
+   keyboard order are unchanged. Narrower, they stay stacked. */
+@media (min-width: 80rem) { /* a 1280-wide window: media queries use the browser default rem, not the 82% root */
+  .s1-sch { display: grid; grid-template-columns: minmax(0, 1.9fr) minmax(0, 1fr); align-items: stretch; }
+  .s1-sch > * { grid-column: 1 / -1; min-width: 0; }
+  .s1-sch > .s1-sch-cov { grid-column: 1; }
+  .s1-sch > .s1-sch-ids { grid-column: 2; }
+  .s1-sch > .s1-backlink { justify-self: start; }
+}

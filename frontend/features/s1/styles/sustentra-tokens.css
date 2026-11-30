@@ -190,9 +190,9 @@
 
   /* Type scale — smallest to largest. Use --text-md as the base. */
   --text-xs:      11px;   /* group labels, badges */
-  --text-sm:      12px;   /* labels, column headers, metadata, chips, timestamps, form fields */
+  --text-sm:      12px;   /* labels, column headers, metadata, chips, timestamps */
   --text-base:    13px;   /* secondary body text */
-  --text-md:      14px;   /* body, table cells, buttons, values */
+  --text-md:      14px;   /* body, table cells, buttons, values, form fields */
   --text-title:   16px;   /* card titles */
   --text-lg:      20px;   /* section titles, key figures */
   --text-xl:      26px;   /* page titles */

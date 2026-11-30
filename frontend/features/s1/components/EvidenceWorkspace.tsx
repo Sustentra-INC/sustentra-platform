@@ -181,11 +181,11 @@ export function EvidenceWorkspace({
   const setBlockTab = tree?.onTabChange ?? setOwnTab;
   const showTree = Boolean(tree) && (blockTab === "summary" || view === "lines");
   const viewSwitch = (
-    <span className="s1-et-views" role="group" aria-label="Group documents">
-      <button className={`s1-xr-tab${view === "lines" ? " is-on" : ""}`} type="button" aria-pressed={view === "lines"} onClick={() => setView("lines")}>
+    <span className="s1-et-views s1-ws-factabs s1-ws-factabs--seg" role="group" aria-label="Group documents">
+      <button className={`s1-ws-factab${view === "lines" ? " is-on" : ""}`} type="button" aria-pressed={view === "lines"} onClick={() => setView("lines")}>
         By calculation line
       </button>
-      <button className={`s1-xr-tab${view === "types" ? " is-on" : ""}`} type="button" aria-pressed={view === "types"} onClick={() => setView("types")}>
+      <button className={`s1-ws-factab${view === "types" ? " is-on" : ""}`} type="button" aria-pressed={view === "types"} onClick={() => setView("types")}>
         By document type
       </button>
     </span>
