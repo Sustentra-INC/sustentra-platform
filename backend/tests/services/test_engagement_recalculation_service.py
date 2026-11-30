@@ -331,6 +331,14 @@ def test_without_a_reporting_period_no_total_looks_complete() -> None:
     assert all(c["open_items"] > 0 for c in result["rollup"]["categories"].values())
     assert all(o["status"] in ("incomplete", "not_in_scope") for o in result["rollup"]["final_outputs"])
     assert "within_tolerance" not in json.dumps(result)
+    for output in result["rollup"]["final_outputs"]:  # no figure is a 0 (or any number) while blocked
+        assert output["recalculated"] is None and output["difference"] is None and output["difference_pct"] is None
+        assert all(v is None for v in (output.get("candidates") or {}).values())
+    for key, node in result["rollup"]["nodes"].items():
+        assert node["co2e_t"] is None and node["status"] == "incomplete" and node["lower_bound"] is False, key
+        assert node.get("mass_t") is None, key
+    assert result["rollup"]["nodes"]["scope1_co2"]["co2e_t"] is None
+    assert all(c["recalculated"] is None for c in result["comparisons"])
     assert not any("no_reporting_period" in json.dumps(ln) for ln in result["calculation_lines"])
     assert any(ln["inputs_incomplete"] for ln in result["calculation_lines"])  # the lines are still there
     assert result["calculation_lines"]

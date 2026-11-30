@@ -890,15 +890,25 @@ class EngagementRecalculationService:
             order = {name: i for i, (name, _, _) in enumerate(cl.CATEGORIES)}
             # stable: the builder's order of the other lines is kept; stubs fall into their category's place
             built.lines.sort(key=lambda ln: order.get(ln["category"], 99))
-        if period_blocked:
+        if period_blocked:  # no comparison is judged; no final output reads "within tolerance"; no figure is a 0
             response["status"] = "reporting_period_missing"
-        if period_blocked:  # no comparison is judged; no final output reads "within tolerance"
             for item in response["comparisons"]:
                 if item["status"] != "not_in_scope":
                     item["status"], item["inputs_incomplete"] = "not_recalculated", True
             for output in response["rollup"]["final_outputs"]:
                 if output["status"] != "not_in_scope":
                     output["status"], output["reason"] = "incomplete", "reporting_period_missing"
+                    output["recalculated"] = output["difference"] = output["difference_pct"] = None
+                    output["within_threshold"] = None
+                    if "candidates" in output:
+                        output["candidates"] = {k: None for k in output["candidates"]}
+            for node in response["rollup"]["nodes"].values():
+                node["co2e_t"], node["status"], node["lower_bound"] = None, "incomplete", False
+                if "mass_t" in node:
+                    node["mass_t"] = None
+                if isinstance(node.get("gases"), dict):
+                    node["gases"] = {g: {k: None for k in v} if isinstance(v, dict) else None
+                                     for g, v in node["gases"].items()}
         response.update(calculation_lines=built.lines, calculation_unplaced=built.unplaced,
                         calculation_line_inputs=built.inputs)
         if events:

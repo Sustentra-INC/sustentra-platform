@@ -43,8 +43,8 @@ def _settled(value: Any) -> Any:
         # "share_adjusted": a stationary line's figures after the consolidated share (BE-11a, added since)
         # "period_blocked": null on every engagement that has a period (BE-15a, added since)
         return {k: _settled(v) for k, v in value.items()
-                if not (k == "locked" and v is False) and not (k == "period_blocked" and v is None) and not (k == "share_adjusted" and isinstance(v, dict)
-                                                               and "mass_t" in v)}
+                if not (k == "locked" and v is False) and not (k == "period_blocked" and v is None)
+                and not (k == "share_adjusted" and isinstance(v, dict) and "mass_t" in v)}
     if isinstance(value, list):
         return [_settled(v) for v in value]
     return value
