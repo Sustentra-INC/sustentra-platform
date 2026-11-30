@@ -6193,3 +6193,10 @@ button.s1-sch-bar:focus-visible { outline: var(--focus-ring); outline-offset: va
   .s1-ws > .s1-et > .s1-et-bar { justify-content: flex-start; }
   .s1-et-views.s1-ws-factabs--seg { flex-wrap: nowrap; }
 }
+/* Documents on a line, in Unassigned supporting evidence and in Unassigned documents: the demo's file-type tag
+   leads the row and the name is the strong text; every staging part of the row (meta, status, menu) keeps its column. */
+.s1-et-doc--tagged { grid-template-columns: auto fit-content(50%) minmax(0, 1fr) 7.5rem 5.5rem; }
+.s1-et-doc--tagged .s1-doc-link { font-weight: var(--weight-medium); }
+.s1-et-supp .s1-et-doc { background: var(--sf-sunken); min-height: var(--et-doc-row-min-h); }
+.s1-et-supp .s1-et-doc--new { background: var(--arrival-row-bg); }
+

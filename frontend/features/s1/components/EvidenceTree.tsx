@@ -423,7 +423,11 @@ export function EvidenceTree(props: EvidenceTreeProps) {
 
     const arrival = waitingArrival(doc.document_id);
     return (
-      <div key={id} className={`s1-et-doc${section === BLOCK_SUMMARY ? " s1-et-doc--summary" : ""}${arrival ? " s1-et-doc--new" : ""}`}>
+      <div key={id} className={`s1-et-doc${section === BLOCK_SUMMARY ? " s1-et-doc--summary" : " s1-et-doc--tagged"}${arrival ? " s1-et-doc--new" : ""}`}>
+        {/* The demo's file-type tag: a look only, hidden from assistive tech (the name says the type). */}
+        {section === BLOCK_SUMMARY ? null : (
+          <span aria-hidden className={`s1-et-doc-tag s1-batch__tag--${fileExt(doc.file_name)}`}>{fileExt(doc.file_name).toUpperCase()}</span>
+        )}
         <button className="s1-doc-link" type="button" onClick={() => props.onOpenExtraction(doc.document_id)}>
           {doc.file_name}
         </button>
