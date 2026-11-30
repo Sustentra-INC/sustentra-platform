@@ -365,6 +365,217 @@ def test_an_excel_97_2003_workbook_is_drawn_like_the_same_xlsx(env: dict) -> Non
     assert env["client"].get(url(renamed, "content")).json()["sheets"][0]["name"] == "2025 log"
 
 
+def _big_xlsx(rows: int = 5000, name: str = "Fuel log") -> bytes:
+    import io
+
+    from openpyxl import Workbook
+
+    book = Workbook()
+    sheet = book.active
+    sheet.title = name
+    for r in range(1, rows + 1):
+        sheet.cell(row=r, column=1, value=f"row {r}")
+        sheet.cell(row=r, column=3, value=r * 10)
+    book.create_sheet("Other")["A1"] = "elsewhere"
+    out = io.BytesIO()
+    book.save(out)
+    return out.getvalue()
+
+
+XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+def _at(env: dict, doc: dict, sheet: str | None, cell: str | None):
+    params = {k: v for k, v in (("sheet", sheet), ("cell", cell)) if v is not None}
+    return env["client"].get(url(doc, "content"), params=params)
+
+
+def test_a_cell_deep_in_a_large_sheet_opens_in_a_bounded_window(env: dict) -> None:
+    doc = env["upload"]("big.xlsx", _big_xlsx(), XLSX_MIME)
+    response = _at(env, doc, "Fuel log", "C3500")
+    assert response.status_code == 200 and response.headers["cache-control"] == "private, no-store"
+    body = response.json()
+    assert body["focus"] == {"sheet": "Fuel log", "row": 3500, "column": 2, "cell": "C3500", "value": "35000"}
+    assert [s["name"] for s in body["sheets"]] == ["Fuel log"]  # that sheet only
+    sheet = body["sheets"][0]
+    numbers = [r["number"] for r in sheet["rows"]]
+    assert numbers == list(range(3400, 3601)) and len(numbers) <= 201
+    assert (sheet["first_row"], sheet["last_row"], sheet["first_column"]) == (3400, 3600, 0)
+    target = next(r for r in sheet["rows"] if r["number"] == 3500)
+    assert target["cells"] == ["row 3500", None, "35000"]  # placed from first_column, as the workbook has them
+    assert body["truncated"] is True
+
+
+def test_the_first_and_last_row_and_a_blank_cell_inside_the_range(env: dict) -> None:
+    doc = env["upload"]("big.xlsx", _big_xlsx(300), XLSX_MIME)
+    first = _at(env, doc, "Fuel log", "A1").json()
+    assert first["focus"]["value"] == "row 1" and first["sheets"][0]["rows"][0]["number"] == 1
+    assert first["sheets"][0]["first_row"] == 1 and len(first["sheets"][0]["rows"]) == 201
+    last = _at(env, doc, "Fuel log", "C300").json()
+    assert last["focus"]["value"] == "3000"
+    assert last["sheets"][0]["rows"][-1]["number"] == 300 and last["truncated"] is True  # rows above are cut
+    blank = _at(env, doc, "Fuel log", "B7").json()  # a hole in the used range: still the focus, with no value
+    assert blank["focus"] == {"sheet": "Fuel log", "row": 7, "column": 1, "cell": "B7", "value": None}
+    assert 7 in [r["number"] for r in blank["sheets"][0]["rows"]]
+    # Absolute references and lower case are the same cell.
+    assert _at(env, doc, "Fuel log", "$c$300").json()["focus"]["cell"] == "C300"
+
+
+def test_a_sheet_with_spaces_quotes_and_unicode_is_matched_exactly(env: dict) -> None:
+    import io
+
+    from openpyxl import Workbook
+
+    book = Workbook()
+    names = ["Fuel use 2025", "Bob's \"log\"", "Électricité ☀", "日本語 シート"]
+    book.active.title = names[0]
+    for name in names[1:]:
+        book.create_sheet(name)
+    for index, name in enumerate(names):
+        book[name]["B2"] = f"in {index}"
+    out = io.BytesIO()
+    book.save(out)
+    doc = env["upload"]("names.xlsx", out.getvalue(), XLSX_MIME)
+    for index, name in enumerate(names):
+        body = _at(env, doc, name, "B2").json()
+        assert body["focus"]["value"] == f"in {index}" and body["sheets"][0]["name"] == name
+    for wrong in ("Fuel use 2025 ", "FUEL USE 2025", "Electricite", "", "x" * 300, "Fuel use  2025"):
+        response = _at(env, doc, wrong, "B2")
+        assert (response.status_code, response.json()) == (404, {"detail": "sheet_not_found"}), wrong
+
+
+@pytest.mark.parametrize("cell", ["", "12", "B", "B0", "B-1", "B12 ", " B12", "B1.5", "AB C1", "XFE1", "A1048577",
+                                  "A0000000001", "٣A1", "A١", "B12\n", "A1:B2", "'B12", "ÅA1", "A" * 4000])
+def test_a_cell_that_is_not_a_valid_a1_reference_is_422(env: dict, cell: str) -> None:
+    doc = env["upload"]("big.xlsx", _big_xlsx(20), XLSX_MIME)
+    response = _at(env, doc, "Fuel log", cell)
+    assert (response.status_code, response.json()) == (422, {"detail": "invalid_cell"})
+
+
+def test_a_cell_outside_the_used_range_and_other_bad_requests_are_coded(env: dict) -> None:
+    doc = env["upload"]("big.xlsx", _big_xlsx(20), XLSX_MIME)
+    for cell in ("A21", "A1048576", "D1", "XFD1"):
+        response = _at(env, doc, "Fuel log", cell)
+        assert (response.status_code, response.json()) == (422, {"detail": "cell_not_found"}), cell
+    assert _at(env, doc, "Fuel log", "XFD1").status_code == 422  # far-right column, still a clean refusal
+    assert (_at(env, doc, None, "B2").status_code, _at(env, doc, None, "B2").json()) == (422, {"detail": "sheet_required"})
+    response = _at(env, doc, "Nope", "A1")
+    assert (response.status_code, response.json()) == (404, {"detail": "sheet_not_found"})
+    # A bad cell is reported before the sheet is looked up; a sheet alone opens the top of that sheet.
+    assert _at(env, doc, "Nope", "zz").json() == {"detail": "invalid_cell"}
+    top = _at(env, doc, "Other", None).json()
+    assert "focus" not in top and top["sheets"][0]["rows"] == [{"number": 1, "cells": ["elsewhere"]}]
+
+
+def test_a_far_column_is_windowed_and_the_response_stays_bounded(env: dict) -> None:
+    import io
+
+    from openpyxl import Workbook
+
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "Wide"
+    for column in range(1, 301):
+        sheet.cell(row=2, column=column, value=f"c{column}")
+    out = io.BytesIO()
+    book.save(out)
+    doc = env["upload"]("wide.xlsx", out.getvalue(), XLSX_MIME)
+    body = _at(env, doc, "Wide", "KA2").json()  # column 287
+    assert body["focus"]["column"] == 286 and body["focus"]["value"] == "c287"
+    window = body["sheets"][0]
+    assert window["first_column"] == 256 and len(window["rows"][0]["cells"]) <= 60
+    assert window["rows"][0]["cells"][286 - window["first_column"]] == "c287"
+
+
+def test_opening_at_a_far_cell_reads_only_its_window_in_bounded_time(tmp_path: Path) -> None:
+    """XFD1 and A1048576 on a large sheet are refused quickly, and a deep cell is read without padding the sheet."""
+
+    import subprocess
+    import sys
+
+    from openpyxl import Workbook
+
+    book = Workbook(write_only=True)
+    sheet = book.create_sheet("Big")
+    for r in range(1, 60_001):
+        sheet.append([f"r{r}", None, r])
+    path = tmp_path / "big.xlsx"
+    book.save(path)
+    script = (
+        "import sys, time, json\n"
+        "from pathlib import Path\n"
+        "from backend.app.services.document_content_service import FocusError, document_content_at\n"
+        "out = {}\n"
+        "for cell in ('XFD1', 'A1048576', 'C45000', 'A1'):\n"
+        "    t = time.perf_counter()\n"
+        "    try:\n"
+        "        r = document_content_at(Path(sys.argv[1]), None, 'Big', cell)\n"
+        "        res = [r['focus']['value'], len(r['sheets'][0]['rows'])]\n"
+        "    except FocusError as e:\n"
+        "        res = e.code\n"
+        "    out[cell] = [res, time.perf_counter() - t]\n"
+        "print(json.dumps(out))\n"
+    )
+    done = subprocess.run([sys.executable, "-c", script, str(path)], capture_output=True, text=True, timeout=120,
+                          cwd=Path(__file__).resolve().parents[3])
+    assert done.returncode == 0, done.stderr
+    import json
+
+    out = json.loads(done.stdout.strip().splitlines()[-1])
+    assert out["XFD1"][0] == "cell_not_found" and out["A1048576"][0] == "cell_not_found"
+    assert out["C45000"][0] == ["45000", 201] and out["A1"][0][0] == "r1"
+    # (Opening the workbook, which the #406 guards read through once, is most of what is left.)
+    assert all(seconds < 2.0 for _result, seconds in out.values()), out
+
+
+def test_an_excel_97_2003_workbook_opens_at_a_cell_like_the_xlsx(env: dict) -> None:
+    xls = env["upload"]("log.xls", _xls(), "application/vnd.ms-excel")
+    xlsx = env["upload"]("log.xlsx", _xlsx(), XLSX_MIME)
+    from_xls, from_xlsx = _at(env, xls, "2025 log", "D3").json(), _at(env, xlsx, "2025 log", "D3").json()
+    assert from_xls["focus"]["value"] == "450" and from_xls == from_xlsx
+    assert (_at(env, xls, "Missing", "D3").status_code, _at(env, xls, "2025 log", "A50").json()) == (
+        404, {"detail": "cell_not_found"})
+    renamed = env["upload"]("renamed.xls", _xlsx(), "application/vnd.ms-excel")
+    assert _at(env, renamed, "2025 log", "B3").json()["focus"]["value"] == "Richmond"
+
+
+def test_only_a_workbook_opens_at_a_cell(env: dict) -> None:
+    csv = env["upload"]("log.csv", b"a,b\n1,2\n", "text/csv")
+    text = env["upload"]("bill.txt", b"Acme Gas\n", "text/plain")
+    for doc in (csv, text):
+        response = _at(env, doc, "Sheet1", "A1")
+        assert (response.status_code, response.json()) == (422, {"detail": "focus_not_supported"})
+    pdf = env["upload"]("bill.pdf", _real_pdf(1), "application/pdf")
+    assert _at(env, pdf, "Sheet1", "A1").status_code == 415
+    # Without sheet or cell nothing changes for these callers.
+    assert env["client"].get(url(csv, "content")).json()["sheets"][0]["rows"][0] == {"number": 1, "cells": ["a", "b"]}
+
+
+def test_a_workbook_the_guards_refuse_is_422_at_a_cell_too(env: dict, monkeypatch) -> None:
+    from backend.app.services import document_content_service as content
+
+    doc = env["upload"]("big.xlsx", _big_xlsx(20), XLSX_MIME)
+    monkeypatch.setattr(content, "read_only_workbook", lambda path: (_ for _ in ()).throw(content.WorkbookUnsafe("x")))
+    response = _at(env, doc, "Fuel log", "A1")
+    assert response.status_code == 422 and "safely" in response.json()["detail"]
+    damaged = env["upload"]("bad.xlsx", b"PK\x03\x04 not a workbook", XLSX_MIME)
+    monkeypatch.undo()
+    assert _at(env, damaged, "Fuel log", "A1").status_code == 422
+
+
+def test_another_org_and_a_client_cannot_open_a_document_at_a_cell(env: dict) -> None:
+    doc = env["upload"]("big.xlsx", _big_xlsx(20), XLSX_MIME)
+    env["act_as"]("org_member", ORG_B)
+    response = _at(env, doc, "Fuel log", "A1")
+    assert (response.status_code, response.json()["detail"]) == (404, "Document not found.")
+    env["act_as"]("org_member", ORG_A)
+    assert _at(env, doc, "Fuel log", "A1").status_code == 200
+    env["act_as"]("provider_admin", None)
+    assert _at(env, doc, "Fuel log", "A1").status_code == 200
+    env["act_as"]("client", ORG_A)
+    assert _at(env, doc, "Fuel log", "A1").status_code == 404
+
+
 def test_an_xls_that_cannot_be_read_says_why(env: dict) -> None:
     from backend.app.adapters.parsers.xls_parser import NOT_A_LEGACY_WORKBOOK, PASSWORD_PROTECTED
 

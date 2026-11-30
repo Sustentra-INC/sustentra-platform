@@ -140,7 +140,8 @@ def test_a_client_gets_no_record_id_through_the_guard(client: TestClient) -> Non
     """Even where a route is reached with a record id (a document, evidence, a run), the guard refuses a client."""
 
     for url in ("/v1/documents/DOC-1", "/v1/evidence/EV-1/reviews", "/v1/processing-runs/RUN-1",
-                "/v1/documents/DOC-1/content", "/v1/engagements/ENG-1/documents"):
+                "/v1/documents/DOC-1/content", "/v1/documents/DOC-1/content?sheet=Sheet1&cell=B2",
+                "/v1/engagements/ENG-1/documents"):
         response = client.get(url)
         assert (response.status_code, response.json()) == (404, DENIED), url
 
