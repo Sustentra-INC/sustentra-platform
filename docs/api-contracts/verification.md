@@ -186,7 +186,7 @@ A resolved flag stays on the records with `resolved` filled and `open: false`.
 
 **Completeness.** While a pair is open, `needs_input` has `{kind: "possible_double_count", key: <finding id>, finding_id, category, message}`, its category's roll-up source is `partial` with `open_items` counting it, and every comparison that reads it says `inputs_incomplete`. Resolving the pair, rejecting one of its records, or marking one of its documents a duplicate, withdrawn or superseded removes the open item.
 
-### POST /api/v1/engagements/{engagement_id}/quality-findings/{finding_id}/resolve  `[merging]`
+### POST /api/v1/engagements/{engagement_id}/quality-findings/{finding_id}/resolve  `[merging: PR #426]`
 
 - Who: writers (`org_admin`, `org_member`) on an open engagement. A provider admin gets `403`, another organization's engagement `404`, an archived engagement `409`; a client user is refused as on every route that is not the portal's.
 - Body (unknown fields rejected): `{ "resolution": "not_duplicate", "reason": "Two meters on one site" }`. `resolution` is `not_duplicate` or `separate_meters` (the pair is closed: both records count if both are accepted) or `reopen` (takes a resolution back). `reason` (max 2000) is required for the first two (`422`).
