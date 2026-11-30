@@ -661,11 +661,19 @@ def test_a_change_to_the_verifier_code_starts_the_read_again(monkeypatch: pytest
     assert len(claude.calls) == 6 and not outcome.reading  # nothing read under the old checks is merged
 
 
-def test_a_routing_read_decided_before_a_crash_is_recovered_as_complete() -> None:
+def test_a_routing_read_decided_before_a_crash_is_recovered_as_complete(monkeypatch: pytest.MonkeyPatch) -> None:
     store, ledger = InMemoryAiReadRepository(), Ledger()
-    routing_pass(store, ledger, parts=2)
-    state = store.get("RUN-1", arp.ROUTING)
-    # Replaying a saved high-confidence verdict closes the read even if complete() was lost in a crash.
-    found, _ = routing_pass(store, ledger, parts=10)
-    assert not found.reading and store.get("RUN-1", arp.ROUTING).status == "complete"
-    assert state is not None
+
+    def sure(index: int, content: str) -> dict[str, Any]:  # the first part names the type with high confidence
+        return {**_says(index, content), "confidence": "high"}
+
+    with monkeypatch.context() as crash:
+        crash.setattr(arp.PartLog, "complete", lambda self: None)  # the pass dies before it can close the read
+        decided, _ = routing_pass(store, ledger, responder=sure)
+    assert decided.status == "suggested"
+    assert store.get("RUN-1", arp.ROUTING).status == "reading"  # the crash left it open
+    calls_before = len(ledger.rows)
+    again, claude = routing_pass(store, ledger, responder=sure)  # the next pass replays the saved verdicts
+    assert again.canonical_type_id == decided.canonical_type_id and not again.reading
+    assert store.get("RUN-1", arp.ROUTING).status == "complete" and len(ledger.rows) == calls_before
+    assert claude.calls == []  # nothing was asked again

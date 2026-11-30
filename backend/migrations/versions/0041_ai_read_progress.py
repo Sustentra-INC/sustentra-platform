@@ -80,6 +80,10 @@ def upgrade() -> None:
         sa.CheckConstraint("cost_microusd >= 0 AND passes >= 0", name=f"ck_{TABLE}_counts"),
     )
     op.execute(f"CREATE INDEX ix_{TABLE}_document ON {TABLE} (document_id, created_at DESC)")
+    # The document list asks for each document's newest run (ai_read_repository._BY_DOCUMENTS): no index of
+    # s1_processing_runs starts with the document.
+    op.execute("CREATE INDEX IF NOT EXISTS ix_s1_processing_runs_org_document "
+               "ON s1_processing_runs (org_id, document_id, created_at DESC, run_id DESC)")
     op.execute(f"ALTER TABLE {TABLE} ENABLE ROW LEVEL SECURITY")
     op.execute(f"ALTER TABLE {TABLE} FORCE ROW LEVEL SECURITY")
     op.execute(f"CREATE POLICY {TABLE}_tenant_isolation ON {TABLE} FOR ALL "
@@ -89,5 +93,6 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.execute("DROP INDEX IF EXISTS ix_s1_processing_runs_org_document")
     op.execute(f"DROP POLICY IF EXISTS {TABLE}_tenant_isolation ON {TABLE}")
     op.drop_table(TABLE)

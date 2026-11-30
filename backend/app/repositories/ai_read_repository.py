@@ -10,7 +10,7 @@ organization scope) and ``InMemoryAiReadRepository`` (the same rules, for tests)
 The rules both keep:
 
 * ``open`` creates the row, or returns it; a row whose input digest or part count differs, or whose saved parts are unusable (``reset``), is started again
-  (empty), and the discard is audited.
+  (empty), and the discard is audited (best effort, in a savepoint).
 * ``claim_part``, ``commit_part`` and ``finish`` are all fenced on the digest the caller opened the row with: a pass
   of an older version that overlaps a newer one changes nothing.
 * ``claim_part(index)`` succeeds only for the next part (``parts_done == index - 1``) and only when nobody holds a live
@@ -23,6 +23,7 @@ The rules both keep:
 from __future__ import annotations
 
 import json
+import logging
 import threading
 import uuid
 from collections.abc import Callable
@@ -35,6 +36,8 @@ from sqlalchemy.engine import Engine
 
 from backend.app.core.db import get_sync_engine, tenant_transaction
 from backend.app.core.s1_scope import S1Scope, current_scope
+
+logger = logging.getLogger("sustentra.ai_read_repository")
 
 READING, COMPLETE, STOPPED = "reading", "complete", "stopped"
 
@@ -130,9 +133,13 @@ def _audit(connection: Any, event_type: str, state: ReadState, metadata: dict[st
 
     from backend.app.services.audit_log import write_audit_event_sync
 
-    write_audit_event_sync(connection, event_type, org_id=state.org_id, target_type="document",
-                           target_id=state.document_id,
-                           metadata={"run_id": state.run_id, "feature": state.feature, **metadata})
+    try:
+        with connection.begin_nested():  # a savepoint: a failed audit insert never rolls back the part just committed
+            write_audit_event_sync(connection, event_type, org_id=state.org_id, target_type="document",
+                                   target_id=state.document_id,
+                                   metadata={"run_id": state.run_id, "feature": state.feature, **metadata})
+    except Exception as exc:  # best effort: the read's own record matters more than its audit line
+        logger.warning("ai read audit not written (%s)", type(exc).__name__)
 
 
 class AiReadRepository:

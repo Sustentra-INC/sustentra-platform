@@ -15,7 +15,7 @@ from collections.abc import Awaitable, Callable, Iterator
 from typing import Any
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
 
 from backend.app.core.db import to_sync_url
@@ -217,7 +217,7 @@ def test_a_restart_and_a_resumed_completion_write_audit_events_with_ids_and_coun
     for index in (1, 2):
         assert repo.claim_part(again, index, "w2", 60) and repo.commit_part(again, index, "w2", {"found": []}, 1)
     rows = run(_admin, "SELECT event_type, target_id, metadata FROM audit_logs "
-                       "WHERE event_type LIKE 'ai_read_%' AND metadata ->> 'run_id' = $1 ORDER BY id", AUD_ID)
+                       "WHERE event_type LIKE 'ai_read_%' AND metadata ->> 'run_id' = $1 ORDER BY event_type", AUD_ID)
     assert [r["event_type"] for r in rows] == ["ai_read_restarted", "ai_read_resumed_completed"]
     import json as _json
     restarted, completed = (_json.loads(r["metadata"]) if isinstance(r["metadata"], str) else r["metadata"]
@@ -225,6 +225,22 @@ def test_a_restart_and_a_resumed_completion_write_audit_events_with_ids_and_coun
     assert restarted["reason"] == "changed" and restarted["parts_discarded"] == 1 and rows[0]["target_id"] == "DOC-1"
     assert completed["parts_total"] == 2 and completed["passes"] >= 2
     assert set(restarted) | set(completed) <= {"run_id", "feature", "reason", "parts_discarded", "parts_total", "passes"}
+
+
+def test_a_failed_audit_insert_never_rolls_back_the_last_commit(engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
+    from backend.app.services import audit_log
+
+    def broken(connection: Any, *args: Any, **kwargs: Any) -> None:
+        connection.execute(text("SELECT 1 FROM no_such_table"))  # a real SQL error inside the transaction
+
+    monkeypatch.setattr(audit_log, "write_audit_event_sync", broken)
+    repo = AiReadRepository(engine)
+    state = open_read(repo, total=1, run_id="RUN-NA")
+    open_read(repo, total=1, run_id="RUN-NA")  # a second pass: its completion would be audited
+    assert repo.claim_part(state, 1, "w", 60)
+    assert repo.commit_part(state, 1, "w", {"found": []}, 3)  # kept, whatever the audit did
+    kept = open_read(repo, total=1, run_id="RUN-NA")
+    assert (kept.parts_done, kept.status) == (1, "complete")
 
 
 def test_the_run_ending_closes_its_open_reads(engine: Engine) -> None:

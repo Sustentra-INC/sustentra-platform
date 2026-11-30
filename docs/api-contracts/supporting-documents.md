@@ -179,7 +179,7 @@ Run object (also on the upload response as `processing_run`; field list in `cont
 }
 ```
 
-`state`: `reading` while passes continue, `complete` when every part is read, `stopped` when it ended early. `stop_reason` (only when `stopped`): `limit` (the monthly limit on Sustentra's AI), `failed` (Sustentra's AI could not be reached or gave no usable answer), `passes` (too many passes) or `ended` (the run ended first); `stop_reason_text` is a plain sentence to show. "Read in part" is shown only for `stopped`; while `reading`, show "Reading, 12 of 40 parts". Values read in later passes are suggestions like any other; an accepted value is never changed by them.
+`state`: `reading` while passes continue, `complete` when every part is read, `stopped` when it ended early. `stop_reason` (only when `stopped`): `limit` (the monthly limit on Sustentra's AI), `failed` (Sustentra's AI could not be reached or gave no usable answer), `passes` (too many passes) or `ended` (the run ended first); `stop_reason_text` is a plain sentence to show. "Read in part" is shown only for `stopped`; while `reading`, show "Reading, 12 of 40 parts". The inline read-now route (`POST /documents/{document_id}/pipeline/process`) is for local tools and tests: it keeps no `ai_read` progress, and if the document has an active run (including one queued between reader passes) it takes that run over and reads it again within the request budget, ending as "Read in part". The UI must use `processing-runs`. Values read in later passes are suggestions like any other; an accepted value is never changed by them.
 
 ### POST /api/v1/documents/{document_id}/processing-runs  `[live on staging]`
 
