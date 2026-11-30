@@ -26,6 +26,7 @@ count as usual. ``counts_toward`` names the category those CH4 and N2O roll into
 
 from __future__ import annotations
 
+import logging
 import math
 import re
 from dataclasses import dataclass, field
@@ -58,6 +59,7 @@ STEAM_LEVEL2 = "Steam"
 UNIT_SOURCE = "fuel_units conversion table"
 DISTANCE_SOURCE = "Vehicle group distance entered under Recalculation inputs"
 BIOGENIC_FLAG = "biogenic_co2_reported_separately"
+log = logging.getLogger(__name__)
 NO_FIGURE_FLAG = "negative_activity_total"  # BE-11k
 
 
@@ -356,7 +358,17 @@ class _Builder:
         line = bucket.line
         first = bucket.contribs[0].sub if bucket.contribs else ("",)
         base = "MWh" if bucket.family == "electricity" else (first[1] if len(first) > 1 else "MMBtu")
-        step1 = self._step1(bucket, _Sub(first, [], None, base, 0.0))  # type: ignore[arg-type]
+        try:
+            step1 = self._step1(bucket, _Sub(first, [], None, base, 0.0))  # type: ignore[arg-type]
+        except (fuel_units.UnitError, KeyError, IndexError, ValueError):  # units that do not add (steam by weight)
+            step1 = {"rows": [{"period_start": _iso(c.start), "period_end": _iso(c.end or c.start),
+                               "document_id": c.record.document_id, "file_name": c.record.file_name,
+                               "quantity": c.quantity, "unit": c.unit, "share_in_period": c.share,
+                               "counted_quantity": c.counted, "counted_in_base": None,
+                               "operator": "−" if c.counted < 0 else "+", "date_missing": c.date_missing,
+                               "crosses_period": c.crosses_period, "outside_period": c.outside_period,
+                               "period_boundary": c.period_boundary} for c in bucket.contribs],
+                     "total": {"quantity": None, "unit": None}}
         return {
             "key": line.key if line else None, "scope": line.scope if line else "s1",
             "category": line.category if line else COUNTS_TOWARD[bucket.family],
@@ -631,7 +643,8 @@ class _Builder:
 
     def _step1(self, bucket: _Bucket, primary: _Sub | None) -> dict[str, Any]:
         mine = [c for c in bucket.contribs if primary is not None and c.sub == primary.sub]
-        base = "MWh" if bucket.family == "electricity" else (primary.sub[1] if primary else "MMBtu")
+        base = "MWh" if bucket.family == "electricity" else (
+            primary.sub[1] if primary and len(primary.sub) > 1 else "MMBtu")  # a steam sub is (facility,)
         units = {c.unit for c in mine}
         if len(units) == 1:
             total_unit = next(iter(units))
@@ -1000,7 +1013,15 @@ def build(ref: EmissionFactorReference, ledger: Ledger, records: list[ReviewedRe
         share = 100.0
         if bucket.line is not None and bucket.line.anchor_kind == "facility":
             share = inputs.consolidated_shares.get(bucket.line.anchor_id, 100.0)
-        item = builder.assemble(bucket, share)
+        try:
+            item = builder.assemble(bucket, share)
+        except Exception as exc:  # noqa: BLE001 - one line that cannot be built must never empty the response
+            log.warning("calculation line could not be built: %s", type(exc).__name__)
+            builder.needs_input.append({
+                "kind": "calculation_line", "key": bucket.line.key if bucket.line else f"{bucket.family}:{bucket.level2}",
+                "message": f"{', '.join(x for x in (bucket.level2, bucket.anchor) if x)}: this line could not be built. "
+                           "Try again, and report it if it persists."})
+            continue
         if bucket.no_evidence and "calculation_failed" in item["flags"]:
             builder.needs_input.append({
                 "kind": "company_activity", "key": item["key"],

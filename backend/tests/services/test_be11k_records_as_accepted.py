@@ -218,6 +218,49 @@ def test_a_reviewers_stored_edit_that_brings_a_line_to_zero_or_below_leaves_it_w
     assert [i["key"] for i in _negative_items(result)] == [GAS_KC]
 
 
+def test_correcting_the_credit_in_a_line_decision_brings_the_figure_back() -> None:
+    """JAN 100 and a credit of -300: net -200, no figure. The credit corrected to -30 by a reviewer: net +70 MMBtu,
+    CO2 = 70 x 53.06 / 1000 = 3.7142 t, and the open item is gone."""
+
+    store = _store(("JAN", _gas_record(100, "2025-01-01", "2025-01-31")),
+                   ("CREDIT", _gas_record(-300, "2025-02-01", "2025-02-28")))
+    assert _by_key(_run(store))[GAS_KC]["results"] is None
+    edit = event(GAS_KC, "input|activity.total/CREDIT/CREDIT:1:activity_quantity|recomputed", "edited", -30, "MMBtu")
+    result = run(store, line_decisions=[edit])
+    line = {ln["key"]: ln for ln in result["calculation_lines"]}[GAS_KC]
+    assert line["results"] is not None and "negative_activity_total" not in line["flags"]
+    assert line["results"]["mass_t"]["CO2"] == pytest.approx(70 * CO2_T_PER_MMBTU, rel=1e-12)
+    assert result["categories"]["stationary_combustion"]["total_mass_t"]["CO2"] == pytest.approx(
+        70 * CO2_T_PER_MMBTU, rel=1e-12)
+    assert _negative_items(result) == []
+    assert result["documents_considered"] == 2
+
+
+def test_documents_on_no_figure_lines_are_still_considered() -> None:
+    store = _store(("JAN", _gas_record(100, "2025-01-01", "2025-01-31")),
+                   ("CREDIT", _gas_record(-300, "2025-02-01", "2025-02-28")))
+    assert _run(store)["documents_considered"] == 2
+
+
+def test_a_steam_line_at_zero_or_below_never_empties_the_other_lines() -> None:
+    """Steam 900 - 1,000 MMBtu (no figure) beside natural gas 300 MMBtu: the gas line keeps 15.918 t CO2."""
+
+    from backend.tests.services.test_thermal import _thermal
+    store = FakeStore()
+    store.add_document("GAS", "CT-S1-FUELQTY", [_gas_record(300, "2025-01-01", "2025-01-31", plant="Facility C")])
+    store.add_document("S1", "CT-S2-THERMAL", [_thermal("steam", 900, "MMBtu")])
+    store.add_document("S2", "CT-S2-THERMAL", [_thermal("steam", -1000, "MMBtu", start="2025-02-01", end="2025-02-28")])
+    from backend.tests.services.test_engagement_recalculation_service import _engagement, _service
+    result = _service(store).recalculate(_engagement(), _own)
+    lines = result["calculation_lines"]
+    assert not any(i["kind"] == "calculation_lines" for i in result["needs_input"])
+    gas = next(ln for ln in lines if ":stationary:" in ln["key"])
+    assert gas["results"]["mass_t"]["CO2"] == pytest.approx(15.918, rel=1e-12)
+    steam = next(ln for ln in lines if ln["flags"] == ["negative_activity_total"])
+    assert steam["results"] is None and [r["quantity"] for r in steam["step1"]["rows"]] == [900, -1000]
+    assert _negative_items(result)
+
+
 def test_electricity_credits_beyond_the_bills_never_break_the_recalculation() -> None:
     """10 + -30 MWh at Kansas City: no figure, no 500. St Louis (20 MWh) still counts."""
 

@@ -789,6 +789,13 @@ class EngagementRecalculationService:
             categories[f"{source}_location_based"] = location
             categories[f"{source}_market_based"] = market
         certificates: list[calc.Certificate] = []
+        if electricity and sum(f.consumption.value for f in electricity) <= 0:
+            # every facility counted nets to 0 or below (a decision brought a line back with a negative net): no
+            # figure, never an error
+            needs_input.append({"kind": "negative_activity_total", "key": "electricity", "category": "purchased_electricity",
+                                "message": "Electricity: the counted records add up to 0 or less, so there is no "
+                                           "figure to show. Check the credits and corrections among them."})
+            electricity = []
         if electricity:
             categories["purchased_electricity_location_based"] = calc.electricity_location_based(
                 electricity, self.reference, gwp_set=inputs.gwp_set)
@@ -895,7 +902,7 @@ class EngagementRecalculationService:
             "not_recalculated": ["Scope 1 fugitive sources other than refrigerants and fire suppression",
                                  "Scope 1 process sources", "Scope 2 cooling"],
             # Documents read: every document whose records fed the recalculation, reviewed or not.
-            "documents_considered": len({r.document_id for r in records}),
+            "documents_considered": len({r.document_id for r in records} | {c.record.document_id for c in held_back}),
             # Accepted values whose documents are not on a calculation line: counted nowhere (see above).
             "uncounted_values": left_out,
             # Of those, the fully reviewed documents: nothing open on any record (see _documents_reviewed).
@@ -1274,9 +1281,12 @@ class EngagementRecalculationService:
                     probe = recalculation_lines.build(
                         self.reference, self._ledger, placed, inputs, settings, decisions, materiality_tolerance(settings),
                         {}, self._facilities, self._company, filing, False, by_line, None)
-                    bad |= {str(item.line["key"]) for item in probe.decided
-                            if item.family in ("stationary", "mobile", "electricity")
-                            and item.figures.activity_total <= 0 and item.line.get("key")}
+                    figures = {str(item.line["key"]): item.figures.activity_total for item in probe.decided
+                               if item.family in ("stationary", "mobile", "electricity") and item.line.get("key")}
+                    # decisions decide: a line they bring above 0 has its figure back, one they bring to 0 or below
+                    # loses it
+                    bad = {key for key in bad if figures.get(key, 0.0) <= 0} | {
+                        key for key, total in figures.items() if total <= 0}
                 except Exception as exc:  # noqa: BLE001 - the probe must never take the recalculation down
                     log.warning("line decisions could not be probed: %s", type(exc).__name__)
             held = [c for c in contributions if keys.get(id(c)) in bad]
