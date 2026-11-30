@@ -1,8 +1,8 @@
 # Changelog
 
-## 2026-11-30: request notifications (BE-10, PR #BE10)
+## 2026-11-30: request notifications (BE-10, PR #412)
 
-New request people and notifications, tagged `[merging: PR #BE10]`. Migration `0040_request_notifications`.
+New request people and notifications, tagged `[merging: PR #412]`. Migration `0040_request_notifications`.
 
 - Requests take `assignees` (team users) and `client_contacts` (Setup contact ids), at create or through `PATCH /engagements/{engagement_id}/requests/{ask_id}/people` (new). Codes: `not_a_member`, `unknown_contact`, `too_many_people`, `nothing_to_change`, `request_closed`.
 - `POST /engagements/{engagement_id}/requests/{ask_id}/follow-up` (new): a team reply that notifies the tagged clients again; one per request per hour (`429 follow_up_too_soon`). Codes: `request_not_open`, `no_client_contacts`.

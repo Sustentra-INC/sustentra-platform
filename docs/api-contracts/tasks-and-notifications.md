@@ -8,7 +8,7 @@ Conventions:
 - A **provider_admin** has no tasks or notifications of their own: the personal routes answer `403 {"detail": "Platform admins do not have tasks or notifications"}`. They may read the org-wide lists.
 - Error `detail` is a sentence unless a code is shown.
 - Who sees a task: the assignee, the requester, and org admins. Anyone else gets `404 {"detail": "Task not found"}`.
-- Emails never contain a title, note, file, client or engagement name. Two exceptions, both for request notices ([below](#request-notifications-be-10)): an email to a **client** carries the request's title, and the "client finished uploading" email names the client and the engagement.
+- Emails never contain a title, note, file, client or engagement name. Two exceptions, both for request notices ([below](#request-notifications-be-10--merging-pr-412)): an email to a **client** carries the request's title, and the "client finished uploading" email names the client and the engagement.
 
 ---
 
@@ -152,7 +152,7 @@ Every task in the company.
 
 ## Notifications
 
-`kind` is `task_assigned` or `task_completed`, or, from BE-10 `[merging: PR #BE10]`, one of the request kinds (`request_assigned`, `request_reply`, `request_follow_up`, `client_upload`, `client_done`; `request_sent` goes to clients only). Treat an unknown `kind` as a generic notification (more kinds can be added). `email_status` is `pending`, `sent` or `failed`, and (BE-10) `not_sent`: no email was meant for this notification (a burst of replies is one email, not ten). A `failed` email never failed the action that caused it; the in-app notification is still there.
+`kind` is `task_assigned` or `task_completed`, or, from BE-10 `[merging: PR #412]`, one of the request kinds (`request_assigned`, `request_reply`, `request_follow_up`, `client_upload`, `client_done`; `request_sent` goes to clients only). Treat an unknown `kind` as a generic notification (more kinds can be added). `email_status` is `pending`, `sent` or `failed`, and (BE-10) `not_sent`: no email was meant for this notification (a burst of replies is one email, not ten). A `failed` email never failed the action that caused it; the in-app notification is still there.
 
 ### GET /api/v1/orgs/{org_id}/notifications  `[live on staging]`
 
@@ -215,9 +215,9 @@ Every notification in the company, with who got it and what happened to the emai
 
 ---
 
-## Request notifications (BE-10)  `[merging: PR #BE10]`
+## Request notifications (BE-10)  `[merging: PR #412]`
 
-People are assigned or tagged on a **request** (see [requests.md](requests.md#people-on-a-request-be-10)): `assignees` (team users) and `client_contacts` (Setup client contacts). Whoever is assigned or tagged is told when something happens; admins see everything in the engagement's activity view instead of being pinged for all of it. Request notifications use the same table, bell routes and email status tracking as task notifications.
+People are assigned or tagged on a **request** (see [requests.md](requests.md#people-on-a-request-be-10--merging-pr-412)): `assignees` (team users) and `client_contacts` (Setup client contacts). Whoever is assigned or tagged is told when something happens; admins see everything in the engagement's activity view instead of being pinged for all of it. Request notifications use the same table, bell routes and email status tracking as task notifications.
 
 ### Who gets what
 
@@ -259,7 +259,7 @@ Emails are sent **after the commit**, in the background. A failure is recorded a
 
 Audit events (ids and counts only): `request_people_changed`, `request_follow_up`; the portal events `client_reply_added` and `client_upload` are unchanged.
 
-### GET /api/v1/engagements/{engagement_id}/requests/activity  `[merging: PR #BE10]`
+### GET /api/v1/engagements/{engagement_id}/requests/activity  `[merging: PR #412]`
 
 Every request notification of the engagement, newest first: to whom (team or client) and what became of the email. The admin view of BE-10.
 

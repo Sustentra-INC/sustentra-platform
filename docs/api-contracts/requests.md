@@ -73,7 +73,7 @@ Raise a request (starts as a draft, `not_yet_sent`).
 | `source.origin` | as above; `source.itemLabel` required, 1-300; `documentId`, `fieldKey` max 500; `facilityName`, `period`, `arrival` max 300; `sourcePage` int >= 1 |
 | `linkedFromAskId` | id of a **resolved** request this follows up |
 | `category` | optional tree node key (a fixed node, a fuel node, a sub-tab root `root:<tab>`, or a user category key); unknown is `422 invalid_category` |
-| `assignees` | optional (BE-10 `[merging: PR #BE10]`): list of user ids, at most 50: team members of this engagement (or org admins). `422 not_a_member`, `422 too_many_people`. Each one (except you) is told. See [People on a request](#people-on-a-request-be-10) |
+| `assignees` | optional (BE-10 `[merging: PR #412]`): list of user ids, at most 50: team members of this engagement (or org admins). `422 not_a_member`, `422 too_many_people`. Each one (except you) is told. See [People on a request](#people-on-a-request-be-10--merging-pr-412) |
 | `client_contacts` | optional (BE-10): list of Setup client contact ids (`settings.clientContacts[].id`), at most 50. `422 unknown_contact`. They are told when the request is sent |
 
 - Response `201`: the request object. For `source.origin: "methodology_row"` (with `source.fieldKey` = the row's field id) there is at most one open request per row: the server makes the id (`ASK-METH-<field id>`, ignoring yours) and a second call returns the open request with `200`, no new request. A resolved or withdrawn one is closed: asking again creates a new one (`201`).
@@ -116,7 +116,7 @@ Send drafts together as one numbered request. All or nothing.
 
   The number is the engagement's highest number plus one, taken under a lock, so two people sending at once get different numbers.
 - Errors: `404 There is no request '<id>' in this engagement, so nothing was sent. Reload the page to see the current requests.`, `409` sentence (one of them was already sent or is withdrawn: `'<label>' was already sent in request 2, so nothing was sent.`), `422` sentence (`lineNumbers: ...`), `422` validation array (duplicate ids).
-- Side effects: audit `request_sent` (`request_number`, `ask_ids`, `count`). BE-10: each tagged client contact **with portal access** gets a `request_sent` notification per request and ONE email (the title for one request, "N requests" for several); contacts without portal access get nothing. The email is sent after the commit and can never fail the send ([tasks-and-notifications.md](tasks-and-notifications.md#request-notifications-be-10)).
+- Side effects: audit `request_sent` (`request_number`, `ask_ids`, `count`). BE-10: each tagged client contact **with portal access** gets a `request_sent` notification per request and ONE email (the title for one request, "N requests" for several); contacts without portal access get nothing. The email is sent after the commit and can never fail the send ([tasks-and-notifications.md](tasks-and-notifications.md#request-notifications-be-10--merging-pr-412)).
 - Idempotency: **not idempotent**. A second call fails with `409` (already sent) and does not renumber, so a double click is safe, but never retry a send blindly after a network error: reload the requests first.
 
 ## POST /api/v1/engagements/{engagement_id}/requests/{ask_id}/resolve  `[live on staging]`
@@ -365,9 +365,9 @@ Additive fields on `GET /api/v1/engagements/{engagement_id}/evidence-tree` (exis
 
 ---
 
-## People on a request (BE-10)  `[merging: PR #BE10]`
+## People on a request (BE-10)  `[merging: PR #412]`
 
-A request can be **assigned** to team users and **tagged** to client contacts. Who is told what is in [tasks-and-notifications.md](tasks-and-notifications.md#request-notifications-be-10). Both lists are stored on the request object as `assignees` (user ids) and `client_contacts` (contact ids).
+A request can be **assigned** to team users and **tagged** to client contacts. Who is told what is in [tasks-and-notifications.md](tasks-and-notifications.md#request-notifications-be-10--merging-pr-412). Both lists are stored on the request object as `assignees` (user ids) and `client_contacts` (contact ids).
 
 ### PATCH /api/v1/engagements/{engagement_id}/requests/{ask_id}/people
 
@@ -419,7 +419,7 @@ The auditor follows up from the same request: adds a **team reply** and notifies
 
 ### GET /api/v1/engagements/{engagement_id}/requests/activity
 
-The engagement's request notifications for admins and members. Documented in [tasks-and-notifications.md](tasks-and-notifications.md#request-notifications-be-10).
+The engagement's request notifications for admins and members. Documented in [tasks-and-notifications.md](tasks-and-notifications.md#request-notifications-be-10--merging-pr-412).
 
 Team replies (`POST .../replies`) also notify the tagged clients with portal access (`request_reply`), unless the request is a draft or withdrawn or the reply was a repeated `Idempotency-Key`.
 
