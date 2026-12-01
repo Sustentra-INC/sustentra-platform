@@ -2,7 +2,7 @@
 
 import type { MethodologyLogEntry } from "../utils/engagementActivity";
 import { ProvenanceLabel, type ProvenanceAction } from "./ProvenanceLabel";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { ChevronDown, ChevronRight, SquareDashed, TextAlignJustify } from "lucide-react";
 
@@ -43,7 +43,7 @@ import { AddToRequestsModal, type AddToRequestsTarget } from "./AddToRequestsMod
 import { AiExplainPopover } from "./AiExplainPopover";
 import { InfoTip } from "./InfoTip";
 import { NoteButton } from "./Notes";
-import { SignOffControl } from "./SignOff";
+import { SignOffContext, SignOffControl } from "./SignOff";
 
 /**
  * Methodology review in backend mode: what the client's reports state about the inventory
@@ -981,6 +981,8 @@ export function BackendMethodologyReview({
   /** Present on pages that can raise client requests: adds "Mark for client follow-up" to every row. */
   followUp?: FollowUpSupport;
 }) {
+  // The sign-offs on this page: read again after a decision that can make one stale.
+  const signOffs = useContext(SignOffContext);
   const [requestFor, setRequestFor] = useState<CatalogField | null>(null);
   const [added, setAdded] = useState<string | null>(null);
   const [data, setData] = useState<MethodologyReviewData | null>(null);
@@ -1047,6 +1049,8 @@ export function BackendMethodologyReview({
       }
     } finally {
       setBusy(false);
+      // Any decision (accept, edit, reject, revert, a row added or removed) can make the page sign-off stale.
+      signOffs?.refresh();
     }
   }
 
@@ -1299,7 +1303,7 @@ export function BackendMethodologyReview({
           </button>
           {aiOff ? <span className="s1-mb-ai">{aiOff}</span> : null}
           {spendLine ? <span className="s1-mr-muted">{spendLine}</span> : null}
-          <SignOffControl target="methodology:page" name="Methodology review" />
+          <SignOffControl target={{ type: "page", key: "methodology_review" }} name="Methodology review" />
         </span>
       </header>
 

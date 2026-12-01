@@ -382,7 +382,7 @@ function BoxPanel({
             )}
           </span>
         </button>
-        {box.key !== "biogenic" ? <SignOffControl target={`verification:box:${box.key}`} name={box.title} compact /> : null}
+        {box.key !== "biogenic" ? <SignOffControl target={{ type: "verification_block", key: box.key }} name={box.title} compact /> : null}
         <NoteButton target={{ type: "verification_block", key: box.key }} name={box.title} />
       </div>
       {open ? (

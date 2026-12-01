@@ -7,6 +7,7 @@
 import type { LineTrace, TraceDecision, TraceSide, TraceSuggestion } from "../../api/calcTrace";
 import { demoError } from "../errors";
 import { engagementNow } from "../linesModel";
+import { bumpDemoPart } from "../state";
 import type { DemoRoute } from "../types";
 import { resetDemoCompanyRegions, setDemoCompanyRegion } from "./companyRegion";
 
@@ -132,6 +133,8 @@ export function decisionRoutes(traceOf: Traced): DemoRoute[] {
         } else if (b.action === "revert") revert(rec, label);
         else demoError(422, `'${String(b.action)}' is not an action on a choice.`);
         records.set(k, rec);
+        // A recorded line decision makes the Verification sign-offs stale.
+        bumpDemoPart("lines");
         return { line_key: params.key, target: "choice", id: params.target, side: null, decision: rec.decision, suggestion: rec.suggestion, history: [], value_history: rec.history };
       },
     },
@@ -185,6 +188,8 @@ export function decisionRoutes(traceOf: Traced): DemoRoute[] {
         } else if (b.action === "revert") revert(rec, label);
         else demoError(422, `'${String(b.action)}' is not an action on an input.`);
         records.set(k, rec);
+        // A recorded line decision makes the Verification sign-offs stale.
+        bumpDemoPart("lines");
         if (params.target === "grid_region" && side === "company") {
           const d = rec.decision;
           setDemoCompanyRegion(params.id, params.key, d && (d.status === "edited" || d.status === "accepted") && typeof d.value === "string" ? d.value : null);

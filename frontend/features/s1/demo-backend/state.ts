@@ -8,11 +8,47 @@ import type { DocumentDecision, EvidenceItem } from "../types/evidence";
 import type { ReviewValue } from "../types/review";
 import type { TreeFromRequest } from "../api/evidenceTree";
 
+/**
+ * What a sign-off depends on (comments-and-signoff.md, stale_parts), as change counters: each goes up when that part of
+ * the engagement changes, so the demo's sign-offs go stale as the server's do. The first hand-over of a part (on load)
+ * is not a change. Saved with the demo's sign-offs, so a reload keeps them.
+ */
+export type DemoPart = "methodology" | "values" | "lines" | "settings" | "documents";
+const NO_CHANGES: Record<DemoPart, number> = { methodology: 0, values: 0, lines: 0, settings: 0, documents: 0 };
+let changes: Record<DemoPart, number> = { ...NO_CHANGES };
+
+export function bumpDemoPart(part: DemoPart): void {
+  changes = { ...changes, [part]: changes[part] + 1 };
+}
+
+export function demoParts(): Readonly<Record<DemoPart, number>> {
+  return changes;
+}
+
+export function setDemoParts(saved: unknown): void {
+  const s = (saved ?? {}) as Partial<Record<DemoPart, unknown>>;
+  changes = Object.fromEntries((Object.keys(NO_CHANGES) as DemoPart[]).map((p) => [p, typeof s[p] === "number" ? s[p] : 0])) as Record<DemoPart, number>;
+}
+
+/** A part's fingerprint as last handed over: a different one later is a change. */
+const seen = new Map<DemoPart | "addedDocs", string>();
+function handOver(part: DemoPart, key: DemoPart | "addedDocs", fingerprint: string): void {
+  const before = seen.get(key);
+  seen.set(key, fingerprint);
+  if (before !== undefined && before !== fingerprint) bumpDemoPart(part);
+}
+
 let engagement: EngagementConfig | null = null;
 const decisions = new Map<string, DocumentDecision>();
 
+/** The Supporting documents structure (lines, folders, fuel names) is the documents part; the rest is Setup's. */
+const DOCUMENT_KEYS = new Set(["evidenceLines", "evidenceFolders", "evidenceLevel2Names"]);
+
 export function setDemoEngagement(next: EngagementConfig): void {
   engagement = next;
+  const entries = Object.entries(next as unknown as Record<string, unknown>);
+  handOver("settings", "settings", JSON.stringify(entries.filter(([k]) => !DOCUMENT_KEYS.has(k))));
+  handOver("documents", "documents", JSON.stringify(entries.filter(([k]) => DOCUMENT_KEYS.has(k))));
 }
 
 export function demoEngagement(): EngagementConfig | null {
@@ -21,6 +57,7 @@ export function demoEngagement(): EngagementConfig | null {
 
 export function saveDemoDecision(decision: DocumentDecision): void {
   decisions.set(decision.documentId, decision);
+  bumpDemoPart("documents");
 }
 
 export function demoDecisions(): ReadonlyMap<string, DocumentDecision> {
@@ -36,6 +73,7 @@ let added: { items: EvidenceItem[]; values: ReviewValue[] } = { items: [], value
 
 export function setDemoAddedDocuments(items: EvidenceItem[], values: ReviewValue[]): void {
   added = { items, values };
+  handOver("documents", "addedDocs", items.map((d) => d.documentId).join("|"));
 }
 
 export function demoAddedDocuments(): { items: EvidenceItem[]; values: ReviewValue[] } {
@@ -51,6 +89,8 @@ let appValues: ReviewValue[] | null = null;
 
 export function setDemoValues(values: ReviewValue[] | null): void {
   appValues = values;
+  // An accept, a correction or Accept all: the values part changed.
+  if (values) handOver("values", "values", values.map((v) => `${v.id}:${v.reviewState}:${v.value}`).join("|"));
 }
 
 export function demoValues(): ReviewValue[] | null {

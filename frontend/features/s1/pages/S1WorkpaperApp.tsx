@@ -167,10 +167,10 @@ import type { RequestThreads } from "../requests/threads";
 import { dismissArrivals, getArrivals, type ArrivalsResponse } from "../api/arrivals";
 import { addComment, commentSummary, commentVersions, deleteComment, editComment, listComments, summaryKey } from "../api/comments";
 import { demoCommentsSnapshot, setDemoComments } from "../demo-backend/comments";
-import type { SignOffs } from "../signoff/signoffs";
+import { getSignoffs, postSignoff, signoffCode, signoffKey, type SignoffState } from "../api/signoffs";
+import { demoSignoffsSnapshot, setDemoSignoffs } from "../demo-backend/signoffs";
 import { SignOffContext, type SignOffContextValue } from "../components/SignOff";
 import { NotesContext, type NotesContextValue } from "../components/Notes";
-import { initials as personInitials } from "../utils/personAvatar";
 import { clearDemoFiles } from "../requests/threadFiles";
 import { resultsViewForLine, scheduleViewForLine } from "./lineLinks";
 import { ContainerStateSurface } from "../components/ContainerStateSurface";
@@ -391,12 +391,15 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   const [requestReplies, setRequestReplies] = useState<unknown>(() => persisted?.requestReplies ?? null);
   // The demo's internal notes (the demo backend keeps them, comments-and-signoff.md), saved with its state the same way.
   const [demoComments, setDemoCommentsCopy] = useState<unknown>(() => persisted?.comments ?? null);
+  // The demo's sign-offs and change counters (the demo backend keeps them), saved with its state.
+  const [demoSignoffs, setDemoSignoffsCopy] = useState<unknown>(() => persisted?.signoffs ?? null);
   const demoLayoutRead = useRef(false);
   if (dataMode === "fixture" && !demoLayoutRead.current) {
     demoLayoutRead.current = true;
     setDemoRequestLayout(requestLayouts[engagement.engagementId]);
     setDemoReplies(requestReplies);
     setDemoComments(demoComments);
+    setDemoSignoffs(demoSignoffs);
   }
   // Request threads (W-05), per engagement. The demo starts with one client reply and saves them with its state.
   // TODO(backend): store request threads, see W-12. Live mode keeps them in this state only.
@@ -409,9 +412,12 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   // again after any note change.
   const [noteCounts, setNoteCounts] = useState<ReadonlyMap<string, number>>(new Map());
   const [notesChanged, setNotesChanged] = useState(0);
-  // Reviewer sign-offs (W-10), per engagement, with their history. The demo saves them with its state.
-  // TODO(backend): store reviewer sign-offs with their history, see W-12. Live mode keeps them in this state only.
-  const [signOffs, setSignOffs] = useState<Record<string, SignOffs>>(() => persisted?.signOffs ?? {});
+  // Reviewer sign-offs (W-10) are the server's (comments-and-signoff.md): every target's state from GET …/signoffs,
+  // read when Methodology review or Verification opens and again after anything that can make one stale.
+  const [signoffStates, setSignoffStates] = useState<ReadonlyMap<string, SignoffState>>(new Map());
+  const [signoffsNudge, setSignoffsNudge] = useState(0);
+  const [signoffsArchived, setSignoffsArchived] = useState(false);
+  const [signoffsForbidden, setSignoffsForbidden] = useState(false);
   // Demo: the demo backend lists the app's requests and threads on its Requests tree. Set while rendering.
   if (dataMode === "fixture") setDemoRequests(requests.asks, threadsHere);
   // The sidebar's Requests badge: "Awaiting your review" from the server's tree (its statusCounts, every sub-tab).
@@ -558,7 +564,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       requestReplies,
       requestThreads,
       comments: demoComments,
-      signOffs,
+      signoffs: demoSignoffs,
     });
   }, [
     dataMode,
@@ -575,7 +581,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     requestReplies,
     requestThreads,
     demoComments,
-    signOffs,
+    demoSignoffs,
   ]);
 
 
@@ -1862,6 +1868,32 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     };
   }, [dataMode, engagement.engagementId, arrivalsKey, evidenceSignature]);
   // The banner: read when Supporting documents opens, and again after a save, replace, accept or finished read.
+  // Sign-offs: read when Methodology review or Verification opens, and again after anything that can make one stale
+  // (requests.md "Stale sign-off"): a Methodology decision or a line decision (their screens call refresh), a value
+  // accepted or corrected and Accept all (arrivalsKey), a document moved or set aside (documentDecisions, the
+  // documents), a Setup save (setupSave.savedAt).
+  const signoffScreen = activeView.name === "methodology" || activeView.name === "results";
+  useEffect(() => {
+    if (!signoffScreen || !engagement.engagementId) return;
+    let live = true;
+    const id = engagement.engagementId;
+    getSignoffs(id)
+      .then(({ items }) => {
+        if (!live || !stillOpen(id)) return;
+        setSignoffStates(new Map(items.map((s) => [signoffKey(s), s])));
+        if (dataMode === "fixture") setDemoSignoffsCopy(demoSignoffsSnapshot());
+      })
+      .catch((error: unknown) => {
+        if (!live || handleSessionEnded(error)) return;
+        // Only the contract's code sends the page back to the engagement list (a bare 404 is not that).
+        if (signoffCode(error) === "engagement_not_found") engagementGone(id);
+      });
+    return () => {
+      live = false;
+    };
+    // handleSessionEnded, stillOpen and engagementGone change every render; the states load when these change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [signoffScreen, engagement.engagementId, signoffsNudge, arrivalsKey, documentDecisions, evidenceSignature, setupSave.savedAt]);
   // The comment routes for this engagement; the demo backend answers them in the demo.
   const notesApi = useMemo(() => {
     const id = engagement.engagementId;
@@ -1998,9 +2030,6 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
         }
       : engagement;
 
-  // The signed-in person, as the sign-off names them.
-  const noteAuthorMember = (engagementForUser.engagementTeam ?? []).find((m) => m.login === engagementForUser.signedInLogin);
-  const noteAuthorName = noteAuthorMember?.name ?? engagementForUser.signedInName ?? (dataMode === "fixture" ? DEMO_ACTOR : undefined) ?? "You";
   const notesContext: NotesContextValue = {
     api: notesApi,
     counts: noteCounts,
@@ -2012,10 +2041,21 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       if (dataMode === "fixture") setDemoCommentsCopy([...demoCommentsSnapshot()]);
     },
   };
+  const engagementArchived = engagements?.find((e) => e.id === engagement.engagementId)?.status === "archived";
   const signOffContext: SignOffContextValue = {
-    signOffs: signOffs[engagement.engagementId] ?? {},
-    me: { name: noteAuthorName, initials: noteAuthorMember?.initials || personInitials(noteAuthorName) },
-    onChange: (update) => setSignOffs((cur) => ({ ...cur, [engagement.engagementId]: update(cur[engagement.engagementId] ?? {}) })),
+    states: signoffStates,
+    // A provider admin reads only (403 on writes); an archived engagement takes no new sign-off.
+    readOnly:
+      signoffsArchived || engagementArchived ? "archived" : signoffsForbidden || (dataMode === "backend" && user?.role === "provider_admin") ? "staff" : null,
+    post: (target, action) => postSignoff(engagement.engagementId, target, action),
+    onState: (state) => {
+      setSignoffStates((cur) => new Map(cur).set(signoffKey(state), state));
+      if (dataMode === "fixture") setDemoSignoffsCopy(demoSignoffsSnapshot());
+    },
+    refresh: () => setSignoffsNudge((n) => n + 1),
+    onArchived: () => setSignoffsArchived(true),
+    onEngagementGone: () => engagementGone(engagement.engagementId),
+    onForbidden: () => setSignoffsForbidden(true),
   };
 
   return (

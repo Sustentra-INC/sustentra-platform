@@ -10,6 +10,7 @@
  */
 import { explanationOf } from "../api/methodologyReview";
 import { demoError } from "./errors";
+import { bumpDemoPart } from "./state";
 import {
   AI_MODEL,
   CLAUDE_ITEMS,
@@ -419,6 +420,8 @@ function already(d: Def, status: string): never {
 }
 
 function transition(state: State, record: Rec, action: string, decision: { status: string; value: Json; reason?: string }, to?: Json): Rec {
+  // Any Methodology decision makes the page sign-off stale (and the Verification ones: they depend on it too).
+  bumpDemoPart("methodology");
   const at = stamp(state);
   const event: Rec["history"][number] = { at, by: DEMO_ACTOR, action };
   if (to !== undefined && to !== null) event.to = to;
@@ -730,6 +733,7 @@ export const methodologyRoutes: DemoRoute[] = [
         history: [{ at, by: DEMO_ACTOR, action: "add_row" }],
       };
       state.records.push(record);
+      bumpDemoPart("methodology");
       return { ...publicRecord(record), field: clone(toWire(rowDefinition)) };
     },
   },
@@ -746,6 +750,7 @@ export const methodologyRoutes: DemoRoute[] = [
       const { record, d } = find(state, params.field);
       if (!record.user_added) demoError(409, `'${d.label}' comes from the report, so it can't be removed. Reject it instead.`);
       record.removed = true;
+      bumpDemoPart("methodology");
       record.history = [...record.history, { at: stamp(state), by: DEMO_ACTOR, action: "remove_row" }].slice(-50);
       return publicRecord(record);
     },

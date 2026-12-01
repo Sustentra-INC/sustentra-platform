@@ -3,7 +3,8 @@
 import { isLockedLine, type CalculationLine } from "../api/recalculation";
 import { NOT_IN_SCOPE_FOR_ENGAGEMENT } from "../utils/lockedCategories";
 import { IconLock } from "./icons";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
+import { SignOffContext } from "./SignOff";
 
 import { lineRecomputed, lineReported } from "../utils/verificationTable";
 import { liveResultsFromRecalculation } from "../adapters/recalculationResultsAdapter";
@@ -86,6 +87,8 @@ export function BackendVerificationResults({
   /** Opens the Evidence tree (the notice about values not on a calculation line links here). */
   onOpenEvidenceTree?: () => void;
 }) {
+  // The sign-offs on this page: read again after a decision that can make one stale.
+  const signOffs = useContext(SignOffContext);
   const engagementId = engagement.engagementId;
   const [result, setResult] = useState<Recalculation | null>(null);
   const [reference, setReference] = useState<RecalculationReference | null>(null);
@@ -195,7 +198,11 @@ export function BackendVerificationResults({
     onOpenDocument,
     onOpenEvidence,
     // A decision on a line's working: fetch the recalculation again (the result stays on screen while it loads).
-    onDecided: () => setDecided((n) => n + 1),
+    // A line decision can also make the Verification sign-offs stale: they are read again.
+    onDecided: () => {
+      setDecided((n) => n + 1);
+      signOffs?.refresh();
+    },
     canDecide,
   };
 
