@@ -208,11 +208,11 @@ export function BackendVerificationResults({
 
   return (
     <>
-      <p className="s1-muted s1-vr-gwp" data-testid="results-gwp-set">
+      <p className="s1-muted" data-testid="results-gwp-set">
         GWP set: {gwpLabel(result)}
       </p>
       {(result.gwp_info ?? []).map((line) => (
-        <p key={line} className="s1-muted s1-vr-gwp">
+        <p key={line} className="s1-muted">
           {line}
         </p>
       ))}

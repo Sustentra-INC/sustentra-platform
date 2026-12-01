@@ -205,7 +205,7 @@ export function VerificationWorkspace({
       {selected ? (
         <aside className="s1-vw-panel" aria-label={`${BOX_CRUMB[selected.box]} · ${selected.activity}`}>
           <div className="s1-vw-panel__grid">
-            <section className="s1-vw-pane s1-vw-pane--calc" aria-label="Calculation">
+            <section className="s1-vw-pane" aria-label="Calculation">
               <CalculationPane
                 key={selected.id}
                 line={selected}
@@ -631,7 +631,7 @@ function ReportedRow({
           ""
         ) : (
           <span className="s1-vw-share">
-            <span className="s1-vw-share__value">{formatPercent(row.share)}</span>
+            <span>{formatPercent(row.share)}</span>
             <span className="s1-vw-share__bar" style={{ width: `${Math.min(100, row.share * 100)}%` }} aria-hidden />
           </span>
         )}

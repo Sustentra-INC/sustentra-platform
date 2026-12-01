@@ -344,7 +344,7 @@ export function UploadDialog({
                   ) : null}
                   {batchProgress && batchProgress.items.length > 0 && onOpenDocument ? (
                     <>
-                      <p className="s1-batch__section-title">Reading this batch</p>
+                      <p>Reading this batch</p>
                       <BatchProgress batch={batchProgress} onOpenDocument={onOpenDocument} items={items} />
                     </>
                   ) : null}

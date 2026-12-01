@@ -1081,7 +1081,7 @@ export function CalculationPanels({
                       <span className="s1-muted">Reported </span>
                       {reported === null ? <span className="s1-muted">Not entered</span> : formatGasTonnes(reported)}
                       {head?.reported_source?.document ? (
-                        <span className="s1-muted s1-cp-source">
+                        <span className="s1-muted">
                           {" "}· {reportedSourceWords(head.reported_source.document)}
                           {head.reported_source.excluded
                             ? ` \u00b7 ${head.reported_source.excluded}`

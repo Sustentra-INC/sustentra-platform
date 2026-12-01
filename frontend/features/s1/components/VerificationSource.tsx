@@ -110,7 +110,7 @@ function EvidenceView({ source, onOpenDocument }: { source: EvidenceSource; onOp
   // A full charge is not the records' listed amount: then the list names the records only.
   const amounts = source.total !== null;
   return (
-    <div className="s1-vw-records">
+    <div>
       <table className="s1-vw-records__table">
         <thead>
           <tr>
@@ -166,7 +166,7 @@ function EvidenceView({ source, onOpenDocument }: { source: EvidenceSource; onOp
 
 function Frame({ icon: Icon, title, meta, children }: { icon: LucideIcon; title: string; meta: string; children: ReactNode }) {
   return (
-    <div className="s1-xr-src s1-vw-src">
+    <div className="s1-xr-src">
       <div className="s1-xr-src-head s1-vw-src__head">
         <span className="s1-vw-src__icon">
           <Icon className="s1-vw-ico" aria-hidden />
@@ -203,7 +203,7 @@ function WorkbookView({ source }: { source: WorkbookSource }) {
     target.current?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   }, [source]);
   return (
-    <div className="s1-xr-sheet">
+    <div>
       <div className="s1-xr-sheet__scroll s1-vw-sheet">
         <table className="s1-xr-sheet__table">
           <thead>
@@ -215,7 +215,7 @@ function WorkbookView({ source }: { source: WorkbookSource }) {
             </tr>
           </thead>
           <tbody>
-            <tr className="s1-xr-sheet__titlerow">
+            <tr>
               <th className="s1-xr-sheet__rowhead">1</th>
               {source.columns.map((title) => (
                 <td key={title} className="s1-xr-sheet__title">{title}</td>
@@ -244,7 +244,7 @@ function WorkbookView({ source }: { source: WorkbookSource }) {
 function RecordsView({ source, onOpen }: { source: RecordsSource; onOpen: (doc: DocumentSource) => void }) {
   const total = source.items.reduce((sum, item) => sum + item.quantity, 0);
   return (
-    <div className="s1-vw-records">
+    <div>
       {source.missingFrom ? (
         <p className="s1-vw-records__note">Marked: in the evidence, not in the client&rsquo;s reported total.</p>
       ) : null}

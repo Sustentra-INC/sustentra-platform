@@ -2379,7 +2379,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
           </section>
         ) : activeView.name === "extraction" && dataMode === "backend" && !placementsReady ? (
           // Whether the document is in Block 1 decides whether it has values to accept, so nothing is offered until known.
-          <section className="s1-content s1-xr s1-xr--doconly">
+          <section className="s1-content s1-xr">
             <button className="s1-linklike s1-backlink" type="button" onClick={() => goBack({ name: "evidence" })}>
               ‹ Back to {backLabel}
             </button>

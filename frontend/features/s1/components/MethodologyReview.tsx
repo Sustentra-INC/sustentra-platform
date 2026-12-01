@@ -231,7 +231,7 @@ function Group({
         <span className="s1-mr-group__title">{title}</span>
         {flags > 0 ? <span className="s1-mr-flag">{flags === 1 ? "1 flag" : `${flags} flags`}</span> : null}
       </button>
-      {open ? <div className="s1-mr-group__body">{children}</div> : null}
+      {open ? <div>{children}</div> : null}
     </div>
   );
 }
@@ -481,7 +481,7 @@ function TextRows({
   rows?: number;
 }) {
   return (
-    <div className="s1-mr-texts">
+    <div>
       {fields.map((field) => (
         <div key={field.id} className="s1-mr-textrow">
           <div className="s1-mr-textrow__label">{field.label}</div>

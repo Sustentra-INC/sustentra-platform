@@ -746,7 +746,7 @@ function RequestsView({
                 </button>
                 {user ? <span className="s1-chip">Your category</span> : null}
                 {n.locked && !(n.parent && index.get(n.parent)?.locked) ? (
-                  <span className="s1-muted s1-reqtree-count s1-reqtree-locked">
+                  <span className="s1-muted s1-reqtree-count">
                     <IconLock size={14} aria-hidden /> {NOT_IN_SCOPE_FOR_ENGAGEMENT}
                   </span>
                 ) : null}
@@ -2411,7 +2411,7 @@ function Message({
           <span className="s1-muted">{longDate(message.at)}</span>
           {onDelete ? (
             confirming ? (
-              <span className="s1-reqthread__delete" role="group" aria-label="Delete this reply?">
+              <span role="group" aria-label="Delete this reply?">
                 <span className="s1-muted">Delete this reply?</span>
                 <button
                   className="s1-button s1-button--compact"
@@ -2435,7 +2435,7 @@ function Message({
                 </button>
               </span>
             ) : (
-              <button className="s1-linklike s1-reqthread__delete" type="button" onClick={() => setConfirming(true)}>
+              <button className="s1-linklike" type="button" onClick={() => setConfirming(true)}>
                 Delete
               </button>
             )

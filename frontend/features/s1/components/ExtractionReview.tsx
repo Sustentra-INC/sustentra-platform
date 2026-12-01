@@ -812,11 +812,11 @@ export function ExtractionReview({
     const summary = inSummaryBlock ?? isSummaryDocument(typeItem);
     if (stillReading || viewer || summary || items.length === 0) {
       return (
-        <section className="s1-content s1-xr s1-xr--doconly">
+        <section className="s1-content s1-xr">
           <button className="s1-linklike s1-backlink" type="button" onClick={onBack}>
             ‹ Back to {backLabel}
           </button>
-          {unreadDocument ? <h2 className="s1-xr-doconly__name">{unreadDocument}</h2> : null}
+          {unreadDocument ? <h2>{unreadDocument}</h2> : null}
           {stillReading ? (
             <p className="s1-xr-unread" role="status">
               This document is still being read. It will open here when it is ready.
@@ -1779,7 +1779,7 @@ function SheetView({ value }: { value: ReviewValue }) {
   const targetRow = Math.min(rawRow, lastRow);
 
   return (
-    <div className="s1-xr-sheet">
+    <div>
       <div className="s1-muted s1-xr-sheet__head">
         {value.filename}{value.sheet ? ` · sheet ‘${value.sheet}’` : ""} · cell {value.cell ?? "—"} outlined
       </div>
@@ -1794,7 +1794,7 @@ function SheetView({ value }: { value: ReviewValue }) {
             </tr>
           </thead>
           <tbody>
-            <tr className="s1-xr-sheet__titlerow">
+            <tr>
               <th className="s1-xr-sheet__rowhead">1</th>
               {titles.map((t, i) => (
                 <td key={i} className="s1-xr-sheet__title">{t}</td>

@@ -370,7 +370,7 @@ export function RecalculationInputs({
                 ))}
               </div>
               {result.reported_only?.length ? (
-                <div className="s1-rc__reported-only" role="note">
+                <div role="note">
                   <strong>Reported only, not compared (not recalculated)</strong>
                   <ul>
                     {result.reported_only.map((f) => (
@@ -410,7 +410,7 @@ export function ReportedSourceNote({ source }: { source?: ReportedSource }) {
   if (!source) return null;
   if (source.conflict?.length) {
     return (
-      <span className="s1-muted s1-rc__source" role="note">
+      <span className="s1-muted" role="note">
         Two documents give different figures ({source.conflict.map((f) => `${f.printed}, ${reportedSourceWords(f)}`).join("; ")}): none is used.
       </span>
     );
@@ -418,7 +418,7 @@ export function ReportedSourceNote({ source }: { source?: ReportedSource }) {
   const figure = source.document;
   if (!figure) return null;
   return (
-    <span className="s1-muted s1-rc__source" role="note">
+    <span className="s1-muted" role="note">
       {reportedSourceWords(figure)} · {figure.printed}
       {source.excluded
         ? ` · ${source.excluded}${source.used === "manual" ? "; the figure entered here is used" : ""}`

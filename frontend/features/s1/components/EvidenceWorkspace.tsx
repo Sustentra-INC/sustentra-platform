@@ -432,7 +432,7 @@ export function EvidenceWorkspace({
 
   return (
     <section
-      className={`s1-content s1-ws${dragging ? " s1-ws--drag" : ""}`}
+      className="s1-content s1-ws"
       onDragOver={(e) => {
         if (!onUploadFiles || !Array.from(e.dataTransfer.types).includes("Files")) return;
         e.preventDefault();
@@ -579,7 +579,7 @@ export function EvidenceWorkspace({
                 const pctDone = counted === 0 ? 0 : done === counted ? 100 : Math.floor((done / counted) * 100);
                 const unresolved = group.type === "Type unresolved";
                 return (
-                  <section key={group.type} className={`s1-ws-gr${open ? " is-open" : ""}${prepared ? " s1-ws-gr--prepared" : ""}${unresolved ? " s1-ws-gr--warn" : ""}`}>
+                  <section key={group.type} className={`s1-ws-gr${open ? " is-open" : ""}${unresolved ? " s1-ws-gr--warn" : ""}`}>
                     <div className="s1-ws-gr__head">
                       <button
                         className="s1-ws-gr__toggle"

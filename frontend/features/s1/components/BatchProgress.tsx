@@ -135,7 +135,7 @@ export function BatchProgress({
         );
       })}
       {totals.length > 0 ? (
-        <div className="s1-batch__totals">
+        <div>
           {totals.map((label) => `${counts.get(label)} ${label.toLowerCase()}`).join(" · ")}
         </div>
       ) : null}

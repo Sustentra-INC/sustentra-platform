@@ -727,7 +727,7 @@ function IdentifierItem({ group, onOpenDocument }: { group: IdentifierGroup; onO
   const summary = group.values.length > 1 ? `${group.values.length} values` : (group.values[0]?.value.trim() || "Not found");
   const count = (n: number) => `${n} ${n === 1 ? "document" : "documents"}`;
   const docLink = (d: { document_id: string; file_name: string; read_by_claude?: boolean }) => (
-    <span key={d.document_id} className="s1-sch-ids__doc">
+    <span key={d.document_id}>
       <button className="s1-linklike" type="button" aria-label={`Open ${d.file_name}`} onClick={() => onOpenDocument(d.document_id)}>
         {d.file_name}
       </button>

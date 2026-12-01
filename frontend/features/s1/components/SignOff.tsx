@@ -103,7 +103,7 @@ export function SignOffControl({
     }
   };
   const note = problem ? (
-    <span className="s1-signoff__problem s1-muted" role="alert">
+    <span className="s1-muted" role="alert">
       {problem}
     </span>
   ) : null;
@@ -164,7 +164,7 @@ export function SignOffControl({
         />
       )}
       {stale && !confirming ? (
-        <span className="s1-state s1-state--open s1-signoff__stale" title={staleText(state)}>
+        <span className="s1-state s1-state--open" title={staleText(state)}>
           Needs review again
         </span>
       ) : null}

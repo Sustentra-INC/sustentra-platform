@@ -808,7 +808,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
         </span>
       </div>
 
-      <div className={`s1-et s1-et-panel s1-et-panel--${tab}`} role="tabpanel" id={`s1-et-panel-${tab}`} aria-labelledby={`s1-et-tab-${tab}`}>
+      <div className={`s1-et s1-et-panel--${tab}`} role="tabpanel" id={`s1-et-panel-${tab}`} aria-labelledby={`s1-et-tab-${tab}`}>
       {nothingShown ? (
         <div className="s1-ws-empty" role="status">
           <p>No documents belong to this facility.</p>
@@ -854,11 +854,11 @@ export function EvidenceTree(props: EvidenceTreeProps) {
             </div>
           </div>
           <div className="s1-et-supp__cols" aria-hidden>
-            <span className="s1-et-supp__col-title">Data point</span>
-            <span className="s1-et-supp__col-docs">Documents</span>
-            <span className="s1-et-supp__col-bar" />
+            <span>Data point</span>
+            <span>Documents</span>
+            <span />
             <span className="s1-et-supp__col-pct">Accepted</span>
-            <span className="s1-et-supp__col-act" />
+            <span />
           </div>
           {tree.facilities.length === 0 ? (
             <p className="s1-et-none s1-et-nofac">

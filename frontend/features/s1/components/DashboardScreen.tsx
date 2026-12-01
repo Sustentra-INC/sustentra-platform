@@ -334,7 +334,7 @@ export function DashboardScreen({
 /** A stage card in its read's place while it loads, or with its own error and Try again when the read failed. */
 function StageCardStatus({ name, icon, card }: { name: string; icon: ReactNode; card: CardState }) {
   return (
-    <div className="s1-stage-card s1-stage-card--pending" aria-busy={card.state === "loading"}>
+    <div className="s1-stage-card" aria-busy={card.state === "loading"}>
       <span className="s1-stage-card__top">
         <span className="s1-stage-card__name">{name}</span>
         <span className="s1-stage-card__icon-slot" aria-hidden>
@@ -525,7 +525,7 @@ function FocusCard({
     : "Up next";
   const title = item.uncounted ? item.text : (
     <>
-      <span className="s1-focus__n">{item.n}</span> <span>{item.text}</span>
+      <span>{item.n}</span> <span>{item.text}</span>
     </>
   );
   const primaryLabel = FOCUS_BUTTON_LABELS[item.key] ?? item.action;
@@ -556,7 +556,7 @@ function FocusCard({
             </span>
           </span>
         ) : (
-          <span className="s1-focus__doc-slot s1-focus__doc-stack" aria-hidden>
+          <span className="s1-focus__doc-slot" aria-hidden>
             <span className="s1-focus__doc-back" />
             <span className="s1-focus__doc-front">
               <span className="s1-focus__doc-line s1-focus__doc-line--title" style={{ width: "60%" }} />

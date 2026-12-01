@@ -290,7 +290,7 @@ export function SummaryDocumentReview({
   const facts = useMethodologyFacts({ engagementId, documentId, at, onError });
   if (!facts.ready) {
     return (
-      <section className="s1-content s1-xr s1-xr--doconly">
+      <section className="s1-content s1-xr">
         <button className="s1-linklike s1-backlink" type="button" onClick={onBack}>
           ‹ Back to {backLabel}
         </button>
