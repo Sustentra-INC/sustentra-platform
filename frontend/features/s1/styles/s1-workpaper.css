@@ -4725,6 +4725,7 @@ textarea.s1-mr-input { resize: vertical; line-height: var(--leading-body); }
 /* Methodology review on real data */
 .s1-mb { display: flex; flex-direction: column; gap: var(--sp-4); }
 .s1-mb-top { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4); justify-content: space-between; padding: var(--sp-2) var(--sp-1) 0; }
+.s1-mr-show { display: inline-flex; align-items: center; gap: var(--sp-2); }
 .s1-mb-top .s1-mr-card__title { font-size: var(--text-display); font-weight: var(--weight-bold); letter-spacing: var(--tracking-title); }
 .s1-mb-ai { font-size: var(--text-sm); color: var(--state-open-fg); }
 .s1-mb-confirm, .s1-mb-result, .s1-mb-notice { margin: 0; padding: var(--sp-3) var(--sp-4); border: var(--border-hairline); border-radius: var(--radius-card); background: var(--sf-card); font-size: var(--text-md); color: var(--ink); }

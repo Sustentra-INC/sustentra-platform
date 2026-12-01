@@ -1289,14 +1289,19 @@ export function BackendMethodologyReview({
           </InfoTip>
         </h2>
         <span className="s1-mr-muted">{pending} suggested, waiting for review</span>
-        <div className="s1-actlog__kinds" role="group" aria-label="Show">
-          <span className="s1-mr-muted">Show:</span>
-          {(["all", "review"] as const).map((key) => (
-            <button key={key} type="button" className={`s1-actlog__kind${show === key ? " is-on" : ""}`} aria-pressed={show === key} onClick={() => setShow(key)}>
-              {key === "all" ? "All" : "Needs review"}
-            </button>
-          ))}
-        </div>
+        <span className="s1-mr-show">
+          <span className="s1-mr-muted" aria-hidden>
+            Show:
+          </span>
+          {/* The shared segmented control (the Activity drawer's filter). */}
+          <span className="s1-ws-factabs s1-ws-factabs--seg" role="group" aria-label="Show">
+            {(["all", "review"] as const).map((key) => (
+              <button key={key} type="button" className={`s1-ws-factab${show === key ? " is-on" : ""}`} aria-pressed={show === key} onClick={() => setShow(key)}>
+                {key === "all" ? "All" : "Needs review"}
+              </button>
+            ))}
+          </span>
+        </span>
         <span className="s1-mr-actions">
           <button type="button" className="s1-button s1-button--pri" disabled={busy || prefilling || data.autoRead?.state === "reading" || aiOff !== null} onClick={() => setConfirming(true)}>
             {prefilling ? "Reading the reports…" : "Read the client's reports with Sustentra's AI"}
