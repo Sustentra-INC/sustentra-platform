@@ -1029,6 +1029,8 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       const next = withDemoGroupIds(requested, demoEngagement());
       setDemoEngagement(next);
       setEngagement(next);
+      // The inputs are the engagement's settings: a sign-off that depends on them may now be stale.
+      setSignoffsNudge((n) => n + 1);
       return;
     }
     const next = requested;
@@ -1036,6 +1038,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     takeAnswer(row);
     setEngagement(next);
     adoptSavedGroups(row);
+    setSignoffsNudge((n) => n + 1);
   }
 
   /** The server gives every vehicle group an id when it is first saved. Take the ids of the groups added since
