@@ -78,6 +78,7 @@ export function FacilityNumbersField({
         </ul>
       ) : null}
       <input
+        className="s1-input"
         aria-label={`Add ${field.singular.toLowerCase()} number`}
         placeholder={field.placeholder}
         value={draft}

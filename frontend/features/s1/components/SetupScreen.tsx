@@ -228,6 +228,7 @@ export function SetupScreen({
               <label className="s1-setup-field">
                 <span className="s1-field-label">Engagement name</span>
                 <input
+                  className="s1-input"
                   value={engagement.engagementName ?? ""}
                   maxLength={200}
                   onChange={(e) => set({ engagementName: e.target.value })}
@@ -235,7 +236,7 @@ export function SetupScreen({
               </label>
               <label className="s1-setup-field">
                 <span className="s1-field-label">Company name</span>
-                <input value={engagement.clientName} onChange={(e) => set({ clientName: e.target.value })} />
+                <input className="s1-input" value={engagement.clientName} onChange={(e) => set({ clientName: e.target.value })} />
               </label>
               <div className="s1-setup-field">
                 <span id="setup-rp-label" className="s1-field-label">Reporting period</span>
@@ -427,7 +428,7 @@ export function SetupScreen({
                           <IconBuilding size={18} />
                         </span>
                         <input
-                          className="s1-fac__name"
+                          className="s1-input s1-fac__name"
                           aria-label="Facility name"
                           value={f.name}
                           onChange={(e) => patchFacility(f.facilityId, { name: e.target.value })}
@@ -435,7 +436,7 @@ export function SetupScreen({
                         <div className="s1-fac__address-wrap">
                           <IconPin size={16} aria-hidden="true" />
                           <input
-                            className="s1-fac__address"
+                            className="s1-input s1-input--bare"
                             aria-label="Street address"
                             placeholder="e.g. 15 State Street, Albany, NY"
                             value={f.address ?? ""}
@@ -819,7 +820,7 @@ function PersonAvatar({ name, initial }: { name: string; initial?: string }) {
 function RemoveButton({ label, blockedReason, onRemove }: { label: string; blockedReason?: string; onRemove: () => void }) {
   return (
     <button
-      className="s1-setup-remove"
+      className="s1-button s1-button--icon"
       type="button"
       aria-label={label}
       aria-disabled={blockedReason ? true : undefined}
@@ -852,6 +853,7 @@ function MaterialityField({ stored, onSave, serverError }: { stored: string; onS
       <div className={`s1-setup-pct${invalid ? " is-invalid" : ""}`}>
         <input
           id="setup-materiality"
+          className="s1-input s1-input--bare"
           type="text"
           inputMode="decimal"
           value={shown}

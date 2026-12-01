@@ -432,7 +432,6 @@
   --eml-chip-fg: #6B2A80;          /* EML file type chip text (purple) */
   --chip-h-file: 24px;             /* file type chip height */
   --updlg-icon-tile: 44px;         /* upload modal header icon tile size */
-  --updlg-close-size: 38px;        /* upload modal close button size */
   --updlg-dz-icon: 64px;           /* upload modal drop zone icon tile size */
   --updlg-empty-bars-max: 240px;   /* upload modal empty state bars max width */
   --updlg-pad-x: 28px;             /* upload modal side padding; drop zone padding */
