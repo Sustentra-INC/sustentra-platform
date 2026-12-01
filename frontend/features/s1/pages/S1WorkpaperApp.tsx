@@ -138,7 +138,8 @@ import {
   getEvidenceActivity,
   getEvidenceTree,
   placementOfDocuments,
-  valueCountsOfDocuments,
+  requestRowsOf,
+  type RequestRows,
   type EvidenceTab,
   moveEvidenceDocument,
   setDocumentFacility,
@@ -163,7 +164,7 @@ import { SHOW_COVERAGE } from "../constants/features";
 import { awaitingReviewCount } from "../api/requestTree";
 import { demoRequestLayout, demoRequestTree, setDemoRequestLayout, setDemoRequests, type DemoRequestLayout } from "../demo-backend/requestsTree";
 import type { RequestThreads } from "../requests/threads";
-import { markReplaced, requestArrivals } from "../requests/arrivals";
+import { dismissArrivals, getArrivals, type ArrivalsResponse } from "../api/arrivals";
 import type { NoteThreads } from "../notes/notes";
 import type { SignOffs } from "../signoff/signoffs";
 import { SignOffContext, type SignOffContextValue } from "../components/SignOff";
@@ -254,7 +255,13 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   const [placementsError, setPlacementsError] = useState<string | null>(null);
   const [placementsRetry, setPlacementsRetry] = useState(0);
   // Live: each document's value counts from the Supporting documents tree, for the W-08 rows and banner.
-  const [treeValueCounts, setTreeValueCounts] = useState<Map<string, { values: number; toAccept: number }> | null>(null);
+  // What the tree says about documents from requests (fromRequest, valuesToAccept, superseded rows: requests.md).
+  const [requestRows, setRequestRows] = useState<RequestRows | null>(null);
+  // The "arrived from requests" banner, as the server lists it (requests.md, arrivals).
+  const [arrivals, setArrivals] = useState<ArrivalsResponse | null>(null);
+  // Bumped after a save or replace from Requests, an accept, Accept all or a finished read: the tree and the
+  // arrivals are read again (nothing is cleared here).
+  const [arrivalsNudge, setArrivalsNudge] = useState(0);
   // Bumped after Accept all saves: the tree is read again.
   const [treeNudge, setTreeNudge] = useState(0);
   const [auditIntents, setAuditIntents] = useState<SessionAuditEntry[]>([]);
@@ -267,6 +274,12 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   const [reviewValues, setReviewValues] = useState<ReviewValue[]>(
     dataMode === "backend" ? [] : persisted?.reviewValues ?? manufacturerValues
   );
+  // Changes when the server's from-request counts may have changed: a value decided (accept, correction, Accept all),
+  // a save or replace from Requests, a read that finished. The tree and the arrivals are read again on it.
+  const decisionsSignature = useMemo(() => reviewValues.map((v) => `${v.id}:${v.reviewState}`).join("|"), [reviewValues]);
+  const arrivalsKey = `${arrivalsNudge}:${treeNudge}:${decisionsSignature}`;
+  // The processing-runs poll's track(), for the read asked for after a save from Requests (set once it exists).
+  const trackRead = useRef<((run: ProcessingRunView) => void) | null>(null);
   const [isUploading, setIsUploading] = useState(false);
   const [uploadTasks, setUploadTasks] = useState<UploadTask[]>([]);
   // The batch of the upload in progress (several files dropped together): its progress table.
@@ -388,10 +401,6 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     () => persisted?.requestThreads ?? {}
   );
   const threadsHere = useMemo(() => requestThreads[engagement.engagementId] ?? {}, [requestThreads, engagement.engagementId]);
-  // Supporting documents' "arrived from requests" banner (W-08): the documents it was dismissed for.
-  // The demo saves this with its state; it shows again when a new document arrives.
-  // TODO(backend): remember the dismissal per user, see W-12. Live mode keeps it in this state only.
-  const [arrivalsDismissed, setArrivalsDismissed] = useState<Record<string, string[]>>(() => persisted?.arrivalsDismissed ?? {});
   // Internal notes on Methodology review and Verification (W-09), per engagement. The demo saves them with its state.
   // TODO(backend): store notes with their history per target, see W-12. Live mode keeps them in this state only.
   const [noteThreads, setNoteThreads] = useState<Record<string, NoteThreads>>(() => persisted?.notes ?? {});
@@ -420,7 +429,15 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             // The demo reads a saved file at once (its values come with it).
             startRead: undefined,
           }
-        : apiRequestThreads(engagement.engagementId),
+        : {
+            ...apiRequestThreads(engagement.engagementId),
+            // The read asked for after a save is followed like an upload's, so the banner learns when it is done.
+            startRead: (documentId: string) =>
+              requestRead(documentId).then((run) => {
+                trackRead.current?.(run);
+                return run;
+              }),
+          },
     [dataMode, engagement.engagementId]
   );
   const [awaitingReview, setAwaitingReview] = useState(0);
@@ -535,7 +552,6 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       requestLayouts,
       requestReplies,
       requestThreads,
-      arrivalsDismissed,
       notes: noteThreads,
       signOffs,
     });
@@ -553,7 +569,6 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     requestLayouts,
     requestReplies,
     requestThreads,
-    arrivalsDismissed,
     noteThreads,
     signOffs,
   ]);
@@ -710,6 +725,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
    *  produced once, then tell what failed. */
   function handleReadsFinished(runs: ProcessingRunView[]) {
     setAutoReadNudge((n) => n + 1); // a summary document that just finished reading starts the automatic read
+    setArrivalsNudge((n) => n + 1); // a document from a request that was being read now has values to accept
     const batch = uploadBatch.current;
     let problem: WorkspaceProblem | null = null;
     for (const run of runs) {
@@ -755,6 +771,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     onFinished: handleReadsFinished,
     onError: handleSessionEnded,
   });
+  trackRead.current = reads.track;
 
   // Sustentra's AI reads a summary document by itself after its upload: its rows say "Reading…" meanwhile.
   const autoRead = useAutoRead({ enabled: dataMode === "backend", engagementId: engagement.engagementId, nudge: autoReadNudge });
@@ -1768,7 +1785,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       .then((tree) => {
         if (!live) return;
         setPlacements(placementOfDocuments(tree));
-        setTreeValueCounts(valueCountsOfDocuments(tree));
+        setRequestRows(requestRowsOf(tree));
         setPlacementsError(null);
       })
       .catch((error: unknown) => {
@@ -1780,7 +1797,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     };
     // handleSessionEnded changes every render; the placements load when these change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dataMode, engagement.engagementId, evidenceSignature, documentDecisions, workspaceFields, placementsRetry, treeNudge]);
+  }, [dataMode, engagement.engagementId, evidenceSignature, documentDecisions, workspaceFields, placementsRetry, treeNudge, arrivalsKey]);
   const placementsReady = placements !== null && placementsError === null;
 
   /** Block 1 is decided by where a document sits, never by its type: reference documents carry no values to accept. */
@@ -1804,9 +1821,11 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   const reviewValuesView = useMemo(() => {
     // A card's latest request decides whether it is requested, in the session and after a reload.
     // Block 1 documents are reference only: none of their values is offered for review or counted.
-    const settled = markReplaced(withRequestsFromAsks(reviewValues, requests.asks), requestThreads[engagement.engagementId] ?? {}).filter(
-      (v) => placements?.get(v.documentId) !== "summary"
-    );
+    // A document replaced from Requests stays on record and opens read-only: the tree's superseded rows say which.
+    const supersededBy = new Map((requestRows?.superseded ?? []).map((r) => [r.document_id, r.supersededBy?.file_name ?? "a newer document"]));
+    const settled = withRequestsFromAsks(reviewValues, requests.asks)
+      .map((v) => (supersededBy.has(v.documentId) ? { ...v, withdrawn: true, withdrawnReason: `Superseded by ${supersededBy.get(v.documentId)}. Kept on record.` } : v))
+      .filter((v) => placements?.get(v.documentId) !== "summary");
     if (dataMode !== "backend") return settled;
     const byId = new Map(evidenceView.map((item) => [item.documentId, item]));
     return settled.map((value) => {
@@ -1821,18 +1840,54 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
         withdrawnReason: item.disposition === "withdrawn" ? "Document withdrawn; it is left out of the results." : value.withdrawnReason,
       };
     });
-  }, [dataMode, reviewValues, evidenceView, requests.asks, requestThreads, engagement.engagementId, placements]);
+  }, [dataMode, reviewValues, evidenceView, requests.asks, requestRows, placements]);
   // Demo: the demo backend's Accept all reads the values as the document view shows them. Set while rendering.
   if (dataMode === "fixture") setDemoReviewView(reviewValuesView);
-  const arrivals = useMemo(
-    () =>
-      requestArrivals(
-        requestThreads[engagement.engagementId] ?? {},
-        reviewValuesView,
-        dataMode === "backend" ? (treeValueCounts ?? new Map()) : undefined
-      ),
-    [requestThreads, engagement.engagementId, reviewValuesView, dataMode, treeValueCounts]
-  );
+  // The demo reads the tree's from-request rows from the demo backend (live, the placements read above gives them).
+  useEffect(() => {
+    if (dataMode !== "fixture" || !engagement.engagementId) return;
+    let live = true;
+    getEvidenceTree(engagement.engagementId)
+      .then((tree) => {
+        if (live) setRequestRows(requestRowsOf(tree));
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [dataMode, engagement.engagementId, arrivalsKey, evidenceSignature]);
+  // The banner: read when Supporting documents opens, and again after a save, replace, accept or finished read.
+  const evidenceOpen = activeView.name === "evidence";
+  useEffect(() => {
+    if (!evidenceOpen || !engagement.engagementId || (dataMode !== "fixture" && dataMode !== "backend")) return;
+    let live = true;
+    const id = engagement.engagementId;
+    getArrivals(id)
+      .then((answer) => {
+        if (live && stillOpen(id)) setArrivals(answer);
+      })
+      .catch((error: unknown) => {
+        if (live) handleSessionEnded(error);
+      });
+    return () => {
+      live = false;
+    };
+    // handleSessionEnded and stillOpen change every render; the arrivals load when these change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dataMode, evidenceOpen, engagement.engagementId, arrivalsKey]);
+  async function dismissArrivalBanner() {
+    const id = engagement.engagementId;
+    const { dismissed_at } = await dismissArrivals(id);
+    if (!stillOpen(id)) return;
+    // Hidden from the server's answer; the red dots are the tree's and stay.
+    setArrivals((cur) => {
+      if (!cur) return cur;
+      const left = cur.arrivals.filter((a) => a.at > dismissed_at);
+      return { arrivals: left, count: left.length, dismissed_at };
+    });
+    // The demo keeps the dismissal with its state, so it survives a reload.
+    if (dataMode === "fixture") setRequestReplies(demoRepliesSnapshot());
+  }
   const backendCoverage = useBackendCoverage(
     engagement.engagementId,
     // Coverage is read only while it is shown (SHOW_COVERAGE).
@@ -2139,8 +2194,9 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             onOpenSetup={() => setActiveView({ name: "setup" })}
             onOpenMethodology={() => setActiveView({ name: "methodology" })}
             arrivals={arrivals}
-            arrivalsDismissed={arrivalsDismissed[engagement.engagementId] ?? []}
-            onDismissArrivals={(ids) => setArrivalsDismissed((cur) => ({ ...cur, [engagement.engagementId]: ids }))}
+            requestRows={requestRows}
+            onDismissArrivals={dismissArrivalBanner}
+            refreshKey={arrivalsKey}
             tree={
               STAGING_SCREENS
                 ? {
@@ -2310,7 +2366,10 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
               preview: (documentId) => previewAcceptAll(engagement.engagementId, documentId),
               accept: (documentId, expectedCount) => postAcceptAll(engagement.engagementId, documentId, expectedCount),
             }}
-            onAcceptedAll={() => setTreeNudge((n) => n + 1)}
+            onAcceptedAll={() => {
+              setTreeNudge((n) => n + 1);
+              setArrivalsNudge((n) => n + 1);
+            }}
             onPersistReject={
               dataMode === "backend"
                 ? async (value, reason) => {

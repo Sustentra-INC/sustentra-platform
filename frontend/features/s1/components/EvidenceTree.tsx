@@ -29,6 +29,7 @@ import {
   type TreeLevel2,
   type TreeLineNode,
   type TreeScope,
+  waitingFromRequest,
 } from "../api/evidenceTree";
 import { ApiError } from "../../../lib/api";
 import { getMethodologyReview } from "../api/methodologyReview";
@@ -41,7 +42,6 @@ import { ActionMenu } from "./ActionMenu";
 import { AiFacilityNote } from "./AiFacilityNote";
 import { ContainerStateSurface } from "./ContainerStateSurface";
 import { Dialog } from "./Dialog";
-import type { RequestArrival } from "../requests/arrivals";
 import { ArrivalAction, ArrivalMeta, NewDot, SupersededMeta, valuesText as arrivalValuesText } from "./RequestArrivals";
 
 /**
@@ -110,8 +110,6 @@ export interface EvidenceTreeProps {
   /** Gives the app a chance to handle an ended session; true when it did. */
   onError?: (error: unknown) => boolean;
   writesEnabled: boolean;
-  /** Documents saved or replaced from Requests (W-08): their rows, the rows they replaced, and the red dots. */
-  arrivals?: RequestArrival[];
 }
 
 type Dialog =
@@ -267,8 +265,6 @@ export function EvidenceTree(props: EvidenceTreeProps) {
     }
     return { scopes, categories };
   }, [tree]);
-  const arrivals = props.arrivals;
-  const arrivalOf = useMemo(() => new Map((arrivals ?? []).map((a) => [a.documentId, a])), [arrivals]);
 
   // While the tree loads, or cannot be read, the page still offers the view switch (the other grouping needs no tree).
   const bareBar = tab === "supporting" && props.viewSwitch ? <div className="s1-et-bar">{props.viewSwitch}</div> : null;
@@ -315,16 +311,8 @@ export function EvidenceTree(props: EvidenceTreeProps) {
     props.onFacilityChange(next);
   }
 
-  /** A from-request document with values still waiting: its row stands out, its folders carry a red dot. */
-  const waitingArrival = (documentId: string) => {
-    const a = arrivalOf.get(documentId);
-    return a && a.waiting > 0 ? a : null;
-  };
-  const anyWaiting = (docs: TreeDocRow[]) => docs.some((d) => waitingArrival(d.document_id));
-  const lineWaiting = (node: TreeLineNode) => anyWaiting(node.documents);
-  const level2Waiting = (l2: TreeLevel2) => l2.lines.some(lineWaiting);
-  const categoryWaiting = (c: TreeCategory) => c.level2s.some(level2Waiting) || anyWaiting(c.general?.documents ?? []);
-  const scopeWaiting = (s: TreeScope) => s.categories.some(categoryWaiting);
+  /** The red dot: values still waiting on documents from requests under a node, as the server rolls them up. */
+  const dotOf = (pending: number | undefined) => (pending ?? 0) > 0;
 
   function placeLabel(key: string): string {
     if (isGeneralKey(key)) {
@@ -423,7 +411,8 @@ export function EvidenceTree(props: EvidenceTreeProps) {
       />
     );
 
-    const arrival = waitingArrival(doc.document_id);
+    // A from-request document whose values still wait (the row's own fields: fromRequest, valuesToAccept).
+    const arrival = waitingFromRequest(doc) ? doc : null;
     return (
       <div key={id} className={`s1-et-doc${section === BLOCK_SUMMARY ? " s1-et-doc--summary" : " s1-et-doc--tagged"}${arrival ? " s1-et-doc--new" : ""}`}>
         {/* The demo's file-type tag: a look only, hidden from assistive tech (the name says the type). */}
@@ -434,7 +423,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
           {doc.file_name}
         </button>
         <span className="s1-et-doc__meta">
-          {arrival ? <ArrivalMeta arrival={arrival} /> : null}
+          {arrival ? <ArrivalMeta from={arrival.fromRequest} /> : null}
           {period ? <span>{period}</span> : null}
           {/* Under a facility's own line the facility is already named by the line. */}
           {doc.facility_name && !(lineMap.get(section)?.facility_id && lineMap.get(section)?.facility_id === doc.facility_id) ? (
@@ -496,7 +485,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
           ))}
         </span>
         {arrival ? (
-          <ArrivalAction arrival={arrival} onReview={() => props.onOpenExtraction(doc.document_id)} />
+          <ArrivalAction waiting={arrival.valuesToAccept ?? 0} onReview={() => props.onOpenExtraction(doc.document_id)} />
         ) : (
           <span className="s1-et-doc__vals">{docValues(doc, section)}</span>
         )}
@@ -505,38 +494,42 @@ export function EvidenceTree(props: EvidenceTreeProps) {
     );
   }
 
-  /** The document a from-request document replaced, right under it: struck through, read-only, out of the counts. */
-  function supersededRow(arrival: RequestArrival, section: string) {
-    const ext = fileExt(arrival.oldFile ?? "");
+  /** The document a from-request document replaced, right under it: struck through, read-only, out of the counts
+   *  (the tree's superseded row). */
+  function supersededRow(row: TreeDocRow, section: string) {
+    const ext = fileExt(row.file_name);
     const line = inScopeTree(section);
     return (
-      <div key={`${section}|superseded|${arrival.oldDocumentId}`} className={`s1-et-doc s1-et-doc--superseded${line ? " s1-et-doc--line" : ""}`}>
+      <div key={`${section}|superseded|${row.document_id}`} className={`s1-et-doc s1-et-doc--superseded${line ? " s1-et-doc--line" : ""}`}>
         <span className={line ? "s1-et-doc__file" : "s1-et-doc__meta"}>
           {line ? <span aria-hidden className={`s1-et-doc-tag s1-batch__tag--${ext}`}>{ext.toUpperCase()}</span> : null}
-          <button className="s1-doc-link s1-arrival__old" type="button" onClick={() => props.onOpenExtraction(arrival.oldDocumentId!)}>
-            {arrival.oldFile}
+          <button className="s1-doc-link s1-arrival__old" type="button" onClick={() => props.onOpenExtraction(row.document_id)}>
+            {row.file_name}
           </button>
           <SupersededMeta />
         </span>
         {line ? null : <span />}
-        <span className={line ? "s1-et-doc__status" : "s1-et-doc__vals"}>{arrivalValuesText(arrival.oldValues)}</span>
+        <span className={line ? "s1-et-doc__status" : "s1-et-doc__vals"}>{arrivalValuesText(row.values)}</span>
         <span />
       </div>
     );
   }
 
-  function docList(docs: TreeDocRow[], section: string) {
+  function docList(docs: TreeDocRow[], section: string, superseded: TreeDocRow[] = []) {
     // A group of more than 100 documents draws only the rows near the screen.
-    // A document saved or replaced from Requests keeps the one it replaced right under it (W-08).
+    // A document that replaced another from Requests keeps the one it replaced right under it (the tree's
+    // superseded rows, each naming the document that replaced it).
+    const under = new Map<string, TreeDocRow[]>();
+    for (const old of superseded) if (old.supersededBy) under.set(old.supersededBy.document_id, [...(under.get(old.supersededBy.document_id) ?? []), old]);
     return (
       <WindowedDocs
         docs={docs}
         renderRow={(d) => {
-          const arrival = arrivalOf.get(d.document_id);
-          return arrival?.oldDocumentId && arrival.oldFile ? (
+          const olds = under.get(d.document_id);
+          return olds?.length ? (
             <Fragment key={`${section}|${d.document_id}|pair`}>
               {docRow(d, section)}
-              {supersededRow(arrival, section)}
+              {olds.map((old) => supersededRow(old, section))}
             </Fragment>
           ) : (
             docRow(d, section)
@@ -558,7 +551,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
         open={isOpen(id)}
         onToggle={toggle}
         title={line.label}
-        dot={lineWaiting(node)}
+        dot={dotOf(node.pendingFromRequests)}
         tag={line.created_by_user ? addedByText(line.created_by_name, line.created_at) : undefined}
         // Under a locked category the category's own row says it: no count, bar or % here.
         counts={locked ? undefined : node.counts}
@@ -588,7 +581,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
           </>
         }
       >
-        {node.documents.length ? docList(node.documents, line.key) : <p className="s1-et-none">No documents on this line yet.</p>}
+        {node.documents.length ? docList(node.documents, line.key, node.supersededDocuments) : <p className="s1-et-none">No documents on this line yet.</p>}
       </Fold>
     );
   }
@@ -605,7 +598,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
         open={isOpen(id)}
         onToggle={toggle}
         title={l2.label}
-        dot={level2Waiting(l2)}
+        dot={dotOf(l2.pendingFromRequests)}
         tag={l2.created_by_user ? createdByText(l2.created_by_name, l2.created_at) : undefined}
         counts={category.locked ? undefined : l2.counts}
         actions={
@@ -647,7 +640,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
         open={isOpen(id)}
         onToggle={toggle}
         title={category.label}
-        dot={categoryWaiting(category)}
+        dot={dotOf(category.pendingFromRequests)}
         counts={category.counts}
         locked={category.locked}
       >
@@ -698,11 +691,11 @@ export function EvidenceTree(props: EvidenceTreeProps) {
                 ) : null
               }
             >
-              {inside.length ? docList(inside, BLOCK_SUMMARY) : <p className="s1-et-none">This folder is empty.</p>}
+              {inside.length ? docList(inside, BLOCK_SUMMARY, tree?.blocks.summary_superseded) : <p className="s1-et-none">This folder is empty.</p>}
             </Fold>
           );
         })}
-        {loose.length ? docList(loose, BLOCK_SUMMARY) : null}
+        {loose.length ? docList(loose, BLOCK_SUMMARY, tree?.blocks.summary_superseded) : null}
       </>
     );
   }
@@ -725,10 +718,10 @@ export function EvidenceTree(props: EvidenceTreeProps) {
         onToggle={toggle}
         title={general.label}
         subtitle={general.feedsCalculation ? undefined : GENERAL_NO_CALCULATION}
-        dot={anyWaiting(docs)}
+        dot={dotOf(general.pendingFromRequests)}
         counts={category.locked ? undefined : general.counts}
       >
-        {docs.length ? docList(docs, general.key) : <p className="s1-et-none">No documents in this folder yet.</p>}
+        {docs.length ? docList(docs, general.key, general.supersededDocuments) : <p className="s1-et-none">No documents in this folder yet.</p>}
       </Fold>
     );
   }
@@ -832,7 +825,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
           open={isOpen("b:summary")}
           onToggle={toggle}
           title="Summary documents and workbook"
-          dot={anyWaiting(summary)}
+          dot={dotOf(tree.blocks.summary_pendingFromRequests)}
           tag="Company-prepared, not source evidence"
           counts={tree.blocks.summary_counts}
           countOnly
@@ -880,7 +873,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
           {visibleScopes.map((scope) => {
             const id = `scope:${scope.scope}`;
             return (
-              <Fold key={id} id={id} depth={1} open={isOpen(id)} onToggle={toggle} title={scope.label} dot={scopeWaiting(scope)} counts={scope.counts}>
+              <Fold key={id} id={id} depth={1} open={isOpen(id)} onToggle={toggle} title={scope.label} dot={dotOf(scope.pendingFromRequests)} counts={scope.counts}>
                 {scope.categories.map((c) => categoryNode(scope, c))}
               </Fold>
             );
@@ -893,10 +886,10 @@ export function EvidenceTree(props: EvidenceTreeProps) {
               onToggle={toggle}
               title="Unassigned supporting evidence"
               subtitle="Not yet on a calculation line"
-              dot={anyWaiting(supporting.unassigned)}
+              dot={dotOf(supporting.unassigned_pendingFromRequests)}
               counts={supporting.unassigned_counts}
             >
-              {supporting.unassigned.length ? docList(supporting.unassigned, SUPPORTING_UNASSIGNED) : <p className="s1-et-none">Nothing here.</p>}
+              {supporting.unassigned.length ? docList(supporting.unassigned, SUPPORTING_UNASSIGNED, supporting.unassigned_superseded) : <p className="s1-et-none">Nothing here.</p>}
             </Fold>
           ) : null}
         </section>
@@ -912,12 +905,13 @@ export function EvidenceTree(props: EvidenceTreeProps) {
           onToggle={toggle}
           title="Unassigned documents"
           subtitle="System could not identify these"
+          dot={dotOf(tree.blocks.unassigned_pendingFromRequests)}
           counts={tree.blocks.unassigned_counts}
           countOnly
           className="s1-et-node--uncard"
           icon={<IconTag size={17} />}
         >
-          {unassigned.length ? docList(unassigned, BLOCK_UNASSIGNED) : <p className="s1-et-none">Nothing here.</p>}
+          {unassigned.length ? docList(unassigned, BLOCK_UNASSIGNED, tree.blocks.unassigned_superseded) : <p className="s1-et-none">Nothing here.</p>}
         </Fold>
       ) : null}
 

@@ -2,7 +2,7 @@
 
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 
-import { formatSavedAt } from "../requests/arrivals";
+import { formatSavedAt } from "../utils/formatSavedAt";
 import { cancel, sign, signOffOf, type Signer, type SignOffs, type SignOffTarget } from "../signoff/signoffs";
 import { IconCheck, IconClose } from "./icons";
 import { StateIndicator } from "./StateIndicator";

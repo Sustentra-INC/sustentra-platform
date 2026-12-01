@@ -6,6 +6,7 @@
 import type { EngagementConfig } from "../types/engagement";
 import type { DocumentDecision, EvidenceItem } from "../types/evidence";
 import type { ReviewValue } from "../types/review";
+import type { TreeFromRequest } from "../api/evidenceTree";
 
 let engagement: EngagementConfig | null = null;
 const decisions = new Map<string, DocumentDecision>();
@@ -68,4 +69,29 @@ export function setDemoReviewView(values: ReviewValue[] | null): void {
 
 export function demoReviewView(): ReviewValue[] | null {
   return reviewView;
+}
+
+/**
+ * Documents saved or replaced from a request's reply (W-07), by document id: the tree's `fromRequest` and the
+ * arrivals' source. The request threads module writes it whenever a file is placed (and when its state is read back).
+ */
+let fromRequests = new Map<string, TreeFromRequest & { fileName: string; folderPath: string[]; byUserId: string }>();
+
+export function setDemoFromRequests(next: typeof fromRequests): void {
+  fromRequests = next;
+}
+
+export function demoFromRequests(): ReadonlyMap<string, TreeFromRequest & { fileName: string; folderPath: string[]; byUserId: string }> {
+  return fromRequests;
+}
+
+/** When this user last dismissed the "arrived from requests" banner (the demo has one user). */
+let arrivalsDismissedAt: string | null = null;
+
+export function setDemoArrivalsDismissedAt(at: string | null): void {
+  arrivalsDismissedAt = at;
+}
+
+export function demoArrivalsDismissedAt(): string | null {
+  return arrivalsDismissedAt;
 }

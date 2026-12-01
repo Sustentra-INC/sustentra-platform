@@ -3,7 +3,7 @@
 import { createContext, useContext, useState, type KeyboardEvent } from "react";
 
 import { addNote, deleteNote, editNote, isAuthor, visibleNotes, type Note, type NoteAuthor, type NoteTarget, type NoteThreads } from "../notes/notes";
-import { formatSavedAt } from "../requests/arrivals";
+import { formatSavedAt } from "../utils/formatSavedAt";
 import { avatarTone } from "../utils/personAvatar";
 import { AnchoredPopover } from "./AnchoredPopover";
 import { CountBadge } from "./CountBadge";

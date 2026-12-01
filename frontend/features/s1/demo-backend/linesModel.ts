@@ -130,7 +130,14 @@ export interface ModelRecord {
   flags: string[];
 }
 
-export interface SetAside { document_id: string; file_name: string; reason: string }
+export interface SetAside {
+  document_id: string;
+  file_name: string;
+  reason: string;
+  superseded_by?: { document_id: string; file_name: string };
+  /** A superseded document's own row parts (the tree keeps it on record where its replacement sits). */
+  kept?: { values: number; accepted: number; facilityId: string | null; start: string | null; end: string | null; processingStatus: string; detectedType: string | null };
+}
 
 const FAC_CODE: Record<string, string> = { "facility-tualatin": "tualatin", "facility-kent": "kent", "facility-modesto": "modesto" };
 const GAS_ACCOUNT: Record<string, string> = { tualatin: "WG-30418-2", kent: "GRG-77120", modesto: "SGP-5521-09" };
@@ -195,7 +202,17 @@ export function buildRecords(facilities: FacilityOption[]): Built {
     }
     const newer = doc.relationships.find((r) => r.kind === "superseded_by")?.otherDocumentId ?? supersededBy.get(doc.documentId);
     if (newer) {
-      setAside.push({ document_id: doc.documentId, file_name: doc.filename, reason: `Superseded by ${fileOf.get(newer) ?? newer}.` });
+      const live = (byDoc.get(doc.documentId) ?? []).filter((v) => !v.withdrawn);
+      setAside.push({
+        document_id: doc.documentId, file_name: doc.filename, reason: `Superseded by ${fileOf.get(newer) ?? newer}.`,
+        superseded_by: { document_id: newer, file_name: fileOf.get(newer) ?? newer },
+        kept: {
+          values: valueCards(live).length || doc.fieldsExtracted,
+          accepted: valueCards(live.filter((v) => v.reviewState === "accepted" || v.reviewState === "corrected")).length,
+          facilityId: doc.facilityId ?? null, start: doc.periodStart ?? null, end: doc.periodEnd ?? null,
+          processingStatus: doc.processingState, detectedType: doc.detectedType,
+        },
+      });
       continue;
     }
     if (doc.documentId === "DOC-DUPE-B") {

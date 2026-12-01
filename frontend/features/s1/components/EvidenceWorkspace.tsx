@@ -27,7 +27,8 @@ import { UPLOAD_PICKER_ACCEPT } from "../constants/uploads";
 import { pickFromDrop, pickFromFileList, type UploadPick } from "../utils/uploadSources";
 import { andThen, NOT_SAVED_TITLE, problemText, settle, useStillOpen, type MaybePromise } from "../requests/maybePromise";
 import type { AskDraft } from "../requests/requestsStore";
-import { bannerArrivals, replacedBy, type RequestArrival } from "../requests/arrivals";
+import type { ArrivalsResponse } from "../api/arrivals";
+import { waitingFromRequest, type RequestRows, type TreeDocRow } from "../api/evidenceTree";
 import { ArrivalAction, ArrivalBanner, ArrivalMeta, NewDot, SupersededMeta, valuesText } from "./RequestArrivals";
 
 /**
@@ -120,11 +121,14 @@ interface EvidenceWorkspaceProps {
   demoState?: ContainerState;
   auditIntents?: SessionAuditEntry[];
   onAuditIntent?: (intent: SessionAuditEntry) => void;
-  /** Documents saved or replaced from Requests (W-08): the banner, their rows and the rows they replaced. */
-  arrivals?: RequestArrival[];
-  /** The documents the banner was dismissed for; it shows again when another one arrives. */
-  arrivalsDismissed?: string[];
-  onDismissArrivals?: (documentIds: string[]) => void;
+  /** Documents saved or replaced from Requests (W-08): the server's arrivals, for the banner. */
+  arrivals?: ArrivalsResponse | null;
+  /** The tree's rows (fromRequest, valuesToAccept) and superseded rows, for the rows of the By document type view. */
+  requestRows?: RequestRows | null;
+  /** Hides the banner for this user (POST …/evidence/arrivals/dismiss). */
+  onDismissArrivals?: () => MaybePromise<void>;
+  /** Changes when the server's counts may have changed (an accept, a save from Requests): the tree is read again. */
+  refreshKey?: string;
   /** Backend mode: shows the calculation-line tree instead of the grouping by document type. */
   tree?: Pick<
     EvidenceTreeProps,
@@ -161,9 +165,10 @@ export function EvidenceWorkspace({
   demoState,
   auditIntents = [],
   onAuditIntent,
-  arrivals = [],
-  arrivalsDismissed = [],
+  arrivals = null,
+  requestRows = null,
   onDismissArrivals,
+  refreshKey = "",
   tree,
 }: EvidenceWorkspaceProps) {
   // Evidence data lives in app state (via onEvidenceChange); filters/menus below
@@ -224,9 +229,19 @@ export function EvidenceWorkspace({
   }
 
   // A document a from-request document replaced shows under it, and no longer counts.
-  const replaced = useMemo(() => replacedBy(arrivals), [arrivals]);
-  const arrivalOf = useMemo(() => new Map(arrivals.map((a) => [a.documentId, a])), [arrivals]);
-  const banner = bannerArrivals(arrivals, arrivalsDismissed);
+  // Everything about documents from requests is the server's: the tree's rows and superseded rows, the arrivals.
+  const replaced = useMemo(() => new Set((requestRows?.superseded ?? []).map((r) => r.document_id)), [requestRows]);
+  const supersededUnder = useMemo(() => {
+    const map = new Map<string, TreeDocRow[]>();
+    for (const old of requestRows?.superseded ?? []) if (old.supersededBy) map.set(old.supersededBy.document_id, [...(map.get(old.supersededBy.document_id) ?? []), old]);
+    return map;
+  }, [requestRows]);
+  const waitingRow = (documentId: string) => {
+    const row = requestRows?.rows.get(documentId);
+    return waitingFromRequest(row) ? row : null;
+  };
+  const [dismissing, setDismissing] = useState(false);
+  const replacedFile = (documentId: string) => requestRows?.superseded.find((r) => r.supersededBy?.document_id === documentId)?.file_name ?? null;
   const active = useMemo(() => items.filter((i) => i.disposition === "active" && !replaced.has(i.documentId)), [items, replaced]);
 
   // --- counts (withdrawn rows are out of every count) ---
@@ -284,8 +299,8 @@ export function EvidenceWorkspace({
   const groups = useMemo(() => groupByType(filtered), [filtered]);
   const hasFilter = facilityFilter !== null || headerFilter !== null;
   const treeReloadKey = useMemo(
-    () => items.map((i) => `${i.documentId}:${i.processingState}:${i.disposition}`).join("|"),
-    [items]
+    () => `${items.map((i) => `${i.documentId}:${i.processingState}:${i.disposition}`).join("|")}#${refreshKey}`,
+    [items, refreshKey]
   );
   const activeCount = active.length;
 
@@ -448,9 +463,23 @@ export function EvidenceWorkspace({
       />
 
       <ArrivalBanner
-        arrivals={banner}
+        arrivals={arrivals?.arrivals ?? []}
+        count={arrivals?.count ?? 0}
+        replacedFile={replacedFile}
+        dismissing={dismissing}
         onReview={onOpenExtraction}
-        onDismiss={() => onDismissArrivals?.(arrivals.map((a) => a.documentId))}
+        onDismiss={() => {
+          if (!onDismissArrivals) return;
+          setDismissing(true);
+          settle(
+            onDismissArrivals,
+            () => setDismissing(false),
+            (error) => {
+              setDismissing(false);
+              flash(problemText(error));
+            }
+          );
+        }}
       />
 
       {backendError ? (
@@ -521,7 +550,6 @@ export function EvidenceWorkspace({
               onOpenSetup={onOpenSetup}
               onOpenMethodology={onOpenMethodology}
               writesEnabled={writesEnabled}
-              arrivals={arrivals}
             />
           ) : showFilteredEmpty ? (
             <div className="s1-ws-empty" role="status">
@@ -563,7 +591,7 @@ export function EvidenceWorkspace({
                       </button>
                       <span className="s1-ws-gr__type">
                         {group.type}
-                        {group.items.some((i) => (arrivalOf.get(i.documentId)?.waiting ?? 0) > 0) ? <NewDot /> : null}
+                        {group.items.some((i) => waitingRow(i.documentId)) ? <NewDot /> : null}
                         {prepared ? <span className="s1-ws-gr__tag">Inventory, not source evidence</span> : null}
                       </span>
                       <span className="s1-ws-gr__n">
@@ -609,7 +637,7 @@ export function EvidenceWorkspace({
                               <Fragment key={item.documentId}>
                                 <WorkspaceRow
                                   item={item}
-                                  arrival={(arrivalOf.get(item.documentId)?.waiting ?? 0) > 0 ? arrivalOf.get(item.documentId)! : null}
+                                  arrival={waitingRow(item.documentId)}
                                   items={items}
                                   asks={asks}
                                   engagement={engagement}
@@ -642,13 +670,14 @@ export function EvidenceWorkspace({
                                   onWithdraw={() => withdraw(item.documentId)}
                                   onReinstate={() => reinstate(item.documentId)}
                                 />
-                                {arrivalOf.get(item.documentId)?.oldDocumentId ? (
+                                {(supersededUnder.get(item.documentId) ?? []).map((old) => (
                                   <SupersededRow
-                                    arrival={arrivalOf.get(item.documentId)!}
-                                    old={items.find((i) => i.documentId === arrivalOf.get(item.documentId)!.oldDocumentId)}
+                                    key={old.document_id}
+                                    row={old}
+                                    old={items.find((i) => i.documentId === old.document_id)}
                                     onOpenExtraction={onOpenExtraction}
                                   />
-                                ) : null}
+                                ))}
                                 {noteFor === item.documentId ? (
                                   <tr className="s1-history-row">
                                     <td colSpan={5}>
@@ -852,8 +881,8 @@ function FacilityTab({ label, n, on, onClick }: { label: string; n: number; on: 
 
 function WorkspaceRow(props: {
   item: EvidenceItem;
-  /** A from-request document with values waiting (W-08). */
-  arrival?: RequestArrival | null;
+  /** A from-request document with values waiting (W-08): its tree row (fromRequest, valuesToAccept). */
+  arrival?: (TreeDocRow & { fromRequest: NonNullable<TreeDocRow["fromRequest"]> }) | null;
   items: EvidenceItem[];
   asks: Ask[];
   engagement: EngagementConfig;
@@ -905,7 +934,7 @@ function WorkspaceRow(props: {
               {item.filename}
             </button>
             <div className="s1-ws-docmeta">
-              {props.arrival ? <ArrivalMeta arrival={props.arrival} /> : null}
+              {props.arrival ? <ArrivalMeta from={props.arrival.fromRequest} /> : null}
               {period ? <span>{period}</span> : null}
               {notes.length ? (
                 <button className="s1-ws-marker" type="button" onClick={props.onToggleExpand} title={notes[notes.length - 1].text}>
@@ -986,7 +1015,7 @@ function WorkspaceRow(props: {
       {/* Status: processing state, plus amber "Outside period" pill when extracted but dated outside year */}
       <td>
         {props.arrival ? (
-          <ArrivalAction arrival={props.arrival} onReview={() => props.onOpenExtraction(item.documentId)} />
+          <ArrivalAction waiting={props.arrival.valuesToAccept ?? 0} onReview={() => props.onOpenExtraction(item.documentId)} />
         ) : (
           <>
             <span className={`s1-state s1-state--${proc.role}`}>{proc.label}</span>
@@ -1038,16 +1067,16 @@ function WorkspaceRow(props: {
 }
 
 /** The document a from-request document replaced, right under it: struck through, kept on record, read-only. */
-function SupersededRow({ arrival, old, onOpenExtraction }: { arrival: RequestArrival; old: EvidenceItem | undefined; onOpenExtraction: (id: string) => void }) {
-  const ext = fileExt(arrival.oldFile ?? "");
+function SupersededRow({ row, old, onOpenExtraction }: { row: TreeDocRow; old: EvidenceItem | undefined; onOpenExtraction: (id: string) => void }) {
+  const ext = fileExt(row.file_name);
   return (
     <tr className="s1-ws-row--superseded">
       <td>
         <div className="s1-ws-doc-cell">
           <span className={`s1-ws-doc-tag s1-ws-doc-tag--${ext}`} aria-hidden>{ext.toUpperCase()}</span>
           <div className="s1-ws-doc-info">
-            <button className="s1-doc-link s1-ws-doc-name s1-arrival__old" type="button" onClick={() => onOpenExtraction(arrival.oldDocumentId!)}>
-              {arrival.oldFile}
+            <button className="s1-doc-link s1-ws-doc-name s1-arrival__old" type="button" onClick={() => onOpenExtraction(row.document_id)}>
+              {row.file_name}
             </button>
             <div className="s1-ws-docmeta">
               <SupersededMeta />
@@ -1057,7 +1086,7 @@ function SupersededRow({ arrival, old, onOpenExtraction }: { arrival: RequestArr
       </td>
       <td>{old ? <FacilityCell item={old} /> : null}</td>
       <td>{old?.detectedType ?? null}</td>
-      <td className="s1-arrival__by">{valuesText(arrival.oldValues)}</td>
+      <td className="s1-arrival__by">{valuesText(row.values)}</td>
       <td />
     </tr>
   );

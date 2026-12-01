@@ -12,7 +12,7 @@ import { ATTACH_MAX_BYTES, ATTACH_TYPES } from "../requests/threads";
 import { fileBlob, keepFile, pdfPageCount } from "../requests/threadFiles";
 import { buildTree } from "./evidenceTree";
 import { engagementNow } from "./linesModel";
-import { saveDemoDecision, setDemoEngagement } from "./state";
+import { demoArrivalsDismissedAt, saveDemoDecision, setDemoArrivalsDismissedAt, setDemoEngagement, setDemoFromRequests } from "./state";
 import type { Ask } from "../types/requests";
 import { DEMO_ACTOR } from "./methodologyData";
 import { demoAsks, demoRequestNodePath, demoTreeRequest } from "./requestsTree";
@@ -42,12 +42,30 @@ const byKey = new Map<string, Reply>();
 interface Placed {
   call: string;
   answer: FiledAnswer;
+  /** When and by whom (the tree's `fromRequest`); absent on a copy saved before S-08. */
+  at?: string;
+  by?: string;
 }
 let placed: Record<string, Placed> = {};
 
-/** The demo's replies and placed files, for the demo's saved state; a saved copy is read back once on start. */
-export function demoRepliesSnapshot(): { replies: Record<string, Reply[]>; placed: Record<string, Placed> } {
-  return { replies, placed };
+/** The placed files as the tree and the arrivals read them (`fromRequest`), by document id. */
+function publishPlaced(): void {
+  const out = new Map<string, Parameters<typeof setDemoFromRequests>[0] extends Map<string, infer V> ? V : never>();
+  for (const [id, p] of Object.entries(placed)) {
+    const [askId, replyId, fileId] = id.split("|");
+    const file = repliesOf(askId).find((r) => r.id === replyId)?.files.find((f) => f.id === fileId);
+    out.set(p.answer.document_id, {
+      by: p.by ?? DEMO_ACTOR.name, at: p.at ?? new Date(0).toISOString(), action: p.answer.action, askId, replyId, fileId,
+      replacedDocumentId: p.answer.replaced_document_id ?? null,
+      fileName: p.answer.document.file_name ?? file?.name ?? p.answer.document_id, folderPath: p.answer.folder_path, byUserId: DEMO_USER_ID,
+    });
+  }
+  setDemoFromRequests(out);
+}
+
+/** The demo's replies, placed files and banner dismissal, for the demo's saved state; read back once on start. */
+export function demoRepliesSnapshot(): { replies: Record<string, Reply[]>; placed: Record<string, Placed>; arrivalsDismissedAt: string | null } {
+  return { replies, placed, arrivalsDismissedAt: demoArrivalsDismissedAt() };
 }
 
 export function setDemoReplies(saved: unknown): void {
@@ -56,6 +74,9 @@ export function setDemoReplies(saved: unknown): void {
   const ok = list && typeof list === "object" && Object.values(list as object).every((l) => Array.isArray(l));
   replies = ok ? { ...(list as Record<string, Reply[]>) } : seed();
   placed = ok && s?.placed && typeof s.placed === "object" ? { ...(s.placed as Record<string, Placed>) } : {};
+  const dismissed = ok ? (s as { arrivalsDismissedAt?: unknown }).arrivalsDismissedAt : null;
+  setDemoArrivalsDismissedAt(typeof dismissed === "string" ? dismissed : null);
+  publishPlaced();
 }
 
 /** One request's thread, as the route answers it (synchronous: the demo's screens draw it at once). */
@@ -281,7 +302,8 @@ export const requestThreadRoutes: DemoRoute[] = [
         already_saved: false, action: "saved", folder_key: folder_key!, folder_path: path,
         ...(created ? { created_folder: { id: created.id, name: created.name } } : {}),
       };
-      placed = { ...placed, [id]: { call, answer } };
+      placed = { ...placed, [id]: { call, answer, at: new Date().toISOString(), by: DEMO_ACTOR.name } };
+      publishPlaced();
       systemLine(params.ask, `Saved to ${path.join(" › ")} by ${DEMO_ACTOR.name}`);
       return answer;
     },
@@ -310,7 +332,8 @@ export const requestThreadRoutes: DemoRoute[] = [
         already_saved: false, action: "replaced", folder_key: old!.target, folder_path: path,
         replaced_document_id: old!.documentId, old_accepted_values_set_aside: old!.accepted,
       };
-      placed = { ...placed, [id]: { call, answer } };
+      placed = { ...placed, [id]: { call, answer, at: new Date().toISOString(), by: DEMO_ACTOR.name } };
+      publishPlaced();
       systemLine(params.ask, `Replaced ${old!.fileName} by ${DEMO_ACTOR.name}`);
       return answer;
     },
