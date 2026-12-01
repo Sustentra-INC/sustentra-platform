@@ -175,7 +175,9 @@ import { clearDemoFiles } from "../requests/threadFiles";
 import { resultsViewForLine, scheduleViewForLine } from "./lineLinks";
 import { ContainerStateSurface } from "../components/ContainerStateSurface";
 import { WorkspaceStateGate } from "../components/WorkspaceStateGate";
-import { ActivityDrawer } from "../components/ActivityDrawer";
+import { ActivityDrawer, type ActivityApi } from "../components/ActivityDrawer";
+import { activityExportPath, getActivity, getEngagementMembers } from "../api/activity";
+import { demoActivityCsv, setDemoActivitySources } from "../demo-backend/activity";
 import { useBackendCoverage } from "../components/useBackendCoverage";
 import { testedExaminationKeys } from "../utils/verificationTable";
 import { BackendMethodologyReview } from "../components/BackendMethodologyReview";
@@ -600,7 +602,6 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   const [uploadOpen, setUploadOpen] = useState(false);
   const [activityOpen, setActivityOpen] = useState(false);
   const [evidenceEvents, setEvidenceEvents] = useState<EvidenceActivityItem[]>([]);
-  const [evidenceOlder, setEvidenceOlder] = useState<string | null>(null);
   // Entries kept only in this session carry the signed-in person's name, never a placeholder person.
   useEffect(() => {
     const login = engagement.signedInLogin ?? (dataMode === "backend" ? user?.email : undefined) ?? "";
@@ -802,7 +803,6 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     flushEngagementSave();
     setEngagement(engagementFromBackend(row));
     setEvidenceEvents([]);
-    setEvidenceOlder(null);
     setEvidenceFacility(null);
     setEvidenceTab("supporting");
     setPlacements(null);
@@ -827,7 +827,6 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       flushEngagementSave();
       setEngagement(engagementFromBackend(row));
       setEvidenceEvents([]);
-      setEvidenceOlder(null);
       rememberEngagement(row.id);
       setSetupSave({ state: "idle", savedAt: null, problems: {}, message: null });
       failedSave.current = null;
@@ -1149,22 +1148,8 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       const page = await getEvidenceActivity(engagementId);
       if (!stillOpen(engagementId)) return;
       setEvidenceEvents(page.items);
-      setEvidenceOlder(page.next_cursor);
     } catch {
       // The log is a read; the Evidence page keeps working without it.
-    }
-  }
-
-  async function showOlderEvidenceActivity() {
-    const id = engagement.engagementId;
-    if (!id || !evidenceOlder) return;
-    try {
-      const page = await getEvidenceActivity(id, evidenceOlder);
-      if (!stillOpen(id)) return;
-      setEvidenceEvents((current) => [...current, ...page.items]);
-      setEvidenceOlder(page.next_cursor);
-    } catch {
-      // Stay on what is shown; the button is still there to try again.
     }
   }
 
@@ -1854,6 +1839,18 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   }, [dataMode, reviewValues, evidenceView, requests.asks, requestRows, placements]);
   // Demo: the demo backend's Accept all reads the values as the document view shows them. Set while rendering.
   if (dataMode === "fixture") setDemoReviewView(reviewValuesView);
+  // Demo: the demo backend builds the activity feed from the demo's own history. Set while rendering.
+  if (dataMode === "fixture") {
+    setDemoActivitySources({
+      evidence: evidenceView,
+      values: reviewValuesView,
+      asks: requests.asks,
+      findings: verification.findings,
+      intents: auditIntents,
+      evidenceEvents,
+      methodology: methodology.log,
+    });
+  }
   // The demo reads the tree's from-request rows from the demo backend (live, the placements read above gives them).
   useEffect(() => {
     if (dataMode !== "fixture" || !engagement.engagementId) return;
@@ -1894,6 +1891,35 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     // handleSessionEnded, stillOpen and engagementGone change every render; the states load when these change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [signoffScreen, engagement.engagementId, signoffsNudge, arrivalsKey, documentDecisions, evidenceSignature, setupSave.savedAt]);
+  // The Activity log's routes (activity-log.md). The export is a normal browser download: live, a link to the CSV
+  // route with the current filters; the demo has no server to link to, so it saves the demo backend's CSV as a file.
+  const activityApi = useMemo<ActivityApi>(() => {
+    const id = engagement.engagementId;
+    const download = (href: string, filename?: string) => {
+      const link = document.createElement("a");
+      link.href = href;
+      if (filename) link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    };
+    return {
+      load: (filters, cursor) => getActivity(id, filters, cursor),
+      members: () => getEngagementMembers(id).then((answer) => answer.items),
+      exportCsv: (filters) => {
+        if (dataMode !== "fixture") {
+          download(activityExportPath(id, filters));
+          return;
+        }
+        const query = new URLSearchParams();
+        if (filters.types?.length) query.set("types", filters.types.join(","));
+        if (filters.userId) query.set("user_id", filters.userId);
+        const url = URL.createObjectURL(new Blob([demoActivityCsv(id, query)], { type: "text/csv;charset=utf-8" }));
+        download(url, `activity-${id.slice(0, 8)}-${new Date().toISOString().slice(0, 10).replaceAll("-", "")}.csv`);
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      },
+    };
+  }, [dataMode, engagement.engagementId]);
   // The comment routes for this engagement; the demo backend answers them in the demo.
   const notesApi = useMemo(() => {
     const id = engagement.engagementId;
@@ -2575,19 +2601,12 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
         ) : null}
         {activityOpen ? (
           <ActivityDrawer
-            entries={engagementActivity({
-              evidence: evidenceView,
-              values: reviewValuesView,
-              asks: requests.asks,
-              findings: verification.findings,
-              intents: auditIntents,
-              evidenceEvents,
-              methodology: dataMode === "fixture" ? methodology.log : methodologyActivity,
-            })}
-            hasOlder={evidenceOlder !== null}
-            onShowOlder={() => void showOlderEvidenceActivity()}
+            api={activityApi}
             onClose={() => setActivityOpen(false)}
-            you={engagement.signedInName ?? null}
+            onEngagementGone={() => {
+              setActivityOpen(false);
+              engagementGone(engagement.engagementId);
+            }}
           />
         ) : null}
       </S1Chrome>

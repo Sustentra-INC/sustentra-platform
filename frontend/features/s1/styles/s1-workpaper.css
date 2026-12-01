@@ -3700,7 +3700,9 @@ html, body { margin: 0; padding: 0; }
 .s1-actlog__head { display: flex; align-items: center; gap: var(--sp-2-5); }
 .s1-actlog__head-icon { flex: none; display: inline-flex; color: var(--accent); }
 .s1-actlog__head h2 { flex: 1; margin: 0; font-size: var(--text-title); font-weight: var(--weight-bold); color: var(--ink); }
-.s1-actlog__search.s1-search { width: 100%; box-sizing: border-box; }
+.s1-actlog__filters { display: flex; align-items: center; gap: var(--sp-2); }
+.s1-actlog__search.s1-search { flex: 1; min-width: 0; box-sizing: border-box; }
+.s1-actlog__people { flex: none; }
 /* Kind filter: shared segmented control; scrolls sideways (no scrollbar) when it does not fit. */
 .s1-actlog__kinds.s1-ws-factabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
 .s1-actlog__kinds::-webkit-scrollbar { display: none; }
@@ -3729,12 +3731,13 @@ html, body { margin: 0; padding: 0; }
 .s1-actlog__badge--review { background: var(--dot-success); }
 .s1-actlog__badge--request { background: var(--dot-warning); }
 .s1-actlog__badge--finding { background: var(--dot-danger); }
-.s1-actlog__badge--document, .s1-actlog__badge--methodology { background: var(--dot-neutral); }
+.s1-actlog__badge--document, .s1-actlog__badge--methodology, .s1-actlog__badge--note, .s1-actlog__badge--signoff, .s1-actlog__badge--other { background: var(--dot-neutral); }
 .s1-actlog__what { flex: 1; min-width: 0; font-size: var(--text-base); color: var(--ink-2); overflow-wrap: anywhere; text-wrap: pretty; }
 .s1-actlog__what strong { color: var(--ink); font-weight: var(--weight-strong); }
 .s1-actlog__when { flex: none; padding-top: var(--hairline-width); font-size: var(--text-xs); color: var(--ink-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .s1-actlog__empty { margin: 0; padding: var(--sp-6); text-align: center; font-size: var(--text-sm); color: var(--ink-3); }
-.s1-actlog__cap { margin: 0; padding: var(--sp-2-5) 0 var(--sp-1); text-align: center; font-size: var(--text-xs); color: var(--ink-3); }
+.s1-actlog__older { display: flex; justify-content: center; padding: var(--sp-2-5) 0 var(--sp-1); }
+.s1-actlog__problem { margin: 0; padding: var(--sp-2-5) var(--sp-3); border-radius: var(--r-card-sm); background: var(--sf-sunken); font-size: var(--text-sm); color: var(--ink-2); }
 /* Narrow windows: the drawer fills the screen. */
 @media (max-width: 32.5rem) {
   .s1-actlog { width: 100%; height: 100%; margin: 0; border-radius: 0; }
@@ -5611,6 +5614,7 @@ button.s1-sch-bar:focus-visible { outline: var(--focus-ring); outline-offset: va
 .s1-dd__option.is-active { background: var(--sf-inset); }
 .s1-dd__option.is-selected { background: var(--accent-softer); }
 .s1-dd__option.is-disabled { opacity: 0.45; cursor: not-allowed; pointer-events: none; }
+.s1-dd__leading { flex: none; display: inline-flex; align-items: center; }
 .s1-dd__opt-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--sp-half); }
 .s1-dd__opt-primary { font-size: var(--text-md); font-weight: var(--weight-medium); color: var(--ink); }
 .s1-dd__option.is-selected .s1-dd__opt-primary { font-weight: var(--weight-strong); }

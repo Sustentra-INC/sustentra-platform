@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
 import { IconCheck, IconChevronDown, IconSearch } from "./icons";
@@ -10,6 +10,8 @@ export interface DropdownOption {
   label: string;
   description?: string;
   disabled?: boolean;
+  /** Drawn before the label, in the menu and in the field (a person's avatar). Decorative: the label names it. */
+  leading?: ReactNode;
 }
 
 interface DropdownProps {
@@ -201,6 +203,7 @@ export function Dropdown({
         onClick={() => (open ? close() : openPanel())}
         onKeyDown={handleTriggerKeyDown}
       >
+        {selected?.leading ? <span className="s1-dd__leading" aria-hidden>{selected.leading}</span> : null}
         <span className="s1-dd__label">
           {selected ? (
             <>
@@ -263,6 +266,7 @@ export function Dropdown({
                     onClick={() => pick(opt)}
                     onMouseEnter={() => !opt.disabled && setHighlighted(i)}
                   >
+                    {opt.leading ? <span className="s1-dd__leading" aria-hidden>{opt.leading}</span> : null}
                     <span className="s1-dd__opt-body">
                       <span className="s1-dd__opt-primary">{opt.label}</span>
                       {opt.description ? (

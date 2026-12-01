@@ -1,0 +1,129 @@
+import { ApiError, api, apiPath } from "../../../lib/api";
+
+/**
+ * The engagement's activity log (activity-log.md): every audit event as a plain-English line, newest first,
+ * cursor-paginated, with filters and a CSV export. Events carry ids, counts and labels only.
+ */
+
+export interface ActivityActor {
+  name: string;
+  initials: string;
+  /** org_admin, org_member, provider_admin, client, system. */
+  role: string;
+  kind: "team" | "client" | "system";
+}
+
+export interface ActivityItem {
+  id: string;
+  at: string;
+  actor: ActivityActor;
+  event_type: string;
+  label: string;
+  /** `name` is left out when unknown and is "(deleted)" when the thing is gone. */
+  target: { type: string; id: string; name?: string } | null;
+  summary: string;
+}
+
+export interface ActivityPage {
+  items: ActivityItem[];
+  next_cursor: string | null;
+}
+
+/** The filters the drawer sends: the same on every page (a changed filter is a new list). */
+export interface ActivityFilters {
+  types?: string[];
+  userId?: string | null;
+}
+
+/** The drawer's kind tabs and the contract's event types each one sends (activity-log.md, event labels). */
+export const ACTIVITY_TABS: { key: string; label: string; types: string[] }[] = [
+  { key: "all", label: "All", types: [] },
+  { key: "upload", label: "Uploads", types: ["document_uploaded"] },
+  {
+    key: "review",
+    label: "Reviews",
+    types: ["review_value_accepted", "review_value_edited", "review_value_rejected", "review_value_more_evidence_requested", "review_values_bulk_accepted", "calc_line_decision"],
+  },
+  {
+    key: "document",
+    label: "Document changes",
+    types: [
+      "evidence_line_created", "evidence_line_renamed", "evidence_line_deleted", "evidence_level2_renamed", "evidence_level2_deleted",
+      "evidence_document_moved", "evidence_document_facility_set", "evidence_folder_created", "evidence_folder_renamed", "evidence_folder_deleted",
+      "evidence_document_folder_set", "document_read_requested", "document_downloaded",
+    ],
+  },
+  {
+    key: "request",
+    label: "Requests",
+    types: [
+      "request_created", "request_edited", "request_sent", "request_resolved", "request_withdrawn", "request_moved", "request_reply_added",
+      "request_reply_deleted", "request_people_changed", "request_follow_up", "request_file_downloaded", "request_category_created",
+      "request_category_renamed", "request_category_deleted",
+    ],
+  },
+  { key: "finding", label: "Findings", types: ["workpaper_item_saved", "workpaper_exported", "workpaper_copy_downloaded"] },
+  { key: "methodology", label: "Methodology", types: ["methodology_decision", "methodology_prefill", "methodology_prefill_reused"] },
+  { key: "note", label: "Notes", types: ["comment_added", "comment_edited", "comment_deleted"] },
+  { key: "signoff", label: "Sign-offs", types: ["signoff_signed", "signoff_cancelled"] },
+];
+
+/** Which tab an event belongs to (its badge); "other" for a type on no tab (shown under All only). */
+export function tabOf(eventType: string): string {
+  return ACTIVITY_TABS.find((t) => t.key !== "all" && t.types.includes(eventType))?.key ?? "other";
+}
+
+function query(filters: ActivityFilters, extra: Record<string, string> = {}): string {
+  const q = new URLSearchParams(extra);
+  if (filters.types?.length) q.set("types", filters.types.join(","));
+  if (filters.userId) q.set("user_id", filters.userId);
+  const s = q.toString();
+  return s ? `?${s}` : "";
+}
+
+const base = (engagementId: string) => `/engagements/${encodeURIComponent(engagementId)}/activity`;
+
+export function getActivity(engagementId: string, filters: ActivityFilters, cursor?: string | null, limit = 50): Promise<ActivityPage> {
+  return api<ActivityPage>(`${base(engagementId)}${query(filters, { limit: String(limit), ...(cursor ? { cursor } : {}) })}`);
+}
+
+/** The CSV export's address with the current filters (no cursor or limit): a normal browser download. */
+export function activityExportPath(engagementId: string, filters: ActivityFilters): string {
+  return apiPath(`${base(engagementId)}/export.csv${query(filters)}`);
+}
+
+/** The members of the engagement, for the people filter (members-and-invites.md). */
+export interface EngagementMember {
+  user_id: string;
+  name: string;
+  email?: string;
+  role: string;
+}
+
+export function getEngagementMembers(engagementId: string): Promise<{ items: EngagementMember[] }> {
+  return api<{ items: EngagementMember[] }>(`/engagements/${encodeURIComponent(engagementId)}/members`);
+}
+
+/** The code the activity route answered with, if any. */
+export function activityCode(error: unknown): string | null {
+  if (!(error instanceof ApiError)) return null;
+  const body = error.body as { detail?: unknown } | null;
+  return typeof body?.detail === "string" ? body.detail : error.detail || null;
+}
+
+const TEXT: Record<string, string> = {
+  invalid_cursor: "The list was out of date, so it was loaded again.",
+  cursor_mismatch: "The filters changed, so the list was loaded again.",
+  invalid_limit: "The activity couldn't be loaded with that page size.",
+  invalid_types: "That kind of change can't be filtered on. Showing everything.",
+  invalid_user_id: "That person can't be filtered on. Showing everyone.",
+  invalid_date: "That date can't be used. The date filter was cleared.",
+  invalid_date_range: "The start date is after the end date. The date filter was cleared.",
+  engagement_not_found: "This engagement is no longer available.",
+};
+
+export function activityMessage(error: unknown): string {
+  const code = activityCode(error);
+  if (code && TEXT[code]) return TEXT[code];
+  return "The activity couldn't be loaded. Try again.";
+}
