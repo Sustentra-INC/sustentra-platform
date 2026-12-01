@@ -21,6 +21,23 @@ export function batchStatusFor(item: Pick<BatchDocument, "status" | "records_fou
 
 const ORDER: BatchDocumentStatus[] = ["queued", "reading", "done", "partial", "failed", "not_started"];
 
+/** How many rows show each word, in the list's order. One count for the list's total line and the Uploads header, so
+ *  both use the same words. "Partly read" counts only documents that gave some values; the rest say "Not read". */
+export function batchTotals(batch: Pick<BatchView, "items">): { label: string; role: string; count: number }[] {
+  const counts = new Map<string, { role: string; count: number }>();
+  for (const item of batch.items) {
+    const { label, role } = batchStatusFor(item);
+    counts.set(label, { role, count: (counts.get(label)?.count ?? 0) + 1 });
+  }
+  return [...ORDER.map((status) => BATCH_STATUS[status].label), "Not read"].flatMap((label) => {
+    const found = counts.get(label);
+    return found ? [{ label, ...found }] : [];
+  });
+}
+
+/** The words a finished document can show (what the Uploads header counts). */
+export const FINISHED_LABELS = [BATCH_STATUS.done.label, BATCH_STATUS.partial.label, "Not read", BATCH_STATUS.failed.label];
+
 /** What a large PDF's reading has got through; nothing for a document read whole. */
 function progressText(item: BatchDocument): string | null {
   const chunks = item.chunks;
@@ -60,15 +77,7 @@ export function BatchProgress({
   items?: EvidenceItem[];
 }) {
   const halts = new Map(items.map((i) => [i.documentId, i.haltReason]));
-  // Totals follow the row labels, so "Partly read" counts only documents that gave some values.
-  const counts = new Map<string, number>();
-  for (const item of batch.items) {
-    const label = batchStatusFor(item).label;
-    counts.set(label, (counts.get(label) ?? 0) + 1);
-  }
-  const totals = [...ORDER.map((status) => BATCH_STATUS[status].label), "Not read"].filter(
-    (label) => (counts.get(label) ?? 0) > 0
-  );
+  const totals = batchTotals(batch);
   return (
     <div className="s1-batch" aria-live="polite" role="table">
       <div role="row" className="s1-sr-only">
@@ -136,7 +145,7 @@ export function BatchProgress({
       })}
       {totals.length > 0 ? (
         <div>
-          {totals.map((label) => `${counts.get(label)} ${label.toLowerCase()}`).join(" · ")}
+          {totals.map((t) => `${t.count} ${t.label.toLowerCase()}`).join(" · ")}
         </div>
       ) : null}
     </div>

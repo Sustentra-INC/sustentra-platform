@@ -8,7 +8,7 @@ import { memo, useEffect, useState } from "react";
 
 import type { BatchView } from "../api/documentBatches";
 import type { EvidenceItem } from "../types";
-import { BatchProgress } from "./BatchProgress";
+import { BatchProgress, FINISHED_LABELS, batchTotals } from "./BatchProgress";
 import { BreakableName } from "./BreakableName";
 import {
   isReadableUpload,
@@ -297,15 +297,14 @@ export function UploadDialog({
               </span>
               {batchProgress && batchProgress.items.length > 0 ? (
                 <span style={{ display: "flex", gap: "var(--sp-1-5)", flexWrap: "wrap" }}>
-                  {batchProgress.totals.done > 0 ? (
-                    <span className="s1-state s1-state--resolved">{batchProgress.totals.done} recognized</span>
-                  ) : null}
-                  {batchProgress.totals.partial > 0 ? (
-                    <span className="s1-state s1-state--open">{batchProgress.totals.partial} need attention</span>
-                  ) : null}
-                  {batchProgress.totals.failed > 0 ? (
-                    <span className="s1-state s1-state--blocking">{batchProgress.totals.failed} can&apos;t be read</span>
-                  ) : null}
+                  {/* The same words and counts as the batch list's rows (batchTotals). */}
+                  {batchTotals(batchProgress)
+                    .filter((t) => FINISHED_LABELS.includes(t.label))
+                    .map((t) => (
+                      <span key={t.label} className={`s1-state s1-state--${t.role}`}>
+                        {t.count} {t.label.toLowerCase()}
+                      </span>
+                    ))}
                 </span>
               ) : null}
             </div>

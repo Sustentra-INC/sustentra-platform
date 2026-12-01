@@ -121,6 +121,16 @@ describe("batch progress table", () => {
     expect(findBlockedUiTerms(`${BATCH_NOT_CREATED} ${BATCH_LOAD_FAILED}`)).toEqual([]);
   });
 
+  it("counts the finished files in the Uploads header with the list's own words (S-15)", () => {
+    const props = { onClose: vi.fn(), onUploadFiles: vi.fn(), batch: [], tasks: [], onOpenWorkspace: vi.fn() };
+    const withEmpty = batch([...mixed.items, doc({ document_id: "DOC-6", file_name: "blank.pdf", status: "partial", records_found: 0 })]);
+    render(<UploadDialog {...props} batchProgress={withEmpty} onOpenDocument={vi.fn()} />);
+    const header = document.querySelector(".s1-updlg__right-head") as HTMLElement;
+    expect([...header.querySelectorAll(".s1-state")].map((el) => el.textContent)).toEqual(["1 done", "1 partly read", "1 couldn't read", "1 not read"]);
+    expect(header).not.toHaveTextContent(/recognized|need attention|can't be read/);
+    expect(screen.getByText("1 waiting · 1 reading · 1 done · 1 partly read · 1 couldn't read · 1 not read")).toBeInTheDocument();
+  });
+
   it("appears in the upload dialog only for a batch with files", () => {
     const props = { onClose: vi.fn(), onUploadFiles: vi.fn(), batch: [], tasks: [], onOpenWorkspace: vi.fn() };
     const { rerender } = render(<UploadDialog {...props} batchProgress={batch([])} onOpenDocument={vi.fn()} />);
