@@ -8,7 +8,7 @@ import { memo, useEffect, useState } from "react";
 
 import type { BatchView } from "../api/documentBatches";
 import type { EvidenceItem } from "../types";
-import { BatchProgress, FINISHED_LABELS, batchTotals } from "./BatchProgress";
+import { BatchProgress, FINISHED_LABELS, batchStatusForItem, batchTotals } from "./BatchProgress";
 import { BreakableName } from "./BreakableName";
 import {
   isReadableUpload,
@@ -350,7 +350,7 @@ export function UploadDialog({
                   {added.length > 0 && !script ? (
                     <ul className="s1-updlg__list" aria-live="polite">
                       {added.map((item) => {
-                        const stage = uploadStage(item);
+                        const stage = batchStatusForItem(item);
                         return (
                           <li key={item.documentId}>
                             <span className="s1-updlg__fn">{item.filename}</span>
@@ -563,10 +563,3 @@ function stageHeadline(stage: SampleScript["stage"]): string {
   }
 }
 
-function uploadStage(item: EvidenceItem): { role: string; label: string } {
-  if (item.processingState === "blocked") return { role: "blocking", label: "Blocked" };
-  if (item.processingState === "extracted") return { role: "resolved", label: "Extracted" };
-  if (item.processingState === "typed" || item.processingState === "ingested")
-    return { role: "active", label: "Extracting" };
-  return { role: "active", label: "Uploading" };
-}

@@ -1,7 +1,6 @@
 import type { BatchDocument, BatchDocumentStatus, BatchView } from "../api/documentBatches";
 import { plainBatchHalt, resolveCanonicalTypeDisplayName } from "../adapters/evidenceAdapter";
 import type { EvidenceItem } from "../types";
-import { BreakableName } from "./BreakableName";
 
 /** Words for each status, and the state colour that goes with the word (never colour alone). */
 export const BATCH_STATUS: Record<BatchDocumentStatus, { label: string; role: string }> = {
@@ -12,6 +11,15 @@ export const BATCH_STATUS: Record<BatchDocumentStatus, { label: string; role: st
   failed: { label: "Couldn't read", role: "blocking" },
   not_started: { label: "Not started", role: "open" },
 };
+
+/** A document as the app holds it (no batch row): the batch word for how its reading stands. One mapping, so the
+ *  upload dialog's file list says what the batch list and the Uploads header say. */
+export function batchStatusForItem(item: Pick<EvidenceItem, "processingState">): { label: string; role: string } {
+  if (item.processingState === "blocked") return BATCH_STATUS.failed;
+  if (item.processingState === "extracted") return BATCH_STATUS.done;
+  if (item.processingState === "typed" || item.processingState === "ingested") return BATCH_STATUS.reading;
+  return BATCH_STATUS.queued;
+}
 
 /** What the row says. A document read in part that gave no values at all was not read. */
 export function batchStatusFor(item: Pick<BatchDocument, "status" | "records_found">): { label: string; role: string } {
@@ -109,13 +117,15 @@ export function BatchProgress({
                 <button
                   className="s1-linklike s1-batch__name"
                   type="button"
+                  title={item.file_name}
                   onClick={() => onOpenDocument(item.document_id)}
                 >
-                  <BreakableName name={item.file_name} />
+                  {item.file_name}
                 </button>
               ) : (
-                <span className="s1-batch__name">
-                  <BreakableName name={item.file_name} />
+                // One line, cut with an ellipsis; the full name is the tooltip (no break points, so it never wraps).
+                <span className="s1-batch__name" title={item.file_name}>
+                  {item.file_name}
                 </span>
               )}
               {type || progress ? (
@@ -130,15 +140,16 @@ export function BatchProgress({
                   {note}
                 </span>
               ) : null}
+              {/* Under the name, not beside it: the name keeps the flexible column while the file is read. */}
+              {item.status === "reading" ? (
+                <span className="s1-batch__mini" aria-hidden="true">
+                  <span className="s1-batch__mini-fill" style={{ width: `${pct ?? 0}%` }} />
+                </span>
+              ) : null}
             </span>
             <span className="s1-batch__records" aria-label={`${recordsDisplay} records`}>
               {recordsDisplay}
             </span>
-            {item.status === "reading" ? (
-              <span className="s1-batch__mini" aria-hidden="true">
-                <span className="s1-batch__mini-fill" style={{ width: `${pct ?? 0}%` }} />
-              </span>
-            ) : null}
             <span className={`s1-state s1-state--${status.role}`}>{status.label}</span>
           </div>
         );
