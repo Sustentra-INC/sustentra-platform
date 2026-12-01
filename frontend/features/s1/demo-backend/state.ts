@@ -55,3 +55,17 @@ export function setDemoValues(values: ReviewValue[] | null): void {
 export function demoValues(): ReviewValue[] | null {
   return appValues;
 }
+
+/**
+ * The values as the document view shows them (requests and replaced documents applied): what the demo's Accept all
+ * preview and POST read, as the server reads its own. Null until the app hands them over.
+ */
+let reviewView: ReviewValue[] | null = null;
+
+export function setDemoReviewView(values: ReviewValue[] | null): void {
+  reviewView = values;
+}
+
+export function demoReviewView(): ReviewValue[] | null {
+  return reviewView;
+}

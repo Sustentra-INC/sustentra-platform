@@ -14,6 +14,7 @@ import "../demo-backend";
 import { buildTree } from "../demo-backend/evidenceTree";
 import { setDemoAddedDocuments } from "../demo-backend/state";
 import { EvidenceTree } from "../components/EvidenceTree";
+import { valueCountsOfDocuments } from "../api/evidenceTree";
 import { EvidenceWorkspace } from "../components/EvidenceWorkspace";
 import { engagementConfig } from "../fixtures/engagementConfig";
 import { manufacturerEvidence } from "../fixtures/evidence/manufacturerEvidence";
@@ -58,6 +59,21 @@ describe("documents that arrived from requests", () => {
     expect(requestArrivals(replacedThreads(), some)[0].waiting).toBe(1);
     // Live mode doesn't send the folder yet: the path doesn't claim one.
     expect(requestArrivals(replacedThreads(false), values())[0].path).toBe("Supporting documents");
+  });
+
+  it("live: every number comes from the Supporting documents tree's counts (S-02)", () => {
+    const tree = {
+      blocks: {
+        summary: [],
+        unassigned: [{ document_id: NEW_ID, values: 6, valuesToAccept: 4 }],
+        supporting: { scopes: [], unassigned: [{ document_id: OLD_ID, values: 9, valuesToAccept: 0 }] },
+      },
+    } as unknown as Parameters<typeof valueCountsOfDocuments>[0];
+    const counts = valueCountsOfDocuments(tree);
+    const [a] = requestArrivals(replacedThreads(), values(), counts);
+    expect(a).toMatchObject({ values: 6, waiting: 4, oldValues: 9 });
+    // A document the tree doesn't count yet waits for nothing (the banner doesn't guess).
+    expect(requestArrivals(replacedThreads(), values(), new Map())[0]).toMatchObject({ values: 0, waiting: 0 });
   });
 
   it("show the banner until dismissed, and again only when a new document arrives", () => {

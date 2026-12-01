@@ -11,7 +11,8 @@ import { AiFacilityNote } from "./AiFacilityNote";
 import { AiTypeNote } from "./AiTypeNote";
 import { AiValueNote, EstimatedReadNote } from "./AiValueNote";
 import { RereadNote } from "./RereadNote";
-import { AI_VALUE, REJECT, WARNING_VALUE } from "../constants/copy";
+import { ACCEPT_ALL, AI_VALUE, REJECT } from "../constants/copy";
+import { acceptAllCode, candidateIdOf, NEEDS_A_LOOK, type AcceptAllPreview, type AcceptAllResult } from "../api/acceptAll";
 import { warningWords } from "../utils/valueWarnings";
 import type { PageMark, ReviewSpan, ReviewValue, ScopePlacement, ValueRecordEntry, ValueReviewState } from "../types/review";
 import type { Ask } from "../types/requests";
@@ -88,6 +89,14 @@ interface ExtractionReviewProps {
   reviewerName?: string;
   /** Records an accept on the backend; on failure the card goes back to "to review". */
   onPersistAccept?: (value: ReviewValue) => Promise<void>;
+  /** "Accept all N" on its own endpoints (supporting-documents.md): the preview's count, then one POST with that
+   *  count. Live and demo answer the same routes. Without it a document offers no Accept all. */
+  acceptAll?: {
+    preview: (documentId: string) => Promise<AcceptAllPreview>;
+    accept: (documentId: string, expectedCount: number) => Promise<AcceptAllResult>;
+  };
+  /** Accept all saved on a document: the app refreshes the Supporting documents tree. */
+  onAcceptedAll?: (documentId: string) => void;
   /** Records a rejection and its reason on the backend; on failure the card goes back to how it was. */
   onPersistReject?: (value: ReviewValue, reason: string) => Promise<void>;
   /** Records a correction on the backend; on failure the card goes back to how it was. */
@@ -151,6 +160,8 @@ export function ExtractionReview({
   renderPage,
   reviewerName = "M. Osei",
   onPersistAccept,
+  acceptAll: acceptAllApi,
+  onAcceptedAll,
   onPersistReject,
   onPersistCorrect,
   allowAddValue = false,
@@ -207,9 +218,12 @@ export function ExtractionReview({
   const [scrollTo, setScrollTo] = useState<{ id: string; tick: number } | null>(null);
   const valuesPane = useRef<HTMLDivElement>(null);
   const [modalTarget, setModalTarget] = useState<AddToRequestsTarget | null>(null);
-  // "Accept all" (W-11): the document waiting for its confirm, and live mode's progress.
+  // "Accept all" (W-11, S-02): each document's preview from the server, the document waiting for its confirm (with a
+  // note when the document changed since), and the document whose POST is in flight.
+  const [previews, setPreviews] = useState<Record<string, PreviewState>>({});
   const [confirmAll, setConfirmAll] = useState<string | null>(null);
-  const [bulk, setBulk] = useState<{ documentId: string; done: number; total: number } | null>(null);
+  const [changedNote, setChangedNote] = useState<string | null>(null);
+  const [running, setRunning] = useState<string | null>(null);
   // Where focus goes when the confirm closes: back to the button on Cancel, the values panel once accepted.
   const acceptAllReturn = useRef<HTMLElement | null>(null);
   // The values a request is for: every data point of the reading.
@@ -324,18 +338,21 @@ export function ExtractionReview({
   const savingRef = useRef(new Set<string>());
   const [saving, setSaving] = useState<ReadonlySet<string>>(() => new Set());
   const isSaving = (vs: ReviewValue[]) => vs.some((x) => savingRef.current.has(x.id));
-  // The values as they are now, for a long Accept all run that must not act on a card decided since it started.
-  const itemsRef = useRef(items);
-  useEffect(() => {
-    itemsRef.current = items;
-  }, [items]);
+  // The decisions still being saved, so Accept all (its preview and its POST) waits until the queue is empty: it
+  // never overrides a Reject or Correct still on its way.
+  const inFlight = useRef(new Set<Promise<unknown>>());
   function holdWhileSaving(ids: string[], saves: Promise<unknown>) {
     ids.forEach((id) => savingRef.current.add(id));
     setSaving(new Set(savingRef.current));
-    void saves.finally(() => {
+    const done = saves.finally(() => {
       ids.forEach((id) => savingRef.current.delete(id));
       setSaving(new Set(savingRef.current));
+      inFlight.current.delete(done);
     });
+    inFlight.current.add(done);
+  }
+  async function whenSaved() {
+    while (inFlight.current.size) await Promise.allSettled([...inFlight.current]);
   }
 
   /** A value as Accept leaves it: one Accept and "Accept all" record exactly the same. */
@@ -368,7 +385,10 @@ export function ExtractionReview({
     onValuesChange((cur) => cur.map((x) => (ids.has(x.id) ? accepted(x, now) : x)));
     flash("Accepted · number, unit, field, facility and period confirmed");
     advanceFrom(ids);
-    if (!onPersistAccept) return;
+    if (!onPersistAccept) {
+      void loadPreview(vs[0].documentId);
+      return;
+    }
     holdWhileSaving(
       vs.map((v) => v.id),
       Promise.all(
@@ -380,6 +400,7 @@ export function ExtractionReview({
         )
       )
     );
+    void loadPreview(vs[0].documentId);
   }
 
   /** Reject one reading with the reviewer's reason: every data point it feeds. */
@@ -397,7 +418,10 @@ export function ExtractionReview({
     );
     flash("Rejected · not used in the calculation");
     advanceFrom(ids);
-    if (!onPersistReject) return;
+    if (!onPersistReject) {
+      void loadPreview(vs[0].documentId);
+      return;
+    }
     holdWhileSaving(
       vs.map((v) => v.id),
       Promise.all(
@@ -409,6 +433,7 @@ export function ExtractionReview({
         )
       )
     );
+    void loadPreview(vs[0].documentId);
   }
 
   /** Correct one reading: every data point it feeds. */
@@ -445,7 +470,10 @@ export function ExtractionReview({
     );
     flash(`${v.value ? "Corrected to" : "Entered"} ${next.value}${next.unit ? ` ${next.unit}` : ""}`);
     if (v.reviewState === "to_review") advanceFrom(ids);
-    if (!onPersistCorrect) return;
+    if (!onPersistCorrect) {
+      void loadPreview(v.documentId);
+      return;
+    }
     holdWhileSaving(
       vs.map((x) => x.id),
       Promise.all(
@@ -457,62 +485,93 @@ export function ExtractionReview({
         )
       )
     );
+    void loadPreview(v.documentId);
   }
 
-  /** The cards of one document "Accept all" takes, and those that need a look first (W-11). */
-  function acceptAllOf(documentId: string) {
-    const open = items.filter((x) => x.documentId === documentId && x.reviewState === "to_review" && !x.withdrawn);
-    return { eligible: valueCards(open.filter((x) => !needsALook(x))), flagged: valueCards(open.filter(needsALook)) };
+  /** Asks the server what Accept all would take on a document, once every decision still saving has been saved. */
+  async function loadPreview(documentId: string): Promise<AcceptAllPreview | null> {
+    if (!acceptAllApi) return null;
+    await whenSaved();
+    try {
+      const preview = await acceptAllApi.preview(documentId);
+      setPreviews((cur) => ({ ...cur, [documentId]: { kind: "ready", preview } }));
+      return preview;
+    } catch (error) {
+      const code = acceptAllCode(error);
+      setPreviews((cur) => ({ ...cur, [documentId]: code && code in BLOCKED ? { kind: "blocked", code } : { kind: "failed" } }));
+      return null;
+    }
+  }
+
+  // Each document shown asks for its preview when it opens (once; a decision on it asks again).
+  const shownDocuments = [...new Set(nodeValues.map((v) => v.documentId))].join("\n");
+  const previewAsked = useRef(new Set<string>());
+  useEffect(() => {
+    if (!acceptAllApi) return;
+    for (const documentId of shownDocuments ? shownDocuments.split("\n") : []) {
+      if (previewAsked.current.has(documentId)) continue;
+      previewAsked.current.add(documentId);
+      void loadPreview(documentId);
+    }
+    // Asks once per document shown; loadPreview and previews change on every answer.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shownDocuments]);
+
+  /** The values a preview's candidate ids name, on one document. */
+  function valuesNamed(documentId: string, fields: string[]): ReviewValue[] {
+    const named = new Set(fields);
+    return items.filter((x) => x.documentId === documentId && named.has(candidateIdOf(x)));
   }
 
   /**
-   * Accept every remaining card of one document, each exactly as its own Accept would. The demo
-   * accepts them at once; live mode saves them one at a time, each card turning accepted once
-   * saved, and stops at the first error. The run holds its cards in the save queue, so a card's own
-   * Accept, Reject or Correct waits for it; a card no longer to review when its turn comes is skipped.
-   * TODO(backend): the accept-all endpoint (supporting-documents.md), see the merge report.
+   * Accept all on one document: one POST with the preview's count, once every decision still saving is saved. The
+   * server accepts each value exactly as a single Accept, and the page records the same on the values it names.
+   * `count_changed`: the preview again, and the confirm again with the new number. `busy_try_again`: once more after
+   * a short pause, then "Try again".
    */
-  async function acceptAll(documentId: string) {
-    const cards = acceptAllOf(documentId).eligible.filter((c) => !isSaving(c));
-    if (cards.length === 0) return;
-    const batchId = newBatchId();
-    const now = new Date().toISOString();
-    const take = (some: ReviewValue[][]) => {
-      const card = new Map(some.flatMap((c) => c.map((x) => [x.id, c[0].id] as const)));
-      onValuesChange((cur) => cur.map((x) => (card.has(x.id) ? accepted(x, now, { id: batchId, card: card.get(x.id)! }) : x)));
-    };
-    const total = cards.length;
-    const word = (n: number) => `${n} ${n === 1 ? "value" : "values"}`;
-    if (!onPersistAccept) {
-      take(cards);
-      flash(`Accepted ${word(total)} from this document`);
-      return;
-    }
-    let release: () => void = () => {};
-    holdWhileSaving(
-      cards.flat().map((x) => x.id),
-      new Promise<void>((resolve) => (release = resolve))
-    );
-    let done = 0;
+  async function runAcceptAll(documentId: string, expected: number, retried = false): Promise<void> {
+    if (!acceptAllApi) return;
+    setRunning(documentId);
+    setPreviews((cur) => {
+      const was = cur[documentId];
+      return was?.kind === "ready" ? { ...cur, [documentId]: { ...was, busy: false } } : cur;
+    });
     try {
-      for (let i = 0; i < total; i += 1) {
-        setBulk({ documentId, done: i, total });
-        // Decided since the run started (rejected, corrected, accepted): left as the reviewer left it.
-        const now = new Map(itemsRef.current.map((x) => [x.id, x]));
-        if (cards[i].some((v) => now.get(v.id)?.reviewState !== "to_review" || now.get(v.id)?.withdrawn)) continue;
-        try {
-          for (const v of cards[i]) await onPersistAccept(v);
-        } catch (error) {
-          flash(`Stopped after ${word(done)} of ${total}. ${error instanceof Error ? error.message : ""}`.trim());
-          return;
-        }
-        take([cards[i]]);
-        done += 1;
+      await whenSaved();
+      const result = await acceptAllApi.accept(documentId, expected);
+      const taken = valuesNamed(documentId, result.accepted_fields).filter((x) => x.reviewState === "to_review" && !x.withdrawn);
+      if (taken.length) {
+        const batchId = newBatchId();
+        const now = new Date().toISOString();
+        const card = new Map(valueCards(taken).flatMap((c) => c.map((x) => [x.id, c[0].id] as const)));
+        onValuesChange((cur) => cur.map((x) => (card.has(x.id) ? accepted(x, now, { id: batchId, card: card.get(x.id)! }) : x)));
       }
-      flash(`Accepted ${word(done)} from this document`);
+      flash(`Accepted ${valuesWord(result.accepted)} from this document`);
+      onAcceptedAll?.(documentId);
+      await loadPreview(documentId);
+    } catch (error) {
+      const code = acceptAllCode(error);
+      if (code === "count_changed") {
+        const preview = await loadPreview(documentId);
+        if (preview && preview.would_accept > 0) {
+          setChangedNote(ACCEPT_ALL.changed(valuesWord(preview.would_accept)));
+          setConfirmAll(documentId);
+        }
+      } else if (code === "busy_try_again" && !retried) {
+        await new Promise((resolve) => window.setTimeout(resolve, BUSY_PAUSE_MS));
+        return runAcceptAll(documentId, expected, true);
+      } else if (code === "busy_try_again") {
+        setPreviews((cur) => {
+          const was = cur[documentId];
+          return was?.kind === "ready" ? { ...cur, [documentId]: { ...was, busy: true } } : cur;
+        });
+      } else if (code && code in BLOCKED) {
+        setPreviews((cur) => ({ ...cur, [documentId]: { kind: "blocked", code } }));
+      } else {
+        flash(`Not accepted. ${error instanceof Error ? error.message : ""}`.trim());
+      }
     } finally {
-      setBulk(null);
-      release();
+      setRunning((cur) => (cur === documentId ? null : cur));
     }
   }
 
@@ -922,36 +981,67 @@ export function ExtractionReview({
                     {(() => {
                       const docId = group.values[0]?.documentId;
                       if (!docId) return null;
-                      // Counted by card, like the list: one reading is one accept.
-                      const { eligible, flagged } = acceptAllOf(docId);
-                      const running = bulk?.documentId === docId ? bulk : null;
-                      if (!eligible.length && !flagged.length) return null;
-                      // Why the warned ones wait (staging): the reading's own words, beside the one count.
-                      const warned = flagged.flat().filter((x) => !x.missing && !x.ai?.suggested && !x.ai?.conflict && !x.ai?.disagrees && x.warnings?.length);
-                      const warnedCards = valueCards(warned).length;
+                      // The counts come from the server's preview (supporting-documents.md, accept-all).
+                      const state = previews[docId];
+                      if (!state) return null;
+                      if (state.kind === "blocked") {
+                        return (
+                          <span className="s1-xr-acceptall">
+                            {state.code === "document_processing" ? (
+                              <button className="s1-button s1-button--compact" type="button" disabled>
+                                Accept all
+                              </button>
+                            ) : null}
+                            <span className="s1-muted s1-xr-skipnote">{BLOCKED[state.code]}</span>
+                          </span>
+                        );
+                      }
+                      if (state.kind === "failed") {
+                        return (
+                          <span className="s1-xr-acceptall">
+                            <span className="s1-muted s1-xr-skipnote">{ACCEPT_ALL.failed}</span>
+                            <button className="s1-linklike" type="button" onClick={() => void loadPreview(docId)}>
+                              Try again
+                            </button>
+                          </span>
+                        );
+                      }
+                      const { preview } = state;
+                      const look = preview.skipped.filter((x) => NEEDS_A_LOOK.has(x.reason));
+                      if (!preview.would_accept && !look.length) return null;
+                      const lookValues = valuesNamed(docId, look.map((x) => x.field));
                       return (
                         <span className="s1-xr-acceptall">
-                          {eligible.length || running ? (
+                          {preview.would_accept ? (
                             <button
                               className="s1-button s1-button--compact"
                               type="button"
-                              disabled={Boolean(bulk)}
+                              disabled={running !== null}
                               onClick={(e) => {
                                 acceptAllReturn.current = e.currentTarget;
+                                setChangedNote(null);
                                 setConfirmAll(docId);
                               }}
                             >
-                              {running ? `Accepting ${running.done + 1} of ${running.total}…` : `Accept all (${eligible.length})`}
+                              {`Accept all (${preview.would_accept})`}
                             </button>
                           ) : null}
-                          {flagged.length ? (
-                            <button className="s1-linklike s1-xr-acceptall__look" type="button" onClick={() => focusValue(flagged[0][0])}>
-                              {flagged.length} {flagged.length === 1 ? "value needs" : "values need"} a look first
+                          {look.length ? (
+                            <button
+                              className="s1-linklike s1-xr-acceptall__look"
+                              type="button"
+                              onClick={() => (lookValues[0] ? focusValue(lookValues[0]) : undefined)}
+                            >
+                              {look.length} {look.length === 1 ? "value needs" : "values need"} a look first
                             </button>
                           ) : null}
-                          {warnedCards > 0 ? (
+                          {look.length ? <span className="s1-muted s1-xr-skipnote">{leftFor(look, lookValues)}</span> : null}
+                          {state.busy ? (
                             <span className="s1-muted s1-xr-skipnote">
-                              {WARNING_VALUE.needIndividual(warnedCards, warningWords(warned.flatMap((x) => x.warnings ?? [])))}
+                              {ACCEPT_ALL.busy}{" "}
+                              <button className="s1-linklike" type="button" onClick={() => void runAcceptAll(docId, preview.would_accept)}>
+                                Try again
+                              </button>
                             </span>
                           ) : null}
                         </span>
@@ -1026,20 +1116,32 @@ export function ExtractionReview({
         </aside>
       </div>
 
-      {confirmAll ? (
-        <AcceptAllDialog
-          fileName={items.find((x) => x.documentId === confirmAll)?.filename ?? "this document"}
-          {...acceptAllOf(confirmAll)}
-          returnFocusTo={acceptAllReturn}
-          onCancel={() => setConfirmAll(null)}
-          onConfirm={() => {
-            acceptAllReturn.current = valuesPane.current;
-            const documentId = confirmAll;
-            setConfirmAll(null);
-            void acceptAll(documentId);
-          }}
-        />
-      ) : null}
+      {(() => {
+        const state = confirmAll ? previews[confirmAll] : undefined;
+        if (!confirmAll || state?.kind !== "ready") return null;
+        const { preview } = state;
+        return (
+          <AcceptAllDialog
+            fileName={items.find((x) => x.documentId === confirmAll)?.filename ?? "this document"}
+            count={preview.would_accept}
+            listed={valueCards(valuesNamed(confirmAll, preview.fields))}
+            needLook={preview.skipped.filter((x) => NEEDS_A_LOOK.has(x.reason)).length}
+            changed={changedNote}
+            returnFocusTo={acceptAllReturn}
+            onCancel={() => {
+              setConfirmAll(null);
+              setChangedNote(null);
+            }}
+            onConfirm={() => {
+              acceptAllReturn.current = valuesPane.current;
+              const documentId = confirmAll;
+              setConfirmAll(null);
+              setChangedNote(null);
+              void runAcceptAll(documentId, preview.would_accept);
+            }}
+          />
+        );
+      })()}
 
       {modalTarget ? (
         <AddToRequestsModal
@@ -1428,30 +1530,70 @@ function pageMarks(items: ReviewValue[], documentId: string): PageMark[] {
 /** One Accept all run's id, written on each value it accepts. */
 const newBatchId = () => `accept-all-${Date.now().toString(36)}`;
 
-/** "Accept N values?": what Accept all takes and what it leaves (W-11). */
+/** A document's Accept all as the server last answered: its preview, or why it isn't offered. */
+type PreviewState =
+  | { kind: "ready"; preview: AcceptAllPreview; busy?: boolean }
+  | { kind: "blocked"; code: string }
+  | { kind: "failed" };
+
+/** Refusals that mean Accept all isn't offered on the document, with the line that says why. */
+const BLOCKED: Record<string, string> = {
+  document_processing: ACCEPT_ALL.processing,
+  document_set_aside: ACCEPT_ALL.document_set_aside,
+  reference_document: ACCEPT_ALL.reference_document,
+  engagement_archived: ACCEPT_ALL.engagement_archived,
+};
+
+/** How long Accept all waits before its one retry after `busy_try_again`. */
+const BUSY_PAUSE_MS = 800;
+
+const valuesWord = (n: number) => `${n} ${n === 1 ? "value" : "values"}`;
+
+/** "Left for you: 2 with a warning (unit unclear), 1 suggested by Sustentra's AI.": the preview's reasons, with the
+ *  reading's own warning words beside "with a warning". */
+function leftFor(look: { field: string; reason: string }[], values: ReviewValue[]): string {
+  const counts = new Map<string, number>();
+  for (const x of look) counts.set(x.reason, (counts.get(x.reason) ?? 0) + 1);
+  const words = warningWords(values.flatMap((v) => v.warnings ?? []));
+  const parts = [...counts].map(([reason, n]) => {
+    const said = `${n} ${ACCEPT_ALL.reasons[reason] ?? reason}`;
+    return reason === "flagged" && words.length ? `${said} (${words.join(", ")})` : said;
+  });
+  return ACCEPT_ALL.left(parts);
+}
+
+/** "Accept N values?": what Accept all takes and what it leaves, from the server's preview. */
 function AcceptAllDialog({
   fileName,
-  eligible,
-  flagged,
+  count,
+  listed: cards,
+  needLook,
+  changed,
   returnFocusTo,
   onCancel,
   onConfirm,
 }: {
   fileName: string;
-  eligible: ReviewValue[][];
-  flagged: ReviewValue[][];
+  /** The preview's would_accept. */
+  count: number;
+  /** The values the preview's fields name, as cards. */
+  listed: ReviewValue[][];
+  needLook: number;
+  /** "The document changed. N values now." after a count_changed. */
+  changed?: string | null;
   returnFocusTo: RefObject<HTMLElement | null>;
   onCancel: () => void;
   onConfirm: () => void;
 }) {
-  const n = eligible.length;
-  const values = `${n} ${n === 1 ? "value" : "values"}`;
-  const listed = eligible.slice(0, 3);
+  const values = valuesWord(count);
+  const listed = cards.slice(0, 3);
+  const more = cards.length - listed.length;
   return (
     <Dialog title={`Accept ${values}?`} onClose={onCancel} returnFocusTo={returnFocusTo}>
+      {changed ? <p className="s1-modal__note" role="status">{changed}</p> : null}
       <p className="s1-modal__note">
         This accepts every remaining value in {fileName} as read and signs them off as preparer.
-        {flagged.length ? ` Values that need a look first (${flagged.length}) are left for you.` : ""}
+        {needLook ? ` Values that need a look first (${needLook}) are left for you.` : ""}
       </p>
       <ul className="s1-xr-acceptall__list">
         {listed.map((card) => (
@@ -1463,7 +1605,7 @@ function AcceptAllDialog({
             </span>
           </li>
         ))}
-        {n > listed.length ? <li className="s1-muted">and {n - listed.length} more</li> : null}
+        {more > 0 ? <li className="s1-muted">and {more} more</li> : null}
       </ul>
       <div className="s1-modal__actions">
         <button className="s1-button s1-button--pri" type="button" onClick={onConfirm}>
@@ -1475,16 +1617,6 @@ function AcceptAllDialog({
       </div>
     </Dialog>
   );
-}
-
-/**
- * A value a person has to look at before it can be accepted, so "Accept all" leaves it: one
- * Sustentra's AI suggested, one with a conflicting or disagreeing AI reading, one the extractor
- * did not find on the document (it needs entering, not accepting), or one the reading flagged
- * with a warning (unit unclear, estimated, ...: see utils/valueWarnings).
- */
-function needsALook(v: ReviewValue): boolean {
-  return Boolean(v.missing || v.ai?.suggested || v.ai?.conflict || v.ai?.disagrees || v.warnings?.length);
 }
 
 export interface SourcePick {

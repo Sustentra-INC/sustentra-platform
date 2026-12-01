@@ -28,8 +28,16 @@ export interface RequestArrival {
 
 const decided = (v: ReviewValue) => v.reviewState === "accepted" || v.reviewState === "corrected";
 
-/** Every document saved or replaced from a request reply, newest first (one per document). */
-export function requestArrivals(threads: RequestThreads, values: ReviewValue[]): RequestArrival[] {
+/**
+ * Every document saved or replaced from a request reply, newest first (one per document). Live mode passes the
+ * Supporting documents tree's counts (`values`, `valuesToAccept`), so every number comes from the server; the demo
+ * counts the document view's cards.
+ */
+export function requestArrivals(
+  threads: RequestThreads,
+  values: ReviewValue[],
+  serverCounts?: ReadonlyMap<string, { values: number; toAccept: number }>
+): RequestArrival[] {
   const byDoc = new Map<string, ReviewValue[]>();
   for (const v of values) byDoc.set(v.documentId, [...(byDoc.get(v.documentId) ?? []), v]);
   const out = new Map<string, RequestArrival>();
@@ -44,11 +52,15 @@ export function requestArrivals(threads: RequestThreads, values: ReviewValue[]):
         path: action.filed && action.path ? action.path : "Supporting documents",
         oldFile: action.oldFile ?? null,
         oldDocumentId: action.oldDocumentId ?? null,
-        oldValues: action.oldDocumentId ? valueCards(byDoc.get(action.oldDocumentId) ?? []).length : 0,
+        oldValues: !action.oldDocumentId
+          ? 0
+          : serverCounts
+            ? (serverCounts.get(action.oldDocumentId)?.values ?? 0)
+            : valueCards(byDoc.get(action.oldDocumentId) ?? []).length,
         by: action.by,
         at: action.at,
-        values: valueCards(own).length,
-        waiting: valueCards(own.filter((v) => !decided(v))).length,
+        values: serverCounts ? (serverCounts.get(action.documentId)?.values ?? 0) : valueCards(own).length,
+        waiting: serverCounts ? (serverCounts.get(action.documentId)?.toAccept ?? 0) : valueCards(own.filter((v) => !decided(v))).length,
       };
       const seen = out.get(action.documentId);
       if (!seen || seen.at < arrival.at) out.set(action.documentId, arrival);

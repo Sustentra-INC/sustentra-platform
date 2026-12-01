@@ -123,6 +123,8 @@ import { SupportingSchedule } from "../components/SupportingSchedule";
 import { withDemoGroupIds } from "../demo-backend/groupIds";
 import { demoEngagement, setDemoAddedDocuments, setDemoEngagement, setDemoValues } from "../demo-backend/state";
 import { DEMO_ORG_ID } from "../demo-backend/engagement";
+import { setDemoReviewView } from "../demo-backend/state";
+import { postAcceptAll, previewAcceptAll } from "../api/acceptAll";
 import { adoptGroupIds } from "../utils/vehicleGroupIds";
 import {
   createEvidenceFolder,
@@ -135,6 +137,7 @@ import {
   getEvidenceActivity,
   getEvidenceTree,
   placementOfDocuments,
+  valueCountsOfDocuments,
   type EvidenceTab,
   moveEvidenceDocument,
   setDocumentFacility,
@@ -247,6 +250,10 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   const [placements, setPlacements] = useState<ReturnType<typeof placementOfDocuments> | null>(null);
   const [placementsError, setPlacementsError] = useState<string | null>(null);
   const [placementsRetry, setPlacementsRetry] = useState(0);
+  // Live: each document's value counts from the Supporting documents tree, for the W-08 rows and banner.
+  const [treeValueCounts, setTreeValueCounts] = useState<Map<string, { values: number; toAccept: number }> | null>(null);
+  // Bumped after Accept all saves: the tree is read again.
+  const [treeNudge, setTreeNudge] = useState(0);
   const [auditIntents, setAuditIntents] = useState<SessionAuditEntry[]>([]);
   const [demoState, setDemoState] = useState<ContainerState>(dataMode === "backend" ? "loading" : "populated");
   const [evidenceItems, setEvidenceItems] = useState<EvidenceItem[]>(
@@ -1712,6 +1719,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       .then((tree) => {
         if (!live) return;
         setPlacements(placementOfDocuments(tree));
+        setTreeValueCounts(valueCountsOfDocuments(tree));
         setPlacementsError(null);
       })
       .catch((error: unknown) => {
@@ -1723,7 +1731,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     };
     // handleSessionEnded changes every render; the placements load when these change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dataMode, engagement.engagementId, evidenceSignature, documentDecisions, workspaceFields, placementsRetry]);
+  }, [dataMode, engagement.engagementId, evidenceSignature, documentDecisions, workspaceFields, placementsRetry, treeNudge]);
   const placementsReady = placements !== null && placementsError === null;
 
   /** Block 1 is decided by where a document sits, never by its type: reference documents carry no values to accept. */
@@ -1765,9 +1773,16 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       };
     });
   }, [dataMode, reviewValues, evidenceView, requests.asks, requestThreads, engagement.engagementId, placements]);
+  // Demo: the demo backend's Accept all reads the values as the document view shows them. Set while rendering.
+  if (dataMode === "fixture") setDemoReviewView(reviewValuesView);
   const arrivals = useMemo(
-    () => requestArrivals(requestThreads[engagement.engagementId] ?? {}, reviewValuesView),
-    [requestThreads, engagement.engagementId, reviewValuesView]
+    () =>
+      requestArrivals(
+        requestThreads[engagement.engagementId] ?? {},
+        reviewValuesView,
+        dataMode === "backend" ? (treeValueCounts ?? new Map()) : undefined
+      ),
+    [requestThreads, engagement.engagementId, reviewValuesView, dataMode, treeValueCounts]
   );
   const backendCoverage = useBackendCoverage(
     engagement.engagementId,
@@ -2256,6 +2271,11 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
                   }
                 : undefined
             }
+            acceptAll={{
+              preview: (documentId) => previewAcceptAll(engagement.engagementId, documentId),
+              accept: (documentId, expectedCount) => postAcceptAll(engagement.engagementId, documentId, expectedCount),
+            }}
+            onAcceptedAll={() => setTreeNudge((n) => n + 1)}
             onPersistReject={
               dataMode === "backend"
                 ? async (value, reason) => {

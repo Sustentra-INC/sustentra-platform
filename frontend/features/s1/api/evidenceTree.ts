@@ -86,6 +86,8 @@ export interface TreeDocRow {
   reread?: { canonical_type_id: string; type_name: string; status: "pending" | "failed"; error: string | null } | null;
   /** Block 1 rows only: the folder the document is in, or null at the top of Block 1. Absent on an older server. */
   folder_id?: string | null;
+  /** Values on this document not decided yet (requests.md, evidence-tree additions). */
+  valuesToAccept?: number;
 }
 
 /** A folder in Block 1 and how many of its documents the tree shows (the server counts them). */
@@ -313,6 +315,21 @@ export function placementOfDocuments(tree: EvidenceTree): Map<string, "summary" 
   for (const d of tree.blocks.unassigned) where.set(d.document_id, "unassigned");
   for (const d of tree.blocks.summary) where.set(d.document_id, "summary"); // Block 1 wins when a document is in several places
   return where;
+}
+/** Each document's values and how many still wait to be accepted, as the server counts them (live W-08 counts). */
+export function valueCountsOfDocuments(tree: EvidenceTree): Map<string, { values: number; toAccept: number }> {
+  const counts = new Map<string, { values: number; toAccept: number }>();
+  const take = (rows: TreeDocRow[]) => {
+    for (const d of rows) if (typeof d.valuesToAccept === "number") counts.set(d.document_id, { values: d.values, toAccept: d.valuesToAccept });
+  };
+  take(tree.blocks.unassigned);
+  take(tree.blocks.supporting.unassigned);
+  for (const s of tree.blocks.supporting.scopes)
+    for (const c of s.categories) {
+      for (const l2 of c.level2s) for (const n of l2.lines) take(n.documents);
+      take(c.general?.documents ?? []);
+    }
+  return counts;
 }
 /** A category's General folder, as a placement: "general:s1:stationary". */
 export const generalKey = (scope: string, category: string) => `general:${scope}:${category}`;

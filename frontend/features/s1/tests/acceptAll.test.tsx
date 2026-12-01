@@ -2,8 +2,10 @@
 import { describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
+import { ApiError } from "../../../lib/api";
+import type { AcceptAllPreview, AcceptAllResult } from "../api/acceptAll";
 import { mapBackendCandidateToExtractedField, type BackendExtractionCandidateLike } from "../adapters/fieldAdapter";
 import { reviewValuesFromFields } from "../adapters/reviewValueAdapter";
 import { ExtractionReview } from "../components/ExtractionReview";
@@ -36,8 +38,29 @@ const candidate = (name: string, value: string, flags: string[] = []): BackendEx
 const valuesOf = (cs: BackendExtractionCandidateLike[]) =>
   reviewValuesFromFields(cs.map((c) => mapBackendCandidateToExtractedField(c, "CT-S2-ELEC")), [DOC]);
 
+type Api = {
+  preview: ReturnType<typeof vi.fn<(documentId: string) => Promise<AcceptAllPreview>>>;
+  accept: ReturnType<typeof vi.fn<(documentId: string, expected: number) => Promise<AcceptAllResult>>>;
+};
+
+/** A preview naming candidate ids, as the server sends it. */
+const previewOf = (fields: string[], skipped: AcceptAllPreview["skipped"] = []): AcceptAllPreview => ({ would_accept: fields.length, fields, skipped, document_id: "DOC-1" });
+const refused = (detail: string, extra: Record<string, unknown> = {}) => new ApiError(409, detail, { detail, ...extra }, null);
+
 /** The document view over app-held values, as the app keeps them. */
-function Screen({ initial, onPersistAccept, onValues }: { initial: ReviewValue[]; onPersistAccept?: (v: ReviewValue) => Promise<void>; onValues?: (v: ReviewValue[]) => void }) {
+function Screen({
+  initial,
+  api,
+  onPersistReject,
+  onValues,
+  onAcceptedAll,
+}: {
+  initial: ReviewValue[];
+  api: Api;
+  onPersistReject?: (v: ReviewValue, reason: string) => Promise<void>;
+  onValues?: (v: ReviewValue[]) => void;
+  onAcceptedAll?: (documentId: string) => void;
+}) {
   const [values, setValues] = useState(initial);
   return (
     <ExtractionReview
@@ -53,33 +76,49 @@ function Screen({ initial, onPersistAccept, onValues }: { initial: ReviewValue[]
       initialDocumentId="DOC-1"
       onSaveAsk={vi.fn()}
       onBack={vi.fn()}
-      onPersistAccept={onPersistAccept}
+      onPersistReject={onPersistReject}
+      acceptAll={api}
+      onAcceptedAll={onAcceptedAll}
       reviewerName="M. Osei"
     />
   );
 }
 
-describe("Accept all on a document", () => {
-  it("counts what it can take, confirms, and accepts each exactly as one Accept does", () => {
-    let latest: ReviewValue[] = [];
-    const initial = valuesOf([
-      candidate("account_number", "5521-8890"),
-      candidate("supplier_name", "Meridian"),
-      candidate("rate_schedule", "E-19"),
-      candidate("meter_number", "MTR-1", ["ai_suggested"]),
-    ]);
-    render(<Screen initial={initial} onValues={(v) => (latest = v)} />);
+const FOUR = () =>
+  valuesOf([
+    candidate("account_number", "5521-8890"),
+    candidate("supplier_name", "Meridian"),
+    candidate("rate_schedule", "E-19"),
+    candidate("meter_number", "MTR-1", ["ai_suggested"]),
+  ]);
 
-    const button = screen.getByRole("button", { name: "Accept all (3)" });
+describe("Accept all on its own endpoints", () => {
+  it("counts from the preview, lists its fields, sends one POST with that count, and records each accept", async () => {
+    let latest: ReviewValue[] = [];
+    const onAcceptedAll = vi.fn();
+    const api: Api = {
+      preview: vi
+        .fn()
+        .mockResolvedValueOnce(previewOf(["account_number", "supplier_name", "rate_schedule"], [{ field: "meter_number", reason: "ai_reading" }]))
+        .mockResolvedValue(previewOf([], [{ field: "meter_number", reason: "ai_reading" }])),
+      accept: vi.fn().mockResolvedValue({ accepted: 3, accepted_fields: ["account_number", "supplier_name", "rate_schedule"], skipped: [], document_id: "DOC-1" }),
+    };
+    render(<Screen initial={FOUR()} api={api} onValues={(v) => (latest = v)} onAcceptedAll={onAcceptedAll} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Accept all (3)" }));
+    expect(api.preview).toHaveBeenCalledWith("DOC-1");
     expect(screen.getByRole("button", { name: "1 value needs a look first" })).toBeInTheDocument();
-    fireEvent.click(button);
+    expect(screen.getByText("Left for you: 1 suggested by Sustentra's AI.")).toBeInTheDocument();
     const dialog = screen.getByRole("dialog", { name: "Accept 3 values?" });
     expect(dialog).toHaveTextContent("This accepts every remaining value in bill.pdf as read and signs them off as preparer. Values that need a look first (1) are left for you.");
     expect(within(dialog).getAllByRole("listitem")).toHaveLength(3);
 
     fireEvent.click(within(dialog).getByRole("button", { name: "Accept 3 values" }));
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(screen.queryByRole("button", { name: /^Accept all/ })).toBeNull();
+    await waitFor(() => expect(api.accept).toHaveBeenCalledWith("DOC-1", 3));
+    expect(api.accept).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(screen.queryByRole("button", { name: /^Accept all/ })).toBeNull());
+    expect(onAcceptedAll).toHaveBeenCalledWith("DOC-1");
+    expect(api.preview).toHaveBeenCalledTimes(2); // again after the POST: now 0
 
     const byName = new Map(latest.map((v) => [v.whatItIs, v]));
     expect(byName.get("meter_number")?.reviewState).toBe("to_review");
@@ -89,124 +128,96 @@ describe("Accept all on a document", () => {
       expect(v.record.at(-1)).toMatchObject({ kind: "human", actor: "M. Osei", action: "accepted as read" });
       expect(v.record.at(-1)?.batch?.id).toMatch(/^accept-all-/);
     }
-
-    // The Activity log shows the batch as one line, counted in cards.
+    // The Activity log shows the batch as one line.
     const log = engagementActivity({ evidence: [DOC], values: latest, asks: [], findings: [] });
     expect(log.filter((e) => e.kind === "review").map((e) => `${e.who} ${e.what}`)).toEqual(["M. Osei accepted 3 values in bill.pdf (Accept all)"]);
   });
 
-  it("is hidden when nothing is left to take, and the look-first line goes to the first flagged value", () => {
-    render(<Screen initial={valuesOf([candidate("account_number", "1", ["ai_suggested"]), candidate("meter_number", "2", ["ai_suggested"])])} />);
+  it("is hidden when would_accept is 0, and the look-first line goes to the first skipped value", async () => {
+    const api: Api = {
+      preview: vi.fn().mockResolvedValue(previewOf([], [{ field: "supplier_name", reason: "flagged" }, { field: "account_number", reason: "already_decided" }])),
+      accept: vi.fn(),
+    };
+    render(<Screen initial={FOUR()} api={api} />);
+    fireEvent.click(await screen.findByRole("button", { name: "1 value needs a look first" }));
     expect(screen.queryByRole("button", { name: /^Accept all/ })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "2 values need a look first" }));
-    expect(document.querySelector(".s1-xr-card.is-sel")).toHaveTextContent("account_number");
+    expect(document.querySelector(".s1-xr-card.is-sel")).toHaveTextContent("supplier_name");
   });
 
   it("Cancel changes nothing", async () => {
     const onValues = vi.fn();
-    render(<Screen initial={valuesOf([candidate("account_number", "1"), candidate("supplier_name", "2")])} onValues={onValues} />);
-    fireEvent.click(screen.getByRole("button", { name: "Accept all (2)" }));
+    const api: Api = { preview: vi.fn().mockResolvedValue(previewOf(["account_number", "supplier_name"])), accept: vi.fn() };
+    render(<Screen initial={FOUR()} api={api} onValues={onValues} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Accept all (2)" }));
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(onValues).not.toHaveBeenCalled();
+    expect(api.accept).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.getByRole("button", { name: "Accept all (2)" })).toHaveFocus());
   });
 
-  it("live mode saves one at a time with progress, and stops at the first error", async () => {
-    let latest: ReviewValue[] = [];
-    const saves: string[] = [];
-    let fail: (e: Error) => void = () => {};
-    let pass: () => void = () => {};
-    const onPersistAccept = vi.fn(
-      (v: ReviewValue) =>
-        new Promise<void>((resolve, reject) => {
-          saves.push(v.whatItIs);
-          pass = resolve;
-          fail = reject;
-        })
-    );
-    render(
-      <Screen
-        initial={valuesOf([candidate("account_number", "1"), candidate("supplier_name", "2"), candidate("rate_schedule", "3")])}
-        onPersistAccept={onPersistAccept}
-        onValues={(v) => (latest = v)}
-      />
-    );
-    fireEvent.click(screen.getByRole("button", { name: "Accept all (3)" }));
+  it("count_changed: previews again and asks again with the new number", async () => {
+    const api: Api = {
+      preview: vi.fn().mockResolvedValueOnce(previewOf(["account_number", "supplier_name", "rate_schedule"])).mockResolvedValue(previewOf(["account_number", "supplier_name"])),
+      accept: vi.fn().mockRejectedValueOnce(refused("count_changed", { current_count: 2 })).mockResolvedValue({ accepted: 2, accepted_fields: ["account_number", "supplier_name"], skipped: [], document_id: "DOC-1" }),
+    };
+    render(<Screen initial={FOUR()} api={api} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Accept all (3)" }));
     fireEvent.click(screen.getByRole("button", { name: "Accept 3 values" }));
-    expect(screen.getByRole("button", { name: "Accepting 1 of 3…" })).toBeDisabled();
-    expect(saves).toHaveLength(1);
-
-    await act(async () => pass());
-    expect(latest.filter((v) => v.reviewState === "accepted")).toHaveLength(1);
-    expect(screen.getByRole("button", { name: "Accepting 2 of 3…" })).toBeInTheDocument();
-    expect(saves).toHaveLength(2);
-
-    await act(async () => fail(new Error("The server is not reachable.")));
-    expect(saves).toHaveLength(2);
-    expect(latest.filter((v) => v.reviewState === "accepted")).toHaveLength(1);
-    expect(screen.getByText("Stopped after 1 value of 3. The server is not reachable.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Accept all (2)" })).toBeEnabled();
+    const again = await screen.findByRole("dialog", { name: "Accept 2 values?" });
+    expect(again).toHaveTextContent("The document changed. 2 values now.");
+    fireEvent.click(within(again).getByRole("button", { name: "Accept 2 values" }));
+    await waitFor(() => expect(api.accept).toHaveBeenLastCalledWith("DOC-1", 2));
   });
 
-  it("live mode holds the queued cards: their own Reject waits, and a card decided elsewhere mid-run is skipped", async () => {
-    let pass: () => void = () => {};
-    const saves: string[] = [];
-    const onPersistAccept = vi.fn(
-      (v: ReviewValue) =>
-        new Promise<void>((resolve) => {
-          saves.push(v.whatItIs);
-          pass = resolve;
-        })
-    );
-    // What the page holds, and a way to change it from outside (another tab, a reload).
-    const page: { latest: ReviewValue[]; setOutside: (update: (cur: ReviewValue[]) => ReviewValue[]) => void } = {
-      latest: [],
-      setOutside: () => {},
+  it("busy_try_again: retries once after a pause, then offers Try again", async () => {
+    const api: Api = {
+      preview: vi.fn().mockResolvedValue(previewOf(["account_number"])),
+      accept: vi.fn().mockRejectedValue(refused("busy_try_again")),
     };
-    function Live() {
-      const [values, setValues] = useState(
-        valuesOf([candidate("account_number", "1"), candidate("supplier_name", "2"), candidate("rate_schedule", "3")])
-      );
-      useEffect(() => {
-        page.setOutside = setValues;
-        page.latest = values;
-      }, [values]);
-      return (
-        <ExtractionReview
-          engagement={engagementConfig}
-          values={values}
-          onValuesChange={(update) => setValues((cur) => update(cur))}
-          initialDocumentId="DOC-1"
-          onSaveAsk={vi.fn()}
-          onBack={vi.fn()}
-          onPersistAccept={onPersistAccept}
-          onPersistReject={vi.fn(() => Promise.resolve())}
-          reviewerName="M. Osei"
-        />
-      );
-    }
-    render(<Live />);
+    render(<Screen initial={FOUR()} api={api} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Accept all (1)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Accept 1 value" }));
+    expect(await screen.findByText(/Someone else was saving on this document/, {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(api.accept).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(api.accept).toHaveBeenCalledTimes(3));
+  });
+
+  it("still being read: the button is disabled and says when it will be there", async () => {
+    const api: Api = { preview: vi.fn().mockRejectedValue(refused("document_processing")), accept: vi.fn() };
+    render(<Screen initial={FOUR()} api={api} />);
+    expect(await screen.findByText("Still being read. Accept all is available when the read finishes.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Accept all" })).toBeDisabled();
+  });
+
+  it("set aside, a summary document or an archived engagement: no button, one line", async () => {
+    const api: Api = { preview: vi.fn().mockRejectedValue(refused("engagement_archived")), accept: vi.fn() };
+    render(<Screen initial={FOUR()} api={api} />);
+    expect(await screen.findByText("This engagement is archived, so values can't be accepted.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Accept all/ })).toBeNull();
+  });
+
+  it("waits for a Reject still saving before it asks or accepts", async () => {
+    let finishReject: () => void = () => {};
+    const onPersistReject = vi.fn(() => new Promise<void>((resolve) => (finishReject = resolve)));
+    const api: Api = {
+      preview: vi.fn().mockResolvedValue(previewOf(["account_number", "supplier_name", "rate_schedule"])),
+      accept: vi.fn().mockResolvedValue({ accepted: 2, accepted_fields: ["supplier_name", "rate_schedule"], skipped: [], document_id: "DOC-1" }),
+    };
+    render(<Screen initial={FOUR()} api={api} onPersistReject={onPersistReject} />);
+    await screen.findByRole("button", { name: "Accept all (3)" });
+    // Reject the first value; its save stays pending.
+    fireEvent.click(screen.getByRole("button", { name: "Reject" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Why is this value not used?" }), { target: { value: "Wrong account" } });
+    fireEvent.click(screen.getByRole("button", { name: "Reject value" }));
+    expect(onPersistReject).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole("button", { name: "Accept all (3)" }));
     fireEvent.click(screen.getByRole("button", { name: "Accept 3 values" }));
-    expect(saves).toEqual(["account_number"]);
-
-    // While the run is on, every queued card's own actions wait (they are disabled, as during a save).
-    for (const button of screen.getAllByRole("button", { name: "Reject" })) expect(button).toBeDisabled();
-
-    // A queued card is decided elsewhere (another tab, a reload) before its turn: the run leaves it.
-    act(() =>
-      page.setOutside((cur) =>
-        cur.map((v) => (v.whatItIs === "rate_schedule" ? { ...v, reviewState: "rejected" as const } : v))
-      )
-    );
-    await act(async () => pass());
-    expect(saves).toEqual(["account_number", "supplier_name"]);
-    await act(async () => pass());
-    expect(saves).toEqual(["account_number", "supplier_name"]);
-    expect(page.latest.find((v) => v.whatItIs === "rate_schedule")?.reviewState).toBe("rejected");
-    expect(page.latest.filter((v) => v.reviewState === "accepted")).toHaveLength(2);
-    expect(screen.getByText("Accepted 2 values from this document")).toBeInTheDocument();
-    // The run is over: the remaining card's actions are back.
-    await waitFor(() => expect(screen.queryByRole("button", { name: /^Accepting/ })).toBeNull());
+    await new Promise((r) => setTimeout(r, 50));
+    expect(api.accept).not.toHaveBeenCalled();
+    expect(api.preview).toHaveBeenCalledTimes(1); // the preview after the Reject waits too
+    await act(async () => finishReject());
+    await waitFor(() => expect(api.accept).toHaveBeenCalledTimes(1));
+    expect(api.preview.mock.calls.length).toBeGreaterThanOrEqual(2);
   });
 });
