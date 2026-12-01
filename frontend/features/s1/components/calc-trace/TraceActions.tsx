@@ -1,5 +1,6 @@
 "use client";
 
+import { CATEGORY_LOCK_ERRORS } from "../../utils/lockedCategories";
 import { createContext, useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 
 import type { TraceSuggestion } from "../../api/calcTrace";
@@ -87,6 +88,12 @@ export function useTraceDecisions(engagementId: string, lineKey: string, onSaved
         return null;
       }
       if (status === 409) {
+        // The line's category is not in scope for this engagement: nothing saved, nothing to fetch again.
+        const lock = userFacingApiError(error);
+        if (Object.values(CATEGORY_LOCK_ERRORS).includes(lock)) {
+          setNotice({ kind: "error", text: lock });
+          return null;
+        }
         const code = refusalCode(error);
         const typed = options?.entered ? ` You entered ${options.entered}.` : "";
         if (code && code !== "stale") {

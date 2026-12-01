@@ -12,6 +12,7 @@ import {
   BLOCK_SUMMARY, BLOCK_UNASSIGNED, CATEGORIES, SCOPES, SUPPORTING_UNASSIGNED, buildModel, daysBetween, generalPlacement, monthCoverage, recordsOn,
   type Model, type ModelLine, type ModelRecord,
 } from "./linesModel";
+import { DEMO_LOCKED_CATEGORIES } from "./recalcDataRollup";
 import { demoError } from "./index";
 import { largeFixtureSize, padTree } from "./largeFixture";
 import { demoDecisions, demoEngagement, saveDemoDecision } from "./state";
@@ -111,6 +112,8 @@ export function buildTree(facilityId: string | null): EvidenceTree {
       return {
         category, label: clabel, counts: countsOf([...inCategory.map((l) => l.key), general]), level2s: [...level2s.values()],
         general: { key: general, label: "General", kind: "general" as const, feedsCalculation: false, counts: countsOf([general]), documents: documents(general) },
+        // Not in scope for the demo engagement (locked-categories.md): the tree carries `locked`.
+        locked: DEMO_LOCKED_CATEGORIES.includes(category),
       };
     });
     const generals = categories.map((c) => c.general.key);

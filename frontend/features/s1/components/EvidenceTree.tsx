@@ -1,7 +1,8 @@
 "use client";
 
+import { NOT_IN_SCOPE_FOR_ENGAGEMENT } from "../utils/lockedCategories";
 import { ChevronRight, PanelsTopLeft, Plus } from "lucide-react";
-import { IconBuilding, IconDocument, IconExpandAll, IconCollapseAll, IconPlus, IconTag, IconTrash } from "./icons";
+import { IconBuilding, IconDocument, IconExpandAll, IconCollapseAll, IconLock, IconPlus, IconTag, IconTrash } from "./icons";
 
 import { Dropdown } from "./Dropdown";
 import { useWindowedRows } from "../hooks/useWindowedRows";
@@ -545,7 +546,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
     );
   }
 
-  function lineNode(node: TreeLineNode) {
+  function lineNode(node: TreeLineNode, locked = false) {
     const { line } = node;
     const id = `line:${line.key}`;
     if (noneFor(node.counts)) return null;
@@ -560,9 +561,11 @@ export function EvidenceTree(props: EvidenceTreeProps) {
         dot={lineWaiting(node)}
         tag={line.created_by_user ? addedByText(line.created_by_name, line.created_at) : undefined}
         counts={node.counts}
+        countOnly={locked}
         actions={
           <>
-            <button
+            {/* A category not in scope has no calculation to review. */}
+            {locked ? null : <button
               className="s1-et-review-btn"
               type="button"
               aria-label={`Open data point review for ${lineTitle(line)}`}
@@ -570,7 +573,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
               onClick={() => props.onOpenSchedule(line.key)}
             >
               <PanelsTopLeft aria-hidden />
-            </button>
+            </button>}
             {line.created_by_user && props.writesEnabled ? (
               <ActionMenu
                 label={`Actions for ${lineTitle(line)}`}
@@ -605,6 +608,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
         dot={level2Waiting(l2)}
         tag={l2.created_by_user ? createdByText(l2.created_by_name, l2.created_at) : undefined}
         counts={l2.counts}
+        countOnly={category.locked}
         actions={
           manage ? (
             <ActionMenu
@@ -623,7 +627,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
           ) : undefined
         }
       >
-        {l2.lines.map((n) => lineNode(n))}
+        {l2.lines.map((n) => lineNode(n, category.locked))}
         {props.writesEnabled && !filtered ? (
           <button className="s1-et-add" type="button" onClick={() => setDialog({ kind: "newLine", scope, category: category.category, level2: l2 })}>
             <Plus aria-hidden /> New calculation line in {l2.label}
@@ -637,7 +641,17 @@ export function EvidenceTree(props: EvidenceTreeProps) {
     const id = `cat:${scope.scope}:${category.category}`;
     if (noneFor(category.counts)) return null;
     return (
-      <Fold key={id} id={id} depth={2} open={isOpen(id)} onToggle={toggle} title={category.label} dot={categoryWaiting(category)} counts={category.counts}>
+      <Fold
+        key={id}
+        id={id}
+        depth={2}
+        open={isOpen(id)}
+        onToggle={toggle}
+        title={category.label}
+        dot={categoryWaiting(category)}
+        counts={category.counts}
+        locked={category.locked}
+      >
         {category.level2s.map((l2) => level2Node(scope.scope, category, l2))}
         {generalNode(scope, category)}
         {props.writesEnabled && !filtered ? (
@@ -714,6 +728,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
         subtitle={general.feedsCalculation ? undefined : GENERAL_NO_CALCULATION}
         dot={anyWaiting(docs)}
         counts={general.counts}
+        countOnly={category.locked}
       >
         {docs.length ? docList(docs, general.key) : <p className="s1-et-none">No documents in this folder yet.</p>}
       </Fold>
@@ -1222,6 +1237,7 @@ function Fold({
   dot,
   counts,
   countOnly,
+  locked,
   actions,
   className,
   icon,
@@ -1239,6 +1255,8 @@ function Fold({
   counts?: TreeCounts;
   /** Document count only: no bar, no percent (these documents have no values to accept). */
   countOnly?: boolean;
+  /** Not in scope for this engagement (a locked category): says so in place of the counts, never a 0 or a bar. */
+  locked?: boolean;
   actions?: ReactNode;
   /** A look only (the demo's card frames): the fold works the same. */
   className?: string;
@@ -1259,7 +1277,12 @@ function Fold({
             {subtitle ? <span className="s1-et-sub">{subtitle}</span> : null}
           </span>
         </button>
-        {counts ? (
+        {locked ? (
+          <span className="s1-et-locked">
+            <IconLock size={16} aria-hidden />
+            {NOT_IN_SCOPE_FOR_ENGAGEMENT}
+          </span>
+        ) : counts ? (
           <>
             <span className="s1-et-n">
               {counts.documents} {counts.documents === 1 ? "document" : "documents"}

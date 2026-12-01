@@ -298,6 +298,25 @@ describe("the Evidence tree", () => {
     await waitFor(() => expect(onMovePlacement).toHaveBeenCalledWith("scan", { from: "block:unassigned", to: "stationary:general" }));
   });
 
+  it("says a locked category is not in scope: no counts, no bar, no 0%, no review on its lines (S-04)", async () => {
+    const locked = structuredClone(TREE);
+    locked.blocks.supporting.scopes[0].categories[0].locked = true;
+    mocks.byPath = { [TREE_PATH]: locked };
+    render(<Harness />);
+    await expandAll();
+    const head = screen.getByText("Stationary combustion").closest(".s1-et-head") as HTMLElement;
+    expect(within(head).getByText("Not in scope for this engagement")).toBeInTheDocument();
+    expect(within(head).queryByText(/% accepted/)).toBeNull();
+    expect(within(head).queryByText(/documents?$/)).toBeNull();
+    // Its fuel and lines keep their document counts (documents still file here) but show no % or bar, and no review.
+    const fuel = screen.getByText("Natural gas").closest(".s1-et-head") as HTMLElement;
+    expect(within(fuel).queryByText(/% accepted/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Open data point review for Natural gas/ })).toBeNull();
+    // A category in scope is as before.
+    const purchased = screen.getByText("Purchased energy").closest(".s1-et-head") as HTMLElement;
+    expect(within(purchased).getByText(/% accepted/)).toBeInTheDocument();
+  });
+
   it("moves between blocks without asking", async () => {
     const onMovePlacement = vi.fn().mockResolvedValue(undefined);
     render(<Harness onMovePlacement={onMovePlacement} />);

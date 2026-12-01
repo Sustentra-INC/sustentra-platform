@@ -137,6 +137,9 @@ export interface TreeCategory {
   /** The category's General folder: documents for this category but no one fuel (supporting-documents.md). Its
    *  `key` ("<category>:general") is the placement `to`; never build it. Absent on an older server. */
   general?: TreeGeneral;
+  /** Not in scope for this engagement (locked-categories.md): documents still file and read here, but nothing in it
+   *  produces numbers. */
+  locked?: boolean;
 }
 
 export interface TreeScope {

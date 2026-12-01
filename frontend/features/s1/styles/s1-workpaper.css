@@ -4885,6 +4885,13 @@ textarea.s1-mr-input { resize: vertical; line-height: var(--leading-body); }
 .s1-et-bar-track { min-width: 0; }
 .s1-et-fill { grid-column: 2 / 5; }
 .s1-et-fill--count { grid-column: 3 / 5; }
+/* A category not in scope for this engagement: the words in place of its counts and bar. */
+.s1-et-locked { grid-column: 2 / 5; display: inline-flex; align-items: center; gap: var(--sp-1); font-size: var(--text-sm); color: var(--ink-3); }
+/* "Excludes categories not in scope" beside a figure; the names are in its tooltip. */
+.s1-locked-note { font-size: var(--text-sm); white-space: nowrap; }
+/* Verification: calculation lines of a category not in scope, named with no figures. */
+.s1-vr-locked { display: flex; flex-direction: column; gap: var(--sp-1); margin: var(--sp-3) 0 0; padding: 0; list-style: none; font-size: var(--text-sm); }
+.s1-vr-locked li { display: flex; align-items: center; gap: var(--sp-2); color: var(--ink-2); }
 .s1-et-also { min-width: 0; overflow-wrap: anywhere; }
 .s1-et-actions { display: flex; align-items: center; justify-content: flex-end; gap: var(--sp-1); }
 .s1-et-actions .s1-icon-tile { width: 2rem; height: 2rem; }
@@ -5094,6 +5101,7 @@ textarea.s1-mr-input { resize: vertical; line-height: var(--leading-body); }
   /* Title, percent and actions stay on one row (the count and the bar are hidden here). */
   .s1-et-head { grid-template-columns: 1fr auto auto; }
   .s1-et-n, .s1-et-bar-track, .s1-et-fill { display: none; }
+  .s1-et-locked { grid-column: auto; }
   /* A file's name, what is known about it and its status flow along one line and wrap to a second at most;
      the row menu stays at the end. */
   .s1-et-doc, .s1-et-doc--summary { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3); padding-block: var(--sp-2); }

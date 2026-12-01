@@ -1,5 +1,6 @@
 "use client";
 
+import { ExcludesLockedNote } from "./ExcludesLockedNote";
 import { ProvenanceLabel } from "./ProvenanceLabel";
 import {
   ArrowDownRight,
@@ -373,10 +374,12 @@ function BoxPanel({
                 {live?.state ? <span className={`s1-state s1-state--${live.state.tone}`}>{live.state.label}</span> : null}
               </span>
             )}
-            <span className="s1-vw-box__meta">
-              <ClipboardCheck className="s1-vw-ico" aria-hidden />
-              {totals.examined}/{totals.facilities}
-            </span>
+            {live?.locked ? null : (
+              <span className="s1-vw-box__meta">
+                <ClipboardCheck className="s1-vw-ico" aria-hidden />
+                {totals.examined}/{totals.facilities}
+              </span>
+            )}
           </span>
         </button>
         {box.key !== "biogenic" ? <SignOffControl target={`verification:box:${box.key}`} name={box.title} compact /> : null}
@@ -389,6 +392,7 @@ function BoxPanel({
             {live ? (
               <>
                 {live.state ? <StateChip state={live.state} /> : null}
+                <ExcludesLockedNote names={live.excludesLocked} />
                 {live.notes?.map((note) => <span key={note}>{note}</span>)}
               </>
             ) : (
@@ -572,14 +576,16 @@ function ReportedRow({
   );
   const allExamined = row.facilities > 0 && row.examined === row.facilities;
   // Live results: the state sits beside the name, so the number columns stay numbers.
-  const named = row.state ? (
-    <span className="s1-vw-named">
-      {name}
-      <StateChip state={row.state} />
-    </span>
-  ) : (
-    name
-  );
+  const named =
+    row.state || row.line?.excludesLocked?.length ? (
+      <span className="s1-vw-named">
+        {name}
+        {row.state ? <StateChip state={row.state} /> : null}
+        <ExcludesLockedNote names={row.line?.excludesLocked} />
+      </span>
+    ) : (
+      name
+    );
   return (
     <tr className={`s1-vw-row${selected ? " is-selected" : ""}${differs(row.difference) ? " is-different" : ""}`} onClick={select}>
       {scope1 ? (
@@ -740,7 +746,10 @@ function GasPanel({ rows }: { rows: GasResultRow[] }) {
                           <td className="s1-vw-num">{row.recomputed === null ? "" : formatGasTonnes(row.recomputed)}</td>
                           <td className="s1-vw-num">{row.difference === null ? "" : formatSignedGasTonnes(row.difference)}</td>
                           <td className="s1-vw-num">{row.pctDifference === null ? "" : formatPercent(row.pctDifference, true)}</td>
-                          <td>{row.state ? <StateChip state={row.state} /> : null}</td>
+                          <td>
+                            {row.state ? <StateChip state={row.state} /> : null}
+                            <ExcludesLockedNote names={row.excludesLocked} />
+                          </td>
                         </tr>
                       ))}
                     </Fragment>

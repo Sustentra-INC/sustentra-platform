@@ -8,7 +8,7 @@ import type { ReviewValue } from "../types/review";
  */
 
 /** Why the preview leaves a value. `ai_reading`: Sustentra's AI reads are never accepted in bulk. */
-export type AcceptAllSkipReason = "already_decided" | "awaiting_evidence" | "flagged" | "ai_reading" | "empty" | "not_selected" | "invalid";
+export type AcceptAllSkipReason = "already_decided" | "awaiting_evidence" | "flagged" | "ai_reading" | "empty" | "not_selected" | "invalid" | "category_locked";
 
 export interface AcceptAllSkip {
   /** The candidate id. */

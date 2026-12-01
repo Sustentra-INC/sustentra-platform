@@ -1,5 +1,8 @@
 "use client";
 
+import { isLockedLine, type CalculationLine } from "../api/recalculation";
+import { NOT_IN_SCOPE_FOR_ENGAGEMENT } from "../utils/lockedCategories";
+import { IconLock } from "./icons";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { lineRecomputed, lineReported } from "../utils/verificationTable";
@@ -174,9 +177,12 @@ export function BackendVerificationResults({
     );
   }
 
+  // A line whose category is not in scope for this engagement is a stub (no results): listed, never opened.
+  const openLines = (result.calculation_lines ?? []).filter((l) => !isLockedLine(l));
+  const lockedLines = (result.calculation_lines ?? []).filter(isLockedLine);
   const calculationProps = {
     engagementId: result.engagement_id,
-    lines: result.calculation_lines ?? [],
+    lines: openLines,
     unplaced: result.calculation_unplaced,
     inputs: result.calculation_line_inputs,
     comparisons: result.comparisons,
@@ -223,7 +229,7 @@ export function BackendVerificationResults({
       lineDetail={(line) => {
         const only = DRAWER_PANELS[line.id];
         // No line (and no unplaced record) in this panel: the drawer keeps its facility table.
-        if (!only || !panelIds(result.calculation_lines ?? [], result.calculation_unplaced).includes(only)) return null;
+        if (!only || !panelIds(openLines, result.calculation_unplaced).includes(only)) return null;
         const reported = lineReported(line);
         const recomputed = lineRecomputed(line);
         return (
@@ -235,8 +241,11 @@ export function BackendVerificationResults({
         );
       }}
       panels={
-        result.calculation_lines?.length ? (
-          <CalculationPanels {...calculationProps} focusLineKey={focusLineKey} />
+        openLines.length || lockedLines.length ? (
+          <>
+            {openLines.length ? <CalculationPanels {...calculationProps} focusLineKey={focusLineKey} /> : null}
+            <LockedLines lines={lockedLines} />
+          </>
         ) : null
       }
       inputs={
@@ -288,5 +297,21 @@ export function BackendVerificationResults({
       }
     />
     </>
+  );
+}
+
+/** Calculation lines whose category is not in scope for this engagement: named, with no figures, nothing to open. */
+function LockedLines({ lines }: { lines: CalculationLine[] }) {
+  if (!lines.length) return null;
+  return (
+    <ul className="s1-vr-locked" aria-label="Calculation lines not in scope">
+      {lines.map((line) => (
+        <li key={line.key}>
+          <IconLock size={16} aria-hidden />
+          <span>{[line.level2, line.label].filter(Boolean).join(" · ") || line.key}</span>
+          <span className="s1-muted">{NOT_IN_SCOPE_FOR_ENGAGEMENT}</span>
+        </li>
+      ))}
+    </ul>
   );
 }
