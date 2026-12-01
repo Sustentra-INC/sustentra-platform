@@ -317,6 +317,7 @@ function RequestsView({
   replyFileUrl,
   myUserId,
   allowInternalNotes = false,
+  allowNewRequestFiles = false,
   threads: threadsProp,
   onThreadsChange,
   keepFilesInBrowser = false,
@@ -366,6 +367,10 @@ function RequestsView({
    *  request team-only (replies are client-visible, comments have no request target), so it doesn't offer them.
    *  TODO(backend): a `request` target type on the comments API (target_key = the ask id) for team-only notes. */
   allowInternalNotes?: boolean;
+  /** The demo only: a New request can carry a file (kept in the page). Live has no route for it: a draft takes no
+   *  replies, and creating a request takes no file.
+   *  TODO(backend): accept files on create (POST .../requests), so a new request can carry its attachment. */
+  allowNewRequestFiles?: boolean;
   /** Replies, notes and their files, per request (W-05). Without onThreadsChange the page keeps its own. */
   threads?: RequestThreads;
   onThreadsChange?: (next: RequestThreads) => void;
@@ -1272,6 +1277,7 @@ function RequestsView({
       {newRequest ? (
         <NewRequestDialog
           initialTab={newRequest.tab}
+          allowFiles={allowNewRequestFiles}
           categoryFor={(t) => {
             const last = lastFolder ? index.get(lastFolder) : undefined;
             return last && last.tab === t && last.kind !== "heading" && !last.locked ? last.key : rootKey(roots, t);
@@ -1602,6 +1608,7 @@ function AreaPicker({ value, onChange, labelId }: { value: RequestTab; onChange:
 /** "+ New request" (W-06): today's request fields, plus where the request goes. */
 function NewRequestDialog({
   initialTab,
+  allowFiles,
   categoryFor,
   roots,
   index,
@@ -1612,6 +1619,8 @@ function NewRequestDialog({
   onAdd,
 }: {
   initialTab: RequestTab;
+  /** The demo only: an attachment on the new request. */
+  allowFiles: boolean;
   /** The default category in an area. */
   categoryFor: (tab: RequestTab) => string;
   roots: Record<RequestTab, GroupNode[]>;
@@ -1742,15 +1751,17 @@ function NewRequestDialog({
             </div>
           )}
         </div>
-        <div className="s1-req-add__field">
-          <span className="s1-field-label">
-            Attachment <span className="s1-optional">(optional)</span>
-          </span>
-          {attach.input}
-          {attach.list}
-          {attach.error}
-          <span>{attach.button}</span>
-        </div>
+        {allowFiles ? (
+          <div className="s1-req-add__field">
+            <span className="s1-field-label">
+              Attachment <span className="s1-optional">(optional)</span>
+            </span>
+            {attach.input}
+            {attach.list}
+            {attach.error}
+            <span>{attach.button}</span>
+          </div>
+        ) : null}
         {problem ? (
           <p className="s1-system-banner" role="alert">
             {problem}

@@ -18,7 +18,7 @@ const SOON = { timeout: 5000 };
 beforeEach(() => demoTreeApi(() => ({ asks: [] })).reset());
 
 /** Requests over the demo backend's tree, with its own asks and threads, saving the way the demo store does. */
-function setup(onSave?: (draft: AskDraft) => unknown) {
+function setup(onSave?: (draft: AskDraft) => unknown, files = true) {
   const saved: AskDraft[] = [];
   const state: { threads: RequestThreads; asks: Ask[] } = { threads: {}, asks: seedAsks };
   const tree = demoTreeApi(() => ({ asks: state.asks, threads: state.threads }));
@@ -30,6 +30,7 @@ function setup(onSave?: (draft: AskDraft) => unknown) {
     return (
       <EvidenceRequests
         treeApi={tree.api}
+        allowNewRequestFiles={files}
         engagement={engagementConfig}
         asks={asks}
         coverage={{ rules: [] }}
@@ -145,6 +146,14 @@ describe("New request", () => {
     fireEvent.click(within(dialog()).getByRole("button", { name: "Add request" }));
     await waitFor(() => expect(state.threads["ASK-NEW-1"]?.requestFiles?.map((f) => f.name)).toEqual(["kent_process_note.pdf"]), SOON);
     expect(screen.getAllByRole("tab")[1]).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("offers no attachment in live (a draft has no file route yet)", async () => {
+    setup(undefined, false);
+    await loaded();
+    openNew();
+    expect(within(dialog()).queryByRole("button", { name: /Attach file/ })).toBeNull();
+    expect(dialog()).not.toHaveTextContent("Attachment");
   });
 
   it("closes without saving on Cancel, Escape and the close button", async () => {

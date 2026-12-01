@@ -2075,6 +2075,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             threadApi={requestThreadApi}
             myUserId={dataMode === "fixture" ? DEMO_USER_ID : (user?.id ?? null)}
             allowInternalNotes={dataMode === "fixture"}
+            allowNewRequestFiles={dataMode === "fixture"}
             onTreeChanged={() => {
               setRequestsChanged((n) => n + 1);
               if (dataMode !== "fixture") return;
