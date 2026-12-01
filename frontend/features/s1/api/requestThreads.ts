@@ -91,3 +91,115 @@ export function threadMessage(error: unknown): string {
   }
   return error instanceof Error ? error.message : "That didn't go through.";
 }
+
+/* ------------------------------------------------ a reply's file: preview, save, replace */
+
+const fileRoute = (engagementId: string, askId: string, replyId: string, fileId: string) =>
+  `${one(engagementId, askId)}/replies/${encodeURIComponent(replyId)}/files/${encodeURIComponent(fileId)}`;
+
+/** The file inline (PDF, PNG, JPEG), as a file to show. 415 preview_not_available for anything else. */
+export async function getReplyFilePreview(engagementId: string, askId: string, replyId: string, fileId: string): Promise<Blob> {
+  const path = `${fileRoute(engagementId, askId, replyId, fileId)}/preview`;
+  // The demo backend answers with the file itself; live, the route serves the bytes, read here as a file.
+  if (process.env.NEXT_PUBLIC_S1_DATA_MODE === "fixture") return api<Blob>(path);
+  const res = await fetch(apiPath(path), { credentials: "same-origin", cache: "no-store" });
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    const detail = typeof body?.detail === "string" ? body.detail : `Request failed (${res.status})`;
+    throw new ApiError(res.status, detail, body, null);
+  }
+  return res.blob();
+}
+
+/** Page n (from 1) of a PDF as a PNG: the address for an <img>. */
+export function replyFilePagePath(engagementId: string, askId: string, replyId: string, fileId: string, page: number): string {
+  return apiPath(`${fileRoute(engagementId, askId, replyId, fileId)}/pages/${page}/image`);
+}
+
+export interface SuggestedFolder {
+  key: string;
+  path: string[];
+  reason?: string;
+}
+
+export interface ReplaceChoice {
+  document_id: string;
+  file_name: string;
+  facility: string | null;
+  period: string | null;
+  period_start?: string | null;
+  period_end?: string | null;
+  folder?: string[];
+  /** The suggested document only. */
+  accepted_values?: number;
+  reason?: string;
+}
+
+/** Where a reply's file could go (requests.md, placement-suggestions). */
+export interface PlacementSuggestions {
+  folder: SuggestedFolder | null;
+  /** Every valid folder_key, with its path. */
+  folders: SuggestedFolder[];
+  replace: ReplaceChoice | null;
+  documents: ReplaceChoice[];
+  /** The suggestion used what Sustentra's AI read in the file (else it is the structural one). */
+  ai_used: boolean;
+  /** The file is still being read: ask again later. */
+  ai_pending: boolean;
+}
+
+export interface FiledAnswer {
+  document_id: string;
+  document: { document_id: string; file_name: string; processing_run: unknown | null };
+  already_saved: boolean;
+  action: "saved" | "replaced";
+  folder_key: string;
+  folder_path: string[];
+  created_folder?: { id: string; name: string };
+  /** Replace only. */
+  replaced_document_id?: string;
+  old_accepted_values_set_aside?: number;
+}
+
+export function getPlacementSuggestions(engagementId: string, askId: string, replyId: string, fileId: string): Promise<PlacementSuggestions> {
+  return api<PlacementSuggestions>(`${fileRoute(engagementId, askId, replyId, fileId)}/placement-suggestions`);
+}
+
+/** Save the file into a folder: folder_key from folders[]; a new folder's name only under block:summary. */
+export function saveReplyFile(engagementId: string, askId: string, replyId: string, fileId: string, folderKey: string, newFolderLabel: string | null): Promise<FiledAnswer> {
+  return api<FiledAnswer>(`${fileRoute(engagementId, askId, replyId, fileId)}/save`, {
+    method: "POST",
+    body: { folder_key: folderKey, new_folder_label: newFolderLabel },
+  });
+}
+
+/** Replace a document with the file: document_id from documents[] (or replace). */
+export function replaceWithReplyFile(engagementId: string, askId: string, replyId: string, fileId: string, documentId: string): Promise<FiledAnswer> {
+  return api<FiledAnswer>(`${fileRoute(engagementId, askId, replyId, fileId)}/replace`, { method: "POST", body: { document_id: documentId } });
+}
+
+/** A Save to / Replace refusal, by the contract's code. */
+const FILE_CODE_TEXT: Record<string, string> = {
+  already_placed: "This file was already saved or used to replace a document. The thread shows where.",
+  invalid_folder: "That folder is no longer there. Pick another one.",
+  invalid_folder_label: "That folder name can't be used.",
+  new_folder_not_allowed: "A new folder can only be made under Summary documents and workbook.",
+  too_many_folders: "Summary documents and workbook has the most folders it can have.",
+  folder_exists: "A folder with that name is already there.",
+  empty_file: "The file is empty.",
+  invalid_file: "The file can't be read.",
+  file_changed: "The file changed since it was sent. Reload the thread.",
+  already_superseded: "That document was already replaced by another one.",
+  document_set_aside: "That document was withdrawn or marked as a duplicate, so it can't be replaced.",
+  kind_mismatch: "A summary document is replaced only by a summary file, and a supporting document only by a supporting file.",
+  document_not_found: "That document is no longer in this engagement.",
+  preview_not_available: "Preview isn't available for this file type. Download it to open it.",
+};
+
+export function replyFileMessage(error: unknown): string {
+  if (error instanceof ApiError) {
+    const detail = (error.body as { detail?: unknown } | null)?.detail;
+    if (typeof detail === "string" && FILE_CODE_TEXT[detail]) return FILE_CODE_TEXT[detail];
+  }
+  return threadMessage(error);
+}

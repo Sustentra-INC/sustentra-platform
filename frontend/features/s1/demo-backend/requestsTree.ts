@@ -179,6 +179,22 @@ function summary(ask: Ask, key: string, fileName: string | null): TreeRequest {
   };
 }
 
+/** A request's node on the documents tab, as its labels from the top down, and whether it is a General folder: what
+ *  Save to's suggestion starts from. Empty when the request sits on another tab or at the root. */
+export function demoRequestNodePath(engagementId: string, askId: string): { path: string[]; general: boolean } {
+  const { built } = build(engagementId);
+  const walk = (nodes: TreeNode[], above: string[]): { path: string[]; general: boolean } | null => {
+    for (const n of nodes) {
+      const here = [...above, n.label];
+      if (n.requests.some((r) => r.id === askId)) return { path: here, general: n.kind === "general" };
+      const found = walk(n.children, here);
+      if (found) return found;
+    }
+    return null;
+  };
+  return walk(built.trees.documents.nodes, []) ?? { path: [], general: false };
+}
+
 /** One request as the thread route answers it (its node, status and counts). */
 export function demoTreeRequest(engagementId: string, askId: string): TreeRequest | null {
   const { built } = build(engagementId);

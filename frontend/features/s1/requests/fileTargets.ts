@@ -2,10 +2,9 @@ import type { EvidenceTree } from "../api/evidenceTree";
 import { formatDocumentPeriod } from "../utils/formatPeriod";
 
 /**
- * Where a reply file can go on Supporting documents (W-07, Claire's artboards 4 and 5), and the
- * suggestion for it. The demo has no AI: the suggestion is the request's own category, refined by
- * the facility and period the request text or the file name names.
- * TODO(backend): an AI suggestion for the folder and the document to replace, see W-12.
+ * Where a reply file can go on Supporting documents, and the suggestion for it: the demo backend's
+ * placement-suggestions route (requests.md). The demo has no AI (`ai_used: false`): the suggestion is the
+ * request's own category, refined by the facility and period the request text or the file name names.
  */
 
 export interface SaveTarget {

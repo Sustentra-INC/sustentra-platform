@@ -3,7 +3,7 @@ import { demoApi } from "../demo-backend";
 import { demoRequestTree, setDemoRequestLayout, setDemoRequests } from "../demo-backend/requestsTree";
 import { demoReplyFileUrl, demoThread, setDemoReplies } from "../demo-backend/requestThreads";
 import type { RequestThreadApi, RequestTreeApi } from "../components/EvidenceRequests";
-import type { Reply, ThreadResponse } from "../api/requestThreads";
+import type { FiledAnswer, PlacementSuggestions, Reply, ThreadResponse } from "../api/requestThreads";
 import type { DeletedCategory, RequestTreeResponse } from "../api/requestTree";
 import type { RequestTab } from "../requests/requestTree";
 import type { RequestThreads } from "../requests/threads";
@@ -40,6 +40,13 @@ export function demoTreeApi(read: () => { asks: Ask[]; threads?: RequestThreads 
 export function demoThreadApi(engagementId = "ENG-CASCADE-2025") {
   const one = (askId: string) => `/engagements/${engagementId}/requests/${askId}`;
   const posts: { askId: string; body: string; files: string[]; key: string }[] = [];
+  /** Save to and Replace calls, as sent (path and body). */
+  const filed: { path: string; body: unknown }[] = [];
+  const file = (askId: string, replyId: string, fileId: string) => `${one(askId)}/replies/${replyId}/files/${fileId}`;
+  const post = (path: string, body: unknown) => {
+    filed.push({ path, body });
+    return demoApi<FiledAnswer>(path, { method: "POST", body });
+  };
   const api: RequestThreadApi = {
     load: (askId) => demoApi<ThreadResponse>(`${one(askId)}/thread`),
     reply: (askId, body, files, key) => {
@@ -52,8 +59,12 @@ export function demoThreadApi(engagementId = "ENG-CASCADE-2025") {
     deleteReply: (askId, replyId) => demoApi<Reply>(`${one(askId)}/replies/${replyId}`, { method: "DELETE" }),
     fileUrl: (_ask, _reply, fileId) => demoReplyFileUrl(fileId),
     loadNow: (askId) => demoThread(engagementId, askId),
+    preview: (askId, replyId, fileId) => demoApi<Blob>(`${file(askId, replyId, fileId)}/preview`),
+    suggestions: (askId, replyId, fileId) => demoApi<PlacementSuggestions>(`${file(askId, replyId, fileId)}/placement-suggestions`),
+    save: (askId, replyId, fileId, folderKey, label) => post(`${file(askId, replyId, fileId)}/save`, { folder_key: folderKey, new_folder_label: label }),
+    replace: (askId, replyId, fileId, documentId) => post(`${file(askId, replyId, fileId)}/replace`, { document_id: documentId }),
   };
-  return { api, posts };
+  return { api, posts, filed };
 }
 
 /** The demo's replies back to the seeded client reply. */

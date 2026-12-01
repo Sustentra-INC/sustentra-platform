@@ -14,8 +14,13 @@ export interface ThreadFile {
   /** MIME type, e.g. "application/pdf". */
   type: string;
   size: number;
-  /** A fixed address (the demo's seeded file); null for a file kept in the browser by its id. */
+  /** Where it downloads from: the server's download route (the demo's fixed address); null for a file kept in the
+   *  browser by its id (a demo note's file). */
   url: string | null;
+  /** The reply it came on: the server's routes (preview, Save to, Replace) name the file by reply and file. */
+  replyId?: string;
+  /** The server's page count (a PDF's pages; an image is one), when it knows it. */
+  pageCount?: number | null;
 }
 
 export interface ThreadAuthor {
@@ -49,8 +54,10 @@ export interface FileAction {
   kind: "saved" | "replaced";
   /** The reply file's name (the replies themselves are the server's). */
   fileName?: string;
-  /** False in live mode: uploaded, and filed by the backend once it reads it (the folder isn't sent). */
+  /** Placed by the server (always, since S-07). */
   filed: boolean;
+  /** Replace: how many of the old document's accepted values were set aside. */
+  setAside?: number;
   documentId: string;
   /** The Supporting documents folder, as a path: where it was saved, or where the replaced document sat. */
   path?: string;

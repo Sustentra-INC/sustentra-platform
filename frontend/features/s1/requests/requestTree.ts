@@ -1,4 +1,3 @@
-import type { EvidenceTree } from "../api/evidenceTree";
 import type { Ask } from "../types/requests";
 
 /**
@@ -31,11 +30,6 @@ export interface GroupNode {
   locked?: boolean;
   /** A user category's level (1 or 2): one at level 2 holds no further categories. */
   depth?: number;
-}
-
-export interface RequestSources {
-  /** The Supporting documents tree (GET /engagements/{id}/evidence-tree), for Save to and Replace on a reply's file. */
-  tree?: EvidenceTree | null;
 }
 
 export type AskStatus = "not_yet_sent" | "awaiting_client" | "awaiting_review" | "closed";
