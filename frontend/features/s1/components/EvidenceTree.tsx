@@ -132,8 +132,6 @@ type OnError = ((error: unknown) => boolean) | undefined;
 /** The hint on a General folder whose documents feed no calculation line. */
 export const GENERAL_NO_CALCULATION = "Doesn't feed the calculation";
 const isLineKey = (key: string) => !key.startsWith("block:") && !key.startsWith("supporting:") && !isGeneralKey(key);
-/** A placement inside the scope tree: a calculation line or a category's General folder. */
-const inScopeTree = (key: string) => isLineKey(key) || isGeneralKey(key);
 const UNKNOWN_LINE_LABEL = "Unassigned supporting evidence (its line was deleted)";
 
 const TABS: { id: EvidenceTab; label: string }[] = [
@@ -497,19 +495,20 @@ export function EvidenceTree(props: EvidenceTreeProps) {
   /** The document a from-request document replaced, right under it: struck through, read-only, out of the counts
    *  (the tree's superseded row). */
   function supersededRow(row: TreeDocRow, section: string) {
-    const ext = fileExt(row.file_name);
-    const line = inScopeTree(section);
+    // The same grid and indent as the document row above it (docRow), so it lines up with its neighbours.
+    const summary = section === BLOCK_SUMMARY;
     return (
-      <div key={`${section}|superseded|${row.document_id}`} className={`s1-et-doc s1-et-doc--superseded${line ? " s1-et-doc--line" : ""}`}>
-        <span className={line ? "s1-et-doc__file" : "s1-et-doc__meta"}>
-          {line ? <span aria-hidden className={`s1-et-doc-tag s1-batch__tag--${ext}`}>{ext.toUpperCase()}</span> : null}
-          <button className="s1-doc-link s1-arrival__old" type="button" onClick={() => props.onOpenExtraction(row.document_id)}>
-            {row.file_name}
-          </button>
+      <div key={`${section}|superseded|${row.document_id}`} className={`s1-et-doc s1-et-doc--superseded${summary ? " s1-et-doc--summary" : " s1-et-doc--tagged"}`}>
+        {summary ? null : (
+          <span aria-hidden className={`s1-et-doc-tag s1-batch__tag--${fileExt(row.file_name)}`}>{fileExt(row.file_name).toUpperCase()}</span>
+        )}
+        <button className="s1-doc-link s1-arrival__old" type="button" onClick={() => props.onOpenExtraction(row.document_id)}>
+          {row.file_name}
+        </button>
+        <span className="s1-et-doc__meta">
           <SupersededMeta />
         </span>
-        {line ? null : <span />}
-        <span className={line ? "s1-et-doc__status" : "s1-et-doc__vals"}>{arrivalValuesText(row.values)}</span>
+        <span className="s1-et-doc__vals">{arrivalValuesText(row.values)}</span>
         <span />
       </div>
     );
