@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 from typing import Any
 
 import pytest
@@ -137,3 +138,29 @@ def test_the_service_reads_only_the_latest_event_of_each_facility() -> None:
     assert consolidation_mapping.item_key("F1", 1) != consolidation_mapping.item_key("F1", 2)
     listing = {f["facility_id"]: f["state"] for f in call("GET", url(eid), "a_member").json()["facilities"]}
     assert listing == {"F1": "mapped_by_reviewer", "F2": "mapped_by_name"}  # F2's mapping was taken back: by name
+
+
+# --- an engagement with no Methodology at all (the e2e core path) -------------------------------------------------------
+def test_an_engagement_with_no_methodology_reads_its_engagement_tree_and_recalculation_at_setups_share() -> None:
+    """Facility added in Setup, a natural gas bill filed on its line, no Methodology answers: every read is 200 and the
+    line is there, counted at Setup's share (100 when none was typed), labelled as Setup's."""
+
+    from backend.app.services import evidence_cache
+    from backend.tests.db import _evidence_scale as scale
+
+    evidence_cache.LOADED.clear()
+    evidence_cache.RECALCULATION.clear()
+    engagement = scale.seed(os.environ["TEST_DATABASE_URL"], 60)
+    with scale.wired_app(os.environ["TEST_APP_DATABASE_URL"]) as get:
+        base = f"/api/v1/engagements/{engagement}"
+        got = get(base, scale.TOKEN)
+        assert got.status_code == 200, got.text[:300]
+        tree = get(f"{base}/evidence-tree", scale.TOKEN)
+        assert tree.status_code == 200, tree.text[:300]
+        recalculation = get(f"{base}/recalculation", scale.TOKEN)
+        assert recalculation.status_code == 200, recalculation.text[:300]
+    body = recalculation.json()
+    line = next(ln for ln in body["calculation_lines"] if ln["key"] == scale.GAS_LINE)
+    assert line["consolidated_share_pct"] == 100.0 and line["consolidated_share_source"]["kind"] == "setup"
+    assert line["share_unmapped"] is False and body["consolidation_approach"] is None
+    assert not [i for i in body["needs_input"] if str(i["kind"]).startswith(("consolidated_share", "moved_"))]
