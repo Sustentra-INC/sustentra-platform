@@ -10,7 +10,7 @@ import type { EngagementConfig } from "../types/engagement";
 import type { EvidenceActivityItem, EvidenceFolderSetting, EvidenceLineSetting, FolderAnswer, LineAnswer, Placement } from "../api/evidenceTree";
 import type { DocumentDecision } from "../types/evidence";
 import { demoError } from "./index";
-import { BLOCK_SUMMARY, CATEGORY_SCOPE, SUPPORTING_UNASSIGNED, applyMoves, buildModel, engagementNow, lineKey, newLineProblem, stampDemoLines, type Model } from "./linesModel";
+import { BLOCK_SUMMARY, CATEGORIES, CATEGORY_SCOPE, SUPPORTING_UNASSIGNED, applyMoves, generalPlacement, buildModel, engagementNow, lineKey, newLineProblem, stampDemoLines, type Model } from "./linesModel";
 import { demoDecisions, saveDemoDecision, setDemoEngagement } from "./state";
 import type { DemoRoute } from "./types";
 
@@ -39,9 +39,12 @@ function log(item: Omit<EvidenceActivityItem, "id" | "at" | "actor_name">): void
   events.set(id, list);
 }
 
+/** Every category's General folder, by the key the tree gives it ("stationary:general"), with its label. */
+const GENERALS = new Map(CATEGORIES.map(([category, label]) => [generalPlacement(category), `${label} › General`]));
+
 function placeLabel(model: Model, key: string): string {
   const line = model.lines.find((l) => l.key === key);
-  return BLOCKS[key] ?? (line ? `${line.level2_label} · ${line.label}` : key);
+  return BLOCKS[key] ?? GENERALS.get(key) ?? (line ? `${line.level2_label} · ${line.label}` : key);
 }
 
 function storedLines(): EvidenceLineSetting[] {
@@ -287,7 +290,7 @@ export const evidenceActionRoutes: DemoRoute[] = [
       if (!record) demoError(404, "That document isn't on the Evidence page for this engagement.");
       if (!(model.slots.get(params.doc) ?? []).some((s) => s.target === from)) demoError(409, STALE);
       const known = new Set(model.lines.map((l) => l.key));
-      if (!known.has(to) && !(to in BLOCKS)) demoError(422, "That line no longer exists. Reload Evidence and pick another place.");
+      if (!known.has(to) && !(to in BLOCKS) && !GENERALS.has(to)) demoError(422, "That line no longer exists. Reload Evidence and pick another place.");
       if (from === to) demoError(422, "The document is already there.");
       if (from === BLOCK_SUMMARY && demoDecisions().get(params.doc)?.folderId) {
         const { folderId: _out, ...rest } = demoDecisions().get(params.doc)!; // it leaves Block 1, so it leaves its folder

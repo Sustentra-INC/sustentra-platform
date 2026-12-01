@@ -1,4 +1,4 @@
-import { generalKey, type EvidenceTree } from "../api/evidenceTree";
+import type { EvidenceTree } from "../api/evidenceTree";
 import { formatDocumentPeriod } from "../utils/formatPeriod";
 
 /**
@@ -49,13 +49,15 @@ export function saveTargets(tree: EvidenceTree | null | undefined): SaveTarget[]
           });
         }
       }
-      // The category's General folder (W-08): this category, no one fuel.
-      out.push({
-        key: category.general?.key ?? generalKey(scope.scope, category.category),
-        path: [scope.label, category.label, "General"],
-        requestFolder: `doc:general:${scope.scope}:${category.category}`,
-        facility: null,
-      });
+      // The category's General folder: this category, no one fuel. Saved to by the key the tree gives it.
+      if (category.general) {
+        out.push({
+          key: category.general.key,
+          path: [scope.label, category.label, category.general.label],
+          requestFolder: `doc:general:${scope.scope}:${category.category}`,
+          facility: null,
+        });
+      }
     }
   }
   out.push({ key: SUPPORTING_UNASSIGNED, path: ["Unassigned supporting evidence"], requestFolder: "doc:unassigned", facility: null });
@@ -83,7 +85,7 @@ export function replaceCandidates(tree: EvidenceTree | null | undefined): Replac
   for (const scope of tree.blocks.supporting.scopes)
     for (const category of scope.categories)
       for (const d of category.general?.documents ?? [])
-        add({ documentId: d.document_id, fileName: d.file_name, facility: d.facility_name, period: period(d.period_start, d.period_end), where: `${category.label}, General`, accepted: d.accepted, target: category.general!.key });
+        add({ documentId: d.document_id, fileName: d.file_name, facility: d.facility_name, period: period(d.period_start, d.period_end), where: `${category.label}, ${category.general!.label}`, accepted: d.accepted, target: category.general!.key });
   for (const d of tree.blocks.unassigned)
     add({ documentId: d.document_id, fileName: d.file_name, facility: d.facility_name, period: period(d.period_start, d.period_end), where: "Unassigned", accepted: d.accepted, target: "block:unassigned" });
   for (const d of tree.blocks.supporting.unassigned)

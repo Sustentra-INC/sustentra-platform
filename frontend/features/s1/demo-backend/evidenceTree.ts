@@ -9,7 +9,7 @@ import type {
 import type { WorkpaperItem } from "../api/workpaper";
 import type { DocumentDecision } from "../types/evidence";
 import {
-  BLOCK_SUMMARY, BLOCK_UNASSIGNED, CATEGORIES, SCOPES, SUPPORTING_UNASSIGNED, buildModel, daysBetween, monthCoverage, recordsOn,
+  BLOCK_SUMMARY, BLOCK_UNASSIGNED, CATEGORIES, SCOPES, SUPPORTING_UNASSIGNED, buildModel, daysBetween, generalPlacement, monthCoverage, recordsOn,
   type Model, type ModelLine, type ModelRecord,
 } from "./linesModel";
 import { demoError } from "./index";
@@ -107,10 +107,10 @@ export function buildTree(facilityId: string | null): EvidenceTree {
           level2.created_by_name = first?.created_by_name ?? null;
         }
       }
-      const general = `general:${scope}:${category}`;
+      const general = generalPlacement(category);
       return {
         category, label: clabel, counts: countsOf([...inCategory.map((l) => l.key), general]), level2s: [...level2s.values()],
-        general: { key: general, counts: countsOf([general]), documents: documents(general) },
+        general: { key: general, label: "General", kind: "general" as const, feedsCalculation: false, counts: countsOf([general]), documents: documents(general) },
       };
     });
     const generals = categories.map((c) => c.general.key);

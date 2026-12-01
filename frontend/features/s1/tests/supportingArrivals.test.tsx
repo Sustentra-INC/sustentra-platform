@@ -99,9 +99,11 @@ describe("General folders on Supporting documents", () => {
   it("sit under every emission category of the demo tree, and hold what is placed there", () => {
     const tree = buildTree(null);
     const categories = tree.blocks.supporting.scopes.flatMap((s) => s.categories.map((c) => ({ s, c })));
-    expect(categories.every(({ s, c }) => c.general?.key === `general:${s.scope}:${c.category}`)).toBe(true);
+    // The contract's shape (S-03): "<category>:general", the server's label, and whether it feeds the calculation.
+    expect(categories.every(({ c }) => c.general?.key === `${c.category}:general`)).toBe(true);
+    expect(categories[0].c.general).toMatchObject({ label: "General", kind: "general", feedsCalculation: false });
 
-    const doc = { ...manufacturerEvidence[0], relationships: [], documentId: NEW_ID, filename: SEED_FILE, ...fixture.item, fromRequestId: "ASK-SEED-1", requestPlacement: "general:s2:purchased_energy" } as EvidenceItem;
+    const doc = { ...manufacturerEvidence[0], relationships: [], documentId: NEW_ID, filename: SEED_FILE, ...fixture.item, fromRequestId: "ASK-SEED-1", requestPlacement: "purchased_energy:general" } as EvidenceItem;
     setDemoAddedDocuments([doc], values());
     const purchased = buildTree(null).blocks.supporting.scopes.find((s) => s.scope === "s2")!.categories.find((c) => c.category === "purchased_energy")!;
     expect(purchased.general!.documents.map((d) => d.file_name)).toEqual([SEED_FILE]);
@@ -113,8 +115,27 @@ describe("General folders on Supporting documents", () => {
   it("are folders a reply file can be saved to, and the suggestion for a category with no lines", () => {
     const targets = saveTargets(buildTree(null));
     expect(targets.map((t) => t.path.join(" › "))).toContain("Scope 1 › Process emissions › General");
-    expect(targets.find((t) => t.path.join(" › ") === "Scope 2 › Purchased energy › General")!.key).toBe("general:s2:purchased_energy");
-    expect(suggestFolder(targets, "doc:cat:s1:process", "Process emissions", "", "permit.pdf")!.target.key).toBe("general:s1:process");
+    expect(targets.find((t) => t.path.join(" › ") === "Scope 2 › Purchased energy › General")!.key).toBe("purchased_energy:general");
+    expect(suggestFolder(targets, "doc:cat:s1:process", "Process emissions", "", "permit.pdf")!.target.key).toBe("process:general");
+  });
+
+  it("take a move by the folder's key on the demo's placements route", async () => {
+    const { demoApi } = await import("../demo-backend");
+    const before = buildTree(null);
+    const row = before.blocks.unassigned[0];
+    await demoApi(`/engagements/${engagementConfig.engagementId}/documents/${row.document_id}/placements`, { method: "POST", body: { from: row.placement_from ?? "block:unassigned", to: "process:general" } });
+    const process = buildTree(null).blocks.supporting.scopes.flatMap((s) => s.categories).find((c) => c.category === "process")!;
+    expect(process.general!.documents.map((d) => d.document_id)).toEqual([row.document_id]);
+    // Back where it was, for the other tests.
+    const { saveDemoDecision } = await import("../demo-backend/state");
+    saveDemoDecision({ documentId: row.document_id } as Parameters<typeof saveDemoDecision>[0]);
+  });
+
+  it("a demo saved before S-03 still finds its General folder documents (older key read as the server's)", () => {
+    const doc = { ...manufacturerEvidence[0], relationships: [], documentId: NEW_ID, filename: SEED_FILE, ...fixture.item, fromRequestId: "ASK-SEED-1", requestPlacement: "general:s2:purchased_energy" } as EvidenceItem;
+    setDemoAddedDocuments([doc], values());
+    const purchased = buildTree(null).blocks.supporting.scopes.find((s) => s.scope === "s2")!.categories.find((c) => c.category === "purchased_energy")!;
+    expect(purchased.general!.documents.map((d) => d.file_name)).toEqual([SEED_FILE]);
   });
 });
 

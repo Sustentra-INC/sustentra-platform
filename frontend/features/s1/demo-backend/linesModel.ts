@@ -36,8 +36,14 @@ export const CATEGORIES: [string, string, string][] = [
   ["biogenic", "Biogenic CO₂", "biogenic"],
 ];
 export const CATEGORY_SCOPE = Object.fromEntries(CATEGORIES.map(([k, , s]) => [k, s]));
-// Fixed placements: the blocks, and every category's General folder ("general:s1:stationary", W-08).
-const FIXED = new Set([BLOCK_SUMMARY, BLOCK_UNASSIGNED, SUPPORTING_UNASSIGNED, ...CATEGORIES.map(([category, , scope]) => `general:${scope}:${category}`)]);
+// Fixed placements: the blocks, and every category's General folder ("stationary:general", as the server keys it).
+export const generalPlacement = (category: string) => `${category}:general`;
+const FIXED = new Set([BLOCK_SUMMARY, BLOCK_UNASSIGNED, SUPPORTING_UNASSIGNED, ...CATEGORIES.map(([category]) => generalPlacement(category))]);
+/** A demo saved before S-03 kept General folders as "general:<scope>:<category>": read it as the server's key. */
+const asContractKey = (key: string) => {
+  const legacy = /^general:[^:]+:(.+)$/.exec(key);
+  return legacy ? generalPlacement(legacy[1]) : key;
+};
 
 export function slug(text: string): string {
   return text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60).replace(/-+$/g, "") || "none";
@@ -220,7 +226,7 @@ export function buildRecords(facilities: FacilityOption[]): Built {
     else if (type === "Renewable energy certificate or retirement statement" || type === "Power purchase agreement or supplier contract") target = lineKey("s2", "contractual", "renewable-energy-certificates", "company", "company");
     else if (type === "Supplier-specific factor documentation") target = lineKey("s2", "contractual", "supplier-specific-factors", "company", "company");
 
-    if (doc.requestPlacement) target = doc.requestPlacement;
+    if (doc.requestPlacement) target = asContractKey(doc.requestPlacement);
 
     const own = byDoc.get(doc.documentId) ?? [];
     const read = own.find((v) => /consumed|added on service/i.test(v.whatItIs) && (v.scope !== "scope2_market"));
@@ -366,7 +372,8 @@ function vehicleGroupAnchors(engagement: EngagementConfig): { anchor_id: string;
 export function applyMoves(slots: Slot[], moves: { from: string; to: string }[] | undefined, known: Set<string>): Slot[] {
   const effective = (s: Slot) => (FIXED.has(s.target) || known.has(s.target) ? s.target : SUPPORTING_UNASSIGNED);
   let out = slots.map((s) => ({ ...s, flags: [...s.flags] }));
-  for (const move of moves ?? []) {
+  for (const saved of moves ?? []) {
+    const move = { from: asContractKey(saved.from), to: asContractKey(saved.to) };
     if (!move.from || !move.to || move.from === move.to) continue;
     const moving = out.filter((s) => s.target === move.from || effective(s) === move.from);
     if (!moving.length) continue;

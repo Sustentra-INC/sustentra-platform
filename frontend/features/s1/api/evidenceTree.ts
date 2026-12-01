@@ -103,6 +103,18 @@ export interface TreeLineNode {
   documents: TreeDocRow[];
 }
 
+/** A category's General folder, exactly as the tree sends it. */
+export interface TreeGeneral {
+  key: string;
+  /** The server's name for it: show this, never a hard-coded "General". */
+  label: string;
+  kind: "general";
+  /** False: its documents are kept for the category but feed no calculation line. */
+  feedsCalculation: boolean;
+  counts: TreeCounts;
+  documents: TreeDocRow[];
+}
+
 export interface TreeLevel2 {
   /** The fuel's id: it never changes, whatever the fuel is called (it is in every line key under it). */
   level2: string;
@@ -122,10 +134,9 @@ export interface TreeCategory {
   label: string;
   counts: TreeCounts;
   level2s: TreeLevel2[];
-  /** The category's General folder: documents for this category but no one fuel (W-08). Only the
-   *  demo sends it; the screen shows an empty General folder when it is absent.
-   *  TODO(backend): General folders as placements in the evidence tree, see W-12. */
-  general?: { key: string; counts: TreeCounts; documents: TreeDocRow[] };
+  /** The category's General folder: documents for this category but no one fuel (supporting-documents.md). Its
+   *  `key` ("<category>:general") is the placement `to`; never build it. Absent on an older server. */
+  general?: TreeGeneral;
 }
 
 export interface TreeScope {
@@ -331,9 +342,7 @@ export function valueCountsOfDocuments(tree: EvidenceTree): Map<string, { values
     }
   return counts;
 }
-/** A category's General folder, as a placement: "general:s1:stationary". */
-export const generalKey = (scope: string, category: string) => `general:${scope}:${category}`;
-/** A General folder placement: the demo's "general:<scope>:<category>", or the API's "<category>:general". */
+/** A General folder placement ("<category>:general"). The demo's older "general:<scope>:<category>" is read too. */
 export const isGeneralKey = (key: string) => key.startsWith("general:") || key.endsWith(":general");
 
 /** The tree; with a facility, only what belongs to it, recounted by the server. */

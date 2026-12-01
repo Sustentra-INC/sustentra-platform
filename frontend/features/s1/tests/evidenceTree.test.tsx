@@ -275,6 +275,29 @@ describe("the Evidence tree", () => {
     await waitFor(() => expect(onMovePlacement).toHaveBeenCalledWith("feb", { from: KENT.key, to: PLANT.key }));
   });
 
+  it("shows the server's General folders: their label, the no-calculation hint, and moves into one by its key (S-03)", async () => {
+    const withGeneral = structuredClone(TREE);
+    const [s1, s2] = withGeneral.blocks.supporting.scopes;
+    s1.categories[0].general = { key: "stationary:general", label: "Other stationary", kind: "general", feedsCalculation: false, counts: counts(0, 0, 0), documents: [] };
+    s2.categories[0].general = { key: "purchased_energy:general", label: "General", kind: "general", feedsCalculation: true, counts: counts(0, 0, 0), documents: [] };
+    mocks.byPath = { [TREE_PATH]: withGeneral };
+    const onMovePlacement = vi.fn().mockResolvedValue(undefined);
+    render(<Harness onMovePlacement={onMovePlacement} />);
+    await expandAll();
+    const stationary = screen.getByText("Other stationary").closest(".s1-et-head") as HTMLElement;
+    expect(within(stationary).getByText("Doesn't feed the calculation")).toBeInTheDocument();
+    const purchased = screen.getAllByText("General").map((el) => el.closest(".s1-et-head") as HTMLElement).find(Boolean)!;
+    expect(within(purchased).queryByText("Doesn't feed the calculation")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Actions for scan-001.pdf" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Move to…" }));
+    const dialog = screen.getByRole("dialog", { name: "Move to…" });
+    expect(within(dialog).getByRole("option", { name: "Scope 1 › Stationary combustion › Other stationary" })).toHaveValue("stationary:general");
+    fireEvent.change(within(dialog).getByLabelText("Move to"), { target: { value: "stationary:general" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Move" }));
+    await waitFor(() => expect(onMovePlacement).toHaveBeenCalledWith("scan", { from: "block:unassigned", to: "stationary:general" }));
+  });
+
   it("moves between blocks without asking", async () => {
     const onMovePlacement = vi.fn().mockResolvedValue(undefined);
     render(<Harness onMovePlacement={onMovePlacement} />);

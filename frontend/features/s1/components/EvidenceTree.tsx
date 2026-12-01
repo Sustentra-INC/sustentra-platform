@@ -11,7 +11,6 @@ import {
   BLOCK_SUMMARY,
   BLOCK_UNASSIGNED,
   SUPPORTING_UNASSIGNED,
-  generalKey,
   getEvidenceTree,
   isGeneralKey,
   lineTitle,
@@ -131,6 +130,8 @@ type Dialog =
 
 type OnError = ((error: unknown) => boolean) | undefined;
 
+/** The hint on a General folder whose documents feed no calculation line. */
+export const GENERAL_NO_CALCULATION = "Doesn't feed the calculation";
 const isLineKey = (key: string) => !key.startsWith("block:") && !key.startsWith("supporting:") && !isGeneralKey(key);
 /** A placement inside the scope tree: a calculation line or a category's General folder. */
 const inScopeTree = (key: string) => isLineKey(key) || isGeneralKey(key);
@@ -327,7 +328,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
   function placeLabel(key: string): string {
     if (isGeneralKey(key)) {
       const category = tree?.blocks.supporting.scopes.flatMap((s) => s.categories).find((c) => c.general?.key === key);
-      return category ? `${category.label} › General` : "General";
+      return category?.general ? `${category.label} › ${category.general.label}` : key;
     }
     if (key === BLOCK_SUMMARY) return "Summary documents and workbook";
     if (key === BLOCK_UNASSIGNED) return "Unassigned documents";
@@ -693,17 +694,28 @@ export function EvidenceTree(props: EvidenceTreeProps) {
     );
   }
 
-  /** The category's General folder: this category, no one fuel. Live mode shows it empty until the
-   *  server has General placements. TODO(backend): General folders in the evidence tree, see W-12. */
+  /** The category's General folder, as the tree sends it: its label, counts, documents and key (the placement `to`).
+   *  A folder that feeds no calculation says so on its row. */
   function generalNode(scope: TreeScope, category: TreeCategory) {
     const general = category.general;
+    if (!general) return null;
     const id = `general:${scope.scope}:${category.category}`;
-    const docs = general?.documents ?? [];
+    const docs = general.documents;
     // A facility filter leaves out what has nothing for it, an empty General folder too.
     if (filtered && !docs.length) return null;
     return (
-      <Fold key={id} id={id} depth={3} open={isOpen(id)} onToggle={toggle} title="General" dot={anyWaiting(docs)} counts={general?.counts}>
-        {docs.length ? docList(docs, general?.key ?? generalKey(scope.scope, category.category)) : <p className="s1-et-none">No documents in this folder yet.</p>}
+      <Fold
+        key={id}
+        id={id}
+        depth={3}
+        open={isOpen(id)}
+        onToggle={toggle}
+        title={general.label}
+        subtitle={general.feedsCalculation ? undefined : GENERAL_NO_CALCULATION}
+        dot={anyWaiting(docs)}
+        counts={general.counts}
+      >
+        {docs.length ? docList(docs, general.key) : <p className="s1-et-none">No documents in this folder yet.</p>}
       </Fold>
     );
   }
@@ -1336,9 +1348,9 @@ function MoveDialog({
     }
     return [...byGroup.entries()];
   }, [tree, from, section]);
-  // General folders, when the server has them (the demo; live mode: TODO(backend) W-12).
+  // Every category's General folder, by the key the tree gives it.
   const generals = tree.blocks.supporting.scopes.flatMap((s) =>
-    s.categories.flatMap((c) => (c.general && !here.has(c.general.key) ? [{ key: c.general.key, label: `${s.label} › ${c.label} › General` }] : []))
+    s.categories.flatMap((c) => (c.general && !here.has(c.general.key) ? [{ key: c.general.key, label: `${s.label} › ${c.label} › ${c.general.label}` }] : []))
   );
   const blocks = [
     { key: BLOCK_SUMMARY, label: "Summary documents and workbook" },
