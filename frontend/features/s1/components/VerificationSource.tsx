@@ -124,7 +124,7 @@ function EvidenceView({ source, onOpenDocument }: { source: EvidenceSource; onOp
             <tr key={`${record.documentId}:${i}`}>
               <td>
                 {onOpenDocument ? (
-                  <button className="s1-vw-input" type="button" onClick={() => onOpenDocument(record.documentId)}>
+                  <button className="s1-doc-link" type="button" onClick={() => onOpenDocument(record.documentId)}>
                     {record.record}
                   </button>
                 ) : (
@@ -263,7 +263,7 @@ function RecordsView({ source, onOpen }: { source: RecordsSource; onOpen: (doc: 
               <tr key={item.filename} className={missing ? "is-missing" : undefined}>
                 <td>{item.period}</td>
                 <td>
-                  <button className="s1-vw-input" type="button" onClick={() => onOpen(item)}>
+                  <button className="s1-doc-link" type="button" onClick={() => onOpen(item)}>
                     {item.filename}
                   </button>
                   {missing ? <div className="s1-vw-records__flag">Not in the reported total</div> : null}

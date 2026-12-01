@@ -64,6 +64,7 @@ import { InfoTip } from "./InfoTip";
 import { NoteButton } from "./Notes";
 import { SignOffControl } from "./SignOff";
 import { VerificationSource } from "./VerificationSource";
+import { avatarTone } from "../utils/personAvatar";
 
 /**
  * Verification results. The four boxes (Reported vs recomputed) fill the page and fold
@@ -870,7 +871,7 @@ function CalculationPane({
             )}
           </p>
         </div>
-        <button className="s1-vw-close" type="button" aria-label="Close calculation" onClick={onClose}>
+        <button className="s1-button s1-button--icon" type="button" aria-label="Close calculation" onClick={onClose}>
           <X className="s1-vw-ico" aria-hidden />
         </button>
       </header>
@@ -1292,16 +1293,16 @@ export function RecordExamination({
         <span>
           Examined by <span className="s1-muted">(required)</span>
         </span>
-        <div className="s1-vw-chips">
+        <div className="s1-ws-factabs">
           {team.map((member) => (
             <button
               key={member.login}
-              className={`s1-vw-chip${member.login === login ? " is-on" : ""}`}
+              className={`s1-ws-factab${member.login === login ? " is-on" : ""}`}
               type="button"
               aria-pressed={member.login === login}
               onClick={() => setLogin(member.login)}
             >
-              <span className="s1-vw-avatar" aria-hidden>
+              <span className={`s1-team-avatar s1-team-avatar--sm s1-team-avatar--${avatarTone(member.name)}`} aria-hidden>
                 {initials(member.name)}
               </span>
               {member.name}
@@ -1314,7 +1315,7 @@ export function RecordExamination({
         <span>
           Note <span className="s1-muted">(optional)</span>
         </span>
-        <textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} />
+        <textarea className="s1-textarea" rows={2} value={note} onChange={(e) => setNote(e.target.value)} />
       </label>
       <div className="s1-vw-form-actions">
         {examination?.examinedBy ? (
@@ -1348,7 +1349,7 @@ export function AddNote({ title, onCancel, onSave }: { title: string; onCancel: 
         <span>
           Note <span className="s1-muted">(required)</span>
         </span>
-        <textarea rows={2} value={text} onChange={(e) => setText(e.target.value)} />
+        <textarea className="s1-textarea" rows={2} value={text} onChange={(e) => setText(e.target.value)} />
       </label>
       <div className="s1-vw-form-actions">
         <button className="s1-button" type="button" onClick={onCancel}>

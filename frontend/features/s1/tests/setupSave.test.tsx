@@ -13,6 +13,7 @@ import { forgetKeptVehicleDrafts } from "../components/SetupVehicleGroups";
 import { draftsFrom, settingsFrom } from "../components/VehicleGroupsFieldset";
 import { engagementConfig } from "../fixtures/engagementConfig";
 import type { EngagementConfig, VehicleGroupSetting } from "../types";
+import { choose, valueOf } from "./dropdown";
 
 /** Engagement setup is one page since W-03 (no tabs): every section renders at once. */
 function renderSetup(ui: Parameters<typeof render>[0]) {
@@ -166,10 +167,10 @@ describe("Setup save: vehicle groups round-trip", () => {
     const g = screen.getByRole("group", { name: "Vehicle group 1" });
     expect(within(g).getByLabelText("Group")).toHaveValue("Delivery trucks (north)");
     expect(within(g).getByLabelText("Distance driven")).toHaveValue("1000.5");
-    expect(within(g).getByLabelText("Distance unit")).toHaveValue("km");
+    expect(valueOf(within(g).getByLabelText("Distance unit"))).toBe("km");
     expect(within(g).getByLabelText("Model year")).toHaveValue("2015");
-    fireEvent.change(within(g).getByLabelText("Distance unit"), { target: { value: "mi" } });
-    fireEvent.change(within(g).getByLabelText("Distance unit"), { target: { value: "km" } });
+    choose(within(g).getByLabelText("Distance unit"), "mi");
+    choose(within(g).getByLabelText("Distance unit"), "km");
     expect(last(onChange2).recalculation?.vehicle_groups).toEqual(afterSave);
   });
 

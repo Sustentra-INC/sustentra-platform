@@ -208,7 +208,7 @@ export function ReasonRow({
     >
       {children}
       <input
-        className="s1-mr-input"
+        className="s1-input"
         aria-label={label}
         maxLength={500}
         value={reason}

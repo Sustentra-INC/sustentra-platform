@@ -34,6 +34,7 @@ import type { VerificationStore } from "../verification/verificationStore";
 import { NotAppliedNote } from "./calc-trace/NotApplied";
 import { TraceSection } from "./calc-trace/TraceSection";
 import { InfoTip } from "./InfoTip";
+import { Dropdown } from "./Dropdown";
 import { NoteButton } from "./Notes";
 import { AddNote, RecordExamination, formatWhen } from "./VerificationWorkspace";
 
@@ -290,7 +291,7 @@ function SourceNote({
               )}
               {onOpen ? (
                 <button
-                  className="s1-cp-pop__open"
+                  className="s1-linklike s1-cp-pop__open"
                   type="button"
                   onClick={() => {
                     setAt(null);
@@ -764,21 +765,15 @@ function CompanyForm({
       <div className="s1-cp-fields">
         <label className="s1-vw-field">
           <span>Company total (t CO₂e)</span>
-          <input inputMode="decimal" value={total} onChange={(e) => setTotal(e.target.value)} />
+          <input className="s1-input" inputMode="decimal" value={total} onChange={(e) => setTotal(e.target.value)} />
         </label>
         <label className="s1-vw-field">
           <span>Company annual activity</span>
-          <input inputMode="decimal" value={activity} onChange={(e) => setActivity(e.target.value)} />
+          <input className="s1-input" inputMode="decimal" value={activity} onChange={(e) => setActivity(e.target.value)} />
         </label>
         <label className="s1-vw-field">
           <span>Activity unit</span>
-          <select value={unit} onChange={(e) => setUnit(e.target.value)}>
-            {options.map((u) => (
-              <option key={u} value={u}>
-                {u}
-              </option>
-            ))}
-          </select>
+          <Dropdown ariaLabel="Activity unit" value={unit} onChange={setUnit} options={options.map((u) => ({ value: u, label: u }))} />
         </label>
       </div>
       {warnings(inputs).map((message) => (
