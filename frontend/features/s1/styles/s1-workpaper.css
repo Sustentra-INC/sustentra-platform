@@ -3268,6 +3268,8 @@ html, body { margin: 0; padding: 0; }
 .s1-stage-card__segments { display: grid; gap: var(--sp-1); }
 .s1-stage-card__seg { height: var(--state-chip-min-height); border-radius: var(--radius-chip); background: var(--sf-inset); }
 .s1-stage-card__seg--done { background: var(--accent-solid); }
+.s1-stage-card__problem { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-2); font-size: var(--text-sm); }
+.s1-queue__problem { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); padding: var(--sp-2) var(--sp-3); font-size: var(--text-sm); }
 .s1-stage-card__state {
   font-size: var(--text-xl); line-height: 1.25;
   font-weight: var(--weight-bold); letter-spacing: var(--tracking-title); color: var(--ink-3);

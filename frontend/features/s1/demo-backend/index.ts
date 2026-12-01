@@ -22,9 +22,10 @@ import { arrivalRoutes } from "./arrivals";
 import { commentRoutes } from "./comments";
 import { signoffRoutes } from "./signoffs";
 import { activityRoutes } from "./activity";
+import { workspaceReadRoutes } from "./workspaceReads";
 import type { DemoRoute } from "./types";
 
-const ROUTES: DemoRoute[] = [...evidenceTreeRoutes, ...evidenceActionRoutes, ...methodologyRoutes, ...recalculationRoutes, ...calcTraceRoutes, ...batchRoutes, ...engagementRoutes, ...acceptAllRoutes, ...requestTreeRoutes, ...requestThreadRoutes, ...arrivalRoutes, ...commentRoutes, ...signoffRoutes, ...activityRoutes];
+const ROUTES: DemoRoute[] = [...evidenceTreeRoutes, ...evidenceActionRoutes, ...methodologyRoutes, ...recalculationRoutes, ...calcTraceRoutes, ...batchRoutes, ...engagementRoutes, ...acceptAllRoutes, ...requestTreeRoutes, ...requestThreadRoutes, ...arrivalRoutes, ...commentRoutes, ...signoffRoutes, ...activityRoutes, ...workspaceReadRoutes];
 
 /** A short pause so loading states show briefly, as they do on staging. */
 const LATENCY_MS = 180;

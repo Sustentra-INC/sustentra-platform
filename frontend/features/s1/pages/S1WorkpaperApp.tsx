@@ -178,6 +178,7 @@ import { WorkspaceStateGate } from "../components/WorkspaceStateGate";
 import { ActivityDrawer, type ActivityApi } from "../components/ActivityDrawer";
 import { activityExportPath, getActivity, getEngagementMembers } from "../api/activity";
 import { demoActivityCsv, setDemoActivitySources } from "../demo-backend/activity";
+import { setDemoWorkspace } from "../demo-backend/workspaceReads";
 import { useBackendCoverage } from "../components/useBackendCoverage";
 import { testedExaminationKeys } from "../utils/verificationTable";
 import { BackendMethodologyReview } from "../components/BackendMethodologyReview";
@@ -1839,8 +1840,10 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   }, [dataMode, reviewValues, evidenceView, requests.asks, requestRows, placements]);
   // Demo: the demo backend's Accept all reads the values as the document view shows them. Set while rendering.
   if (dataMode === "fixture") setDemoReviewView(reviewValuesView);
-  // Demo: the demo backend builds the activity feed from the demo's own history. Set while rendering.
+  // Demo: the demo backend answers the plain workspace reads (documents, runs, workpaper items) from the app's own
+  // state, and builds the activity feed from the demo's own history. Set while rendering.
   if (dataMode === "fixture") {
+    setDemoWorkspace({ evidence: evidenceView, findings: verification.findings, examinations: verification.examinations, documents: documentDecisions });
     setDemoActivitySources({
       evidence: evidenceView,
       values: reviewValuesView,
@@ -2120,13 +2123,20 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
         ) : activeView.name === "dashboard" ? (
           STAGING_SCREENS ? (
             <BackendDashboard
-              methodologyKey={methodologyActivity.map((a) => `${a.at}${a.what}`).join("|")}
+              // Read again after the user's own actions: a value decided or Accept all, a document added, moved or
+              // set aside, a Setup save, a request change, an examination or a Methodology change.
+              refreshKey={[
+                arrivalsKey,
+                evidenceSignature,
+                Object.keys(documentDecisions).length,
+                setupSave.savedAt?.toISOString() ?? "",
+                requestsChanged,
+                requests.asks.map((a) => `${a.id}:${a.state}`).join(","),
+                Object.entries(verification.examinations).map(([k, e]) => `${k}:${e.examinationState}`).join(","),
+                methodologyActivity.length,
+                dataMode === "fixture" ? methodology.log.length : 0,
+              ].join("|")}
               engagement={engagement}
-              evidence={evidenceView}
-              values={reviewValuesView}
-              asks={requests.asks}
-              findings={verification.findings}
-              examinations={verification.examinations}
               onNavigate={onNavigate}
               onOpenReview={() => openFirstReview()}
               onError={handleSessionEnded}
