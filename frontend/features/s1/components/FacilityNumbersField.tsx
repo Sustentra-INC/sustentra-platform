@@ -67,7 +67,7 @@ export function FacilityNumbersField({
               <span>{value}</span>
               <button
                 type="button"
-                className="s1-fac__chip-remove"
+                className="s1-chip__remove"
                 aria-label={`Remove ${field.singular.toLowerCase()} number ${value}`}
                 onClick={() => onChange(values.filter((_, i) => i !== index))}
               >

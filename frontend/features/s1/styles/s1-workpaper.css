@@ -631,6 +631,10 @@ button.s1-state:focus-visible { outline: var(--focus-ring); outline-offset: var(
   background: var(--accent-soft);
 }
 
+/* Destructive: the action removes or suspends something (admin screens). Red words on the quiet button. */
+.s1-button--danger { background: var(--state-blocking-bg); color: var(--state-blocking-fg); }
+.s1-button--danger:hover:not(:disabled) { background: color-mix(in srgb, var(--state-blocking-fg) 10%, var(--state-blocking-bg)); }
+
 /* Small */
 .s1-button--compact {
   height: var(--button-h-sm);
@@ -1493,11 +1497,6 @@ select:focus-visible,
 .s1-modal__context { font-size: var(--text-base); color: var(--ink-3); }
 .s1-modal__field { display: flex; flex-direction: column; gap: var(--sp-1-5); }
 .s1-modal__field > span { font-size: var(--text-sm); font-weight: var(--weight-strong); color: var(--ink-2); }
-.s1-modal__field select, .s1-modal__field textarea {
-  font: inherit; font-size: var(--text-sm); color: var(--ink);
-  background: var(--sf-page); border: var(--border-hairline); border-radius: var(--radius-input);
-  padding: var(--sp-2);
-}
 .s1-modal__note { font-size: var(--text-sm); margin: 0; }
 .s1-modal .s1-modal__actions { display: flex; justify-content: flex-end; gap: var(--sp-2); }
 .s1-modal .s1-modal__actions .s1-button { height: var(--button-h-md); }
@@ -2874,18 +2873,6 @@ html, body { margin: 0; padding: 0; }
   transition: box-shadow 0.15s ease;
 }
 .s1-ai__input:has(:focus-visible) { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
-.s1-ai__input input:focus-visible { outline: none; }
-.s1-ai__input input {
-  flex: 1; min-width: 0; font: inherit; font-size: var(--text-md); color: var(--ink);
-  background: none; border: 0; outline: none; padding: 0;
-}
-.s1-ai__send {
-  flex: none; width: calc(var(--sp-5) + var(--sp-2)); height: calc(var(--sp-5) + var(--sp-2));
-  border: 0; border-radius: var(--r-sm); background: var(--accent-solid); color: white; cursor: pointer;
-  display: inline-flex; align-items: center; justify-content: center;
-  transition: filter 0.15s ease;
-}
-.s1-ai__send:hover { filter: brightness(1.12); }
 
 @media (max-width: 48rem) {
   .s1-ai { top: 0; right: 0; left: 0; width: 100%; height: 100dvh; border-radius: 0; }
@@ -3132,13 +3119,12 @@ html, body { margin: 0; padding: 0; }
 .s1-explain { margin-left: 0; }
 .s1-explain__btn { font: inherit; cursor: pointer; }
 .s1-explain__btn:hover { text-decoration: underline; }
-.s1-explain__btn:focus-visible, .s1-explain__link:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
+.s1-explain__btn:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
 .s1-explain__panel { left: 0; translate: none; max-width: min(26rem, 80vw); display: flex; flex-direction: column; gap: var(--sp-2); }
 .s1-explain__sec h4 { margin: 0 0 var(--sp-1); font-size: var(--text-sm); font-weight: var(--weight-strong); }
 .s1-explain__sec p, .s1-explain__sec ul { margin: 0; }
 .s1-explain__sec ul { padding-left: var(--sp-4); }
 .s1-explain__sec p + p { margin-top: var(--sp-1); }
-.s1-explain__link { padding: 0; border: 0; background: none; font: inherit; color: inherit; text-decoration: underline; cursor: pointer; text-align: left; }
 .s1-explain__foot { color: var(--sf-sunken); font-size: var(--text-sm); }
 
 /* ===================================================================
@@ -4416,7 +4402,7 @@ button.s1-ai__ref:active { transform: scale(0.97); }
 .s1-ai__ref span { overflow: hidden; text-overflow: ellipsis; max-width: 16rem; }
 .s1-ai__ref--req, .s1-ai__ref--chk { color: var(--state-open-fg); background: var(--state-open-bg); border-color: var(--state-open-line); }
 .s1-ai__disclaimer { display: block; margin-top: var(--sp-2); font-size: var(--text-sm); color: var(--ink-3); }
-.s1-ai__sug:disabled, .s1-ai__send:disabled { opacity: 0.5; cursor: default; }
+.s1-ai__sug:disabled { opacity: 0.5; cursor: default; }
 @media (prefers-reduced-motion: reduce) { .s1-ai__dots { animation: none; } }
 
 /* Coverage & requests: one state pill per row (shared chip), with who acted under it;
@@ -5286,10 +5272,10 @@ button.s1-sch-bar:focus-visible { outline: var(--focus-ring); outline-offset: va
 .s1-fac__numbers-label { font-size: var(--text-sm); color: var(--ink-3); font-weight: var(--weight-regular); }
 .s1-fac__chips { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--sp-2); }
 .s1-fac__chip { display: inline-flex; align-items: center; gap: var(--sp-1); }
-.s1-fac__chip-remove { display: inline-flex; align-items: center; justify-content: center; min-width: 1.5rem; min-height: 1.5rem; padding: 0; border: 0; background: none; color: var(--ink-3); cursor: pointer; border-radius: var(--radius-chip); }
-.s1-fac__chip-remove:hover { background: var(--sf-inset); color: var(--ink); }
-.s1-fac__chip-remove:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
-.s1-fac__chip-remove svg { width: 0.85rem; height: 0.85rem; }
+.s1-chip__remove { display: inline-flex; align-items: center; justify-content: center; min-width: 1.5rem; min-height: 1.5rem; padding: 0; border: 0; background: none; color: var(--ink-3); cursor: pointer; border-radius: var(--radius-chip); }
+.s1-chip__remove:hover { background: var(--sf-inset); color: var(--ink); }
+.s1-chip__remove:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
+.s1-chip__remove svg { width: 0.85rem; height: 0.85rem; }
 .s1-fac__problem { font-size: var(--text-sm); color: var(--state-blocking-fg); }
 .s1-fac__notes { list-style: none; margin: 0; padding: var(--sp-3); display: flex; flex-direction: column; gap: var(--sp-1); font-size: var(--text-sm); color: var(--state-open-fg); background: var(--state-open-bg); border: var(--border-hairline); border-color: var(--state-open-line); border-radius: var(--radius-input); }
 
@@ -5297,9 +5283,7 @@ button.s1-sch-bar:focus-visible { outline: var(--focus-ring); outline-offset: va
    Notification bell (tasks): unread count and the latest notifications, in the header.
    ========================================================================== */
 .s1-bell { position: relative; display: inline-flex; align-self: center; }
-.s1-bell__button { position: relative; display: inline-grid; place-items: center; width: 2rem; height: 2rem; padding: 0; border: 0; border-radius: var(--radius-input); background: none; color: var(--ink-2); cursor: pointer; }
-.s1-bell__button:hover { background: var(--sf-sunken); color: var(--ink); }
-.s1-bell__button svg { width: 1.1rem; height: 1.1rem; }
+.s1-bell__button { position: relative; }
 .s1-bell__count { position: absolute; top: 0; right: 0; min-width: 1.1rem; padding: 0 var(--sp-1); border-radius: var(--radius-chip); background: var(--state-blocking-fg); color: var(--sf-card); font-size: var(--text-sm); font-weight: var(--weight-strong); line-height: 1.1rem; text-align: center; }
 .s1-bell__panel { position: absolute; top: 100%; right: 0; z-index: calc(var(--z-modal) - 1); display: grid; width: min(22rem, 90vw); margin-top: var(--sp-1); border: var(--border-hairline); border-radius: var(--radius-input); background: var(--sf-card); box-shadow: 0 0.75rem 2rem rgba(23, 23, 20, 0.16); }
 .s1-bell__head, .s1-bell__foot { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); padding: var(--sp-2) var(--sp-3); }
@@ -5929,13 +5913,6 @@ button.s1-sch-bar:focus-visible { outline: var(--focus-ring); outline-offset: va
   border-bottom: var(--border-hairline); color: var(--ink-3); flex: none;
 }
 .s1-searchpanel__field > svg { flex: none; }
-.s1-searchpanel__field input {
-  flex: 1; min-width: 0; border: 0; background: transparent; outline: none;
-  font: inherit; font-size: var(--text-md); color: var(--ink);
-}
-.s1-searchpanel__field input::placeholder { color: var(--ink-3); }
-/* The panel opens with the caret here and the highlighted row shows where Enter goes: no ring on the field. */
-.s1-searchpanel__field input:focus-visible { outline: none; }
 .s1-searchpanel__esc { display: inline-flex; padding: 0; border: 0; background: none; border-radius: var(--r-key); cursor: pointer; }
 .s1-searchpanel__esc:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
 .s1-searchpanel__body { max-height: var(--search-body-max-h); overflow-y: auto; padding: var(--sp-2); }
@@ -5973,12 +5950,6 @@ button.s1-sch-bar:focus-visible { outline: var(--focus-ring); outline-offset: va
   font-size: var(--text-sm); font-weight: var(--weight-medium);
 }
 .s1-searchpanel__chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.s1-searchpanel__chip button {
-  display: inline-flex; align-items: center; justify-content: center; flex: none; padding: var(--sp-half);
-  border: 0; border-radius: var(--r-xs); background: none; color: inherit; cursor: pointer;
-}
-.s1-searchpanel__chip button:hover { background: var(--sf-card); }
-.s1-searchpanel__chip button:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
 .s1-searchpanel__empty { margin: 0; padding: var(--sp-5) var(--sp-4); text-align: center; font-size: var(--text-sm); color: var(--ink-3); }
 .s1-searchpanel__foot {
   display: flex; align-items: center; gap: var(--sp-1); flex-wrap: wrap; flex: none;
@@ -6001,8 +5972,6 @@ button.s1-sch-bar:focus-visible { outline: var(--focus-ring); outline-offset: va
 .s1-atr { gap: var(--sp-4); padding: 0; overflow: hidden; }
 .s1-atr__head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); padding: var(--sp-4) var(--sp-5); border-bottom: var(--border-hairline); }
 .s1-atr__title { margin: 0; font-size: var(--text-md); }
-.s1-atr__close { font: inherit; font-size: var(--text-lg); line-height: 1; width: 2rem; height: 2rem; border-radius: var(--radius-input); border: 0; background: none; color: var(--ink-2); cursor: pointer; }
-.s1-atr__close:hover { background: var(--sf-sunken); color: var(--ink); }
 .s1-atr__about { display: grid; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); gap: var(--sp-2) var(--sp-4); margin: 0 var(--sp-5); padding: var(--sp-3) var(--sp-4); background: var(--sf-sunken); border-radius: var(--radius-input); }
 .s1-atr__fact { min-width: 0; }
 .s1-atr__fact:first-child { grid-column: 1 / -1; }
@@ -6012,7 +5981,6 @@ button.s1-sch-bar:focus-visible { outline: var(--focus-ring); outline-offset: va
 .s1-atr__row { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-3); }
 .s1-atr__foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-3); padding-top: var(--sp-3); border-top: var(--border-hairline); }
 .s1-atr__foot .s1-modal__note { flex: 1 1 14rem; }
-.s1-atr .s1-modal__field textarea { resize: vertical; min-height: 5.5rem; }
 /* Internal notes on Methodology review and Verification (W-09): the note icon and its popover. */
 .s1-vw-box__headrow { display: flex; align-items: center; gap: var(--sp-2); padding-inline-end: var(--sp-3); background: var(--sf-card); transition: background-color 160ms ease; }
 .s1-vw-box__headrow > .s1-vw-box__head, .s1-vw-box__headrow > .s1-cp-head { flex: 1; min-width: 0; background: transparent; }

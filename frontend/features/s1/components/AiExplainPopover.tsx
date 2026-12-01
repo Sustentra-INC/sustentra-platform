@@ -104,7 +104,7 @@ export function AiExplainPopover({
                   <q>{item.quote}</q>{" "}
                   {item.file_name ? (
                     onOpenDocument && item.document_id ? (
-                      <button type="button" className="s1-explain__link" onClick={() => onOpenDocument(item.document_id, { entry: many ? index : null, page: item.page })}>
+                      <button type="button" className="s1-linklike" onClick={() => onOpenDocument(item.document_id, { entry: many ? index : null, page: item.page })}>
                         {item.file_name}
                         {item.location ? `, ${item.location}` : ""}
                       </button>
