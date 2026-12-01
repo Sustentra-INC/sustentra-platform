@@ -1,4 +1,5 @@
 import { ApiError, api, apiPath } from "../../../lib/api";
+import { SHOW_ACTIVITY_SIGNOFF_TAB } from "../constants/features";
 
 /**
  * The engagement's activity log (activity-log.md): every audit event as a plain-English line, newest first,
@@ -35,8 +36,8 @@ export interface ActivityFilters {
   userId?: string | null;
 }
 
-/** The drawer's kind tabs and the contract's event types each one sends (activity-log.md, event labels). */
-export const ACTIVITY_TABS: { key: string; label: string; types: string[] }[] = [
+/** Every kind tab and the contract's event types each one sends (activity-log.md, event labels). */
+export const ALL_ACTIVITY_TABS: { key: string; label: string; types: string[] }[] = [
   { key: "all", label: "All", types: [] },
   { key: "upload", label: "Uploads", types: ["document_uploaded"] },
   {
@@ -68,9 +69,12 @@ export const ACTIVITY_TABS: { key: string; label: string; types: string[] }[] = 
   { key: "signoff", label: "Sign-offs", types: ["signoff_signed", "signoff_cancelled"] },
 ];
 
+/** The tabs the drawer shows: Sign-offs waits for the feed to write signoff_* events (SHOW_ACTIVITY_SIGNOFF_TAB). */
+export const ACTIVITY_TABS = ALL_ACTIVITY_TABS.filter((t) => t.key !== "signoff" || SHOW_ACTIVITY_SIGNOFF_TAB);
+
 /** Which tab an event belongs to (its badge); "other" for a type on no tab (shown under All only). */
 export function tabOf(eventType: string): string {
-  return ACTIVITY_TABS.find((t) => t.key !== "all" && t.types.includes(eventType))?.key ?? "other";
+  return ALL_ACTIVITY_TABS.find((t) => t.key !== "all" && t.types.includes(eventType))?.key ?? "other";
 }
 
 function query(filters: ActivityFilters, extra: Record<string, string> = {}): string {

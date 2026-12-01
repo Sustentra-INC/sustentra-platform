@@ -175,6 +175,14 @@ describe("the Activity log drawer", () => {
     expect(loads).toHaveLength(1);
   }, 20000);
 
+  it("hides the Sign-offs tab while the feed writes no signoff_* events", async () => {
+    const { api } = demoActivityApi();
+    render(<ActivityDrawer api={api} onClose={vi.fn()} />);
+    await waitFor(() => expect(rows()).toBe(50), SOON);
+    expect(screen.queryByRole("tab", { name: "Sign-offs" })).toBeNull();
+    expect(screen.getByRole("tab", { name: "Notes" })).toBeInTheDocument();
+  }, 20000);
+
   it("exports with the current filters", async () => {
     const { api, exportCsv } = demoActivityApi();
     render(<ActivityDrawer api={api} onClose={vi.fn()} />);
@@ -214,7 +222,7 @@ describe("the Activity log drawer", () => {
     const api: ActivityApi = {
       ...base.api,
       load: (filters, cursor) =>
-        filters.types?.includes("signoff_signed")
+        filters.types?.includes("document_uploaded")
           ? Promise.reject(new ApiError(422, "invalid_types", { detail: "invalid_types" }, null))
           : filters.types?.includes("comment_added")
             ? Promise.reject(new ApiError(404, "engagement_not_found", { detail: "engagement_not_found" }, null))
@@ -222,7 +230,7 @@ describe("the Activity log drawer", () => {
     };
     render(<ActivityDrawer api={api} onClose={vi.fn()} onEngagementGone={gone} />);
     await waitFor(() => expect(rows()).toBe(50), SOON);
-    fireEvent.click(screen.getByRole("tab", { name: "Sign-offs" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Uploads" }));
     expect(await screen.findByRole("alert", {}, SOON)).toHaveTextContent("That kind of change can't be filtered on. Showing everything.");
     await waitFor(() => expect(screen.getByRole("tab", { name: "All" })).toHaveAttribute("aria-selected", "true"), SOON);
     fireEvent.click(screen.getByRole("tab", { name: "Notes" }));
