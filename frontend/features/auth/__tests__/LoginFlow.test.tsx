@@ -11,7 +11,7 @@ vi.mock("../api", async () => {
 });
 
 import { login, resendOtp, verifyOtp } from "../api";
-import { ACCOUNT_READY_NOTICE, CODE_EXPIRED_MESSAGE, LoginFlow } from "../LoginFlow";
+import { ACCOUNT_READY_NOTICE, CODE_EXPIRED_MESSAGE, LoginFlow, RESENDS_USED_MESSAGE } from "../LoginFlow";
 
 const loginMock = login as unknown as ReturnType<typeof vi.fn>;
 const resendMock = resendOtp as unknown as ReturnType<typeof vi.fn>;
@@ -223,6 +223,8 @@ describe("LoginFlow sign-in throttle (S-13)", () => {
     await tick(61);
     fireEvent.click(screen.getByRole("button", { name: "Resend code" }));
     await waitFor(() => expect(screen.queryByRole("button", { name: /resend code/i })).not.toBeInTheDocument());
+    expect(screen.getByRole("alert")).toHaveTextContent(RESENDS_USED_MESSAGE);
+    expect(screen.getByRole("alert")).not.toHaveTextContent("Too many codes requested");
     expect(screen.getByLabelText("Digit 1")).toBeInTheDocument();
   });
 

@@ -19,6 +19,8 @@ const MAX_RESENDS = 3;
 const RESEND_SECONDS = 60;
 /** The challenge is over (3 wrong codes, or a 410 on resend): back to email and password. */
 export const CODE_EXPIRED_MESSAGE = "That code expired. Sign in again.";
+/** All 3 resends are used: the last code still works until the challenge ends. */
+export const RESENDS_USED_MESSAGE = "You've used all your resends. Use the last code we sent, or sign in again for a new one.";
 const GENERIC_LOGIN_ERROR = "Invalid email or password.";
 /** `?status=ready` on the org login, after an invite is accepted (FE-003). */
 export const ACCOUNT_READY_NOTICE = "Your account is ready. Sign in to continue.";
@@ -182,7 +184,7 @@ export function LoginFlow({
       } else if (seconds === null) {
         // No wait given: the 3 resends are used. Resend goes away; the last code still works.
         setResends(MAX_RESENDS);
-        setError(err instanceof ApiError ? err.detail : null);
+        setError(RESENDS_USED_MESSAGE);
       } else {
         // Asked too soon: the link counts the server's wait down.
         setResendIn(Math.ceil(seconds));
