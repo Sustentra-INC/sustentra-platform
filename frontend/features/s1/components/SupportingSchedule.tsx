@@ -286,7 +286,7 @@ export function SupportingSchedule({ engagementId, lineKey, onBack, backLabel = 
                     <td>{r.saved_by ? <SavedBy row={r} saved={r.saved_by} /> : null}</td>
                     <td className="s1-sch-values__doc">
                       <button
-                        className="s1-sch-doclink"
+                        className="s1-doc-link s1-sch-doclink"
                         type="button"
                         aria-label={`Open ${r.file_name}${r.page ? `, page ${r.page}` : ""} at this value`}
                         title={r.file_name}
