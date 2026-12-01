@@ -51,7 +51,7 @@ export function ForgotPasswordForm({ realm }: { realm: Realm }) {
           </label>
           <input
             id="email"
-            className={styles.input}
+            className="s1-input s1-input--lg"
             type="email"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
@@ -59,7 +59,7 @@ export function ForgotPasswordForm({ realm }: { realm: Realm }) {
             autoFocus
           />
         </div>
-        <button type="submit" className={styles.button} disabled={submitting}>
+        <button type="submit" className="s1-button s1-button--pri s1-button--lg" disabled={submitting}>
           {submitting ? "Sending…" : "Send reset link"}
         </button>
         <Link className={styles.link} href={loginPath(realm)}>

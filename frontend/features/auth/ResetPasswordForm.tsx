@@ -89,7 +89,7 @@ export function ResetPasswordForm({ realm }: { realm: Realm }) {
           </label>
           <input
             id="password"
-            className={styles.input}
+            className="s1-input s1-input--lg"
             type="password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
@@ -108,14 +108,14 @@ export function ResetPasswordForm({ realm }: { realm: Realm }) {
           </label>
           <input
             id="confirm"
-            className={styles.input}
+            className="s1-input s1-input--lg"
             type="password"
             value={confirm}
             onChange={(e) => setConfirm(e.target.value)}
             autoComplete="new-password"
           />
         </div>
-        <button type="submit" className={styles.button} disabled={submitting}>
+        <button type="submit" className="s1-button s1-button--pri s1-button--lg" disabled={submitting}>
           {submitting ? "Saving…" : "Update password"}
         </button>
       </form>

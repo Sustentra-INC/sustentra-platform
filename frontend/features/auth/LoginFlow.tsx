@@ -165,7 +165,7 @@ export function LoginFlow({
           <p className={styles.error} role="alert">
             {error ?? EXPIRED_CODE_MESSAGE}
           </p>
-          <button type="button" className={styles.button} onClick={() => backToPassword("")}>
+          <button type="button" className="s1-button s1-button--pri s1-button--lg" onClick={() => backToPassword("")}>
             Sign in again
           </button>
         </div>
@@ -224,7 +224,7 @@ export function LoginFlow({
               Didn&apos;t get it?{" "}
               <button
                 type="button"
-                className={styles.otpResend}
+                className="s1-linklike"
                 onClick={onResend}
                 disabled={resendIn > 0}
               >
@@ -233,7 +233,7 @@ export function LoginFlow({
             </span>
             <button
               type="button"
-              className={styles.otpDiffAccount}
+              className="s1-linklike s1-linklike--quiet"
               onClick={() => backToPassword("")}
             >
               Use a different email
@@ -288,7 +288,7 @@ export function LoginFlow({
           <div className={styles.pwWrap}>
             <input
               id="password"
-              className={styles.pwInput}
+              className="s1-input s1-input--lg s1-input--bare"
               type={showPassword ? "text" : "password"}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
@@ -296,7 +296,7 @@ export function LoginFlow({
             />
             <button
               type="button"
-              className={styles.pwShow}
+              className="s1-button s1-button--compact"
               onClick={() => setShowPassword((v) => !v)}
               aria-label={showPassword ? "Hide password" : "Show password"}
             >
