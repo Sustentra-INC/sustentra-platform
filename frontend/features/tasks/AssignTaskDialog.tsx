@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 
 import { ApiError } from "../../lib/api";
+import { Dropdown } from "../s1/components/Dropdown";
 import type { AssignTarget } from "./AssignTaskContext";
 import { createTask, listAssignees, todayIso, type Assignee } from "./tasksApi";
 
@@ -93,7 +94,7 @@ export function AssignTaskDialog({
           <h2 id="s1-assign-title" className="s1-atr__title">
             Assign to…
           </h2>
-          <button className="s1-atr__close" type="button" aria-label="Close" disabled={pending} onClick={close}>
+          <button className="s1-button s1-button--icon" type="button" aria-label="Close" disabled={pending} onClick={close}>
             ×
           </button>
         </div>
@@ -127,32 +128,34 @@ export function AssignTaskDialog({
               void submit();
             }}
           >
-            <label className="s1-modal__field">
-              <span>Assign to</span>
-              <select value={assigneeId} onChange={(e) => setAssigneeId(e.target.value)} disabled={!people}>
-                <option value="">{people ? "Choose a person" : loadFailed ? "Could not load people" : "Loading people…"}</option>
-                {(people ?? []).map((person) => (
-                  <option key={person.id} value={person.id}>
-                    {person.name}
-                    {person.name !== person.email ? ` (${person.email})` : ""}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <div className="s1-modal__field">
+              <span id="s1-assign-person">Assign to</span>
+              <Dropdown
+                labelId="s1-assign-person"
+                value={assigneeId}
+                onChange={setAssigneeId}
+                disabled={!people}
+                placeholder={people ? "Choose a person" : loadFailed ? "Could not load people" : "Loading people…"}
+                options={(people ?? []).map((person) => ({
+                  value: person.id,
+                  label: `${person.name}${person.name !== person.email ? ` (${person.email})` : ""}`,
+                }))}
+              />
+            </div>
 
             <label className="s1-modal__field">
               <span>Task</span>
-              <input type="text" maxLength={200} value={title} onChange={(e) => setTitle(e.target.value)} />
+              <input className="s1-input" type="text" maxLength={200} value={title} onChange={(e) => setTitle(e.target.value)} />
             </label>
 
             <label className="s1-modal__field">
               <span>Note (optional)</span>
-              <textarea rows={3} maxLength={2000} value={note} onChange={(e) => setNote(e.target.value)} />
+              <textarea className="s1-textarea" rows={3} maxLength={2000} value={note} onChange={(e) => setNote(e.target.value)} />
             </label>
 
             <label className="s1-modal__field">
               <span>Due date (optional)</span>
-              <input type="date" min={todayIso()} value={due} onChange={(e) => setDue(e.target.value)} />
+              <input className="s1-input" type="date" min={todayIso()} value={due} onChange={(e) => setDue(e.target.value)} />
             </label>
 
             {problem ? (
