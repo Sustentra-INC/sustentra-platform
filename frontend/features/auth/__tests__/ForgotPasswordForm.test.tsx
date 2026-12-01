@@ -8,7 +8,7 @@ vi.mock("../api", async () => {
   return { ...actual, requestPasswordReset: vi.fn() };
 });
 
-import { requestPasswordReset } from "../api";
+import { ApiError, requestPasswordReset } from "../api";
 import { ForgotPasswordForm } from "../ForgotPasswordForm";
 
 const resetMock = requestPasswordReset as unknown as ReturnType<typeof vi.fn>;
@@ -32,5 +32,17 @@ describe("ForgotPasswordForm", () => {
     resetMock.mockRejectedValueOnce(new Error("backend down"));
     render(<ForgotPasswordForm realm={{ kind: "org", slug: "acme" }} />);
     await submitEmail();
+  });
+});
+
+describe("ForgotPasswordForm sign-in throttle (S-13)", () => {
+  it("on a 429 sends nothing, shows the wait and keeps the button off", async () => {
+    resetMock.mockRejectedValueOnce(new ApiError(429, "Request failed (429)", { error: "Rate limit exceeded" }, 240));
+    render(<ForgotPasswordForm realm={{ kind: "org", slug: "acme" }} />);
+    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "user@example.com" } });
+    fireEvent.click(screen.getByRole("button", { name: /send reset link/i }));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Too many attempts. Try again in 4 minutes."));
+    expect(screen.queryByText(/if an account exists/i)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /send reset link/i })).toBeDisabled();
   });
 });

@@ -17,6 +17,8 @@ const EVENT_LABELS: Record<string, string> = {
   user_deleted: "User deleted",
   login_success: "Signed in",
   login_fail: "Sign-in failed",
+  // A sign-in wait began (auth.md, login and verify). It replaced account_locked, which stays for older rows.
+  login_throttled: "Sign-in paused",
   account_locked: "Account locked",
   logout: "Signed out",
   password_reset: "Password reset",

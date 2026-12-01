@@ -6,10 +6,16 @@ import { useSearchParams } from "next/navigation";
 import { ApiError, acceptInvite, validateInvite, type InviteDetails, passwordPolicyMessage } from "./api";
 import { PASSWORD_MIN_LENGTH, PASSWORD_HINTS, passwordIssues } from "./passwordPolicy";
 import { AuthShell } from "./AuthShell";
+import { throttleWait, useWait, waitMessage } from "./throttle";
 import { IconCheck } from "../s1/components/icons";
 import styles from "./auth.module.css";
 
-type State = { status: "loading" } | { status: "invalid" } | { status: "ready"; invite: InviteDetails };
+type State =
+  | { status: "loading" }
+  | { status: "invalid" }
+  /** The link check got a 429: nothing is known about the link yet. */
+  | { status: "throttled" }
+  | { status: "ready"; invite: InviteDetails };
 
 /** Derives up to two uppercase initials from an org name (e.g. "Northgate Provisions Inc." → "NP"). */
 function orgInitials(name: string): string {
@@ -33,22 +39,55 @@ export function AcceptInviteForm({ onAccepted }: { onAccepted?: (path: string) =
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const wait = useWait();
+  const { start: startWait } = wait;
+  // Bumped by "Try again" after a 429 on the link check, to check the link again.
+  const [check, setCheck] = useState(0);
 
   useEffect(() => {
     if (!token) return;
     let active = true;
     validateInvite(token)
       .then((invite) => active && setState({ status: "ready", invite }))
-      .catch(() => active && setState({ status: "invalid" }));
+      .catch((err) => {
+        if (!active) return;
+        const seconds = throttleWait(err);
+        if (seconds === undefined) return setState({ status: "invalid" });
+        if (seconds !== null) startWait(seconds);
+        setState({ status: "throttled" });
+      });
     return () => {
       active = false;
     };
-  }, [token]);
+  }, [token, check, startWait]);
 
   if (state.status === "loading") {
     return (
       <AuthShell title="Checking your invite…">
         <p className={styles.muted}>One moment.</p>
+      </AuthShell>
+    );
+  }
+
+  if (state.status === "throttled") {
+    return (
+      <AuthShell title="Activate your account">
+        <div className={styles.form}>
+          <p className={styles.error} role="alert">
+            {waitMessage(wait.waiting ? wait.left : null)}
+          </p>
+          <button
+            type="button"
+            className={`s1-button s1-button--pri s1-button--lg ${styles.submitBtn}`}
+            disabled={wait.waiting}
+            onClick={() => {
+              setState({ status: "loading" });
+              setCheck((n) => n + 1);
+            }}
+          >
+            Try again
+          </button>
+        </div>
       </AuthShell>
     );
   }
@@ -68,10 +107,11 @@ export function AcceptInviteForm({ onAccepted }: { onAccepted?: (path: string) =
   const lengthMet = password.length >= PASSWORD_MIN_LENGTH;
   const confirmTyped = confirm.length > 0;
   const passwordsMatch = password === confirm;
+  const shownError = wait.waiting ? waitMessage(wait.left) : error;
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
-    if (!token) return;
+    if (!token || wait.waiting) return;
     setError(null);
     const issues = passwordIssues(password);
     if (issues.length > 0) {
@@ -88,7 +128,11 @@ export function AcceptInviteForm({ onAccepted }: { onAccepted?: (path: string) =
       const go = onAccepted ?? ((path: string) => window.location.assign(path));
       go(`/org/${invite.org_slug}/login?status=ready`);
     } catch (err) {
-      if (err instanceof ApiError && (err.status === 400 || err.status === 410)) {
+      const seconds = throttleWait(err);
+      if (seconds !== undefined) {
+        if (seconds === null) setError(waitMessage(null));
+        else wait.start(seconds);
+      } else if (err instanceof ApiError && (err.status === 400 || err.status === 410)) {
         setError("This invite link is invalid or has expired. Ask your administrator to resend it.");
       } else {
         setError(passwordPolicyMessage(err) ?? "Could not set up your account. Please try again.");
@@ -111,9 +155,9 @@ export function AcceptInviteForm({ onAccepted }: { onAccepted?: (path: string) =
       }
     >
       <form className={styles.form} onSubmit={onSubmit} noValidate>
-        {error ? (
+        {shownError ? (
           <p className={styles.error} role="alert">
-            {error}
+            {shownError}
           </p>
         ) : null}
         <div className={styles.field}>
@@ -198,7 +242,7 @@ export function AcceptInviteForm({ onAccepted }: { onAccepted?: (path: string) =
         <button
           type="submit"
           className={`s1-button s1-button--pri s1-button--lg ${styles.submitBtn} ${styles.activateSubmit}`}
-          disabled={submitting}
+          disabled={submitting || wait.waiting}
         >
           {submitting ? "Setting up…" : "Activate account"}
         </button>
