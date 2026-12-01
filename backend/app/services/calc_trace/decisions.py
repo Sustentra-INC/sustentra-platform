@@ -271,10 +271,12 @@ def apply(trace: LineTrace, records: Mapping[str, Mapping[str, Any]], panel: str
     site = {k: values[k][0] for k in stationary.SITE_INPUTS if k in values}
     theirs = stationary.company.UNKNOWN
     used_hhv: tuple[float, str] | None = None
+    bill_lost = False  # a reviewer chose the bills' heat content and it is no longer there (a re-read voided it)
     if panel == "stationary":
         theirs = stationary.begin(out, context)
         for target_id, decision in [c for c in chosen if c[0] == stationary.hhv_source.CHOICE_ID]:
-            _hhv_source(out, decision, outcome)  # first: the equations below are worked with the heat content it picks
+            # first: the equations below are worked with the heat content it picks
+            bill_lost = _hhv_source(out, decision, outcome) or bill_lost
         chosen = [c for c in chosen if c[0] != stationary.hhv_source.CHOICE_ID]
         if "hhv" not in site and "hhv" not in ((context or {}).get("decided") or ()):  # one entered but refused: none
             used_hhv = stationary.line_hhv(out, context, theirs)
@@ -283,6 +285,8 @@ def apply(trace: LineTrace, records: Mapping[str, Mapping[str, Any]], panel: str
         explicit = {i for i, d in chosen if str(d.get("status")) in DECIDED}
         stationary.company_defaults(out, theirs, site, explicit, outcome.routes)
     for target_id, decision in chosen:
+        if panel == "stationary" and _eq2_not_standing(out, target_id, decision, outcome, site, context, bill_lost):
+            continue
         picked = _choice(out, target_id, decision, outcome, panel, site, context)
         if picked is not None:  # a grid-region pick: never a route (``outcome.routes``), worked as factors below
             region_pick = (picked, decision, records.get(f"choice|{target_id}|") or {})
@@ -701,7 +705,38 @@ def _choice(trace: LineTrace, choice_id: str, decision: Mapping[str, Any], outco
     return None
 
 
-def _hhv_source(trace: LineTrace, decision: Mapping[str, Any], outcome: Outcome) -> None:
+RECONFIRM = "needs_reconfirm"
+EQ2_TYPICAL_HHV = "eq2_typical_hhv"  # in the basis of a pick made once Eq. 2 could use the typical heat content
+
+
+def _eq2_not_standing(trace: LineTrace, choice_id: str, decision: Mapping[str, Any], outcome: Outcome,
+                      site: Mapping[str, float], context: dict[str, Any] | None, bill_lost: bool) -> bool:
+    """True (and reported) when a reviewer's Eq. 2 pick must not be worked with a heat content it was not made for.
+
+    * ``needs_reconfirm``: the pick was saved before Eq. 2 could use the source's typical heat content (it was refused
+      then, so the line stayed on Eq. 1), and no heat content is decided for the line. It stays unapplied until the
+      reviewer chooses it again (a new pick carries ``EQ2_TYPICAL_HHV`` in its basis).
+    * ``stale``: the pick relied on the bills' heat content (``hhv_source`` = bill) and that is no longer accepted."""
+
+    if not choice_id.startswith("equation:") or decision.get("value") != stationary.EQ2 \
+            or str(decision.get("status")) not in DECIDED or "hhv" in ((context or {}).get("decided") or ()):
+        return False
+    then = _basis(decision) or {}
+    if bill_lost:
+        outcome.not_applied.append(_entry(
+            "choice", choice_id, None, status=str(decision.get("status")), reason="stale",
+            message="Not applied: the bills' heat content this choice relied on is no longer accepted. Decide again."))
+        return True
+    if not then.get(EQ2_TYPICAL_HHV):
+        outcome.not_applied.append(_entry(
+            "choice", choice_id, None, status=str(decision.get("status")), reason=RECONFIRM,
+            message="Not applied: Eq. 2 was chosen before it could use a heat content the line has not decided (the "
+                    "emission factor source's typical one, or the bills'). Choose it again to confirm."))
+        return True
+    return False
+
+
+def _hhv_source(trace: LineTrace, decision: Mapping[str, Any], outcome: Outcome) -> bool:
     """A stationary line's heat content source choice (BE-15f): the bills' accepted heat contents, or the emission factor
     source's typical one. It moves a number only for a gas worked on Eq. 2, and never switches a line to Eq. 2."""
 
@@ -711,24 +746,25 @@ def _hhv_source(trace: LineTrace, decision: Mapping[str, Any], outcome: Outcome)
         outcome.not_applied.append(_entry("choice", stationary.hhv_source.CHOICE_ID, None, status=status,
                                           reason="not_on_this_line",
                                           message="This choice is no longer part of the line's working."))
-        return
+        return status in DECIDED and decision.get("value") == stationary.hhv_source.BILL
     if status == "rejected":
         trace.flags = sorted({*trace.flags, REJECTED_FLAG})
         outcome.applied.append(_entry("choice", choice.id, None, status=status, uses="automatic value"))
-        return
+        return False
     if status not in DECIDED:
-        return
+        return False
     option = next((o for o in choice.options if o.id == decision.get("value")), None)
     if option is None or not option.available:
         outcome.not_applied.append(_entry(
             "choice", choice.id, None, status=status, reason="option_not_available",
             message="Not applied: " + (option.why_unavailable.rstrip(".") + "." if option is not None
                                        and option.why_unavailable else "that option is not available for this line.")))
-        return
+        return decision.get("value") == stationary.hhv_source.BILL
     choice.chosen, choice.chosen_by = option.id, "reviewer"
     outcome.applied.append(_entry("choice", choice.id, None, status=status, value=option.id, decided_by=_by(decision),
                                   decided_at=str(decision.get("at") or ""),
                                   reason_given=str(decision.get("reason") or "")))
+    return False
 
 
 def _region_values(trace: LineTrace, pick: tuple[str, Mapping[str, Any], Mapping[str, Any]],

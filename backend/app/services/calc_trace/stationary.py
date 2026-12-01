@@ -554,7 +554,8 @@ def show_hhv(trace: LineTrace, context: dict[str, Any] | None, used: tuple[float
     why = ""
     if theirs.basis() == hhv_source.BILL and not offer.bill_usable:
         why = f" The company used the bills' heat content; {offer.why_no_bill()}"
-    item.assumption = f"Default: {value:g} {unit} ({source.citation}) · not confirmed.{why}"
+    named = f" {' '.join(offer.refused)}" if offer.refused else ""
+    item.assumption = f"Default: {value:g} {unit} ({source.citation}) · not confirmed.{why}{named}"
 
 
 def hhv_offer(contribs: list[Any], to_unit: str, context: dict[str, Any]) -> hhv_source.Offer | None:

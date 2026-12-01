@@ -492,6 +492,10 @@ class _Builder:
             decided = decided_trace(family, out, self._context(family, bucket, primary, out), records,
                                     serialise=self.with_traces)
             out["decisions"] = {"applied": decided.applied, "not_applied": decided.not_applied}
+            if line is not None and any(n.get("reason") == "needs_reconfirm" for n in decided.not_applied):
+                self.needs_input.append({"kind": "eq2_reconfirm", "key": line.key, "message": (
+                    f"{out['level2']}, {out['label']}: Eq. 2 was chosen before it could use a heat content the line "
+                    "has not decided. Choose it again to confirm; until then the line stays on Eq. 1.")})
             if self.with_traces:
                 out["trace"] = decided.trace
             if decided.figures is not None and sub is not None:

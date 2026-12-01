@@ -65,7 +65,9 @@ def cc(value: Any = 75, key: str = COAL) -> dict[str, Any]:
 
 
 def pick(gas: str, option: str, key: str = COAL) -> dict[str, Any]:
-    return event(key, f"choice|equation:{gas}|", "edited", option)
+    made = event(key, f"choice|equation:{gas}|", "edited", option)
+    made["record"]["decision"]["basis"] = json.dumps({"chosen": "eq_1", "eq2_typical_hhv": True})  # as a POST stores it
+    return made
 
 
 def worked(store: FakeStore, key: str, events: list[dict[str, Any]], **kw: Any) -> dict[str, Any]:
@@ -409,7 +411,7 @@ def test_choose_eq2_is_taken_on_the_sources_hhv_and_on_a_decided_one() -> None:
     record = review.decide_choice(review.new_record("s"), choice, "choose", option_id="eq_2",
                                   reason="Site HHV from the supplier", actor=ACTOR, now=NOW,
                                   basis=review.basis_of(after, choice=choice))
-    assert record["decision"]["value"] == "eq_2" and json.loads(record["decision"]["basis"]) == {"chosen": "eq_1"}
+    assert record["decision"]["value"] == "eq_2" and json.loads(record["decision"]["basis"]) == {"chosen": "eq_1", "eq2_typical_hhv": True}
 
 
 def test_the_hhv_input_takes_an_edit_with_a_reason_and_its_unit() -> None:

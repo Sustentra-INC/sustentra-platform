@@ -55,7 +55,7 @@ class Offer:
     bills: list[BillHHV] = field(default_factory=list)
     records: int = 0  # the line's counted records
     refused: list[str] = field(default_factory=list)  # an accepted bill heat content that cannot be used, and why
-    gaps: list[tuple[str, float]] = field(default_factory=list)  # (record, quantity) of records with no usable bill HHV
+    gaps: list[tuple[str, float, bool]] = field(default_factory=list)  # (record, quantity, refused) with no usable bill HHV
 
     @property
     def complete(self) -> bool:
@@ -85,22 +85,30 @@ class Offer:
         content counts with the source's typical one."""
 
         fill = self.default or 0.0
-        return (math.fsum([b.quantity * b.value for b in self.bills] + [q * fill for _, q in self.gaps])
-                / math.fsum([b.quantity for b in self.bills] + [q for _, q in self.gaps]))
+        return (math.fsum([b.quantity * b.value for b in self.bills] + [g[1] * fill for g in self.gaps])
+                / math.fsum([b.quantity for b in self.bills] + [g[1] for g in self.gaps]))
 
     def gap_note(self) -> str | None:
-        if not self.gaps or not self.bills:
+        """Which records use the source's typical heat content, and why: none accepted, or one refused (named)."""
+
+        if not self.gaps:
             return None
-        return ("These records have no accepted heat content and use the source's typical one: "
-                + ", ".join(label for label, _ in self.gaps) + ".")
+        parts = []
+        none = [g[0] for g in self.gaps if not g[2]]
+        if none and self.bills:
+            parts.append("These records have no accepted heat content and use the source's typical one: "
+                         + ", ".join(none) + ".")
+        if self.refused:
+            parts.append(" ".join(self.refused) + " These records use the source's typical heat content.")
+        return " ".join(parts) or None
 
     def why_no_bill(self) -> str | None:
         if self.bill_usable:
             return None
         if not self.bills:
-            return " ".join(["No bill on this line has an accepted heat content.", *self.refused])
-        return (f"{len(self.gaps)} of {self.records} bills have no accepted heat content and the emission factor "
-                "source has no typical one to use for them.")
+            return " ".join(["No bill on this line has a usable accepted heat content.", *self.refused])
+        return (f"{len(self.gaps)} of {self.records} bills have no usable heat content and the emission factor "
+                "source has no typical one to use for them. " + " ".join(self.refused)).strip()
 
     def value_of(self, basis: str) -> float | None:
         return self.bill_value() if basis == BILL and self.bill_usable else self.default if basis == DEFAULT else None
@@ -114,7 +122,7 @@ class Offer:
             return SourceRef("document", document_id=only.document_id, candidate_id=only.candidate_id,
                              file_name=only.file_name, page=only.page, quote=only.quote)
         shown = "; ".join([f"{b.file_name or b.document_id}: {b.value:g}" for b in self.bills]
-                          + [f"{label}: {self.default:g} (source default)" for label, _ in self.gaps])
+                          + [f"{g[0]}: {self.default:g} (source default)" for g in self.gaps])
         return SourceRef("derived", label=f"Σ(quantity × heat content) ÷ Σ quantity over "
                                           f"{len(self.bills) + len(self.gaps)} bills ({shown} {self.unit})",
                          from_=sorted({b.document_id for b in self.bills}))
@@ -157,7 +165,7 @@ def build(contribs: Iterable[Any], to_unit: str, default: float | None, default_
         except fuel_units.UnitError:
             quantity_any = 0.0
         if item is None or number is None:  # nothing accepted on this record: a reading nobody accepted never counts
-            offer.gaps.append((label, quantity_any))
+            offer.gaps.append((label, quantity_any, False))
             continue
         try:
             value = to_mmbtu_per(number, c.record.unit_of(FIELD), to_unit)
@@ -165,22 +173,22 @@ def build(contribs: Iterable[Any], to_unit: str, default: float | None, default_
         except (ValueError, fuel_units.UnitError) as exc:
             offer.refused.append(f"{label}: the heat content {number:g} {c.record.unit_of(FIELD) or ''} is not used, "
                                  f"{exc}.".replace("  ", " "))
-            offer.gaps.append((label, quantity_any))
+            offer.gaps.append((label, quantity_any, True))
             continue
         if not (math.isfinite(value) and value > 0 and math.isfinite(quantity) and quantity > 0):
             offer.refused.append(f"{label}: the heat content is not used, it must be a number above 0.")
-            offer.gaps.append((label, quantity_any))
+            offer.gaps.append((label, quantity_any, True))
             continue
         shared = ef_source.hhv_problem(fuel, to_unit, value) if fuel else None  # the check every line HHV passes
         if shared is not None:
             offer.refused.append(f"{label}: the heat content is not used. {shared}")
-            offer.gaps.append((label, quantity_any))
+            offer.gaps.append((label, quantity_any, True))
             continue
         if default is not None and not default * BAND[0] <= value <= default * BAND[1]:
             offer.refused.append(
                 f"{label}: a heat content of {value:g} MMBtu per {to_unit} is outside {default * BAND[0]:g} to "
                 f"{default * BAND[1]:g}, around the {default:g} of the emission factor source. Check the unit.")
-            offer.gaps.append((label, quantity_any))
+            offer.gaps.append((label, quantity_any, True))
             continue
         ref = item.source_reference or {}
         page = ref.get("page_number")

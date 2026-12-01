@@ -32,7 +32,9 @@ ALL_EQ2 = {"CO2": "eq_2", "CH4": "eq_2", "N2O": "eq_2"}
 
 
 def pick(gas: str, option: str) -> dict[str, Any]:
-    return event(GAS_KC, f"choice|equation:{gas}|", "edited", option)
+    made = event(GAS_KC, f"choice|equation:{gas}|", "edited", option)
+    made["record"]["decision"]["basis"] = json.dumps({"chosen": "eq_1", "eq2_typical_hhv": True})  # as a POST stores it
+    return made
 
 
 def hhv_source(option: str) -> dict[str, Any]:
@@ -154,9 +156,12 @@ def test_an_unaccepted_bill_hhv_is_ignored() -> None:
     store = store_of(ONE, accepted=False)
     plain = run(store_of(("B1", 10_000, None)))
     assert run(store)["categories"] == plain["categories"]  # nothing moves
-    line = line_of(run(store, line_decisions=[pick("CO2", "eq_2"), hhv_source("bill")]), GAS_KC)
+    line = line_of(run(store, line_decisions=[pick("CO2", "eq_2")]), GAS_KC)
     assert [c["id"] for c in line["trace"]["choices"]].count("hhv_source") == 0  # nothing accepted: nothing to choose
     assert mass(line, "CO2") == pytest.approx(1026 * 53.06 / 1e3, rel=1e-12)  # Eq. 2 on the default HHV, not the bill's
+    # a pick that relied on the bills' heat content is stale once it is no longer accepted (a re-read voided it)
+    gone = line_of(run(store, line_decisions=[pick("CO2", "eq_2"), hhv_source("bill")]), GAS_KC)
+    assert "stale" in reasons(gone) and mass(gone, "CO2") == pytest.approx(54.44, rel=1e-12)
 
 
 def test_a_rejected_bill_hhv_is_ignored(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -188,8 +193,10 @@ def test_choosing_the_bills_heat_content_alone_does_not_switch_the_line_either()
                                   (0.00103, "☃"), (-0.00103, "MMBtu/scf"), (0.00103, "MMBtu/gal"), ("n/a", "MMBtu/scf")])
 def test_a_bill_hhv_that_is_hostile_never_reaches_the_math(heat: tuple[Any, str | None]) -> None:
     store = store_of(("B1", 10_000, heat))
-    line = line_of(run(store, line_decisions=[pick("CO2", "eq_2"), hhv_source("bill")]), GAS_KC)
+    line = line_of(run(store, line_decisions=[pick("CO2", "eq_2")]), GAS_KC)
     assert mass(line, "CO2") == pytest.approx(1026 * 53.06 / 1e3, rel=1e-12)  # the source's HHV, as if none were read
+    with_bill = line_of(run(store, line_decisions=[pick("CO2", "eq_2"), hhv_source("bill")]), GAS_KC)
+    assert mass(with_bill, "CO2") == pytest.approx(54.44, rel=1e-12) and {"option_not_available", "not_on_this_line"} & set(reasons(with_bill))
     assert run(store)["categories"] == run(store_of(("B1", 10_000, None)))["categories"]
 
 
@@ -413,3 +420,31 @@ def test_a_bill_hhv_refused_by_the_shared_range_check_is_named_once() -> None:
     line = line_of(run(store_of(("B1", 10_000, (1030, "MMBtu/scf"))), line_decisions=[hhv_source("bill")]), GAS_KC)
     why = next(o for o in choice(line, "hhv_source")["options"] if o["id"] == "bill")["why_unavailable"]
     assert why.count("is outside") == 1 and "Check the unit" in why
+
+
+# --- review fixes ----------------------------------------------------------------------------------------------------
+def test_an_eq2_pick_saved_before_the_typical_heat_content_could_be_used_needs_reconfirming() -> None:
+    old = event(GAS_KC, "choice|equation:CO2|", "edited", "eq_2")  # no marker in its basis: made while it was refused
+    old["record"]["decision"]["basis"] = json.dumps({"chosen": "eq_1"})
+    after = run(store_of(ONE), line_decisions=[old])
+    line = line_of(after, GAS_KC)
+    assert mass(line, "CO2") == pytest.approx(54.44, rel=1e-12)  # still Eq. 1: no Eq. 2 figure until confirmed
+    assert reasons(line) == ["needs_reconfirm"] and "Choose it again" in line["decisions"]["not_applied"][0]["message"]
+    assert after["categories"] == run(store_of(ONE))["categories"]
+    assert any(n["kind"] == "eq2_reconfirm" and n["key"] == GAS_KC for n in after["needs_input"])
+    again = line_of(run(store_of(ONE), line_decisions=[pick("CO2", "eq_2")]), GAS_KC)  # choosing it again confirms
+    assert mass(again, "CO2") == pytest.approx(1026 * 53.06 / 1e3, rel=1e-12) and reasons(again) == []
+    entered = event(GAS_KC, HHV, "edited", 0.00104, "MMBtu/scf")  # an old pick with an HHV decided was applied: still is
+    kept = line_of(run(store_of(ONE), line_decisions=[old, entered]), GAS_KC)
+    assert mass(kept, "CO2") == pytest.approx(1040 * 53.06 / 1e3, rel=1e-12)
+
+
+def test_a_refused_bill_hhv_is_named_even_when_another_bill_is_usable() -> None:
+    store = store_of(("B1", 10_000, (0.00103, "MMBtu/scf")), ("B2", 30_000, (1030, "MMBtu/scf")))  # a Btu slip on B2
+    line = line_of(run(store, line_decisions=[pick("CO2", "eq_2"), hhv_source("bill")]), GAS_KC)
+    energy = 1e6 * 0.00103 + 3e6 * 0.001026  # B2 uses the source's typical heat content
+    assert mass(line, "CO2") == pytest.approx(energy * 53.06 / 1e3, rel=1e-12)
+    note = line["trace"]["inputs"]["hhv"]["assumption"]
+    assert "B2.pdf" in note and "outside" in note and "Check the unit" in note
+    assert "no accepted heat content" not in note and "use the source's typical heat content" in note
+    assert "B1.pdf" not in note.split("outside")[0]
