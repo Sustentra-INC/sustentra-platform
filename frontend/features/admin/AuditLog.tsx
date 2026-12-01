@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 
 import { listAuditLog, type AuditEvent } from "./orgApi";
+import { Dropdown } from "../s1/components/Dropdown";
 import styles from "./admin.module.css";
 
 /** Event names as the backend writes them (audit_logs.event_type). */
@@ -111,18 +112,7 @@ export function AuditLog({ orgId }: { orgId: string }) {
       </div>
 
       <div className={styles.toolbar}>
-        <select
-          className={styles.select}
-          value={type}
-          onChange={(e) => setType(e.target.value)}
-          aria-label="Filter by event type"
-        >
-          {EVENT_TYPES.map((opt) => (
-            <option key={opt.value} value={opt.value}>
-              {opt.label}
-            </option>
-          ))}
-        </select>
+        <Dropdown value={type} onChange={setType} ariaLabel="Filter by event type" options={EVENT_TYPES} />
       </div>
 
       {error ? (
@@ -172,7 +162,7 @@ export function AuditLog({ orgId }: { orgId: string }) {
         <div className={styles.toolbar}>
           <button
             type="button"
-            className={styles.button}
+            className="s1-button s1-button--pri"
             onClick={() => void loadMore()}
             disabled={loadingMore}
           >

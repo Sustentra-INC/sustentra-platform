@@ -1,4 +1,5 @@
 /* @vitest-environment jsdom */
+import { choose } from "../../s1/tests/dropdown";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -50,7 +51,7 @@ describe("AuditLog (COMP-002 contract)", () => {
     fetchMock.mockResolvedValue(page([], null));
     render(<AuditLog orgId="o1" />);
     await waitFor(() => expect(screen.getByText(/no events yet/i)).toBeInTheDocument());
-    fireEvent.change(screen.getByLabelText(/filter by event type/i), { target: { value: "user_deleted" } });
+    choose(screen.getByLabelText(/filter by event type/i), "user_deleted");
     await waitFor(() =>
       expect(String(fetchMock.mock.calls.at(-1)?.[0])).toContain("event_type=user_deleted"),
     );
