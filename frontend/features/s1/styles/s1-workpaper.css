@@ -1170,6 +1170,13 @@ select:focus-visible,
 /* ---- Output (7) stub ---- */
 .s1-output { display: flex; flex-direction: column; gap: var(--sp-4); }
 
+/* ---- App error page (app/error.tsx): the shared panel and empty state, centred like the sign-in gate ---- */
+.s1-error-page { margin: 0; width: 100%; max-width: var(--modal-sm-w); box-sizing: border-box; padding: var(--sp-5); gap: var(--sp-4); border-radius: var(--r-card); background: var(--sf-card); box-shadow: var(--shadow-card); }
+.s1-error-page__title { margin: 0; font-size: var(--text-lg); font-weight: var(--weight-bold); color: var(--ink); }
+.s1-error-page .s1-muted { margin: 0; font-size: var(--text-md); }
+.s1-error-page__actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.s1-error-page__actions .s1-button { text-decoration: none; }
+
 /* ---- Demo sign-in gate ---- */
 .s1-signin { min-height: 100vh; display: flex; align-items: center; justify-content: center; background: var(--sf-page); padding: var(--sp-5); }
 
