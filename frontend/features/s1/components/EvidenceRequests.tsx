@@ -1962,7 +1962,7 @@ function WithdrawBox({
       <strong>Withdraw</strong>
       <label className="s1-setup-field">
         <span>Reason (required)</span>
-        <input value={reason} onChange={(e) => setReason(e.target.value)} />
+        <input className="s1-input" value={reason} onChange={(e) => setReason(e.target.value)} />
       </label>
       <div className="s1-modal__actions">
         <button className="s1-button" type="button" disabled={!reason.trim() || pending} onClick={() => onWithdraw(reason.trim())}>
@@ -2051,15 +2051,15 @@ function SendPanel({
         </div>
         <label className="s1-setup-field">
           <span>To</span>
-          <input value={recipient} readOnly />
+          <input className="s1-input" value={recipient} readOnly />
         </label>
         <label className="s1-setup-field">
           <span>Subject</span>
-          <input value={subject} onChange={(e) => setSubject(e.target.value)} />
+          <input className="s1-input" value={subject} onChange={(e) => setSubject(e.target.value)} />
         </label>
         <label className="s1-setup-field">
           <span>Message</span>
-          <textarea className="s1-req-message" rows={12} value={body} onChange={(e) => setBody(e.target.value)} />
+          <textarea className="s1-textarea s1-num" rows={12} value={body} onChange={(e) => setBody(e.target.value)} />
         </label>
         {problem ? (
           <div className="s1-system-banner" role="alert">
