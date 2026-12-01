@@ -504,6 +504,7 @@ def test_hostile_values_never_make_a_500(env: dict[str, Any]) -> None:
         _item("D", "meter_number", "\x00\u202e'; --", flags=["<script>"]),
         _item("D", "account_number", True),
         _item("D", "statement_date", 0, unit="kWh"),
+        _item("D", "service_period_start", "2025-01-01"),                        # the record is dated (BE-15d)
     ]
     env["add"]("D", items)
     response = _post(env, "D")
@@ -541,7 +542,7 @@ def test_unicode_and_odd_ids_in_the_path_are_a_clean_404(env: dict[str, Any]) ->
 # --- scale -----------------------------------------------------------------------------------------------
 def test_three_hundred_values_are_one_bulk_save_not_three_hundred(env: dict[str, Any]) -> None:
     items = [_item("BIG", "activity_quantity", float(n), index=n, unit="MMBtu") for n in range(1, 151)]
-    items += [_item("BIG", "fuel_type", "natural_gas", index=n) for n in range(1, 151)]
+    items += [_item("BIG", "service_period_start", "2025-01-01", index=n) for n in range(1, 151)]  # dated (BE-15d)
     assert len(items) == 300
     env["add"]("BIG", items)
     started = time.perf_counter()
