@@ -8,6 +8,7 @@ import { SHOW_SETUP_DATA_POINTS, SHOW_SETUP_FACILITIES } from "../constants/feat
 import type { ClientContact, EngagementConfig, FacilityOption, TeamMember } from "../types";
 import type { InScopeField } from "../types/scope";
 import type { VehicleTypeOption } from "../api/recalculation";
+import { MAX_CONTACTS, type SetupErrorPlace } from "../api/engagements";
 import { avatarTone, initials } from "../utils/personAvatar";
 import { DateRangePicker } from "./DateRangePicker";
 import { Dropdown } from "./Dropdown";
@@ -83,13 +84,13 @@ export function SetupScreen({
   inScopeFields,
   onInScopeChange,
   picker,
-  backend = false,
   gridRegions,
   lookupZip,
   foundFacilities = [],
   vehicleReference,
   teamDirectory,
   save,
+  readOnly = false,
 }: {
   engagement: EngagementConfig;
   onChange: (next: EngagementConfig) => void;
@@ -97,7 +98,7 @@ export function SetupScreen({
   onInScopeChange: (fields: InScopeField[]) => void;
   /** Backend mode: choose / create the engagement being edited (S1-BE-002). */
   picker?: ReactNode;
-  /** Live data: only the first client contact is stored by the API for now. */
+  /** Live data (backend mode). */
   backend?: boolean;
   /** eGRID subregions to pick a facility's grid region from (backend mode). */
   gridRegions?: { code: string; name: string }[];
@@ -109,8 +110,10 @@ export function SetupScreen({
   vehicleReference?: { fuels: string[]; types: VehicleTypeOption[] };
   /** Backend mode: the company's people. The team is picked from them (or invited) instead of typed. */
   teamDirectory?: TeamDirectory;
-  /** Backend mode: whether Engagement setup's edits are saved. Without it (the fixture demo) no save state shows. */
+  /** Whether Engagement setup's edits are saved. Without it no save state shows. */
   save?: SetupSaveInfo;
+  /** Sustentra staff (provider_admin) can read Setup but not change it: every field is disabled. */
+  readOnly?: boolean;
 }) {
   // Why some vehicle groups are not saved, reported by that section.
   const [vehicleProblem, setVehicleProblem] = useState<string | null>(null);
@@ -126,6 +129,12 @@ export function SetupScreen({
   const contacts = clientContacts(engagement);
   const inScope = inScopeFields.filter((f) => f.inScope).length;
   const setupComplete = Boolean(engagement.clientName);
+  // A refused save's message shows under the field it is about. For a contact or member field, that is the row last
+  // edited (the server checks only the entries that changed).
+  const saveError = save?.error ?? null;
+  const errorAt = (place: SetupErrorPlace) => (saveError?.place === place ? saveError.message : null);
+  const [lastContact, setLastContact] = useState(0);
+  const [lastMember, setLastMember] = useState(0);
 
   // "Add contact" focuses the new row's Name once it is on the page.
   const contactNames = useRef<(HTMLInputElement | null)[]>([]);
@@ -152,12 +161,12 @@ export function SetupScreen({
     set({ facilities: engagement.facilities.filter((f) => f.facilityId !== facilityId) });
   }
 
-  // The first contact is clientContact, which Requests sends to and the API stores.
-  // TODO(backend): store clientContacts, see W-12. Live mode keeps the others in local state only.
+  // Every contact is saved (clientContacts); the first is also clientContact, which Requests sends to.
   function setContacts(next: ClientContact[]) {
     set({ clientContact: next[0], clientContacts: next });
   }
   function patchContact(index: number, patch: Partial<ClientContact>) {
+    setLastContact(index);
     // A first contact typed in from nothing starts with the client's company, as before.
     const fresh = !engagement.clientContact && !engagement.clientContacts?.length;
     setContacts(
@@ -165,6 +174,7 @@ export function SetupScreen({
     );
   }
   function addContact() {
+    if (contacts.length >= MAX_CONTACTS) return;
     setContacts([...contacts, { name: "", email: "", company: "" }]);
     focusContact.current = contacts.length;
   }
@@ -185,7 +195,7 @@ export function SetupScreen({
             {setupComplete ? "Setup complete" : "Setup incomplete"}
           </span>
         </div>
-        {shownSave ? (
+        {shownSave && !readOnly ? (
           <div className="s1-setup-savebar">
             <SaveStatus info={shownSave} />
             <button
@@ -202,9 +212,13 @@ export function SetupScreen({
 
       {picker}
 
+      {readOnly && engagement.engagementId ? (
+        <p className="s1-muted s1-setup-readonly">Sustentra staff can view Engagement setup but not change it.</p>
+      ) : null}
+
       {/* Section cards. Only shown once an engagement is selected in backend mode. */}
       {picker && !engagement.engagementId ? null : (
-        <>
+        <fieldset className="s1-setup-fields" disabled={readOnly}>
           <SetupCard
             title="Engagement details"
             tip="The company being assured, the period it reports on, the rules it reports under, and the assurance the opinion is issued at."
@@ -231,6 +245,9 @@ export function SetupScreen({
                   onChange={(s, e) => set({ reportingPeriod: { start: s, end: e } })}
                   labelId="setup-rp-label"
                 />
+                {errorAt("period") ? (
+                  <span className="s1-field-error" role="alert">{errorAt("period")}</span>
+                ) : null}
               </div>
               <div className="s1-setup-field">
                 <span id="setup-regulation-label" className="s1-field-label">Regulation</span>
@@ -281,11 +298,17 @@ export function SetupScreen({
               <MaterialityField
                 stored={engagement.materialityThreshold ?? DEFAULT_MATERIALITY}
                 onSave={(v) => set({ materialityThreshold: v })}
+                serverError={errorAt("materiality")}
               />
             </div>
           </SetupCard>
 
-          <SetupCard title="Client contacts" count={contacts.length} tip="The people at the client the requests go to.">
+          <SetupCard
+            title="Client contacts"
+            count={contacts.length}
+            tip="The people at the client the requests go to."
+            aside={<SaveStatus info={shownSave} section="contacts" />}
+          >
             <div className="s1-people">
               <div className="s1-people__head s1-people__row--contact" aria-hidden="true">
                 <span className="s1-people__avatar" />
@@ -325,18 +348,49 @@ export function SetupScreen({
                     value={c.company}
                     onChange={(e) => patchContact(i, { company: e.target.value })}
                   />
+                  <input
+                    className="s1-input s1-people__title"
+                    aria-label="Title"
+                    placeholder="Title"
+                    title={c.title || undefined}
+                    value={c.title ?? ""}
+                    onChange={(e) => patchContact(i, { title: e.target.value })}
+                  />
+                  <input
+                    className="s1-input s1-people__phone"
+                    type="tel"
+                    aria-label="Phone"
+                    placeholder="Phone"
+                    title={c.phone || undefined}
+                    value={c.phone ?? ""}
+                    onChange={(e) => patchContact(i, { phone: e.target.value })}
+                  />
+                  {i === lastContact && errorAt("contact-name") ? (
+                    <span className="s1-field-error s1-people__error s1-people__error--c2" role="alert">{errorAt("contact-name")}</span>
+                  ) : null}
+                  {i === lastContact && errorAt("contact-email") ? (
+                    <span className="s1-field-error s1-people__error s1-people__error--c3" role="alert">{errorAt("contact-email")}</span>
+                  ) : null}
                   <RemoveButton
                     label={`Remove ${c.name || "contact"}`}
                     blockedReason={contacts.length === 1 ? "At least one contact" : undefined}
-                    onRemove={() => setContacts(contacts.filter((_, j) => j !== i))}
+                    onRemove={() => {
+                      setLastContact(Math.max(0, i - 1));
+                      setContacts(contacts.filter((_, j) => j !== i));
+                    }}
                   />
                 </div>
               ))}
-              <button className="s1-button s1-button--soft s1-people__add" type="button" onClick={addContact}>
+              <button
+                className="s1-button s1-button--soft s1-people__add"
+                type="button"
+                aria-disabled={contacts.length >= MAX_CONTACTS || undefined}
+                title={contacts.length >= MAX_CONTACTS ? `At most ${MAX_CONTACTS} contacts` : undefined}
+                onClick={addContact}
+              >
                 <IconPlus size={15} aria-hidden="true" /> Add contact
               </button>
               <p className="s1-people__note">Contacts added here also get access to the Requests portal.</p>
-              {backend ? <p className="s1-people__note">Only the first contact is saved for now.</p> : null}
             </div>
           </SetupCard>
 
@@ -346,7 +400,15 @@ export function SetupScreen({
             tip="Who can raise a request or examine a result. Typically up to four people."
             aside={<SaveStatus info={shownSave} section="team" />}
           >
-            <TeamRows key={engagement.engagementId} team={team} setTeam={setTeam} directory={teamDirectory} />
+            <TeamRows
+              key={engagement.engagementId}
+              team={team}
+              setTeam={setTeam}
+              directory={teamDirectory}
+              lastMember={lastMember}
+              onEditMember={setLastMember}
+              errorAt={errorAt}
+            />
           </SetupCard>
 
           {SHOW_SETUP_FACILITIES ? (
@@ -559,7 +621,7 @@ export function SetupScreen({
               </div>
             </SetupCard>
           ) : null}
-        </>
+        </fieldset>
       )}
     </section>
   );
@@ -567,8 +629,8 @@ export function SetupScreen({
 
 /** The client contacts, the first one being clientContact (which older engagements carry alone). */
 export function clientContacts(engagement: EngagementConfig): ClientContact[] {
-  const first = engagement.clientContact ?? engagement.clientContacts?.[0] ?? { name: "", email: "", company: "" };
-  return [first, ...(engagement.clientContacts ?? []).slice(1)];
+  if (engagement.clientContacts?.length) return engagement.clientContacts;
+  return [engagement.clientContact ?? { name: "", email: "", company: "" }];
 }
 
 /** The first `loginN` no team member has: a removed member's login is never handed to someone else's row. */
@@ -582,9 +644,29 @@ export function unusedLogin(team: TeamMember[]): string {
 /** The engagement team in the W-03 row look (name, initial, title). Each row has an id of its own (never saved) and is
  *  keyed by it, so editing a row keeps the cursor in the field. In backend mode members are picked from the company's
  *  people (or invited) instead of typed, and an invited member's row says so. */
-function TeamRows({ team, setTeam, directory }: { team: TeamMember[]; setTeam: (next: TeamMember[]) => void; directory?: TeamDirectory }) {
+function TeamRows({
+  team,
+  setTeam,
+  directory,
+  lastMember,
+  onEditMember,
+  errorAt,
+}: {
+  team: TeamMember[];
+  setTeam: (next: TeamMember[]) => void;
+  directory?: TeamDirectory;
+  /** The row last edited, where a refused save's message for a member field shows. */
+  lastMember: number;
+  onEditMember: (index: number) => void;
+  errorAt: (place: SetupErrorPlace) => string | null;
+}) {
   const [ids, setIds] = useState<string[]>(() => team.map(() => newTeamRowId()));
-  const patchMember = (index: number, patch: Partial<TeamMember>) => setTeam(team.map((m, i) => (i === index ? { ...m, ...patch } : m)));
+  const patchMember = (index: number, patch: Partial<TeamMember>) => {
+    onEditMember(index);
+    setTeam(team.map((m, i) => (i === index ? { ...m, ...patch } : m)));
+  };
+  // The directory could not be read: members are typed in, as before, with a short line saying why.
+  const picking = directory && !directory.error;
   const invited = (m: TeamMember) =>
     directory?.members.find((p) => p.email.toLowerCase() === m.login.toLowerCase())?.status === "invited";
   return (
@@ -625,20 +707,35 @@ function TeamRows({ team, setTeam, directory }: { team: TeamMember[]; setTeam: (
             value={m.title ?? ""}
             onChange={(e) => patchMember(i, { title: e.target.value })}
           />
+          {i === lastMember
+            ? (
+                [
+                  ["member-name", "s1-people__error--c2"],
+                  ["member-initials", "s1-people__error--c3"],
+                  ["member-title", "s1-people__error--c4"],
+                ] as const
+              ).map(([place, column]) =>
+                errorAt(place) ? (
+                  <span key={place} className={`s1-field-error s1-people__error ${column}`} role="alert">{errorAt(place)}</span>
+                ) : null
+              )
+            : null}
           <RemoveButton
             label={`Remove ${m.name}`}
             onRemove={() => {
+              onEditMember(Math.max(0, i - 1));
               setIds(ids.filter((_, j) => j !== i));
               setTeam(team.filter((_, j) => j !== i));
             }}
           />
         </div>
       ))}
-      {directory ? (
+      {picking ? (
         <TeamMemberPicker
           directory={directory}
           taken={team.map((m) => m.login)}
           onPick={(member) => {
+            onEditMember(team.length);
             setIds([...ids, newTeamRowId()]);
             setTeam([...team, member]);
           }}
@@ -655,6 +752,7 @@ function TeamRows({ team, setTeam, directory }: { team: TeamMember[]; setTeam: (
           <IconPlus size={15} aria-hidden="true" /> Add member
         </button>
       )}
+      {directory?.error ? <p className="s1-people__note" role="alert">{directory.error}</p> : null}
     </div>
   );
 }
@@ -736,10 +834,10 @@ function RemoveButton({ label, blockedReason, onRemove }: { label: string; block
 }
 
 /** Materiality as a number with a fixed "%": invalid input shows the error and is not saved. */
-function MaterialityField({ stored, onSave }: { stored: string; onSave: (value: string) => void }) {
+function MaterialityField({ stored, onSave, serverError }: { stored: string; onSave: (value: string) => void; serverError?: string | null }) {
   const [draft, setDraft] = useState<string | null>(null);
   const shown = draft ?? stored.replace(/\s*%\s*$/, "");
-  const invalid = draft !== null && materialityFromInput(draft) === null;
+  const invalid = (draft !== null && materialityFromInput(draft) === null) || Boolean(serverError);
   // Saved when the field is left or Enter is pressed, so a half-typed number ("12" on the way to
   // "120") is never stored. An invalid entry keeps its error and the last valid value stays.
   function commit() {
@@ -769,7 +867,7 @@ function MaterialityField({ stored, onSave }: { stored: string; onSave: (value: 
       </div>
       {invalid ? (
         <span id="setup-materiality-error" className="s1-field-error" role="alert">
-          {MATERIALITY_ERROR}
+          {draft !== null && materialityFromInput(draft) === null ? MATERIALITY_ERROR : serverError}
         </span>
       ) : null}
     </div>

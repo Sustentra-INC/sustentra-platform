@@ -234,15 +234,15 @@ describe("Setup save: the save state", () => {
 
   it("shows Saving… at the top and on every section", () => {
     renderSetup(<Harness save={info({ state: "saving" })} />);
-    // One page since W-03: top, details, team, facilities, vehicle groups.
-    expect(screen.getAllByText("Saving…")).toHaveLength(5);
+    // One page since W-03: top, details, contacts, team, facilities, vehicle groups.
+    expect(screen.getAllByText("Saving…")).toHaveLength(6);
     expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
   });
 
   it("shows Saved with the time", () => {
     renderSetup(<Harness save={info({ state: "saved", savedAt: new Date(2026, 10, 20, 14, 41) })} />);
     expect(screen.getByRole("status", { name: "Setup save state" })).toHaveTextContent("Saved · 2:41 PM"); // one, named
-    expect(screen.getAllByText("Saved · 2:41 PM")).toHaveLength(5); // top, details, team, facilities, vehicle groups (one page since W-03)
+    expect(screen.getAllByText("Saved · 2:41 PM")).toHaveLength(6); // top, details, contacts, team, facilities, vehicle groups
   });
 
   it("shows the reason on the section that failed, with Retry, while the others say Saved", () => {
@@ -252,7 +252,7 @@ describe("Setup save: the save state", () => {
         save={info({ state: "saved", savedAt: new Date(2026, 10, 20, 9, 5), problems: { company: "The reporting period ends before it starts." }, onSaveNow })}
       />
     );
-    expect(screen.getAllByText("Saved · 9:05 AM")).toHaveLength(3); // facilities, vehicle groups, team
+    expect(screen.getAllByText("Saved · 9:05 AM")).toHaveLength(4); // contacts, facilities, vehicle groups, team
     expect(screen.getAllByText(/Not saved: The reporting period ends before it starts\./)).toHaveLength(2); // top + details
     fireEvent.click(screen.getAllByRole("button", { name: "Retry" })[0]);
     expect(onSaveNow).toHaveBeenCalledTimes(1);

@@ -93,8 +93,11 @@ import { SessionEndedPanel } from "../components/SessionEndedPanel";
 import { EngagementPicker } from "../components/EngagementPicker";
 import type { SetupSaveInfo } from "../components/SetupSaveStatus";
 import {
+  adoptSavedEntries,
   createEngagement,
   engagementFromBackend,
+  getEngagement,
+  setupSaveError,
   setupSavePayload,
   listEngagements,
   pickEngagement,
@@ -119,6 +122,7 @@ import { dashboardFigures, engagementActivity, firstValueToReview } from "../uti
 import { SupportingSchedule } from "../components/SupportingSchedule";
 import { withDemoGroupIds } from "../demo-backend/groupIds";
 import { demoEngagement, setDemoAddedDocuments, setDemoEngagement, setDemoValues } from "../demo-backend/state";
+import { DEMO_ORG_ID } from "../demo-backend/engagement";
 import { adoptGroupIds } from "../utils/vehicleGroupIds";
 import {
   createEvidenceFolder,
@@ -219,7 +223,8 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   const STAGING_SCREENS: boolean = dataMode === "backend" || dataMode === "fixture";
   // Demo-only: rehydrate the fixture state from localStorage once, so a refresh
   // does not wipe the walkthrough. Read a single time on mount.
-  const teamDirectory = useTeamDirectory(dataMode === "backend" ? user?.orgId : null, user?.role);
+  // The demo reads its own company's directory from the demo backend, as live reads the org's.
+  const teamDirectory = useTeamDirectory(dataMode === "backend" ? user?.orgId : DEMO_ORG_ID, user?.role);
   const [persisted] = useState<DemoSnapshot | null>(() => (dataMode === "fixture" ? loadDemoState() : null));
   const [signedIn, setSignedIn] = useState<boolean>(() => (dataMode === "fixture" ? loadSignedIn() : true));
   // localStorage is read in initializers above; render nothing until mounted so
@@ -401,10 +406,14 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   });
   /** The last Setup save that failed, kept so Retry sends it again. */
   const failedSave = useRef<EngagementConfig | null>(null);
-  /** The engagements as last loaded or saved, for a save that holds one section back (read from a timer). */
-  const engagementRows = useRef<BackendEngagement[] | null>(null);
+  /** The server's last answer for each engagement (GET or PATCH): a save sends its complete `settings` back. */
+  const lastAnswer = useRef(new Map<string, BackendEngagement>());
+  /** The server refused a Setup save with 403: this user can read Setup but not change it. */
+  const [setupForbidden, setSetupForbidden] = useState(false);
+  const setupReadOnly = dataMode === "backend" && (user?.role === "provider_admin" || setupForbidden);
+  // The engagement list's copies are the base of a save until Setup reads a fresh one.
   useEffect(() => {
-    engagementRows.current = engagements;
+    for (const row of engagements ?? []) if (!lastAnswer.current.has(row.id)) lastAnswer.current.set(row.id, row);
   }, [engagements]);
   // An upload never carries on into another engagement or after the app is left: a change of
   // engagement (or leaving) stops it, and what it was showing is cleared.
@@ -768,15 +777,43 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     // Each section saves on its own: one that cannot be saved yet keeps its last saved value in this save, and the
     // rest go through. (The vehicle groups hold themselves back in SetupVehicleGroups.)
     const { payload, problems } = setupSavePayload(config, savedConfigOf(config.engagementId));
-    setSetupSave((current) => ({ ...current, state: "saving", problems, message: null }));
+    setSetupSave((current) => ({ ...current, state: "saving", problems, message: null, error: null }));
     try {
-      const row = await saveEngagement(payload);
+      const row = await saveEngagement(payload, lastAnswer.current.get(config.engagementId)?.settings);
       failedSave.current = null;
-      setEngagements((current) => (current ?? []).map((item) => (item.id === row.id ? row : item)));
+      takeAnswer(row);
       adoptSavedGroups(row);
+      // The page becomes the server's answer. While newer edits wait (or a section was held back), only what the
+      // server gave the saved entries (ids, initials) is taken, so nothing typed since is lost.
+      if (stillOpen(row.id)) {
+        const settled = !pendingSave.current && Object.keys(problems).length === 0;
+        setEngagement((current) => (settled && current === config ? withAnswer(current, row) : adoptSavedEntries(current, row)));
+        if (pendingSave.current) pendingSave.current = adoptSavedEntries(pendingSave.current, row);
+      }
       setSetupSave({ state: "saved", savedAt: new Date(), problems, message: null });
     } catch (error) {
       if (handleSessionEnded(error)) return;
+      if (error instanceof ApiError && error.status === 404) {
+        engagementGone(config.engagementId);
+        return;
+      }
+      // 422: the user's text stays and the message shows where it applies. Sending the same again would be refused
+      // again, so there is no Retry: the next edit saves.
+      const refused = setupSaveError(error);
+      if (refused) {
+        failedSave.current = null;
+        const section = refused.place === "contacts" || refused.place === "team" ? refused.place : null;
+        setSetupSave({
+          state: "error",
+          savedAt: null,
+          problems: section ? { [section]: refused.message } : {},
+          message: refused.message,
+          error: refused,
+          canRetry: false,
+        });
+        return;
+      }
+      if (error instanceof ApiError && error.status === 403) setSetupForbidden(true);
       failedSave.current = config;
       setSetupSave({
         state: "error",
@@ -790,11 +827,84 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     }
   }
 
-  /** The engagement as the server last had it, or null if it is not in the list. */
+  /** The engagement as the server last had it, or null if it is not known yet. */
   function savedConfigOf(engagementId: string): EngagementConfig | null {
-    const row = engagementRows.current?.find((item) => item.id === engagementId);
+    const row = lastAnswer.current.get(engagementId);
     return row ? engagementFromBackend(row) : null;
   }
+
+  /** Keeps the server's answer (the base of the next save) and, live, the engagement list's copy. */
+  function takeAnswer(row: BackendEngagement) {
+    lastAnswer.current.set(row.id, row);
+    if (dataMode === "backend") setEngagements((current) => (current ?? []).map((item) => (item.id === row.id ? row : item)));
+  }
+
+  /** The engagement as the server answered it, over the page's copy (which keeps what only the page has, such as who is
+   *  signed in). Text the server only tidied (trimmed, lower-cased) keeps what is typed, so a cursor never jumps. */
+  function withAnswer(current: EngagementConfig, row: BackendEngagement): EngagementConfig {
+    const answer = engagementFromBackend(row);
+    const tidied = (typed: string | undefined, saved: string | undefined) =>
+      typed !== undefined && saved !== undefined && (typed.trim() === saved || typed.trim().toLowerCase() === saved) ? typed : saved;
+    const contacts = answer.clientContacts?.map((c) => {
+      const mine = current.clientContacts?.find((m) => m.id === c.id || (!m.id && m.email.trim().toLowerCase() === c.email));
+      return mine ? { ...c, name: tidied(mine.name, c.name) ?? c.name, email: tidied(mine.email, c.email) ?? c.email } : c;
+    });
+    // A new contact still being typed (no name or email yet) was not sent: it stays on the page.
+    const unsent = (current.clientContacts ?? []).filter((c) => !c.id && !contacts?.some((s) => s.email === c.email.trim().toLowerCase()) && (!c.name.trim() || !c.email.trim()));
+    const team = answer.engagementTeam?.map((m) => {
+      const mine = current.engagementTeam?.find((t) => t.id === m.id || (!t.id && t.login === m.login));
+      return mine ? { ...m, name: tidied(mine.name, m.name) ?? m.name, title: tidied(mine.title, m.title) } : m;
+    });
+    const allContacts = contacts ? [...contacts, ...unsent] : undefined;
+    return {
+      ...current,
+      ...answer,
+      engagementName: tidied(current.engagementName, answer.engagementName),
+      clientName: tidied(current.clientName, answer.clientName) ?? answer.clientName,
+      ...(allContacts ? { clientContacts: allContacts, clientContact: allContacts[0] } : {}),
+      ...(team ? { engagementTeam: team } : {}),
+    };
+  }
+
+  /** The engagement is gone, or this user is no longer on it (404): back to the engagement list. */
+  function engagementGone(engagementId: string) {
+    if (!stillOpen(engagementId)) return;
+    pendingSave.current = null;
+    if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
+    saveTimer.current = null;
+    lastAnswer.current.delete(engagementId);
+    setEngagements((current) => (current ?? []).filter((item) => item.id !== engagementId));
+    setEngagement(EMPTY_ENGAGEMENT);
+    setSetupSave({ state: "idle", savedAt: null, problems: {}, message: null });
+    setActiveView({ name: "setup" });
+    setBackendError({
+      title: "Engagement not found",
+      message: "It may have been removed, or you are no longer on its team. Choose another engagement.",
+    });
+  }
+
+  // Engagement setup reads a fresh copy of the engagement when it opens (not the list's copy). Edits still waiting
+  // to save win: the answer then only becomes the base of that save.
+  useEffect(() => {
+    const id = engagement.engagementId;
+    if (activeView.name !== "setup" || !id) return;
+    let active = true;
+    getEngagement(id)
+      .then((row) => {
+        if (!active || !stillOpen(id)) return;
+        takeAnswer(row);
+        if (!pendingSave.current) setEngagement((current) => (current.engagementId === id ? withAnswer(current, row) : current));
+      })
+      .catch((error: unknown) => {
+        if (!active || handleSessionEnded(error)) return;
+        if (error instanceof ApiError && error.status === 404) engagementGone(id);
+        // Any other failure: the copy already on the page stays, and the next save says if the server is unreachable.
+      });
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reads once per opening of Setup for this engagement
+  }, [activeView.name, engagement.engagementId]);
 
   /** Saves the recalculation inputs now, folding in any Setup edit still waiting to save. */
   async function saveRecalculationInputs(recalculation: RecalculationSettings) {
@@ -810,8 +920,8 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       return;
     }
     const next = requested;
-    const row = await saveEngagement(next);
-    setEngagements((current) => (current ?? []).map((item) => (item.id === row.id ? row : item)));
+    const row = await saveEngagement(next, lastAnswer.current.get(next.engagementId)?.settings);
+    takeAnswer(row);
     setEngagement(next);
     adoptSavedGroups(row);
   }
@@ -1002,7 +1112,8 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     const next = dataMode === "fixture" ? withDemoGroupIds(requested, demoEngagement()) : requested;
     setEngagement(next);
     if (dataMode === "fixture") setDemoEngagement(next);
-    if (dataMode !== "backend" || !next.engagementId) return;
+    // Demo and live save the same way: debounced, then PATCH (the demo backend answers it as staging does).
+    if (!next.engagementId || setupReadOnly) return;
     pendingSave.current = next;
     if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
     saveTimer.current = window.setTimeout(flushEngagementSave, 700);
@@ -1837,7 +1948,8 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             engagement={engagement}
             onChange={changeEngagement}
             teamDirectory={teamDirectory}
-            save={dataMode === "backend" && engagement.engagementId ? { ...setupSave, onSaveNow: saveSetupNow } : undefined}
+            save={engagement.engagementId ? { ...setupSave, onSaveNow: saveSetupNow } : undefined}
+            readOnly={setupReadOnly}
             backend={dataMode === "backend"}
             picker={
               dataMode === "backend" && engagements !== null ? (

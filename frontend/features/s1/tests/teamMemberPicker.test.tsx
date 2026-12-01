@@ -20,21 +20,37 @@ function directory(over: Partial<TeamDirectory> = {}): TeamDirectory {
   };
 }
 
-const type = (value: string) => fireEvent.change(screen.getByLabelText("Add a team member"), { target: { value } });
+/** Opens "Add member" (the shared Dropdown) and types in its search. */
+function type(value: string) {
+  if (!document.querySelector(".s1-dd__search")) fireEvent.click(screen.getByRole("button", { name: "Add a team member" }));
+  fireEvent.change(document.querySelector(".s1-dd__search")!, { target: { value } });
+}
+const option = (name: RegExp | string) => screen.getByRole("option", { name });
 
 describe("Setup team picker", () => {
-  it("searches members by name or email and adds the pick", () => {
+  it("searches members by name or email, asks the server with q, and fills the row from the directory", () => {
+    const onPick = vi.fn();
+    const dir = directory({ search: vi.fn() });
+    render(<TeamMemberPicker directory={dir} taken={[]} onPick={onPick} />);
+    type("meg");
+    expect(dir.search).toHaveBeenLastCalledWith("meg");
+    expect(screen.queryByRole("option", { name: /Ivy Invited/ })).toBeNull();
+    fireEvent.click(option(/Meg Member/));
+    expect(onPick).toHaveBeenCalledWith({ name: "Meg Member", login: "meg@acme.test", email: "meg@acme.test", userId: "1" });
+  });
+
+  it("gives an invited person no userId (the API takes only an active user's)", () => {
     const onPick = vi.fn();
     render(<TeamMemberPicker directory={directory()} taken={[]} onPick={onPick} />);
-    type("meg");
-    fireEvent.click(screen.getByRole("button", { name: /Meg Member/ }));
-    expect(onPick).toHaveBeenCalledWith({ name: "Meg Member", login: "meg@acme.test" });
+    type("ivy");
+    fireEvent.click(option(/Ivy Invited/));
+    expect(onPick).toHaveBeenCalledWith({ name: "Ivy Invited", login: "ivy@acme.test", email: "ivy@acme.test" });
   });
 
   it("leaves out people already on the team", () => {
     render(<TeamMemberPicker directory={directory()} taken={["MEG@acme.test"]} onPick={vi.fn()} />);
     type("meg");
-    expect(screen.queryByRole("button", { name: /Meg Member/ })).toBeNull();
+    expect(screen.queryByRole("option", { name: /Meg Member/ })).toBeNull();
   });
 
   it("offers an invite for an unknown address, sends it, then adds them to the team", async () => {
@@ -42,23 +58,23 @@ describe("Setup team picker", () => {
     const onPick = vi.fn();
     render(<TeamMemberPicker directory={dir} taken={[]} onPick={onPick} />);
     type("New.Hire@acme.test");
-    fireEvent.click(screen.getByRole("button", { name: "Invite new.hire@acme.test to Acme Foods" }));
-    await waitFor(() => expect(onPick).toHaveBeenCalledWith({ name: "new.hire@acme.test", login: "new.hire@acme.test" }));
+    fireEvent.click(option("Invite new.hire@acme.test to Acme Foods"));
+    await waitFor(() => expect(onPick).toHaveBeenCalledWith({ name: "new.hire@acme.test", login: "new.hire@acme.test", email: "new.hire@acme.test" }));
     expect(dir.invite).toHaveBeenCalledWith("new.hire@acme.test");
   });
 
   it("does not invite for an existing member's address, nor for half an address", () => {
     render(<TeamMemberPicker directory={directory()} taken={[]} onPick={vi.fn()} />);
     type("meg@acme.test");
-    expect(screen.queryByRole("button", { name: /^Invite/ })).toBeNull();
+    expect(screen.queryByRole("option", { name: /^Invite/ })).toBeNull();
     type("new.hire@");
-    expect(screen.queryByRole("button", { name: /^Invite/ })).toBeNull();
+    expect(screen.queryByRole("option", { name: /^Invite/ })).toBeNull();
   });
 
   it("tells a non-admin to ask an admin instead of inviting", () => {
     render(<TeamMemberPicker directory={directory({ canInvite: false })} taken={[]} onPick={vi.fn()} />);
     type("new.hire@acme.test");
-    expect(screen.queryByRole("button", { name: /^Invite/ })).toBeNull();
+    expect(screen.queryByRole("option", { name: /^Invite/ })).toBeNull();
     expect(screen.getByText(/Ask an org admin/)).toBeInTheDocument();
   });
 
@@ -67,7 +83,7 @@ describe("Setup team picker", () => {
     const dir = directory({ invite: vi.fn().mockRejectedValue(new Error("No seats left.")) });
     render(<TeamMemberPicker directory={dir} taken={[]} onPick={onPick} />);
     type("new.hire@acme.test");
-    fireEvent.click(screen.getByRole("button", { name: /^Invite/ }));
+    fireEvent.click(option(/^Invite/));
     expect(await screen.findByRole("alert")).toHaveTextContent("No seats left.");
     expect(onPick).not.toHaveBeenCalled();
   });

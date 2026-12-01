@@ -4032,6 +4032,16 @@ html, body { margin: 0; padding: 0; }
 .s1-people__row .s1-people__name { font-weight: var(--weight-medium); }
 .s1-people__row .s1-people__initial { text-transform: uppercase; }
 .s1-people__add { align-self: flex-start; }
+/* A contact's Title and Phone sit on a second line, under Name and Email; a refused save's message under its field. */
+.s1-people__row--contact .s1-people__title { grid-column: 2; grid-row: 2; }
+.s1-people__row--contact .s1-people__phone { grid-column: 3; grid-row: 2; }
+.s1-people__error { grid-row: 3; }
+.s1-people__error--c2 { grid-column: 2; }
+.s1-people__error--c3 { grid-column: 3; }
+.s1-people__error--c4 { grid-column: 4; }
+/* Setup's sections in one fieldset, so a read-only view disables every field at once. */
+.s1-setup-fields { display: contents; margin: 0; padding: 0; border: 0; min-inline-size: 0; }
+.s1-setup-readonly { margin: 0; }
 .s1-people .s1-people__note { margin: var(--sp-half) 0 0; font-size: var(--text-base); color: var(--ink-3); }
 .s1-setup-card__col-left .s1-points-chip { align-self: flex-start; white-space: nowrap; }
 .s1-team-avatar--lg { width: var(--setup-avatar); height: var(--setup-avatar); font-size: var(--text-base); }
@@ -4039,6 +4049,9 @@ html, body { margin: 0; padding: 0; }
   .s1-people__avatar { display: none; }
   .s1-people__row--contact { grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, 1fr) var(--button-h); }
   .s1-people__row--team { grid-template-columns: minmax(0, 1.4fr) var(--setup-initial-w-narrow) minmax(0, 1.6fr) var(--button-h); }
+  .s1-people__row--contact .s1-people__title, .s1-people__error--c2 { grid-column: 1; }
+  .s1-people__row--contact .s1-people__phone, .s1-people__error--c3 { grid-column: 2; }
+  .s1-people__error--c4 { grid-column: 3; }
 }
 
 /* ===================================================================
@@ -6230,6 +6243,8 @@ button.s1-sch-bar:focus-visible { outline: var(--focus-ring); outline-offset: va
   .s1-people__row--contact > :not(:last-child) { grid-column: 1; }
   .s1-people__row--contact > :last-child { grid-column: 2; grid-row: 1; }
   .s1-people__row--team > .s1-people__name { grid-column: 1; grid-row: 1; }
+  .s1-people__row--contact .s1-people__title, .s1-people__row--contact .s1-people__phone { grid-row: auto; }
+  .s1-people__error { grid-column: 1 / -1; grid-row: auto; }
   .s1-people__row--team > .s1-people__initial { grid-column: 2; grid-row: 1; }
   .s1-people__row--team > :last-child { grid-column: 3; grid-row: 1; }
   .s1-people__row--team > :not(.s1-people__name):not(.s1-people__initial):not(:last-child):not(.s1-people__avatar) { grid-column: 1 / -1; grid-row: 2; }

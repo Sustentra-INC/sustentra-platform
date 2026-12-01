@@ -23,6 +23,9 @@ interface DropdownProps {
   name?: string;
   /** false: the field shows only the chosen label; descriptions stay in the menu. */
   descriptionInTrigger?: boolean;
+  /** Searchable: told of every change to the search text (also "" when the menu opens or closes), so the
+   *  options can come from a server search. */
+  onSearch?: (query: string) => void;
 }
 
 export function Dropdown({
@@ -35,6 +38,7 @@ export function Dropdown({
   disabled = false,
   name,
   descriptionInTrigger = true,
+  onSearch,
 }: DropdownProps) {
   const uid = useId();
   const panelId = `${uid}-panel`;
@@ -53,7 +57,7 @@ export function Dropdown({
 
   const filtered =
     searchable && search
-      ? options.filter((o) => o.label.toLowerCase().includes(search.toLowerCase()))
+      ? options.filter((o) => `${o.label} ${o.description ?? ""}`.toLowerCase().includes(search.toLowerCase()))
       : options;
 
   // Positioning — same pattern as ActionMenu
@@ -103,12 +107,14 @@ export function Dropdown({
   function openPanel(initialHighlight?: number) {
     setOpen(true);
     setSearch("");
+    onSearch?.("");
     setHighlighted(initialHighlight ?? -1);
   }
 
   function close() {
     setOpen(false);
     setSearch("");
+    onSearch?.("");
     setHighlighted(-1);
     triggerRef.current?.focus();
   }
@@ -234,7 +240,7 @@ export function Dropdown({
                     type="text"
                     placeholder="Search…"
                     value={search}
-                    onChange={(e) => { setSearch(e.target.value); setHighlighted(e.target.value ? 0 : -1); }}
+                    onChange={(e) => { setSearch(e.target.value); onSearch?.(e.target.value); setHighlighted(e.target.value ? 0 : -1); }}
                     onKeyDown={handleNav}
                   />
                 </div>
