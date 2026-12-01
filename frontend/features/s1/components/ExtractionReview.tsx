@@ -899,7 +899,7 @@ export function ExtractionReview({
         {/* Values */}
         <div className="s1-xr-values" ref={valuesPane} tabIndex={-1} onKeyDown={onListKey}>
           {facts ? (
-            <div className="s1-xr-tabs" role="tablist" aria-label="What was read from this document">
+            <div className="s1-xr-tabs s1-ws-factabs s1-ws-factabs--seg" role="tablist" aria-label="What was read from this document">
               {(["values", "facts"] as const).map((key) => (
                 <button
                   key={key}
@@ -907,11 +907,11 @@ export function ExtractionReview({
                   role="tab"
                   id={`s1-xr-tab-${key}`}
                   aria-selected={tab === key}
-                  className={`s1-xr-tab${tab === key ? " is-on" : ""}`}
+                  className={`s1-ws-factab${tab === key ? " is-on" : ""}`}
                   onClick={() => setTab(key)}
                 >
                   {key === "values" ? "Reported figures" : "Methodology facts"}
-                  {key === "facts" && facts.count ? <span className="s1-xr-tab__n">{facts.count}</span> : null}
+                  {key === "facts" && facts.count ? <span className="s1-ws-factab__n">{facts.count}</span> : null}
                 </button>
               ))}
             </div>
@@ -929,7 +929,7 @@ export function ExtractionReview({
                 <h2>{nodeHeaderLabel(nodeKey, engagement)}</h2>
               </div>
               {allowAddValue && (selected ?? nodeValues[0]) ? (
-                <button className="s1-xr-addvalue" type="button" aria-expanded={adding} onClick={() => setAdding((v) => !v)}>
+                <button className="s1-button s1-button--pri s1-button--compact" type="button" aria-expanded={adding} onClick={() => setAdding((v) => !v)}>
                   <Plus aria-hidden /> Add a value
                 </button>
               ) : null}
@@ -1074,7 +1074,7 @@ export function ExtractionReview({
                     return (
                       <div className="s1-xr-pages" role="group" aria-label="Values by page">
                         <button
-                          className={`s1-xr-pagechip${pageFilter === null ? " is-on" : ""}`}
+                          className={`s1-ws-factab${pageFilter === null ? " is-on" : ""}`}
                           type="button"
                           aria-pressed={pageFilter === null}
                           onClick={() => setPageFilter(null)}
@@ -1084,7 +1084,7 @@ export function ExtractionReview({
                         {pages.map((n) => (
                           <button
                             key={n}
-                            className={`s1-xr-pagechip${pageFilter === n ? " is-on" : ""}`}
+                            className={`s1-ws-factab${pageFilter === n ? " is-on" : ""}`}
                             type="button"
                             aria-pressed={pageFilter === n}
                             onClick={() => {
@@ -1210,7 +1210,7 @@ function AddValueForm({
       <label className="s1-xr-addform__what">
         <span>What it is</span>
         <div className="s1-xr-addform__what-wrap">
-          <input list="s1-xr-addform-suggestions" value={whatItIs} autoFocus onChange={(e) => setWhatItIs(e.target.value)} placeholder="e.g. Peak demand" />
+          <input className="s1-input" list="s1-xr-addform-suggestions" value={whatItIs} autoFocus onChange={(e) => setWhatItIs(e.target.value)} placeholder="e.g. Peak demand" />
           <IconChevronDown size={16} aria-hidden />
         </div>
         <datalist id="s1-xr-addform-suggestions">
@@ -1221,15 +1221,15 @@ function AddValueForm({
       </label>
       <label>
         <span>Value</span>
-        <input value={value} inputMode="decimal" onChange={(e) => setValue(e.target.value)} />
+        <input className="s1-input" value={value} inputMode="decimal" onChange={(e) => setValue(e.target.value)} />
       </label>
       <label>
         <span>Unit</span>
-        <input value={unit} onChange={(e) => setUnit(e.target.value)} />
+        <input className="s1-input" value={unit} onChange={(e) => setUnit(e.target.value)} />
       </label>
       <label>
         <span>Page</span>
-        <input type="number" min={1} max={base.pageCount} value={page} onChange={(e) => setPage(Number(e.target.value))} />
+        <input className="s1-input" type="number" min={1} max={base.pageCount} value={page} onChange={(e) => setPage(Number(e.target.value))} />
       </label>
       <div className="s1-xr-addform__actions">
         <span className="s1-xr-addform__note">
@@ -1437,11 +1437,11 @@ function ValueCard({
             >
               <label className="s1-xr-edit__field">
                 <span>Value</span>
-                <input autoFocus value={draftValue} onChange={(e) => setDraftValue(e.target.value)} />
+                <input className="s1-input" autoFocus value={draftValue} onChange={(e) => setDraftValue(e.target.value)} />
               </label>
               <label className="s1-xr-edit__field s1-xr-edit__field--unit">
                 <span>Unit</span>
-                <input value={draftUnit} onChange={(e) => setDraftUnit(e.target.value)} />
+                <input className="s1-input" value={draftUnit} onChange={(e) => setDraftUnit(e.target.value)} />
               </label>
               <div className="s1-xr-edit__actions">
                 <button className="s1-button s1-button--pri" type="submit" disabled={!draftValue.trim() || !changed}>
@@ -1470,7 +1470,7 @@ function ValueCard({
             >
               <label className="s1-xr-edit__field s1-xr-edit__field--reason">
                 <span>{REJECT.prompt}</span>
-                <input autoFocus value={reason} maxLength={MAX_REJECT_REASON} onChange={(e) => setReason(e.target.value.slice(0, MAX_REJECT_REASON))} />
+                <input className="s1-input" autoFocus value={reason} maxLength={MAX_REJECT_REASON} onChange={(e) => setReason(e.target.value.slice(0, MAX_REJECT_REASON))} />
               </label>
               <div className="s1-xr-edit__actions">
                 <button className="s1-button s1-button--pri" type="submit" disabled={!reason.trim() || busy}>
