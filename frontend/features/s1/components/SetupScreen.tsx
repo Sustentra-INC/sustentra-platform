@@ -78,6 +78,12 @@ function newTeamRowId(): string {
   return `member-${teamSeq}`;
 }
 
+/** A row key for a client contact the server hasn't given an id yet. Never sent: the server makes the id. */
+function newContactRowId(): string {
+  teamSeq += 1;
+  return `contact-${teamSeq}`;
+}
+
 export function SetupScreen({
   engagement,
   onChange,
@@ -134,6 +140,9 @@ export function SetupScreen({
   const saveError = save?.error ?? null;
   const errorAt = (place: SetupErrorPlace) => (saveError?.place === place ? saveError.message : null);
   const [lastContact, setLastContact] = useState(0);
+  // One key per contact row: the server's id, or a temporary one for a new row. It stays the row's key after a save
+  // gives the row its id, so removing a contact never moves another row's fields, focus or error.
+  const [contactKeys, setContactKeys] = useState<string[]>(() => contacts.map((c) => c.id ?? newContactRowId()));
   const [lastMember, setLastMember] = useState(0);
 
   // "Add contact" focuses the new row's Name once it is on the page.
@@ -176,6 +185,7 @@ export function SetupScreen({
   function addContact() {
     if (contacts.length >= MAX_CONTACTS) return;
     setContacts([...contacts, { name: "", email: "", company: "" }]);
+    setContactKeys([...contactKeys, newContactRowId()]);
     focusContact.current = contacts.length;
   }
 
@@ -319,7 +329,7 @@ export function SetupScreen({
                 <span />
               </div>
               {contacts.map((c, i) => (
-                <div className="s1-people__row s1-people__row--contact" key={i}>
+                <div className="s1-people__row s1-people__row--contact" key={contactKeys[i] ?? c.id ?? `contact-at-${i}`}>
                   <PersonAvatar name={c.name} />
                   <input
                     ref={(el) => {
@@ -378,6 +388,7 @@ export function SetupScreen({
                     onRemove={() => {
                       setLastContact(Math.max(0, i - 1));
                       setContacts(contacts.filter((_, j) => j !== i));
+                      setContactKeys(contactKeys.filter((_, j) => j !== i));
                     }}
                   />
                 </div>

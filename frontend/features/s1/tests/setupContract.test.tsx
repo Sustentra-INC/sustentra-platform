@@ -196,6 +196,25 @@ describe("Engagement setup on the contract", () => {
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   });
 
+  it("removing the middle of three contacts keeps the others' rows: keyed by id, not by place", () => {
+    const three = [
+      { id: "1".repeat(32), name: "Dana", email: "dana@x.test", company: "X" },
+      { id: "2".repeat(32), name: "Marco", email: "marco@x.test", company: "X" },
+      { name: "Ines", email: "ines@x.test", company: "X" }, // not saved yet: a temporary key
+    ];
+    render(<Harness initial={{ ...engagementConfig, clientContacts: three, clientContact: three[0] }} />);
+    const before = [...document.querySelectorAll(".s1-people__row.s1-people__row--contact")];
+    const inesField = screen.getAllByLabelText("Name")[2];
+    inesField.focus();
+    fireEvent.click(screen.getByRole("button", { name: "Remove Marco" }));
+    const after = [...document.querySelectorAll(".s1-people__row.s1-people__row--contact")];
+    expect(after).toHaveLength(2);
+    expect(after[0]).toBe(before[0]);
+    expect(after[1]).toBe(before[2]); // the same element moved up, so its focus and state came with it
+    expect(screen.getAllByLabelText("Name").map((el) => (el as HTMLInputElement).value).slice(0, 2)).toEqual(["Dana", "Ines"]);
+    expect(document.activeElement).toBe(inesField);
+  });
+
   it("is read-only for Sustentra staff: every field disabled, one line says so", () => {
     render(<Harness readOnly save={info()} />);
     expect(screen.getByText("Sustentra staff can view Engagement setup but not change it.")).toBeInTheDocument();
