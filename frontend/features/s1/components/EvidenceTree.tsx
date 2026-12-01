@@ -560,8 +560,8 @@ export function EvidenceTree(props: EvidenceTreeProps) {
         title={line.label}
         dot={lineWaiting(node)}
         tag={line.created_by_user ? addedByText(line.created_by_name, line.created_at) : undefined}
-        counts={node.counts}
-        countOnly={locked}
+        // Under a locked category the category's own row says it: no count, bar or % here.
+        counts={locked ? undefined : node.counts}
         actions={
           <>
             {/* A category not in scope has no calculation to review. */}
@@ -607,8 +607,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
         title={l2.label}
         dot={level2Waiting(l2)}
         tag={l2.created_by_user ? createdByText(l2.created_by_name, l2.created_at) : undefined}
-        counts={l2.counts}
-        countOnly={category.locked}
+        counts={category.locked ? undefined : l2.counts}
         actions={
           manage ? (
             <ActionMenu
@@ -727,8 +726,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
         title={general.label}
         subtitle={general.feedsCalculation ? undefined : GENERAL_NO_CALCULATION}
         dot={anyWaiting(docs)}
-        counts={general.counts}
-        countOnly={category.locked}
+        counts={category.locked ? undefined : general.counts}
       >
         {docs.length ? docList(docs, general.key) : <p className="s1-et-none">No documents in this folder yet.</p>}
       </Fold>

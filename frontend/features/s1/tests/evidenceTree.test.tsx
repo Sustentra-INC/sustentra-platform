@@ -308,9 +308,13 @@ describe("the Evidence tree", () => {
     expect(within(head).getByText("Not in scope for this engagement")).toBeInTheDocument();
     expect(within(head).queryByText(/% accepted/)).toBeNull();
     expect(within(head).queryByText(/documents?$/)).toBeNull();
-    // Its fuel and lines keep their document counts (documents still file here) but show no % or bar, and no review.
+    // Under it, its fuel and lines show no count, bar or % (the category's row says it), and no review.
     const fuel = screen.getByText("Natural gas").closest(".s1-et-head") as HTMLElement;
     expect(within(fuel).queryByText(/% accepted/)).toBeNull();
+    expect(within(fuel).queryByText(/documents?$/)).toBeNull();
+    const kent = screen.getAllByText(KENT.label).map((el) => el.closest(".s1-et-head")).find(Boolean) as HTMLElement;
+    expect(within(kent).queryByText(/documents?$/)).toBeNull();
+    expect(kent.querySelector(".s1-et-bar-track")).toBeNull();
     expect(screen.queryByRole("button", { name: /^Open data point review for Natural gas/ })).toBeNull();
     // A category in scope is as before.
     const purchased = screen.getByText("Purchased energy").closest(".s1-et-head") as HTMLElement;
