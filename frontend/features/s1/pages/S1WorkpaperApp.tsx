@@ -183,8 +183,7 @@ import { useBackendCoverage } from "../components/useBackendCoverage";
 import { testedExaminationKeys } from "../utils/verificationTable";
 import { BackendMethodologyReview } from "../components/BackendMethodologyReview";
 import { AssignTaskProvider } from "../../tasks/AssignTaskContext";
-import { MethodologyReview } from "../components/MethodologyReview";
-import { emptyMethodologyReview, methodologyStated } from "../fixtures/methodology/methodologyReview";
+import { emptyMethodologyReview } from "../fixtures/methodology/methodologyReview";
 import type { MethodologyState } from "../types/methodology";
 
 /** The files of the upload in progress (or just finished): the lines the Evidence banner lists,
@@ -546,7 +545,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     persisted?.inScopeFields ?? (dataMode === "fixture" ? inScopeFieldPlaceholders : [])
   );
   // Methodology review (demo): the verifier's acceptances and changes to the stated methodology.
-  const [methodology, setMethodology] = useState<MethodologyState>(() => persisted?.methodology ?? emptyMethodologyReview());
+  const [methodology] = useState<MethodologyState>(() => persisted?.methodology ?? emptyMethodologyReview());
   // Backend mode: the methodology decisions' history, for the activity log.
   const [methodologyActivity, setMethodologyActivity] = useState<MethodologyLogEntry[]>([]);
 
@@ -2225,28 +2224,19 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             serverRecordsActor={dataMode === "backend"}
           />
         ) : activeView.name === "methodology" ? (
-          STAGING_SCREENS ? (
-            <BackendMethodologyReview
-              engagementId={engagement.engagementId}
-              onOpenDocument={(documentId, at) => openExtraction(documentId, undefined, at)}
-              onError={handleSessionEnded}
-              onActivity={setMethodologyActivity}
-              followUp={{
-                engagement: engagementForUser,
-                asks: requests.asks,
-                onSaveAsk: requests.saveAsk,
-                onOpenRequests: () => setActiveView({ name: "requests" }),
-                serverRecordsActor: dataMode === "backend",
-              }}
-            />
-          ) : (
-            <MethodologyReview
-              stated={methodologyStated}
-              review={methodology}
-              onChange={setMethodology}
-              verifier={engagement.engagementTeam?.find((m) => m.login === engagement.signedInLogin)?.name ?? DEMO_ACTOR ?? "Verifier"}
-            />
-          )
+          <BackendMethodologyReview
+            engagementId={engagement.engagementId}
+            onOpenDocument={(documentId, at) => openExtraction(documentId, undefined, at)}
+            onError={handleSessionEnded}
+            onActivity={setMethodologyActivity}
+            followUp={{
+              engagement: engagementForUser,
+              asks: requests.asks,
+              onSaveAsk: requests.saveAsk,
+              onOpenRequests: () => setActiveView({ name: "requests" }),
+              serverRecordsActor: dataMode === "backend",
+            }}
+          />
         ) : activeView.name === "results" ? (
           STAGING_SCREENS ? (
             <BackendVerificationResults

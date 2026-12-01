@@ -110,10 +110,6 @@ describe("every control is a shared part", () => {
     "s1/components/calc-trace/ChoicePills.tsx",
   ]);
 
-  /** Files left as they are, with the reason. */
-  const FILES_LEFT: Record<string, string> = {
-    "s1/components/MethodologyReview.tsx": "the old Methodology review: no screen opens it (BackendMethodologyReview replaced it)",
-  };
 
   const SHARED_BUTTON = ["s1-button", "s1-linklike", "s1-doc-link", "s1-tab", "s1-ws-factab", "s1-chip__remove"];
   const SHARED_INPUT = ["s1-input", "s1-checkbox", "s1-file-input"];
@@ -214,7 +210,7 @@ describe("every control is a shared part", () => {
     return found;
   }
 
-  const ALL = FILES.filter((f) => !SHARED_PARTS.has(f.rel) && !FILES_LEFT[f.rel]).flatMap((f) => controls(f.rel, f.source));
+  const ALL = FILES.filter((f) => !SHARED_PARTS.has(f.rel)).flatMap((f) => controls(f.rel, f.source));
   const has = (className: string, names: string[]) => names.some((name) => className.includes(name));
 
   it("no native select: a choice from a list is the shared Dropdown", () => {
