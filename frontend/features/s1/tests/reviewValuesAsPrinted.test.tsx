@@ -14,6 +14,7 @@ import { useRequestsStore } from "../requests/requestsStore";
 import type { EvidenceItem, ExtractedField } from "../types";
 import type { ReviewValue } from "../types/review";
 import { formatDocumentPeriod, formatPrintedDate, readablePeriod } from "../utils/formatPeriod";
+import { demoTreeApi } from "./demoRequestTree";
 
 /**
  * Staging's cards read the way the demo's do, as the document prints them: "182,400 kWh",
@@ -213,6 +214,7 @@ describe("a request raised from a backend card, on Coverage & requests", () => {
           </button>
           <span data-testid="saved">{store.asks[0]?.source.period}</span>
           <EvidenceRequests
+        treeApi={demoTreeApi(() => ({ asks: store.asks })).api}
             engagement={engagementConfig}
             asks={store.asks}
             coverage={{ rules: coverageRules }}

@@ -13,9 +13,9 @@ export interface SaveTarget {
   key: string;
   /** "Scope 1", "Stationary combustion", "Natural gas", "Modesto Bottling". */
   path: string[];
-  /** The Requests folder this target sits in, for matching the request's category. */
-  requestFolder: string;
   facility: string | null;
+  /** A category's General folder (no one fuel). */
+  general?: boolean;
 }
 
 export interface ReplaceCandidate {
@@ -36,7 +36,7 @@ const SUPPORTING_UNASSIGNED = "supporting:unassigned";
 /** Every folder a file can be saved to, in screen order. */
 export function saveTargets(tree: EvidenceTree | null | undefined): SaveTarget[] {
   if (!tree) return [];
-  const out: SaveTarget[] = [{ key: BLOCK_SUMMARY, path: ["Summary documents and workbook"], requestFolder: "doc:summary", facility: null }];
+  const out: SaveTarget[] = [{ key: BLOCK_SUMMARY, path: ["Summary documents and workbook"], facility: null }];
   for (const scope of tree.blocks.supporting.scopes) {
     for (const category of scope.categories) {
       for (const l2 of category.level2s) {
@@ -44,7 +44,6 @@ export function saveTargets(tree: EvidenceTree | null | undefined): SaveTarget[]
           out.push({
             key: line.line.key,
             path: [scope.label, category.label, l2.label, line.line.label],
-            requestFolder: `doc:fuel:${scope.scope}:${category.category}:${l2.level2}`,
             facility: line.line.anchor_kind === "facility" ? line.line.label : null,
           });
         }
@@ -54,13 +53,13 @@ export function saveTargets(tree: EvidenceTree | null | undefined): SaveTarget[]
         out.push({
           key: category.general.key,
           path: [scope.label, category.label, category.general.label],
-          requestFolder: `doc:general:${scope.scope}:${category.category}`,
           facility: null,
+          general: true,
         });
       }
     }
   }
-  out.push({ key: SUPPORTING_UNASSIGNED, path: ["Unassigned supporting evidence"], requestFolder: "doc:unassigned", facility: null });
+  out.push({ key: SUPPORTING_UNASSIGNED, path: ["Unassigned supporting evidence"], facility: null });
   return out;
 }
 
@@ -111,10 +110,15 @@ export function periodIn(text: string): string | null {
   return m ? `${MONTH_NAMES[MONTHS.indexOf(m[1])]} ${m[2]}` : null;
 }
 
-/** The suggested folder and why: the request's category, refined by the facility named. */
+/**
+ * The suggested folder and why: the request's node on the Requests tree, refined by the facility named. The node is
+ * matched by its path of labels ("Scope 2 › Purchased energy › Electricity"), the same labels Supporting documents shows,
+ * so no key is built here.
+ */
 export function suggestFolder(
   targets: SaveTarget[],
-  requestFolder: string,
+  /** The labels from the top of the Requests tree down to the request's node; `general`: the node is a General folder. */
+  node: { path: string[]; general?: boolean },
   categoryPath: string,
   requestText: string,
   fileName: string
@@ -124,14 +128,14 @@ export function suggestFolder(
   const fromFile = { facility: facilityIn(fileName, facilities), period: periodIn(fileName) };
   const facility = fromFile.facility ?? facilityIn(requestText, facilities);
   const period = fromFile.period ?? periodIn(requestText);
-  // Folders under the request's category: a fuel's lines, a category's lines, or the block itself.
-  const prefix = requestFolder.replace(/^doc:(general|cat):/, "doc:fuel:");
-  const inCategory = targets.filter((t) =>
-    requestFolder.startsWith("doc:fuel:") ? t.requestFolder === requestFolder : requestFolder.startsWith("doc:cat:") || requestFolder.startsWith("doc:general:") ? t.requestFolder.startsWith(prefix) : t.requestFolder === requestFolder
-  );
+  // Folders under the request's node: a fuel's lines, a category's lines (from its General folder too), or the block.
+  const prefix = node.general ? node.path.slice(0, -1) : node.path;
+  const under = (t: SaveTarget) => prefix.length > 0 && prefix.every((label, i) => t.path[i] === label);
+  const inCategory = targets.filter((t) => under(t) && !t.general);
   const pool = inCategory.length ? inCategory : targets;
   // A category with no lines yet: its General folder.
-  const general = /^doc:(cat|general):/.test(requestFolder) ? targets.find((t) => t.requestFolder === requestFolder.replace(/^doc:(cat|general):/, "doc:general:")) : undefined;
+  const category = prefix.slice(0, 2);
+  const general = category.length === 2 ? targets.find((t) => t.general && category.every((label, i) => t.path[i] === label)) : undefined;
   const target = (facility ? pool.find((t) => t.facility === facility) : null) ?? (!inCategory.length ? general : null) ?? (inCategory.length === 1 ? inCategory[0] : null) ?? pool.find((t) => t.facility) ?? pool[0];
   const named = [facility, period].filter(Boolean).join(", ");
   const source = fromFile.facility || fromFile.period ? "The file name points to" : "The request names";

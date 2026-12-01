@@ -9,6 +9,7 @@ import { engagementConfig } from "../fixtures/engagementConfig";
 import { seedAsks } from "../fixtures/requests/seedAsks";
 import { coverageRules } from "../fixtures/verification/coverageRules";
 import { useRequestsStore } from "../requests/requestsStore";
+import { demoTreeApi } from "./demoRequestTree";
 
 // These tests cover the coverage checks themselves: run them with coverage shown (constants/features.ts).
 vi.mock("../constants/features", async (importOriginal) => ({
@@ -27,6 +28,7 @@ function RequestsPage() {
   const store = useRequestsStore(seedAsks);
   return (
     <EvidenceRequests
+        treeApi={demoTreeApi(() => ({ asks: store.asks })).api}
       engagement={engagementConfig}
       asks={store.asks}
       coverage={{ rules: coverageRules }}

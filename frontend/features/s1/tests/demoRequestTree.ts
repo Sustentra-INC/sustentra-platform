@@ -1,0 +1,35 @@
+// The demo backend registers its routes from its index; load it before one of its modules.
+import { demoApi } from "../demo-backend";
+import { demoRequestTree, setDemoRequestLayout, setDemoRequests } from "../demo-backend/requestsTree";
+import type { RequestTreeApi } from "../components/EvidenceRequests";
+import type { DeletedCategory, RequestTreeResponse } from "../api/requestTree";
+import type { RequestTab } from "../requests/requestTree";
+import type { RequestThreads } from "../requests/threads";
+import type { Ask } from "../types/requests";
+
+/** The Requests tree answered by the demo backend's routes (as staging answers them), over what a test holds. */
+export function demoTreeApi(read: () => { asks: Ask[]; threads?: RequestThreads }, engagementId = "ENG-CASCADE-2025") {
+  const base = `/engagements/${engagementId}`;
+  const calls: { path: string; body?: unknown }[] = [];
+  const sync = () => {
+    const { asks, threads } = read();
+    setDemoRequests(asks, threads ?? {});
+  };
+  const call = <T>(path: string, options?: { method: "POST" | "PATCH" | "DELETE"; body?: unknown }) => {
+    sync();
+    calls.push({ path, ...(options?.body !== undefined ? { body: options.body } : {}) });
+    return demoApi<T>(path, options);
+  };
+  const api: RequestTreeApi = {
+    load: (tab: RequestTab) => call<RequestTreeResponse>(`${base}/requests/tree?tab=${tab}`),
+    createCategory: (tab, parentKey, label) => call(`${base}/request-categories`, { method: "POST", body: { tab, parentKey, label } }),
+    renameCategory: (key, label) => call(`${base}/request-categories/${key}`, { method: "PATCH", body: { label } }),
+    deleteCategory: (key) => call<DeletedCategory>(`${base}/request-categories/${key}`, { method: "DELETE" }),
+    move: (askId, category) => call(`${base}/requests/${askId}/category`, { method: "POST", body: { category } }),
+    loadNow: (tab: RequestTab) => {
+      sync();
+      return demoRequestTree(engagementId, tab);
+    },
+  };
+  return { api, calls, reset: () => setDemoRequestLayout(null) };
+}

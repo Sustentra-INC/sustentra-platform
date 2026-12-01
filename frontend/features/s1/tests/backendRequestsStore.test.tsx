@@ -15,6 +15,7 @@ import type { AskDraft } from "../requests/requestsStore";
 import type { Ask } from "../types/requests";
 import type { Finding } from "../types/verification";
 import { useWorkpaperSync } from "../verification/useWorkpaperSync";
+import { demoTreeApi } from "./demoRequestTree";
 
 /**
  * Requests in backend mode change only through the server's request actions, and the screens show
@@ -551,6 +552,7 @@ describe("a call that never answers", () => {
     const { result } = renderStore();
     render(
       <EvidenceRequests
+        treeApi={demoTreeApi(() => ({ asks: seedAsks })).api}
         engagement={engagementConfig}
         asks={seedAsks}
         coverage={{ rules: coverageRules }}

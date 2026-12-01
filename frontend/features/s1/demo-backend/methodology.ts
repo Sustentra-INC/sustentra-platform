@@ -542,6 +542,17 @@ function prefill(state: State) {
   };
 }
 
+/** Methodology review's sections that have fields, and each field's section: the demo Requests tree's methodology tab. */
+export function demoMethodologyGroups(engagementId: string): { groups: { group: string; label: string }[]; groupOf: Map<string, string> } {
+  const state = stateFor(engagementId);
+  const ids = new Set(state.records.filter((r) => !r.removed).map((r) => r.fieldId));
+  const shown = state.defs.filter((d) => ids.has(d.fieldId));
+  return {
+    groups: GROUPS.filter(([g]) => shown.some((d) => d.group === g)).map(([group, label]) => ({ group, label })),
+    groupOf: new Map(state.defs.map((d) => [d.fieldId, d.group])),
+  };
+}
+
 // --- routes ------------------------------------------------------------------------------
 
 const BASE = "/engagements/(?<id>[^/]+)/methodology-review";

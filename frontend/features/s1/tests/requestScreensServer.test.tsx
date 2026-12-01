@@ -17,6 +17,7 @@ import { andThen, problemText, settle } from "../requests/maybePromise";
 import { whoActed } from "../requests/whoActed";
 import type { Ask } from "../types/requests";
 import type { ReviewValue } from "../types/review";
+import { demoTreeApi } from "./demoRequestTree";
 
 // These tests cover the coverage checks themselves: run them with coverage shown (constants/features.ts).
 vi.mock("../constants/features", async (importOriginal) => ({
@@ -57,6 +58,7 @@ function renderRequests(props: Partial<ComponentProps<typeof EvidenceRequests>> 
   };
   const view = render(
     <EvidenceRequests
+        treeApi={demoTreeApi(() => ({ asks: asks })).api}
       engagement={engagementConfig}
       asks={asks}
       coverage={{ rules: coverageRules }}

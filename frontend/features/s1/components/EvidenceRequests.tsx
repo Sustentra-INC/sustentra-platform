@@ -1,30 +1,36 @@
 "use client";
 
-import { IconActivity, IconChevronDown, IconChevronRight, IconClose, IconCloudUpload, IconDownload, IconEvidence, IconGrip, IconPlus, IconSearch, IconSend, IconSwitch, IconTrash } from "./icons";
-import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { IconActivity, IconChevronDown, IconChevronRight, IconClose, IconCloudUpload, IconDownload, IconEvidence, IconGrip, IconLock, IconPlus, IconSearch, IconSend, IconSwitch, IconTrash } from "./icons";
+import {
+  createRequestCategory,
+  deleteRequestCategory,
+  getRequestTree,
+  isCode,
+  moveRequest,
+  renameRequestCategory,
+  requestTreeMessage,
+  requestTreeView,
+  SERVER_STATUS,
+  STATUS_FROM_SERVER,
+  type DeletedCategory,
+  type RequestTreeResponse,
+  type RequestTreeView,
+} from "../api/requestTree";
+import { NOT_IN_SCOPE_FOR_ENGAGEMENT } from "../utils/lockedCategories";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { andThen, NOT_SAVED_TITLE, problemText, settle, useStillOpen, type MaybePromise } from "../requests/maybePromise";
 import {
   askStatus,
-  buildGroups,
   canHoldCategories,
-  deleteUserCategory,
-  documentHomes,
-  EMPTY_LAYOUT,
   folderChoices,
-  indexGroups,
-  isOpenStatus,
-  placeAsks,
   REQUEST_TABS,
+  rootKey,
   STATUS_LABEL,
-  UNASSIGNED,
-  userKey,
   type AskStatus,
   type GroupNode,
-  type RequestLayout,
   type RequestSources,
   type RequestTab,
-  type UserCategory,
 } from "../requests/requestTree";
 import type { AskDraft } from "../requests/requestsStore";
 import { downloadFile, fileBlob, keepFile, pdfPageCount } from "../requests/threadFiles";
@@ -101,17 +107,145 @@ export interface ReplyFileSave {
   replaces: { documentId: string; fileName: string } | null;
 }
 
-let categorySeq = 0;
-const newCategoryId = () => `cat-${Date.now().toString(36)}-${(categorySeq += 1)}`;
 
+/** How the Requests screen reads and changes the tree: the server's routes in the app (the demo backend answers them
+ *  in the demo), the demo backend's routes in a test. */
+export interface RequestTreeApi {
+  load: (tab: RequestTab) => Promise<RequestTreeResponse>;
+  createCategory: (tab: RequestTab, parentKey: string | null, label: string) => Promise<unknown>;
+  renameCategory: (key: string, label: string) => Promise<unknown>;
+  deleteCategory: (key: string) => Promise<DeletedCategory>;
+  move: (askId: string, category: string) => Promise<unknown>;
+  /** The demo's backend can answer at once: the screen then draws the tree with the requests, never empty first. */
+  loadNow?: (tab: RequestTab) => RequestTreeResponse;
+}
+
+/** The routes of requests.md for one engagement. */
+export function apiRequestTree(engagementId: string): RequestTreeApi {
+  return {
+    load: (tab) => getRequestTree(engagementId, tab),
+    createCategory: (tab, parentKey, label) => createRequestCategory(engagementId, tab, parentKey, label),
+    renameCategory: (key, label) => renameRequestCategory(engagementId, key, label),
+    deleteCategory: (key) => deleteRequestCategory(engagementId, key),
+    move: (askId, category) => moveRequest(engagementId, askId, category),
+  };
+}
+
+type ViewProps = Parameters<typeof RequestsView>[0];
+type TreeProps = "requestTree" | "onOpenTab" | "onCreateCategory" | "onRenameCategory" | "onDeleteCategory" | "onMoveRequest";
+
+/**
+ * Requests on the server's tree (S-05): reads the open sub-tab first and the other two in the background, reads them
+ * again whenever the requests or their threads change, and after every category change or move.
+ */
 export function EvidenceRequests({
+  treeApi,
+  onTreeChanged,
+  ...props
+}: Omit<ViewProps, TreeProps> & {
+  treeApi: RequestTreeApi;
+  /** A category or move was saved (the demo saves its categories and moves with the rest of its state). */
+  onTreeChanged?: () => void;
+}) {
+  const [fetched, setTrees] = useState<Partial<Record<RequestTab, RequestTreeResponse>>>({});
+  // A category change or move saved: the trees are read again.
+  const [version, setVersion] = useState(0);
+  const [loadProblem, setLoadProblem] = useState<string | null>(null);
+  const latest = useRef(0);
+  // The routes as given now (a caller may hand a new object each render); the engagement decides when to read again.
+  const apiRef = useRef(treeApi);
+  useEffect(() => {
+    apiRef.current = treeApi;
+  });
+  const engagementId = props.engagement.engagementId;
+  const read = useCallback(
+    async (tabs: RequestTab[]) => {
+      const call = ++latest.current;
+      try {
+        for (const tab of tabs) {
+          const tree = await apiRef.current.load(tab);
+          if (call !== latest.current) return;
+          setTrees((cur) => ({ ...cur, [tab]: tree }));
+        }
+        setLoadProblem(null);
+      } catch (error) {
+        if (call === latest.current) setLoadProblem(requestTreeMessage(error));
+      }
+    },
+    // A new engagement reads its own trees.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [engagementId]
+  );
+  // The open sub-tab first, then the others; again when the requests or their replies change.
+  const first = useRef<RequestTab>("documents");
+  const now = Boolean(treeApi.loadNow);
+  useEffect(() => {
+    if (now) return;
+    const timer = window.setTimeout(() => void read([first.current, ...REQUEST_TABS.map((t) => t.tab).filter((t) => t !== first.current)]), 0);
+    return () => window.clearTimeout(timer);
+  }, [now, read, props.asks, props.threads, version]);
+  // Answered at once (the demo): the trees follow the requests and threads as they are on this render.
+  const loadNow = treeApi.loadNow;
+  const instant = useMemo(
+    () => (loadNow ? (Object.fromEntries(REQUEST_TABS.map((t) => [t.tab, loadNow(t.tab)])) as Record<RequestTab, RequestTreeResponse>) : null),
+    // Read again whenever the requests, their threads or a category change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [loadNow, props.asks, props.threads, version, engagementId]
+  );
+  const trees = instant ?? fetched;
+  const view = useMemo(() => requestTreeView(trees), [trees]);
+  const after = <T,>(run: () => Promise<T>) => async (): Promise<T> => {
+    const answer = await run();
+    onTreeChanged?.();
+    setVersion((v) => v + 1);
+    return answer;
+  };
+  return (
+    <>
+      {loadProblem ? (
+        <div className="s1-system-banner" role="alert">
+          <strong>Couldn&rsquo;t load Requests</strong>
+          <span>{loadProblem}</span>
+        </div>
+      ) : null}
+      <RequestsView
+        {...props}
+        requestTree={view}
+        onOpenTab={(tab) => {
+          first.current = tab;
+          if (!trees[tab]) void read([tab]);
+        }}
+        onCreateCategory={(tab, parentKey, label) => after(() => apiRef.current.createCategory(tab, parentKey, label))()}
+        onRenameCategory={(key, label) => after(() => apiRef.current.renameCategory(key, label))()}
+        onDeleteCategory={(key) =>
+          after(async () => {
+            try {
+              return await apiRef.current.deleteCategory(key);
+            } catch (error) {
+              // Already deleted: done.
+              if (isCode(error, "category_not_found")) return { deleted: [key], movedRequests: 0, movedTo: "", message: "" };
+              throw error;
+            }
+          })()
+        }
+        onMoveRequest={(askId, category) => after(() => apiRef.current.move(askId, category))()}
+      />
+    </>
+  );
+}
+
+function RequestsView({
   engagement,
   asks,
   coverage,
   onReviewRule,
   sources,
-  layout: layoutProp,
-  onLayoutChange,
+  requestTree,
+  onOpenTab,
+  onCreateCategory,
+  onRenameCategory,
+  onDeleteCategory,
+  onMoveRequest,
   threads: threadsProp,
   onThreadsChange,
   keepFilesInBrowser = false,
@@ -135,11 +269,18 @@ export function EvidenceRequests({
   onReview?: () => void;
   /** Opens the first value waiting on one check (a card that awaits review offers Review, not Request). */
   onReviewRule?: (rule: CoverageRule) => void;
-  /** The screens the sub-tabs mirror: the Supporting documents tree and Methodology review's sections. */
+  /** The Supporting documents tree, for Save to and Replace on a reply's file. */
   sources?: RequestSources;
-  /** User categories and moves. Without onLayoutChange the page keeps its own. */
-  layout?: RequestLayout;
-  onLayoutChange?: (next: RequestLayout) => void;
+  /** The three sub-tabs' trees from the server (requests.md): every node, key, placement, status and count. */
+  requestTree: RequestTreeView;
+  /** A sub-tab was opened: its tree is read if it hasn't been. */
+  onOpenTab?: (tab: RequestTab) => void;
+  /** User categories (POST, PATCH, DELETE /request-categories) and moves (POST /requests/{id}/category). Each may
+   *  answer after the server has; a refusal goes to the banner, and the tree is read again after a change. */
+  onCreateCategory: (tab: RequestTab, parentKey: string | null, label: string) => MaybePromise<unknown>;
+  onRenameCategory: (key: string, label: string) => MaybePromise<unknown>;
+  onDeleteCategory: (key: string) => MaybePromise<{ message: string }>;
+  onMoveRequest: (askId: string, category: string) => MaybePromise<unknown>;
   /** Replies, notes and their files, per request (W-05). Without onThreadsChange the page keeps its own. */
   threads?: RequestThreads;
   onThreadsChange?: (next: RequestThreads) => void;
@@ -163,7 +304,6 @@ export function EvidenceRequests({
    *  and each row says who took its latest step. */
   serverRecordsActor?: boolean;
 }) {
-  const [ownLayout, setOwnLayout] = useState<RequestLayout>(EMPTY_LAYOUT);
   const [ownThreads, setOwnThreads] = useState<RequestThreads>({});
   const threads = threadsProp ?? ownThreads;
   const threadOf = (id: string): RequestThread | undefined => threads[id];
@@ -191,8 +331,6 @@ export function EvidenceRequests({
     revealing.current = null;
     title.scrollIntoView?.({ block: "center" });
   });
-  const layout = layoutProp ?? ownLayout;
-  const setLayout = (next: RequestLayout) => (onLayoutChange ? onLayoutChange(next) : setOwnLayout(next));
 
   const [tab, setTab] = useState<RequestTab>("documents");
   const [filter, setFilter] = useState<AskStatus | null>(null);
@@ -210,7 +348,7 @@ export function EvidenceRequests({
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const [newCategory, setNewCategory] = useState<{ tab: RequestTab; parent: string | null } | null>(null);
   const [moveFor, setMoveFor] = useState<Ask | null>(null);
-  const [deleteFor, setDeleteFor] = useState<UserCategory | null>(null);
+  const [deleteFor, setDeleteFor] = useState<GroupNode | null>(null);
   const [newRequest, setNewRequest] = useState<{ tab: RequestTab } | null>(null);
   const [requestRule, setRequestRule] = useState<CoverageRule | null>(null);
   const [dragging, setDragging] = useState<string | null>(null);
@@ -228,12 +366,13 @@ export function EvidenceRequests({
     window.setTimeout(() => setToast(null), 2400);
   };
   const showProblem = (error: unknown) => setProblem(problemText(error));
+  const showTreeProblem = (error: unknown) => setProblem(requestTreeMessage(error));
   const requestRuleOpen = useStillOpen(requestRule);
   const newRequestOpen = useStillOpen(newRequest);
   const sendWindowOpen = useStillOpen(sendWindow);
 
   /** Runs a change on one request: it is pending until the server answers, and a failure goes to the banner. */
-  function changeRequest<T>(id: string, run: () => MaybePromise<T>, onDone: (value: T) => void) {
+  function changeRequest<T>(id: string, run: () => MaybePromise<T>, onDone: (value: T) => void, onFail: (error: unknown) => void = showProblem) {
     const release = () => setPendingIds((cur) => cur.filter((x) => x !== id));
     setProblem(null);
     setPendingIds((cur) => [...cur, id]);
@@ -245,25 +384,25 @@ export function EvidenceRequests({
       },
       (error) => {
         release();
-        showProblem(error);
+        onFail(error);
       }
     );
   }
 
-  const roots = useMemo(() => buildGroups(sources ?? {}, layout), [sources, layout]);
-  const index = useMemo(() => indexGroups(roots), [roots]);
-  const answers = useMemo(
-    () => Object.fromEntries(Object.entries(threads).flatMap(([id, t]) => (t.answer ? [[id, t.answer.documentId]] : []))),
-    [threads]
-  );
-  const placement = useMemo(() => placeAsks(asks, sources ?? {}, layout, index, answers), [asks, sources, layout, index, answers]);
-  const homes = useMemo(() => documentHomes(sources?.tree), [sources]);
+  // Every node, key and placement is the server's (requests.md): nothing here builds one.
+  const { roots, index, placement } = requestTree;
+  const serverRow = (a: Ask) => requestTree.requests.get(a.id);
+  /** A request's pill, from the server's status. */
+  const statusOf = (a: Ask): AskStatus => {
+    const row = serverRow(a);
+    return row ? STATUS_FROM_SERVER[row.status] : askStatus(a, threads[a.id]) ?? "closed";
+  };
 
-  const listed = useMemo(() => asks.filter((a) => askStatus(a, threads[a.id]) !== null), [asks, threads]);
-  const tabOf = (a: Ask): RequestTab => index.get(placement.get(a.id) ?? "")?.tab ?? "documents";
+  const listed = useMemo(() => asks.filter((a) => placement.has(a.id)), [asks, placement]);
+  const tabOf = (a: Ask): RequestTab => serverRow(a)?.tab ?? "documents";
   const inTab = listed.filter((a) => tabOf(a) === tab);
   const q = search.trim().toLowerCase();
-  const fileOf = (a: Ask) => (a.source.documentId ? homes.get(a.source.documentId)?.fileName ?? a.source.itemLabel : null);
+  const fileOf = (a: Ask) => serverRow(a)?.fileName ?? (a.source.documentId ? a.source.itemLabel : null);
   const matches = (a: Ask) =>
     !q ||
     a.whatIsNeeded.toLowerCase().includes(q) ||
@@ -272,14 +411,14 @@ export function EvidenceRequests({
     [...(threadOf(a.id)?.requestFiles ?? []), ...(threadOf(a.id)?.messages ?? []).flatMap((m) => m.files)].some((f) =>
       f.name.toLowerCase().includes(q)
     );
-  const visible = inTab.filter((a) => (filter ? askStatus(a, threadOf(a.id)) === filter : true) && matches(a));
+  const visible = inTab.filter((a) => (filter ? statusOf(a) === filter : true) && matches(a));
   const narrowed = filter !== null || q !== "";
 
   const sortAsks = (list: Ask[]) => [...list].sort((a, b) => STATE_ORDER[a.state] - STATE_ORDER[b.state] || a.raisedAt.localeCompare(b.raisedAt));
   const inFolder = (list: Ask[]) => {
     const m = new Map<string, Ask[]>();
     for (const a of list) {
-      const key = placement.get(a.id) ?? UNASSIGNED.documents;
+      const key = placement.get(a.id) ?? "";
       m.set(key, [...(m.get(key) ?? []), a]);
     }
     return m;
@@ -288,8 +427,8 @@ export function EvidenceRequests({
   const allByFolder = inFolder(inTab);
   const subtree = (n: GroupNode, by: Map<string, Ask[]>): Ask[] => [...(by.get(n.key) ?? []), ...n.children.flatMap((c) => subtree(c, by))];
 
-  const statusCount = (list: Ask[], s: AskStatus) => list.filter((a) => askStatus(a, threadOf(a.id)) === s).length;
-  const openIn = (list: Ask[]) => list.filter((a) => isOpenStatus(askStatus(a, threadOf(a.id)))).length;
+  /** The filter chips' counts: the sub-tab's statusCounts from the server. */
+  const tabStatusCount = (s: AskStatus) => requestTree.tabs[tab]?.statusCounts?.[SERVER_STATUS[s]] ?? inTab.filter((a) => statusOf(a) === s).length;
   const notYetSent = sortAsks(inTab.filter((a) => a.state === "not_yet_sent"));
 
   const isOpen = (n: GroupNode) =>
@@ -299,23 +438,36 @@ export function EvidenceRequests({
     setLastFolder(n.key);
   };
 
+  /** Moves a request to a node (POST /requests/{id}/category). Refused: it stays where it was, and the banner says why. */
   function moveAsk(ask: Ask, to: string) {
-    if (placement.get(ask.id) === to) return;
-    setLayout({ ...layout, moves: { ...layout.moves, [ask.id]: to } });
-    setOpenOverride((cur) => ({ ...cur, [to]: true }));
-    flash(`Moved to ${index.get(to)?.label ?? "the folder"}`);
+    if (placement.get(ask.id) === to || index.get(to)?.locked) return;
+    changeRequest(
+      ask.id,
+      () => onMoveRequest(ask.id, to),
+      () => {
+        setOpenOverride((cur) => ({ ...cur, [to]: true }));
+        flash(`Moved to ${index.get(to)?.label ?? "the folder"}`);
+      },
+      showTreeProblem
+    );
   }
 
   function addCategory(name: string, inTabOf: RequestTab, parent: string | null) {
-    const id = newCategoryId();
-    setLayout({ ...layout, categories: [...layout.categories, { id, tab: inTabOf, parent, name }] });
-    if (parent) setOpenOverride((cur) => ({ ...cur, [parent]: true }));
-    setTab(inTabOf);
-    flash(`Category added: ${name}`);
+    setProblem(null);
+    settle(
+      () => onCreateCategory(inTabOf, parent, name),
+      () => {
+        if (parent) setOpenOverride((cur) => ({ ...cur, [parent]: true }));
+        setTab(inTabOf);
+        flash(`Category added: ${name}`);
+      },
+      showTreeProblem
+    );
   }
 
-  function renameCategory(id: string, name: string) {
-    setLayout({ ...layout, categories: layout.categories.map((c) => (c.id === id ? { ...c, name } : c)) });
+  function renameCategory(key: string, name: string) {
+    setProblem(null);
+    settle(() => onRenameCategory(key, name), () => flash(`Renamed to ${name}`), showTreeProblem);
   }
 
   const openSend = (ids: string[]) => {
@@ -342,17 +494,21 @@ export function EvidenceRequests({
       ];
     }
     const open = isOpen(n);
-    const all = subtree(n, allByFolder);
-    const user = n.kind === "user" ? layout.categories.find((c) => userKey(c.id) === n.key) ?? null : null;
-    const countText =
-      n.kind === "user"
-        ? `${openIn(all)} open · ${statusCount(all, "closed")} closed`
+    // A user category is the only kind that can be renamed or deleted; the built-in folders mirror the other screens.
+    const user = n.kind === "user" ? n : null;
+    // The server's counts, for the node and everything under it. A category not in scope shows none.
+    const countText = n.locked
+      ? null
+      : n.kind === "user"
+        ? `${n.openCount ?? 0} open · ${n.closedCount ?? 0} closed`
         : n.kind === "fuel" || n.kind === "line" || n.kind === "general"
           ? null
-          : `${openIn(all)} open`;
+          : `${n.openCount ?? 0} open`;
     const menu: ActionMenuEntry[] = [
       ...(user ? [{ label: "Rename", action: () => setRenameFor(n.key) }] : []),
-      ...(canHoldCategories(n) ? [{ label: "Add sub-category", action: () => setNewCategory({ tab: n.tab, parent: n.key }), icon: <IconPlus size={16} /> }] : []),
+      ...(canHoldCategories(n) && !n.locked && (n.kind !== "user" || (n.depth ?? 1) < 2)
+        ? [{ label: "Add sub-category", action: () => setNewCategory({ tab: n.tab, parent: n.key }), icon: <IconPlus size={16} /> }]
+        : []),
       ...(user ? [{ label: "Delete", action: () => setDeleteFor(user), icon: <IconTrash size={16} />, danger: true, separator: true }] : []),
     ];
     const rows: ReactNode[] = [
@@ -360,7 +516,8 @@ export function EvidenceRequests({
         key={n.key}
         className={`s1-reqtree-group${dropOn === n.key ? " is-drop" : ""}`}
         onDragOver={(e) => {
-          if (!dragging) return;
+          // A category not in scope is not a place to move to.
+          if (!dragging || n.locked) return;
           e.preventDefault();
           e.dataTransfer.dropEffect = "move";
           if (dropOn !== n.key) setDropOn(n.key);
@@ -379,11 +536,11 @@ export function EvidenceRequests({
           <span className="s1-reqtree-label" style={{ "--reqtree-depth": depth } as React.CSSProperties}>
             {renameFor === n.key && user ? (
               <RenameField
-                initial={user.name}
+                initial={user.label}
                 label="Category name"
                 onCancel={() => setRenameFor(null)}
                 onSave={(name) => {
-                  renameCategory(user.id, name);
+                  if (name !== user.label) renameCategory(user.key, name);
                   setRenameFor(null);
                 }}
               />
@@ -396,6 +553,11 @@ export function EvidenceRequests({
                   </span>
                 </button>
                 {user ? <span className="s1-chip">Your category</span> : null}
+                {n.locked && !(n.parent && index.get(n.parent)?.locked) ? (
+                  <span className="s1-muted s1-reqtree-count s1-reqtree-locked">
+                    <IconLock size={14} aria-hidden /> {NOT_IN_SCOPE_FOR_ENGAGEMENT}
+                  </span>
+                ) : null}
                 {countText ? <span className="s1-muted s1-reqtree-count">· {countText}</span> : null}
               </>
             )}
@@ -422,12 +584,14 @@ export function EvidenceRequests({
 
   function requestRows(ask: Ask, depth: number): ReactNode[] {
     const thread = threadOf(ask.id);
-    const status = askStatus(ask, thread)!;
+    const status = statusOf(ask);
     const file = fileOf(ask);
     const open = openThread === ask.id;
-    const counts = replyCounts(thread);
+    // Replies, files and "New reply with file" are the server's.
+    const row = serverRow(ask);
+    const counts = row ? { replies: row.replyCount, files: row.fileCount } : replyCounts(thread);
     const replies = `${counts.replies}${counts.files ? ` · ${counts.files} ${counts.files === 1 ? "file" : "files"}` : ""}`;
-    const fresh = newReply(thread);
+    const fresh = row ? (row.hasNewClientFile ? { files: true } : row.lastReplyKind === "client" && newReply(thread) ? { files: false } : null) : newReply(thread);
     const toggleThread = () => {
       if (open) {
         setOpenThread(null);
@@ -830,7 +994,7 @@ export function EvidenceRequests({
           <div role="tablist" aria-label="Request areas" className="s1-ws-factabs s1-ws-factabs--page">
             {REQUEST_TABS.map((t) => {
               const on = t.tab === tab;
-              const n = openIn(listed.filter((a) => tabOf(a) === t.tab));
+              const n = requestTree.tabs[t.tab]?.openCount ?? 0;
               return (
                 <button
                   key={t.tab}
@@ -841,6 +1005,7 @@ export function EvidenceRequests({
                   onClick={() => {
                     setTab(t.tab);
                     setMenuFor(null);
+                    onOpenTab?.(t.tab);
                   }}
                 >
                   {t.label}
@@ -863,7 +1028,7 @@ export function EvidenceRequests({
                   onClick={() => setFilter((cur) => (cur === s ? null : s))}
                 >
                   {s !== "closed" ? <span className={`s1-cr-checkfilter__dot s1-cr-checkfilter__dot--${s === "awaiting_client" ? "progress" : "warning"}`} aria-hidden /> : null}
-                  <span className="s1-cr-checkfilter__n">{statusCount(inTab, s)}</span>
+                  <span className="s1-cr-checkfilter__n">{tabStatusCount(s)}</span>
                   {FILTER_WORDS[s]}
                 </button>
               ))}
@@ -934,7 +1099,7 @@ export function EvidenceRequests({
       {moveFor ? (
         <MoveDialog
           ask={moveFor}
-          current={placement.get(moveFor.id) ?? UNASSIGNED.documents}
+          current={placement.get(moveFor.id) ?? ""}
           choices={folderChoices(roots, index).map((c) => ({ value: c.value, label: `${tabLabel(c.tab)} › ${c.label}` }))}
           onCancel={() => setMoveFor(null)}
           onMove={(to) => {
@@ -945,13 +1110,13 @@ export function EvidenceRequests({
       ) : null}
 
       {deleteFor ? (
-        <Dialog title={`Delete ${deleteFor.name}?`} onClose={() => setDeleteFor(null)}>
+        <Dialog title={`Delete ${deleteFor.label}?`} onClose={() => setDeleteFor(null)}>
           <p className="s1-modal__note">
             {(() => {
-              const node = index.get(userKey(deleteFor.id));
-              const n = node ? subtree(node, inFolder(listed)).length : 0;
+              const n = (deleteFor.openCount ?? 0) + (deleteFor.closedCount ?? 0);
+              const root = roots[deleteFor.tab].find((r) => r.kind === "unassigned")?.label ?? "the sub-tab's top";
               return n
-                ? `${n === 1 ? "Its request goes back to its own folder" : `Its ${n} requests go back to their own folders`} (Unassigned for any with no document). Its sub-categories are deleted too.`
+                ? `${n === 1 ? "Its request moves" : `Its ${n} requests move`} to ${root}. Its sub-categories are deleted too.`
                 : "It has no requests. Its sub-categories are deleted too.";
             })()}
           </p>
@@ -960,9 +1125,15 @@ export function EvidenceRequests({
               className="s1-button s1-button--pri"
               type="button"
               onClick={() => {
-                setLayout(deleteUserCategory(layout, deleteFor.id, asks));
-                flash(`Deleted ${deleteFor.name}`);
+                const gone = deleteFor;
                 setDeleteFor(null);
+                setProblem(null);
+                settle(
+                  () => onDeleteCategory(gone.key),
+                  // The server says where its requests went.
+                  (answer) => flash(answer.message || `Deleted ${gone.label}`),
+                  showTreeProblem
+                );
               }}
             >
               Delete category
@@ -979,7 +1150,7 @@ export function EvidenceRequests({
           initialTab={newRequest.tab}
           categoryFor={(t) => {
             const last = lastFolder ? index.get(lastFolder) : undefined;
-            return last && last.tab === t && last.kind !== "heading" ? last.key : UNASSIGNED[t];
+            return last && last.tab === t && last.kind !== "heading" && !last.locked ? last.key : rootKey(roots, t);
           }}
           roots={roots}
           index={index}
@@ -998,11 +1169,13 @@ export function EvidenceRequests({
             const mine = newRequest;
             setProblem(null);
             added.current = null;
-            return andThen(onSaveAsk(draft), (saved) => {
+            // Filed under the node picked: its key goes with the request (POST /requests `category`). Picked before the
+            // sub-tab's tree arrived: its Uncategorised, or (still unknown) the server's default node.
+            const picked = category || rootKey(roots, mine.tab) || null;
+            return andThen(onSaveAsk({ ...draft, category: picked }), (saved) => {
               const id = (saved as Ask | undefined)?.id;
               if (id) {
-                // A manual placement, like a move. TODO(backend): store it, see W-12 (as moves).
-                setLayout({ ...layout, moves: { ...layout.moves, [id]: category } });
+                // The request carries its category (the node picked); the tree is read again and lists it there.
                 if (files.length) {
                   const kept = storeFiles(files, keepFilesInBrowser);
                   patchThread(id, (t) => ({ ...t, requestFiles: kept }));
@@ -1111,7 +1284,7 @@ export function EvidenceRequests({
               targets={targets}
               suggestion={suggestFolder(
                 targets,
-                placement.get(popFile.ask.id) ?? "",
+                nodePath(placement.get(popFile.ask.id) ?? "", index),
                 breadcrumb(placement.get(popFile.ask.id) ?? "", index),
                 popFile.ask.whatIsNeeded,
                 popFile.file.name
@@ -1327,7 +1500,9 @@ function NewRequestDialog({
   onAdd: (draft: AskDraft, category: string, files: File[]) => MaybePromise<unknown>;
 }) {
   const [tab, setTab] = useState<RequestTab>(initialTab);
-  const [category, setCategory] = useState(() => categoryFor(initialTab));
+  const [picked, setCategory] = useState(() => categoryFor(initialTab));
+  // Nothing picked yet because the sub-tab's tree was still on its way: its Uncategorised, once it is here.
+  const category = picked || rootKey(roots, tab);
   const [whatIsNeeded, setWhatIsNeeded] = useState("");
   const [type, setType] = useState<RequestType>("clarify");
   // Raised by: as on Add to requests, the signed-in person by default; the Setup team adds choices.
@@ -1346,7 +1521,7 @@ function NewRequestDialog({
     if (pending || !text) return;
     const chosen = serverRecordsActor ? signed : ((team.length ? team : [signed]).find((m) => m.login === raisedBy) ?? signed);
     const draft: AskDraft = {
-      origin: "expected_item",
+      origin: "requests_tab",
       documentId: null,
       fieldKey: null,
       itemLabel: text,
@@ -1393,7 +1568,7 @@ function NewRequestDialog({
             labelId="newreq-area"
             onChange={(t) => {
               setTab(t);
-              setCategory(UNASSIGNED[t]);
+              setCategory(rootKey(roots, t));
             }}
           />
         </div>
@@ -1849,6 +2024,13 @@ function shortDate(iso: string): string {
 
 /** A folder's path for the open request's sub-line, from its emission category down
  *  ("Purchased energy › Electricity"): the scope headings are left out. */
+/** A Requests node's labels from the top of its sub-tab down, and whether it is a General folder (for Save to). */
+function nodePath(key: string, index: Map<string, GroupNode>): { path: string[]; general: boolean } {
+  const path: string[] = [];
+  for (let cur = index.get(key); cur; cur = cur.parent ? index.get(cur.parent) : undefined) path.unshift(cur.label);
+  return { path: index.get(key)?.tab === "documents" ? path : [], general: index.get(key)?.kind === "general" };
+}
+
 function breadcrumb(key: string, index: Map<string, GroupNode>): string {
   const parts: string[] = [];
   let cur = index.get(key) ?? null;

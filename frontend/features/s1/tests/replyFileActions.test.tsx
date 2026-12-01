@@ -14,12 +14,14 @@ import { manufacturerEvidence } from "../fixtures/evidence/manufacturerEvidence"
 import { seedAsks } from "../fixtures/requests/seedAsks";
 import { REPLY_FILE_DOCUMENTS } from "../fixtures/requests/replyFileDocuments";
 import { matchScore, replaceCandidates, saveTargets, suggestFolder, suggestReplacement } from "../requests/fileTargets";
-import { buildGroups, EMPTY_LAYOUT, indexGroups, placeAsks } from "../requests/requestTree";
+import { requestTreeView } from "../api/requestTree";
 import { SEED_THREADS, type RequestThreads } from "../requests/threads";
 import type { EvidenceItem } from "../types/evidence";
+import { demoTreeApi } from "./demoRequestTree";
 
 const SEED_FILE = "modesto_electricity_aug_2025.pdf";
-const ELECTRIC = "doc:fuel:s2:purchased_energy:electricity";
+/** The request's node on the Requests tree, by its labels. */
+const ELECTRIC = { path: ["Scope 2", "Purchased energy", "Electricity"] };
 
 afterEach(() => setDemoAddedDocuments([], []));
 
@@ -38,7 +40,7 @@ describe("where a reply file can go (the demo's Supporting documents tree)", () 
     expect(s.target.path).toEqual(["Scope 2", "Purchased energy", "Electricity", "Modesto Bottling"]);
     expect(s.reason).toBe("The request sits under Purchased energy › Electricity. The file name points to Modesto Bottling, Aug 2025.");
     // Without a category, the facility still picks a folder.
-    expect(suggestFolder(targets, "doc:unassigned", "", "", "kent_gas_oct_2025.pdf")!.reason).toBe(
+    expect(suggestFolder(targets, { path: [] }, "", "", "kent_gas_oct_2025.pdf")!.reason).toBe(
       "The request has no category yet. The file name points to Kent Cannery, Oct 2025."
     );
   });
@@ -79,12 +81,27 @@ describe("the demo adds a saved file as a document", () => {
 });
 
 describe("a request whose document was replaced follows its answer", () => {
-  it("sits where the replacing document is", () => {
-    const tree = buildTree(null);
-    const moved = { ...tree, set_aside: [...tree.set_aside, { document_id: "DOC-BLOCKED", file_name: "scan_0417.pdf", reason: "Superseded." }] };
-    const index = indexGroups(buildGroups({ tree: moved }, EMPTY_LAYOUT));
-    const placed = placeAsks([seedAsks[0]], { tree: moved }, EMPTY_LAYOUT, index, { "ASK-SEED-1": "DOC-kent-gas-jan" });
-    expect(placed.get("ASK-SEED-1")).toBe("doc:fuel:s1:stationary:natural-gas");
+  it("sits on the node of the document that replaced it (the demo backend's tree)", async () => {
+    const fixture = REPLY_FILE_DOCUMENTS[SEED_FILE];
+    const target = saveTargets(buildTree(null)).find((t) => t.path.join(" › ") === "Scope 1 › Stationary combustion › Natural gas › Kent Cannery")!;
+    setDemoAddedDocuments(
+      [
+        {
+          ...manufacturerEvidence[0],
+          documentId: "DOC-REQ-1",
+          filename: SEED_FILE,
+          ...fixture.item,
+          fromRequestId: "ASK-SEED-1",
+          requestPlacement: target.key,
+          relationships: [{ kind: "supersedes", otherDocumentId: "DOC-BLOCKED" }],
+        } as EvidenceItem,
+      ],
+      fixture.values("DOC-REQ-1", SEED_FILE)
+    );
+    const threads = { "ASK-SEED-1": { ...SEED_THREADS["ASK-SEED-1"], answer: { fileName: SEED_FILE, documentId: "DOC-REQ-1" } } };
+    const docs = await demoTreeApi(() => ({ asks: [seedAsks[0]], threads })).api.load("documents");
+    expect(requestTreeView({ documents: docs }).placement.get("ASK-SEED-1")).toBe("stationary:natural-gas");
+    setDemoAddedDocuments([], []);
   });
 });
 
@@ -97,6 +114,7 @@ function setup(answer: { documentId: string; filed: boolean } = { documentId: "D
     const [t, setT] = useState<RequestThreads>(threads);
     return (
       <EvidenceRequests
+        treeApi={demoTreeApi(() => ({ asks: seedAsks, threads: t })).api}
         engagement={engagementConfig}
         asks={seedAsks}
         coverage={{ rules: [] }}

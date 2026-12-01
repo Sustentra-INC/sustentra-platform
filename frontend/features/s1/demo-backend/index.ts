@@ -16,9 +16,10 @@ import { recalculationRoutes } from "./recalculation";
 import { batchRoutes } from "./batches";
 import { engagementRoutes } from "./engagement";
 import { acceptAllRoutes } from "./acceptAll";
+import { requestTreeRoutes } from "./requestsTree";
 import type { DemoRoute } from "./types";
 
-const ROUTES: DemoRoute[] = [...evidenceTreeRoutes, ...evidenceActionRoutes, ...methodologyRoutes, ...recalculationRoutes, ...calcTraceRoutes, ...batchRoutes, ...engagementRoutes, ...acceptAllRoutes];
+const ROUTES: DemoRoute[] = [...evidenceTreeRoutes, ...evidenceActionRoutes, ...methodologyRoutes, ...recalculationRoutes, ...calcTraceRoutes, ...batchRoutes, ...engagementRoutes, ...acceptAllRoutes, ...requestTreeRoutes];
 
 /** A short pause so loading states show briefly, as they do on staging. */
 const LATENCY_MS = 180;

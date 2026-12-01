@@ -116,7 +116,7 @@ describe("General folders on Supporting documents", () => {
     const targets = saveTargets(buildTree(null));
     expect(targets.map((t) => t.path.join(" › "))).toContain("Scope 1 › Process emissions › General");
     expect(targets.find((t) => t.path.join(" › ") === "Scope 2 › Purchased energy › General")!.key).toBe("purchased_energy:general");
-    expect(suggestFolder(targets, "doc:cat:s1:process", "Process emissions", "", "permit.pdf")!.target.key).toBe("process:general");
+    expect(suggestFolder(targets, { path: ["Scope 1", "Process emissions"] }, "Process emissions", "", "permit.pdf")!.target.key).toBe("process:general");
   });
 
   it("take a move by the folder's key on the demo's placements route", async () => {

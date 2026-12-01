@@ -8,6 +8,7 @@ import { EvidenceWorkspace } from "../components/EvidenceWorkspace";
 import { engagementConfig } from "../fixtures/engagementConfig";
 import { manufacturerEvidence } from "../fixtures/evidence/manufacturerEvidence";
 import { dashboardFigures, engagementActivity, type DashboardFigures } from "../utils/engagementActivity";
+import { demoTreeApi } from "./demoRequestTree";
 
 // These tests cover the coverage checks themselves: run them with coverage shown (constants/features.ts).
 vi.mock("../constants/features", async (importOriginal) => ({
@@ -148,6 +149,7 @@ describe("requests: a request's status on one line", () => {
     const onWithdraw = vi.fn();
     render(
       <EvidenceRequests
+        treeApi={demoTreeApi(() => ({ asks: seedAsks })).api}
         engagement={engagementConfig}
         asks={seedAsks}
         coverage={{ rules: coverageRules }}
@@ -182,6 +184,7 @@ describe("coverage & requests: one page", () => {
     const onSaveAsk = vi.fn();
     render(
       <EvidenceRequests
+        treeApi={demoTreeApi(() => ({ asks: [] })).api}
         engagement={{ ...engagementConfig, engagementTeam: [{ name: "M. Osei", login: "mosei" }], signedInLogin: "mosei" }}
         asks={[]}
         coverage={{ rules: coverageRules }}

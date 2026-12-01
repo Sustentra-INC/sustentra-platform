@@ -5,7 +5,7 @@ import type { InScopeField } from "../types/scope";
 import type { Ask } from "../types/requests";
 import type { Examination, Finding } from "../types/verification";
 import type { MethodologyState } from "../types/methodology";
-import type { RequestLayout } from "../requests/requestTree";
+
 import type { RequestThreads } from "../requests/threads";
 
 /**
@@ -38,7 +38,8 @@ export interface DemoSnapshot {
   /** Added later: absent in snapshots saved before Methodology review. */
   methodology?: MethodologyState;
   /** Requests' user categories and moves, per engagement (W-04). Absent in older snapshots. */
-  requestLayouts?: Record<string, RequestLayout>;
+  /** Requests' user categories and moves (the demo backend's), per engagement. */
+  requestLayouts?: Record<string, unknown>;
   /** Request replies and notes, per engagement (W-05). Absent in older snapshots: the demo seed applies. */
   requestThreads?: Record<string, RequestThreads>;
   /** Documents from requests whose Supporting documents banner was dismissed, per engagement (W-08). */

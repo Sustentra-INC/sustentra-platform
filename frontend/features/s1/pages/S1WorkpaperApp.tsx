@@ -61,7 +61,7 @@ import {
   DEMO_INVOICE_ID,
   DEMO_INVOICE_FILENAME,
 } from "../fixtures/demo/preparedInvoice";
-import { EvidenceRequests } from "../components/EvidenceRequests";
+import { apiRequestTree, EvidenceRequests } from "../components/EvidenceRequests";
 import { VerificationResults } from "../components/VerificationResults";
 import { BackendVerificationResults } from "../components/BackendVerificationResults";
 import { BackendPageView } from "../components/BackendPageView";
@@ -157,8 +157,10 @@ import {
 import { useViewHistory, viewLabel } from "../utils/viewHistory";
 import { REPLY_FILE_DOCUMENTS } from "../fixtures/requests/replyFileDocuments";
 import type { ReplyFileSave } from "../components/EvidenceRequests";
-import { getMethodologyReview } from "../api/methodologyReview";
-import { askStatus, EMPTY_LAYOUT, type RequestLayout, type RequestSources } from "../requests/requestTree";
+import type { RequestSources, RequestTab } from "../requests/requestTree";
+import { SHOW_COVERAGE } from "../constants/features";
+import { awaitingReviewCount } from "../api/requestTree";
+import { demoRequestLayout, demoRequestTree, setDemoRequestLayout, setDemoRequests, type DemoRequestLayout } from "../demo-backend/requestsTree";
 import { SEED_THREADS, type RequestThreads } from "../requests/threads";
 import { markReplaced, requestArrivals } from "../requests/arrivals";
 import type { NoteThreads } from "../notes/notes";
@@ -367,16 +369,22 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     onSessionEnded: handleSessionEnded,
   });
   const requests = dataMode === "backend" ? backendRequests : fixtureRequests;
-  // Requests' user categories and moves, per engagement. The demo saves them with its state.
-  // TODO(backend): store request categories and moves, see W-12. Live mode keeps them in this state only.
-  const [requestLayouts, setRequestLayouts] = useState<Record<string, RequestLayout>>(() => persisted?.requestLayouts ?? {});
-  const requestLayout = requestLayouts[engagement.engagementId] ?? EMPTY_LAYOUT;
+  // Requests' user categories and moves are the server's (requests.md). The demo backend keeps them, and the demo saves
+  // them with its state: read back once on start, copied here after every change.
+  const [requestLayouts, setRequestLayouts] = useState<Record<string, DemoRequestLayout>>(
+    () => (persisted?.requestLayouts as Record<string, DemoRequestLayout> | undefined) ?? {}
+  );
+  const demoLayoutRead = useRef(false);
+  if (dataMode === "fixture" && !demoLayoutRead.current) {
+    demoLayoutRead.current = true;
+    setDemoRequestLayout(requestLayouts[engagement.engagementId]);
+  }
   // Request threads (W-05), per engagement. The demo starts with one client reply and saves them with its state.
   // TODO(backend): store request threads, see W-12. Live mode keeps them in this state only.
   const [requestThreads, setRequestThreads] = useState<Record<string, RequestThreads>>(
     () => persisted?.requestThreads ?? (dataMode === "fixture" ? { [engagementConfig.engagementId]: SEED_THREADS } : {})
   );
-  const threadsHere = requestThreads[engagement.engagementId] ?? {};
+  const threadsHere = useMemo(() => requestThreads[engagement.engagementId] ?? {}, [requestThreads, engagement.engagementId]);
   // Supporting documents' "arrived from requests" banner (W-08): the documents it was dismissed for.
   // The demo saves this with its state; it shows again when a new document arrives.
   // TODO(backend): remember the dismissal per user, see W-12. Live mode keeps it in this state only.
@@ -387,7 +395,36 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   // Reviewer sign-offs (W-10), per engagement, with their history. The demo saves them with its state.
   // TODO(backend): store reviewer sign-offs with their history, see W-12. Live mode keeps them in this state only.
   const [signOffs, setSignOffs] = useState<Record<string, SignOffs>>(() => persisted?.signOffs ?? {});
-  const awaitingReview = requests.asks.filter((a) => askStatus(a, threadsHere[a.id]) === "awaiting_review").length;
+  // Demo: the demo backend lists the app's requests and threads on its Requests tree. Set while rendering.
+  if (dataMode === "fixture") setDemoRequests(requests.asks, threadsHere);
+  // The sidebar's Requests badge: "Awaiting your review" from the server's tree (its statusCounts, every sub-tab).
+  const requestTreeApi = useMemo(
+    () =>
+      dataMode === "fixture"
+        ? // The demo backend answers at once: Requests draws with its tree, never empty first.
+          { ...apiRequestTree(engagement.engagementId), loadNow: (tab: RequestTab) => demoRequestTree(engagement.engagementId, tab) }
+        : apiRequestTree(engagement.engagementId),
+    [dataMode, engagement.engagementId]
+  );
+  const [awaitingReview, setAwaitingReview] = useState(0);
+  useEffect(() => {
+    if (!engagement.engagementId) return;
+    let live = true;
+    const timer = window.setTimeout(() => {
+      requestTreeApi
+        .load("documents")
+        .then((tree) => {
+          if (live) setAwaitingReview(awaitingReviewCount(tree));
+        })
+        .catch(() => {
+          // The badge waits for the next read; the Requests screen says if the tree can't be read.
+        });
+    }, 0);
+    return () => {
+      live = false;
+      window.clearTimeout(timer);
+    };
+  }, [requestTreeApi, requests.asks, threadsHere, engagement.engagementId]);
 
   // Findings and examination states are saved per engagement (backend mode). Requests are not:
   // the server's request actions keep them.
@@ -1786,27 +1823,25 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   );
   const backendCoverage = useBackendCoverage(
     engagement.engagementId,
-    dataMode === "backend" && (activeView.name === "requests" || activeView.name === "coverage"),
+    // Coverage is read only while it is shown (SHOW_COVERAGE).
+    SHOW_COVERAGE && dataMode === "backend" && (activeView.name === "requests" || activeView.name === "coverage"),
     handleSessionEnded
   );
-  // Requests' sub-tabs mirror Supporting documents and Methodology review: read their structure
-  // each time Requests opens, so a request follows its document to a new line.
+  // Requests' tree is the server's (EvidenceRequests reads it); Save to and Replace need the Supporting documents tree.
   const requestsOpen = activeView.name === "requests" || activeView.name === "coverage";
   const [requestSources, setRequestSources] = useState<RequestSources>({});
   useEffect(() => {
     const id = engagement.engagementId;
     if (!requestsOpen || !id) return;
     let live = true;
-    void Promise.allSettled([getEvidenceTree(id), getMethodologyReview(id)]).then(([tree, review]) => {
-      if (!live) return;
-      const data = review.status === "fulfilled" ? review.value : null;
-      const filled = new Set((data?.fields ?? []).map((f) => f.fieldId));
-      setRequestSources({
-        tree: tree.status === "fulfilled" ? tree.value : null,
-        // The sections Methodology review shows: those with at least one field.
-        methodologyGroups: data ? data.groups.filter((g) => data.catalog.some((d) => d.group === g.group && filled.has(d.fieldId))) : null,
+    // Save to and Replace on a reply's file read the Supporting documents tree.
+    void getEvidenceTree(id)
+      .then((tree) => {
+        if (live) setRequestSources({ tree });
+      })
+      .catch(() => {
+        if (live) setRequestSources({ tree: null });
       });
-    });
     return () => {
       live = false;
     };
@@ -2002,8 +2037,10 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             onReview={() => openFirstReview()}
             onReviewRule={(rule) => openFirstReview(rule.awaitingDocumentIds)}
             sources={requestSources}
-            layout={requestLayout}
-            onLayoutChange={(next) => setRequestLayouts((cur) => ({ ...cur, [engagement.engagementId]: next }))}
+            treeApi={requestTreeApi}
+            onTreeChanged={() => {
+              if (dataMode === "fixture") setRequestLayouts((cur) => ({ ...cur, [engagement.engagementId]: demoRequestLayout() }));
+            }}
             threads={threadsHere}
             onThreadsChange={(next) => setRequestThreads((cur) => ({ ...cur, [engagement.engagementId]: next }))}
             keepFilesInBrowser={dataMode === "fixture"}
