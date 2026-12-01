@@ -9,7 +9,7 @@
  * from a real fixture document, and nothing is ever pre-accepted.
  */
 import { explanationOf } from "../api/methodologyReview";
-import { demoError } from "./index";
+import { demoError } from "./errors";
 import {
   AI_MODEL,
   CLAUDE_ITEMS,

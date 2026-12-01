@@ -15,15 +15,18 @@ import { seedAsks } from "../fixtures/requests/seedAsks";
 import { REPLY_FILE_DOCUMENTS } from "../fixtures/requests/replyFileDocuments";
 import { matchScore, replaceCandidates, saveTargets, suggestFolder, suggestReplacement } from "../requests/fileTargets";
 import { requestTreeView } from "../api/requestTree";
-import { SEED_THREADS, type RequestThreads } from "../requests/threads";
+import type { RequestThreads } from "../requests/threads";
 import type { EvidenceItem } from "../types/evidence";
-import { demoTreeApi } from "./demoRequestTree";
+import { demoThreadApi, demoTreeApi, resetDemoReplies } from "./demoRequestTree";
 
 const SEED_FILE = "modesto_electricity_aug_2025.pdf";
 /** The request's node on the Requests tree, by its labels. */
 const ELECTRIC = { path: ["Scope 2", "Purchased energy", "Electricity"] };
 
-afterEach(() => setDemoAddedDocuments([], []));
+afterEach(() => {
+  setDemoAddedDocuments([], []);
+  resetDemoReplies();
+});
 
 describe("where a reply file can go (the demo's Supporting documents tree)", () => {
   const tree = buildTree(null);
@@ -98,7 +101,7 @@ describe("a request whose document was replaced follows its answer", () => {
       ],
       fixture.values("DOC-REQ-1", SEED_FILE)
     );
-    const threads = { "ASK-SEED-1": { ...SEED_THREADS["ASK-SEED-1"], answer: { fileName: SEED_FILE, documentId: "DOC-REQ-1" } } };
+    const threads = { "ASK-SEED-1": { messages: [], answer: { fileName: SEED_FILE, documentId: "DOC-REQ-1" } } };
     const docs = await demoTreeApi(() => ({ asks: [seedAsks[0]], threads })).api.load("documents");
     expect(requestTreeView({ documents: docs }).placement.get("ASK-SEED-1")).toBe("stationary:natural-gas");
     setDemoAddedDocuments([], []);
@@ -106,7 +109,7 @@ describe("a request whose document was replaced follows its answer", () => {
 });
 
 /** Requests on the demo tree, with the seeded client reply. */
-function setup(answer: { documentId: string; filed: boolean } = { documentId: "DOC-REQ-1", filed: true }, threads: RequestThreads = SEED_THREADS) {
+function setup(answer: { documentId: string; filed: boolean } = { documentId: "DOC-REQ-1", filed: true }, threads: RequestThreads = {}) {
   const saves: ReplyFileSave[] = [];
   const onResolve = vi.fn();
   const sources = { tree: buildTree(null) };
@@ -115,6 +118,8 @@ function setup(answer: { documentId: string; filed: boolean } = { documentId: "D
     return (
       <EvidenceRequests
         treeApi={demoTreeApi(() => ({ asks: seedAsks, threads: t })).api}
+        threadApi={demoThreadApi().api}
+        allowInternalNotes
         engagement={engagementConfig}
         asks={seedAsks}
         coverage={{ rules: [] }}
@@ -148,9 +153,7 @@ describe("reply file actions", () => {
   it("offers Preview, Download, Save to and Replace on a reply file, and not on the raised-on chip or a note's file", () => {
     setup(undefined, {
       "ASK-SEED-1": {
-        ...SEED_THREADS["ASK-SEED-1"],
         messages: [
-          ...SEED_THREADS["ASK-SEED-1"].messages,
           {
             id: "note",
             author: { name: "M. Osei", initials: "MO", role: "team", title: "Engagement Manager" },
@@ -184,7 +187,11 @@ describe("reply file actions", () => {
     expect(thread()).toHaveTextContent(`${SEED_FILE} saved to Scope 2 › Purchased energy › Electricity › Modesto Bottling by M. Osei`);
     // Saving leaves the status alone; closing is a person's choice.
     expect(document.querySelector('[data-thread-for="ASK-SEED-1"]')!.closest("tr")!.querySelector(".s1-req-state__label")).toHaveTextContent("Awaiting your review");
+    // Close request: one dialog, "What answered it" filled with the saved file.
     fireEvent.click(within(thread()).getByRole("button", { name: "Close request" }));
+    const close = screen.getByRole("dialog", { name: "Close request" });
+    expect(within(close).getByRole("textbox", { name: /What answered it/ })).toHaveValue(SEED_FILE);
+    fireEvent.click(within(close).getByRole("button", { name: "Close request" }));
     expect(onResolve).toHaveBeenCalledWith("ASK-SEED-1", { link: SEED_FILE, note: null });
   });
 

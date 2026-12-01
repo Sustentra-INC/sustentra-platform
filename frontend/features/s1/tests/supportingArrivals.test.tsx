@@ -21,7 +21,7 @@ import { manufacturerEvidence } from "../fixtures/evidence/manufacturerEvidence"
 import { REPLY_FILE_DOCUMENTS } from "../fixtures/requests/replyFileDocuments";
 import { bannerArrivals, markReplaced, requestArrivals, type RequestArrival } from "../requests/arrivals";
 import { saveTargets, suggestFolder } from "../requests/fileTargets";
-import { SEED_THREADS, type RequestThreads } from "../requests/threads";
+import type { RequestThreads } from "../requests/threads";
 import type { EvidenceItem } from "../types/evidence";
 import type { ReviewValue } from "../types/review";
 
@@ -33,13 +33,13 @@ const fixture = REPLY_FILE_DOCUMENTS[SEED_FILE];
 
 /** The seeded client reply, its file replacing scan_0417.pdf (live mode: not filed yet). */
 function replacedThreads(filed = true): RequestThreads {
-  const seed = SEED_THREADS["ASK-SEED-1"];
-  const fileId = seed.messages.flatMap((m) => m.files)[0].id;
+  // The demo's seeded client reply's file (the replies are the server's; the page keeps what was done with the file).
+  const fileId = "FILE-SEED-1";
   return {
     "ASK-SEED-1": {
-      ...seed,
+      messages: [],
       fileActions: {
-        [fileId]: { kind: "replaced", filed, documentId: NEW_ID, oldFile: "scan_0417.pdf", oldDocumentId: OLD_ID, path: MODESTO_ELECTRIC, at: "2025-09-17T10:20:00Z", by: "M. Osei" },
+        [fileId]: { kind: "replaced", filed, documentId: NEW_ID, fileName: SEED_FILE, oldFile: "scan_0417.pdf", oldDocumentId: OLD_ID, path: MODESTO_ELECTRIC, at: "2025-09-17T10:20:00Z", by: "M. Osei" },
       },
     },
   };

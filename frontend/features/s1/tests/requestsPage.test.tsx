@@ -10,7 +10,6 @@ import { EvidenceRequests } from "../components/EvidenceRequests";
 import { S1Chrome } from "../components/S1Chrome";
 import { engagementConfig } from "../fixtures/engagementConfig";
 import { seedAsks } from "../fixtures/requests/seedAsks";
-import { SEED_THREADS } from "../requests/threads";
 import type { Ask } from "../types/requests";
 import { demoTreeApi } from "./demoRequestTree";
 
@@ -38,7 +37,8 @@ describe("the Requests tree from the demo backend, in the contract's shape (S-05
   });
 
   it("files each request on one node, with its status, counts and the strip's tabCounts", async () => {
-    const { api } = demoTreeApi(() => ({ asks: seedAsks, threads: SEED_THREADS }));
+    // The demo backend's seeded client reply (with its PDF) is on ASK-SEED-1.
+    const { api } = demoTreeApi(() => ({ asks: seedAsks }));
     const docs = await api.load("documents");
     const view = requestTreeView({ documents: docs });
     expect(view.placement.get("ASK-SEED-2")).toBe("stationary:natural-gas");
@@ -138,8 +138,8 @@ describe("Requests page", () => {
     , SOON);
     expect(within(screen.getByRole("group", { name: "Show requests" })).getAllByRole("button").map((b) => b.textContent)).toEqual([
       "All",
-      "1awaiting client",
-      "0awaiting your review",
+      "0awaiting client",
+      "1awaiting your review",
       "0closed",
     ]);
     expect(screen.getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Move", "Request", "Status", "Replies", "Last activity", "Actions"]);
@@ -175,7 +175,7 @@ describe("Requests page", () => {
     it("narrows the rows with a filter and with search", async () => {
     setup();
     await loaded();
-    fireEvent.click(within(screen.getByRole("group", { name: "Show requests" })).getByRole("button", { name: /awaiting client/ }));
+    fireEvent.click(within(screen.getByRole("group", { name: "Show requests" })).getByRole("button", { name: /awaiting your review/ }));
     expect(requestRows().map((r) => r.textContent)).toEqual([expect.stringContaining("scan_0417.pdf")]);
     fireEvent.click(within(screen.getByRole("group", { name: "Show requests" })).getByRole("button", { name: "All" }));
     fireEvent.change(screen.getByLabelText("Search requests"), { target: { value: "kent_gas" } });

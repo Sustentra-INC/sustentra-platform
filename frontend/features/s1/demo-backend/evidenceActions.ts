@@ -9,7 +9,7 @@
 import type { EngagementConfig } from "../types/engagement";
 import type { EvidenceActivityItem, EvidenceFolderSetting, EvidenceLineSetting, FolderAnswer, LineAnswer, Placement } from "../api/evidenceTree";
 import type { DocumentDecision } from "../types/evidence";
-import { demoError } from "./index";
+import { demoError } from "./errors";
 import { BLOCK_SUMMARY, CATEGORIES, CATEGORY_SCOPE, SUPPORTING_UNASSIGNED, applyMoves, generalPlacement, buildModel, engagementNow, lineKey, newLineProblem, stampDemoLines, type Model } from "./linesModel";
 import { demoDecisions, saveDemoDecision, setDemoEngagement } from "./state";
 import type { DemoRoute } from "./types";

@@ -897,7 +897,7 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
               <span
                 class="s1-cr-checkfilter__n"
               >
-                1
+                0
               </span>
               awaiting client
             </button>
@@ -913,7 +913,7 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
               <span
                 class="s1-cr-checkfilter__n"
               >
-                0
+                1
               </span>
               awaiting your review
             </button>
@@ -2195,10 +2195,20 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
                         scan_0417.pdf
                       </button>
                        · M. Osei · Sep 14, 2025
+                       · 
+                      <span
+                        class="s1-reqtree-new"
+                      >
+                        <span
+                          aria-hidden="true"
+                          class="s1-cr-checkfilter__dot s1-cr-checkfilter__dot--progress"
+                        />
+                        New reply with file
+                      </span>
                       <span
                         class="s1-reqtree-inline"
                       >
-                         · Replies 1 · Sep 14, 2025
+                         · Replies 2 · 1 file · Sep 16, 2025
                       </span>
                     </span>
                   </div>
@@ -2209,10 +2219,10 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
                   class="s1-req-state"
                 >
                   <span
-                    class="s1-state s1-state--active s1-req-state__label"
+                    class="s1-state s1-state--open s1-req-state__label"
                     title="Request 1"
                   >
-                    Awaiting client
+                    Awaiting your review
                   </span>
                 </div>
               </td>
@@ -2220,14 +2230,14 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
                 class="s1-num s1-reqtree-c-replies"
               >
                 <span>
-                  1
+                  2 · 1 file
                 </span>
               </td>
               <td
                 class="s1-num s1-reqtree-c-last"
               >
                 <span>
-                  Sep 14, 2025
+                  Sep 16, 2025
                 </span>
               </td>
               <td

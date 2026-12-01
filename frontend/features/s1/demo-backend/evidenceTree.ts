@@ -13,7 +13,7 @@ import {
   type Model, type ModelLine, type ModelRecord,
 } from "./linesModel";
 import { DEMO_LOCKED_CATEGORIES } from "./recalcDataRollup";
-import { demoError } from "./index";
+import { demoError } from "./errors";
 import { largeFixtureSize, padTree } from "./largeFixture";
 import { demoDecisions, demoEngagement, saveDemoDecision } from "./state";
 import type { DemoRoute } from "./types";

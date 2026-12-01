@@ -5,7 +5,7 @@
  * backend today, a decision is recorded and shown but moves no total.
  */
 import type { LineTrace, TraceDecision, TraceSide, TraceSuggestion } from "../../api/calcTrace";
-import { demoError } from "..";
+import { demoError } from "../errors";
 import { engagementNow } from "../linesModel";
 import type { DemoRoute } from "../types";
 import { resetDemoCompanyRegions, setDemoCompanyRegion } from "./companyRegion";

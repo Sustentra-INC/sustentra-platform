@@ -47,7 +47,7 @@ export function requestArrivals(
       const own = byDoc.get(action.documentId) ?? [];
       const arrival: RequestArrival = {
         documentId: action.documentId,
-        fileName: names.get(fileId) ?? action.documentId,
+        fileName: action.fileName ?? names.get(fileId) ?? action.documentId,
         kind: action.kind,
         path: action.filed && action.path ? action.path : "Supporting documents",
         oldFile: action.oldFile ?? null,
@@ -100,7 +100,7 @@ export function markReplaced(values: ReviewValue[], threads: RequestThreads): Re
   for (const thread of Object.values(threads)) {
     const names = new Map([...(thread.requestFiles ?? []), ...thread.messages.flatMap((m) => m.files)].map((f) => [f.id, f.name]));
     for (const [fileId, action] of Object.entries(thread.fileActions ?? {})) {
-      if (action.oldDocumentId) by.set(action.oldDocumentId, names.get(fileId) ?? "a newer document");
+      if (action.oldDocumentId) by.set(action.oldDocumentId, action.fileName ?? names.get(fileId) ?? "a newer document");
     }
   }
   if (!by.size) return values;

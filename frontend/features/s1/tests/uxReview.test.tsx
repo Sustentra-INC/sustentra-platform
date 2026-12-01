@@ -164,7 +164,8 @@ describe("requests: a request's status on one line", () => {
     );
     const requested = seedAsks.find((a) => a.state === "requested")!;
     const row = screen.getByRole("button", { name: requested.source.itemLabel }).closest("tr") as HTMLElement;
-    expect(row.querySelector(".s1-req-state__label")?.textContent).toBe("Awaiting client");
+    // The demo's seeded client reply is the last word: the server's status is awaiting your review.
+    expect(row.querySelector(".s1-req-state__label")?.textContent).toBe("Awaiting your review");
     expect(row.querySelector(".s1-req-state__label")).toHaveAttribute("title", `Request ${requested.requestNumber}`);
     // No loose buttons: moving, Withdraw and History live in the menu; closing is in the open thread.
     expect(within(row).queryByRole("button", { name: "Resolve" })).toBeNull();

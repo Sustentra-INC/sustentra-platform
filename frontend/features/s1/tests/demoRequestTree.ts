@@ -1,7 +1,9 @@
 // The demo backend registers its routes from its index; load it before one of its modules.
 import { demoApi } from "../demo-backend";
 import { demoRequestTree, setDemoRequestLayout, setDemoRequests } from "../demo-backend/requestsTree";
-import type { RequestTreeApi } from "../components/EvidenceRequests";
+import { demoReplyFileUrl, demoThread, setDemoReplies } from "../demo-backend/requestThreads";
+import type { RequestThreadApi, RequestTreeApi } from "../components/EvidenceRequests";
+import type { Reply, ThreadResponse } from "../api/requestThreads";
 import type { DeletedCategory, RequestTreeResponse } from "../api/requestTree";
 import type { RequestTab } from "../requests/requestTree";
 import type { RequestThreads } from "../requests/threads";
@@ -33,3 +35,26 @@ export function demoTreeApi(read: () => { asks: Ask[]; threads?: RequestThreads 
   };
   return { api, calls, reset: () => setDemoRequestLayout(null) };
 }
+
+/** A request's thread answered by the demo backend's routes (the seeded client reply with its PDF to start). */
+export function demoThreadApi(engagementId = "ENG-CASCADE-2025") {
+  const one = (askId: string) => `/engagements/${engagementId}/requests/${askId}`;
+  const posts: { askId: string; body: string; files: string[]; key: string }[] = [];
+  const api: RequestThreadApi = {
+    load: (askId) => demoApi<ThreadResponse>(`${one(askId)}/thread`),
+    reply: (askId, body, files, key) => {
+      posts.push({ askId, body, files: files.map((f) => f.name), key });
+      const form = new FormData();
+      form.append("body", body);
+      for (const f of files) form.append("files", f, f.name);
+      return demoApi<Reply>(`${one(askId)}/replies`, { method: "POST", body: form, headers: { "Idempotency-Key": key } });
+    },
+    deleteReply: (askId, replyId) => demoApi<Reply>(`${one(askId)}/replies/${replyId}`, { method: "DELETE" }),
+    fileUrl: (_ask, _reply, fileId) => demoReplyFileUrl(fileId),
+    loadNow: (askId) => demoThread(engagementId, askId),
+  };
+  return { api, posts };
+}
+
+/** The demo's replies back to the seeded client reply. */
+export const resetDemoReplies = () => setDemoReplies(null);

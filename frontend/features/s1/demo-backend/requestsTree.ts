@@ -9,12 +9,13 @@
 import { ApiError } from "../../../lib/api";
 import type { DeletedCategory, RequestCategory, RequestTreeResponse, ServerStatus, StatusCounts, TreeNode, TreeRequest } from "../api/requestTree";
 import type { EvidenceTree, TreeDocRow } from "../api/evidenceTree";
-import { askStatus, REQUEST_TABS, type RequestTab } from "../requests/requestTree";
-import { lastActivity, newReply, replyCounts, type RequestThreads } from "../requests/threads";
+import { REQUEST_TABS, type RequestTab } from "../requests/requestTree";
+import type { RequestThreads } from "../requests/threads";
 import type { Ask } from "../types/requests";
 import { RESULT_BOXES } from "../utils/verificationTable";
 import { buildTree } from "./evidenceTree";
 import { demoMethodologyGroups } from "./methodology";
+import { repliesOf } from "./requestThreads";
 import type { DemoRoute } from "./types";
 
 export interface DemoRequestLayout {
@@ -31,6 +32,11 @@ let layout: DemoRequestLayout = { categories: [], moves: {} };
 export function setDemoRequests(next: Ask[], nextThreads: RequestThreads): void {
   asks = next;
   threads = nextThreads;
+}
+
+/** The app's requests, as the demo's thread routes read them. */
+export function demoAsks(): Ask[] {
+  return asks;
 }
 
 /** The demo's user categories and moves; a saved one is read back on start (one from before S-05 is dropped). */
@@ -148,24 +154,39 @@ function defaultNode(ask: Ask, built: Built, tree: EvidenceTree, homes: Map<stri
   return "root:documents";
 }
 
-function serverStatus(ask: Ask): ServerStatus {
-  if (ask.state === "withdrawn") return "closed";
-  if (ask.state === "not_yet_sent") return "draft";
-  const s = askStatus(ask, threads[ask.id]);
-  return s === "closed" ? "closed" : s === "awaiting_review" ? "awaiting_review" : "awaiting_client";
-}
-
+/**
+ * A request as the tree lists it, from its replies (as the server works it out): closed when resolved or withdrawn,
+ * draft when not yet sent, else awaiting your review when the latest reply (not deleted, not a system line) is the
+ * client's. Replies never change the request's own state.
+ */
 function summary(ask: Ask, key: string, fileName: string | null): TreeRequest {
-  const thread = threads[ask.id];
-  const visible = (thread?.messages ?? []).filter((m) => !m.internal && !m.system);
-  const last = visible[visible.length - 1];
+  const all = repliesOf(ask.id);
+  const live = all.filter((r) => !r.deleted && r.authorKind !== "system");
+  const last = live[live.length - 1];
+  const status: ServerStatus =
+    ask.state === "withdrawn" || ask.state === "resolved" ? "closed" : ask.state === "not_yet_sent" ? "draft" : last?.authorKind === "client" ? "awaiting_review" : "awaiting_client";
+  const times = [ask.raisedAt, ...ask.history.map((h) => h.at), ...all.map((r) => r.createdAt)];
   return {
     id: ask.id, title: ask.source.itemLabel, text: ask.whatIsNeeded, type: ask.type, state: ask.state,
     raisedBy: ask.raisedByName, raisedAt: ask.raisedAt, fileName, requestNumber: ask.requestNumber, category: key,
-    status: serverStatus(ask), replyCount: visible.length, fileCount: replyCounts(thread).files,
-    lastActivityAt: lastActivity(ask, thread), lastReplyKind: last ? (last.author.role === "client" ? "client" : "team") : null,
-    hasNewClientFile: Boolean(newReply(thread)?.files), origin: ask.source.origin, documentId: ask.source.documentId ?? null,
+    status, replyCount: live.length,
+    // A New request's own attachment (kept with the request) counts with the replies' files.
+    fileCount: live.reduce((n, r) => n + r.files.length, 0) + (threads[ask.id]?.requestFiles?.length ?? 0),
+    lastActivityAt: times.reduce((a, b) => (b > a ? b : a), ""),
+    lastReplyKind: last ? (last.authorKind === "client" ? "client" : "team") : null,
+    hasNewClientFile: last?.authorKind === "client" && last.files.length > 0,
+    origin: ask.source.origin, documentId: ask.source.documentId ?? null,
   };
+}
+
+/** One request as the thread route answers it (its node, status and counts). */
+export function demoTreeRequest(engagementId: string, askId: string): TreeRequest | null {
+  const { built } = build(engagementId);
+  for (const { node } of built.index.values()) {
+    const found = node.requests.find((r) => r.id === askId);
+    if (found) return found;
+  }
+  return null;
 }
 
 const emptyCounts = (): StatusCounts => ({ all: 0, draft: 0, awaiting_client: 0, awaiting_review: 0, closed: 0 });

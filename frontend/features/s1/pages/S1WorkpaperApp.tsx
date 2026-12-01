@@ -13,7 +13,7 @@ import {
   uploadDocumentWithProgress,
   userFacingApiError,
 } from "../api/s1Backend";
-import { ApiError } from "../../../lib/api";
+import { api, ApiError } from "../../../lib/api";
 import { isActiveRun, readFailureMessage, requestRead, type ProcessingRunView } from "../api/processingRuns";
 import { useProcessingRuns } from "../hooks/useProcessingRuns";
 import { useTeamDirectory } from "../hooks/useTeamDirectory";
@@ -61,7 +61,8 @@ import {
   DEMO_INVOICE_ID,
   DEMO_INVOICE_FILENAME,
 } from "../fixtures/demo/preparedInvoice";
-import { apiRequestTree, EvidenceRequests } from "../components/EvidenceRequests";
+import { apiRequestThreads, apiRequestTree, EvidenceRequests } from "../components/EvidenceRequests";
+import { DEMO_USER_ID, demoRepliesSnapshot, demoReplyFileUrl, demoThread, setDemoReplies } from "../demo-backend/requestThreads";
 import { VerificationResults } from "../components/VerificationResults";
 import { BackendVerificationResults } from "../components/BackendVerificationResults";
 import { BackendPageView } from "../components/BackendPageView";
@@ -161,7 +162,7 @@ import type { RequestSources, RequestTab } from "../requests/requestTree";
 import { SHOW_COVERAGE } from "../constants/features";
 import { awaitingReviewCount } from "../api/requestTree";
 import { demoRequestLayout, demoRequestTree, setDemoRequestLayout, setDemoRequests, type DemoRequestLayout } from "../demo-backend/requestsTree";
-import { SEED_THREADS, type RequestThreads } from "../requests/threads";
+import type { RequestThreads } from "../requests/threads";
 import { markReplaced, requestArrivals } from "../requests/arrivals";
 import type { NoteThreads } from "../notes/notes";
 import type { SignOffs } from "../signoff/signoffs";
@@ -374,15 +375,19 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   const [requestLayouts, setRequestLayouts] = useState<Record<string, DemoRequestLayout>>(
     () => (persisted?.requestLayouts as Record<string, DemoRequestLayout> | undefined) ?? {}
   );
+  // The demo's request replies (the demo backend keeps them), saved with its state the same way.
+  const [requestReplies, setRequestReplies] = useState<unknown>(() => persisted?.requestReplies ?? null);
   const demoLayoutRead = useRef(false);
   if (dataMode === "fixture" && !demoLayoutRead.current) {
     demoLayoutRead.current = true;
     setDemoRequestLayout(requestLayouts[engagement.engagementId]);
+    setDemoReplies(requestReplies);
   }
   // Request threads (W-05), per engagement. The demo starts with one client reply and saves them with its state.
   // TODO(backend): store request threads, see W-12. Live mode keeps them in this state only.
   const [requestThreads, setRequestThreads] = useState<Record<string, RequestThreads>>(
-    () => persisted?.requestThreads ?? (dataMode === "fixture" ? { [engagementConfig.engagementId]: SEED_THREADS } : {})
+    // What the page keeps per request (replies are the server's; the demo backend seeds the demo's client reply).
+    () => persisted?.requestThreads ?? {}
   );
   const threadsHere = useMemo(() => requestThreads[engagement.engagementId] ?? {}, [requestThreads, engagement.engagementId]);
   // Supporting documents' "arrived from requests" banner (W-08): the documents it was dismissed for.
@@ -406,7 +411,21 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
         : apiRequestTree(engagement.engagementId),
     [dataMode, engagement.engagementId]
   );
+  // A request's thread: the server's routes; the demo backend answers them, at once, with its own copy of each file.
+  const requestThreadApi = useMemo(
+    () =>
+      dataMode === "fixture"
+        ? {
+            ...apiRequestThreads(engagement.engagementId),
+            fileUrl: (_ask: string, _reply: string, fileId: string) => demoReplyFileUrl(fileId),
+            loadNow: (askId: string) => demoThread(engagement.engagementId, askId),
+          }
+        : apiRequestThreads(engagement.engagementId),
+    [dataMode, engagement.engagementId]
+  );
   const [awaitingReview, setAwaitingReview] = useState(0);
+  // Bumped after a reply, a move or a category change saved on Requests: the badge reads the tree again.
+  const [requestsChanged, setRequestsChanged] = useState(0);
   useEffect(() => {
     if (!engagement.engagementId) return;
     let live = true;
@@ -424,7 +443,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       live = false;
       window.clearTimeout(timer);
     };
-  }, [requestTreeApi, requests.asks, threadsHere, engagement.engagementId]);
+  }, [requestTreeApi, requests.asks, threadsHere, engagement.engagementId, requestsChanged]);
 
   // Findings and examination states are saved per engagement (backend mode). Requests are not:
   // the server's request actions keep them.
@@ -514,6 +533,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       findings: verification.findings,
       methodology,
       requestLayouts,
+      requestReplies,
       requestThreads,
       arrivalsDismissed,
       notes: noteThreads,
@@ -531,6 +551,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     verification.findings,
     methodology,
     requestLayouts,
+    requestReplies,
     requestThreads,
     arrivalsDismissed,
     noteThreads,
@@ -1381,7 +1402,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   }
 
   // Follow-up: a problem that came back becomes a new ask linked to the old one.
-  function raiseFollowUp(fromAsk: (typeof requests.asks)[number]) {
+  function raiseFollowUp(fromAsk: (typeof requests.asks)[number], category: string | null = null) {
     return requests.saveAsk({
       origin: fromAsk.source.origin,
       documentId: fromAsk.source.documentId ?? null,
@@ -1396,7 +1417,20 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       raisedByName: fromAsk.raisedByName,
       raisedByLogin: fromAsk.raisedByLogin,
       linkedFromAskId: fromAsk.id,
+      // The follow-up lands where the closed request sits.
+      ...(category ? { category } : {}),
     });
+  }
+
+  /** Close a request (POST .../resolve with what answered it and a note). The demo backend answers the same route,
+   *  then the demo's own store records it. */
+  async function resolveRequest(askId: string, resolution: { link?: string | null; note?: string | null }) {
+    if (dataMode !== "fixture") return requests.resolveAsk(askId, resolution);
+    await api(`/engagements/${encodeURIComponent(engagement.engagementId)}/requests/${encodeURIComponent(askId)}/resolve`, {
+      method: "POST",
+      body: { link: resolution.link ?? null, note: resolution.note ?? null },
+    });
+    requests.resolveAsk(askId, resolution);
   }
   const sessionUploadItems = sessionUploads
     .map((id) => evidenceItems.find((i) => i.documentId === id))
@@ -2038,17 +2072,22 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             onReviewRule={(rule) => openFirstReview(rule.awaitingDocumentIds)}
             sources={requestSources}
             treeApi={requestTreeApi}
+            threadApi={requestThreadApi}
+            myUserId={dataMode === "fixture" ? DEMO_USER_ID : (user?.id ?? null)}
+            allowInternalNotes={dataMode === "fixture"}
             onTreeChanged={() => {
-              if (dataMode === "fixture") setRequestLayouts((cur) => ({ ...cur, [engagement.engagementId]: demoRequestLayout() }));
+              setRequestsChanged((n) => n + 1);
+              if (dataMode !== "fixture") return;
+              setRequestLayouts((cur) => ({ ...cur, [engagement.engagementId]: demoRequestLayout() }));
+              setRequestReplies({ ...demoRepliesSnapshot() });
             }}
             threads={threadsHere}
             onThreadsChange={(next) => setRequestThreads((cur) => ({ ...cur, [engagement.engagementId]: next }))}
             keepFilesInBrowser={dataMode === "fixture"}
-            resolveWithNote={dataMode === "backend"}
             onSaveReplyFile={saveReplyFile}
             onSaveAsk={requests.saveAsk}
             onSend={(ids, lineNumbers) => andThen(requests.sendAsks(ids, lineNumbers), (sent) => sent.requestNumber)}
-            onResolve={requests.resolveAsk}
+            onResolve={resolveRequest}
             onWithdraw={requests.withdrawAsk}
             onEdit={requests.editAsk}
             onRaiseFollowUp={raiseFollowUp}
