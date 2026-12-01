@@ -2758,6 +2758,7 @@ exports[`request screens: fixture parity > draws the Add to requests window for 
                 aria-haspopup="listbox"
                 aria-labelledby="atr-type-label"
                 class="s1-dd__trigger"
+                data-value="replace_document"
                 type="button"
               >
                 <span
@@ -2806,6 +2807,7 @@ exports[`request screens: fixture parity > draws the Add to requests window for 
                 aria-haspopup="listbox"
                 aria-labelledby="atr-raisedby-label"
                 class="s1-dd__trigger"
+                data-value="mosei"
                 type="button"
               >
                 <span

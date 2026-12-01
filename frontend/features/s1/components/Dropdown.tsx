@@ -19,6 +19,8 @@ interface DropdownProps {
   onChange: (value: string) => void;
   options: DropdownOption[];
   labelId?: string;
+  /** The field's name when no visible label names it (a table cell, a toolbar). */
+  ariaLabel?: string;
   placeholder?: string;
   searchable?: boolean;
   disabled?: boolean;
@@ -35,6 +37,7 @@ export function Dropdown({
   onChange,
   options,
   labelId,
+  ariaLabel,
   placeholder = "Choose…",
   searchable = false,
   disabled = false,
@@ -199,6 +202,8 @@ export function Dropdown({
         aria-expanded={open}
         aria-controls={panelId}
         aria-labelledby={labelId}
+        aria-label={labelId ? undefined : ariaLabel}
+        data-value={value}
         disabled={disabled}
         onClick={() => (open ? close() : openPanel())}
         onKeyDown={handleTriggerKeyDown}
@@ -227,6 +232,7 @@ export function Dropdown({
               className="s1-dd__panel"
               role="listbox"
               aria-labelledby={labelId}
+              aria-label={labelId ? undefined : ariaLabel}
               style={{
                 top: place.top,
                 left: place.left,
@@ -261,6 +267,7 @@ export function Dropdown({
                       .filter(Boolean)
                       .join(" ")}
                     role="option"
+                    data-value={opt.value}
                     aria-selected={opt.value === value}
                     aria-disabled={opt.disabled}
                     onClick={() => pick(opt)}

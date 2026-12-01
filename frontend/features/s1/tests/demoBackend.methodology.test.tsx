@@ -14,6 +14,7 @@ import { rowAction } from "./methodologyMenu";
 import { BackendMethodologyReview } from "../components/BackendMethodologyReview";
 import { manufacturerEvidence } from "../fixtures/evidence/manufacturerEvidence";
 import type { MethodologyRecord } from "../api/methodologyReview";
+import { choose, optionsOf, shownIn } from "./dropdown";
 
 const BASE = "/engagements/ENG-CASCADE-2025/methodology-review";
 const row = (label: string) => screen.getAllByText(label).map((e) => e.closest("li, tbody")).find(Boolean) as HTMLElement;
@@ -91,12 +92,12 @@ describe("the demo backend's methodology review", () => {
   });
   it("rows Claude has not looked at read Not checked yet, then Not detected after a prefill that found nothing for them", async () => {
     await open();
-    const biogenic = () => within(row("Indirect Biogenic")).getByRole("combobox") as HTMLSelectElement;
-    expect(biogenic().selectedOptions[0].textContent).toBe("Choose…");
+    const biogenic = () => within(row("Indirect Biogenic")).getByRole("button", { name: /^Choose: / });
+    expect(shownIn(biogenic())).toBe("Choose…");
     expect(document.body.textContent).not.toContain("Not set");
     expect((await get()).fields.filter((f) => !(f as unknown as { shown: boolean }).shown).map((f) => (f as unknown as { field_id: string }).field_id).sort()).toEqual(["boundary:acquisitions", "boundary:leased_space", "calculation:estimation", "calculation:source_records", "scope2:instruments"]);
     await prefillViaUi();
-    expect(biogenic().selectedOptions[0].textContent).toBe("Not detected"); // still undecided
+    expect(shownIn(biogenic())).toBe("Not detected"); // still undecided
     expect(within(row("Consolidation approach")).getByText("Suggested by Sustentra's AI")).toBeTruthy();
   });
 
@@ -136,16 +137,13 @@ describe("the demo backend's methodology review", () => {
   });
   describe("acquisitions and leased space (only if the company has a value)", () => {
     const addItem = (label: string) =>
-      fireEvent.change(screen.getByRole("combobox", { name: "Add an item" }), {
-        target: { value: label === "Acquisitions and divestitures" ? "boundary:acquisitions" : "boundary:leased_space" },
-      });
+      choose(screen.getByRole("button", { name: "Add an item" }), label === "Acquisitions and divestitures" ? "boundary:acquisitions" : "boundary:leased_space");
 
     it("are hidden on a fresh engagement and offered under Add an item", async () => {
       await open();
       expect(screen.queryByText("Acquisitions and divestitures", { selector: "span" })).toBeNull();
-      const add = screen.getByRole("combobox", { name: "Add an item" });
-      expect(within(add).getByRole("option", { name: "Acquisitions and divestitures" })).toBeTruthy();
-      expect(within(add).getByRole("option", { name: "Treatment of leased space" })).toBeTruthy();
+      const add = screen.getByRole("button", { name: "Add an item" });
+      expect(optionsOf(add).map((o) => o.label)).toEqual(expect.arrayContaining(["Acquisitions and divestitures", "Treatment of leased space"]));
     });
 
     it("Add an item shows the row, it stays after a reload, and it reads Not detected once a run found nothing", async () => {
@@ -164,7 +162,7 @@ describe("the demo backend's methodology review", () => {
       await prefillViaUi();
       expect(within(row("Treatment of leased space")).getByText("Suggested by Sustentra's AI")).toBeTruthy();
       expect(screen.queryByText("Acquisitions and divestitures", { selector: "span" })).toBeNull();
-      expect(within(screen.getByRole("combobox", { name: "Add an item" })).queryByRole("option", { name: "Treatment of leased space" })).toBeNull();
+      expect(optionsOf(screen.getByRole("button", { name: "Add an item" })).map((o) => o.label)).not.toContain("Treatment of leased space");
     });
 
     it("saves an edit with non-ASCII text and refuses one over 2,000 characters", async () => {
@@ -216,7 +214,7 @@ describe("the demo backend's methodology review", () => {
     it("is hidden on a fresh engagement and offered under Add an item", async () => {
       await open();
       expect(screen.queryByText(LABEL, { selector: "span" })).toBeNull();
-      expect(within(screen.getByRole("combobox", { name: "Add an item" })).getByRole("option", { name: LABEL })).toBeTruthy();
+      expect(optionsOf(screen.getByRole("button", { name: "Add an item" })).map((o) => o.label)).toContain(LABEL);
     });
 
     it("a prefill shows the entries with a quote and a link each", async () => {
@@ -232,7 +230,7 @@ describe("the demo backend's methodology review", () => {
 
     it("adds, edits and removes entries in the editor, with non-ASCII text, and can empty the list", async () => {
       await open();
-      fireEvent.change(screen.getByRole("combobox", { name: "Add an item" }), { target: { value: EST } });
+      choose(screen.getByRole("button", { name: "Add an item" }), EST);
       await waitFor(() => expect(within(row(LABEL)).getByText("Not checked yet")).toBeTruthy());
       rowAction(row(LABEL), "Edit", `${LABEL}`);
       fireEvent.click(screen.getByRole("button", { name: "Add entry" }));
@@ -295,7 +293,7 @@ describe("the demo backend's methodology review", () => {
 
     it("selects and deselects options with the company's wording, None stands alone, and free additions work", async () => {
       await open();
-      fireEvent.change(screen.getByRole("combobox", { name: "Add an item" }), { target: { value: "calculation:source_records" } });
+      choose(screen.getByRole("button", { name: "Add an item" }), "calculation:source_records");
       await waitFor(() => expect(within(row(RECORDS)).getByText("Not checked yet")).toBeTruthy());
       rowAction(row(RECORDS), "Edit", `${RECORDS}`);
       fireEvent.click(screen.getByRole("checkbox", { name: `Meter readings: ${RECORDS}` }));
@@ -337,7 +335,7 @@ describe("the demo backend's methodology review", () => {
 
     it("the editor refuses to save nothing, refuses a free None, and a free option that is a listed one selects it", async () => {
       await open();
-      fireEvent.change(screen.getByRole("combobox", { name: "Add an item" }), { target: { value: "calculation:source_records" } });
+      choose(screen.getByRole("button", { name: "Add an item" }), "calculation:source_records");
       await waitFor(() => expect(within(row(RECORDS)).getByText("Not checked yet")).toBeTruthy());
       rowAction(row(RECORDS), "Edit", `${RECORDS}`);
       fireEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -385,16 +383,17 @@ describe("the demo backend's methodology review", () => {
     it("are all shown on a fresh engagement, never hidden, and read Not mentioned", async () => {
       await open();
       for (const name of ["CO₂", "CH₄", "N₂O", "HFCs", "PFCs", "SF₆", "NF₃"]) expect(within(row(name)).getByText("Not mentioned")).toBeTruthy();
-      const add = screen.queryByRole("combobox", { name: "Add an item" });
-      for (const label of GAS_LABELS) expect(add ? within(add).queryByRole("option", { name: label }) : null).toBeNull();
+      const add = screen.queryByRole("button", { name: "Add an item" });
+      const offered = add ? optionsOf(add).map((o) => o.label) : [];
+      for (const label of GAS_LABELS) expect(offered).not.toContain(label);
     });
 
     it("a gas row has its own three choices, and a reviewer can save Not mentioned", async () => {
       await open();
       rowAction(row("PFCs"), "Edit", "Gas: PFCs");
-      const choices = within(screen.getByLabelText("Value: Gas: PFCs")).getAllByRole("option").map((o) => o.textContent);
+      const choices = optionsOf(screen.getByLabelText("Value: Gas: PFCs")).map((o) => o.label);
       expect(choices).toEqual(["Choose", "Included", "Declared absent", "Not mentioned"]);
-      fireEvent.change(screen.getByLabelText("Value: Gas: PFCs"), { target: { value: "Not mentioned" } });
+      choose(screen.getByLabelText("Value: Gas: PFCs"), "Not mentioned");
       fireEvent.click(screen.getByRole("button", { name: "Save" }));
       await waitFor(() => expect(within(row("PFCs")).getByText("Not mentioned")).toBeTruthy());
     });
