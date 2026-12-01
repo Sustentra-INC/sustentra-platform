@@ -1106,7 +1106,7 @@ export function CalculationPanels({
                     </span>
                   </span>
                 </button>
-                <NoteButton target={{ screen: "verification", key: `panel:${panel.id}` }} name={panel.title} />
+                <NoteButton target={{ type: "verification_block", key: panel.id }} name={panel.title} />
               </div>
             )}
             {open ? (
@@ -1165,7 +1165,7 @@ export function CalculationPanels({
                                 )}
                               </td>
                               <td className="s1-cp-notes-col">
-                                <NoteButton target={{ screen: "verification", key: `line:${line.key}` }} name={`${line.level2} · ${line.label}`} />
+                                <NoteButton target={{ type: "calc_line", key: line.key }} name={`${line.level2} · ${line.label}`} />
                               </td>
                             </tr>
                             {isOpen ? (

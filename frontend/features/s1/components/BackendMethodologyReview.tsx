@@ -710,7 +710,7 @@ export function FieldRow({
           ) : null}
           {entries.length ? <ActionMenu label={`More actions: ${def.label}`} entries={entries} isOpen={menuOpen} onOpenChange={setMenuOpen} /> : null}
           <span className="s1-mb-notes">
-            <NoteButton target={{ screen: "methodology", key: `field:${def.fieldId}` }} name={groupLabel ? `${groupLabel} › ${def.label}` : def.label} />
+            <NoteButton target={{ type: "methodology_field", key: def.fieldId }} name={groupLabel ? `${groupLabel} › ${def.label}` : def.label} />
           </span>
         </span>
       ) : null;
@@ -1421,7 +1421,7 @@ export function BackendMethodologyReview({
                         </button>
                       ) : null}
                       <span className="s1-mr-card__notes">
-                        <NoteButton target={{ screen: "methodology", key: `group:${group}` }} name={label} />
+                        <NoteButton target={{ type: "methodology_section", key: group }} name={label} />
                       </span>
                     </div>
                     {acceptingAll === group && toAccept.length ? (

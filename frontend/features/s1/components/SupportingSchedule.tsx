@@ -1,5 +1,6 @@
 "use client";
 
+import { NoteButton } from "./Notes";
 import { cloneElement, Fragment, isValidElement, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
 
 import { useWindowedRows } from "../hooks/useWindowedRows";
@@ -197,6 +198,8 @@ export function SupportingSchedule({ engagementId, lineKey, onBack, backLabel = 
               Assign to…
             </button>
           ) : null}
+          {/* Internal notes on this calculation line: the same thread as its row on Verification. */}
+          <NoteButton target={{ type: "calc_line", key: line.key }} name={line.label.toLowerCase().includes(line.level2_label.toLowerCase()) ? line.label : `${line.label} · ${line.level2_label}`} />
           {schedule.calculated === false ? (
             <p id="s1-sch-notcalc" className="s1-muted s1-sch-notcalc">
               {schedule.calculation_blocked

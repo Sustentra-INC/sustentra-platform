@@ -6144,6 +6144,8 @@ button.s1-sch-bar:focus-visible { outline: var(--focus-ring); outline-offset: va
 .s1-notepop__textline { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); }
 .s1-notepop__add { display: flex; flex-direction: column; align-items: flex-end; gap: var(--sp-2); }
 .s1-notepop__text { width: 100%; resize: vertical; }
+.s1-notepop__versions { display: flex; flex-direction: column; gap: var(--sp-1-5); margin: 0; padding: var(--sp-2) var(--sp-2-5); list-style: none; border-radius: var(--r-card-sm); background: var(--sf-sunken); font-size: var(--text-sm); }
+.s1-notepop__versions li { display: flex; flex-direction: column; gap: var(--sp-half); }
 .s1-notepop__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); font-size: var(--text-sm); }
 
 /* Reviewer sign-off (W-10): "Review", then the green "Reviewed by …" pill and its cancel. */

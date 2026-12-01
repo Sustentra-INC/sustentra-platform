@@ -383,7 +383,7 @@ function BoxPanel({
           </span>
         </button>
         {box.key !== "biogenic" ? <SignOffControl target={`verification:box:${box.key}`} name={box.title} compact /> : null}
-        <NoteButton target={{ screen: "verification", key: `box:${box.key}` }} name={box.title} />
+        <NoteButton target={{ type: "verification_block", key: box.key }} name={box.title} />
       </div>
       {open ? (
         <div className="s1-vw-box__body" id={bodyId}>
@@ -710,7 +710,7 @@ function GasPanel({ rows }: { rows: GasResultRow[] }) {
             </span>
           </span>
         </button>
-        <NoteButton target={{ screen: "verification", key: "box:gases" }} name="By gas" />
+        <NoteButton target={{ type: "verification_block", key: "gases" }} name="By gas" />
       </div>
       {open ? (
         <div className="s1-vw-box__body" id="s1-vw-box-gases">

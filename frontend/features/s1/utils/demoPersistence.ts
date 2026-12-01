@@ -20,7 +20,6 @@ import type { RequestThreads } from "../requests/threads";
 
 const KEY = "sustentra-demo-v1";
 
-import type { NoteThreads } from "../notes/notes";
 import type { SignOffs } from "../signoff/signoffs";
 
 export interface DemoSnapshot {
@@ -44,9 +43,8 @@ export interface DemoSnapshot {
   requestReplies?: unknown;
   /** Request replies and notes, per engagement (W-05). Absent in older snapshots: the demo seed applies. */
   requestThreads?: Record<string, RequestThreads>;
-  /** Documents from requests whose Supporting documents banner was dismissed, per engagement (W-08). */
-  /** Internal notes on Methodology review and Verification, per engagement (W-09). */
-  notes?: Record<string, NoteThreads>;
+  /** Internal notes (W-09): the demo backend's comments, every engagement's. */
+  comments?: unknown;
   /** Reviewer sign-offs with their history, per engagement (W-10). */
   signOffs?: Record<string, SignOffs>;
 }

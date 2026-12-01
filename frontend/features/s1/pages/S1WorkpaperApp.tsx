@@ -165,7 +165,8 @@ import { awaitingReviewCount } from "../api/requestTree";
 import { demoRequestLayout, demoRequestTree, setDemoRequestLayout, setDemoRequests, type DemoRequestLayout } from "../demo-backend/requestsTree";
 import type { RequestThreads } from "../requests/threads";
 import { dismissArrivals, getArrivals, type ArrivalsResponse } from "../api/arrivals";
-import type { NoteThreads } from "../notes/notes";
+import { addComment, commentSummary, commentVersions, deleteComment, editComment, listComments, summaryKey } from "../api/comments";
+import { demoCommentsSnapshot, setDemoComments } from "../demo-backend/comments";
 import type { SignOffs } from "../signoff/signoffs";
 import { SignOffContext, type SignOffContextValue } from "../components/SignOff";
 import { NotesContext, type NotesContextValue } from "../components/Notes";
@@ -388,11 +389,14 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   );
   // The demo's request replies (the demo backend keeps them), saved with its state the same way.
   const [requestReplies, setRequestReplies] = useState<unknown>(() => persisted?.requestReplies ?? null);
+  // The demo's internal notes (the demo backend keeps them, comments-and-signoff.md), saved with its state the same way.
+  const [demoComments, setDemoCommentsCopy] = useState<unknown>(() => persisted?.comments ?? null);
   const demoLayoutRead = useRef(false);
   if (dataMode === "fixture" && !demoLayoutRead.current) {
     demoLayoutRead.current = true;
     setDemoRequestLayout(requestLayouts[engagement.engagementId]);
     setDemoReplies(requestReplies);
+    setDemoComments(demoComments);
   }
   // Request threads (W-05), per engagement. The demo starts with one client reply and saves them with its state.
   // TODO(backend): store request threads, see W-12. Live mode keeps them in this state only.
@@ -401,9 +405,10 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     () => persisted?.requestThreads ?? {}
   );
   const threadsHere = useMemo(() => requestThreads[engagement.engagementId] ?? {}, [requestThreads, engagement.engagementId]);
-  // Internal notes on Methodology review and Verification (W-09), per engagement. The demo saves them with its state.
-  // TODO(backend): store notes with their history per target, see W-12. Live mode keeps them in this state only.
-  const [noteThreads, setNoteThreads] = useState<Record<string, NoteThreads>>(() => persisted?.notes ?? {});
+  // Internal notes (W-09) are the server's (comments API): the badge counts from one summary read per screen, read
+  // again after any note change.
+  const [noteCounts, setNoteCounts] = useState<ReadonlyMap<string, number>>(new Map());
+  const [notesChanged, setNotesChanged] = useState(0);
   // Reviewer sign-offs (W-10), per engagement, with their history. The demo saves them with its state.
   // TODO(backend): store reviewer sign-offs with their history, see W-12. Live mode keeps them in this state only.
   const [signOffs, setSignOffs] = useState<Record<string, SignOffs>>(() => persisted?.signOffs ?? {});
@@ -552,7 +557,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       requestLayouts,
       requestReplies,
       requestThreads,
-      notes: noteThreads,
+      comments: demoComments,
       signOffs,
     });
   }, [
@@ -569,7 +574,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     requestLayouts,
     requestReplies,
     requestThreads,
-    noteThreads,
+    demoComments,
     signOffs,
   ]);
 
@@ -1857,6 +1862,36 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     };
   }, [dataMode, engagement.engagementId, arrivalsKey, evidenceSignature]);
   // The banner: read when Supporting documents opens, and again after a save, replace, accept or finished read.
+  // The comment routes for this engagement; the demo backend answers them in the demo.
+  const notesApi = useMemo(() => {
+    const id = engagement.engagementId;
+    return {
+      list: (t: Parameters<typeof listComments>[1]) => listComments(id, t),
+      add: (t: Parameters<typeof addComment>[1], body: string) => addComment(id, t, body),
+      edit: (commentId: string, body: string) => editComment(id, commentId, body),
+      remove: (commentId: string) => deleteComment(id, commentId),
+      versions: (commentId: string) => commentVersions(id, commentId),
+    };
+  }, [engagement.engagementId]);
+  // Note badges: one summary read when a screen with note icons opens, and again after any note change.
+  const notesScreen = activeView.name === "methodology" || activeView.name === "results" || activeView.name === "schedule";
+  useEffect(() => {
+    if (!notesScreen || !engagement.engagementId) return;
+    let live = true;
+    const id = engagement.engagementId;
+    commentSummary(id)
+      .then(({ items }) => {
+        if (live && stillOpen(id)) setNoteCounts(new Map(items.map((i) => [summaryKey(i), i.count])));
+      })
+      .catch((error: unknown) => {
+        if (live) handleSessionEnded(error);
+      });
+    return () => {
+      live = false;
+    };
+    // handleSessionEnded and stillOpen change every render; the summary loads when these change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [notesScreen, engagement.engagementId, notesChanged]);
   const evidenceOpen = activeView.name === "evidence";
   useEffect(() => {
     if (!evidenceOpen || !engagement.engagementId || (dataMode !== "fixture" && dataMode !== "backend")) return;
@@ -1963,18 +1998,23 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
         }
       : engagement;
 
-  // The signed-in person writes the notes, and edits or deletes only their own.
+  // The signed-in person, as the sign-off names them.
   const noteAuthorMember = (engagementForUser.engagementTeam ?? []).find((m) => m.login === engagementForUser.signedInLogin);
   const noteAuthorName = noteAuthorMember?.name ?? engagementForUser.signedInName ?? (dataMode === "fixture" ? DEMO_ACTOR : undefined) ?? "You";
   const notesContext: NotesContextValue = {
-    threads: noteThreads[engagement.engagementId] ?? {},
-    me: { name: noteAuthorName, initials: noteAuthorMember?.initials || personInitials(noteAuthorName), login: engagementForUser.signedInLogin },
-    onChange: (update) =>
-      setNoteThreads((cur) => ({ ...cur, [engagement.engagementId]: update(cur[engagement.engagementId] ?? {}) })),
+    api: notesApi,
+    counts: noteCounts,
+    // The demo user writes the demo's notes; live, the server's user id and role decide Edit (author) and Delete
+    // (author or org admin).
+    me: dataMode === "fixture" ? { userId: DEMO_USER_ID, isAdmin: false } : { userId: user?.id ?? null, isAdmin: user?.role === "org_admin" },
+    onChanged: () => {
+      setNotesChanged((n) => n + 1);
+      if (dataMode === "fixture") setDemoCommentsCopy([...demoCommentsSnapshot()]);
+    },
   };
   const signOffContext: SignOffContextValue = {
     signOffs: signOffs[engagement.engagementId] ?? {},
-    me: { name: notesContext.me.name, initials: notesContext.me.initials },
+    me: { name: noteAuthorName, initials: noteAuthorMember?.initials || personInitials(noteAuthorName) },
     onChange: (update) => setSignOffs((cur) => ({ ...cur, [engagement.engagementId]: update(cur[engagement.engagementId] ?? {}) })),
   };
 
