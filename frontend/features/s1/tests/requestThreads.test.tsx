@@ -113,8 +113,8 @@ describe("Requests: the open request", () => {
     const scan = row("scan_0417.pdf");
     expect(scan.querySelector(".s1-req-state__label")).toHaveTextContent("Awaiting your review");
     expect(scan).toHaveTextContent("New reply with file");
-    // The server's replyCount: replies only (the request itself is not one); its files.
-    expect(scan.querySelector(".s1-reqtree-c-replies")).toHaveTextContent("1 · 1 file");
+    // Claire's count: the server's replyCount + 1 (the request itself); its files.
+    expect(scan.querySelector(".s1-reqtree-c-replies")).toHaveTextContent("2 · 1 file");
   });
 
   it("opens in place with the request, the client's reply and its file, and reads the reply", () => {
@@ -158,7 +158,7 @@ describe("Requests: the open request", () => {
     expect(last()[SCAN.id].messages.at(-1)).toMatchObject({ internal: true, text: "Check it against July." });
     expect(row("scan_0417.pdf").querySelector(".s1-req-state__label")).toHaveTextContent("Awaiting your review");
     // An internal note is not a reply the client sees.
-    expect(row("scan_0417.pdf").querySelector(".s1-reqtree-c-replies")).toHaveTextContent("1 · 1 file");
+    expect(row("scan_0417.pdf").querySelector(".s1-reqtree-c-replies")).toHaveTextContent("2 · 1 file");
   });
 
   it("sends a reply with a file: the client is waited on again and Replies counts it", () => {
@@ -173,7 +173,7 @@ describe("Requests: the open request", () => {
     expect(t.getByRole("button", { name: /Send reply/ })).toBeEnabled();
     reply("scan_0417.pdf", "Thanks Dana. Could you send July too?");
     expect(row("scan_0417.pdf").querySelector(".s1-req-state__label")).toHaveTextContent("Awaiting client");
-    expect(row("scan_0417.pdf").querySelector(".s1-reqtree-c-replies")).toHaveTextContent("2 · 2 files");
+    expect(row("scan_0417.pdf").querySelector(".s1-reqtree-c-replies")).toHaveTextContent("3 · 2 files");
     expect(within(thread("scan_0417.pdf")).getByRole("button", { name: "Download july_bill.pdf" })).toBeInTheDocument();
   });
 

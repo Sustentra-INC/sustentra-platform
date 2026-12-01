@@ -41,7 +41,6 @@ import {
   closedBy,
   EMPTY_THREAD,
   fileMeta,
-  lastActivity,
   newReply,
   replyCounts,
   type FileAction,
@@ -589,7 +588,8 @@ function RequestsView({
     const open = openThread === ask.id;
     // Replies, files and "New reply with file" are the server's.
     const row = serverRow(ask);
-    const counts = row ? { replies: row.replyCount, files: row.fileCount } : replyCounts(thread);
+    // Claire's Replies count includes the request itself: the server's replyCount + 1 (a fresh request shows 1).
+    const counts = row ? { replies: row.replyCount + 1, files: row.fileCount } : replyCounts(thread);
     const replies = `${counts.replies}${counts.files ? ` · ${counts.files} ${counts.files === 1 ? "file" : "files"}` : ""}`;
     const fresh = row ? (row.hasNewClientFile ? { files: true } : row.lastReplyKind === "client" && newReply(thread) ? { files: false } : null) : newReply(thread);
     const toggleThread = () => {
@@ -638,7 +638,8 @@ function RequestsView({
         separator: true,
       },
     ];
-    const last = lastActivity(ask, thread);
+    // The server's latest activity on the request.
+    const last = row?.lastActivityAt ?? ask.raisedAt;
     const rows: ReactNode[] = [
       <tr
         key={ask.id}
@@ -720,6 +721,7 @@ function RequestsView({
                 )}
                 {` · ${ask.raisedByName} · ${shortDate(ask.raisedAt)}`}
                 {ask.linkedFromAskId ? " · Follow-up" : ""}
+                {ask.state === "withdrawn" ? " · Withdrawn" : ""}
                 {fresh ? (
                   <>
                     {" · "}

@@ -160,7 +160,19 @@ describe("Requests page", () => {
     expect(groups.slice(0, 2)).toEqual(["Summary documents and workbook", "Uncategorised"]);
   });
 
-  it("narrows the rows with a filter and with search", async () => {
+  it("counts the request itself in Replies, says Withdrawn, and shows the server's last activity", async () => {
+    const withdrawn = ask({ id: "ASK-W", state: "withdrawn", whatIsNeeded: "Old ask", source: { ...seedAsks[1].source, documentId: "DOC-PARTIAL" } });
+    setup([...seedAsks, withdrawn]);
+    await loaded();
+    const kent = requestRows().find((r) => r.textContent?.includes("kent_gas_sep_2025.pdf · Kent Cannery"))!;
+    // A fresh request: the server's replyCount is 0, Claire's column shows 1.
+    expect(kent.querySelector(".s1-reqtree-c-replies")).toHaveTextContent(/^1$/);
+    const old = requestRows().find((r) => r.textContent?.includes("Old ask"))!;
+    expect(old.querySelector(".s1-req-state__label")).toHaveTextContent("Closed");
+    expect(old).toHaveTextContent("· Withdrawn");
+  });
+
+    it("narrows the rows with a filter and with search", async () => {
     setup();
     await loaded();
     fireEvent.click(within(screen.getByRole("group", { name: "Show requests" })).getByRole("button", { name: /awaiting client/ }));

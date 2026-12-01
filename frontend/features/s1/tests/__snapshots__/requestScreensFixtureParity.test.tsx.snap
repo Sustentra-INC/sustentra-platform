@@ -1468,7 +1468,7 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
                       <span
                         class="s1-reqtree-inline"
                       >
-                         · Replies 0 · Sep 15, 2025
+                         · Replies 1 · Sep 15, 2025
                       </span>
                     </span>
                   </div>
@@ -1489,7 +1489,7 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
                 class="s1-num s1-reqtree-c-replies"
               >
                 <span>
-                  0
+                  1
                 </span>
               </td>
               <td
@@ -2198,7 +2198,7 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
                       <span
                         class="s1-reqtree-inline"
                       >
-                         · Replies 0 · Sep 14, 2025
+                         · Replies 1 · Sep 14, 2025
                       </span>
                     </span>
                   </div>
@@ -2220,7 +2220,7 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
                 class="s1-num s1-reqtree-c-replies"
               >
                 <span>
-                  0
+                  1
                 </span>
               </td>
               <td
