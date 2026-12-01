@@ -88,3 +88,15 @@ describe("Setup team picker", () => {
     expect(onPick).not.toHaveBeenCalled();
   });
 });
+
+describe("who may invite (S-02 follow-up)", () => {
+  it("offers Invite only to an org admin: the directory says so by role", async () => {
+    const { renderHook } = await import("@testing-library/react");
+    const { useTeamDirectory } = await import("../hooks/useTeamDirectory");
+    for (const [role, can] of [["org_admin", true], ["org_member", false], ["provider_admin", false], [undefined, false]] as const) {
+      const { result, unmount } = renderHook(() => useTeamDirectory("org-1", role));
+      expect(result.current?.canInvite).toBe(can);
+      unmount();
+    }
+  });
+});

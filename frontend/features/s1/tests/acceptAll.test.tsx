@@ -133,6 +133,25 @@ describe("Accept all on its own endpoints", () => {
     expect(log.filter((e) => e.kind === "review").map((e) => `${e.who} ${e.what}`)).toEqual(["M. Osei accepted 3 values in bill.pdf (Accept all)"]);
   });
 
+  it("counts the cards on screen: one reading feeding two data points is one, while the POST still sends would_accept", async () => {
+    // Two candidates with the same figure from the same spot: one card in the list.
+    const twins = valuesOf([
+      { ...candidate("activity_quantity", "12400"), candidate_id: "q1" },
+      { ...candidate("activity_quantity", "12400"), candidate_id: "q2" },
+      candidate("supplier_name", "Meridian"),
+    ]);
+    const api: Api = {
+      preview: vi.fn().mockResolvedValue(previewOf(["q1", "q2", "supplier_name"])),
+      accept: vi.fn().mockResolvedValue({ accepted: 3, accepted_fields: ["q1", "q2", "supplier_name"], skipped: [], document_id: "DOC-1" }),
+    };
+    render(<Screen initial={twins} api={api} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Accept all (2)" }));
+    const dialog = screen.getByRole("dialog", { name: "Accept 2 values?" });
+    expect(within(dialog).getAllByRole("listitem")).toHaveLength(2);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Accept 2 values" }));
+    await waitFor(() => expect(api.accept).toHaveBeenCalledWith("DOC-1", 3));
+  });
+
   it("is hidden when would_accept is 0, and the look-first line goes to the first skipped value", async () => {
     const api: Api = {
       preview: vi.fn().mockResolvedValue(previewOf([], [{ field: "supplier_name", reason: "flagged" }, { field: "account_number", reason: "already_decided" }])),

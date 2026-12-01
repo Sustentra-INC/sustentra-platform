@@ -524,6 +524,26 @@ export function ExtractionReview({
   }
 
   /**
+   * A preview as the list shows it: its fields as the value cards on screen (one reading feeding several data points
+   * is one card), so "Accept all (N)" and "M values need a look first" count what the reviewer sees. The server still
+   * gets would_accept as expected_count. Should no field match a card here, the server's number shows.
+   */
+  function previewCards(documentId: string, preview: AcceptAllPreview) {
+    const take = valueCards(valuesNamed(documentId, preview.fields));
+    const lookSkips = preview.skipped.filter((x) => NEEDS_A_LOOK.has(x.reason));
+    const look = valueCards(valuesNamed(documentId, lookSkips.map((x) => x.field)));
+    const reasonOf = new Map(lookSkips.map((x) => [x.field, x.reason]));
+    return {
+      take,
+      count: preview.would_accept ? take.length || preview.would_accept : 0,
+      look,
+      lookCount: look.length || lookSkips.length,
+      /** Each look card's reason (its first value's), for the reasons line. */
+      lookReasons: look.length ? look.map((c) => reasonOf.get(candidateIdOf(c[0])) ?? "flagged") : lookSkips.map((x) => x.reason),
+    };
+  }
+
+  /**
    * Accept all on one document: one POST with the preview's count, once every decision still saving is saved. The
    * server accepts each value exactly as a single Accept, and the page records the same on the values it names.
    * `count_changed`: the preview again, and the confirm again with the new number. `busy_try_again`: once more after
@@ -546,7 +566,7 @@ export function ExtractionReview({
         const card = new Map(valueCards(taken).flatMap((c) => c.map((x) => [x.id, c[0].id] as const)));
         onValuesChange((cur) => cur.map((x) => (card.has(x.id) ? accepted(x, now, { id: batchId, card: card.get(x.id)! }) : x)));
       }
-      flash(`Accepted ${valuesWord(result.accepted)} from this document`);
+      flash(`Accepted ${valuesWord(taken.length ? valueCards(taken).length : result.accepted)} from this document`);
       onAcceptedAll?.(documentId);
       await loadPreview(documentId);
     } catch (error) {
@@ -554,7 +574,7 @@ export function ExtractionReview({
       if (code === "count_changed") {
         const preview = await loadPreview(documentId);
         if (preview && preview.would_accept > 0) {
-          setChangedNote(ACCEPT_ALL.changed(valuesWord(preview.would_accept)));
+          setChangedNote(ACCEPT_ALL.changed(valuesWord(previewCards(documentId, preview).count)));
           setConfirmAll(documentId);
         }
       } else if (code === "busy_try_again" && !retried) {
@@ -1007,12 +1027,11 @@ export function ExtractionReview({
                         );
                       }
                       const { preview } = state;
-                      const look = preview.skipped.filter((x) => NEEDS_A_LOOK.has(x.reason));
-                      if (!preview.would_accept && !look.length) return null;
-                      const lookValues = valuesNamed(docId, look.map((x) => x.field));
+                      const { count, look, lookCount, lookReasons } = previewCards(docId, preview);
+                      if (!count && !lookCount) return null;
                       return (
                         <span className="s1-xr-acceptall">
-                          {preview.would_accept ? (
+                          {count ? (
                             <button
                               className="s1-button s1-button--compact"
                               type="button"
@@ -1023,19 +1042,19 @@ export function ExtractionReview({
                                 setConfirmAll(docId);
                               }}
                             >
-                              {`Accept all (${preview.would_accept})`}
+                              {`Accept all (${count})`}
                             </button>
                           ) : null}
-                          {look.length ? (
+                          {lookCount ? (
                             <button
                               className="s1-linklike s1-xr-acceptall__look"
                               type="button"
-                              onClick={() => (lookValues[0] ? focusValue(lookValues[0]) : undefined)}
+                              onClick={() => (look[0] ? focusValue(look[0][0]) : undefined)}
                             >
-                              {look.length} {look.length === 1 ? "value needs" : "values need"} a look first
+                              {lookCount} {lookCount === 1 ? "value needs" : "values need"} a look first
                             </button>
                           ) : null}
-                          {look.length ? <span className="s1-muted s1-xr-skipnote">{leftFor(look, lookValues)}</span> : null}
+                          {lookCount ? <span className="s1-muted s1-xr-skipnote">{leftFor(lookReasons, look.flat())}</span> : null}
                           {state.busy ? (
                             <span className="s1-muted s1-xr-skipnote">
                               {ACCEPT_ALL.busy}{" "}
@@ -1120,12 +1139,13 @@ export function ExtractionReview({
         const state = confirmAll ? previews[confirmAll] : undefined;
         if (!confirmAll || state?.kind !== "ready") return null;
         const { preview } = state;
+        const cards = previewCards(confirmAll, preview);
         return (
           <AcceptAllDialog
             fileName={items.find((x) => x.documentId === confirmAll)?.filename ?? "this document"}
-            count={preview.would_accept}
-            listed={valueCards(valuesNamed(confirmAll, preview.fields))}
-            needLook={preview.skipped.filter((x) => NEEDS_A_LOOK.has(x.reason)).length}
+            count={cards.count}
+            listed={cards.take}
+            needLook={cards.lookCount}
             changed={changedNote}
             returnFocusTo={acceptAllReturn}
             onCancel={() => {
@@ -1551,9 +1571,9 @@ const valuesWord = (n: number) => `${n} ${n === 1 ? "value" : "values"}`;
 
 /** "Left for you: 2 with a warning (unit unclear), 1 suggested by Sustentra's AI.": the preview's reasons, with the
  *  reading's own warning words beside "with a warning". */
-function leftFor(look: { field: string; reason: string }[], values: ReviewValue[]): string {
+function leftFor(reasons: string[], values: ReviewValue[]): string {
   const counts = new Map<string, number>();
-  for (const x of look) counts.set(x.reason, (counts.get(x.reason) ?? 0) + 1);
+  for (const reason of reasons) counts.set(reason, (counts.get(reason) ?? 0) + 1);
   const words = warningWords(values.flatMap((v) => v.warnings ?? []));
   const parts = [...counts].map(([reason, n]) => {
     const said = `${n} ${ACCEPT_ALL.reasons[reason] ?? reason}`;
@@ -1574,7 +1594,7 @@ function AcceptAllDialog({
   onConfirm,
 }: {
   fileName: string;
-  /** The preview's would_accept. */
+  /** The value cards Accept all takes (the preview's fields, as the list shows them). */
   count: number;
   /** The values the preview's fields name, as cards. */
   listed: ReviewValue[][];
