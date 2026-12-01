@@ -559,7 +559,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
           <>
             {/* A category not in scope has no calculation to review. */}
             {locked ? null : <button
-              className="s1-et-review-btn"
+              className="s1-button s1-button--icon"
               type="button"
               aria-label={`Open data point review for ${lineTitle(line)}`}
               title="Open data point review"
@@ -621,7 +621,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
       >
         {l2.lines.map((n) => lineNode(n, category.locked))}
         {props.writesEnabled && !filtered ? (
-          <button className="s1-et-add" type="button" onClick={() => setDialog({ kind: "newLine", scope, category: category.category, level2: l2 })}>
+          <button className="s1-linklike s1-et-add" type="button" onClick={() => setDialog({ kind: "newLine", scope, category: category.category, level2: l2 })}>
             <Plus aria-hidden /> New calculation line in {l2.label}
           </button>
         ) : null}
@@ -647,7 +647,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
         {category.level2s.map((l2) => level2Node(scope.scope, category, l2))}
         {generalNode(scope, category)}
         {props.writesEnabled && !filtered ? (
-          <button className="s1-et-add" type="button" onClick={() => setDialog({ kind: "newFuel", scope: scope.scope, scopeLabel: scope.label, category })}>
+          <button className="s1-linklike s1-et-add" type="button" onClick={() => setDialog({ kind: "newFuel", scope: scope.scope, scopeLabel: scope.label, category })}>
             <Plus aria-hidden /> New fuel
           </button>
         ) : null}
@@ -834,7 +834,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
         >
           {summaryBody()}
           {foldersOn && props.writesEnabled && !filtered ? (
-            <button className="s1-et-add" type="button" onClick={() => setDialog({ kind: "newFolder" })}>
+            <button className="s1-linklike s1-et-add" type="button" onClick={() => setDialog({ kind: "newFolder" })}>
               <Plus aria-hidden /> New folder
             </button>
           ) : null}
@@ -1413,34 +1413,18 @@ function MoveDialog({
       </p>
       <label className="s1-modal__field">
         <span>Move to</span>
-        <select value={to} disabled={confirming || busy} onChange={(e) => setTo(e.target.value)} aria-label="Move to">
-          <option value="">Choose where it goes</option>
-          <optgroup label="Blocks">
-            {blocks.map((b) => (
-              <option key={b.key} value={b.key}>
-                {b.label}
-              </option>
-            ))}
-          </optgroup>
-          {generals.length ? (
-            <optgroup label="General folders">
-              {generals.map((g) => (
-                <option key={g.key} value={g.key}>
-                  {g.label}
-                </option>
-              ))}
-            </optgroup>
-          ) : null}
-          {groups.map(([name, lines]) => (
-            <optgroup key={name} label={name}>
-              {lines.map((l) => (
-                <option key={l.key} value={l.key}>
-                  {lineTitle(l)}
-                </option>
-              ))}
-            </optgroup>
-          ))}
-        </select>
+        <Dropdown
+          ariaLabel="Move to"
+          value={to}
+          disabled={confirming || busy}
+          onChange={setTo}
+          options={[
+            { value: "", label: "Choose where it goes" },
+            ...blocks.map((b) => ({ value: b.key, label: b.label, group: "Blocks" })),
+            ...generals.map((g) => ({ value: g.key, label: g.label, group: "General folders" })),
+            ...groups.flatMap(([name, lines]) => lines.map((l) => ({ value: l.key, label: lineTitle(l), group: name }))),
+          ]}
+        />
       </label>
       {warning ? (
         <p className="s1-modal__note" role="status">
@@ -1513,16 +1497,16 @@ function FolderMoveDialog({
     <Dialog title="Move to folder…" onClose={onCancel} closeDisabled={busy}>
       <label className="s1-modal__field">
         <span>Move {doc.file_name} to</span>
-        <select value={to} disabled={busy} onChange={(e) => setTo(e.target.value)} aria-label="Folder">
-          <option value="">Top of Summary documents and workbook</option>
-          {[...folders]
-            .sort((a, b) => a.name.localeCompare(b.name))
-            .map((f) => (
-              <option key={f.folder_id} value={f.folder_id}>
-                {f.name}
-              </option>
-            ))}
-        </select>
+        <Dropdown
+          ariaLabel="Folder"
+          value={to}
+          disabled={busy}
+          onChange={setTo}
+          options={[
+            { value: "", label: "Top of Summary documents and workbook" },
+            ...[...folders].sort((a, b) => a.name.localeCompare(b.name)).map((f) => ({ value: f.folder_id, label: f.name })),
+          ]}
+        />
       </label>
       {error ? (
         <p className="s1-modal__note" role="alert">
@@ -1609,25 +1593,23 @@ function NewLineDialog({
       {isFuel ? (
         <label className="s1-modal__field">
           <span>Fuel name</span>
-          <input className="s1-inline-input" value={fuel} placeholder="e.g. Fuel oil" onChange={(e) => setFuel(e.target.value)} />
+          <input className="s1-input" value={fuel} placeholder="e.g. Fuel oil" onChange={(e) => setFuel(e.target.value)} />
         </label>
       ) : null}
       {company ? null : (
         <label className="s1-modal__field">
           <span>{mobile ? "Vehicle group" : "Facility"}</span>
-          <select value={anchor} onChange={(e) => setAnchor(e.target.value)} aria-label={mobile ? "Vehicle group" : "Facility"}>
-            <option value="">Choose one</option>
-            {anchors.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.label}
-              </option>
-            ))}
-          </select>
+          <Dropdown
+            ariaLabel={mobile ? "Vehicle group" : "Facility"}
+            value={anchor}
+            onChange={setAnchor}
+            options={[{ value: "", label: "Choose one" }, ...anchors.map((a) => ({ value: a.id, label: a.label }))]}
+          />
         </label>
       )}
       <label className="s1-modal__field">
         <span>Line name <span className="s1-optional">Optional</span></span>
-        <input className="s1-inline-input" value={name} placeholder={chosen?.label ?? ""} onChange={(e) => setName(e.target.value)} />
+        <input className="s1-input" value={name} placeholder={chosen?.label ?? ""} onChange={(e) => setName(e.target.value)} />
       </label>
       {exists ? (
         <p className="s1-modal__note" role="alert">
@@ -1702,7 +1684,7 @@ function TextDialog({
       <label className="s1-modal__field">
         <span>{label}</span>
         <input
-          className="s1-inline-input"
+          className="s1-input"
           value={value}
           maxLength={maxLength}
           aria-invalid={problem ? true : undefined}

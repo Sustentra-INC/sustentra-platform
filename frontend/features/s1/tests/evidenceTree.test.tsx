@@ -27,6 +27,7 @@ import { resultsViewForLine, scheduleViewForLine } from "../pages/lineLinks";
 import { engagementConfig } from "../fixtures/engagementConfig";
 import { manufacturerEvidence } from "../fixtures/evidence/manufacturerEvidence";
 import type { EngagementConfig } from "../types";
+import { choose as pickOption, optionsOf } from "./dropdown";
 
 const ENG = "eng-1";
 const TREE_PATH = `/engagements/${ENG}/evidence-tree`;
@@ -267,7 +268,7 @@ describe("the Evidence tree", () => {
     fireEvent.click(within(row).getByRole("button", { name: "Actions for feb.pdf" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: "Move to…" }));
     const dialog = screen.getByRole("dialog", { name: "Move to…" });
-    fireEvent.change(within(dialog).getByLabelText("Move to"), { target: { value: PLANT.key } });
+    pickOption(within(dialog).getByLabelText("Move to"), PLANT.key);
     fireEvent.click(within(dialog).getByRole("button", { name: "Move" }));
     expect(screen.getByRole("alert")).toHaveTextContent("4 values move from Natural gas · Kent to Natural gas · Plant 2. Both lines' calculations change.");
     expect(onMovePlacement).not.toHaveBeenCalled();
@@ -292,8 +293,8 @@ describe("the Evidence tree", () => {
     fireEvent.click(screen.getByRole("button", { name: "Actions for scan-001.pdf" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: "Move to…" }));
     const dialog = screen.getByRole("dialog", { name: "Move to…" });
-    expect(within(dialog).getByRole("option", { name: "Scope 1 › Stationary combustion › Other stationary" })).toHaveValue("stationary:general");
-    fireEvent.change(within(dialog).getByLabelText("Move to"), { target: { value: "stationary:general" } });
+    expect(optionsOf(within(dialog).getByLabelText("Move to"))).toContainEqual(expect.objectContaining({ value: "stationary:general", label: "Scope 1 › Stationary combustion › Other stationary" }));
+    pickOption(within(dialog).getByLabelText("Move to"), "stationary:general");
     fireEvent.click(within(dialog).getByRole("button", { name: "Move" }));
     await waitFor(() => expect(onMovePlacement).toHaveBeenCalledWith("scan", { from: "block:unassigned", to: "stationary:general" }));
   });
@@ -328,7 +329,7 @@ describe("the Evidence tree", () => {
     fireEvent.click(screen.getByRole("button", { name: "Actions for scan-001.pdf" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: "Move to…" }));
     const dialog = screen.getByRole("dialog", { name: "Move to…" });
-    fireEvent.change(within(dialog).getByLabelText("Move to"), { target: { value: "supporting:unassigned" } });
+    pickOption(within(dialog).getByLabelText("Move to"), "supporting:unassigned");
     fireEvent.click(within(dialog).getByRole("button", { name: "Move" }));
     await waitFor(() => expect(onMovePlacement).toHaveBeenCalledWith("scan", { from: "block:unassigned", to: "supporting:unassigned" }));
   });
@@ -339,7 +340,7 @@ describe("the Evidence tree", () => {
     await expandAll();
     fireEvent.click(screen.getByRole("button", { name: "New calculation line in Natural gas" }));
     const dialog = screen.getByRole("dialog", { name: "New calculation line in Natural gas" });
-    fireEvent.change(within(dialog).getByLabelText("Facility"), { target: { value: "FAC-NW03" } });
+    pickOption(within(dialog).getByLabelText("Facility"), "FAC-NW03");
     fireEvent.click(within(dialog).getByRole("button", { name: "Add line" }));
     await waitFor(() =>
       expect(onCreateLine).toHaveBeenCalledWith({
@@ -354,7 +355,7 @@ describe("the Evidence tree", () => {
     await expandAll();
     fireEvent.click(screen.getByRole("button", { name: "New calculation line in Natural gas" }));
     const dialog = screen.getByRole("dialog", { name: "New calculation line in Natural gas" });
-    fireEvent.change(within(dialog).getByLabelText("Facility"), { target: { value: "FAC-NW03" } });
+    pickOption(within(dialog).getByLabelText("Facility"), "FAC-NW03");
     fireEvent.click(within(dialog).getByRole("button", { name: "Add line" }));
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("The system already creates this line.");
   });
@@ -464,7 +465,7 @@ describe("the Evidence tree", () => {
     expect(dialog.textContent).not.toContain(DEAD);
     // Where it sits now is not offered as a destination.
     expect(within(dialog).queryByRole("option", { name: "Unassigned supporting evidence" })).toBeNull();
-    fireEvent.change(within(dialog).getByLabelText("Move to"), { target: { value: KENT.key } });
+    pickOption(within(dialog).getByLabelText("Move to"), KENT.key);
     fireEvent.click(within(dialog).getByRole("button", { name: "Move" }));
     expect(screen.getByRole("alert")).toHaveTextContent("4 values move to Natural gas · Kent. Its calculation changes.");
     fireEvent.click(within(dialog).getByRole("button", { name: "Confirm move" }));
@@ -485,7 +486,7 @@ describe("the Evidence tree", () => {
     fireEvent.click(screen.getByRole("button", { name: "New fuel" }));
     const dialog = screen.getByRole("dialog", { name: "New fuel" });
     fireEvent.change(within(dialog).getByLabelText("Fuel name"), { target: { value: "Biodiesel" } });
-    fireEvent.change(within(dialog).getByLabelText("Vehicle group"), { target: { value: "vg-fleet-a" } });
+    pickOption(within(dialog).getByLabelText("Vehicle group"), "vg-fleet-a");
     fireEvent.click(within(dialog).getByRole("button", { name: "Add fuel" }));
     await waitFor(() =>
       expect(onCreateLine).toHaveBeenCalledWith({
@@ -800,7 +801,7 @@ describe("the move confirm says what changes", () => {
     fireEvent.click(await screen.findByRole("menuitem", { name: "Move to…" }));
     return screen.getByRole("dialog", { name: "Move to…" });
   }
-  const choose = (dialog: HTMLElement, to: string) => fireEvent.change(within(dialog).getByLabelText("Move to"), { target: { value: to } });
+  const choose = (dialog: HTMLElement, to: string) => pickOption(within(dialog).getByLabelText("Move to"), to);
 
   it("counts one value in the singular and names the one line that changes", async () => {
     const one: TreeData = JSON.parse(JSON.stringify(TREE));
@@ -988,7 +989,7 @@ describe("the move confirm says what changes", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Move" }));
     expect(screen.getByRole("alert")).toHaveTextContent("4 values move from Natural gas · Kent to Natural gas · Plant 2.");
     // The line it is already on is not offered, so a document is never put twice on one line.
-    const options = Array.from((within(dialog).getByLabelText("Move to") as HTMLSelectElement).options).map((o) => o.value);
+    const options = optionsOf(within(dialog).getByLabelText("Move to")).map((o) => o.value);
     expect(options).not.toContain(KENT.key);
   });
 
@@ -1893,14 +1894,14 @@ describe("Block 1 folders", () => {
     fireEvent.click(screen.getByRole("button", { name: "Actions for Facility list.xlsx" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: "Move to folder…" }));
     let dialog = screen.getByRole("dialog");
-    fireEvent.change(within(dialog).getByLabelText("Folder"), { target: { value: "fld-2" } });
+    pickOption(within(dialog).getByLabelText("Folder"), "fld-2");
     fireEvent.click(within(dialog).getByRole("button", { name: "Move" }));
     await waitFor(() => expect(props.onSetDocumentFolder).toHaveBeenCalledWith("loose", "fld-2"));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     fireEvent.click(screen.getByRole("button", { name: "Actions for GHG workbook.xlsx" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: "Move to folder…" }));
     dialog = screen.getByRole("dialog");
-    fireEvent.change(within(dialog).getByLabelText("Folder"), { target: { value: "" } });
+    pickOption(within(dialog).getByLabelText("Folder"), "");
     fireEvent.click(within(dialog).getByRole("button", { name: "Move" }));
     await waitFor(() => expect(props.onSetDocumentFolder).toHaveBeenCalledWith("workbook", null));
   });

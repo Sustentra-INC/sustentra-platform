@@ -30,6 +30,7 @@ import type { AskDraft } from "../requests/requestsStore";
 import type { ArrivalsResponse } from "../api/arrivals";
 import { waitingFromRequest, type RequestRows, type TreeDocRow } from "../api/evidenceTree";
 import { ArrivalAction, ArrivalBanner, ArrivalMeta, NewDot, SupersededMeta, valuesText } from "./RequestArrivals";
+import { Dropdown } from "./Dropdown";
 
 /**
  * Evidence Workspace (screen 2), built to the 09/16 revision. One table, one
@@ -699,16 +700,15 @@ export function EvidenceWorkspace({
                                           <span>
                                             Mark {item.filename} as {relateFor.kind === "duplicate" ? "a duplicate of" : "superseding"}
                                           </span>
-                                          <select value={relateTarget} onChange={(e) => setRelateTarget(e.target.value)}>
-                                            <option value="">Choose a file</option>
-                                            {items
-                                              .filter((i) => i.documentId !== item.documentId && i.disposition === "active")
-                                              .map((i) => (
-                                                <option key={i.documentId} value={i.documentId}>
-                                                  {i.filename}
-                                                </option>
-                                              ))}
-                                          </select>
+                                          <Dropdown
+                                            ariaLabel={`Mark ${item.filename} as ${relateFor.kind === "duplicate" ? "a duplicate of" : "superseding"}`}
+                                            value={relateTarget}
+                                            onChange={setRelateTarget}
+                                            options={[
+                                              { value: "", label: "Choose a file" },
+                                              ...items.filter((i) => i.documentId !== item.documentId && i.disposition === "active").map((i) => ({ value: i.documentId, label: i.filename })),
+                                            ]}
+                                          />
                                         </label>
                                         <button className="s1-button s1-button--pri" type="button" disabled={!relateTarget}
                                           onClick={saveRelationship}>
@@ -879,6 +879,9 @@ function FacilityTab({ label, n, on, onClick }: { label: string; n: number; on: 
 
 /* =============================== row =============================== */
 
+/** A request's state as a status pill's tone. */
+const ASK_ROLE: Record<string, string> = { not_yet_sent: "open", requested: "active", resolved: "resolved", withdrawn: "na" };
+
 function WorkspaceRow(props: {
   item: EvidenceItem;
   /** A from-request document with values waiting (W-08): its tree row (fromRequest, valuesToAccept). */
@@ -937,12 +940,12 @@ function WorkspaceRow(props: {
               {props.arrival ? <ArrivalMeta from={props.arrival.fromRequest} /> : null}
               {period ? <span>{period}</span> : null}
               {notes.length ? (
-                <button className="s1-ws-marker" type="button" onClick={props.onToggleExpand} title={notes[notes.length - 1].text}>
+                <button className="s1-chip s1-ws-marker" type="button" onClick={props.onToggleExpand} title={notes[notes.length - 1].text}>
                   <StickyNote aria-hidden /> {notes.length} {notes.length === 1 ? "note" : "notes"}
                 </button>
               ) : null}
               {ask ? (
-                <button className={`s1-ws-marker s1-ws-marker--${ask.state}`} type="button" onClick={props.onOpenRequests}>
+                <button className={`s1-state s1-state--${ASK_ROLE[ask.state] ?? "na"} s1-ws-marker`} type="button" onClick={props.onOpenRequests}>
                   <Send aria-hidden /> {askLabel(ask)}
                 </button>
               ) : null}
@@ -954,21 +957,13 @@ function WorkspaceRow(props: {
       {/* Facility: the picker sits inline while it is not known */}
       <td>
         {props.writesEnabled && (props.editing === "facility" || item.facilityState === "unresolved") ? (
-          <select
-            className="s1-inline-input s1-select"
-            defaultValue={item.facilityId ?? ""}
-            aria-label="Set facility"
-            onChange={(e) => props.onSetFacility(item.documentId, e.target.value)}
-          >
-            <option value="" disabled>
-              Choose facility
-            </option>
-            {engagement.facilities.map((f) => (
-              <option key={f.facilityId} value={f.facilityId}>
-                {f.name}
-              </option>
-            ))}
-          </select>
+          <Dropdown
+            ariaLabel="Set facility"
+            value={item.facilityId ?? ""}
+            placeholder="Choose facility"
+            onChange={(next) => props.onSetFacility(item.documentId, next)}
+            options={engagement.facilities.map((f) => ({ value: f.facilityId, label: f.name }))}
+          />
         ) : (
           <FacilityCell item={item} />
         )}
@@ -981,21 +976,13 @@ function WorkspaceRow(props: {
           item.detectedType == null ||
           (!item.typeConfirmed && (item.typeReviewBand === "needs_review" || item.typeReviewBand === "cannot_determine"))) ? (
           <div className="s1-ws-setcell">
-            <select
-              className="s1-inline-input s1-select"
-              defaultValue={item.detectedType ?? ""}
-              aria-label="Set document type"
-              onChange={(e) => props.onSetType(item.documentId, e.target.value)}
-            >
-              <option value="" disabled>
-                Choose type
-              </option>
-              {props.typeOptions.map((t) => (
-                <option key={t} value={t}>
-                  {t}
-                </option>
-              ))}
-            </select>
+            <Dropdown
+              ariaLabel="Set document type"
+              value={item.detectedType ?? ""}
+              placeholder="Choose type"
+              onChange={(next) => props.onSetType(item.documentId, next)}
+              options={props.typeOptions.map((t) => ({ value: t, label: t }))}
+            />
             {item.detectedType != null && !item.typeConfirmed ? (
               <button
                 className="s1-linklike s1-ws-confirm"
@@ -1151,7 +1138,7 @@ function NoteEditor({
   return (
     <div className="s1-ws-noteedit">
       <input
-        className="s1-inline-input"
+        className="s1-input"
         value={draft}
         autoFocus
         aria-label={`Note on ${filename}`}

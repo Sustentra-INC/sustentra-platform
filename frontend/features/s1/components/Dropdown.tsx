@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
 import { IconCheck, IconChevronDown, IconSearch } from "./icons";
@@ -10,6 +10,8 @@ export interface DropdownOption {
   label: string;
   description?: string;
   disabled?: boolean;
+  /** A heading the menu shows above the first option of each group (options of a group sit together). */
+  group?: string;
   /** Drawn before the label, in the menu and in the field (a person's avatar). Decorative: the label names it. */
   leading?: ReactNode;
 }
@@ -256,8 +258,13 @@ export function Dropdown({
               ) : null}
               <div className="s1-dd__list">
                 {filtered.map((opt, i) => (
+                  <Fragment key={opt.value}>
+                  {opt.group && opt.group !== filtered[i - 1]?.group ? (
+                    <div className="s1-dd__group" role="presentation">
+                      {opt.group}
+                    </div>
+                  ) : null}
                   <div
-                    key={opt.value}
                     className={[
                       "s1-dd__option",
                       opt.value === value ? "is-selected" : "",
@@ -284,6 +291,7 @@ export function Dropdown({
                       <IconCheck size={16} className="s1-dd__check" aria-hidden />
                     ) : null}
                   </div>
+                  </Fragment>
                 ))}
                 {filtered.length === 0 ? (
                   <div className="s1-dd__empty">No matches</div>

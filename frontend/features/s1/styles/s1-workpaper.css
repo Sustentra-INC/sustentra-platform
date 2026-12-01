@@ -251,8 +251,7 @@
 }
 
 .s1-toolbar select,
-.s1-toolbar input,
-.s1-inline-input {
+.s1-toolbar input {
   border: var(--border-strong);
   border-radius: var(--r-md);
   background: var(--sf-card);
@@ -265,8 +264,7 @@
 }
 
 .s1-toolbar select:hover,
-.s1-toolbar input:hover,
-.s1-inline-input:hover {
+.s1-toolbar input:hover {
   border-color: color-mix(in srgb, var(--line-strong) 88%, var(--ink) 12%);
 }
 
@@ -1451,7 +1449,6 @@ select:focus-visible,
 /* The note field above its actions, so a narrow Notes column never squeezes "Save" to one letter per line. */
 .s1-ws-confirm { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1) var(--sp-2); }
 .s1-ws-note-edit { display: flex; flex-direction: column; align-items: stretch; gap: var(--sp-1); min-width: 8rem; }
-.s1-ws-note-edit .s1-inline-input { width: 100%; min-width: 0; box-sizing: border-box; }
 .s1-ws-note-edit__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); }
 .s1-ws-note-edit__actions > * { white-space: nowrap; }
 
@@ -1495,9 +1492,6 @@ select:focus-visible,
   font: inherit; font-size: var(--text-sm); color: var(--ink);
   background: var(--sf-page); border: var(--border-hairline); border-radius: var(--radius-input);
   padding: var(--sp-2);
-}
-.s1-modal__field .s1-inline-input {
-  height: var(--input-h-md); border-radius: var(--r-card-sm); padding: 0 var(--sp-3-5);
 }
 .s1-modal__note { font-size: var(--text-sm); margin: 0; }
 .s1-modal .s1-modal__actions { display: flex; justify-content: flex-end; gap: var(--sp-2); }
@@ -1856,7 +1850,6 @@ select:focus-visible,
 .s1-xr-edit__field { display: flex; flex-direction: column; gap: 0.15rem; font-size: var(--text-sm); color: var(--ink-3); flex: 1 1 7rem; min-width: 0; }
 .s1-xr-edit__field--unit { flex: 0 1 6rem; }
 .s1-xr-edit__field--reason { flex: 1 1 14rem; }
-.s1-xr-edit__field input { font: inherit; font-size: var(--text-sm); color: var(--ink); background: var(--sf-page); border: var(--border-hairline); border-radius: var(--radius-input); padding: var(--sp-1) var(--sp-2); min-width: 0; width: 100%; box-sizing: border-box; }
 .s1-xr-edit__actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
 .s1-xr-doc { flex-wrap: wrap; }
 .s1-xr-scope { white-space: nowrap; }
@@ -2027,10 +2020,10 @@ input:focus-visible, select:focus-visible, textarea:focus-visible {
 .s1-ws-note-line { font-size: var(--text-sm); color: var(--ink); }
 
 /* ---- Inputs & dropdowns: clean, accent focus ---- */
-.s1-inline-input, .s1-setup-field input, .s1-setup-field select, .s1-vr-table select {
+.s1-setup-field input, .s1-setup-field select, .s1-vr-table select {
   border-radius: var(--r-md); border: var(--border-strong); background: var(--sf-card);
 }
-.s1-inline-input:focus-visible, .s1-setup-field input:focus-visible, .s1-setup-field select:focus-visible {
+.s1-setup-field input:focus-visible, .s1-setup-field select:focus-visible {
   outline: var(--focus-ring); outline-offset: var(--focus-offset);
 }
 
@@ -2077,7 +2070,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible {
 /* ===================================================================
    Clean dropdowns (Facility / Type / selects): custom chevron, accent focus.
    ========================================================================== */
-.s1-select, select.s1-inline-input {
+.s1-select {
   appearance: none; -webkit-appearance: none;
   padding: var(--sp-2) var(--sp-5) var(--sp-2) var(--sp-3);
   background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238A897F' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='m6 9 6 6 6-6'/></svg>");
@@ -3872,20 +3865,13 @@ html, body { margin: 0; padding: 0; }
 }
 .s1-ws-gr__body .s1-ws-table .s1-button--icon[aria-expanded="true"] { background: var(--accent-softer); }
 .s1-ws-docmeta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3); margin-top: var(--sp-half); font-size: var(--text-sm); color: var(--ink-2); }
-.s1-ws-marker {
-  display: inline-flex; align-items: center; gap: var(--sp-1); padding: 0 var(--sp-2); font: inherit; font-size: var(--text-sm);
-  border: var(--hairline-width) solid var(--line); border-radius: var(--state-chip-radius); background: var(--sf-card); color: var(--ink-2); cursor: pointer;
-  transition: border-color 0.15s ease, color 0.15s ease;
-}
-.s1-ws-marker:hover { border-color: var(--accent-line); color: var(--accent-strong); }
-.s1-ws-marker svg { width: 0.75rem; height: 0.75rem; }
-.s1-ws-marker--not_yet_sent { border-color: var(--state-open-line); color: var(--state-open-fg); background: var(--state-open-bg); }
-.s1-ws-marker--requested { border-color: var(--state-active-line); color: var(--state-active-fg); background: var(--state-active-bg); }
-.s1-ws-marker--resolved { border-color: var(--state-resolved-line); color: var(--state-resolved-fg); background: var(--state-resolved-bg); }
+/* A row marker that opens something (notes, the request): the shared chip or status pill, as a button. */
+.s1-ws-marker { display: inline-flex; align-items: center; gap: var(--sp-1); cursor: pointer; font: inherit; font-size: var(--text-sm); }
+.s1-ws-marker svg { width: var(--sp-3); height: var(--sp-3); }
 .s1-ws-confirm { font-size: var(--text-sm); margin-top: var(--sp-1); }
 .s1-ws-issues { margin-top: var(--sp-1); font-size: var(--text-sm); color: var(--state-open-fg); display: flex; flex-direction: column; gap: 0.125rem; }
 .s1-ws-noteedit { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-1) 0; }
-.s1-ws-noteedit .s1-inline-input { flex: 1; max-width: 36rem; }
+.s1-ws-noteedit .s1-input { flex: 1; max-width: 36rem; }
 
 .s1-ws-dropveil {
   position: absolute; inset: calc(-1 * var(--sp-2)); z-index: 20; display: flex; align-items: center; justify-content: center;
@@ -4285,14 +4271,6 @@ textarea.s1-req-message { width: 100%; box-sizing: border-box; font-variant-nume
    long document one page at a time.
    ========================================================================== */
 .s1-xr-vhead__top { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); }
-.s1-xr-addvalue {
-  display: inline-flex; align-items: center; gap: var(--sp-1); flex: none; padding: var(--sp-1) var(--sp-2);
-  font: inherit; font-size: var(--text-sm); color: var(--accent); background: none; cursor: pointer;
-  border: var(--hairline-width) dashed var(--accent-line); border-radius: var(--radius-input);
-  transition: background-color 0.15s ease, border-color 0.15s ease;
-}
-.s1-xr-addvalue:hover, .s1-xr-addvalue[aria-expanded="true"] { background: var(--accent-softer); border-color: var(--accent-solid); }
-.s1-xr-addvalue svg { width: 0.9rem; height: 0.9rem; }
 /* ============================================================
    TICKET 11: Add a value form
    ============================================================ */
@@ -4365,14 +4343,6 @@ textarea.s1-req-message { width: 100%; box-sizing: border-box; font-variant-nume
 .s1-xr-pages, .s1-pv__pages { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); }
 .s1-pv__pages { padding: var(--sp-2) 0; font-size: var(--text-sm); color: var(--ink-3); }
 .s1-pv__pages > span { margin-right: var(--sp-1); }
-.s1-xr-pagechip, .s1-pv__pagechip {
-  font: inherit; font-size: var(--text-sm); padding: 0.125rem var(--sp-2); cursor: pointer;
-  border: var(--border-hairline); border-radius: var(--state-chip-radius); background: var(--sf-card); color: var(--ink-2);
-  font-variant-numeric: tabular-nums; transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
-}
-.s1-xr-pagechip span { color: var(--ink-3); margin-left: 0.125rem; }
-.s1-xr-pagechip:hover, .s1-pv__pagechip:hover { border-color: var(--accent-line); }
-.s1-xr-pagechip.is-on, .s1-pv__pagechip.is-on { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent-strong); }
 .s1-pv__goto { display: inline-flex; align-items: center; gap: var(--sp-1); font-size: var(--text-sm); color: var(--ink-3); }
 .s1-pv__goto input {
   box-sizing: border-box; width: 3.5rem; height: 1.75rem; padding: 0 var(--sp-1); font: inherit; font-size: var(--text-sm);
@@ -4839,7 +4809,6 @@ textarea.s1-mr-input { resize: vertical; line-height: var(--leading-body); }
 .s1-et-bar { min-height: 2rem; } /* the same row height with or without the facility select, so the content does not jump between tabs */
 .s1-et-bar .s1-et-bar__fold { margin-inline-start: auto; }
 .s1-et-views { display: inline-flex; gap: var(--sp-1); }
-.s1-et-views .s1-xr-tab:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
 /* On the Supporting evidence tab the scopes are the top rows: one indent step less all the way down. */
 .s1-et-panel--supporting .s1-et-node--d1 { --et-depth: 0; }
 .s1-et-panel--supporting .s1-et-node--d2 { --et-depth: 1; }
@@ -4918,13 +4887,12 @@ textarea.s1-mr-input { resize: vertical; line-height: var(--leading-body); }
   margin: 0; padding: var(--sp-2) var(--sp-3) var(--sp-2) calc(var(--sp-3) + (var(--et-depth, 0) + 2) * var(--et-step));
   font-size: var(--text-sm); color: var(--ink-3);
 }
+/* "+ New …" under a tree node: the shared text button, indented to its level. */
 .s1-et-add {
   display: inline-flex; align-items: center; gap: var(--sp-1); align-self: flex-start;
   margin: 0; padding: var(--sp-2) var(--sp-3) var(--sp-2) calc(var(--sp-3) + (var(--et-depth, 0) + 1) * var(--et-step));
-  border: 0; background: none; font: inherit; font-size: var(--text-sm); color: var(--accent); cursor: pointer;
 }
-.s1-et-add svg { width: 1rem; height: 1rem; }
-.s1-et-add:hover { color: var(--accent-strong); text-decoration: underline; }
+.s1-et-add svg { width: var(--sp-4); height: var(--sp-4); }
 .s1-icon-button {
   display: inline-flex;
   align-items: center;
@@ -4996,15 +4964,6 @@ textarea.s1-mr-input { resize: vertical; line-height: var(--leading-body); }
 }
 .s1-et-supp__col-pct { text-align: right; }
 /* Data-point review button: indigo tint icon button (--sp-6 wide/tall) */
-.s1-et-review-btn {
-  display: inline-flex; align-items: center; justify-content: center;
-  width: var(--sp-6); height: var(--sp-6);
-  border: 0; border-radius: var(--r-md);
-  background: var(--accent-softer); color: var(--brand-dark); cursor: pointer; flex: none;
-}
-.s1-et-review-btn svg { width: 1rem; height: 1rem; }
-.s1-et-review-btn:hover { background: var(--accent-soft); }
-.s1-et-review-btn:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
 /* Line document rows: 3-col grid inside supporting tree */
 .s1-et-doc--line {
   display: grid; grid-template-columns: minmax(0, 1fr) var(--et-col-doc-mid) var(--et-col-act);
@@ -5272,14 +5231,10 @@ button.s1-sch-bar:focus-visible { outline: var(--focus-ring); outline-offset: va
 .s1-sch-row__flag { font-size: var(--text-sm); font-weight: var(--weight-regular); color: var(--ink-3); }
 .s1-sch-who { display: inline-flex; align-items: center; gap: var(--sp-2); min-width: 0; color: var(--ink-2); }
 .s1-sch-who__at { color: var(--ink-3); }
-.s1-sch-doclink {
-  display: inline-flex; align-items: center; gap: var(--sp-1-5); max-width: 100%; padding: 0; border: 0; background: none; cursor: pointer;
-  font: inherit; font-size: var(--text-sm); font-weight: var(--weight-strong); color: var(--accent);
-}
+/* The file name in the values table: the shared document link, with its icon and one clipped line. */
+.s1-sch-doclink { display: inline-flex; align-items: center; gap: var(--sp-1-5); max-width: 100%; min-width: 0; }
 .s1-sch-doclink svg { flex: none; }
 .s1-sch-doclink span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.s1-sch-doclink:hover span { text-decoration: underline; }
-.s1-sch-doclink:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); border-radius: var(--r-xs); }
 /* Line history: folded by default; who, what, when per event. */
 .s1-sch-hist { padding: var(--sp-4-5) var(--card-pad-lg); border-radius: var(--r-lg); background: var(--sf-card); box-shadow: var(--shadow-card-soft); }
 .s1-sch-hist summary { display: flex; align-items: center; gap: var(--sp-2); cursor: pointer; list-style: none; border-radius: var(--r-sm); }
@@ -5426,9 +5381,6 @@ button.s1-sch-bar:focus-visible { outline: var(--focus-ring); outline-offset: va
 
 /* A summary document with reported figures and Methodology facts: two tabs in the values pane. */
 .s1-xr-tabs { display: flex; gap: var(--sp-1); padding: var(--sp-3) 0 var(--sp-2); position: sticky; top: 0; background: var(--sf-card); z-index: 1; }
-.s1-xr-tab { border: var(--border-hairline); background: transparent; border-radius: var(--radius-chip); padding: var(--sp-1) var(--sp-3); font: inherit; font-size: var(--text-sm); color: var(--ink-2); cursor: pointer; }
-.s1-xr-tab.is-on { background: var(--state-active-bg); color: var(--state-active-fg); border-color: var(--state-active-line); font-weight: var(--weight-strong); }
-.s1-xr-tab__n { margin-left: var(--sp-2); color: var(--ink-3); }
 .s1-xr-facts { display: flex; flex-direction: column; gap: var(--sp-4); padding-bottom: var(--sp-5); }
 
 /* Methodology: entity, factor, GWP and Scope 2 tables */
@@ -5612,6 +5564,7 @@ button.s1-sch-bar:focus-visible { outline: var(--focus-ring); outline-offset: va
 .s1-dd__option.is-selected .s1-dd__opt-primary { font-weight: var(--weight-strong); }
 .s1-dd__opt-secondary { font-size: var(--text-sm); color: var(--ink-2); }
 .s1-dd__check { flex-shrink: 0; color: var(--accent); }
+.s1-dd__group { padding: var(--sp-2) var(--sp-2-5) var(--sp-1); font-size: var(--text-sm); font-weight: var(--weight-strong); letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-3); }
 .s1-dd__empty { padding: var(--sp-2-5); font-size: var(--text-sm); color: var(--ink-3); }
 
 /* ---- DateRangePicker ---------------------------------------------------- */
@@ -5899,27 +5852,6 @@ button.s1-sch-bar:focus-visible { outline: var(--focus-ring); outline-offset: va
 .s1-xr-vhead__context { font-size: var(--text-sm); color: var(--ink-3); }
 
 /* "Add a value" button — primary */
-.s1-xr-addvalue {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sp-1-5);
-  height: var(--button-h-sm);
-  padding: 0 var(--sp-3);
-  border: none;
-  border-radius: var(--r-ctl);
-  background: var(--accent-solid);
-  color: var(--sf-card);
-  font: inherit;
-  font-size: var(--text-sm);
-  font-weight: var(--weight-strong);
-  cursor: pointer;
-  transition: background-color 0.15s ease;
-  white-space: nowrap;
-}
-.s1-xr-addvalue:hover { background: var(--accent-strong); }
-.s1-xr-addvalue[aria-expanded="true"] { background: var(--accent-strong); }
-.s1-xr-addvalue svg { width: var(--text-sm); height: var(--text-sm); }
 
 /* Stat tiles — restyle filters as individual rounded tiles */
 .s1-xr-filters {
