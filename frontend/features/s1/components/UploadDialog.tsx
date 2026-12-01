@@ -168,7 +168,7 @@ export function UploadDialog({
           <div className="s1-updlg__title">
             <h2 id="s1-updlg-title">Upload evidence</h2>
           </div>
-          <button className="s1-updlg__close" type="button" aria-label="Close" onClick={onClose}>
+          <button className="s1-button s1-button--icon" type="button" aria-label="Close" onClick={onClose}>
             <X aria-hidden />
           </button>
         </div>
