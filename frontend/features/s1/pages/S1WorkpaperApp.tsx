@@ -122,7 +122,15 @@ import { useOpenEngagement } from "../utils/useOpenEngagement";
 import { dashboardFigures, engagementActivity, firstValueToReview } from "../utils/engagementActivity";
 import { SupportingSchedule } from "../components/SupportingSchedule";
 import { withDemoGroupIds } from "../demo-backend/groupIds";
-import { demoDecisions, demoEngagement, setDemoAddedDocuments, setDemoEngagement, setDemoValues } from "../demo-backend/state";
+import {
+  demoDecisions,
+  demoDecisionsSnapshot,
+  demoEngagement,
+  setDemoAddedDocuments,
+  setDemoDecisions,
+  setDemoEngagement,
+  setDemoValues,
+} from "../demo-backend/state";
 import { DEMO_ORG_ID } from "../demo-backend/engagement";
 import { setDemoReviewView } from "../demo-backend/state";
 import { postAcceptAll, previewAcceptAll } from "../api/acceptAll";
@@ -305,7 +313,16 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   // Backend mode: every extracted field (facts about each document) and the reviewer's
   // saved decisions per document, laid over the machine's view of the evidence.
   const [workspaceFields, setWorkspaceFields] = useState<ExtractedField[]>([]);
-  const [documentDecisions, setDocumentDecisions] = useState<Record<string, DocumentDecision>>({});
+  // Demo: the decisions saved with the demo's state come back on a reload (folders, moves), in the app and in the
+  // demo backend, which answers the tree from them. Reset clears the saved state.
+  const [documentDecisions, setDocumentDecisions] = useState<Record<string, DocumentDecision>>(() =>
+    dataMode === "fixture" ? (persisted?.documentDecisions ?? {}) : {}
+  );
+  const demoDecisionsRead = useRef(false);
+  if (dataMode === "fixture" && !demoDecisionsRead.current) {
+    demoDecisionsRead.current = true;
+    setDemoDecisions(persisted?.documentDecisions);
+  }
   // Demo: the documents saved from Requests (W-07) reach the demo backend's Supporting documents
   // tree with their values as the app holds them. Set while rendering, before any screen asks for the tree.
   if (dataMode === "fixture") {
@@ -567,6 +584,8 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       requestThreads,
       comments: demoComments,
       signoffs: demoSignoffs,
+      // The demo backend's copy: every folder, move and placement it saved, including ones the app only reads back.
+      documentDecisions: { ...documentDecisions, ...demoDecisionsSnapshot() },
     });
   }, [
     dataMode,
@@ -584,6 +603,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     requestThreads,
     demoComments,
     demoSignoffs,
+    documentDecisions,
   ]);
 
 

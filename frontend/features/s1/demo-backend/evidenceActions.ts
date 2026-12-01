@@ -337,7 +337,9 @@ export const evidenceActionRoutes: DemoRoute[] = [
       const folders = storedFolders();
       if (folders.length >= MAX_FOLDERS) demoError(422, `An engagement can have at most ${MAX_FOLDERS} folders.`);
       const name = freshName((body as { name?: unknown } | null)?.name, folders);
-      folderCounter += 1;
+      // The counter restarts on a reload while the saved folders stay: skip any id already taken.
+      do folderCounter += 1;
+      while (folders.some((f) => f.id === `fld-demo${folderCounter}`));
       const folder: EvidenceFolderSetting = { id: `fld-demo${folderCounter}`, name, created_by: engagementNow().signedInLogin ?? "demo", created_at: new Date().toISOString() };
       const next = [...folders, folder];
       saveFolders(next);

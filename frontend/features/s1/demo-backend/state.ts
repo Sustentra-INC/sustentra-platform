@@ -64,6 +64,17 @@ export function demoDecisions(): ReadonlyMap<string, DocumentDecision> {
   return decisions;
 }
 
+/** The decisions a reload brings back (saved with the demo's state). A hand-over, not a change: no counter moves. */
+export function setDemoDecisions(saved: Record<string, DocumentDecision> | null | undefined): void {
+  decisions.clear();
+  for (const decision of Object.values(saved ?? {})) if (decision?.documentId) decisions.set(decision.documentId, decision);
+}
+
+/** Every saved decision, for the demo's saved state. */
+export function demoDecisionsSnapshot(): Record<string, DocumentDecision> {
+  return Object.fromEntries(decisions);
+}
+
 /**
  * Documents the demo added after it loaded: reply files saved or replaced from Requests (W-07),
  * with their values as the app holds them (so accepting one counts). The app hands them over

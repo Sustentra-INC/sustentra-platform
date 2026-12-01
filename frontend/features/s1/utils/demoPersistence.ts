@@ -1,5 +1,5 @@
 import type { EngagementConfig } from "../types/engagement";
-import type { EvidenceItem } from "../types/evidence";
+import type { DocumentDecision, EvidenceItem } from "../types/evidence";
 import type { ReviewValue } from "../types/review";
 import type { InScopeField } from "../types/scope";
 import type { Ask } from "../types/requests";
@@ -46,6 +46,9 @@ export interface DemoSnapshot {
   comments?: unknown;
   /** Reviewer sign-offs (W-10): the demo backend's events and change counters. */
   signoffs?: unknown;
+  /** Each document's saved decision (folder, moves, facility, type) as the demo backend holds it. Absent in older
+   *  snapshots: nothing was decided. Live, the server keeps these (workpaper items). */
+  documentDecisions?: Record<string, DocumentDecision>;
 }
 
 export function loadDemoState(): DemoSnapshot | null {
