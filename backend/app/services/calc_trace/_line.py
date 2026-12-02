@@ -12,6 +12,7 @@ import re
 from typing import Any
 
 from backend.app.services.calc_trace import ops
+from backend.app.services.calc_trace._share import share_input
 from backend.app.services.calc_trace.model import (
     Blocking, Choice, Column, InputRow, LineTrace, Operand, Operation, Side, SourceRef, Term, TraceBlock,
     TraceInput, TraceResult, TraceStep,
@@ -235,10 +236,7 @@ def _build(family: str, line: dict[str, Any], rows: list[dict[str, Any]], flags:
 
     # --- Results: the gases added, then the consolidated share ----------------------------------------------
     share = float(line.get("consolidated_share_pct", 100.0))
-    inputs["share"] = TraceInput(
-        "share", "Consolidated share", "methodology", symbol="share",
-        recomputed=Side(share, "%", "accepted" if share != 100.0 else "derived",
-                        SourceRef("methodology", field="consolidated_share", label="Consolidated share")))
+    inputs["share"] = share_input(line)  # BE-11b: says whether it is Methodology review's or Setup's
 
     def totals(terms: list[Term], share_value: float) -> tuple[Operation, Operation]:
         added = ops.make_operation(terms, "sum", "t CO2e")

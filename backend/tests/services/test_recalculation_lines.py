@@ -118,16 +118,22 @@ def test_a_company_unit_that_cannot_convert_is_asked_about_and_unknown_keys_are_
         {"setting": "reported_lines", "key": "s1:stationary:coal:nowhere"}]
 
 
-def test_consolidated_share_scales_the_line_total_only() -> None:
+def test_consolidated_share_scales_the_line_total_and_the_category_adds_up_the_share_adjusted_lines() -> None:
+    # Natural gas: 53.06 kg CO2 + 1 g CH4 x 28 + 0.1 g N2O x 265 = 53.1145 kg = 0.0531145 t CO2e per MMBtu.
+    # Kansas City 30,000 + 35,000 = 65,000 MMBtu = 3,452.4425 t; St Louis 500 MMBtu = 26.55725 t; together 3,478.99975 t.
     full = _by_key(_run(_gas_store()))[GAS_KC]
+    full_result = _run(_gas_store())
+    assert full["results"]["sum_co2e_t"] == pytest.approx(3452.4425, rel=1e-12)
+    assert full_result["categories"]["stationary_combustion"]["total_co2e"] == pytest.approx(3478.99975, rel=1e-12)
     half_result = _service(_gas_store()).recalculate(
         _engagement(recalculation={"consolidated_shares": {"fac-kc01": 50}}), _own)
     half = _by_key(half_result)[GAS_KC]
     assert half["consolidated_share_pct"] == 50
-    assert half["results"]["sum_co2e_t"] == pytest.approx(full["results"]["sum_co2e_t"])
-    assert half["results"]["total_co2e_t"] == pytest.approx(full["results"]["sum_co2e_t"] / 2)
-    assert half_result["categories"]["stationary_combustion"]["total_co2e"] == pytest.approx(
-        _run(_gas_store())["categories"]["stationary_combustion"]["total_co2e"])
+    assert half["results"]["sum_co2e_t"] == pytest.approx(3452.4425, rel=1e-12)  # pre-share, as before
+    assert half["results"]["total_co2e_t"] == pytest.approx(3452.4425 / 2, rel=1e-12)  # 1,726.22125
+    # BE-11b: the category adds up the lines after their shares: 1,726.22125 + 26.55725 (St Louis, 100%)
+    assert half_result["categories"]["stationary_combustion"]["total_co2e"] == pytest.approx(1752.7785, rel=1e-12)
+    assert half_result["scope_totals"]["scope1"]["total_co2e"] == pytest.approx(1752.7785, rel=1e-12)
 
 
 def test_prorated_records_show_their_share_and_counted_quantity() -> None:

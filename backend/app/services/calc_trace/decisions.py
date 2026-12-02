@@ -49,7 +49,8 @@ DECIDABLE = ("activity.total", "distance", "fuel_economy", *stationary.SITE_INPU
 # and every "ef.<gas>", and a fugitive line's "component_gwp.<component>" (a blend component the reference data lacks)
 SET_ELSEWHERE = {
     "unit_conversion": "the unit conversion comes from the conversion table",
-    "share": "the consolidated share is set under Recalculation inputs",
+    "share": "the consolidated share follows the consolidation approach confirmed in Methodology review (or the share "
+             "typed in Setup when none is)",
     "grid_region": "the grid region is set under Recalculation inputs or in Setup",
 }
 APPLIED_FLAG = "reviewer_decisions_applied"

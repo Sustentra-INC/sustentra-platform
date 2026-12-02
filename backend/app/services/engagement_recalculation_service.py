@@ -43,7 +43,9 @@ from backend.app.reference.emission_factor_loader import (
 from backend.app.services import calculation_lines as cl
 from backend.app.services import emissions_calculator as calc
 from backend.app.services import emissions_rollup as rollup
-from backend.app.services import category_lock, evidence_cache, line_totals, recalculation_lines
+from backend.app.services import (
+    category_lock, consolidation_basis, evidence_cache, line_totals, recalculation_lines, share_totals,
+)
 from backend.app.services.document_reads import DocumentReads, gc_paused
 from backend.app.services import reported_totals
 from backend.app.services.calc_trace import steam as steam_trace
@@ -229,6 +231,9 @@ class RecalculationInputs:
     reported_lines: dict[str, float] = field(default_factory=dict)
     reported_activity: dict[str, dict[str, Any]] = field(default_factory=dict)
     consolidated_shares: dict[str, float] = field(default_factory=dict)
+    # BE-11b: the Methodology review's confirmed consolidation approach and entities (consolidation_basis), or None
+    # when no approach is confirmed: then the share is Setup's, as above.
+    consolidation_basis: dict[str, Any] | None = None
 
 
 def _gwp_entry(raw: Any) -> tuple[float, str | None] | None:
@@ -609,6 +614,7 @@ class EngagementRecalculationService:
         gwp_choice = self._gwp_choice(engagement)
         inputs.gwp_set = gwp_choice["set"]
         inputs.refrigerant_gwp_set = gwp_choice.get("refrigerant_set", gwp_choice["set"])
+        inputs.consolidation_basis = engagement.get(consolidation_basis.ATTACHED)
         period = (_date(engagement.get("reporting_period_start")), _date(engagement.get("reporting_period_end")))
         decisions = decisions or {}
         self._suggested_facilities = {}
@@ -793,6 +799,13 @@ class EngagementRecalculationService:
                 built = recalculation_lines.Built(needs_input=[{
                     "kind": "calculation_lines", "key": "calculation_lines",
                     "message": "The calculation lines could not be built. Try again, and report it if it persists."}])
+                if inputs.consolidation_basis or any(v != 100.0 for v in inputs.consolidated_shares.values()):
+                    # the consolidated shares are applied on the lines: without them the totals are not share-adjusted
+                    needs_input.extend({
+                        "kind": "consolidated_share", "key": f"consolidated_share:lines:{source}", "category": source,
+                        "message": "The consolidated shares could not be applied because the calculation lines could "
+                                   "not be built, so the totals are not share-adjusted. Try again."}
+                        for source in sorted(set(share_totals.ROLLUP_SOURCE.values())))
         if built.decided:
             self._count_line_decisions(categories, built, tolerance, electricity, certificates)
             # A refrigerant now counted from its lines' decided component GWPs no longer asks for a GWP, once no line
@@ -823,6 +836,26 @@ class EngagementRecalculationService:
                 for ln in built.lines:
                     if ln.get("counts_toward") == "steam":
                         ln["inputs_incomplete"] = open_items.get("purchased_steam", 0) > 0
+        # BE-11b: each line's consolidated share, then the categories as the sum of those lines (``share_totals``). With
+        # every share at 100 this changes nothing.
+        locked_contract = "contractual" in locked
+        before_shares = dict(categories)
+        try:
+            unapplied = share_totals.apply(categories, built, ref=self.reference)
+        except Exception as exc:  # noqa: BLE001 - the shares must never take the recalculation down
+            log.warning("consolidated shares failed: %s", type(exc).__name__)
+            categories.clear()
+            categories.update(before_shares)  # the pre-share totals, all of them, marked incomplete
+            unapplied = [{
+                "kind": "consolidated_share", "key": f"consolidated_share:apply:{source}", "category": source,
+                "message": "The consolidated shares could not be applied to the totals, so they are not share-adjusted. "
+                           "Try again, and report it if it persists."}
+                for source in sorted(set(share_totals.ROLLUP_SOURCE.values()))]
+        unapplied += built.share_items
+        unapplied += share_totals.certificate_items([] if locked_contract else inputs.certificates, built)
+        if unapplied:
+            needs_input.extend(unapplied)
+            open_items = Counter(str(item.get("category")) for item in needs_input + awaiting)
         totals = self._scope_totals(categories)
         incomplete = bool(needs_input or awaiting)
         not_in_scope = out_of_scope(engagement.get("settings"))
@@ -841,6 +874,10 @@ class EngagementRecalculationService:
                                  "end": period[1].isoformat() if period[1] else None},
             "categories": {k: (v.to_dict() if v is not None else None) for k, v in categories.items()},
             "scope_totals": totals,
+            # BE-11b: the category and scope totals add up the lines after their consolidated share; the approach the
+            # shares follow (null: none confirmed in Methodology review, so Setup's shares)
+            "share_basis": "share_adjusted",
+            "consolidation_approach": (inputs.consolidation_basis or {}).get("approach"),
             "tolerance_pct": tolerance,
             "comparisons": self._comparisons(inputs, totals, categories, incomplete, tolerance, not_in_scope),
             "needs_input": needs_input,
@@ -868,6 +905,7 @@ class EngagementRecalculationService:
             order = {name: i for i, (name, _, _) in enumerate(cl.CATEGORIES)}
             # stable: the builder's order of the other lines is kept; stubs fall into their category's place
             built.lines.sort(key=lambda ln: order.get(ln["category"], 99))
+        share_totals.null_unmapped(built)  # BE-11b: a facility with no entity yet shows no share-adjusted figure
         response.update(calculation_lines=built.lines, calculation_unplaced=built.unplaced,
                         calculation_line_inputs=built.inputs)
         if events:

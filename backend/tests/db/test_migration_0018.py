@@ -90,6 +90,7 @@ def test_0018_down_and_up_returns_a_parked_run_to_the_queue() -> None:
             "0041_ai_read_progress",
             "0043_comment_calc_box",
             "0052_comment_request",
+            "0042_consolidation_map_kind",
         )
         fetch("TRUNCATE s1_processing_runs")
         fetch("TRUNCATE users, organizations CASCADE")

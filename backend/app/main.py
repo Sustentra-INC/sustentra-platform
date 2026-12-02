@@ -11,6 +11,7 @@ from .services import auto_read
 from .api import (
     assistant,
     calculation_line_review,
+    consolidation_mapping,
     client_contacts,
     document_batches,
     documents,
@@ -66,6 +67,7 @@ S1_ROUTERS = (
     review_bulk.router,
     recalculation.router,
     calculation_line_review.router,
+    consolidation_mapping.router,
     engagement_comments.router,
     engagement_signoffs.router,
     engagement_activity.router,

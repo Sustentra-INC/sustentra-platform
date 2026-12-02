@@ -5078,6 +5078,18 @@
     "biogenic_co2_t": 0.0,
     "category": "stationary_combustion",
     "details": {
+     "consolidated_share": [
+      {
+       "label": "Kansas City Plant",
+       "line_key": "s1:stationary:bituminous:fac-kc01",
+       "share_pct": 50.0,
+       "source": {
+        "entered": true,
+        "field": "settings.recalculation.consolidated_shares",
+        "kind": "setup"
+       }
+      }
+     ],
      "inputs": [
       {
        "documents": [
@@ -5096,6 +5108,7 @@
      ]
     },
     "flags": [
+     "consolidated_share_applied",
      "fuel_chosen_by_reviewer",
      "reviewer_decisions_applied"
     ],
@@ -5123,14 +5136,15 @@
        "N2O": "Eq 1"
       },
       "flags": [
+       "consolidated_share_applied",
        "fuel_chosen_by_reviewer",
        "reviewer_decisions_applied"
       ],
       "key": "Bituminous",
       "mass_t": {
-       "CH4": 0.2805,
-       "CO2": 2378.64,
-       "N2O": 0.0408
+       "CH4": 0.14025,
+       "CO2": 1189.32,
+       "N2O": 0.0204
       },
       "steps": [
        {
@@ -5253,6 +5267,45 @@
         "label": "Decided input: Site heat content (HHV) (s1:stationary:bituminous:fac-kc01)",
         "result": 25.5,
         "result_unit": "MMBtu/short_ton"
+       },
+       {
+        "formula": "Σ (calculation line × its consolidated share)",
+        "inputs": {
+         "Kansas City Plant": {
+          "source": "50% (Setup)",
+          "unit": "t",
+          "value": 1189.32
+         }
+        },
+        "label": "CO2 after the consolidated share",
+        "result": 1189.32,
+        "result_unit": "t"
+       },
+       {
+        "formula": "Σ (calculation line × its consolidated share)",
+        "inputs": {
+         "Kansas City Plant": {
+          "source": "50% (Setup)",
+          "unit": "t",
+          "value": 0.14025
+         }
+        },
+        "label": "CH4 after the consolidated share",
+        "result": 0.14025,
+        "result_unit": "t"
+       },
+       {
+        "formula": "Σ (calculation line × its consolidated share)",
+        "inputs": {
+         "Kansas City Plant": {
+          "source": "50% (Setup)",
+          "unit": "t",
+          "value": 0.0204
+         }
+        },
+        "label": "N2O after the consolidated share",
+        "result": 0.0204,
+        "result_unit": "t"
        }
       ]
      }
@@ -5264,11 +5317,11 @@
        "Bituminous": {
         "source": null,
         "unit": "t",
-        "value": 2378.64
+        "value": 1189.32
        }
       },
       "label": "Total CO2 emissions, in mass",
-      "result": 2378.64,
+      "result": 1189.32,
       "result_unit": "t"
      },
      {
@@ -5282,11 +5335,11 @@
        "mass": {
         "source": null,
         "unit": "t",
-        "value": 2378.64
+        "value": 1189.32
        }
       },
       "label": "Total CO2 emissions, in CO2e",
-      "result": 2378.64,
+      "result": 1189.32,
       "result_unit": "t CO2e"
      },
      {
@@ -5295,11 +5348,11 @@
        "Bituminous": {
         "source": null,
         "unit": "t",
-        "value": 0.2805
+        "value": 0.14025
        }
       },
       "label": "Total CH4 emissions, in mass",
-      "result": 0.2805,
+      "result": 0.14025,
       "result_unit": "t"
      },
      {
@@ -5313,11 +5366,11 @@
        "mass": {
         "source": null,
         "unit": "t",
-        "value": 0.2805
+        "value": 0.14025
        }
       },
       "label": "Total CH4 emissions, in CO2e",
-      "result": 7.854000000000001,
+      "result": 3.9270000000000005,
       "result_unit": "t CO2e"
      },
      {
@@ -5326,11 +5379,11 @@
        "Bituminous": {
         "source": null,
         "unit": "t",
-        "value": 0.0408
+        "value": 0.0204
        }
       },
       "label": "Total N2O emissions, in mass",
-      "result": 0.0408,
+      "result": 0.0204,
       "result_unit": "t"
      },
      {
@@ -5344,11 +5397,11 @@
        "mass": {
         "source": null,
         "unit": "t",
-        "value": 0.0408
+        "value": 0.0204
        }
       },
       "label": "Total N2O emissions, in CO2e",
-      "result": 10.812000000000001,
+      "result": 5.406000000000001,
       "result_unit": "t CO2e"
      },
      {
@@ -5357,34 +5410,34 @@
        "CH4": {
         "source": null,
         "unit": "t CO2e",
-        "value": 7.854000000000001
+        "value": 3.9270000000000005
        },
        "CO2": {
         "source": null,
         "unit": "t CO2e",
-        "value": 2378.64
+        "value": 1189.32
        },
        "N2O": {
         "source": null,
         "unit": "t CO2e",
-        "value": 10.812000000000001
+        "value": 5.406000000000001
        }
       },
       "label": "Total stationary combustion emissions, in CO2e",
-      "result": 2397.3059999999996,
+      "result": 1198.6529999999998,
       "result_unit": "t CO2e"
      }
     ],
-    "total_co2e": 2397.3059999999996,
+    "total_co2e": 1198.6529999999998,
     "total_co2e_t": {
-     "CH4": 7.854000000000001,
-     "CO2": 2378.64,
-     "N2O": 10.812000000000001
+     "CH4": 3.9270000000000005,
+     "CO2": 1189.32,
+     "N2O": 5.406000000000001
     },
     "total_mass_t": {
-     "CH4": 0.2805,
-     "CO2": 2378.64,
-     "N2O": 0.0408
+     "CH4": 0.14025,
+     "CO2": 1189.32,
+     "N2O": 0.0204
     }
    }
   },
@@ -5395,7 +5448,7 @@
     "difference_pct": null,
     "inputs_incomplete": false,
     "key": "scope1_total",
-    "recalculated": 2397.3059999999996,
+    "recalculated": 1198.6529999999998,
     "reported": null,
     "status": "not_reported",
     "unit": "t CO2e",
@@ -5407,7 +5460,7 @@
     "difference_pct": null,
     "inputs_incomplete": false,
     "key": "scope1_co2",
-    "recalculated": 2378.64,
+    "recalculated": 1189.32,
     "reported": null,
     "status": "not_reported",
     "unit": "t",
@@ -5419,7 +5472,7 @@
     "difference_pct": null,
     "inputs_incomplete": false,
     "key": "scope1_ch4",
-    "recalculated": 0.2805,
+    "recalculated": 0.14025,
     "reported": null,
     "status": "not_reported",
     "unit": "t",
@@ -5431,7 +5484,7 @@
     "difference_pct": null,
     "inputs_incomplete": false,
     "key": "scope1_n2o",
-    "recalculated": 0.0408,
+    "recalculated": 0.0204,
     "reported": null,
     "status": "not_reported",
     "unit": "t",
@@ -5551,7 +5604,7 @@
     "difference_pct": null,
     "inputs_incomplete": false,
     "key": "stationary_combustion_total",
-    "recalculated": 2397.3059999999996,
+    "recalculated": 1198.6529999999998,
     "reported": null,
     "status": "not_reported",
     "unit": "t CO2e",
@@ -5625,16 +5678,16 @@
      "stationary_combustion"
     ],
     "co2e_t": {
-     "CH4": 7.854000000000001,
-     "CO2": 2378.64,
-     "N2O": 10.812000000000001
+     "CH4": 3.9270000000000005,
+     "CO2": 1189.32,
+     "N2O": 5.406000000000001
     },
     "mass_t": {
-     "CH4": 0.2805,
-     "CO2": 2378.64,
-     "N2O": 0.0408
+     "CH4": 0.14025,
+     "CO2": 1189.32,
+     "N2O": 0.0204
     },
-    "total_co2e": 2397.3059999999996
+    "total_co2e": 1198.6529999999998
    },
    "scope2_location": null,
    "scope2_market": null
@@ -7027,6 +7080,18 @@
     "biogenic_co2_t": 0.0,
     "category": "stationary_combustion",
     "details": {
+     "consolidated_share": [
+      {
+       "label": "Kansas City Plant",
+       "line_key": "s1:stationary:bituminous:fac-kc01",
+       "share_pct": 0.0,
+       "source": {
+        "entered": true,
+        "field": "settings.recalculation.consolidated_shares",
+        "kind": "setup"
+       }
+      }
+     ],
      "inputs": [
       {
        "documents": [
@@ -7045,6 +7110,7 @@
      ]
     },
     "flags": [
+     "consolidated_share_applied",
      "fuel_chosen_by_reviewer",
      "reviewer_decisions_applied"
     ],
@@ -7072,14 +7138,15 @@
        "N2O": "Eq 1"
       },
       "flags": [
+       "consolidated_share_applied",
        "fuel_chosen_by_reviewer",
        "reviewer_decisions_applied"
       ],
       "key": "Bituminous",
       "mass_t": {
-       "CH4": 0.27399999999999997,
-       "CO2": 2494.7580350000003,
-       "N2O": 0.04
+       "CH4": 0.0,
+       "CO2": 0.0,
+       "N2O": 0.0
       },
       "steps": [
        {
@@ -7184,6 +7251,45 @@
         "label": "Decided input: Carbon content (s1:stationary:bituminous:fac-kc01)",
         "result": 75.0,
         "result_unit": "% by mass"
+       },
+       {
+        "formula": "Σ (calculation line × its consolidated share)",
+        "inputs": {
+         "Kansas City Plant": {
+          "source": "0% (Setup)",
+          "unit": "t",
+          "value": 0.0
+         }
+        },
+        "label": "CO2 after the consolidated share",
+        "result": 0.0,
+        "result_unit": "t"
+       },
+       {
+        "formula": "Σ (calculation line × its consolidated share)",
+        "inputs": {
+         "Kansas City Plant": {
+          "source": "0% (Setup)",
+          "unit": "t",
+          "value": 0.0
+         }
+        },
+        "label": "CH4 after the consolidated share",
+        "result": 0.0,
+        "result_unit": "t"
+       },
+       {
+        "formula": "Σ (calculation line × its consolidated share)",
+        "inputs": {
+         "Kansas City Plant": {
+          "source": "0% (Setup)",
+          "unit": "t",
+          "value": 0.0
+         }
+        },
+        "label": "N2O after the consolidated share",
+        "result": 0.0,
+        "result_unit": "t"
        }
       ]
      }
@@ -7195,11 +7301,11 @@
        "Bituminous": {
         "source": null,
         "unit": "t",
-        "value": 2494.7580350000003
+        "value": 0.0
        }
       },
       "label": "Total CO2 emissions, in mass",
-      "result": 2494.7580350000003,
+      "result": 0.0,
       "result_unit": "t"
      },
      {
@@ -7213,11 +7319,11 @@
        "mass": {
         "source": null,
         "unit": "t",
-        "value": 2494.7580350000003
+        "value": 0.0
        }
       },
       "label": "Total CO2 emissions, in CO2e",
-      "result": 2494.7580350000003,
+      "result": 0.0,
       "result_unit": "t CO2e"
      },
      {
@@ -7226,11 +7332,11 @@
        "Bituminous": {
         "source": null,
         "unit": "t",
-        "value": 0.27399999999999997
+        "value": 0.0
        }
       },
       "label": "Total CH4 emissions, in mass",
-      "result": 0.27399999999999997,
+      "result": 0.0,
       "result_unit": "t"
      },
      {
@@ -7244,11 +7350,11 @@
        "mass": {
         "source": null,
         "unit": "t",
-        "value": 0.27399999999999997
+        "value": 0.0
        }
       },
       "label": "Total CH4 emissions, in CO2e",
-      "result": 7.671999999999999,
+      "result": 0.0,
       "result_unit": "t CO2e"
      },
      {
@@ -7257,11 +7363,11 @@
        "Bituminous": {
         "source": null,
         "unit": "t",
-        "value": 0.04
+        "value": 0.0
        }
       },
       "label": "Total N2O emissions, in mass",
-      "result": 0.04,
+      "result": 0.0,
       "result_unit": "t"
      },
      {
@@ -7275,11 +7381,11 @@
        "mass": {
         "source": null,
         "unit": "t",
-        "value": 0.04
+        "value": 0.0
        }
       },
       "label": "Total N2O emissions, in CO2e",
-      "result": 10.6,
+      "result": 0.0,
       "result_unit": "t CO2e"
      },
      {
@@ -7288,34 +7394,34 @@
        "CH4": {
         "source": null,
         "unit": "t CO2e",
-        "value": 7.671999999999999
+        "value": 0.0
        },
        "CO2": {
         "source": null,
         "unit": "t CO2e",
-        "value": 2494.7580350000003
+        "value": 0.0
        },
        "N2O": {
         "source": null,
         "unit": "t CO2e",
-        "value": 10.6
+        "value": 0.0
        }
       },
       "label": "Total stationary combustion emissions, in CO2e",
-      "result": 2513.030035,
+      "result": 0.0,
       "result_unit": "t CO2e"
      }
     ],
-    "total_co2e": 2513.030035,
+    "total_co2e": 0.0,
     "total_co2e_t": {
-     "CH4": 7.671999999999999,
-     "CO2": 2494.7580350000003,
-     "N2O": 10.6
+     "CH4": 0.0,
+     "CO2": 0.0,
+     "N2O": 0.0
     },
     "total_mass_t": {
-     "CH4": 0.27399999999999997,
-     "CO2": 2494.7580350000003,
-     "N2O": 0.04
+     "CH4": 0.0,
+     "CO2": 0.0,
+     "N2O": 0.0
     }
    }
   },
@@ -7326,7 +7432,7 @@
     "difference_pct": null,
     "inputs_incomplete": false,
     "key": "scope1_total",
-    "recalculated": 2513.030035,
+    "recalculated": 0.0,
     "reported": null,
     "status": "not_reported",
     "unit": "t CO2e",
@@ -7338,7 +7444,7 @@
     "difference_pct": null,
     "inputs_incomplete": false,
     "key": "scope1_co2",
-    "recalculated": 2494.7580350000003,
+    "recalculated": 0.0,
     "reported": null,
     "status": "not_reported",
     "unit": "t",
@@ -7350,7 +7456,7 @@
     "difference_pct": null,
     "inputs_incomplete": false,
     "key": "scope1_ch4",
-    "recalculated": 0.27399999999999997,
+    "recalculated": 0.0,
     "reported": null,
     "status": "not_reported",
     "unit": "t",
@@ -7362,7 +7468,7 @@
     "difference_pct": null,
     "inputs_incomplete": false,
     "key": "scope1_n2o",
-    "recalculated": 0.04,
+    "recalculated": 0.0,
     "reported": null,
     "status": "not_reported",
     "unit": "t",
@@ -7482,7 +7588,7 @@
     "difference_pct": null,
     "inputs_incomplete": false,
     "key": "stationary_combustion_total",
-    "recalculated": 2513.030035,
+    "recalculated": 0.0,
     "reported": null,
     "status": "not_reported",
     "unit": "t CO2e",
@@ -7556,16 +7662,16 @@
      "stationary_combustion"
     ],
     "co2e_t": {
-     "CH4": 7.671999999999999,
-     "CO2": 2494.7580350000003,
-     "N2O": 10.6
+     "CH4": 0.0,
+     "CO2": 0.0,
+     "N2O": 0.0
     },
     "mass_t": {
-     "CH4": 0.27399999999999997,
-     "CO2": 2494.7580350000003,
-     "N2O": 0.04
+     "CH4": 0.0,
+     "CO2": 0.0,
+     "N2O": 0.0
     },
-    "total_co2e": 2513.030035
+    "total_co2e": 0.0
    },
    "scope2_location": null,
    "scope2_market": null
@@ -26521,6 +26627,18 @@
     "biogenic_co2_t": 0.0,
     "category": "purchased_electricity_location_based",
     "details": {
+     "consolidated_share": [
+      {
+       "label": "Kansas City Plant",
+       "line_key": "s2:purchased_energy:electricity:fac-kc01",
+       "share_pct": 60.0,
+       "source": {
+        "entered": true,
+        "field": "settings.recalculation.consolidated_shares",
+        "kind": "setup"
+       }
+      }
+     ],
      "inputs": [
       {
        "documents": [
@@ -26556,7 +26674,9 @@
       }
      ]
     },
-    "flags": [],
+    "flags": [
+     "consolidated_share_applied"
+    ],
     "gwp": {
      "CH4": {
       "source": "EPA GHG Emission Factors Hub 2025, Table 11, row 525 (IPCC AR5)",
@@ -26580,12 +26700,14 @@
        "CO2": "Emissions = MWh x EF",
        "N2O": "Emissions = MWh x EF"
       },
-      "flags": [],
+      "flags": [
+       "consolidated_share_applied"
+      ],
       "key": "Kansas City Plant",
       "mass_t": {
-       "CH4": 0.005987426404550444,
-       "CO2": 131.17362629387378,
-       "N2O": 0.0005443114913227676
+       "CH4": 0.0035924558427302663,
+       "CO2": 78.70417577632426,
+       "N2O": 0.0003265868947936606
       },
       "steps": [
        {
@@ -26679,6 +26801,45 @@
         },
         "label": "N2O in metric tons",
         "result": 0.0005443114913227676,
+        "result_unit": "t"
+       },
+       {
+        "formula": "Σ (calculation line × its consolidated share)",
+        "inputs": {
+         "Kansas City Plant": {
+          "source": "60% (Setup)",
+          "unit": "t",
+          "value": 78.70417577632426
+         }
+        },
+        "label": "CO2 after the consolidated share",
+        "result": 78.70417577632426,
+        "result_unit": "t"
+       },
+       {
+        "formula": "Σ (calculation line × its consolidated share)",
+        "inputs": {
+         "Kansas City Plant": {
+          "source": "60% (Setup)",
+          "unit": "t",
+          "value": 0.0035924558427302663
+         }
+        },
+        "label": "CH4 after the consolidated share",
+        "result": 0.0035924558427302663,
+        "result_unit": "t"
+       },
+       {
+        "formula": "Σ (calculation line × its consolidated share)",
+        "inputs": {
+         "Kansas City Plant": {
+          "source": "60% (Setup)",
+          "unit": "t",
+          "value": 0.0003265868947936606
+         }
+        },
+        "label": "N2O after the consolidated share",
+        "result": 0.0003265868947936606,
         "result_unit": "t"
        }
       ]
@@ -26801,7 +26962,7 @@
        "Kansas City Plant": {
         "source": null,
         "unit": "t",
-        "value": 131.17362629387378
+        "value": 78.70417577632426
        },
        "St Louis Plant": {
         "source": null,
@@ -26810,7 +26971,7 @@
        }
       },
       "label": "Total CO2 emissions, in mass",
-      "result": 346.9895038600757,
+      "result": 294.5200533425261,
       "result_unit": "t"
      },
      {
@@ -26824,11 +26985,11 @@
        "mass": {
         "source": null,
         "unit": "t",
-        "value": 346.9895038600757
+        "value": 294.5200533425261
        }
       },
       "label": "Total CO2 emissions, in CO2e",
-      "result": 346.9895038600757,
+      "result": 294.5200533425261,
       "result_unit": "t CO2e"
      },
      {
@@ -26837,7 +26998,7 @@
        "Kansas City Plant": {
         "source": null,
         "unit": "t",
-        "value": 0.005987426404550444
+        "value": 0.0035924558427302663
        },
        "St Louis Plant": {
         "source": null,
@@ -26846,7 +27007,7 @@
        }
       },
       "label": "Total CH4 emissions, in mass",
-      "result": 0.01905090219629687,
+      "result": 0.01665593163447669,
       "result_unit": "t"
      },
      {
@@ -26860,11 +27021,11 @@
        "mass": {
         "source": null,
         "unit": "t",
-        "value": 0.01905090219629687
+        "value": 0.01665593163447669
        }
       },
       "label": "Total CH4 emissions, in CO2e",
-      "result": 0.5334252614963123,
+      "result": 0.46636608576534727,
       "result_unit": "t CO2e"
      },
      {
@@ -26873,7 +27034,7 @@
        "Kansas City Plant": {
         "source": null,
         "unit": "t",
-        "value": 0.0005443114913227676
+        "value": 0.0003265868947936606
        },
        "St Louis Plant": {
         "source": null,
@@ -26882,7 +27043,7 @@
        }
       },
       "label": "Total N2O emissions, in mass",
-      "result": 0.0023586831290653264,
+      "result": 0.002140958532536219,
       "result_unit": "t"
      },
      {
@@ -26896,11 +27057,11 @@
        "mass": {
         "source": null,
         "unit": "t",
-        "value": 0.0023586831290653264
+        "value": 0.002140958532536219
        }
       },
       "label": "Total N2O emissions, in CO2e",
-      "result": 0.6250510292023115,
+      "result": 0.567354011122098,
       "result_unit": "t CO2e"
      },
      {
@@ -26909,40 +27070,52 @@
        "CH4": {
         "source": null,
         "unit": "t CO2e",
-        "value": 0.5334252614963123
+        "value": 0.46636608576534727
        },
        "CO2": {
         "source": null,
         "unit": "t CO2e",
-        "value": 346.9895038600757
+        "value": 294.5200533425261
        },
        "N2O": {
         "source": null,
         "unit": "t CO2e",
-        "value": 0.6250510292023115
+        "value": 0.567354011122098
        }
       },
       "label": "Total purchased electricity location based emissions, in CO2e",
-      "result": 348.1479801507743,
+      "result": 295.5537734394136,
       "result_unit": "t CO2e"
      }
     ],
-    "total_co2e": 348.1479801507743,
+    "total_co2e": 295.5537734394136,
     "total_co2e_t": {
-     "CH4": 0.5334252614963123,
-     "CO2": 346.9895038600757,
-     "N2O": 0.6250510292023115
+     "CH4": 0.46636608576534727,
+     "CO2": 294.5200533425261,
+     "N2O": 0.567354011122098
     },
     "total_mass_t": {
-     "CH4": 0.01905090219629687,
-     "CO2": 346.9895038600757,
-     "N2O": 0.0023586831290653264
+     "CH4": 0.01665593163447669,
+     "CO2": 294.5200533425261,
+     "N2O": 0.002140958532536219
     }
    },
    "purchased_electricity_market_based": {
     "biogenic_co2_t": 0.0,
     "category": "purchased_electricity_market_based",
     "details": {
+     "consolidated_share": [
+      {
+       "label": "Kansas City Plant",
+       "line_key": "s2:purchased_energy:electricity:fac-kc01",
+       "share_pct": 60.0,
+       "source": {
+        "entered": true,
+        "field": "settings.recalculation.consolidated_shares",
+        "kind": "setup"
+       }
+      }
+     ],
      "coverage": 0.0,
      "coverage_steps": [
       {
@@ -27009,6 +27182,7 @@
      "total_mwh": 2000.0
     },
     "flags": [
+     "consolidated_share_applied",
      "no_certificates_market_equals_location"
     ],
     "gwp": {
@@ -27034,12 +27208,14 @@
        "CO2": "Emissions = MWh x EF",
        "N2O": "Emissions = MWh x EF"
       },
-      "flags": [],
+      "flags": [
+       "consolidated_share_applied"
+      ],
       "key": "Kansas City Plant",
       "mass_t": {
-       "CH4": 0.005987426404550444,
-       "CO2": 131.17362629387378,
-       "N2O": 0.0005443114913227676
+       "CH4": 0.0035924558427302663,
+       "CO2": 78.70417577632426,
+       "N2O": 0.0003265868947936606
       },
       "steps": [
        {
@@ -27151,6 +27327,45 @@
         },
         "label": "N2O in metric tons",
         "result": 0.0005443114913227676,
+        "result_unit": "t"
+       },
+       {
+        "formula": "market-based remainder x (share-adjusted / calculated location-based mass)",
+        "inputs": {
+         "ratio": {
+          "source": null,
+          "unit": "",
+          "value": 0.6
+         }
+        },
+        "label": "CO2 after the consolidated share",
+        "result": 78.70417577632426,
+        "result_unit": "t"
+       },
+       {
+        "formula": "market-based remainder x (share-adjusted / calculated location-based mass)",
+        "inputs": {
+         "ratio": {
+          "source": null,
+          "unit": "",
+          "value": 0.6
+         }
+        },
+        "label": "CH4 after the consolidated share",
+        "result": 0.0035924558427302663,
+        "result_unit": "t"
+       },
+       {
+        "formula": "market-based remainder x (share-adjusted / calculated location-based mass)",
+        "inputs": {
+         "ratio": {
+          "source": null,
+          "unit": "",
+          "value": 0.6
+         }
+        },
+        "label": "N2O after the consolidated share",
+        "result": 0.0003265868947936606,
         "result_unit": "t"
        }
       ]
@@ -27291,7 +27506,7 @@
        "Kansas City Plant": {
         "source": null,
         "unit": "t",
-        "value": 131.17362629387378
+        "value": 78.70417577632426
        },
        "St Louis Plant": {
         "source": null,
@@ -27300,7 +27515,7 @@
        }
       },
       "label": "Total CO2 emissions, in mass",
-      "result": 346.9895038600757,
+      "result": 294.5200533425261,
       "result_unit": "t"
      },
      {
@@ -27314,11 +27529,11 @@
        "mass": {
         "source": null,
         "unit": "t",
-        "value": 346.9895038600757
+        "value": 294.5200533425261
        }
       },
       "label": "Total CO2 emissions, in CO2e",
-      "result": 346.9895038600757,
+      "result": 294.5200533425261,
       "result_unit": "t CO2e"
      },
      {
@@ -27327,7 +27542,7 @@
        "Kansas City Plant": {
         "source": null,
         "unit": "t",
-        "value": 0.005987426404550444
+        "value": 0.0035924558427302663
        },
        "St Louis Plant": {
         "source": null,
@@ -27336,7 +27551,7 @@
        }
       },
       "label": "Total CH4 emissions, in mass",
-      "result": 0.01905090219629687,
+      "result": 0.01665593163447669,
       "result_unit": "t"
      },
      {
@@ -27350,11 +27565,11 @@
        "mass": {
         "source": null,
         "unit": "t",
-        "value": 0.01905090219629687
+        "value": 0.01665593163447669
        }
       },
       "label": "Total CH4 emissions, in CO2e",
-      "result": 0.5334252614963123,
+      "result": 0.46636608576534727,
       "result_unit": "t CO2e"
      },
      {
@@ -27363,7 +27578,7 @@
        "Kansas City Plant": {
         "source": null,
         "unit": "t",
-        "value": 0.0005443114913227676
+        "value": 0.0003265868947936606
        },
        "St Louis Plant": {
         "source": null,
@@ -27372,7 +27587,7 @@
        }
       },
       "label": "Total N2O emissions, in mass",
-      "result": 0.0023586831290653264,
+      "result": 0.002140958532536219,
       "result_unit": "t"
      },
      {
@@ -27386,11 +27601,11 @@
        "mass": {
         "source": null,
         "unit": "t",
-        "value": 0.0023586831290653264
+        "value": 0.002140958532536219
        }
       },
       "label": "Total N2O emissions, in CO2e",
-      "result": 0.6250510292023115,
+      "result": 0.567354011122098,
       "result_unit": "t CO2e"
      },
      {
@@ -27399,40 +27614,52 @@
        "CH4": {
         "source": null,
         "unit": "t CO2e",
-        "value": 0.5334252614963123
+        "value": 0.46636608576534727
        },
        "CO2": {
         "source": null,
         "unit": "t CO2e",
-        "value": 346.9895038600757
+        "value": 294.5200533425261
        },
        "N2O": {
         "source": null,
         "unit": "t CO2e",
-        "value": 0.6250510292023115
+        "value": 0.567354011122098
        }
       },
       "label": "Total purchased electricity market based emissions, in CO2e",
-      "result": 348.1479801507743,
+      "result": 295.5537734394136,
       "result_unit": "t CO2e"
      }
     ],
-    "total_co2e": 348.1479801507743,
+    "total_co2e": 295.5537734394136,
     "total_co2e_t": {
-     "CH4": 0.5334252614963123,
-     "CO2": 346.9895038600757,
-     "N2O": 0.6250510292023115
+     "CH4": 0.46636608576534727,
+     "CO2": 294.5200533425261,
+     "N2O": 0.567354011122098
     },
     "total_mass_t": {
-     "CH4": 0.01905090219629687,
-     "CO2": 346.9895038600757,
-     "N2O": 0.0023586831290653264
+     "CH4": 0.01665593163447669,
+     "CO2": 294.5200533425261,
+     "N2O": 0.002140958532536219
     }
    },
    "stationary_combustion": {
     "biogenic_co2_t": 0.0,
     "category": "stationary_combustion",
     "details": {
+     "consolidated_share": [
+      {
+       "label": "Kansas City Plant",
+       "line_key": "s1:stationary:natural-gas:fac-kc01",
+       "share_pct": 60.0,
+       "source": {
+        "entered": true,
+        "field": "settings.recalculation.consolidated_shares",
+        "kind": "setup"
+       }
+      }
+     ],
      "inputs": [
       {
        "documents": [
@@ -27465,6 +27692,7 @@
      ]
     },
     "flags": [
+     "consolidated_share_applied",
      "fuel_auto_matched"
     ],
     "gwp": {
@@ -27491,13 +27719,14 @@
        "N2O": "Eq 1"
       },
       "flags": [
+       "consolidated_share_applied",
        "fuel_auto_matched"
       ],
       "key": "Natural Gas",
       "mass_t": {
-       "CH4": 0.0655,
-       "CO2": 3475.43,
-       "N2O": 0.00655
+       "CH4": 0.0395,
+       "CO2": 2095.8700000000003,
+       "N2O": 0.0039499999999999995
       },
       "steps": [
        {
@@ -27553,6 +27782,60 @@
         "label": "N2O (Eq 1)",
         "result": 0.00655,
         "result_unit": "t"
+       },
+       {
+        "formula": "Σ (calculation line × its consolidated share)",
+        "inputs": {
+         "Kansas City Plant": {
+          "source": "60% (Setup)",
+          "unit": "t",
+          "value": 2069.34
+         },
+         "St Louis Plant": {
+          "source": "100% (Setup)",
+          "unit": "t",
+          "value": 26.53
+         }
+        },
+        "label": "CO2 after the consolidated share",
+        "result": 2095.8700000000003,
+        "result_unit": "t"
+       },
+       {
+        "formula": "Σ (calculation line × its consolidated share)",
+        "inputs": {
+         "Kansas City Plant": {
+          "source": "60% (Setup)",
+          "unit": "t",
+          "value": 0.039
+         },
+         "St Louis Plant": {
+          "source": "100% (Setup)",
+          "unit": "t",
+          "value": 0.0005
+         }
+        },
+        "label": "CH4 after the consolidated share",
+        "result": 0.0395,
+        "result_unit": "t"
+       },
+       {
+        "formula": "Σ (calculation line × its consolidated share)",
+        "inputs": {
+         "Kansas City Plant": {
+          "source": "60% (Setup)",
+          "unit": "t",
+          "value": 0.0039
+         },
+         "St Louis Plant": {
+          "source": "100% (Setup)",
+          "unit": "t",
+          "value": 5e-05
+         }
+        },
+        "label": "N2O after the consolidated share",
+        "result": 0.0039499999999999995,
+        "result_unit": "t"
        }
       ]
      }
@@ -27564,11 +27847,11 @@
        "Natural Gas": {
         "source": null,
         "unit": "t",
-        "value": 3475.43
+        "value": 2095.8700000000003
        }
       },
       "label": "Total CO2 emissions, in mass",
-      "result": 3475.43,
+      "result": 2095.8700000000003,
       "result_unit": "t"
      },
      {
@@ -27582,11 +27865,11 @@
        "mass": {
         "source": null,
         "unit": "t",
-        "value": 3475.43
+        "value": 2095.8700000000003
        }
       },
       "label": "Total CO2 emissions, in CO2e",
-      "result": 3475.43,
+      "result": 2095.8700000000003,
       "result_unit": "t CO2e"
      },
      {
@@ -27595,11 +27878,11 @@
        "Natural Gas": {
         "source": null,
         "unit": "t",
-        "value": 0.0655
+        "value": 0.0395
        }
       },
       "label": "Total CH4 emissions, in mass",
-      "result": 0.0655,
+      "result": 0.0395,
       "result_unit": "t"
      },
      {
@@ -27613,11 +27896,11 @@
        "mass": {
         "source": null,
         "unit": "t",
-        "value": 0.0655
+        "value": 0.0395
        }
       },
       "label": "Total CH4 emissions, in CO2e",
-      "result": 1.834,
+      "result": 1.106,
       "result_unit": "t CO2e"
      },
      {
@@ -27626,11 +27909,11 @@
        "Natural Gas": {
         "source": null,
         "unit": "t",
-        "value": 0.00655
+        "value": 0.0039499999999999995
        }
       },
       "label": "Total N2O emissions, in mass",
-      "result": 0.00655,
+      "result": 0.0039499999999999995,
       "result_unit": "t"
      },
      {
@@ -27644,11 +27927,11 @@
        "mass": {
         "source": null,
         "unit": "t",
-        "value": 0.00655
+        "value": 0.0039499999999999995
        }
       },
       "label": "Total N2O emissions, in CO2e",
-      "result": 1.7357500000000001,
+      "result": 1.0467499999999998,
       "result_unit": "t CO2e"
      },
      {
@@ -27657,34 +27940,34 @@
        "CH4": {
         "source": null,
         "unit": "t CO2e",
-        "value": 1.834
+        "value": 1.106
        },
        "CO2": {
         "source": null,
         "unit": "t CO2e",
-        "value": 3475.43
+        "value": 2095.8700000000003
        },
        "N2O": {
         "source": null,
         "unit": "t CO2e",
-        "value": 1.7357500000000001
+        "value": 1.0467499999999998
        }
       },
       "label": "Total stationary combustion emissions, in CO2e",
-      "result": 3478.9997499999995,
+      "result": 2098.0227500000005,
       "result_unit": "t CO2e"
      }
     ],
-    "total_co2e": 3478.9997499999995,
+    "total_co2e": 2098.0227500000005,
     "total_co2e_t": {
-     "CH4": 1.834,
-     "CO2": 3475.43,
-     "N2O": 1.7357500000000001
+     "CH4": 1.106,
+     "CO2": 2095.8700000000003,
+     "N2O": 1.0467499999999998
     },
     "total_mass_t": {
-     "CH4": 0.0655,
-     "CO2": 3475.43,
-     "N2O": 0.00655
+     "CH4": 0.0395,
+     "CO2": 2095.8700000000003,
+     "N2O": 0.0039499999999999995
     }
    }
   },
@@ -27695,7 +27978,7 @@
     "difference_pct": null,
     "inputs_incomplete": false,
     "key": "scope1_total",
-    "recalculated": 3489.3266249999997,
+    "recalculated": 2108.3496250000007,
     "reported": null,
     "status": "not_reported",
     "unit": "t CO2e",
@@ -27707,7 +27990,7 @@
     "difference_pct": null,
     "inputs_incomplete": false,
     "key": "scope1_co2",
-    "recalculated": 3485.64,
+    "recalculated": 2106.0800000000004,
     "reported": null,
     "status": "not_reported",
     "unit": "t",
@@ -27719,7 +28002,7 @@
     "difference_pct": null,
     "inputs_incomplete": false,
     "key": "scope1_ch4",
-    "recalculated": 0.065595,
+    "recalculated": 0.039595,
     "reported": null,
     "status": "not_reported",
     "unit": "t",
@@ -27731,7 +28014,7 @@
     "difference_pct": null,
     "inputs_incomplete": false,
     "key": "scope1_n2o",
-    "recalculated": 0.006981,
+    "recalculated": 0.0043809999999999995,
     "reported": null,
     "status": "not_reported",
     "unit": "t",
@@ -27779,7 +28062,7 @@
     "difference_pct": null,
     "inputs_incomplete": false,
     "key": "scope2_location_total",
-    "recalculated": 348.1479801507743,
+    "recalculated": 295.5537734394136,
     "reported": null,
     "status": "not_reported",
     "unit": "t CO2e",
@@ -27791,7 +28074,7 @@
     "difference_pct": null,
     "inputs_incomplete": false,
     "key": "scope2_market_total",
-    "recalculated": 348.1479801507743,
+    "recalculated": 295.5537734394136,
     "reported": null,
     "status": "not_reported",
     "unit": "t CO2e",
@@ -27803,7 +28086,7 @@
     "difference_pct": null,
     "inputs_incomplete": false,
     "key": "scope2_co2",
-    "recalculated": 346.9895038600757,
+    "recalculated": 294.5200533425261,
     "reported": null,
     "status": "not_reported",
     "unit": "t",
@@ -27815,7 +28098,7 @@
     "difference_pct": null,
     "inputs_incomplete": false,
     "key": "scope2_ch4",
-    "recalculated": 0.01905090219629687,
+    "recalculated": 0.01665593163447669,
     "reported": null,
     "status": "not_reported",
     "unit": "t",
@@ -27827,7 +28110,7 @@
     "difference_pct": null,
     "inputs_incomplete": false,
     "key": "scope2_n2o",
-    "recalculated": 0.0023586831290653264,
+    "recalculated": 0.002140958532536219,
     "reported": null,
     "status": "not_reported",
     "unit": "t",
@@ -27851,7 +28134,7 @@
     "difference_pct": null,
     "inputs_incomplete": false,
     "key": "stationary_combustion_total",
-    "recalculated": 3478.9997499999995,
+    "recalculated": 2098.0227500000005,
     "reported": null,
     "status": "not_reported",
     "unit": "t CO2e",
@@ -27887,7 +28170,7 @@
     "difference_pct": null,
     "inputs_incomplete": false,
     "key": "purchased_electricity_total",
-    "recalculated": 348.1479801507743,
+    "recalculated": 295.5537734394136,
     "reported": null,
     "status": "not_reported",
     "unit": "t CO2e",
@@ -27926,16 +28209,16 @@
      "mobile_combustion"
     ],
     "co2e_t": {
-     "CH4": 1.8366600000000002,
-     "CO2": 3485.64,
-     "N2O": 1.849965
+     "CH4": 1.1086600000000002,
+     "CO2": 2106.0800000000004,
+     "N2O": 1.1609649999999998
     },
     "mass_t": {
-     "CH4": 0.065595,
-     "CO2": 3485.64,
-     "N2O": 0.006981
+     "CH4": 0.039595,
+     "CO2": 2106.0800000000004,
+     "N2O": 0.0043809999999999995
     },
-    "total_co2e": 3489.3266249999997
+    "total_co2e": 2108.3496250000007
    },
    "scope2_location": {
     "biogenic_co2_t": 0.0,
@@ -27943,16 +28226,16 @@
      "purchased_electricity_location_based"
     ],
     "co2e_t": {
-     "CH4": 0.5334252614963123,
-     "CO2": 346.9895038600757,
-     "N2O": 0.6250510292023115
+     "CH4": 0.46636608576534727,
+     "CO2": 294.5200533425261,
+     "N2O": 0.567354011122098
     },
     "mass_t": {
-     "CH4": 0.01905090219629687,
-     "CO2": 346.9895038600757,
-     "N2O": 0.0023586831290653264
+     "CH4": 0.01665593163447669,
+     "CO2": 294.5200533425261,
+     "N2O": 0.002140958532536219
     },
-    "total_co2e": 348.1479801507743
+    "total_co2e": 295.5537734394136
    },
    "scope2_market": {
     "biogenic_co2_t": 0.0,
@@ -27960,16 +28243,16 @@
      "purchased_electricity_market_based"
     ],
     "co2e_t": {
-     "CH4": 0.5334252614963123,
-     "CO2": 346.9895038600757,
-     "N2O": 0.6250510292023115
+     "CH4": 0.46636608576534727,
+     "CO2": 294.5200533425261,
+     "N2O": 0.567354011122098
     },
     "mass_t": {
-     "CH4": 0.01905090219629687,
-     "CO2": 346.9895038600757,
-     "N2O": 0.0023586831290653264
+     "CH4": 0.01665593163447669,
+     "CO2": 294.5200533425261,
+     "N2O": 0.002140958532536219
     },
-    "total_co2e": 348.1479801507743
+    "total_co2e": 295.5537734394136
    }
   }
  }
