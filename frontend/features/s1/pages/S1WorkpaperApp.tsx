@@ -63,7 +63,6 @@ import {
 } from "../fixtures/demo/preparedInvoice";
 import { apiRequestThreads, apiRequestTree, EvidenceRequests } from "../components/EvidenceRequests";
 import { DEMO_USER_ID, demoRepliesSnapshot, demoReplyFileUrl, demoThread, setDemoReplies } from "../demo-backend/requestThreads";
-import { VerificationResults } from "../components/VerificationResults";
 import { BackendVerificationResults } from "../components/BackendVerificationResults";
 import { BackendPageView } from "../components/BackendPageView";
 import { DocumentContentView } from "../components/DocumentContentView";
@@ -72,7 +71,6 @@ import type { SourceAt } from "../api/methodologyReview";
 import { BackendOutputScreen } from "../components/BackendOutputScreen";
 import { BackendDashboard } from "../components/BackendDashboard";
 import { coverageRules } from "../fixtures/verification/coverageRules";
-import { verificationRows } from "../fixtures/verification/verificationResults";
 import { seedExaminations, verificationLines } from "../fixtures/verification/resultsDataset";
 import { useVerificationStore } from "../verification/verificationStore";
 import { useWorkpaperSync } from "../verification/useWorkpaperSync";
@@ -2255,27 +2253,17 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             }}
           />
         ) : activeView.name === "results" ? (
-          STAGING_SCREENS ? (
-            <BackendVerificationResults
-              engagement={engagementForUser}
-              store={verification}
-              onSaveInputs={saveRecalculationInputs}
-              onError={handleSessionEnded}
-              onOpenDocument={openExtraction}
-              focusLineKey={activeView.lineKey}
-              canDecide={dataMode !== "backend" || user?.role === "org_admin" || user?.role === "org_member"}
-              onOpenEvidence={(key) => setActiveView(scheduleViewForLine(key))}
-              onOpenEvidenceTree={() => setActiveView({ name: "evidence" })}
-            />
-          ) : (
-            <VerificationResults
-              rows={verificationRows}
-              lines={verificationLines}
-              store={verification}
-              team={engagement.engagementTeam ?? []}
-              signedInLogin={engagement.signedInLogin}
-            />
-          )
+          <BackendVerificationResults
+            engagement={engagementForUser}
+            store={verification}
+            onSaveInputs={saveRecalculationInputs}
+            onError={handleSessionEnded}
+            onOpenDocument={openExtraction}
+            focusLineKey={activeView.lineKey}
+            canDecide={dataMode !== "backend" || user?.role === "org_admin" || user?.role === "org_member"}
+            onOpenEvidence={(key) => setActiveView(scheduleViewForLine(key))}
+            onOpenEvidenceTree={() => setActiveView({ name: "evidence" })}
+          />
         ) : activeView.name === "output" ? (
           <BackendOutputScreen
             engagement={engagement}

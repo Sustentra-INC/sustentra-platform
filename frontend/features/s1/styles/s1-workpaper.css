@@ -925,7 +925,6 @@ select:focus-visible,
   font-weight: var(--weight-strong); font-size: var(--text-sm);
   border-top: var(--border-strong);
 }
-.s1-ws-src { font-size: var(--text-sm); }
 .s1-ws-issues { display: flex; flex-direction: column; gap: var(--sp-1); font-size: var(--text-sm); color: var(--state-blocking-fg); }
 /* The note field above its actions, so a narrow Notes column never squeezes "Save" to one letter per line. */
 .s1-ws-confirm { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1) var(--sp-2); }
@@ -1168,9 +1167,6 @@ select:focus-visible,
 
 /* ---- Check Coverage (5) & Verification results (6) ---- */
 .s1-vr { display: flex; flex-direction: column; gap: var(--sp-4); }
-.s1-vr-table td { vertical-align: top; }
-.s1-vr-table select { font: inherit; font-size: var(--text-sm); color: var(--ink); background: var(--sf-page); border: var(--border-hairline); border-radius: var(--radius-input); padding: var(--sp-1) var(--sp-2); width: 100%; max-width: 100%; box-sizing: border-box; }
-.s1-vr-table td { overflow: visible; }
 .s1-vr-note { font-size: var(--text-sm); }
 
 /* ---- Output (7) stub ---- */
@@ -1683,42 +1679,6 @@ html { font-size: 82%; }
 .s1-textarea.s1-req-add__need:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
 
 /* #1 Collapsible engagement rail */
-
-/* ===================================================================
-   Verification: materiality summary + the "show working" audit trail (#6).
-   ========================================================================== */
-.s1-mat { display: flex; flex-direction: column; gap: var(--sp-3); }
-.s1-mat__tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sp-3); }
-.s1-mat__tile { padding: var(--sp-3) var(--sp-4); background: var(--sf-card); border: var(--border-hairline); border-radius: var(--radius-card); }
-.s1-mat__tile--over { border-color: var(--state-blocking-line); background: var(--state-blocking-bg); }
-.s1-mat__label { font-size: var(--text-sm); text-transform: uppercase; letter-spacing: 0.04em; color: var(--ink-3); }
-.s1-mat__value { font-size: var(--text-lg); font-weight: var(--weight-strong); font-variant-numeric: tabular-nums; margin-top: var(--sp-1); line-height: 1.2; }
-.s1-mat__unit { font-size: var(--text-sm); font-weight: var(--weight-regular); color: var(--ink-2); }
-.s1-mat__sub { font-size: var(--text-sm); color: var(--ink-3); margin-top: var(--sp-1); }
-.s1-mat__note { font-size: var(--text-sm); color: var(--ink-2); line-height: var(--leading-body); margin: 0; }
-
-.s1-vr-rowactions { display: flex; flex-direction: column; gap: var(--sp-1); align-items: flex-start; }
-
-.s1-vr-workingrow > td { background: var(--sf-sunken); padding: 0; }
-.s1-working { padding: var(--sp-4) var(--sp-5); }
-.s1-working__grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-4) var(--sp-5); }
-.s1-working__block--wide { grid-column: 1 / -1; }
-.s1-working__block h4 { font-size: var(--text-sm); text-transform: uppercase; letter-spacing: 0.04em; color: var(--ink-3); margin: 0 0 var(--sp-2); }
-.s1-working__formula { display: block; font-variant-numeric: tabular-nums; font-size: var(--text-sm); background: var(--sf-card); border: var(--border-hairline); border-radius: var(--radius-input); padding: var(--sp-2) var(--sp-3); color: var(--ink); overflow-wrap: anywhere; }
-.s1-working__list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-2); }
-.s1-working__list li { display: flex; flex-direction: column; gap: 0.1rem; font-size: var(--text-sm); }
-.s1-working__k { color: var(--ink-2); }
-.s1-working__v { font-weight: var(--weight-strong); color: var(--ink); }
-.s1-working__src { font-size: var(--text-sm); color: var(--accent); }
-.s1-working__result { margin: 0; font-size: var(--text-sm); line-height: var(--leading-body); }
-.s1-working__refs { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
-.s1-working__ref { font-size: var(--text-sm); color: var(--ink-2); background: var(--sf-card); border: var(--border-hairline); border-radius: var(--state-chip-radius); padding: 0.1rem var(--sp-3); }
-.s1-working__note { margin: var(--sp-3) 0 0; font-size: var(--text-sm); color: var(--state-open-fg); line-height: var(--leading-body); }
-
-@media (max-width: 48rem) {
-  .s1-mat__tiles { grid-template-columns: 1fr 1fr; }
-  .s1-working__grid { grid-template-columns: 1fr; }
-}
 
 /* Verification: recalculation inputs (grid regions, fuels, certificates, reported values). */
 .s1-rc { background: var(--sf-card); border: var(--border-hairline); border-radius: var(--radius-card); }

@@ -222,7 +222,6 @@ export function BackendVerificationResults({
         </p>
       ) : null}
     <VerificationResults
-      rows={[]}
       store={store}
       lines={live.lines}
       boxTotals={live.boxTotals}

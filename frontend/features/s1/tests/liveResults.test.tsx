@@ -647,7 +647,6 @@ describe("live calculation cards, Source pane and dialog", () => {
     const store = renderHook(() => useVerificationStore()).result.current;
     const view = render(
       <VerificationResults
-        rows={[]}
         lines={ODD.lines}
         boxTotals={ODD.boxTotals}
         store={store}
