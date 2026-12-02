@@ -495,3 +495,22 @@ def test_a_bulk_invite_adds_every_new_person_to_the_engagements() -> None:
     rows = asyncio.run(_admin("SELECT count(*) AS n FROM engagement_members WHERE engagement_id = $1 "
                               "AND removed_at IS NULL", uuid.UUID(eng["id"])))
     assert rows[0]["n"] == 3  # m1 and the two new people
+
+
+def test_member_changes_show_in_the_activity_feed() -> None:
+    """DA-4: add and remove write events the Activity log shows, naming the member; a no-op add writes none."""
+
+    eng = create("m1")
+    path = f"{BASE}/{eng['id']}/members"
+    assert call("POST", path, "m1", {"user_id": str(M2)}).status_code == 201
+    assert call("POST", path, "m1", {"user_id": str(M2)}).status_code == 200  # already a member: no event
+    assert call("DELETE", f"{path}/{M2}", "m1").status_code == 204
+    feed = call("GET", f"{BASE}/{eng['id']}/activity?types=engagement_member_added,engagement_member_removed", "a_admin")
+    assert feed.status_code == 200, feed.text
+    got = feed.json()["items"]
+    assert [i["event_type"] for i in got] == ["engagement_member_removed", "engagement_member_added",
+                                              "engagement_member_added"]  # removed, m2 added, the creator
+    assert got[0]["summary"].endswith("removed m2@acme.test from the engagement")
+    assert got[1]["summary"].endswith("added m2@acme.test to the engagement")
+    assert got[0]["target"] == {"type": "user", "id": str(M2), "name": "m2@acme.test"}
+    assert call("GET", f"{BASE}/{eng['id']}/activity", "b_member").status_code == 404
