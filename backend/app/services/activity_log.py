@@ -491,8 +491,9 @@ def _comment_target(ctx: Context, meta: Mapping[str, Any]) -> str:
         return _line(ctx, key)
     if kind == "document":
         return ctx.documents.get(str(key)) or DELETED
-    return {"verification_block": "a verification block", "calc_box": "a box of a calculation line",
-            "request": "a request"}.get(
+    if kind == "request":
+        return _request(ctx, key)
+    return {"verification_block": "a verification block", "calc_box": "a box of a calculation line"}.get(
         kind, "the engagement")
 
 
@@ -670,7 +671,8 @@ def _target(event: str, meta: Mapping[str, Any], ctx: Context, engagement_id: st
     if _COMMENT.match(event) and meta.get("target_key") is not None:
         kind, key = str(meta.get("target_type") or "comment"), str(meta["target_key"])
         name = {"document": ctx.documents.get(key) or DELETED, "calc_line": _line(ctx, key),
-                "methodology_field": _field({"field_id": key})}.get(kind)
+                "methodology_field": _field({"field_id": key}),
+                "request": ctx.requests.get(key) or DELETED}.get(kind)
         return {"type": kind, "id": key, **({"name": name} if name else {})}
     for kind, key in TARGET_KEYS.items():
         ident = meta.get(key)

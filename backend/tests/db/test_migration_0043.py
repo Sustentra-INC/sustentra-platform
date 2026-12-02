@@ -49,6 +49,9 @@ def run(sql: str, *args: Any) -> list[Any]:
 
 def test_the_downgrade_refuses_while_calc_box_notes_exist_and_deletes_nothing() -> None:
     assert alembic("upgrade", "head").returncode == 0
+    run("DELETE FROM engagement_comment_versions WHERE comment_id IN "
+        "(SELECT id FROM engagement_comments WHERE target_type = 'request')")
+    run("DELETE FROM engagement_comments WHERE target_type = 'request'")  # DA-1 notes would stop the step-down
     assert alembic("downgrade", NEW).returncode == 0  # DA-1's 0052 sits on top; this test is about 0043 (no request notes)
     # earlier tests of the session may have left notes (the test database is disposable)
     run("DELETE FROM engagement_comment_versions WHERE comment_id IN "
