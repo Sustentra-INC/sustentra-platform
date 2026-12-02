@@ -7,7 +7,8 @@ import { IconClose } from "./icons";
 /**
  * The shared dialog: scrim, panel, a head with an optional icon, title and context line, and a
  * close button. It focuses the first field on open, closes on Escape, and gives focus back to
- * whatever opened it (or `returnFocusTo`) when it closes.
+ * whatever opened it (or `returnFocusTo`) when it closes. Opened from a row menu's entry, which is gone by then, focus
+ * goes back to that menu's "⋯" button, or to its row if that is gone too.
  */
 export function Dialog({
   title,
@@ -38,8 +39,8 @@ export function Dialog({
   const close = useRef(onClose);
   const locked = useRef(closeDisabled);
   const returnTo = useRef(returnFocusTo);
-  // Taken at first render, before any field inside can take focus.
-  const opener = useRef(typeof document === "undefined" ? null : document.activeElement);
+  // Taken at first render, before any field inside can take focus (and while a menu entry that opened it is still there).
+  const opener = useRef(openerOf());
   const titleId = useId();
   useEffect(() => {
     close.current = onClose;
@@ -53,7 +54,8 @@ export function Dialog({
       clearTimeout(restoreTimer.current);
       restoreTimer.current = null;
     }
-    const openedFrom = opener.current instanceof HTMLElement ? opener.current : null;
+
+    const { element, menuTrigger, row } = opener.current;
     // A field that asked for focus itself (autoFocus) keeps it; otherwise the first field gets it.
     if (!box.current?.contains(document.activeElement)) {
       box.current?.querySelector<HTMLElement>("input, select, textarea, button:not([disabled]):not(.s1-modal__close)")?.focus();
@@ -67,8 +69,16 @@ export function Dialog({
       restoreTimer.current = setTimeout(() => {
         restoreTimer.current = null;
         const target = returnTo.current;
-        const el = target && "current" in target ? target.current : (target ?? openedFrom);
-        if (el?.isConnected) el.focus();
+        if (target) {
+          const el = "current" in target ? target.current : target;
+          if (el?.isConnected) el.focus();
+          return;
+        }
+        const back = [element, menuTrigger, row].find((el) => el?.isConnected);
+        if (!back) return;
+        // A row is not focusable by itself: it takes focus from script only.
+        if (back === row && !back.hasAttribute("tabindex")) back.setAttribute("tabindex", "-1");
+        back.focus();
       });
     };
   }, []);
@@ -98,4 +108,15 @@ export function Dialog({
       </div>
     </div>
   );
+}
+
+/** What opened the dialog: the focused element and, for a row menu's entry, that menu's trigger and the trigger's row. */
+function openerOf(): { element: HTMLElement | null; menuTrigger: HTMLElement | null; row: HTMLElement | null } {
+  const element = typeof document !== "undefined" && document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const menu = element?.closest<HTMLElement>('[role="menu"][id]');
+  const menuTrigger = menu
+    ? (Array.from(document.querySelectorAll<HTMLElement>("[aria-controls]")).find((el) => el.getAttribute("aria-controls") === menu.id) ?? null)
+    : null;
+  const row = menuTrigger?.closest<HTMLElement>('tr, [role="row"], li') ?? null;
+  return { element, menuTrigger, row };
 }
