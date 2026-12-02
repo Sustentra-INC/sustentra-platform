@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import pytest
 
+from backend.app.domain import fuel_units
 from backend.app.domain.fuel_units import (
     ENERGY,
     GAS_VOLUME,
@@ -171,3 +172,14 @@ def test_gallon_equivalents_are_recognized_and_kept(label: str, unit: str) -> No
     assert convert(5, unit, unit) == 5
     with pytest.raises(UnitError, match="fuel equivalent"):
         convert(1, "GGE", "DGE")
+
+
+def test_a_heat_content_is_converted_exactly_to_mmbtu_per_unit() -> None:
+    assert fuel_units.heat_content_mmbtu_per(1.03, "therm", "ccf", "scf") == pytest.approx(0.00103, rel=1e-12)
+    assert fuel_units.heat_content_mmbtu_per(1030, "Btu", "scf", "scf") == pytest.approx(0.00103, rel=1e-12)
+    assert fuel_units.heat_content_mmbtu_per(1.03, "MMBtu", "Mcf", "scf") == pytest.approx(0.00103, rel=1e-12)
+    assert fuel_units.heat_content_mmbtu_per(0.138, "MMBtu", "gal", "gal") == 0.138
+    with pytest.raises(fuel_units.UnitError):
+        fuel_units.heat_content_mmbtu_per(1.0, "gal", "scf", "scf")  # not an energy
+    with pytest.raises(fuel_units.UnitError):
+        fuel_units.heat_content_mmbtu_per(1.0, "therm", "gal", "scf")  # per a liquid, for a gas

@@ -26,6 +26,8 @@ export interface AskDraft {
   raisedByLogin: string;
   /** When this ask is a follow-up to a resolved one. */
   linkedFromAskId?: string | null;
+  /** The Requests-tree node to file it under (a key from the tree). */
+  category?: string | null;
 }
 
 export interface RequestsStore {
@@ -92,6 +94,7 @@ export function useRequestsStore(initial: Ask[] = []): RequestsStore {
       requestNumber: null,
       lineNumber: null,
       linkedFromAskId: draft.linkedFromAskId ?? null,
+      ...(draft.category ? { category: draft.category } : {}),
       resolution: null,
       withdrawReason: null,
       history: [

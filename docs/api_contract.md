@@ -230,7 +230,7 @@ The reviewer's decisions on the client's stated boundary and methods. Each decis
 - GWP horizon and use note. The gwp value is `{set, horizon, applies_to?}`. `horizon` may be `Not stated`: the set is named and the document gives no horizon for it, so "AR5" alone is kept (Claude's "Not stated" is refused when the quote ties a horizon to that set, and a set the quote does not name is dropped). `applies_to` is an optional use note of at most 200 characters ("default", "embedded in the supplier factors"), left out when blank; Claude's note is kept only when it is printed in the same quote in the clause that names that set (a clause ends at a semicolon, a sentence end or a line break; "AR5 for energy; AR6 for refrigerants" gives AR6 "for refrigerants"), and it is stored in the quote's own casing; a note from another set's clause is blanked without costing the set. Every set the document names is kept, each with its own quote; entries dedupe on set, horizon and note, and a `Not stated` entry collapses into a stated horizon for the same set. Horizon wording includes "100 year", "100-yr" and "one hundred-year".
 - Revert and the value history (`value_history`, Claire C-M3). Every accept, edit or reject pushes the decision it replaces onto the record's `value_history` (the decisions before the current one, oldest first, at most 10, fewer if the record would pass 32 KB with room kept for the event history; listed on every record, `[]` when empty). `revert` (any decided state; a pending field answers 409) pops the last one and makes it the decision again, with its own status (accepted, edited or rejected with its reason) and value, checked against the field again: an entry that no longer validates is skipped, never restored. A previous decision that was saved but cannot be restored (it no longer validates, is not a decision, or was too large to keep, recorded as `previous_lost`) refuses the revert with 409 "The previous value can no longer be restored (<reason>). Edit the value instead."; nothing changes and nothing is logged. With no previous decision ever saved it restores the detected value (the suggestion stays on the field, pending, ready to accept); with no suggestion either the field is empty (a reviewer-added row goes back to its blank value). The history event of a revert carries `restored` (`previous`, `detected` or `empty`), and every revert writes a `methodology_decision` audit event with `{field_id, action: "revert", status, restored}` (never a value). Bodies cannot write `value_history`.
 - Entity rows, "Included" (Claire C-M2). The per-entity Yes / No is labelled "Included" and has its own key, `included` ("Yes", "No" or null when nobody has said). Claude marks every entity it keeps Included, because an entity row only comes from an inclusion statement. What the report quoted about operational control is a separate optional part, `control_quoted` ("Yes" or "No", present only when quoted, `show_if_present: true`), set from the quote's own wording and never from Claude's value. An entity value saved before this change kept the quoted operational control under `operational_control`: on read (and when validated) that key moves to `control_quoted` and `included` stays null until a reviewer confirms it, so an old record never reads as "Included: No". The stored record is not rewritten by a read.
-- Mark for client follow-up (Claire C-M4). A Methodology row raises a client request through the ordinary `POST /v1/engagements/{id}/requests`, with `source.origin` `methodology_row` and `source.fieldKey` the row's field id (a fixed field, or a row stored on this engagement and not removed: an id that is not even the shape of a row id is 422, a well formed id with no such row here, or a removed one, is 404). It lands in Coverage & requests like any other not-yet-sent request and is sent and resolved the same way. A row has at most one open (not yet sent, or sent) request: the server makes the request's id from the row (`ASK-METH-<field id>`, the id in the body is not used), so a second click, a second tab or a retry gets the open request back (200, nothing created, no second audit event) instead of a duplicate. A resolved or withdrawn request is closed: asking again creates a new one (201) under the next key. The screen shows "Requested · <date>" on a row with an open request.
+- Mark for client follow-up (Claire C-M4). A Methodology row raises a client request through the ordinary `POST /v1/engagements/{id}/requests`, with `source.origin` `methodology_row` and `source.fieldKey` the row's field id (a fixed field, or a row stored on this engagement and not removed: an id that is not even the shape of a row id is 422, a well formed id with no such row here, or a removed one, is 404). It lands in Coverage & requests like any other not-yet-sent request and is sent and resolved the same way. A row has at most one open (not yet sent, or sent) request: the server makes the request's id from the row (`ASK-METH-<field id>`, the id in the body is not used; it may carry a numeric suffix, and does when the plain key is held by another row's request), so a second click, a second tab or a retry gets the open request back (200, nothing created, no second audit event) instead of a duplicate. A resolved or withdrawn request is closed: asking again creates a new one (201) under the next key. The screen shows "Requested · <date>" on a row with an open request.
 - `POST .../{field_id}/accept` takes the suggestion's value, or the value already set. `POST .../{field_id}/edit`
   `{value}`. `POST .../{field_id}/reject` `{reason}` (required, at most 500 characters). `POST
   .../{field_id}/revert` goes back to the PREVIOUS value (Claire C-M3, below). Each answers the updated record. Accept and reject only work from
@@ -401,7 +401,9 @@ DocRow  = {document_id, file_name, period_start, period_end, facility_id, facili
            placement_from,   // send this as a move's "from" to move this row
            value_family,     // "stationary" | "mobile" | "electricity" | null: the calculation this row's
                              // values feed (null when mixed or when none reads them)
-           flags: []}        // "unknown_line": it was moved to a line that no longer exists
+           flags: []}        // "unknown_line": it was moved to a line that no longer exists;
+                             // "placed_by_category": filed in its category's General by default (BE-15h);
+                             // "category_locked": its category is locked, so it is in unassigned (BE-15h)
 ```
 
 `CalculationLine = {key, scope, category, level2, level2_label, anchor_kind
@@ -442,7 +444,11 @@ key = document id) under `payload.placements`: `[{"from": <line key | "block:sum
 applied in order to the default placements, one placement at a time. Send the row's
 `placement_from` as `from`: a document filed under "Unassigned supporting evidence" because its
 line was deleted has `placement_from: "supporting:unassigned"`, and a move from that moves every
-placement shown there. A move whose `from` the document no longer has is ignored. A move to a line that does not exist files the document under
+placement shown there (BE-15h: also a document the system filed in its category's General by default,
+so a move saved before that change still applies). A move whose `from` the document no longer has is ignored.
+Default placement (BE-15h): a record goes to the deepest place known: its line; else its category's General
+(`<category>:general`, flag `placed_by_category`; General feeds no calculation, so no number changes); else, with no
+category, Unassigned supporting evidence. A locked category (BE-14) is never filed into: Unassigned, flag `category_locked`. A move to a line that does not exist files the document under
 "Unassigned supporting evidence" with the flag `unknown_line`. Placements are written only by the
 Evidence actions below (a PUT of the item keeps the stored `placements`); the PUT replaces every other key
 of the payload, so **read the item and keep the keys you do not change** (`facilityId`, `disposition`,
@@ -663,7 +669,7 @@ into one entry with `count` N and no field. The page words the sentence.
 `rows` lists every extracted record on the line, accepted or not. A row with `accepted: false` is present
 but flagged; only accepted values feed the calculation, as before. The extra columns read the extracted
 fields `heat_content`, `carbon_content`, `vehicle_type`, `model_year`, `on_or_non_road` and `distance`;
-no extractor produces them yet, so today a line shows only Date and Activity quantity. Every value in a row (the quantity and each extra cell) says where it was read: `candidate_id` (to open the review at that value), and `page` (PDF or image) or `sheet` and `cell` (workbook or CSV); missing parts are null, and the page then opens the document at page 1 and says so. `identifier_groups`
+the rule extractor reads `heat_content` where a bill prints it (BE-15f), Sustentra's AI reads it where it can, and the rest have no extractor yet, so a line shows Date, Activity quantity and, once a bill has one, Heat content. Only an accepted heat content feeds a calculation (Eq. 2). Every value in a row (the quantity and each extra cell) says where it was read: `candidate_id` (to open the review at that value), and `page` (PDF or image) or `sheet` and `cell` (workbook or CSV); missing parts are null, and the page then opens the document at page 1 and says so. `identifier_groups`
 group the line's documents by identifier value; `not_found` holds documents without the identifier.
 Facility is the Setup facility, and `matched_by` says how: "Chosen by the reviewer", "Facility name in
 Setup" or "Service address in Setup". Facility and Statement date are listed for every line; Service address, Account number
@@ -692,7 +698,7 @@ Every existing key and value is unchanged. Three keys are added, all computed by
 (the frontend only formats): `calculation_lines`, `calculation_unplaced`, `calculation_line_inputs`.
 A line is the Evidence tree's line (same `key`, from `calculation_lines.line_key`): stationary fuel
 x facility, mobile fuel x vehicle group, purchased electricity (location-based) x facility. The same
-accepted, prorated records the categories counted are re-added per line and run through the same
+accepted records the categories counted (each exactly as accepted, BE-11k) are re-added per line and run through the same
 calculator and factors, so the lines add up to the category.
 
 ```
@@ -704,7 +710,10 @@ calculation_lines: [{
   method: {route, equations: {CO2, CH4, N2O}},                // e.g. "Eq. 1", "Eq. 4" (on-road), "Eq. 5" (non-road)
   step1: {rows: [{period_start, period_end, document_id, evidence_code: null, file_name, candidate_id,
                   review: "accepted"|"edited", quantity, unit, share_in_period, counted_quantity,
-                  counted_in_base}],                          // counted_in_base: counted_quantity in total.unit
+                  counted_in_base,                            // counted_in_base: counted_quantity in total.unit
+                  operator: "+"|"−", date_missing, crosses_period, outside_period,
+                  period_boundary: null | {service_start, service_end, reporting_start, reporting_end,
+                                           days_inside, days_total}}],   // BE-11k: quantity is signed; share_in_period is always 1
           total: {quantity, unit}},                           // the rows' unit, or the base unit when they mix
   step2: {from_unit, to_unit, factor, source, result: {quantity, unit},   // factor 1 when no conversion
           distance: null | {quantity, unit: "mi", source},    // on-road mobile: an input, not a conversion
@@ -784,7 +793,8 @@ Every `flags` code a line can carry:
 | `fuel_chosen_by_reviewer` | The EPA fuel is the one the reviewer chose for this fuel code. |
 | `fuel_auto_matched` | The EPA fuel was matched from the extracted fuel code without a choice. |
 | `diesel_matched_to_distillate_fuel_oil_no_2` | Stationary diesel was matched to Distillate Fuel Oil No. 2. |
-| `prorated_to_reporting_period` | A record's service period runs past the reporting period; only its share inside counts. |
+| `crosses_reporting_period` | A record's service period runs past the reporting period. It counts in full as accepted (BE-11k; before: `prorated_to_reporting_period`, only its share inside counted); the Evidence screen flags it and the user decides. |
+| `counted_outside_reporting_period` | A record's service period lies wholly outside the reporting period. It counts as accepted (BE-11k; before: left out and listed under `excluded`) and is listed under `outside_period_items`. |
 | `no_reporting_period` | The engagement has no reporting period, so records count in full. |
 | `no_service_period` | A record has no service period, so it counts in full. |
 | `service_period_reversed` | A record's service period ends before it starts, so it counts in full. |

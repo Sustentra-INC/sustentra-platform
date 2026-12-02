@@ -8,6 +8,7 @@ import { EvidenceWorkspace } from "../components/EvidenceWorkspace";
 import { engagementConfig } from "../fixtures/engagementConfig";
 import { manufacturerEvidence } from "../fixtures/evidence/manufacturerEvidence";
 import { dashboardFigures, engagementActivity, type DashboardFigures } from "../utils/engagementActivity";
+import { demoTreeApi } from "./demoRequestTree";
 
 // These tests cover the coverage checks themselves: run them with coverage shown (constants/features.ts).
 vi.mock("../constants/features", async (importOriginal) => ({
@@ -148,6 +149,7 @@ describe("requests: a request's status on one line", () => {
     const onWithdraw = vi.fn();
     render(
       <EvidenceRequests
+        treeApi={demoTreeApi(() => ({ asks: seedAsks })).api}
         engagement={engagementConfig}
         asks={seedAsks}
         coverage={{ rules: coverageRules }}
@@ -162,7 +164,8 @@ describe("requests: a request's status on one line", () => {
     );
     const requested = seedAsks.find((a) => a.state === "requested")!;
     const row = screen.getByRole("button", { name: requested.source.itemLabel }).closest("tr") as HTMLElement;
-    expect(row.querySelector(".s1-req-state__label")?.textContent).toBe("Awaiting client");
+    // The demo's seeded client reply is the last word: the server's status is awaiting your review.
+    expect(row.querySelector(".s1-req-state__label")?.textContent).toBe("Awaiting your review");
     expect(row.querySelector(".s1-req-state__label")).toHaveAttribute("title", `Request ${requested.requestNumber}`);
     // No loose buttons: moving, Withdraw and History live in the menu; closing is in the open thread.
     expect(within(row).queryByRole("button", { name: "Resolve" })).toBeNull();
@@ -182,6 +185,7 @@ describe("coverage & requests: one page", () => {
     const onSaveAsk = vi.fn();
     render(
       <EvidenceRequests
+        treeApi={demoTreeApi(() => ({ asks: [] })).api}
         engagement={{ ...engagementConfig, engagementTeam: [{ name: "M. Osei", login: "mosei" }], signedInLogin: "mosei" }}
         asks={[]}
         coverage={{ rules: coverageRules }}

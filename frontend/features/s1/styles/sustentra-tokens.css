@@ -190,9 +190,9 @@
 
   /* Type scale — smallest to largest. Use --text-md as the base. */
   --text-xs:      11px;   /* group labels, badges */
-  --text-sm:      12px;   /* labels, column headers, metadata, chips, timestamps, form fields */
+  --text-sm:      12px;   /* labels, column headers, metadata, chips, timestamps */
   --text-base:    13px;   /* secondary body text */
-  --text-md:      14px;   /* body, table cells, buttons, values */
+  --text-md:      14px;   /* body, table cells, buttons, values, form fields */
   --text-title:   16px;   /* card titles */
   --text-lg:      20px;   /* section titles, key figures */
   --text-xl:      26px;   /* page titles */
@@ -432,7 +432,6 @@
   --eml-chip-fg: #6B2A80;          /* EML file type chip text (purple) */
   --chip-h-file: 24px;             /* file type chip height */
   --updlg-icon-tile: 44px;         /* upload modal header icon tile size */
-  --updlg-close-size: 38px;        /* upload modal close button size */
   --updlg-dz-icon: 64px;           /* upload modal drop zone icon tile size */
   --updlg-empty-bars-max: 240px;   /* upload modal empty state bars max width */
   --updlg-pad-x: 28px;             /* upload modal side padding; drop zone padding */
@@ -533,14 +532,12 @@
   --et-col-pct:       124px;   /* fits "97.1% accepted" on one line */
   --ws-stack-gap:      16px;   /* Evidence: between header, toolbar and cards (exact px) */
   --et-col-act:        40px;
-  --et-col-doc-mid:   280px;
   --et-indent-step:    22px;
   --et-tag-w:          34px;
   --et-tag-h:          18px;
   --et-node-min-h:     44px;
   --et-doc-row-min-h:  46px;
   --et-legend-dot:     10px;
-  --et-toggle-size:    28px;
   --et-toggle-icon:    16px;
 
   /* --- Evidence workspace: by-type groups and document table --- */
@@ -560,23 +557,11 @@
   --ws-gr-warn-line:  #F5DDB5;
 
   /* --- Evidence tree: summary row and unassigned card --- */
-  --et-sumrow-icon-box:   22px;
-  --et-sumrow-toggle:     28px;
   --et-sumrow-tag-h:      22px;
-  --et-sumrow-pct-w:     110px;
-  --et-sumrow-row-gap:    14px;
-  --et-sumrow-pad-y:      14px;
-  --et-sumrow-pad-x:      18px;
   --et-uncard-tile:       34px;
   --et-uncard-tile-bg:  #FFE9C7;    /* amber tile, stronger than state-open-bg */
-  --et-uncard-tag-w:      40px;
-  --et-uncard-tag-h:      20px;
   --et-uncard-pill-h:     24px;
   --et-uncard-dot:         6px;
-  --et-uncard-row-gap:    12px;
-  --et-uncard-row-pad:    10px;
-  --et-uncard-btn:        32px;
-  --et-uncard-btn-line: #E8D3B3;    /* inset amber ring on the action button */
 }
 
 

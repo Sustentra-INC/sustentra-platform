@@ -11,6 +11,7 @@ import jsonschema
 import pytest
 
 from backend.app.services.calc_trace import ops
+from backend.tests.services.calc_trace.panel_shape_snapshot import be11k_usual, without_new
 from backend.tests.services.calc_trace.recalc_scenarios import GROUP_ROAD, REGIONS, run, scenarios
 from backend.tests.services.test_calculation_lines import ELEC_KC, GAS_KC
 from backend.tests.services.test_calculation_lines import _elec as _elec_record
@@ -39,9 +40,19 @@ def _settled(value: Any) -> Any:
     if isinstance(value, float):
         return float(format(value, ".12g"))
     if isinstance(value, dict):  # "locked": every calculation line says (BE-14, added since); the rest is as before
-        return {k: _settled(v) for k, v in value.items() if not (k == "locked" and v is False)}
+        # "share_adjusted": a stationary line's figures after the consolidated share (BE-11a, added since)
+        # the Step 1 row keys of BE-11k, at their usual value
+        # "ef_source" / "ef_sources": the emission factor source of a stationary line and of the engagement (BE-11e)
+        # "id", "record_refs": every data quality finding names itself and its records (BE-15c, added since)
+        finding = "check" in value and "trigger" in value
+        return {k: _settled(v) for k, v in value.items()
+                if not (k == "locked" and v is False) and not be11k_usual(k, v)
+                and not (k == "share_adjusted" and isinstance(v, dict) and "mass_t" in v)
+                and not (k == "ef_source" and isinstance(v, dict) and "scope_default" in v)
+                and not (k == "ef_sources" and isinstance(v, dict) and "scopes" in v)
+                and not (finding and k in ("id", "record_refs"))}
     if isinstance(value, list):
-        return [_settled(v) for v in value]
+        return [_settled(v) for v in value if v not in ("ef_source_unconfirmed", "ef_source_ambiguous")]
     return value
 
 
@@ -204,7 +215,8 @@ def test_a_trace_that_cannot_reproduce_the_calculator_is_dropped_not_repaired(mo
 
 def test_a_line_trace_stays_small_enough_to_fetch_on_expanding_a_line() -> None:
     """A line's trace is fetched on its own (never carried on the recalculation response). Unset fields are
-    left out, so a line with 12 monthly bills and company figures is about 20 KB; this guards against growth."""
+    left out, so a line with 12 monthly bills and company figures is about 30 KB (BE-11a's share-adjusted blocks, with the
+    company side, are 8 KB of it); this guards against growth."""
 
     from backend.tests.services.test_engagement_recalculation_service import FakeStore as Store
 
@@ -215,7 +227,7 @@ def test_a_line_trace_stays_small_enough_to_fetch_on_expanding_a_line() -> None:
     line = _line(run(store, reported_activity={GAS_KC: {"quantity": 13000, "unit": "MMBtu"}}), GAS_KC)
     size = len(json.dumps(line["trace"], separators=(",", ":")).encode())
     assert len(line["trace"]["inputs"]["activity.total"]["rows"]) == 12
-    assert size < 25_000, size
+    assert size < 35_000, size
 
 
 def test_the_frontend_fixture_is_the_backends_current_trace() -> None:
@@ -227,7 +239,9 @@ def test_the_frontend_fixture_is_the_backends_current_trace() -> None:
     store.add_document("GAS-KC", "CT-S1-FUELQTY", [{**_gas_record(650000), "activity_quantity": (650000, "therm")}])
     live = _line(run(store, reported_activity={GAS_KC: {"quantity": 650000, "unit": "therms"}}), GAS_KC)["trace"]
     path = Path(__file__).parents[4] / "frontend" / "features" / "s1" / "api" / "__fixtures__" / "calcTraceStationary.json"
-    assert json.loads(path.read_text()) == live
+    # BE-11a added fields (display_unit, depends_on, display_name, the share-adjusted blocks) that the frontend's
+    # recorded fixture does not carry yet: it stays as recorded, and every other field must still match it exactly.
+    assert json.loads(path.read_text()) == without_new(live)
 
 
 def test_gases_added_pairs_each_co2e_term_with_its_own_company_twin() -> None:

@@ -148,6 +148,13 @@
             "number",
             "null"
           ]
+        },
+        "display_unit": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "\"mtCO₂e\" on the stationary panel; `unit` stays \"t CO2e\"."
         }
       }
     },
@@ -180,6 +187,7 @@
         "chosen_by": {
           "enum": [
             "default",
+            "company",
             "reviewer"
           ]
         },
@@ -208,6 +216,21 @@
               "$ref": "#/$defs/Decision"
             }
           ]
+        },
+        "depends_on": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "enum": [
+              "method",
+              "ef_source",
+              "gwp_set",
+              "share"
+            ]
+          },
+          "description": "The Methodology Review decisions this value follows (calculation method, emission factor source, GWP set, consolidated share), or the emission factor or GWP they select: the panel draws it purple. Stationary panel only; left out elsewhere."
         }
       }
     },
@@ -275,6 +298,13 @@
             "contractual"
           ],
           "description": "Steam and heat emission factor options: physical counts in location- and market-based; contractual (a certificate, a green tariff) in market-based only."
+        },
+        "code": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why an option is unavailable, as a code: no_factor_in_source (an emission factor source has no factor for the line's fuel, gas or unit). Left out where null."
         }
       }
     },
@@ -385,6 +415,21 @@
               }
             }
           ]
+        },
+        "depends_on": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "enum": [
+              "method",
+              "ef_source",
+              "gwp_set",
+              "share"
+            ]
+          },
+          "description": "The Methodology Review decisions this value follows (calculation method, emission factor source, GWP set, consolidated share), or the emission factor or GWP they select: the panel draws it purple. Stationary panel only; left out elsewhere."
         }
       }
     },
@@ -427,6 +472,34 @@
             "number",
             "null"
           ]
+        },
+        "operator": {
+          "enum": [
+            "−"
+          ],
+          "description": "Step 1 record only, left out when +: the accepted value is negative (a credit, a correction, a stock change), so it is subtracted at its size."
+        },
+        "date_missing": {
+          "enum": [
+            true
+          ],
+          "description": "Step 1 record only, left out when false: the record has no date. It counts because the user accepted it; the screen shows a red dot."
+        },
+        "crosses_period": {
+          "enum": [
+            true
+          ],
+          "description": "Step 1 record only, left out when false: the bill's service period crosses the reporting-period boundary. It is counted in full; the Evidence screen flags it and the user decides."
+        },
+        "outside_period": {
+          "enum": [
+            true
+          ],
+          "description": "Step 1 record only, left out when false: the bill's service period lies wholly outside the reporting period. It is still counted (the user accepted it); the Evidence screen flags it."
+        },
+        "period_boundary": {
+          "type": "object",
+          "description": "With crosses_period or outside_period: service_start, service_end, reporting_start, reporting_end (ISO dates), days_inside and days_total."
         }
       }
     },
@@ -878,6 +951,25 @@
               "$ref": "#/$defs/Operation"
             }
           ]
+        },
+        "display_name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The block's name as the panel shows it, where it is generated from the line (\"Total mtCO₂e of <facility or vehicle> / <fuel> / <scope>\"). Stationary panel only."
+        },
+        "notes_key": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "BE-11j: the target_key to post a note on this box (comment target_type calc_box), exactly as given. Added by the trace endpoint only; null when the key would not fit."
+        },
+        "notes_count": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "BE-11j: live (not deleted) notes on this box. Added by the trace endpoint only, a number and never a note's text."
         }
       }
     },
@@ -918,6 +1010,13 @@
               "minimum": 1
             }
           }
+        },
+        "display_unit": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The unit as the panel writes it (\"mt\", \"mtCO₂e\") where `unit` (the data's own label, \"t\", \"t CO2e\") differs. Stationary panel only."
         }
       }
     },

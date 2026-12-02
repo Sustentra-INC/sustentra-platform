@@ -62,6 +62,7 @@ from backend.app.services.review_field import (  # the state machine lives in re
 from backend.app.services.workpaper_item_service import MAX_PAYLOAD_BYTES, payload_size
 
 KIND = "methodology"
+EF_SOURCE_IDS = ("epa_ghg_hub_2025", "epa_ghg_hub_2024", "epa_40cfr98_subpart_c")  # = ef_source.SOURCE_IDS
 
 CONSOLIDATION_APPROACHES = ("Equity Share", "Financial Control", "Operational Control")
 INCLUSIONS = ("Yes", "No", "Not detected")
@@ -169,6 +170,11 @@ _PARTS: dict[str, list[dict[str, Any]]] = {
     "factor": [
         {"key": "database", "label": "Database", "kind": "text"},
         {"key": "edition", "label": "Edition", "kind": "text"},
+        # BE-11e: the source the calculation reads for this scope. The company's words above stay as written; when
+        # this is blank the calculation maps them (``ef_source.normalise``) and, if they name none of the three
+        # sources, keeps the default (EPA Hub 2025), saying so.
+        {"key": "source_id", "label": "Emission factor source used", "kind": "enum", "allowed": list(EF_SOURCE_IDS),
+         "optional": True},
     ],
     "multiselect": [
         {"key": "option", "label": "Option", "kind": "text"},
@@ -526,9 +532,15 @@ def validate_value(field: Mapping[str, Any], value: Any) -> Any:
             out["applies_to"] = note
         return out
     if kind == "factor":
-        data = _only(field, value, ("database", "edition"))
-        return {"database": _text(field, data["database"], required=True, limit=200, name="the database"),
-                "edition": _text(field, data["edition"], limit=100, name="the edition")}
+        has_source = isinstance(value, dict) and "source_id" in value
+        data = _only(field, value, ("database", "edition", "source_id") if has_source else ("database", "edition"))
+        out = {"database": _text(field, data["database"], required=True, limit=200, name="the database"),
+               "edition": _text(field, data["edition"], limit=100, name="the edition")}
+        if has_source and data["source_id"] is not None:  # left out when blank, so a value keeps the shape it had
+            if data["source_id"] not in EF_SOURCE_IDS:
+                raise _fail(field, "the emission factor source must be one of " + ", ".join(EF_SOURCE_IDS) + ".")
+            out["source_id"] = data["source_id"]
+        return out
     if kind == "entity":
         value = upgrade_entity_value(value)
         keys: tuple[str, ...] = ("name", "facilities", "equity_share_pct", "financial_control", "included")

@@ -174,6 +174,53 @@ def statement_date_value(value: str) -> tuple[str, str] | None:
     return value[hit[1]:hit[2]], hit[0]
 
 
+_HEAT_NUMBER = r"(?P<num>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)"
+_HEAT_PER = r"(?P<per>ccf|hcf|mcf|scf|cf|gal(?:lons?)?|short\s+tons?|lbs?)"
+# A printed heat content, tried in this order: "THERM FACTOR 1.030", "x 1.0371 therm factor", "1.05 therms per CCF".
+_HEAT_PATTERNS = (
+    re.compile(rf"\b(?P<kind>therm|btu)\s+factor\b\s*[:=#]?\s*{_HEAT_NUMBER}", re.IGNORECASE),
+    re.compile(rf"{_HEAT_NUMBER}\s*(?P<energy>therms?|btus?|mmbtus?)\s*(?:/|per)\s*{_HEAT_PER}\b", re.IGNORECASE),
+    re.compile(rf"{_HEAT_NUMBER}\s*(?P<kind>therm|btu)\s+factor\b", re.IGNORECASE),
+)
+HEAT_CONTENT_FIELD = "heat_content"
+HEAT_CONTENT_LABEL = "Heat content"
+# What a printed natural gas heat content can be, per the unit it is read in: a number outside it is not a heat content
+# (an account number, a rate), and is not read. therm/ccf, Btu/cf, and MMBtu/scf after conversion.
+_HEAT_SANE_PER_SCF = (0.0005, 0.002)
+
+
+def heat_content_value(text: str) -> tuple[str, float, str] | None:
+    """The heat content printed in ``text`` as ``(the number as printed, MMBtu per unit, the unit)``, or None.
+
+    "THERM FACTOR 1.030" and "1.05 therms per CCF" are therms per ccf, "Btu factor 1,030" is Btu per cubic foot, and a
+    figure with its own "per <unit>" keeps it. A gas volume is given per scf (EPA's unit for natural gas), a liquid
+    or a mass per the unit it was printed against. A value outside what a heat content can be is not one."""
+
+    for pattern in _HEAT_PATTERNS:
+        found = pattern.search(text)
+        if found is None:
+            continue
+        printed = found.group("num")
+        number = float(printed.replace(",", ""))
+        groups = found.groupdict()
+        if groups.get("kind"):
+            energy, per = ("therm", "ccf") if groups["kind"].lower() == "therm" else ("Btu", "scf")
+        else:
+            energy = fuel_units.canonical_unit(groups["energy"]) or ""
+            per = fuel_units.canonical_unit(re.sub(r"\s+", " ", groups["per"]).lower()) or ""
+        try:
+            to_unit = "scf" if fuel_units.dimension_of(per) == fuel_units.GAS_VOLUME else per
+            value = fuel_units.heat_content_mmbtu_per(number, energy, per, to_unit)
+        except fuel_units.UnitError:
+            continue
+        if to_unit == "scf" and not _HEAT_SANE_PER_SCF[0] <= value <= _HEAT_SANE_PER_SCF[1]:
+            continue
+        if value <= 0:
+            continue
+        return printed, value, f"MMBtu/{to_unit}"
+    return None
+
+
 def _plausible_account(value: str) -> bool:
     """An account is an identifier: a few tokens at most, and not a phone number ("Account: call 555-123-4567")."""
 
@@ -1375,6 +1422,7 @@ class StationaryCombustionExtractor:
         document_values["service_address"] = self._address(rows) or address_from_facility
         self._apply_inherited(document_values, rows, inherited)
         period = self._document_period(rows)
+        heat = self._heat_content(rows)
 
         candidates: list[dict] = []
         multi = len(record_list) > 1 if multi is None else multi
@@ -1408,6 +1456,11 @@ class StationaryCombustionExtractor:
                 else:
                     record_candidates.append(self._missing(target, document_id, evidence_id, record_key,
                                                            record_index, ["unsupported_extraction_method"]))
+            if heat is not None:  # the bill's own heat content, for each of its records (a reviewer accepts it)
+                located, value, unit = heat
+                record_candidates.append(self._candidate(
+                    {"field_id": HEAT_CONTENT_FIELD, "field_label": HEAT_CONTENT_LABEL}, located, located.raw, value,
+                    unit, document_id, evidence_id, record_key, record_index, parser_output, ["unit_converted"]))
             if record is not None and record.total_check:
                 record_candidates.append(self._total_check_candidate(
                     record, document_id, evidence_id, record_key, record_index, parser_output))
@@ -2003,6 +2056,22 @@ class StationaryCombustionExtractor:
             return None
         return Located(number, found.cells, found.row, found.confidence, label_cell=found.label_cell,
                        context=found.context)
+
+    def _heat_content(self, rows: Sequence[Row]) -> tuple[Located, float, str] | None:
+        """The heat content the bill prints for its gas ("Therm factor 1.030"), read by the rules. Two different
+        ones on a bill are no one figure: nothing is read, and the reviewer enters it."""
+
+        found: list[tuple[Located, float, str]] = []
+        for row in rows:
+            if _EMAIL_HEADING.match(row.text):
+                continue
+            hit = heat_content_value(row.text)
+            if hit is not None:
+                printed, value, unit = hit
+                found.append((Located(printed, row.cells, row, CONF_SAME_CELL, context=row.text), value, unit))
+        if not found or any((v, u) != (found[0][1], found[0][2]) for _, v, u in found):
+            return None
+        return found[0]
 
     def _bill_meter(self, rows: Sequence[Row]) -> Located | None:
         """The bill's one meter number. A bill that prints two different meter numbers (a bill of several meters)

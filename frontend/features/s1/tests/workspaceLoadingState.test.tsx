@@ -48,7 +48,9 @@ const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
   const path = String(input).replace(/^\/api\/v1/, "");
   if (path === "/auth/me") return json(200, { email: USER.email, role: USER.role });
   if (path === "/engagements") return json(200, { items: [ENGAGEMENT_ROW] });
-  if (path === "/engagements/ENG-1/documents") return documentsAnswer;
+  // Each reader gets its own copy (the workspace and the dashboard both read the documents).
+  if (path === "/engagements/ENG-1/documents") return documentsAnswer.then((r) => r.clone());
+  if (path === "/engagements/ENG-1/processing-runs") return json(200, { items: [] });
   if (path === "/engagements/ENG-1/workpaper-items") return json(200, { items: [] });
   return json(404, { detail: "Not found." });
 });

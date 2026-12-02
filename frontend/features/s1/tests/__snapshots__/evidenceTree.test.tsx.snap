@@ -59,52 +59,45 @@ exports[`the Evidence tree > draws the Move and New fuel dialogs as it always ha
       <span>
         Move to
       </span>
-      <select
-        aria-label="Move to"
+      <div
+        class="s1-dd"
       >
-        <option
-          value=""
+        <button
+          aria-controls="ID-panel"
+          aria-expanded="false"
+          aria-haspopup="listbox"
+          aria-label="Move to"
+          class="s1-dd__trigger"
+          data-value=""
+          type="button"
         >
-          Choose where it goes
-        </option>
-        <optgroup
-          label="Blocks"
-        >
-          <option
-            value="block:summary"
+          <span
+            class="s1-dd__label"
           >
-            Summary documents and workbook
-          </option>
-          <option
-            value="block:unassigned"
+            <span
+              class="s1-dd__primary"
+            >
+              Choose where it goes
+            </span>
+          </span>
+          <svg
+            aria-hidden="true"
+            class="s1-dd__chevron"
+            fill="none"
+            height="16"
+            stroke="currentColor"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            stroke-width="2"
+            viewBox="0 0 24 24"
+            width="16"
           >
-            Unassigned documents
-          </option>
-          <option
-            value="supporting:unassigned"
-          >
-            Unassigned supporting evidence
-          </option>
-        </optgroup>
-        <optgroup
-          label="Scope 1 › Stationary combustion"
-        >
-          <option
-            value="s1:stationary:natural-gas:fac-pl02"
-          >
-            Natural gas · Plant 2
-          </option>
-        </optgroup>
-        <optgroup
-          label="Scope 2 › Purchased energy"
-        >
-          <option
-            value="s2:purchased_energy:electricity:fac-kc01"
-          >
-            Electricity · Kent
-          </option>
-        </optgroup>
-      </select>
+            <path
+              d="M6 9l6 6 6-6"
+            />
+          </svg>
+        </button>
+      </div>
     </label>
     <div
       class="s1-modal__actions"
@@ -202,7 +195,7 @@ exports[`the Evidence tree > draws the Move and New fuel dialogs as it always ha
         Fuel name
       </span>
       <input
-        class="s1-inline-input"
+        class="s1-input"
         placeholder="e.g. Fuel oil"
         value=""
       />
@@ -213,30 +206,45 @@ exports[`the Evidence tree > draws the Move and New fuel dialogs as it always ha
       <span>
         Facility
       </span>
-      <select
-        aria-label="Facility"
+      <div
+        class="s1-dd"
       >
-        <option
-          value=""
+        <button
+          aria-controls="ID-panel"
+          aria-expanded="false"
+          aria-haspopup="listbox"
+          aria-label="Facility"
+          class="s1-dd__trigger"
+          data-value=""
+          type="button"
         >
-          Choose one
-        </option>
-        <option
-          value="FAC-KC01"
-        >
-          Kent
-        </option>
-        <option
-          value="FAC-PL02"
-        >
-          Plant 2
-        </option>
-        <option
-          value="FAC-NW03"
-        >
-          North works
-        </option>
-      </select>
+          <span
+            class="s1-dd__label"
+          >
+            <span
+              class="s1-dd__primary"
+            >
+              Choose one
+            </span>
+          </span>
+          <svg
+            aria-hidden="true"
+            class="s1-dd__chevron"
+            fill="none"
+            height="16"
+            stroke="currentColor"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            stroke-width="2"
+            viewBox="0 0 24 24"
+            width="16"
+          >
+            <path
+              d="M6 9l6 6 6-6"
+            />
+          </svg>
+        </button>
+      </div>
     </label>
     <label
       class="s1-modal__field"
@@ -250,7 +258,7 @@ exports[`the Evidence tree > draws the Move and New fuel dialogs as it always ha
         </span>
       </span>
       <input
-        class="s1-inline-input"
+        class="s1-input"
         placeholder=""
         value=""
       />

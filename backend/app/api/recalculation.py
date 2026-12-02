@@ -31,8 +31,9 @@ from backend.app.reference.emission_factor_loader import (
     DEFAULT_GWP_SET,
     GWP_SETS,
     default_emission_factor_reference,
+    emission_factor_sources,
 )
-from backend.app.services import calc_line_review, emissions_rollup, evidence_cache, methodology_gwp
+from backend.app.services import calc_line_review, comment_service, emissions_rollup, evidence_cache, methodology_gwp
 from backend.app.services import workpaper_export_service
 from backend.app.services import workpaper_item_service
 from backend.app.services import workpaper_copy_service
@@ -107,12 +108,16 @@ async def run_recalculation(db: AsyncSession, engagement: dict, user: CurrentUse
         str(item["payload"].get("documentId") or item["item_key"]): item["payload"]
         for item in await workpaper_item_service.list_items(db, engagement["id"], "document")
     }
+    resolutions = {  # the user's resolutions of possible duplicates and overlaps, by finding id (BE-15c)
+        str(item["item_key"]): item["payload"]
+        for item in await workpaper_item_service.list_items(db, engagement["id"], "quality_resolution")
+    }
     engagement = await methodology_gwp.attach_choice(db, engagement)  # the Methodology review's GWP set
     events = await calc_line_review.current(db, engagement["id"]) if line_decisions == LOAD else line_decisions
     assert not isinstance(events, str)
     result = await run_in_threadpool(partial(
         service.recalculate, engagement, lambda record: can_see(record, user), decisions, with_traces=with_traces,
-        line_decisions=events, proposal=proposal))
+        line_decisions=events, proposal=proposal, quality_resolutions=resolutions))
     # Kept only when nothing changed while it was calculated: the stamp taken again must be the one taken before.
     if key is not None and stamp is not None and await service.cache_stamp(db, engagement, fresh=True) == stamp:
         evidence_cache.RECALCULATION.put(key, stamp, result, evidence_cache.size_of_response(result))
@@ -148,7 +153,9 @@ async def get_line_trace(
     (``decision``) and any AI suggestion. ``decisions`` says which were applied and which not, and why."""
 
     engagement = await _visible(db, engagement_id, user)
+    stamp = await _service().cache_stamp(db, engagement)  # before the run: BE-11j keeps its boxes under it
     result = await traced_recalculation(db, engagement, user)
+    await comment_service.remember_box_index(db, engagement, user, stamp, result)
     line = next((ln for ln in result.get("calculation_lines", []) if ln.get("key") == line_key), None)
     if line is None:
         raise HTTPException(status_code=404, detail="No such calculation line.")
@@ -156,6 +163,9 @@ async def get_line_trace(
     if trace:
         events = await calc_line_review.current(db, engagement["id"], line_key)
         trace = calc_line_review.with_decisions(trace, calc_line_review.records_of(events))
+        # BE-11j: how many live notes each box has (one query for the line; counts only, never a note's text)
+        counts = await comment_service.box_note_counts(db, engagement["id"], line_key)
+        trace = comment_service.with_note_counts(trace, line_key, counts)
     out = {"line_key": line_key, "trace": trace}
     if line.get("decisions"):
         out["decisions"] = line["decisions"]
@@ -333,6 +343,7 @@ def recalculation_reference(user: CurrentUser = Depends(s1_reader)) -> dict:
     ref = default_emission_factor_reference()
     return {
         "dataset": ref.dataset,
+        "ef_sources": emission_factor_sources(),  # additive: every source a calculation can read, by id
         "gwp_sets": list(GWP_SETS),
         "default_gwp_set": DEFAULT_GWP_SET,
         "egrid_subregions": ref.egrid_subregions(),

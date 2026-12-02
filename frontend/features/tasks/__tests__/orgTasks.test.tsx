@@ -1,4 +1,5 @@
 /* @vitest-environment jsdom */
+import { choose, optionsOf } from "../../s1/tests/dropdown";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -110,23 +111,23 @@ describe("Org admin > Tasks", () => {
   it("filters by person (as assignee or requester), status and engagement", async () => {
     render(<OrgTasks orgId="o1" slug="acme" />);
     await screen.findByText("Late one");
-    await screen.findByRole("option", { name: "Debo Okafor" });
-    expect(screen.getByRole("option", { name: "gone@acme.test" })).toBeInTheDocument(); // no name: shows the email
+    await waitFor(() => expect(optionsOf(screen.getByLabelText("Person")).map((o) => o.label)).toContain("Debo Okafor"));
+    expect(optionsOf(screen.getByLabelText("Person")).map((o) => o.label)).toContain("gone@acme.test"); // no name: shows the email
 
-    fireEvent.change(screen.getByLabelText("Person"), { target: { value: "u-debo" } });
+    choose(screen.getByLabelText("Person"), "u-debo");
     await waitFor(() => expect(lastTasksCall()).toContain("assignee_user_id=u-debo"));
     expect(lastTasksCall()).not.toContain("requested_by_user_id");
 
-    fireEvent.change(screen.getByLabelText("Person is the"), { target: { value: "requester" } });
+    choose(screen.getByLabelText("Person is the"), "requester");
     await waitFor(() => expect(lastTasksCall()).toContain("requested_by_user_id=u-debo"));
     expect(lastTasksCall()).not.toContain("assignee_user_id");
 
-    fireEvent.change(screen.getByLabelText("Status"), { target: { value: "open" } });
+    choose(screen.getByLabelText("Status"), "open");
     await waitFor(() => expect(lastTasksCall()).toContain("status=open"));
 
-    await screen.findByRole("option", { name: "Acme Foods · FY25 Footprint" });
-    expect(screen.getByRole("option", { name: "FY24" })).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("Engagement"), { target: { value: "E1" } });
+    await waitFor(() => expect(optionsOf(screen.getByLabelText("Engagement")).map((o) => o.label)).toContain("Acme Foods · FY25 Footprint"));
+    expect(optionsOf(screen.getByLabelText("Engagement")).map((o) => o.label)).toContain("FY24");
+    choose(screen.getByLabelText("Engagement"), "E1");
     await waitFor(() => expect(lastTasksCall()).toContain("engagement_id=E1"));
   });
 
@@ -183,7 +184,7 @@ describe("Org admin > Tasks", () => {
     expect(within(sent).getByText("Read")).toBeInTheDocument();
     // The task-only filters are not offered here, the person filter is.
     expect(screen.queryByLabelText("Status")).toBeNull();
-    fireEvent.change(screen.getByLabelText("Person"), { target: { value: "u-debo" } });
+    choose(screen.getByLabelText("Person"), "u-debo");
     await waitFor(() => expect(mock.calls.at(-1)).toContain("user_id=u-debo"));
   });
 

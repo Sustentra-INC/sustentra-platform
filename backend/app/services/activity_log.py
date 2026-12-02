@@ -69,6 +69,7 @@ EVENT_LABELS: dict[str, str] = {
     "methodology_prefill": "Methodology suggestions",
     "methodology_prefill_reused": "Methodology suggestions reused",
     "calc_line_decision": "Calculation line decision",
+    "quality_finding_resolved": "Possible duplicate resolved",  # BE-15c
     # comments (never their text)
     "comment_added": "Comment added",
     "comment_edited": "Comment edited",
@@ -150,7 +151,7 @@ TARGET_KEYS: dict[str, str] = {
 _ONLY_FOR = {"category": "request\\_category\\_%", "user": "engagement\\_member\\_%"}
 _ONLY_PREFIX = {"category": "request_category", "user": "engagement_member"}
 # Things only a comment or a sign-off can be about (their metadata names the type and key).
-ABOUT_ONLY_TYPES = ("verification_block", "page", "data_point", "methodology_section")
+ABOUT_ONLY_TYPES = ("verification_block", "page", "data_point", "methodology_section", "calc_box")
 TARGET_TYPES = ("engagement", *TARGET_KEYS, *ABOUT_ONLY_TYPES)
 _COMMENT = re.compile(r"^(comment|signoff)_")  # events about a thing named by metadata target_type/target_key
 
@@ -491,7 +492,8 @@ def _comment_target(ctx: Context, meta: Mapping[str, Any]) -> str:
         return _line(ctx, key)
     if kind == "document":
         return ctx.documents.get(str(key)) or DELETED
-    return {"verification_block": "a verification block"}.get(kind, "the engagement")
+    return {"verification_block": "a verification block", "calc_box": "a box of a calculation line"}.get(
+        kind, "the engagement")
 
 
 _VERBS = {"accept": "accepted", "choose": "chose an option for", "edit": "edited", "reject": "rejected",
@@ -561,6 +563,12 @@ def _summary(event: str, a: str, meta: Mapping[str, Any], ctx: Context, *, autom
         case "calc_line_decision":
             verb = _VERBS.get(str(meta.get("action")), "changed")
             return f"{a} {verb} {_line(ctx, meta.get('line_key'))}"
+        case "quality_finding_resolved":
+            what = {"not_duplicate": "marked a possible duplicate as not a duplicate",
+                    "separate_meters": "marked a possible duplicate as separate meters",
+                    "reopen": "reopened a possible duplicate"}.get(str(meta.get("resolution")),
+                                                                    "resolved a possible duplicate")
+            return f"{a} {what}"
         case "comment_added" | "comment_edited" | "comment_deleted":
             verb = {"comment_added": "added a comment on", "comment_edited": "edited a comment on",
                     "comment_deleted": "deleted a comment on"}[event]

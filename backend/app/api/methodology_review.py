@@ -59,7 +59,7 @@ from backend.app.core.auth import CurrentUser
 from backend.app.core.config import Settings, get_settings
 from backend.app.core.db import get_db_session, get_sessionmaker_dependency, set_tenant
 from backend.app.core.s1_scope import S1Scope, scoped
-from backend.app.services import ai_usage, engagement_service
+from backend.app.services import ai_usage, ef_source, engagement_service
 from backend.app.services import document_parts as dp
 from backend.app.services import methodology_explanation as explanation
 from backend.app.services import methodology_prefill as prefill
@@ -411,6 +411,8 @@ async def get_methodology_review(
         "catalog": catalog,
         "groups": [{"group": g, "label": label} for g, label in rules.GROUPS],
         "row_groups": list(rules.ROW_GROUPS),
+        # BE-11e: the emission factor source each scope calculates with, and why it is the default when it is
+        "ef_sources": ef_source.choice_from_records(stored),
         "ai": await ai_status(db, engagement, user),
     }
 
@@ -608,10 +610,6 @@ _FAILED = {
 }
 
 
-_ASK_PREFIX = "ASK-METH-"  # the key a "mark for client follow-up" request on a row is stored under (api/requests.py)
-_UNSAFE_KEY = re.compile(r"[^A-Za-z0-9:._-]")
-
-
 async def _replace_stale_rows(db: AsyncSession, engagement: dict[str, Any], user: _HasId,
                               wanted: list[tuple[str, Any]], read_groups: frozenset[str],
                               read_documents: frozenset[str] | None = None) -> set[str]:
@@ -627,14 +625,17 @@ async def _replace_stale_rows(db: AsyncSession, engagement: dict[str, Any], user
     if not read_groups:
         return set()
     items = await workpaper_item_service.list_items(db, engagement["id"], KIND)
-    asks = [row["item_key"] for row in items if row["item_key"].startswith(_ASK_PREFIX)]
+    # Client follow-up requests are stored under kind "ask" (api/requests.py), not under this kind: the rows they
+    # were raised on are named by ``source.fieldKey`` (a request in any state counts: a reviewer touched the row).
+    asked = {str(((ask["payload"].get("source") or {}).get("fieldKey")) or "").strip()
+             for ask in await workpaper_item_service.list_items(db, engagement["id"], "ask")
+             if (ask["payload"].get("source") or {}).get("origin") == "methodology_row"}
     candidates = []
     for row in items:
         group = rules.group_of_row(row["item_key"])
         if group is None or group not in read_groups or not rules.untouched_suggestion(row["payload"]):
             continue
-        base = _ASK_PREFIX + _UNSAFE_KEY.sub("_", row["item_key"])[:150]
-        if any(a == base or a.startswith(base + "-") for a in asks):
+        if row["item_key"] in asked:
             continue  # a request was raised on it: a reviewer touched it
         suggestion = row["payload"].get("suggestion") or {}
         mine = suggestion.get("value")

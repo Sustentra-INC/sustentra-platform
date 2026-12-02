@@ -49,7 +49,7 @@ export function QualityChecksPanel({
           {checks.map((c, i) => (
             <li key={`${c.check}:${c.trigger}:${i}`} className="s1-qc__item">
               <span className={`s1-qc__sev ${SEVERITY[c.severity].className}`}>{SEVERITY[c.severity].label}</span>
-              <div className="s1-qc__text">
+              <div>
                 <div className="s1-qc__what">
                   {CHECK_NAME[c.check] ?? c.check} <span className="s1-num s1-muted">{c.check}</span>
                 </div>

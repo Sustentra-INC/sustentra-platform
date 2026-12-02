@@ -142,7 +142,7 @@ export function TraceSourceNote({
               <SourceBody source={source} side={side} />
               {onOpenDocument && openable(source) ? (
                 <button
-                  className="s1-cp-pop__open"
+                  className="s1-linklike s1-cp-pop__open"
                   type="button"
                   onClick={() => {
                     setAt(null);

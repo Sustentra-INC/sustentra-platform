@@ -91,6 +91,14 @@ class InputRow:
     company: Side | None = None
     recomputed: Side | None = None
     difference: float | None = None
+    # BE-11k, a Step 1 record (left out when it is the usual case): "−" when the accepted value is negative (a credit,
+    # a correction, a stock change), True when the record has no date (it still counts: the user accepted it), True
+    # when its service period crosses the reporting-period boundary, with the dates in ``period_boundary``.
+    operator: str | None = None
+    date_missing: bool | None = None
+    crosses_period: bool | None = None
+    outside_period: bool | None = None  # the bill lies wholly outside the reporting period; still counted
+    period_boundary: dict[str, Any] | None = None
 
 
 @dataclass
@@ -111,6 +119,9 @@ class TraceInput:
     # "Default: <value> (<source>) · not confirmed"
     assumption: str | None = None
     source_hint: str | None = None  # where a reviewer finds the value: the entry form's "Its source (…)" prompt
+    # the Methodology Review decisions this value follows ("method", "ef_source", "gwp_set", "share"): the panel
+    # draws it purple. Stationary panel only for now; left out where None.
+    depends_on: list[str] | None = None
 
 
 @dataclass
@@ -126,6 +137,9 @@ class ChoiceOption:
     # steam and heat emission factor options: "physical" (counts in location- and market-based) or "contractual" (a
     # certificate or green tariff: market-based only)
     basis: str | None = None
+    # why an option is unavailable, as a code: ``no_factor_in_source`` (an emission factor source has no factor for the
+    # line's fuel, gas or unit). Left out where None.
+    code: str | None = None
 
 
 @dataclass
@@ -138,6 +152,7 @@ class Choice:
     company: str | None = None
     suggestion: Suggestion | None = None
     decision: Decision | None = None
+    depends_on: list[str] | None = None  # as TraceInput.depends_on
 
 
 @dataclass
@@ -172,6 +187,8 @@ class Column:
     unit: str | None = None
     is_result: bool = False
     display: dict[str, int] = field(default_factory=dict)  # {"dp": n} or {"sig": n}
+    # the unit as the panel writes it ("mt", "mtCO₂e") where it differs from ``unit``, the data's own label
+    display_unit: str | None = None
 
 
 @dataclass
@@ -187,6 +204,8 @@ class TraceBlock:
     assumption: str | None = None
     # something a reviewer should check about this block's input: "Capacities differ between records (…)"
     warning: str | None = None
+    # the block's name as the panel shows it, where it is generated from the line ("Total mtCO₂e of … / … / …")
+    display_name: str | None = None
 
 
 @dataclass
@@ -210,6 +229,7 @@ class TraceResult:
     company: float | None
     recomputed: float | None
     difference: float | None
+    display_unit: str | None = None  # "mtCO₂e" on the stationary panel; ``unit`` stays the data's label
 
 
 @dataclass
