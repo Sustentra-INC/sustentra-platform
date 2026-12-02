@@ -453,6 +453,10 @@ def rollup_category(canonical_type_id: str, energy_type: Any = None) -> str | No
             ELECTRICITY: "purchased_electricity"}.get(canonical_type_id)
 
 
+PERIOD_MISSING_MESSAGE = ("Not calculated: this engagement has no reporting period. Set the reporting period start "
+                          "and end in Setup; until then no total is shown as complete.")
+
+
 def _proration(start: Any, end: Any, period: tuple[date | None, date | None]) -> tuple[float, str | None]:
     """Where a service period sits against the reporting period, as (share, flag): (1.0, None) inside, (1.0,
     "crosses_reporting_period") across a boundary, (1.0, "counted_outside_reporting_period") entirely outside.
@@ -729,6 +733,9 @@ class EngagementRecalculationService:
 
         needs_input: list[dict[str, Any]] = []
         awaiting: list[dict[str, Any]] = []
+        period_blocked = None if period[0] is not None and period[1] is not None else PERIOD_MISSING_MESSAGE
+        if period_blocked:  # BE-15a: no totals without a reporting period; the lines still show their records
+            needs_input.append({"kind": "reporting_period", "key": "reporting_period", "message": period_blocked})
         if placement_unread:  # every category is partial, so every comparison reads "inputs incomplete"
             for number, source in enumerate(PLACEMENT_SOURCES):
                 needs_input.append({
@@ -865,7 +872,15 @@ class EngagementRecalculationService:
                     part.flags = sorted({*part.flags, *(f for line in part.lines for f in line.flags)})
 
         tolerance = materiality_tolerance(engagement.get("settings"))
-        open_items = Counter(str(item.get("category")) for item in needs_input + awaiting)
+
+        def count_open() -> Counter[str]:
+            counted = Counter(str(item.get("category")) for item in needs_input + awaiting)
+            if period_blocked:  # every category and scope is incomplete until a reporting period is set (BE-15a)
+                for source_key in rollup.SOURCE_BY_KEY:
+                    counted[source_key] += 1
+            return counted
+
+        open_items = count_open()
         # The calculation lines, then the reviewer's decisions on them into the categories (F3b): each category
         # is its lines plus the records on no line, so a decided line moves its category and every total after it.
         built = recalculation_lines.Built()
@@ -894,7 +909,7 @@ class EngagementRecalculationService:
             if answered:
                 needs_input[:] = [n for n in needs_input
                                   if not (n.get("kind") == "refrigerant_gwp" and n.get("key") in answered)]
-                open_items = Counter(str(item.get("category")) for item in needs_input + awaiting)
+                open_items = count_open()
                 for ln in built.lines:
                     if ln.get("counts_toward") == "fugitive":
                         ln["inputs_incomplete"] = open_items.get("fugitive_refrigerants", 0) > 0
@@ -907,7 +922,7 @@ class EngagementRecalculationService:
             if any(n.get("kind") == "steam_heat_content" and n.get("key") in answered_steam for n in needs_input):
                 needs_input[:] = [n for n in needs_input
                                   if not (n.get("kind") == "steam_heat_content" and n.get("key") in answered_steam)]
-                open_items = Counter(str(item.get("category")) for item in needs_input + awaiting)
+                open_items = count_open()
                 for ln in built.lines:
                     if ln.get("counts_toward") == "steam":
                         ln["inputs_incomplete"] = open_items.get("purchased_steam", 0) > 0
@@ -917,7 +932,13 @@ class EngagementRecalculationService:
         if failed:
             needs_input.extend(failed)
             built.needs_input = [n for n in built.needs_input if n.get("kind") != "calculation_line"]
-            open_items = Counter(str(item.get("category")) for item in needs_input + awaiting)
+            open_items = count_open()  # keeps the period-blocked counts (BE-15a)
+        if period_blocked:  # BE-15a: nothing from the evidence is totalled; the lines above keep their records
+            categories = {k: None for k in categories}
+            for ln in [*built.lines, *built.unplaced]:
+                ln["inputs_incomplete"] = True
+                if isinstance(ln.get("flags"), list):  # the reason is the open item, not a per-bill proration flag
+                    ln["flags"] = [f for f in ln["flags"] if f != "no_reporting_period"]
         totals = self._scope_totals(categories)
         incomplete = bool(needs_input or awaiting)
         not_in_scope = out_of_scope(engagement.get("settings"))
@@ -937,6 +958,7 @@ class EngagementRecalculationService:
             "ef_sources": {"scopes": ef_choice, "options": [
                 {"id": s, "label": ef_source.label_of(s), "edition": ef_source.edition_of(s)}
                 for s in ef_source.SOURCE_IDS], "default": DEFAULT_SOURCE_ID},
+            "period_blocked": period_blocked,
             "reporting_period": {"start": period[0].isoformat() if period[0] else None,
                                  "end": period[1].isoformat() if period[1] else None},
             "categories": {k: (v.to_dict() if v is not None else None) for k, v in categories.items()},
@@ -971,6 +993,25 @@ class EngagementRecalculationService:
             order = {name: i for i, (name, _, _) in enumerate(cl.CATEGORIES)}
             # stable: the builder's order of the other lines is kept; stubs fall into their category's place
             built.lines.sort(key=lambda ln: order.get(ln["category"], 99))
+        if period_blocked:  # no comparison is judged; no final output reads "within tolerance"; no figure is a 0
+            response["status"] = "reporting_period_missing"
+            for item in response["comparisons"]:
+                if item["status"] != "not_in_scope":
+                    item["status"], item["inputs_incomplete"] = "not_recalculated", True
+            for output in response["rollup"]["final_outputs"]:
+                if output["status"] != "not_in_scope":
+                    output["status"], output["reason"] = "incomplete", "reporting_period_missing"
+                    output["recalculated"] = output["difference"] = output["difference_pct"] = None
+                    output["within_threshold"] = None
+                    if "candidates" in output:
+                        output["candidates"] = {k: None for k in output["candidates"]}
+            for node in response["rollup"]["nodes"].values():
+                node["co2e_t"], node["status"], node["lower_bound"] = None, "incomplete", False
+                if "mass_t" in node:
+                    node["mass_t"] = None
+                if isinstance(node.get("gases"), dict):
+                    node["gases"] = {g: {k: None for k in v} if isinstance(v, dict) else None
+                                     for g, v in node["gases"].items()}
         response.update(calculation_lines=built.lines, calculation_unplaced=built.unplaced,
                         calculation_line_inputs=built.inputs)
         if events:

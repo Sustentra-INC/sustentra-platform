@@ -117,10 +117,10 @@ Object with only these keys (others `422`): `grid_regions`, `fuel_choices`, `cer
 |---|---|---|
 | `name` | string, max 200 | required; trimmed; blank is `422` |
 | `client_name` | string or null, max 200 | |
-| `reporting_period_start`, `reporting_period_end` | date or null | end before start is `422` |
+| `reporting_period_start`, `reporting_period_end` | date or null | optional at create (the engagement is a draft with no period and Setup fills it in: `setup_open_items` says `reporting_period_missing`, and no totals are calculated until both are set); end before start is `422` |
 | `settings` | object, default `{}` | rules above. The four server-owned keys are dropped |
 
-- Response `201`: the engagement object (as in the list item).
+- Response `201`: the engagement object (as in the list item). Every engagement object (list, `GET`, `POST`, `PATCH`) carries `setup_open_items`: `[{"code": "reporting_period_missing", "message": …}]` while either period date is empty, else `[]` (BE-15a).
 - Errors:
 
 | Status | `detail` | When |
@@ -164,6 +164,7 @@ Object with only these keys (others `422`): `grid_regions`, `fuel_choices`, `cer
 | 404 | `Engagement not found.` | |
 | 422 | validation array | blank/null `name`, null `status`/`settings`, status not `active`/`archived`, unknown key in `settings`, bad `recalculation`, `facilities`, `outOfScopeDataPoints` (`msg` carries the sentence) |
 | 422 | `reporting_period_end must not be before reporting_period_start` | checked against the stored dates too |
+| 422 | `{"code": "reporting_period_required", "message": …}` | the change sets a reporting period date to `null` that is stored as a date. Legacy-tolerant (as BE-1): an engagement that already has no period stays readable, and any other field still saves; a `null` that equals the stored `null` passes. Only clearing a set date is refused |
 | 422 | sentence | a new reviewer line (`evidenceLines`) not anchored on a facility or vehicle group in the same settings, or one the system already makes (these only arise through the Evidence actions; a Setup autosave cannot trigger them because those keys are dropped) |
 | 422 | `contacts_invalid`, `too_many_contacts`, `contact_name_invalid`, `contact_name_required`, `contact_email_invalid`, `contact_id_invalid`, `contact_field_invalid`, `contact_email_duplicate` | contacts (codes) |
 | 422 | `team_invalid`, `too_many_team_members`, `team_name_invalid`, `team_name_required`, `team_initials_invalid`, `team_initials_required`, `team_id_invalid`, `team_title_invalid`, `team_email_invalid`, `team_login_invalid`, `team_user_not_in_org` | team (codes) |
