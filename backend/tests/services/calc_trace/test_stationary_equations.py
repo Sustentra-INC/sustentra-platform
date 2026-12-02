@@ -18,7 +18,6 @@ from backend.app.services import emissions_calculator as calc
 from backend.app.services import line_totals
 from backend.app.services.calc_trace import stationary
 from backend.app.services.request_service import Actor
-from backend.app.services.review_field import ReviewConflict
 from backend.tests.services.calc_trace import fixture_replay
 from backend.tests.services.calc_trace.recalc_scenarios import run
 from backend.tests.services.calc_trace.test_calc_trace_decisions import block, event, gas_store, line_of
@@ -66,7 +65,9 @@ def cc(value: Any = 75, key: str = COAL) -> dict[str, Any]:
 
 
 def pick(gas: str, option: str, key: str = COAL) -> dict[str, Any]:
-    return event(key, f"choice|equation:{gas}|", "edited", option)
+    made = event(key, f"choice|equation:{gas}|", "edited", option)
+    made["record"]["decision"]["basis"] = json.dumps({"chosen": "eq_1", "eq2_typical_hhv": True})  # as a POST stores it
+    return made
 
 
 def worked(store: FakeStore, key: str, events: list[dict[str, Any]], **kw: Any) -> dict[str, Any]:
@@ -137,11 +138,13 @@ def test_ch4_and_n2o_on_eq2_use_the_per_energy_factors() -> None:
 
 
 # --- availability ----------------------------------------------------------------------------------------------
-def test_without_an_accepted_hhv_eq2_is_unavailable_and_says_why() -> None:
+def test_without_an_accepted_hhv_eq2_is_open_on_the_sources_heat_content_and_eq3_says_why() -> None:
+    # BE-11i: Eq. 2 works with the emission factor source's typical heat content when none is decided (it was
+    # unavailable before); Eq. 3 still needs the carbon content.
     trace = line_of(run(coal_store(), **COAL_KW), COAL)["trace"]
     options = {o["id"]: o for o in trace["choices"][1]["options"]}
     assert options["eq_1"]["available"] is True
-    assert options["eq_2"]["available"] is False and "heat content" in options["eq_2"]["why_unavailable"]
+    assert options["eq_2"]["available"] is True and "why_unavailable" not in options["eq_2"]
     assert options["eq_3"]["available"] is False and "carbon content" in options["eq_3"]["why_unavailable"]
     assert options["eq_2"]["required_inputs"] == ["hhv"] and options["eq_3"]["required_inputs"] == ["cc"]
     ch4 = {o["id"]: o for o in trace["choices"][2]["options"]}
@@ -152,13 +155,17 @@ def test_without_an_accepted_hhv_eq2_is_unavailable_and_says_why() -> None:
         assert trace["inputs"][input_id]["recomputed"]["value"] is None
 
 
-def test_choosing_eq2_with_no_hhv_changes_nothing() -> None:
+def test_choosing_eq2_with_no_hhv_uses_the_sources_typical_heat_content() -> None:
+    # was: refused ("option_not_available"). Hub Table 1: bituminous coal 24.93 MMBtu per short ton.
     default = run(coal_store(), **COAL_KW)
     after = worked(coal_store(), COAL, [pick("CO2", "eq_2")])
     line = line_of(after, COAL)
-    assert reasons(line) == ["option_not_available"]
-    assert line["trace"]["result"] == line_of(default, COAL)["trace"]["result"]
-    assert after["categories"] == default["categories"]
+    assert reasons(line) == []
+    assert mass(line["trace"], "CO2") == pytest.approx(1000 * 24.93 * 93.28 / 1000, rel=1e-12)  # 2,325.4704
+    hhv_input = line["trace"]["inputs"]["hhv"]
+    assert hhv_input["recomputed"]["value"] == 24.93 and hhv_input["recomputed"]["status"] == "reference"
+    assert "Default: 24.93" in hhv_input["assumption"] and "not confirmed" in hhv_input["assumption"]
+    assert after["categories"] != default["categories"]
 
 
 def test_eq3_is_not_offered_for_ch4_and_n2o() -> None:
@@ -279,14 +286,12 @@ def test_a_site_value_with_no_equation_using_it_is_held_not_applied() -> None:
     assert "reviewer_decisions_applied" not in line["flags"]
 
 
-def test_a_pending_suggestion_or_a_rejection_never_opens_an_equation() -> None:
-    default = run(coal_store(), **COAL_KW)
-    pending = event(COAL, HHV, "pending", None, suggestion=25.5)
-    rejected = event(COAL, HHV, "rejected", None, suggestion=25.5)
-    for events in ([pending, pick("CO2", "eq_2")], [rejected, pick("CO2", "eq_2")]):
-        after = worked(coal_store(), COAL, events)
-        assert after["categories"] == default["categories"]
-        assert reasons(line_of(after, COAL)) == ["option_not_available"]
+def test_a_pending_suggestion_or_a_rejection_is_never_the_heat_content_eq2_works_with() -> None:
+    # was: the pick was refused. Now Eq. 2 works with the source's typical heat content (24.93), never the suggested 25.5.
+    for events in ([event(COAL, HHV, "pending", None, suggestion=25.5), pick("CO2", "eq_2")],
+                   [event(COAL, HHV, "rejected", None, suggestion=25.5), pick("CO2", "eq_2")]):
+        line = line_of(worked(coal_store(), COAL, events), COAL)
+        assert mass(line["trace"], "CO2") == pytest.approx(1000 * 24.93 * 93.28 / 1000, rel=1e-12)
 
 
 def test_the_same_decisions_twice_give_the_same_response() -> None:
@@ -394,19 +399,19 @@ def test_a_line_with_no_evidence_offers_no_equation_but_eq1() -> None:
 
 
 # --- the reviewer's actions on it (rules, no database) ------------------------------------------------------------
-def test_choose_eq2_is_refused_until_the_hhv_is_decided_then_taken() -> None:
+def test_choose_eq2_is_taken_on_the_sources_hhv_and_on_a_decided_one() -> None:
     store = coal_store()
     before = line_of(run(store, **COAL_KW), COAL)["trace"]
     choice = next(c for c in before["choices"] if c["id"] == "equation:CO2")
-    with pytest.raises(ReviewConflict, match="heat content"):
-        review.decide_choice(review.new_record("s"), choice, "choose", option_id="eq_2", reason="Site HHV from the "
-                             "supplier", actor=ACTOR, now=NOW, basis=review.basis_of(before, choice=choice))
+    taken = review.decide_choice(review.new_record("s"), choice, "choose", option_id="eq_2", reason="Source's HHV",
+                                 actor=ACTOR, now=NOW, basis=review.basis_of(before, choice=choice))  # BE-11i: open
+    assert taken["decision"]["value"] == "eq_2"
     after = line_of(run(store, line_decisions=[hhv()], **COAL_KW), COAL)["trace"]
     choice = next(c for c in after["choices"] if c["id"] == "equation:CO2")
     record = review.decide_choice(review.new_record("s"), choice, "choose", option_id="eq_2",
                                   reason="Site HHV from the supplier", actor=ACTOR, now=NOW,
                                   basis=review.basis_of(after, choice=choice))
-    assert record["decision"]["value"] == "eq_2" and json.loads(record["decision"]["basis"]) == {"chosen": "eq_1"}
+    assert record["decision"]["value"] == "eq_2" and json.loads(record["decision"]["basis"]) == {"chosen": "eq_1", "eq2_typical_hhv": True}
 
 
 def test_the_hhv_input_takes_an_edit_with_a_reason_and_its_unit() -> None:

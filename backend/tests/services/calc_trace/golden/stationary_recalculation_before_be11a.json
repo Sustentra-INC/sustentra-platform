@@ -202,7 +202,7 @@
          "required_inputs": []
         },
         {
-         "available": false,
+         "available": true,
          "citation": {
           "citation": "EPA GHG Emission Factors Hub 2025",
           "dataset": "EPA GHG Emission Factors Hub",
@@ -214,8 +214,7 @@
          "label": "Eq. 2",
          "required_inputs": [
           "hhv"
-         ],
-         "why_unavailable": "Needs an accepted site heat content (HHV) for this line."
+         ]
         },
         {
          "available": false,
@@ -255,7 +254,7 @@
          "required_inputs": []
         },
         {
-         "available": false,
+         "available": true,
          "citation": {
           "citation": "EPA GHG Emission Factors Hub 2025",
           "dataset": "EPA GHG Emission Factors Hub",
@@ -267,8 +266,7 @@
          "label": "Eq. 2",
          "required_inputs": [
           "hhv"
-         ],
-         "why_unavailable": "Needs an accepted site heat content (HHV) for this line."
+         ]
         },
         {
          "available": false,
@@ -306,7 +304,7 @@
          "required_inputs": []
         },
         {
-         "available": false,
+         "available": true,
          "citation": {
           "citation": "EPA GHG Emission Factors Hub 2025",
           "dataset": "EPA GHG Emission Factors Hub",
@@ -318,8 +316,7 @@
          "label": "Eq. 2",
          "required_inputs": [
           "hhv"
-         ],
-         "why_unavailable": "Needs an accepted site heat content (HHV) for this line."
+         ]
         },
         {
          "available": false,
@@ -2054,7 +2051,7 @@
          "required_inputs": []
         },
         {
-         "available": false,
+         "available": true,
          "citation": {
           "citation": "EPA GHG Emission Factors Hub 2025",
           "dataset": "EPA GHG Emission Factors Hub",
@@ -2066,8 +2063,7 @@
          "label": "Eq. 2",
          "required_inputs": [
           "hhv"
-         ],
-         "why_unavailable": "Needs an accepted site heat content (HHV) for this line."
+         ]
         },
         {
          "available": false,
@@ -2107,7 +2103,7 @@
          "required_inputs": []
         },
         {
-         "available": false,
+         "available": true,
          "citation": {
           "citation": "EPA GHG Emission Factors Hub 2025",
           "dataset": "EPA GHG Emission Factors Hub",
@@ -2119,8 +2115,7 @@
          "label": "Eq. 2",
          "required_inputs": [
           "hhv"
-         ],
-         "why_unavailable": "Needs an accepted site heat content (HHV) for this line."
+         ]
         },
         {
          "available": false,
@@ -2158,7 +2153,7 @@
          "required_inputs": []
         },
         {
-         "available": false,
+         "available": true,
          "citation": {
           "citation": "EPA GHG Emission Factors Hub 2025",
           "dataset": "EPA GHG Emission Factors Hub",
@@ -2170,8 +2165,7 @@
          "label": "Eq. 2",
          "required_inputs": [
           "hhv"
-         ],
-         "why_unavailable": "Needs an accepted site heat content (HHV) for this line."
+         ]
         },
         {
          "available": false,
@@ -5850,7 +5844,7 @@
          "required_inputs": []
         },
         {
-         "available": false,
+         "available": true,
          "citation": {
           "citation": "EPA GHG Emission Factors Hub 2025",
           "dataset": "EPA GHG Emission Factors Hub",
@@ -5862,8 +5856,7 @@
          "label": "Eq. 2",
          "required_inputs": [
           "hhv"
-         ],
-         "why_unavailable": "Needs an accepted site heat content (HHV) for this line."
+         ]
         },
         {
          "available": true,
@@ -5902,7 +5895,7 @@
          "required_inputs": []
         },
         {
-         "available": false,
+         "available": true,
          "citation": {
           "citation": "EPA GHG Emission Factors Hub 2025",
           "dataset": "EPA GHG Emission Factors Hub",
@@ -5914,8 +5907,7 @@
          "label": "Eq. 2",
          "required_inputs": [
           "hhv"
-         ],
-         "why_unavailable": "Needs an accepted site heat content (HHV) for this line."
+         ]
         },
         {
          "available": false,
@@ -5953,7 +5945,7 @@
          "required_inputs": []
         },
         {
-         "available": false,
+         "available": true,
          "citation": {
           "citation": "EPA GHG Emission Factors Hub 2025",
           "dataset": "EPA GHG Emission Factors Hub",
@@ -5965,8 +5957,7 @@
          "label": "Eq. 2",
          "required_inputs": [
           "hhv"
-         ],
-         "why_unavailable": "Needs an accepted site heat content (HHV) for this line."
+         ]
         },
         {
          "available": false,
@@ -20149,7 +20140,7 @@
          "required_inputs": []
         },
         {
-         "available": false,
+         "available": true,
          "citation": {
           "citation": "EPA GHG Emission Factors Hub 2025",
           "dataset": "EPA GHG Emission Factors Hub",
@@ -20161,8 +20152,7 @@
          "label": "Eq. 2",
          "required_inputs": [
           "hhv"
-         ],
-         "why_unavailable": "Needs an accepted site heat content (HHV) for this line."
+         ]
         },
         {
          "available": false,
@@ -20202,7 +20192,7 @@
          "required_inputs": []
         },
         {
-         "available": false,
+         "available": true,
          "citation": {
           "citation": "EPA GHG Emission Factors Hub 2025",
           "dataset": "EPA GHG Emission Factors Hub",
@@ -20214,8 +20204,7 @@
          "label": "Eq. 2",
          "required_inputs": [
           "hhv"
-         ],
-         "why_unavailable": "Needs an accepted site heat content (HHV) for this line."
+         ]
         },
         {
          "available": false,
@@ -20253,7 +20242,7 @@
          "required_inputs": []
         },
         {
-         "available": false,
+         "available": true,
          "citation": {
           "citation": "EPA GHG Emission Factors Hub 2025",
           "dataset": "EPA GHG Emission Factors Hub",
@@ -20265,8 +20254,7 @@
          "label": "Eq. 2",
          "required_inputs": [
           "hhv"
-         ],
-         "why_unavailable": "Needs an accepted site heat content (HHV) for this line."
+         ]
         },
         {
          "available": false,
@@ -21996,7 +21984,7 @@
          "required_inputs": []
         },
         {
-         "available": false,
+         "available": true,
          "citation": {
           "citation": "EPA GHG Emission Factors Hub 2025",
           "dataset": "EPA GHG Emission Factors Hub",
@@ -22008,8 +21996,7 @@
          "label": "Eq. 2",
          "required_inputs": [
           "hhv"
-         ],
-         "why_unavailable": "Needs an accepted site heat content (HHV) for this line."
+         ]
         },
         {
          "available": false,
@@ -22049,7 +22036,7 @@
          "required_inputs": []
         },
         {
-         "available": false,
+         "available": true,
          "citation": {
           "citation": "EPA GHG Emission Factors Hub 2025",
           "dataset": "EPA GHG Emission Factors Hub",
@@ -22061,8 +22048,7 @@
          "label": "Eq. 2",
          "required_inputs": [
           "hhv"
-         ],
-         "why_unavailable": "Needs an accepted site heat content (HHV) for this line."
+         ]
         },
         {
          "available": false,
@@ -22100,7 +22086,7 @@
          "required_inputs": []
         },
         {
-         "available": false,
+         "available": true,
          "citation": {
           "citation": "EPA GHG Emission Factors Hub 2025",
           "dataset": "EPA GHG Emission Factors Hub",
@@ -22112,8 +22098,7 @@
          "label": "Eq. 2",
          "required_inputs": [
           "hhv"
-         ],
-         "why_unavailable": "Needs an accepted site heat content (HHV) for this line."
+         ]
         },
         {
          "available": false,

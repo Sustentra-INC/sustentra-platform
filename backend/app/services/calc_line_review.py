@@ -112,7 +112,10 @@ def basis_of(trace: Mapping[str, Any], holder: Mapping[str, Any] | None = None,
     any of these is different when the decision is read, the decision is stale (``calc_trace/decisions``)."""
 
     if choice is not None:
-        return json.dumps({"chosen": default_option(choice)}, separators=(",", ":"), ensure_ascii=False)
+        found: dict[str, Any] = {"chosen": default_option(choice)}
+        if str(choice.get("id", "")).startswith("equation:"):  # made once Eq. 2 could take the typical heat content
+            found["eq2_typical_hhv"] = True
+        return json.dumps(found, separators=(",", ":"), ensure_ascii=False)
     side = (holder or {}).get("recomputed") or {}
     source: Mapping[str, Any] = side["source"] if isinstance(side.get("source"), Mapping) else {}
     grid = (((trace.get("inputs") or {}).get("grid_region") or {}).get("recomputed") or {})
@@ -318,7 +321,7 @@ def _seeded(record: Mapping[str, Any], offered: Mapping[str, Any] | None) -> dic
 def default_option(choice: Mapping[str, Any]) -> str | None:
     """The option used with no decision: ``chosen`` while nobody has decided (``chosen_by`` default)."""
 
-    return str(choice["chosen"]) if choice.get("chosen_by") == "default" else None
+    return str(choice["chosen"]) if choice.get("chosen_by") in ("default", "company") else None
 
 
 def decide_choice(record: Mapping[str, Any], choice: Mapping[str, Any], action: str, *, option_id: Any = None,

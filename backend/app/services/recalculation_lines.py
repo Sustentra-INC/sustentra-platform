@@ -44,6 +44,8 @@ from backend.app.services import emissions_calculator as calc
 from backend.app.services.calc_trace import (
     Decided, build_trace, decided_trace, electricity, fugitive, stationary, steam,
 )
+from backend.app.services.calc_trace._line import normalise_unit
+from backend.app.services.calc_trace import company_method as method_source
 from backend.app.services.calc_trace.decisions import Figures
 from backend.app.services.calc_trace.panel_shape import share_adjusted
 from backend.app.services.recalculation_ledger import BASE_UNIT, Contribution, Ledger
@@ -133,7 +135,8 @@ class DecidedLine:
         self._summary_distance()
         if self.family == "steam":  # the enthalpy and the option it was worked with (``calc_trace/steam``)
             steam.write_summary(out, figures.rows.get("steam") or {})
-        out["flags"] = sorted({*out["flags"], "reviewer_decisions_applied"})
+        if self.family != "stationary" or self.decided.applied:  # the company's own default is not a reviewer's decision
+            out["flags"] = sorted({*out["flags"], "reviewer_decisions_applied"})
 
     def _write_fugitive(self, tolerance: float) -> None:
         """A fugitive line's decided figures: its refrigerant's mass and CO2e, Step 1's emitted total, Step 2's tonnes,
@@ -517,10 +520,18 @@ class _Builder:
                         or self.inputs.ef_source
                     if self._forced_source[line.key] != out["ef_source"]["id"]:
                         return self.assemble(bucket, float(out["consolidated_share_pct"]))
-        if records:  # the reviewer's decisions on the line, read into its working
+        # BE-11i: a company method that is not Eq. 1 on every gas moves the line's default, with or without a decision
+        company_default = family == "stationary" and line is not None and any(
+            method_source.company_method(out).equation(g) != "eq_1" for g in ("CO2", "CH4", "N2O"))
+        if records or company_default:  # the reviewer's decisions on the line, read into its working
+            records = records or {}
             decided = decided_trace(family, out, self._context(family, bucket, primary, out), records,
                                     serialise=self.with_traces)
             out["decisions"] = {"applied": decided.applied, "not_applied": decided.not_applied}
+            if line is not None and any(n.get("reason") == "needs_reconfirm" for n in decided.not_applied):
+                self.needs_input.append({"kind": "eq2_reconfirm", "key": line.key, "message": (
+                    f"{out['level2']}, {out['label']}: Eq. 2 was chosen before it could use a heat content the line "
+                    "has not decided. Choose it again to confirm; until then the line stays on Eq. 1.")})
             if self.with_traces:
                 out["trace"] = decided.trace
             if decided.figures is not None and sub is not None:
@@ -671,11 +682,15 @@ class _Builder:
         if family == "stationary" and run is not None:  # the equations a line can be worked on (C1)
             records = self.line_decisions.get(bucket.line.key) if bucket.line is not None else None
             context["fuel"], context["decided"] = run[0], stationary.site_decided(records)
+            context["company_method"] = method_source.company_method(out or {})  # BE-11i: the line's default equation follows it
             # BE-11e: the line's emission factor source: the scope's, the one it is calculated on, and why it cannot be
             shown = (out or {}).get("ef_source") or {}
             context["ef_source"] = {"default": self.inputs.ef_source, "effective": shown.get("id", self.inputs.ef_source),
                                     "unit": run[1], "flag": shown.get("flag"),
                                     "hhv": ef_source.hhv_available(self.heat_records(bucket), run[1]), **({"issue": shown["issue"]} if shown.get("issue") else {})}
+            if primary is not None and not shown.get("issue"):  # BE-15f: the heat contents Eq. 2 can use for the line
+                context["hhv_offer"] = stationary.hhv_offer([c for c in bucket.contribs if c.sub == primary.sub],
+                                                            normalise_unit(primary.to_unit), context)
         group = bucket.groups.get(primary.sub) if family == "mobile" and primary is not None else None
         if group is not None and group.on_road:  # what a decided fuel economy is decided for (its stale basis)
             context["vehicle_group"] = (f"Vehicle group: {group.vehicle_type}, {group.factor_fuel_type}, "
