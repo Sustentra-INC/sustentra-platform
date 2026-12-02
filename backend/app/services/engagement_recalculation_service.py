@@ -929,6 +929,7 @@ class EngagementRecalculationService:
         if failed:
             needs_input.extend(failed)
             built.needs_input = [n for n in built.needs_input if n.get("kind") != "calculation_line"]
+            open_items = Counter(str(item.get("category")) for item in needs_input + awaiting)
         # BE-11b: each line's consolidated share, then the categories as the sum of those lines (``share_totals``). With
         # every share at 100 this changes nothing.
         locked_contract = "contractual" in locked

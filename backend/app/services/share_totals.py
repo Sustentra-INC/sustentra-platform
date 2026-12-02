@@ -206,6 +206,11 @@ def _apply_gases(categories: dict[str, calc.CategoryResult | None], family: str,
         line_out.biogenic_co2_t = sum(scaled(b, line) for line, _, b in parts)
         line_out.flags = sorted({*line_out.flags, FLAG})
         touched.extend(line for line, _, _ in parts if share_of(line) != 100.0)
+    for position, line in enumerate(category.lines):  # a line of the category no calculation line holds (one that
+        if position not in seen and (  # failed to build, say) would keep its full figure beside share-adjusted ones
+                any(not _close(line.mass_t.get(g, 0.0), 0.0) for g in calc.GASES)
+                or not _close(line.biogenic_co2_t, 0.0)):
+            return False
     if any(math.isnan(r) for per in ratios.values() for r in per.values()):
         return False  # a share that turns a zero total into a figure cannot be carried to market-based by a ratio
     result = calc.retotal(category, new_lines, ref, [FLAG])
@@ -254,6 +259,9 @@ def _apply_fugitive(categories: dict[str, calc.CategoryResult | None], members: 
         return all(_close(m.get(g, 0.0), 0.0) for parts in grouped.values() for _, m, _ in parts for g in m)
     new_lines = {line.key: copy.deepcopy(line) for line in category.lines}
     touched: list[dict[str, Any]] = []
+    held = {gas for (gas,) in grouped}
+    if any(line.key not in held and not _close(line.mass_t.get(line.key, 0.0), 0.0) for line in category.lines):
+        return False  # a refrigerant no calculation line holds (one that failed to build) keeps its full figure
     for (gas,), parts in grouped.items():
         old = next((x for x in category.lines if x.key == gas), None)
         pre = sum(m.get(gas, 0.0) for _, m, _ in parts)

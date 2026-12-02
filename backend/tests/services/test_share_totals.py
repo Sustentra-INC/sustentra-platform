@@ -703,3 +703,40 @@ def _ref() -> Any:
 
 def test_the_response_stays_json_serialisable() -> None:
     json.dumps(run(gas_store(), EQUITY, SETUP, with_traces=True))
+
+
+def _fail_lines(monkeypatch: pytest.MonkeyPatch, *, key_has: str, facility: str) -> None:
+    from backend.app.services import recalculation_lines as lines
+
+    real = lines._Builder.assemble
+
+    def flaky(self: Any, bucket: Any, share: float) -> Any:
+        if bucket.line is not None and bucket.line.anchor_id == facility and key_has in bucket.line.key:
+            raise RuntimeError("boom")
+        return real(self, bucket, share)
+
+    monkeypatch.setattr(lines._Builder, "assemble", flaky)
+
+
+def test_a_facilitys_only_line_for_a_fuel_failing_never_leaves_its_category_silently_share_adjusted(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """Propane is held by St Louis (50%) alone. Its line cannot be built, so the category's propane line has no
+    calculation line behind it: it must not keep its full figure beside the other lines' shares."""
+
+    _fail_lines(monkeypatch, key_has="propane", facility=B)
+    response = run(gas_store(), EQUITY, SETUP)
+    assert not any(ln["facility_id"] == B and "propane" in ln["key"] for ln in response["calculation_lines"])
+    kinds = {(i["kind"], i["category"]) for i in response["needs_input"]}
+    assert ("calculation_line", "stationary_combustion") in kinds
+    assert ("consolidated_share", "stationary_combustion") in kinds
+    category = response["categories"]["stationary_combustion"]
+    assert "consolidated_share_applied" not in category["flags"]  # not share-adjusted at all: the pre-share totals
+    assert response["rollup"]["categories"]["stationary_combustion"]["open_items"] >= 2
+
+
+def test_an_unmapped_facilitys_line_that_fails_to_build_does_not_say_it_counts_zero(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    _fail_lines(monkeypatch, key_has="", facility=B)  # every line of St Louis fails
+    response = run(gas_store(), jv_near_miss(), {A: 90.0, B: 100.0, C: 100.0})
+    assert not any(i["kind"] == "consolidated_share_unmapped" for i in response["needs_input"])
+    assert any(i["kind"] == "calculation_line" for i in response["needs_input"])
