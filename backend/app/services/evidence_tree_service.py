@@ -691,7 +691,7 @@ class EvidenceTreeService:
         return {
             "record_key": f"{doc.document_id}:{0 if index is None else index}", "record_index": index,
             "accepted": accepted,
-            # BE-15d: no accepted or present date. A red dot, never a warning; it holds nothing back from counting
+            # BE-15d: no accepted service period. A red dot, never a warning; it holds nothing back from counting
             # (TODO(BE-11k): the calculation-line records carry the same name).
             "date_missing": record.date_missing,
             "decision": ("awaiting_other_fields" if waiting or rejected else

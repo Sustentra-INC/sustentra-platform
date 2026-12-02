@@ -417,6 +417,12 @@ class ReviewedRecord:
             return False
         return to_date(item.extracted) is not None
 
+    def dated(self, name: str) -> Any:
+        """The value of a date field that counts as a date (``date_present``), else None: a rejected date and an
+        undecided AI suggestion give nothing, so no reader works from a date nobody accepted."""
+
+        return self.best(name) if self.date_present(name) else None
+
     def missing_dates(self) -> list[str]:
         """The sides of this record's date with no date, ``"start"`` / ``"end"`` (BE-15d). A one-sided service
         period lists the other side only; it is not ``date_missing``."""
