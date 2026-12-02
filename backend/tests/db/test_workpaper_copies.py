@@ -73,8 +73,9 @@ async def _seed() -> None:
             "($6, NULL, 'ops@sustentra.test', 'Op', 'Erator', 'provider_admin', 'active')",
             A_MEMBER, ORG_A, A_ADMIN, B_MEMBER, ORG_B, PROVIDER)
         await conn.execute(
-            "INSERT INTO engagements (id, org_id, name, status) VALUES ($1, $2, 'FY2025 =SUM(A1)', 'active'), "
-            "($3, $2, 'Closed year', 'archived')", ENG, ORG_A, ENG_CLOSED)
+            "INSERT INTO engagements (id, org_id, name, status, reporting_period_start, reporting_period_end) VALUES "
+            "($1, $2, 'FY2025 =SUM(A1)', 'active', '2025-01-01', '2025-12-31'), "
+            "($3, $2, 'Closed year', 'archived', '2025-01-01', '2025-12-31')", ENG, ORG_A, ENG_CLOSED)
         # BE-9: a member reaches only the engagements they are on
         await conn.execute("INSERT INTO engagement_members (org_id, engagement_id, user_id) VALUES "
                            "($1, $2, $4), ($1, $3, $4)", ORG_A, ENG, ENG_CLOSED, A_MEMBER)

@@ -221,6 +221,7 @@ async def _audit(
 
 
 _METHODOLOGY_OPEN = (request_service.NOT_YET_SENT, request_service.REQUESTED)
+_ASK_METH_PREFIX = "ASK-METH-"  # request ids the server makes for a Methodology follow-up; a client may not send one
 _UNSAFE_KEY = re.compile(r"[^A-Za-z0-9:._-]")
 
 
@@ -235,7 +236,8 @@ async def _methodology_follow_up(
     """"Mark for client follow-up" on a Methodology row: one open request per row. The request's id is made from
     the row's id (the one in the body is not used), so two clicks, two tabs or a retry meet on the same key and the
     second gets the first's request back (200) instead of a second one. A request that was resolved or withdrawn
-    is closed: asking again starts a new one under the next key."""
+    is closed: asking again starts a new one under the next key. A key held by another row's request (``foo``'s
+    second is ``ASK-METH-foo-2``, the same as the first of a row called ``foo-2``) is skipped, never shared."""
 
     field_id = (body.source.fieldKey or "").strip()
     if not ITEM_KEY.match(field_id):
@@ -253,6 +255,9 @@ async def _methodology_follow_up(
         for _ in range(2):  # the second pass reads a row another request put under this key a moment ago
             rows = await workpaper_item_service.get_items(db, engagement["id"], KIND, [key])
             if rows:
+                held_by = rows[0]["payload"].get("source") or {}
+                if held_by.get("origin") != "methodology_row" or (held_by.get("fieldKey") or "").strip() != field_id:
+                    break  # another row's request holds this key (row "foo-2"'s first is "foo"'s second): next key
                 if rows[0]["payload"].get("state") in _METHODOLOGY_OPEN:
                     response.status_code = 200
                     return await _honour_category(db, request, user, engagement, key, body.category)
@@ -467,6 +472,8 @@ async def _create(
         if response.status_code != 200:  # a new request (200: the open one, whose people are not touched)
             await _tell_assignees(db, engagement, made, user, background, sessions, send_email)
         return made
+    if body.id.startswith(_ASK_METH_PREFIX):  # the server's own keys: a client id here could take a row's key
+        raise HTTPException(status_code=422, detail="reserved_request_id")
     if body.linkedFromAskId is not None:
         rows = await workpaper_item_service.get_items(db, engagement["id"], KIND, [body.linkedFromAskId])
         with _rules():

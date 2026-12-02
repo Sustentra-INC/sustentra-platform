@@ -1125,15 +1125,15 @@ def build(ref: EmissionFactorReference, ledger: Ledger, records: list[ReviewedRe
 
     unmapped_seen: set[tuple[str, str]] = set()
     for bucket in buckets.values():
+        pending_unmapped: tuple[tuple[str, str], dict[str, Any]] | None = None
         if bucket.line is not None and bucket.line.anchor_kind == "facility":
             # BE-11b: the confirmed consolidation approach decides it; Setup's share only when none is confirmed
             resolved = share_of_facility(bucket.line.anchor_id)
             bucket.share, bucket.share_source, bucket.excluded = resolved.pct, resolved.source, resolved.excluded
             bucket.unmapped = resolved.unmapped
             if resolved.unmapped and (bucket.line.anchor_id, bucket.family) not in unmapped_seen:
-                unmapped_seen.add((bucket.line.anchor_id, bucket.family))
                 name = facility_names.get(bucket.line.anchor_id) or bucket.line.label
-                built.share_items.append({
+                pending_unmapped = ((bucket.line.anchor_id, bucket.family), {
                     "kind": "consolidated_share_unmapped", "category": ROLLUP_SOURCE[bucket.family],
                     "key": f"consolidated_share_unmapped:{bucket.line.anchor_id}:{bucket.family}",
                     "facility_id": bucket.line.anchor_id, "facility": name,
@@ -1151,6 +1151,9 @@ def build(ref: EmissionFactorReference, ledger: Ledger, records: list[ReviewedRe
                 "message": f"{', '.join(x for x in (bucket.level2, bucket.anchor) if x)}: this line could not be built. "
                            "Try again, and report it if it persists."})
             continue
+        if pending_unmapped is not None:  # only a line that was built says "counts 0 here"
+            unmapped_seen.add(pending_unmapped[0])
+            built.share_items.append(pending_unmapped[1])
         if bucket.unmapped:  # no share, so no share-adjusted figure: ``share_totals.null_unmapped`` takes them out
             item["flags"] = sorted({*item["flags"], "consolidated_share_unmapped"})
             item["inputs_incomplete"] = True
