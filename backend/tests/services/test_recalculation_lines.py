@@ -130,12 +130,32 @@ def test_consolidated_share_scales_the_line_total_only() -> None:
         _run(_gas_store())["categories"]["stationary_combustion"]["total_co2e"])
 
 
-def test_prorated_records_show_their_share_and_counted_quantity() -> None:
+def test_a_bill_across_the_period_is_counted_as_accepted_and_carries_its_dates() -> None:
+    """BE-11k. 1,000 MMBtu, 12/22/2024 to 01/10/2025 (20 days, 10 inside 2025). Before: share 10/20, counted 500,
+    CO2 = 500 x 53.06 / 1000 = 26.53 t. After: counted 1,000, CO2 = 1,000 x 53.06 / 1000 = 53.06 t."""
+
     store = FakeStore()
     store.add_document("GAS-CROSS", "CT-S1-FUELQTY", [_gas_record(1000, "2024-12-22", "2025-01-10")])
-    row = _by_key(_run(store))[GAS_KC]["step1"]["rows"][0]
-    assert row["share_in_period"] == pytest.approx(10 / 20)
-    assert row["counted_quantity"] == pytest.approx(500) and row["quantity"] == 1000
+    line = _by_key(_run(store))[GAS_KC]
+    row = line["step1"]["rows"][0]
+    assert (row["share_in_period"], row["counted_quantity"], row["quantity"]) == (1, 1000, 1000)
+    assert row["crosses_period"] is True and row["outside_period"] is False and row["date_missing"] is False
+    assert row["period_boundary"] == {"service_start": "2024-12-22", "service_end": "2025-01-10",
+                                      "reporting_start": "2025-01-01", "reporting_end": "2025-12-31",
+                                      "days_inside": 10, "days_total": 20}
+    assert line["step1"]["total"] == {"quantity": 1000, "unit": "MMBtu"}
+    assert line["results"]["mass_t"]["CO2"] == pytest.approx(53.06, rel=1e-12)
+    assert "crosses_reporting_period" in line["flags"]
+
+
+def test_a_bill_wholly_outside_the_period_counts_and_says_so() -> None:
+    store = FakeStore()
+    store.add_document("GAS-OLD", "CT-S1-FUELQTY", [_gas_record(200, "2024-02-01", "2024-02-29")])
+    line = _by_key(_run(store))[GAS_KC]
+    row = line["step1"]["rows"][0]
+    assert line["step1"]["total"]["quantity"] == 200 and row["outside_period"] is True
+    assert row["crosses_period"] is False and row["period_boundary"]["days_inside"] == 0
+    assert line["results"]["mass_t"]["CO2"] == pytest.approx(200 * 53.06 / 1000, rel=1e-12)  # 10.612 t
 
 
 def test_therm_bills_convert_in_step_two() -> None:

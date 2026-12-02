@@ -303,14 +303,17 @@ def test_one_total_per_fuel_type_across_bills_and_units() -> None:
     assert lines[0]["mass_t"]["CO2"] == pytest.approx(1500 * 53.06 / 1000)
 
 
-def test_bills_spanning_the_reporting_period_are_prorated() -> None:
+def test_bills_spanning_the_reporting_period_are_counted_as_accepted() -> None:
+    """BE-11k. Before: 3100 x 18/31 = 1800 MMBtu x 53.06 / 1000 = 95.508 t CO2, flag prorated_to_reporting_period.
+    After: the accepted 3,100 MMBtu x 53.06 / 1000 = 164.486 t CO2, flag crosses_reporting_period."""
+
     store = FakeStore()
     # 31-day bill (Dec 19 - Jan 18), 18 days of it in the reporting year
     store.add_document("DEC-JAN", "CT-S1-FUELQTY", [_gas(3100, start="2024-12-19", end="2025-01-18")])
     result = _service(store).recalculate(_engagement(), _own)
     line = result["categories"]["stationary_combustion"]["lines"][0]
-    assert line["mass_t"]["CO2"] == pytest.approx(3100 * 18 / 31 * 53.06 / 1000)
-    assert "prorated_to_reporting_period" in line["flags"]
+    assert line["mass_t"]["CO2"] == pytest.approx(164.486, rel=1e-12)
+    assert "crosses_reporting_period" in line["flags"] and "prorated_to_reporting_period" not in line["flags"]
 
 
 # --- BE-15a: no reporting period, no totals -------------------------------------------------
@@ -388,10 +391,11 @@ def test_mobile_fuel_receipts_sum_per_fuel_and_skip_other_years() -> None:
     store = FakeStore()
     store.add_document("CARD-STMT", "CT-S1-MOBFUEL", [_fill(40, "2025-03-02"), _fill(60, "2025-03-09"),
                                                       _fill(15, "2025-03-04", "gasoline"),
-                                                      _fill(500, "2024-12-30")])  # last year: excluded
+                                                      _fill(500, "2024-12-30")])  # last year: still counted (BE-11k)
     result = _service(store).recalculate(_engagement(), _own)
     lines = {line["key"]: line for line in result["categories"]["mobile_combustion"]["lines"]}
-    assert lines["Diesel Fuel"]["mass_t"]["CO2"] == pytest.approx(100 * 10.21 / 1000)  # Table 2
+    # BE-11k. Before: 40 + 60 = 100 gal (the 500 gal of 2024-12-30 left out), 1.021 t. After: all accepted, 600 gal.
+    assert lines["Diesel Fuel"]["mass_t"]["CO2"] == pytest.approx(600 * 10.21 / 1000, rel=1e-12)  # Table 2: 6.126 t
     assert lines["Motor Gasoline"]["mass_t"]["CO2"] == pytest.approx(15 * 8.78 / 1000)
     # receipts carry no vehicle type / model year / distance: CH4 and N2O need vehicle groups
     assert "ch4_n2o_need_vehicle_groups" in result["categories"]["mobile_combustion"]["flags"]
@@ -432,18 +436,21 @@ def test_settings_validation() -> None:
             validate_recalculation_settings(bad)
 
 
-def test_records_outside_the_reporting_period_are_listed_not_silently_dropped() -> None:
+def test_records_outside_the_reporting_period_count_as_accepted_and_say_so() -> None:
+    """BE-11k. Before: the 2024 bills were listed under ``excluded`` and counted nothing (CO2 = 1000 x 53.06 / 1000 =
+    53.06 t). After: the system flags, the user decides: all 1,500 MMBtu count, 79.59 t."""
+
     store = FakeStore()
     store.add_document("GAS-2024", "CT-S1-FUELQTY", [_gas(500, start="2024-01-01", end="2024-01-31")])
     store.add_document("BILL-2024", "CT-S2-ELEC", [_elec(90, "Facility Z", "Albany, NY", "2024-03-01", "2024-03-31")])
     store.add_document("GAS-2025", "CT-S1-FUELQTY", [_gas(1000)])
     result = _service(store).recalculate(_engagement(), _own)
-    excluded = {item["document_id"]: item for item in result["excluded"]}
-    assert set(excluded) == {"GAS-2024", "BILL-2024"}
-    assert excluded["GAS-2024"]["period"] == "2024-01-01 to 2024-01-31"
-    # The out-of-period bill neither counts nor asks for a grid region.
-    assert not any(item["kind"] == "grid_region" for item in result["needs_input"])
-    assert result["categories"]["stationary_combustion"]["lines"][0]["mass_t"]["CO2"] == pytest.approx(1000 * 53.06 / 1000)
+    assert result["excluded"] == []
+    line = result["categories"]["stationary_combustion"]["lines"][0]
+    assert line["mass_t"]["CO2"] == pytest.approx(1500 * 53.06 / 1000, rel=1e-12)
+    assert "counted_outside_reporting_period" in line["flags"]
+    # the electricity bill counts too, so it asks for its grid region
+    assert any(item["kind"] == "grid_region" for item in result["needs_input"])
 
 
 # --- the reviewer's document decisions and Setup facilities ----------------------------------
@@ -571,9 +578,10 @@ def test_refrigerant_records_need_the_reviewed_amounts_their_service_type_uses()
     result = _service(store).recalculate(_engagement(), _own)
     waiting = {a["document_id"]: a["fields"] for a in result["awaiting_review"]}
     assert waiting == {"RETIRE": ["equipment_capacity"]}
-    assert [e["document_id"] for e in result["excluded"]] == ["OLD"]  # outside the reporting period
+    assert result["excluded"] == []  # BE-11k: before, OLD (2024-11-01) was left out as outside the reporting period
     fugitive = result["categories"]["fugitive_refrigerants"]
-    assert fugitive["lines"][0]["steps"][0]["result"] == pytest.approx(4.5)  # 72 oz
+    # before: 72 oz = 4.5 lb; after: OLD's 3 lb counts too (BE-11k), 7.5 lb
+    assert fugitive["lines"][0]["steps"][0]["result"] == pytest.approx(7.5, rel=1e-12)
 
 
 def test_refrigerant_gwps_are_validated() -> None:

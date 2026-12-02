@@ -1,4 +1,5 @@
 /* @vitest-environment jsdom */
+import { choose } from "../../s1/tests/dropdown";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
@@ -69,7 +70,7 @@ describe("OrgPeople", () => {
     fireEvent.change(screen.getByLabelText("Email"), { target: { value: "ann@acme.com" } });
     fireEvent.change(screen.getByLabelText("First name"), { target: { value: "Ann" } });
     fireEvent.change(screen.getByLabelText("Last name"), { target: { value: "Lee" } });
-    fireEvent.change(screen.getByLabelText("Role"), { target: { value: "org_admin" } });
+    choose(screen.getByLabelText("Role"), "org_admin");
     fireEvent.click(screen.getByRole("button", { name: "Send invite" }));
     await waitFor(() =>
       expect(inviteMock).toHaveBeenCalledWith("o1", {

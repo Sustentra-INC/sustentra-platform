@@ -133,8 +133,10 @@ export interface MembersResult {
   items: OrgMember[];
 }
 
-export function listMembers(orgId: string): Promise<MembersResult> {
-  return api<MembersResult>(`/orgs/${encodeURIComponent(orgId)}/members`);
+/** The company's people (active and invited, at most 200). `q` matches a name or email, case-insensitive. */
+export function listMembers(orgId: string, q?: string): Promise<MembersResult> {
+  const query = q?.trim() ? `?q=${encodeURIComponent(q.trim().slice(0, 100))}` : "";
+  return api<MembersResult>(`/orgs/${encodeURIComponent(orgId)}/members${query}`);
 }
 
 export function resendInvite(orgId: string, userId: string): Promise<void> {

@@ -93,6 +93,7 @@ def tree_lines(engagement_id: str, token: str = "a_member") -> dict[str, list[st
     out: dict[str, list[str]] = {UNASSIGNED: [d["document_id"] for d in supporting["unassigned"]]}
     for scope in supporting["scopes"]:
         for category in scope["categories"]:
+            out[category["general"]["key"]] = [d["document_id"] for d in category["general"]["documents"]]  # BE-15h
             for level2 in category["level2s"]:
                 for entry in level2["lines"]:
                     out[entry["line"]["key"]] = [d["document_id"] for d in entry["documents"]]
@@ -602,7 +603,8 @@ def test_a_suggestion_awaits_the_reviewer_then_one_click_places_it_and_the_audit
     assert shown.pop("explanation")["items"][0]["quote"] == "Tacoma Käserei 工場"  # why it was suggested, from stored data
     assert shown == {"facility_id": "F2", "facility_name": "Tacoma Works",
                                            "quote": "Tacoma Käserei 工場", "where": "page 2", "label": "Suggested by Sustentra's AI"}
-    assert tree_lines(engagement_id)[GAS_TACOMA] == [] and tree_lines(engagement_id)[UNASSIGNED] == ["D0"]  # still unplaced
+    assert tree_lines(engagement_id)[GAS_TACOMA] == [] and tree_lines(engagement_id)[
+        "stationary:general"] == ["D0"]  # still unplaced: in its category's General (BE-15h)
 
     placed = call("POST", path(engagement_id, "documents/D0/facility"), "a_member", {"facility_id": "F2"})
     assert placed.status_code == 200, placed.text
@@ -690,10 +692,10 @@ def test_a_document_that_was_moved_by_hand_is_not_silently_re_placed(store: Fake
     assert move(engagement_id, "D0", UNASSIGNED, PROPANE_KEY).status_code == 200  # a #260 move by hand
     refused = place(engagement_id, "F2")
     assert refused.status_code == 409
-    assert refused.json()["detail"] == ("This document was moved by hand. Move it back to Unassigned first, "
+    assert refused.json()["detail"] == ("This document was moved by hand. Move it back to where it was filed first, "
                                         "or place it from the Evidence tree.")
     assert tree_lines(engagement_id)[PROPANE_KEY] == ["D0"] and facility_events(engagement_id) == []
-    assert move(engagement_id, "D0", PROPANE_KEY, UNASSIGNED).status_code == 200  # move it back: the chain is empty again
+    assert move(engagement_id, "D0", PROPANE_KEY, "stationary:general").status_code == 200  # back: the chain is empty again
     assert place(engagement_id, "F2").status_code == 200
 
 

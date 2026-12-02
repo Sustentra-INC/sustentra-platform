@@ -54,8 +54,10 @@ Conventions:
 | `multiselect` | array of `{ "option": "Scope 1", "wording": "the company's own words" }`; `option` is one of `allowed` (fields with `free: true` also take up to 10 own options of at most 60 characters), `wording` at most 200 characters (may be `""`); no option twice; `"None"` (instrument types) and `"Not stated"` (scopes) stand alone; an empty list is refused |
 | `entry_list` | array of at most 10 `{ "source_type": "...", "method": "..." }` (source type at most 60 characters and unique, method at most 300, both required); `[]` is allowed |
 | `entity` | `{ "name": "...", "facilities": ["..."], "equity_share_pct": 80, "financial_control": null, "operational_control": "Yes" }`; percents 0-100 or `null`. Entity values from older saves are shown upgraded (`included`, `control_quoted`); read the catalog `parts` to draw the editors |
-| `factor` | `{ "database": "EPA Hub", "edition": "2024" }` |
+| `factor` | `{ "database": "EPA Hub", "edition": "2024" }`, and optionally `"source_id": "epa_ghg_hub_2025" \| "epa_ghg_hub_2024" \| "epa_40cfr98_subpart_c"` (or `null`, which leaves it out). The words are kept as written; `source_id` is the source the calculation reads for the row's scope (BE-11e). Blank, the words are mapped: "40 CFR Part 98 Subpart C" is Subpart C, "EPA GHG Emission Factors Hub" with edition 2025 or 2024 is that Hub; anything else (no edition, another year, another database) keeps the default, Hub 2025, and `ef_sources` says so. Any other `source_id` is `422` |
 | `gwp` | `{ "set": "AR5", "horizon": "100-year", "applies_to": "default" }`; `horizon` is `100-year`, `20-year`, `500-year` or `Not stated`; `applies_to` optional, at most 200 characters |
+
+  `GET` also returns `ef_sources`: `{ "s1": {source_id, origin: "methodology" \| "default", flag: null \| "no_decision" \| "unmapped" \| "several_sources", row, label, text, other_source_ids[], unmapped_text[]}, "s2": {…} }`, the source each scope calculates with. A scope whose rows name several sources is calculated on the first; the others are listed in `other_source_ids` for a line to pick.
 
   `GET` also returns each catalog def's `parts` (`[{key, label, kind: "text" | "list" | "percent" | "enum", allowed?}]`) for entity, factor and gwp, so a blank row can be drawn.
 

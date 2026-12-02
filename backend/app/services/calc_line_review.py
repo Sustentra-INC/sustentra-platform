@@ -57,6 +57,7 @@ MAX_UNIT = 40
 MAX_NUMBER = 1e15
 EXTRAS = ("reason", "unit", "document_id", "kind", "basis")  # what a revert restores beyond status and value
 MAX_CITATION = 1000  # a basis stays well inside review_field.MAX_EXTRA["basis"] (4,000), so a revert keeps it
+FOLLOW_SCOPE = "follow_scope"  # = ef_source.FOLLOW_SCOPE
 REVIEWER_ENTERED = "reviewer_entered"  # the recomputed side's value was typed by a reviewer, with the reason
 COMPANY_INPUT = "company_input"
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
@@ -111,7 +112,10 @@ def basis_of(trace: Mapping[str, Any], holder: Mapping[str, Any] | None = None,
     any of these is different when the decision is read, the decision is stale (``calc_trace/decisions``)."""
 
     if choice is not None:
-        return json.dumps({"chosen": default_option(choice)}, separators=(",", ":"), ensure_ascii=False)
+        found: dict[str, Any] = {"chosen": default_option(choice)}
+        if str(choice.get("id", "")).startswith("equation:"):  # made once Eq. 2 could take the typical heat content
+            found["eq2_typical_hhv"] = True
+        return json.dumps(found, separators=(",", ":"), ensure_ascii=False)
     side = (holder or {}).get("recomputed") or {}
     source: Mapping[str, Any] = side["source"] if isinstance(side.get("source"), Mapping) else {}
     grid = (((trace.get("inputs") or {}).get("grid_region") or {}).get("recomputed") or {})
@@ -317,7 +321,7 @@ def _seeded(record: Mapping[str, Any], offered: Mapping[str, Any] | None) -> dic
 def default_option(choice: Mapping[str, Any]) -> str | None:
     """The option used with no decision: ``chosen`` while nobody has decided (``chosen_by`` default)."""
 
-    return str(choice["chosen"]) if choice.get("chosen_by") == "default" else None
+    return str(choice["chosen"]) if choice.get("chosen_by") in ("default", "company") else None
 
 
 def decide_choice(record: Mapping[str, Any], choice: Mapping[str, Any], action: str, *, option_id: Any = None,
@@ -327,7 +331,11 @@ def decide_choice(record: Mapping[str, Any], choice: Mapping[str, Any], action: 
     label = str(choice.get("label") or choice["id"])
     options = {str(o["id"]): o for o in choice.get("options") or []}
 
+    follows = str(choice.get("id")) == "ef_source"  # BE-11e: a line's source can be left to follow its scope's
+
     def validate(value: Any) -> str:
+        if follows and value == FOLLOW_SCOPE:
+            return value
         if not isinstance(value, str) or value not in options:
             raise ReviewInvalid(f"'{label}': {_shown(value)} is not one of this line's options.")
         option = options[value]
@@ -344,8 +352,10 @@ def decide_choice(record: Mapping[str, Any], choice: Mapping[str, Any], action: 
     if action == "choose":
         if option_id is None:
             raise ReviewInvalid(f"Pick an option for '{label}'.")
+        if follows and option_id == default_option(choice):  # back to the scope's own source: follow it, no pin
+            option_id = FOLLOW_SCOPE
         picked = validate(option_id)
-        needs_reason = picked != default_option(choice)
+        needs_reason = picked != default_option(choice) and picked != FOLLOW_SCOPE
         why = review_field.clean_reason(
             reason, missing=f"Say why '{label}' is not left as it is: a reason is required." if needs_reason else None)
         extra = {"reason": why} if why else {}
@@ -389,8 +399,15 @@ def decide_input(record: Mapping[str, Any], item: Mapping[str, Any], row: Mappin
     # and steam at 0 psig (atmospheric pressure)
     zero_ok = fugitive.zero_allowed(str(item.get("id") or "")) or steam.zero_allowed(str(item.get("id") or ""))
 
+    # One record of Step 1 may be negative (a credit, a correction, a stock change: its operator is "−"), never 0
+    step1_record = operand and row is not None and str(item.get("id") or "") == "activity.total"
+
     def validate(given: Any) -> Any:
         value = _input_value(label, given, numeric)
+        if step1_record and not isinstance(value, str):
+            if value == 0:
+                raise ReviewInvalid(f"'{label}': enter a number, negative for a credit or a correction (not 0).")
+            return value
         if operand and not isinstance(value, str) and (value < 0 if zero_ok else value <= 0):
             raise ReviewInvalid(f"'{label}': enter a number of 0 or more." if zero_ok
                                 else f"'{label}': enter a number above 0.")

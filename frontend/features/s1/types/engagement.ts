@@ -19,11 +19,15 @@ export interface FacilityOption {
   meterNumbers?: string[];
 }
 
-/** A client contact. The first one is the recipient of every request. */
+/** A client contact (the API's `clientContacts` entry). The first one is the recipient of every request. */
 export interface ClientContact {
+  /** The server's id (32 hex). Sent back unchanged; left out for a new contact. */
+  id?: string;
   name: string;
   email: string;
   company: string;
+  title?: string;
+  phone?: string;
 }
 
 /** A member of the engagement team, selectable as "raised by" on a request. */
@@ -40,6 +44,10 @@ export interface TeamMember {
   id?: string;
   /** Role on the engagement, e.g. "Senior Associate". */
   title?: string;
+  /** The person's email, from the company directory. */
+  email?: string;
+  /** The company user this member is (an active user of the org), from the directory. */
+  userId?: string;
 }
 
 export interface EngagementConfig {
@@ -64,7 +72,7 @@ export interface EngagementConfig {
   methodology?: string;
   /** Screen-4 precondition: one recipient for the whole engagement. Always the first of clientContacts. */
   clientContact?: ClientContact;
-  /** Every client contact, the first being clientContact. Not stored by the API yet (see W-12). */
+  /** Every client contact (up to 25), the first being clientContact. */
   clientContacts?: ClientContact[];
   /** Screen-4 precondition: the "raised by" options, typically up to four. */
   engagementTeam?: TeamMember[];

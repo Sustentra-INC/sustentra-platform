@@ -187,7 +187,7 @@ Choices for the Setup and recalculation inputs.
 | Field | Type | Notes |
 |---|---|---|
 | `dataset` | string | the default emission factor dataset name (EPA GHG Emission Factors Hub 2025) |
-| `ef_sources` | array of `{id, dataset, edition, source_file, source_sha256, stationary_fuel_count, default}` | every emission factor source loaded, by id: `epa_ghg_hub_2025` (`default: true`), `epa_ghg_hub_2024`, `epa_40cfr98_subpart_c`. Only listed so far: nothing selects a source yet (BE-11e adds the line-level choice). `stationary_fuels` still lists the Hub 2025 names |
+| `ef_sources` | array of `{id, dataset, edition, source_file, source_sha256, stationary_fuel_count, default}` | every emission factor source loaded, by id: `epa_ghg_hub_2025` (`default: true`), `epa_ghg_hub_2024`, `epa_40cfr98_subpart_c`. A scope's source comes from the Methodology review and a stationary line can be moved to another (BE-11e: `ef_sources` on the Methodology and recalculation responses, the line choice `ef_source`). `stationary_fuels` still lists the Hub 2025 names |
 | `gwp_sets` | string[] | e.g. `["AR4","AR5","AR6"]` |
 | `default_gwp_set` | string | |
 | `egrid_subregions` | array | valid `gridRegion` values |

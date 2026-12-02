@@ -99,6 +99,15 @@ def _combine(a: Counter[str], b: Counter[str], sign: int) -> Counter[str]:
     return Counter({k: v for k, v in out.items() if v != 0})
 
 
+def signed_terms(values: list[float], column: str, unit: str | None, input_id: str | None = None) -> list[Term]:
+    """A sum's terms with each value's sign as its operator (BE-11k): a negative value after the first is subtracted
+    at its size; the first term has no operator and keeps its sign."""
+
+    return [Term(None if i == 0 else ("−" if v < 0 else "+"),
+                 Operand(column=column, value=v if i == 0 else abs(v), unit=unit, input_id=input_id))
+            for i, v in enumerate(values)]
+
+
 def make_operation(terms: list[Term], column: str, unit: str | None, *, input_id: str | None = None) -> Operation:
     """An Operation whose result is *computed* from ``terms``. ``unit`` is the unit the result is declared in:
     the computed unit must equal it, or this raises."""

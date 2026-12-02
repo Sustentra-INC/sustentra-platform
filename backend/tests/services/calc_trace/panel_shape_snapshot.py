@@ -47,7 +47,17 @@ def _scenarios() -> dict[str, Any]:
 
 
 NEW_BLOCKS = ("results.gas.", "results.gas_total")
-NEW_KEYS = {"depends_on", "display_unit", "display_name"}
+NEW_KEYS = {"depends_on", "display_unit", "display_name", "ef_source"}  # "ef_source": a stationary line's source (BE-11e)
+
+
+# BE-11k: a Step 1 row says whether it is negative, has no date or crosses the period. Left at its usual value the row
+# is what it was before, so a comparison with an older output drops these keys only when they hold the usual value.
+BE11K_USUAL = {"operator": "+", "date_missing": False, "crosses_period": False, "outside_period": False, "period_boundary": None,
+               "outside_period_items": []}
+
+
+def be11k_usual(key: str, value: Any) -> bool:
+    return key in BE11K_USUAL and value == BE11K_USUAL[key] and type(value) is type(BE11K_USUAL[key])
 
 
 def without_new(value: Any) -> Any:
@@ -56,13 +66,15 @@ def without_new(value: Any) -> Any:
     if isinstance(value, dict):
         out = {}
         for k, v in value.items():
-            if k in NEW_KEYS or (k == "share_adjusted" and isinstance(v, dict) and "mass_t" in v):
+            if k in NEW_KEYS or be11k_usual(k, v) or (k == "share_adjusted" and isinstance(v, dict) and "mass_t" in v):
                 continue
             out[k] = without_new(v)
         return out
     if isinstance(value, list):
-        return [without_new(v) for v in value if not (isinstance(v, dict) and str(v.get("id", "")).startswith(
-            NEW_BLOCKS) and "columns" in v)]
+        return [without_new(v) for v in value if v not in ("ef_source_unconfirmed", "ef_source_ambiguous")
+                and not (isinstance(v, dict) and str(v.get("id", "")).startswith(
+            NEW_BLOCKS) and "columns" in v) and not (isinstance(v, dict) and v.get("id") == "ef_source"
+                                                     and "options" in v)]  # the line's source choice (BE-11e)
     return value
 
 

@@ -7,6 +7,7 @@ import type { BackendDocumentLike } from "../adapters/evidenceAdapter";
 import type { ProcessingRunView } from "../api/processingRuns";
 import type { CalculationLine, EvidenceTree, TreeDocRow } from "../api/evidenceTree";
 import { S1WorkpaperApp } from "../pages/S1WorkpaperApp";
+import { choose } from "./dropdown";
 
 /**
  * Moving a summary or workbook document (or any document of another type) onto a calculation line asks the
@@ -114,7 +115,7 @@ async function moveWorkbookOntoKent() {
   fireEvent.click(screen.getByRole("button", { name: "Actions for GHG workbook 工作簿.xlsx" }));
   fireEvent.click(screen.getByRole("menuitem", { name: "Move to…" }));
   const dialog = screen.getByRole("dialog");
-  fireEvent.change(within(dialog).getByLabelText("Move to"), { target: { value: KENT.key } });
+  choose(within(dialog).getByLabelText("Move to"), KENT.key);
   expect(dialog).toHaveTextContent("The document will be read again as Stationary fuel consumption record.");
   expect(dialog).toHaveTextContent("start unreviewed");
   expect(dialog).toHaveTextContent("the earlier reading stays in the record");

@@ -14,9 +14,18 @@ import { methodologyRoutes } from "./methodology";
 import { calcTraceRoutes } from "./calcTrace";
 import { recalculationRoutes } from "./recalculation";
 import { batchRoutes } from "./batches";
+import { engagementRoutes } from "./engagement";
+import { acceptAllRoutes } from "./acceptAll";
+import { requestTreeRoutes } from "./requestsTree";
+import { requestThreadRoutes } from "./requestThreads";
+import { arrivalRoutes } from "./arrivals";
+import { commentRoutes } from "./comments";
+import { signoffRoutes } from "./signoffs";
+import { activityRoutes } from "./activity";
+import { workspaceReadRoutes } from "./workspaceReads";
 import type { DemoRoute } from "./types";
 
-const ROUTES: DemoRoute[] = [...evidenceTreeRoutes, ...evidenceActionRoutes, ...methodologyRoutes, ...recalculationRoutes, ...calcTraceRoutes, ...batchRoutes];
+const ROUTES: DemoRoute[] = [...evidenceTreeRoutes, ...evidenceActionRoutes, ...methodologyRoutes, ...recalculationRoutes, ...calcTraceRoutes, ...batchRoutes, ...engagementRoutes, ...acceptAllRoutes, ...requestTreeRoutes, ...requestThreadRoutes, ...arrivalRoutes, ...commentRoutes, ...signoffRoutes, ...activityRoutes, ...workspaceReadRoutes];
 
 /** A short pause so loading states show briefly, as they do on staging. */
 const LATENCY_MS = 180;
@@ -32,12 +41,11 @@ export async function demoApi<T>(path: string, options: ApiOptions = {}): Promis
     await new Promise((resolve) => setTimeout(resolve, LATENCY_MS));
     const params = (match.groups ?? {}) as Record<string, string>;
     const decoded = Object.fromEntries(Object.entries(params).map(([k, v]) => [k, decodeURIComponent(v)]));
-    return (await route.handle({ params: decoded, query, body: options.body })) as T;
+    return (await route.handle({ params: decoded, query, body: options.body, headers: new Headers(options.headers) })) as T;
   }
   throw new ApiError(404, "Not found.", { detail: "Not found." }, null);
 }
 
-/** Throws the error a real route would, for example a 409 or a 422 with the server's sentence. */
-export function demoError(status: number, detail: string, code?: string): never {
-  throw new ApiError(status, detail, code ? { detail, code } : { detail }, null);
-}
+// Kept in its own module, so the route modules don't import this index (an import cycle runs a module before the data
+// it reads is ready).
+export { demoError } from "./errors";

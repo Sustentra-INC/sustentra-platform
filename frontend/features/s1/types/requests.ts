@@ -23,7 +23,7 @@ export const REQUEST_TYPES: ReadonlyArray<{ value: RequestType; label: string }>
 ];
 
 /** Where an ask was raised. Enough to render the Item cell and link back. */
-export type AskOrigin = "workspace_document" | "review_value" | "expected_item" | "data_point" | "methodology_row";
+export type AskOrigin = "workspace_document" | "review_value" | "expected_item" | "data_point" | "methodology_row" | "requests_tab";
 
 export interface AskSource {
   origin: AskOrigin;
@@ -68,6 +68,8 @@ export interface Ask {
   lineNumber: number | null;
   /** A problem that came back: this ask links to the old (resolved) one. */
   linkedFromAskId?: string | null;
+  /** The Requests-tree node it is filed under (a key from the tree); absent: its default node. */
+  category?: string | null;
   resolution?: {
     at: string;
     by: string;

@@ -1,4 +1,5 @@
 /* @vitest-environment jsdom */
+import { choose } from "../../s1/tests/dropdown";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -50,7 +51,7 @@ describe("AuditLog (COMP-002 contract)", () => {
     fetchMock.mockResolvedValue(page([], null));
     render(<AuditLog orgId="o1" />);
     await waitFor(() => expect(screen.getByText(/no events yet/i)).toBeInTheDocument());
-    fireEvent.change(screen.getByLabelText(/filter by event type/i), { target: { value: "user_deleted" } });
+    choose(screen.getByLabelText(/filter by event type/i), "user_deleted");
     await waitFor(() =>
       expect(String(fetchMock.mock.calls.at(-1)?.[0])).toContain("event_type=user_deleted"),
     );
@@ -72,5 +73,23 @@ describe("AuditLog (COMP-002 contract)", () => {
     for (const label of ["Downloaded the workpaper", "Downloaded a saved workpaper"]) {
       await waitFor(() => expect(screen.getAllByText(label).length).toBeGreaterThan(0));
     }
+  });
+});
+
+describe("AuditLog sign-in throttle (S-13)", () => {
+  it("labels login_throttled and keeps account_locked for older rows", async () => {
+    const types = ["login_throttled", "account_locked"];
+    fetchMock.mockResolvedValue(page(types.map((event_type, n) => ({ ...EVENT, id: `t${n}`, event_type })), null));
+    render(<AuditLog orgId="o1" />);
+    await waitFor(() => expect(screen.getAllByText("Sign-in paused").length).toBeGreaterThan(0));
+    expect(screen.getAllByText("Account locked").length).toBeGreaterThan(0);
+  });
+
+  it("filters by login_throttled", async () => {
+    fetchMock.mockResolvedValue(page([], null));
+    render(<AuditLog orgId="o1" />);
+    await waitFor(() => expect(screen.getByText(/no events yet/i)).toBeInTheDocument());
+    choose(screen.getByLabelText(/filter by event type/i), "login_throttled");
+    await waitFor(() => expect(String(fetchMock.mock.calls.at(-1)?.[0])).toContain("event_type=login_throttled"));
   });
 });

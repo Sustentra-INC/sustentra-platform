@@ -1,4 +1,5 @@
 /* @vitest-environment jsdom */
+import { choose } from "../../s1/tests/dropdown";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -69,7 +70,7 @@ describe("People page", () => {
     fireEvent.change(screen.getByLabelText("Email addresses"), {
       target: { value: "New@acme.test, ann@acme.test\nbad-address" },
     });
-    fireEvent.change(screen.getByLabelText("Role"), { target: { value: "org_admin" } });
+    choose(screen.getByLabelText("Role"), "org_admin");
     fireEvent.click(screen.getByRole("button", { name: "Send 2 invitations" }));
     expect(await screen.findByText(/ann@acme.test: Already in your organization/)).toBeInTheDocument();
     expect(screen.getByText(/bad-address: Not a valid email address/)).toBeInTheDocument();

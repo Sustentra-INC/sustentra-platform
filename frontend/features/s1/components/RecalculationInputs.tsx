@@ -4,6 +4,7 @@ import { useState } from "react";
 
 import { gwpLabel, leftOutMessage, reportedSourceWords, type Recalculation, type RecalculationReference, type ReportedSource } from "../api/recalculation";
 import type { RecalculationCertificate, RecalculationSettings } from "../types";
+import { Dropdown } from "./Dropdown";
 import { draftProblem, draftsFrom, settingsFrom, VehicleGroupsFieldset, withSavedIds, type VehicleGroupDraft } from "./VehicleGroupsFieldset";
 
 /** Btu per lb as typed: suppliers write "1,194". */
@@ -194,14 +195,12 @@ export function RecalculationInputs({
                         {facility}
                         {ask ? <span className="s1-rc__need"> needed</span> : null}
                       </span>
-                      <select value={draft.grid_regions?.[facility] ?? ""} onChange={(e) => setRegion(facility, e.target.value)}>
-                        <option value="">Choose a subregion</option>
-                        {choices.map((r) => (
-                          <option key={r.egrid_subregion} value={r.egrid_subregion}>
-                            {r.egrid_subregion} · {r.name}
-                          </option>
-                        ))}
-                      </select>
+                      <Dropdown
+                        ariaLabel={`Grid region: ${facility}`}
+                        value={draft.grid_regions?.[facility] ?? ""}
+                        onChange={(next) => setRegion(facility, next)}
+                        options={[{ value: "", label: "Choose a subregion" }, ...choices.map((r) => ({ value: r.egrid_subregion, label: `${r.egrid_subregion} · ${r.name}` }))]}
+                      />
                       {ask ? <span className="s1-muted s1-rc__hint">{ask.message}</span> : null}
                     </label>
                   );
@@ -221,14 +220,12 @@ export function RecalculationInputs({
                     {a.message}
                     <span className="s1-rc__need"> needed</span>
                   </span>
-                  <select value={draft.fuel_choices?.[a.key] ?? ""} onChange={(e) => setFuel(a.key, e.target.value)}>
-                    <option value="">Choose the EPA fuel</option>
-                    {(a.options ?? []).map((o) => (
-                      <option key={o} value={o}>
-                        {o}
-                      </option>
-                    ))}
-                  </select>
+                  <Dropdown
+                    ariaLabel={a.message}
+                    value={draft.fuel_choices?.[a.key] ?? ""}
+                    onChange={(next) => setFuel(a.key, next)}
+                    options={[{ value: "", label: "Choose the EPA fuel" }, ...(a.options ?? []).map((o) => ({ value: o, label: o }))]}
+                  />
                 </label>
               ))}
               {Object.entries(draft.fuel_choices ?? {})
@@ -256,6 +253,7 @@ export function RecalculationInputs({
                         {ask ? <span className="s1-rc__need"> needed</span> : null}
                       </span>
                       <input
+                        className="s1-input"
                         inputMode="decimal"
                         placeholder={`${activeSet ?? ""} 100-year GWP`}
                         value={gwpText[gas] ?? ""}
@@ -281,6 +279,7 @@ export function RecalculationInputs({
                         {ask ? <span className="s1-rc__need"> needed</span> : null}
                       </span>
                       <input
+                        className="s1-input"
                         inputMode="decimal"
                         placeholder="Btu per lb, e.g. 1,194"
                         value={steamText[site] ?? ""}
@@ -301,6 +300,7 @@ export function RecalculationInputs({
               {certificateText.map((c, index) => (
                 <div key={index} className="s1-rc__cert">
                   <input
+                    className="s1-input"
                     aria-label="Certificate"
                     placeholder="e.g. REC retirement report 1"
                     value={c.label}
@@ -309,6 +309,7 @@ export function RecalculationInputs({
                     }
                   />
                   <input
+                    className="s1-input"
                     aria-label="MWh"
                     inputMode="decimal"
                     placeholder="MWh"
@@ -355,6 +356,7 @@ export function RecalculationInputs({
                     </span>
                     <span className="s1-rc__num">
                       <input
+                        className="s1-input"
                         inputMode="decimal"
                         value={reportedText[p.key] ?? ""}
                         placeholder={result.reported_sources?.[p.key]?.used === "document" ? String(result.reported_sources[p.key].document?.value ?? "") : undefined}
@@ -368,7 +370,7 @@ export function RecalculationInputs({
                 ))}
               </div>
               {result.reported_only?.length ? (
-                <div className="s1-rc__reported-only" role="note">
+                <div role="note">
                   <strong>Reported only, not compared (not recalculated)</strong>
                   <ul>
                     {result.reported_only.map((f) => (
@@ -408,7 +410,7 @@ export function ReportedSourceNote({ source }: { source?: ReportedSource }) {
   if (!source) return null;
   if (source.conflict?.length) {
     return (
-      <span className="s1-muted s1-rc__source" role="note">
+      <span className="s1-muted" role="note">
         Two documents give different figures ({source.conflict.map((f) => `${f.printed}, ${reportedSourceWords(f)}`).join("; ")}): none is used.
       </span>
     );
@@ -416,7 +418,7 @@ export function ReportedSourceNote({ source }: { source?: ReportedSource }) {
   const figure = source.document;
   if (!figure) return null;
   return (
-    <span className="s1-muted s1-rc__source" role="note">
+    <span className="s1-muted" role="note">
       {reportedSourceWords(figure)} · {figure.printed}
       {source.excluded
         ? ` · ${source.excluded}${source.used === "manual" ? "; the figure entered here is used" : ""}`

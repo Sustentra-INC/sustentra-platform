@@ -8,6 +8,7 @@ import { ApiError, resetPassword, passwordPolicyMessage } from "./api";
 import { forgotPath, loginPath, type Realm } from "./realm";
 import { PASSWORD_HINTS, passwordIssues } from "./passwordPolicy";
 import { AuthShell } from "./AuthShell";
+import { throttleWait, useWait, waitMessage } from "./throttle";
 import styles from "./auth.module.css";
 
 const INVALID_LINK = "This link is invalid or has expired.";
@@ -21,6 +22,7 @@ export function ResetPasswordForm({ realm }: { realm: Realm }) {
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [done, setDone] = useState(false);
+  const wait = useWait();
 
   if (!token) {
     return (
@@ -44,7 +46,7 @@ export function ResetPasswordForm({ realm }: { realm: Realm }) {
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
-    if (!token) return; // narrows token to string (the no-token case renders above)
+    if (!token || wait.waiting) return; // narrows token to string (the no-token case renders above)
     setError(null);
     const issues = passwordIssues(password);
     if (issues.length > 0) {
@@ -60,7 +62,11 @@ export function ResetPasswordForm({ realm }: { realm: Realm }) {
       await resetPassword(token, password);
       setDone(true);
     } catch (err) {
-      if (err instanceof ApiError && (err.status === 400 || err.status === 410)) {
+      const seconds = throttleWait(err);
+      if (seconds !== undefined) {
+        if (seconds === null) setError(waitMessage(null));
+        else wait.start(seconds);
+      } else if (err instanceof ApiError && (err.status === 400 || err.status === 410)) {
         setError(INVALID_LINK);
       } else {
         setError(passwordPolicyMessage(err) ?? "Could not reset your password. Please try again.");
@@ -70,12 +76,14 @@ export function ResetPasswordForm({ realm }: { realm: Realm }) {
     }
   }
 
+  const shownError = wait.waiting ? waitMessage(wait.left) : error;
+
   return (
     <AuthShell title="Set a new password">
       <form className={styles.form} onSubmit={onSubmit} noValidate>
-        {error ? (
+        {shownError ? (
           <p className={styles.error} role="alert">
-            {error}
+            {shownError}
           </p>
         ) : null}
         {error === INVALID_LINK ? (
@@ -89,7 +97,7 @@ export function ResetPasswordForm({ realm }: { realm: Realm }) {
           </label>
           <input
             id="password"
-            className={styles.input}
+            className="s1-input s1-input--lg"
             type="password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
@@ -108,14 +116,14 @@ export function ResetPasswordForm({ realm }: { realm: Realm }) {
           </label>
           <input
             id="confirm"
-            className={styles.input}
+            className="s1-input s1-input--lg"
             type="password"
             value={confirm}
             onChange={(e) => setConfirm(e.target.value)}
             autoComplete="new-password"
           />
         </div>
-        <button type="submit" className={styles.button} disabled={submitting}>
+        <button type="submit" className="s1-button s1-button--pri s1-button--lg" disabled={submitting || wait.waiting}>
           {submitting ? "Saving…" : "Update password"}
         </button>
       </form>

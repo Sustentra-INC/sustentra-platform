@@ -15,6 +15,7 @@ import {
 } from "../api/recalculation";
 import { RecalculationInputs } from "../components/RecalculationInputs";
 import workbookExample from "./fixtures/recalculationWorkbookExample.json";
+import { choose, valueOf } from "./dropdown";
 
 /*
  * The fixture is the backend's own response for Claire's GHG Required Data workbook
@@ -171,7 +172,7 @@ describe("recalculation inputs panel", () => {
     );
     expect(screen.getByText("1 needed")).toBeTruthy();
     const facilityC = screen.getByText("Facility C").closest("label")!;
-    fireEvent.change(within(facilityC).getByRole("combobox"), { target: { value: "NYUP" } });
+    choose(within(facilityC).getByRole("button", { name: "Grid region: Facility C" }), "NYUP");
     fireEvent.change(screen.getByDisplayValue("1400"), { target: { value: "1450.5" } });
     fireEvent.click(screen.getByRole("button", { name: "Save and recalculate" }));
     expect(onSave).toHaveBeenCalledWith({
@@ -417,9 +418,8 @@ describe("vehicle groups (mobile CH4 and N2O)", () => {
     fireEvent.click(screen.getByRole("button", { name: /Recalculation inputs/ }));
     fireEvent.click(screen.getByRole("button", { name: "Add vehicle group" }));
     const group = screen.getByRole("group", { name: "Vehicle group 1" });
-    fireEvent.change(within(group).getByLabelText("Vehicle type (EPA)"), {
-      target: { value: "Medium- and Heavy-Duty Vehicles" } });
-    expect((within(group).getByLabelText("EPA fuel for CH₄ and N₂O") as HTMLSelectElement).value).toBe("Diesel");
+    choose(within(group).getByLabelText("Vehicle type (EPA)"), "Medium- and Heavy-Duty Vehicles");
+    expect(valueOf(within(group).getByLabelText("EPA fuel for CH₄ and N₂O"))).toBe("Diesel");
     const save = screen.getByRole("button", { name: "Save and recalculate" }) as HTMLButtonElement;
     expect(save.disabled).toBe(true); // no distance yet
     fireEvent.change(within(group).getByLabelText("Model year"), { target: { value: "2018" } });
@@ -443,13 +443,12 @@ describe("vehicle groups (mobile CH4 and N2O)", () => {
     fireEvent.click(screen.getByRole("button", { name: /Recalculation inputs/ }));
     fireEvent.click(screen.getByRole("button", { name: "Add vehicle group" }));
     const group = screen.getByRole("group", { name: "Vehicle group 1" });
-    fireEvent.change(within(group).getByLabelText("Vehicle type (EPA)"), {
-      target: { value: "Medium- and Heavy-Duty Vehicles" } });
+    choose(within(group).getByLabelText("Vehicle type (EPA)"), "Medium- and Heavy-Duty Vehicles");
     fireEvent.change(within(group).getByLabelText("Model year"), { target: { value: "201" } });
     fireEvent.change(within(group).getByLabelText("Distance driven"), { target: { value: "100" } });
     const save = screen.getByRole("button", { name: "Save and recalculate" }) as HTMLButtonElement;
     expect(save.disabled).toBe(true); // "201" is not a year
-    fireEvent.change(within(group).getByLabelText("Vehicle type (EPA)"), { target: { value: "Buses" } });
+    choose(within(group).getByLabelText("Vehicle type (EPA)"), "Buses");
     expect(save.disabled).toBe(false);
     fireEvent.click(save);
     expect(onSave.mock.calls[0][0].vehicle_groups[0]).not.toHaveProperty("model_year");
