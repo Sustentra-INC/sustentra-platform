@@ -1,5 +1,9 @@
 # Changelog
 
+## DA-9: 422 codes name the entry
+
+No route is new or renamed, and no migration. Additive. `PATCH /v1/engagements/{id}` and `POST /v1/engagements`: a `422` for a Setup contact or team row keeps `{"detail": "<code>"}` and adds `"entry": {"list": "clientContacts" | "engagementTeam", "index": <0-based position in the list sent>, "id": <the id sent for that row, or null>}`, so the message lands on the right row. Covers `contact_name_invalid`, `contact_name_required`, `contact_email_invalid`, `contact_id_invalid`, `contact_field_invalid`, `contact_email_duplicate`, `team_name_invalid`, `team_name_required`, `team_initials_invalid`, `team_initials_required`, `team_id_invalid`, `team_title_invalid`, `team_email_invalid`, `team_login_invalid`, `team_user_not_in_org`. Whole-list codes (`contacts_invalid`, `too_many_contacts`, `team_invalid`, `too_many_team_members`) and every other setting's code carry no `entry`. See [engagement-setup.md](engagement-setup.md).
+
 ## Methodology follow-up request ids no longer collide across rows
 
 No route is new or renamed, and no migration. `POST /v1/engagements/{id}/requests` with `source.origin: "methodology_row"`: the server-made id is `ASK-METH-<field id>` for a row's first request and `-<n>` after it. Row `foo`'s second (`ASK-METH-foo-2`) was also row `foo-2`'s first, so `foo-2` was handed `foo`'s request back. Now a key held by another row's request is skipped (`foo-2` gets `ASK-METH-foo-2-2`). Ids already issued are unchanged. New: the generic request route answers `422 reserved_request_id` for a client `id` starting `ASK-METH-` (before, it could take a row's key). No numbers change.

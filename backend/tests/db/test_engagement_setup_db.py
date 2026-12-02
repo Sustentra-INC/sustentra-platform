@@ -201,3 +201,61 @@ def test_create_validates_and_issues_ids() -> None:
     assert eng["settings"]["materialityThreshold"] == "5%"
     bad = call("POST", BASE, body={"name": "n", "settings": {"materialityThreshold": "abc"}})
     assert bad.status_code == 422 and bad.json()["detail"] == "invalid_materiality"
+
+
+def test_422_names_the_contact_entry() -> None:
+    """DA-9: ``detail`` is unchanged; ``entry`` says which row of the sent list it is about."""
+
+    eng = create()
+    ok = _patch(eng["id"], {"clientContacts": [_contact(1)]}).json()["settings"]["clientContacts"][0]
+    bad_id = "b" * 32
+    sent = [ok, _contact(2), {"id": bad_id, "name": "", "email": "x@client.test"}]
+    response = _patch(eng["id"], {"clientContacts": sent})
+    assert response.status_code == 422
+    assert response.json() == {"detail": "contact_name_required",
+                               "entry": {"list": "clientContacts", "index": 2, "id": bad_id}}
+    # no id sent: the index alone points at the row
+    response = _patch(eng["id"], {"clientContacts": [ok, {"name": "N", "email": "nope"}]})
+    assert response.json() == {"detail": "contact_email_invalid",
+                               "entry": {"list": "clientContacts", "index": 1, "id": None}}
+    # a repeated email is about the row that was added or changed
+    response = _patch(eng["id"], {"clientContacts": [ok, {"name": "Twin", "email": ok["email"].upper()}]})
+    assert response.json() == {"detail": "contact_email_duplicate",
+                               "entry": {"list": "clientContacts", "index": 1, "id": None}}
+    # a repeated id points at the second use
+    response = _patch(eng["id"], {"clientContacts": [ok, {**_contact(3), "id": ok["id"]}]})
+    assert response.json()["detail"] == "contact_id_invalid" and response.json()["entry"]["index"] == 1
+    # a problem with the whole list has no entry
+    assert _patch(eng["id"], {"clientContacts": "x"}).json() == {"detail": "contacts_invalid"}
+    assert "entry" not in _patch(eng["id"], {"clientContacts": [_contact(n) for n in range(26)]}).json()
+    # create names it too; other settings' codes stay plain
+    created = call("POST", BASE, body={"name": "n", "settings": {"clientContacts": [_contact(1), {"name": "A"}]}})
+    assert created.status_code == 422 and created.json()["entry"]["index"] == 1
+    assert _patch(eng["id"], {"materialityThreshold": "abc"}).json() == {"detail": "invalid_materiality"}
+    assert "clientContacts" in call("GET", f"{BASE}/{eng['id']}").json()["settings"]  # the good save is untouched
+    assert len(call("GET", f"{BASE}/{eng['id']}").json()["settings"]["clientContacts"]) == 1
+
+
+def test_422_names_the_team_entry_including_the_org_check() -> None:
+    eng = create()
+    good = {"name": "Ok Person", "initials": "OP"}
+    response = _patch(eng["id"], {"engagementTeam": [good, {"name": "A B", "initials": "J3"}]})
+    assert response.json() == {"detail": "team_initials_invalid",
+                               "entry": {"list": "engagementTeam", "index": 1, "id": None}}
+    tid = "c" * 32
+    response = _patch(eng["id"], {"engagementTeam": [good, {"id": tid, "name": "", "initials": "AB"}]})
+    assert response.json() == {"detail": "team_name_required",
+                               "entry": {"list": "engagementTeam", "index": 1, "id": tid}}
+    # the user-in-org check runs after validation and still names the row
+    response = _patch(eng["id"], {"engagementTeam": [good, {"name": "Other", "initials": "OT", "userId": str(B_MEMBER)}]})
+    assert response.json() == {"detail": "team_user_not_in_org",
+                               "entry": {"list": "engagementTeam", "index": 1, "id": None}}
+    response = _patch(eng["id"], {"engagementTeam": [{"name": "A", "initials": "A", "userId": "garbage"}]})
+    assert response.json()["entry"] == {"list": "engagementTeam", "index": 0, "id": None}
+    assert _patch(eng["id"], {"engagementTeam": "x"}).json() == {"detail": "team_invalid"}
+
+
+def test_422_entry_does_not_cross_orgs() -> None:
+    eng = create()
+    response = _patch(eng["id"], {"clientContacts": [{"name": "A", "email": "bad"}]}, "b_member")
+    assert response.status_code == 404 and "entry" not in response.json()
