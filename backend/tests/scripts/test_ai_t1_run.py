@@ -1,0 +1,114 @@
+"""AI-T1 scoring buckets, tallies, the budget guard and the key prompt, on fictional outcomes (no documents)."""
+
+from typing import Any
+
+import pytest
+from pydantic import BaseModel
+
+from backend.app.adapters.llm.base import StructuredReply, TokenUsage
+from backend.scripts import ai_t1_run as t1
+from backend.tools.accuracy.model import MATCH, MISSED, NOT_TARGETED, UNSCORED, WRONG, Outcome
+
+
+def o(status: str, actual: str = "", *, family: str = "supplier", label: str = "supplier", expected: str = "Acme Power",
+      name: str = "fictional.pdf", reason: str = "") -> Outcome:
+    return Outcome("T", name, family, status, reason=reason, label=label, expected=expected, actual=actual)
+
+
+@pytest.mark.parametrize(("rules", "ai", "expected"), [
+    (o(MATCH, "Acme Power"), o(MATCH, "ACME POWER"), t1.AGREE),
+    (o(WRONG, "Acme Gas"), o(WRONG, "Acme Gas"), t1.AGREE),  # the same wrong value
+    (o(WRONG, "Acme Gas"), o(MATCH, "Acme Power"), t1.DISAGREE),
+    (o(MISSED), o(MATCH, "Acme Power"), t1.AI_ONLY),
+    (o(MISSED), o(WRONG, "Acme Gas"), t1.AI_ONLY),
+    (o(MATCH, "Acme Power"), o(MISSED), t1.RULE_ONLY),
+    (o(MISSED), o(MISSED), t1.BOTH_MISSED),
+    (o(NOT_TARGETED), o(NOT_TARGETED), t1.NOT_TARGETED_CELL),
+    (o(UNSCORED, reason="no_mapping"), o(UNSCORED, reason="no_mapping"), t1.UNMAPPED),
+    (o(UNSCORED, reason="non_evidence_document"), o(UNSCORED), t1.UNSCORED_CELL),
+    (o(MATCH, "Acme Power"), None, ""),  # a dry run: no AI side
+])
+def test_bucket(rules: Outcome, ai: Outcome | None, expected: str) -> None:
+    assert t1.bucket(rules, ai) == expected
+
+
+def test_numbers_agree_as_numbers() -> None:
+    rules = o(WRONG, "1,200.0 kWh", family="activity_quantity", expected="1250")
+    ai = o(WRONG, "1200", family="activity_quantity", expected="1250")
+    assert t1.bucket(rules, ai) == t1.AGREE
+
+
+def test_pair_matches_repeated_cells_in_order_and_skips_type_families() -> None:
+    rules = [o(MATCH, "1", label="fuel added", expected="1"), o(MISSED, label="fuel added", expected="1"),
+             o(MATCH, "CT-X", family="document_recognition", label="(type)", expected="CT-X")]
+    ai = [o(MISSED, label="fuel added", expected="1"), o(MATCH, "1", label="fuel added", expected="1"),
+          o(MATCH, "CT-X", family="document_recognition", label="(type)", expected="CT-X")]
+    pairs = t1.pair(rules, ai)
+    assert [(r.status, a.status if a else None) for r, a in pairs] == [(MATCH, MISSED), (MISSED, MATCH), (MATCH, None)]
+    assert t1.pair(rules, None)[0][1] is None
+
+
+def test_tally_counts_and_rates() -> None:
+    rows = t1.pair(
+        [o(MATCH, "a", label="1"), o(WRONG, "b", label="2"), o(MISSED, label="3"), o(MATCH, "d", label="4"),
+         o(NOT_TARGETED, label="5"), o(UNSCORED, label="6", reason="no_mapping")],
+        [o(MATCH, "a", label="1"), o(MATCH, "Acme Power", label="2"), o(MATCH, "Acme Power", label="3"),
+         o(MISSED, label="4"), o(NOT_TARGETED, label="5"), o(UNSCORED, label="6", reason="no_mapping")])
+    t = t1.tally_by(rows, lambda _: "all")["all"]
+    assert t.cells == 4
+    assert t.rules == {MATCH: 2, WRONG: 1, MISSED: 1}
+    assert t.ai == {MATCH: 3, MISSED: 1}
+    assert t.buckets == {t1.AGREE: 1, t1.DISAGREE: 1, t1.AI_ONLY: 1, t1.RULE_ONLY: 1}
+    assert t.correct == {t1.AGREE: 1, t1.AI_ONLY: 1, t1.RULE_ONLY: 1}
+    assert t.not_scored == {t1.NOT_TARGETED_CELL: 1, t1.UNMAPPED: 1}
+    assert t.agreement == 0.5
+    assert t1.precision(t.rules) == 2 / 3 and t1.recall(t.rules) == 0.5
+    assert t1.precision(t.ai) == 1.0 and t1.recall(t.ai) == 0.75
+
+
+def test_short_values_only() -> None:
+    assert t1.short("  a \n b ") == "a b"
+    assert len(t1.short("x" * 500)) == t1.VALUE_CHARS
+
+
+class Fake:
+    provider = "anthropic"
+    model = "claude-sonnet-5-5"
+
+    def __init__(self, cost: int) -> None:
+        self.cost, self.calls = cost, 0
+
+    def structured(self, **_: Any) -> StructuredReply:
+        self.calls += 1
+        return StructuredReply(outcome="ok", output=None, model=self.model, usage=TokenUsage(10, 10),
+                               cost_microusd=self.cost, request_id=None, stop_reason="end_turn", refusal_category=None)
+
+
+def test_budget_guard_refuses_a_call_that_could_cross_the_budget() -> None:
+    inner = Fake(cost=400_000)  # $0.40 a call
+    guard = t1.BudgetGuard(inner, max_usd=1.0, worst_case_usd=0.5)  # type: ignore[arg-type]
+
+    def call() -> None:
+        guard.structured(system="s", content="c", output_type=BaseModel, max_tokens=1)
+
+    call()  # 0 + 0.5 <= 1
+    with pytest.raises(t1.BudgetExceeded):
+        call()  # 0.4 + 0.5 <= 1: allowed
+        call()  # 0.8 + 0.5 > 1: refused before the call
+    assert inner.calls == 2 and guard.refused == 1 and guard.spent_micro == 800_000
+
+
+def test_key_comes_from_the_environment_or_a_hidden_prompt(monkeypatch: pytest.MonkeyPatch) -> None:
+    asked: list[str] = []
+
+    def hidden_prompt(prompt: str) -> str:
+        asked.append(prompt)
+        return "fictional-key"
+
+    monkeypatch.setattr(t1.getpass, "getpass", hidden_prompt)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "already-set")
+    t1.obtain_key()
+    assert asked == []
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
+    t1.obtain_key()
+    assert len(asked) == 1 and t1.os.environ["ANTHROPIC_API_KEY"] == "fictional-key"
