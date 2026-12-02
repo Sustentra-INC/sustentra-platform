@@ -21,12 +21,13 @@ interface Stored {
 }
 
 /**
- * The demo's one note from before Notes: R. Iqbal's examination note on Tualatin's natural gas, moved to a data_point
- * note on that facility row (the examination's own key). The body comes as it was; the contract has no "moved" mark.
+ * The demo's one note from before Notes: R. Iqbal's examination note, as a data_point note on a facility card the demo
+ * shows (R-404A; Natural gas opens calculation panels, not cards). The body comes as it was; the contract has no
+ * "moved" mark.
  */
 const MOVED_AT = "2026-02-03T15:20:00.000Z";
 const MOVED_BODY = "Agreed the twelve monthly bills to the workbook.";
-export const DEMO_MOVED_NOTE_KEY = examinationKey("s1-stationary-natural-gas", "facility-tualatin");
+export const DEMO_MOVED_NOTE_KEY = examinationKey("s1-fugitive", "r-404a");
 const seed = (): Stored[] => [
   {
     comment: {

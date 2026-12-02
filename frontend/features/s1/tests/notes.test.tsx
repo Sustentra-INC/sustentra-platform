@@ -18,7 +18,7 @@ import { BackendVerificationResults } from "../components/BackendVerificationRes
 import { NoteButton, NotesContext, type NotesApi } from "../components/Notes";
 // The demo backend answers the comment routes as staging does (the api() mock above is for the other screens).
 import { demoApi } from "../demo-backend";
-import { demoCommentsSnapshot, setDemoComments } from "../demo-backend/comments";
+import { DEMO_MOVED_NOTE_KEY, demoCommentsSnapshot, setDemoComments } from "../demo-backend/comments";
 import { DEMO_USER_ID } from "../demo-backend/requestThreads";
 import { engagementConfig } from "../fixtures/engagementConfig";
 import { seedExaminations } from "../fixtures/verification/resultsDataset";
@@ -94,10 +94,12 @@ describe("the comment routes (demo backend, comments-and-signoff.md)", () => {
     expect((await demoApi<{ items: unknown[] }>(`/engagements/${E}/comments/summary`)).items).toEqual([]);
   });
 
-  it("starts the demo with its one examination note moved to a data_point note on that facility row (S-17b)", async () => {
+  it("starts the demo with its one examination note as a data_point note on a facility card it shows (S-17b)", async () => {
     setDemoComments(null);
     const id = engagementConfig.engagementId;
-    const key = examinationKey("s1-stationary-natural-gas", "facility-tualatin");
+    const key = DEMO_MOVED_NOTE_KEY;
+    // R-404A's facility card, which the demo shows.
+    expect(key).toBe(examinationKey("s1-fugitive", "r-404a"));
     expect((await demoApi<{ items: unknown[] }>(`/engagements/${id}/comments/summary`)).items).toEqual([
       { target_type: "data_point", target_key: key, count: 1, latest_created_at: "2026-02-03T15:20:00.000Z" },
     ]);
@@ -110,8 +112,9 @@ describe("the comment routes (demo backend, comments-and-signoff.md)", () => {
       ["author_name", "author_user_id", "body", "created_at", "deleted", "deleted_at", "deleted_by", "edited", "edited_at", "engagement_id", "id", "target_key", "target_type"]
     );
     // The demo's seeded examination keeps its examiner but no longer carries the note.
-    expect(seedExaminations[key]).toMatchObject({ examinedBy: "R. Iqbal" });
-    expect(seedExaminations[key]).not.toHaveProperty("note");
+    const seeded = seedExaminations[examinationKey("s1-stationary-natural-gas", "facility-tualatin")];
+    expect(seeded).toMatchObject({ examinedBy: "R. Iqbal" });
+    expect(seeded).not.toHaveProperty("note");
   });
 
   it("answers the contract's codes", async () => {
