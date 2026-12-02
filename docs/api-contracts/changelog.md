@@ -1,5 +1,15 @@
 # Changelog
 
+## Examination notes move to Notes (migration 0054)
+
+No route is new or renamed. Data migration `0054_exam_notes_to_comments` (the id is shorter than the file's working name: `alembic_version` holds 32 characters). The note typed into a Verification examination (`payload.note` of an `examination` workpaper item) and each note added to a row (`payload.notes[]`) become ordinary comments, so the UI can drop the separate field and keep one Notes. The examination state is unchanged, and the workpaper items are not touched (they keep the originals).
+
+- Each non-blank note is one comment. A whole calculation line's examination (`vr:calc:<line key>`) goes to `target_type` `calc_line`, `target_key` the line key; every other one is `target_type` `data_point`, `target_key` the item's key (`dataPointId`, e.g. `vr:<line>:<facility>`) when it already fits the comment key charset, else `dp:<sha1>` (shown only in the engagement-wide list), same engagement and org, `created_at` the item's `updated_at` (an added note keeps its own `at`).
+- Recognise them: the body starts with the line `[Moved from the examination note]`, then a blank line, then the text. A text over the 5000-character limit is cut and ends `…(truncated)`.
+- Author: the item's creator (else last editor, else the user named by `examinedByLogin`) when that user exists; an added note keeps the name in `by` with no user; otherwise `Unknown author`.
+- Safe to re-run: the comment id is derived from the note's content, so `move_notes` can be called again by a later migration (planned after the frontend cutover, for notes typed in between). One audit event `examination_note_moved` per comment (ids and target, never the text; labelled "Moved an examination note to Notes" in the activity feed). The downgrade deletes only the comments it created (found from those events) that nobody edited or deleted since.
+
+
 ## A Methodology row with a client follow-up is no longer replaced by a re-read
 
 No route is new or renamed, and no migration. A re-read of the documents (`POST .../methodology-review/prefill`) replaces earlier suggested rows the new read supersedes, except rows a reviewer touched. A row with a client follow-up request counts as touched, but the check looked for the request under the wrong store kind (`methodology`; requests are kind `ask`), so it never found one and such a row could be marked `removed`. It now reads the requests (kind `ask`, `source.origin: "methodology_row"`, `source.fieldKey` = the row's field id, in any state) and leaves those rows alone. Response shapes are unchanged. No numbers change.
