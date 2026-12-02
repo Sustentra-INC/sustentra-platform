@@ -10,6 +10,9 @@ No route is new or renamed, and no migration. Additive in shape; one meaning is 
 - **Changed: data-quality check N-003** (`date_missing`) reads the same rule. Before: a rejected period raised no N-003 (the bill's rule-read date was used) and an undecided AI period raised one saying "the bill gives no service period". After: both raise N-003, worded "the bill has no accepted service period"; the workpaper label is "No accepted service period on the bill".  The duplicate and overlap checks still pair records by the dates the document shows.
 - **Rows of a period nobody accepted.** For a period that is rejected or an undecided AI suggestion, Step 1 and trace rows now show null dates (and sort last in the main Step 1 table); they were the rejected dates, and an undecided AI period was already null.
 - **Unchanged.** Records with no date, and records with an accepted (or rule-read, not rejected) period, were already consistent. No quantity, total or result changes; `date_missing` never changed what counts.
+## Methodology follow-up request ids no longer collide across rows
+
+No route is new or renamed, and no migration. `POST /v1/engagements/{id}/requests` with `source.origin: "methodology_row"`: the server-made id is `ASK-METH-<field id>` for a row's first request and `-<n>` after it. Row `foo`'s second (`ASK-METH-foo-2`) was also row `foo-2`'s first, so `foo-2` was handed `foo`'s request back. Now a key held by another row's request is skipped (`foo-2` gets `ASK-METH-foo-2-2`). Ids already issued are unchanged. New: the generic request route answers `422 reserved_request_id` for a client `id` starting `ASK-METH-` (before, it could take a row's key). No numbers change.
 
 ## BE-11i + BE-15f: the line's equation follows the company's method, and a bill's heat content feeds Eq. 2
 

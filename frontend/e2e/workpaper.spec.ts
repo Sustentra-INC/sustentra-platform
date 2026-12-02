@@ -23,6 +23,7 @@ import { ADMIN_STATE_FILE } from "./global-setup";
 const BILL = path.join(__dirname, "..", "..", "s1-test-suite", "stationary_combustion", "documents", "SC-01_lakeshore_gas_single_meter_therms.pdf");
 const BILL_NAME = "SC-01_lakeshore_gas_single_meter_therms.pdf";
 const FACILITY = "Harborview Cold Storage LLC";
+const ADDRESS = "210 Dock Street, Erie, PA 16507";
 const LINE = `Natural Gas, ${FACILITY}`;
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
@@ -64,9 +65,17 @@ test("create an engagement -> upload a bill -> accept a value -> see the recalcu
     await setReportingPeriod(page, { y: 2024, m: 1, d: 1 }, { y: 2024, m: 12, d: 31 });
     // Engagement setup is one page (W-03): the Facilities card is below the details, no tab to open.
     await page.getByRole("button", { name: "Add facility" }).click();
+    // Setup autosaves after typing stops. The "Saved" label can already be showing from the company/period save, so it
+    // cannot tell us the facility landed. Wait for the PATCH that carries the facility's address to succeed instead
+    // (registered before the typing, so it cannot be missed).
+    const facilitySaved = page.waitForResponse(
+      (res) => res.request().method() === "PATCH" && /\/engagements\/[^/?]+$/.test(new URL(res.url()).pathname) && (res.request().postData() ?? "").includes(ADDRESS),
+      { timeout: 30_000 }
+    );
     await page.getByLabel("Facility name").fill(FACILITY);
-    await page.getByLabel("Street address").fill("210 Dock Street, Erie, PA 16507");
-    // Setup saves on its own; wait for the server to have it before leaving the page.
+    await page.getByLabel("Street address").fill(ADDRESS);
+    expect((await facilitySaved).ok(), "the save that carries the facility succeeded").toBe(true);
+    // The page then settles on Saved for that save (not an earlier one).
     await expect(page.getByRole("status", { name: "Setup save state" }).filter({ hasText: "Saved" })).toBeVisible();
   });
 

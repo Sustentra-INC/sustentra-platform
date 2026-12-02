@@ -76,11 +76,12 @@ Raise a request (starts as a draft, `not_yet_sent`).
 | `assignees` | optional (BE-10 `[merging: PR #412]`): list of user ids, at most 50: team members of this engagement (or org admins). `422 not_a_member`, `422 too_many_people`. Each one (except you) is told. See [People on a request](#people-on-a-request-be-10--merging-pr-412) |
 | `client_contacts` | optional (BE-10): list of Setup client contact ids (`settings.clientContacts[].id`), at most 50. `422 unknown_contact`. They are told when the request is sent |
 
-- Response `201`: the request object. For `source.origin: "methodology_row"` (with `source.fieldKey` = the row's field id) there is at most one open request per row: the server makes the id (`ASK-METH-<field id>`, ignoring yours) and a second call returns the open request with `200`, no new request; **the `assignees` and `client_contacts` sent on that second call are ignored** (use `PATCH .../people` to change them). A resolved or withdrawn one is closed: asking again creates a new one (`201`).
+- Response `201`: the request object. For `source.origin: "methodology_row"` (with `source.fieldKey` = the row's field id) there is at most one open request per row: the server makes the id (`ASK-METH-<field id>`, ignoring yours); the id may carry a numeric suffix (`ASK-METH-<field id>-<n>`) for a later request, and also when the plain key is already held by another row's request (row `foo`'s second and row `foo-2`'s first would both be `ASK-METH-foo-2`): the server skips to the next free key. Ids already issued never change and a second call returns the open request with `200`, no new request; **the `assignees` and `client_contacts` sent on that second call are ignored** (use `PATCH .../people` to change them). A resolved or withdrawn one is closed: asking again creates a new one (`201`).
 - Errors:
 
 | Status | `detail` | When |
 |---|---|---|
+| 422 | `reserved_request_id` | the generic request's `id` starts with `ASK-METH-` (the server's own ids for Methodology follow-ups; they cannot be chosen) |
 | 409 | `A request with this id already exists.` | duplicate `id` (a double submit) |
 | 409 | sentence | `linkedFromAskId` request is not resolved; or a Methodology row has too many earlier requests |
 | 404 | `That Methodology row is not on this engagement.` | |
