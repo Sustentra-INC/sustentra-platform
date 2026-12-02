@@ -45,6 +45,9 @@ No route is new or renamed, and no migration. Additive: each item of `GET /api/v
 ## DA-6: document decisions are their own activity event
 
 No route is new or renamed, and no migration. `PUT /api/v1/engagements/{id}/workpaper-items/document/{key}` now writes the audit event `document_decision_saved` (metadata `{kind: "document", item_key, document_id, decision}`, `decision` one of `withdraw`, `restore`, `duplicate`, `supersede` (the document replaces another: a `supersedes` relationship), `superseded` (another replaces it: a `superseded_by` relationship), `unmark` (a duplicate or replaces mark removed), `note`, `relationship`, `update`) instead of `workpaper_item_saved`; other kinds (finding, examination, ask) keep `workpaper_item_saved`. In `GET .../activity` the item has `event_type: "document_decision_saved"`, `label: "Document decision"`, target `{type: "document", id, name}` and a sentence such as "Claire Q. withdrew bill.pdf", so the Activity log can leave it out of Findings. Events already written stay `workpaper_item_saved` and still read as before. The frontend filter chips need the new type added to the document group (Debo).
+## DA-11: `excludes_locked_names`
+
+No route is new or renamed, and no migration. Additive. On the recalculation response, every object that carries `excludes_locked` (rollup nodes, rollup final outputs, comparisons, node terms, `scope_totals.<scope>`) also carries `excludes_locked_names`: the display labels of those categories, same order and length (`Mobile combustion`, `Purchased energy`, `Contractual instruments`, ...). `excludes_locked` is unchanged. Absent when `excludes_locked` is. See [locked-categories.md](locked-categories.md).
 
 ## Methodology follow-up request ids no longer collide across rows
 
