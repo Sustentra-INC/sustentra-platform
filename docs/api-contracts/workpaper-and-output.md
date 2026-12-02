@@ -104,6 +104,7 @@ Create or replace one item (the whole payload).
 |---|---|---|
 | 404 | `Engagement not found.` | |
 | 409 | `Engagement is archived.` | |
+| 409 | `Requests are saved through their own actions now. Reload the page to continue.` | `kind` is `ask` (checked before anything else is written or audited) |
 | 422 | `item_key: letters, digits and : . _ - only (max 200).` | bad key |
 | 422 | `Methodology decisions are changed through the methodology review actions.` | `kind` is `methodology` |
 | 422 | validation array | payload not an object, or over 32 KB (`must be at most 32 KB`), or `kind` not one of the five |
@@ -112,5 +113,7 @@ Create or replace one item (the whole payload).
   - `kind = document`: the server **keeps** what it already stores under `placements`, `folderId`, `rereadPending` (and `origin` `[live on staging]`) whatever the payload says, so a stale tab cannot move a document back. Change those only through the Evidence actions ([supporting-documents.md](supporting-documents.md)).
   - `kind = ask`: the server keeps the stored `category`. **Do not use this route for requests**: use the request actions ([requests.md](requests.md)); the PUT bypasses state checks and numbering. (An open PR, #192, makes it answer `409`.)
 - Side effects: audit `workpaper_item_saved` (`kind`, `item_key`; never the payload). For `kind = document` the event is `document_decision_saved` instead (DA-6): `{kind: "document", item_key, document_id, decision}` with `decision` one of `withdraw`, `restore`, `duplicate`, `supersede` (the document replaces another: a `supersedes` relationship), `superseded` (another replaces it: a `superseded_by` relationship), `unmark` (a duplicate or replaces mark removed), `note`, `relationship`, `update` (what the save changed against what was stored; the first that applies, in that order).
+  - `kind = ask` is refused with `409` (see the table). Requests change only through the request actions ([requests.md](requests.md)); `GET ...?kind=ask` still lists them.
+- Side effects: audit `workpaper_item_saved` (`kind`, `item_key`; never the payload).
 - Idempotency: a PUT replaces the item, so repeating the same body is safe. **It replaces the whole payload**: send the full object, merged with what you read, or you drop the keys you left out. Two tabs saving the same item: the last write wins.
 - UI notes: findings (Verification screen) and examination states are saved here; for a document's decision, read the object, change one key, and send it all back.
