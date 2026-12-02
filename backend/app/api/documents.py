@@ -37,7 +37,6 @@ from backend.app.services.document_content_service import (
 )
 from backend.app.services import file_renderer as renderer
 from backend.app.services.ai_read_progress import summary as ai_read_summary
-from backend.app.services import workpaper_item_service
 from backend.app.services.reviewed_evidence import (
     mark_reread_items,
     reviews_for_latest_type,
@@ -427,10 +426,9 @@ async def with_set_aside(db: AsyncSession, engagement_id: str, documents: list[d
         except ValueError:
             engagement_uuid = None  # not an engagement id: no decisions can exist for it
         if engagement_uuid is not None:
-            decisions = {
-                str(item["payload"].get("documentId") or item["item_key"]): item["payload"]
-                for item in await workpaper_item_service.list_items(db, engagement_uuid, "document")
-            }
+            from backend.app.api.evidence_tree import document_decisions  # late: evidence_tree imports this module
+
+            decisions = await document_decisions(db, {"id": engagement_uuid})
             states = set_aside_states(decisions)
     return [{**d, "withdrawn": states.get(str(d.get("document_id"))) == "withdrawn",
              "set_aside": states.get(str(d.get("document_id")))} for d in documents]
