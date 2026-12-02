@@ -1,5 +1,9 @@
 # Changelog
 
+## DA-4: sign-off, reply, request-file and member events are in the activity feed
+
+No route is new or renamed, and no migration. These events are already written by their routes (sign-off sign/cancel, request reply add/delete, request file download, engagement member add/remove) with the engagement as target or in their metadata, and have labels and sentences; the contract note that said they were "not in this feed yet" was out of date and is corrected in [activity-log.md](activity-log.md). Tests now drive the real routes and read the feed. `SHOW_ACTIVITY_SIGNOFF_TAB` can be turned on. A member role change has no route (the members API only adds and removes), so there is no event for it; if a route is added it needs its own event.
+
 ## Methodology follow-up request ids no longer collide across rows
 
 No route is new or renamed, and no migration. `POST /v1/engagements/{id}/requests` with `source.origin: "methodology_row"`: the server-made id is `ASK-METH-<field id>` for a row's first request and `-<n>` after it. Row `foo`'s second (`ASK-METH-foo-2`) was also row `foo-2`'s first, so `foo-2` was handed `foo`'s request back. Now a key held by another row's request is skipped (`foo-2` gets `ASK-METH-foo-2-2`). Ids already issued are unchanged. New: the generic request route answers `422 reserved_request_id` for a client `id` starting `ASK-METH-` (before, it could take a row's key). No numbers change.
