@@ -8,7 +8,8 @@ data point, so nobody loses one.
 For every ``examination`` item, each non-blank string ``note`` and each non-blank ``notes[].text`` becomes one
 comment (and its version 1):
 
-- ``target_type`` ``data_point``; ``target_key`` the item's key (``dataPointId``, e.g. ``vr:<line>:<facility>``) as
+- a whole calculation line's examination (``vr:calc:<line key>``) goes to ``calc_line`` with the line key (what the
+  panel's Notes button uses). Otherwise ``target_type`` ``data_point``, ``target_key`` the item's key (``dataPointId``, e.g. ``vr:<line>:<facility>``) as
   it is when it already fits the comment key charset (``A-Za-z0-9_:.-/``, 1-200, no ``..``), else
   ``dp:<sha1 hex of the key>`` (one-to-one in practice; such a thread shows only in the engagement-wide list).
 - engagement and org: the engagement's (``org_id`` is the engagement's, as RLS expects).
@@ -26,7 +27,7 @@ The workpaper items are not touched. The downgrade finds the comments this migra
 and deletes those (and their versions) that nobody has edited or deleted since; a comment a person changed stays.
 
 Revision ID: 0054_exam_notes_to_comments
-Revises: 0049_quality_resolution_kind
+Revises: 0050_request_reopened_notif
 Create Date: 2026-12-02
 """
 
@@ -44,7 +45,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "0054_exam_notes_to_comments"
-down_revision: str | None = "0049_quality_resolution_kind"
+down_revision: str | None = "0050_request_reopened_notif"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
@@ -55,6 +56,7 @@ SUFFIX = "…(truncated)"
 MAX_BODY = 5000
 MAX_NAME = 200
 UNKNOWN = "Unknown author"
+CALC_PREFIX = "vr:calc:"
 KEY_OK = re.compile(r"[A-Za-z0-9_:.\-/]{1,200}")
 
 
@@ -62,8 +64,22 @@ def comment_id(item_id: uuid.UUID, slot: str) -> uuid.UUID:
     return uuid.uuid5(NAMESPACE, f"{item_id}:{slot}")
 
 
+def valid_key(key: str) -> bool:
+    return bool(KEY_OK.fullmatch(key)) and ".." not in key
+
+
+def target_of(item_key: str) -> tuple[str, str]:
+    """(target_type, target_key). A calculation line's own examination is keyed ``vr:calc:<line key>`` (the panel
+    builds it as ``examinationKey("calc", line.key)``); its Notes button is a ``calc_line`` note on that same
+    ``line.key``, so the note goes there. A facility's examination (``vr:<line>:<facility>``) is a ``data_point``."""
+
+    if item_key.startswith(CALC_PREFIX) and valid_key(item_key[len(CALC_PREFIX):]):
+        return "calc_line", item_key[len(CALC_PREFIX):]
+    return "data_point", target_key(item_key)
+
+
 def target_key(item_key: str) -> str:
-    if KEY_OK.fullmatch(item_key) and ".." not in item_key:
+    if valid_key(item_key):
         return item_key
     return "dp:" + hashlib.sha1(item_key.encode("utf-8", "surrogatepass"), usedforsecurity=False).hexdigest()
 
@@ -182,13 +198,13 @@ def move_notes(conn: Any) -> int:
                 else:
                     name = clean(extra.get("by"))
             cid = comment_id(item["id"], slot)
-            key = target_key(item["item_key"])
+            kind, key = target_of(item["item_key"])
             body = body_of(text)
             inserted = conn.execute(sa.text(
                 "INSERT INTO engagement_comments (id, org_id, engagement_id, target_type, target_key, body, "
-                "author_user_id, author_name, created_at) VALUES (:id, :org, :eid, 'data_point', :key, :body, "
+                "author_user_id, author_name, created_at) VALUES (:id, :org, :eid, :kind, :key, :body, "
                 ":uid, :name, :at) ON CONFLICT (id) DO NOTHING RETURNING id"),
-                {"id": cid, "org": item["org_id"], "eid": item["engagement_id"], "key": key, "body": body,
+                {"id": cid, "org": item["org_id"], "eid": item["engagement_id"], "kind": kind, "key": key, "body": body,
                  "uid": author_id, "name": (name or UNKNOWN)[:MAX_NAME], "at": created_at}).first()
             if inserted is None:
                 continue  # already moved
@@ -203,7 +219,7 @@ def move_notes(conn: Any) -> int:
                 "CAST(:meta AS jsonb))"),
                 {"org": item["org_id"], "event": EVENT, "id": str(cid),
                  "meta": json.dumps({"engagement_id": str(item["engagement_id"]), "comment_id": str(cid),
-                                     "target_type": "data_point", "target_key": key,
+                                     "target_type": kind, "target_key": key,
                                      "workpaper_item_id": str(item["id"]), "source": slot.split(":")[0]})})
     return moved
 

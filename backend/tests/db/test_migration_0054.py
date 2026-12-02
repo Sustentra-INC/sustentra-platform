@@ -27,7 +27,7 @@ APP_URL = os.environ.get("TEST_APP_DATABASE_URL")
 pytestmark = pytest.mark.skipif(not (ADMIN_URL and APP_URL), reason="TEST_DATABASE_URL / TEST_APP_DATABASE_URL not set")
 
 BACKEND = Path(__file__).resolve().parents[2]
-NEW, OLD = "0054_exam_notes_to_comments", "0049_quality_resolution_kind"
+NEW, OLD = "0054_exam_notes_to_comments", "0050_request_reopened_notif"
 ORG_A = uuid.UUID("dddddddd-0000-0000-0000-000000005401")
 ORG_B = uuid.UUID("dddddddd-0000-0000-0000-000000005402")
 ENG_A = uuid.UUID("dddddddd-0000-0000-0000-000000005411")
@@ -325,3 +325,24 @@ def test_running_twice_does_not_duplicate_and_the_downgrade_removes_only_these(a
     assert snapshot() == before
     up()  # and up again moves them back
     assert len(moved()) == 4
+
+
+def test_a_whole_calculation_line_goes_to_calc_line_with_its_line_key_and_facilities_stay_data_points(
+    at_0049: None,
+) -> None:
+    line = "s1:stationary:natural-gas:fac-kc01"
+    item(ENG_A, ORG_A, f"vr:calc:{line}", {"note": "whole line", "notes": [{"text": "added", "by": "Dee",
+                                                                         "at": "2026-11-01T09:00:00Z"}]})
+    item(ENG_A, ORG_A, f"vr:{line}:F1", {"note": "facility"})
+    item(ENG_A, ORG_A, "vr:s2l-electricity", {"note": "results row"})  # a results-table line id: no calc_line key
+    item(ENG_A, ORG_A, "vr:calc:bad key", {"note": "unusable line key"})
+    up()
+    by = {r["body"].rsplit("\n", 1)[1]: r for r in moved()}
+    for text in ("whole line", "added"):
+        assert (by[text]["target_type"], by[text]["target_key"]) == ("calc_line", line)
+    assert by["added"]["author_name"] == "Dee" and by["added"]["created_at"] == datetime(2026, 11, 1, 9, tzinfo=UTC)
+    assert (by["facility"]["target_type"], by["facility"]["target_key"]) == ("data_point", f"vr:{line}:F1")
+    assert (by["results row"]["target_type"], by["results row"]["target_key"]) == ("data_point", "vr:s2l-electricity")
+    assert by["unusable line key"]["target_type"] == "data_point"
+    meta = run("SELECT metadata FROM audit_logs WHERE target_id = $1", str(by["whole line"]["id"]))[0]["metadata"]
+    assert json.loads(meta)["target_type"] == "calc_line"
