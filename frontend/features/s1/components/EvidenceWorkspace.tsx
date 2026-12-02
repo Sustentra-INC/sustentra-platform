@@ -1076,7 +1076,7 @@ function SupersededRow({ row, old, onOpenExtraction }: { row: TreeDocRow; old: E
 function askLabel(ask: Ask): string {
   if (ask.state === "not_yet_sent") return "In requests, not sent";
   if (ask.state === "requested") return `Requested · #${ask.requestNumber}`;
-  if (ask.state === "resolved") return "Request resolved";
+  if (ask.state === "resolved") return "Request closed";
   return "Request withdrawn";
 }
 

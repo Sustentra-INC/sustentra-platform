@@ -355,7 +355,7 @@ describe("Coverage & requests waits for the server", () => {
     expect(screen.queryByText("Status changed.")).toBeNull();
 
     await act(async () => saving.resolve());
-    expect(screen.getByText("Status changed.")).toHaveAttribute("aria-live", "polite");
+    expect(screen.getByText("Status changed.").closest("[aria-live=polite]")).toBeInTheDocument();
     expect(rowStatus(SCAN)).toContain("Closed");
     expect(screen.queryByRole("alert")).toBeNull();
   });

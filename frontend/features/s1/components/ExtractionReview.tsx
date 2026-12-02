@@ -2069,7 +2069,7 @@ function valueStateLabel(state: ValueReviewState, ask: Ask | null): string {
   if (state !== "requested" || !ask) return reviewStateLabel(state);
   if (ask.state === "not_yet_sent") return "Request not sent";
   if (ask.state === "requested") return "Requested";
-  if (ask.state === "resolved") return "Request resolved";
+  if (ask.state === "resolved") return "Request closed";
   return "Request withdrawn";
 }
 

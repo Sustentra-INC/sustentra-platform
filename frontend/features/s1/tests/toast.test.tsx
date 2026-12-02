@@ -17,23 +17,30 @@ function Screen() {
   );
 }
 
+const region = () => document.querySelector(".s1-toast-region");
+
 afterEach(() => vi.useRealTimers());
 
 describe("the shared Toast", () => {
-  it("is nothing until a line shows, then a polite live region", () => {
+  it("keeps an empty polite live region in the page before any toast, with no status role", () => {
     render(<Screen />);
+    expect(region()).toBeInTheDocument();
+    expect(region()).toHaveAttribute("aria-live", "polite");
+    expect(region()).toHaveAttribute("aria-atomic", "true");
+    expect(region()).not.toHaveAttribute("role");
+    expect(region()).toBeEmptyDOMElement();
     expect(screen.queryByRole("status")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Close" }));
-    expect(screen.getByRole("status")).toHaveAttribute("aria-live", "polite");
   });
 
-  it("shows the line, then takes it away by itself", () => {
+  it("puts the line into that region, then takes it away by itself", () => {
     vi.useFakeTimers();
     render(<Screen />);
+    const before = region();
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
-    expect(screen.getByRole("status")).toHaveTextContent("Status changed.");
+    expect(region()).toBe(before);
+    expect(region()).toHaveTextContent("Status changed.");
     act(() => vi.advanceTimersByTime(TOAST_MS));
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(region()).toBeEmptyDOMElement();
   });
 
   it("starts the time again when the same line shows again", () => {
@@ -43,8 +50,8 @@ describe("the shared Toast", () => {
     act(() => vi.advanceTimersByTime(TOAST_MS - 400));
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     act(() => vi.advanceTimersByTime(TOAST_MS - 400));
-    expect(screen.getByRole("status")).toHaveTextContent("Status changed.");
+    expect(region()).toHaveTextContent("Status changed.");
     act(() => vi.advanceTimersByTime(400));
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(region()).toBeEmptyDOMElement();
   });
 });
