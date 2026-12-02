@@ -69,6 +69,7 @@ EVENT_LABELS: dict[str, str] = {
     "methodology_prefill": "Methodology suggestions",
     "methodology_prefill_reused": "Methodology suggestions reused",
     "calc_line_decision": "Calculation line decision",
+    "consolidation_mapping_decision": "Consolidation mapping",
     "quality_finding_resolved": "Possible duplicate resolved",  # BE-15c
     # comments (never their text)
     "comment_added": "Comment added",
@@ -560,6 +561,8 @@ def _summary(event: str, a: str, meta: Mapping[str, Any], ctx: Context, *, autom
         case "methodology_prefill_reused":
             return f"{AI}'s earlier methodology suggestions were reused" if automatic else \
                 f"{a} reused {AI}'s earlier methodology suggestions"
+        case "consolidation_mapping_decision":
+            return f"{a} mapped a facility to a consolidation entity"
         case "calc_line_decision":
             verb = _VERBS.get(str(meta.get("action")), "changed")
             return f"{a} {verb} {_line(ctx, meta.get('line_key'))}"

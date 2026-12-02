@@ -39,6 +39,7 @@ from backend.app.reference.emission_factor_loader import EmissionFactorReference
 from backend.app.services.calc_trace import _thermal_ef as ef
 from backend.app.services.calc_trace import ops
 from backend.app.services.calc_trace._line import GAS_LABEL, GASES, _annotate, reference_source, row_facts
+from backend.app.services.calc_trace._share import share_input
 from backend.app.services.calc_trace.model import (
     Blocking, Choice, ChoiceOption, Column, InputRow, LineTrace, Operand, Operation, Side, SourceRef, Term, TraceBlock,
     TraceInput, TraceResult, TraceStep,
@@ -751,9 +752,7 @@ def _build(line: dict[str, Any], context: dict[str, Any], decided: Decided, pick
     if their_summed is not None and not open_sum:
         _annotate(summed, their_summed)
     share = float(line.get("consolidated_share_pct", 100.0))
-    inputs["share"] = TraceInput("share", "Consolidated share", "methodology", symbol="share", recomputed=Side(
-        share, "%", "accepted" if share != 100.0 else "derived",
-        SourceRef("methodology", field="consolidated_share", label="Consolidated share")))
+    inputs["share"] = share_input(line)  # BE-11b
 
     def total_terms(value: float | None) -> list[Term]:
         return [Term(None, Operand("sum", value, "t CO2e", step_ref="results.sum")),
