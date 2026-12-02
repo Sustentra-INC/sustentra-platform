@@ -1,5 +1,9 @@
 # Changelog
 
+## DA-5: the documents list says which documents are withdrawn (2026-12-02)
+
+No route is new or renamed, and no migration. `GET /api/v1/engagements/{id}/documents`: each item gains `withdrawn` (boolean) and `set_aside` (`null`, `"withdrawn"`, `"duplicate"` or `"superseded"`), read from the reviewers' document decisions (a withdrawal is a `document` workpaper item with `disposition: "withdrawn"`). Frontend: leave items with a non-null `set_aside` out of Dashboard intake. Nothing existing changes. See [supporting-documents.md](supporting-documents.md#get-apiv1engagementsengagement_iddocuments--live-on-staging).
+
 ## Methodology follow-up request ids no longer collide across rows
 
 No route is new or renamed, and no migration. `POST /v1/engagements/{id}/requests` with `source.origin: "methodology_row"`: the server-made id is `ASK-METH-<field id>` for a row's first request and `-<n>` after it. Row `foo`'s second (`ASK-METH-foo-2`) was also row `foo-2`'s first, so `foo-2` was handed `foo`'s request back. Now a key held by another row's request is skipped (`foo-2` gets `ASK-METH-foo-2-2`). Ids already issued are unchanged. New: the generic request route answers `422 reserved_request_id` for a client `id` starting `ASK-METH-` (before, it could take a row's key). No numbers change.

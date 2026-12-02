@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Uplo
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.api.engagements import require_open_engagement
 from backend.app.api.s1_access import (
@@ -22,6 +23,7 @@ from backend.app.api.s1_access import (
 )
 from backend.app.core.auth import CurrentUser
 from backend.app.core.config import get_settings
+from backend.app.core.db import get_db_session
 from backend.app.core.security import upload_too_large_detail
 from backend.app.repositories.document_chunk_repository import DocumentChunkRepository
 from backend.app.repositories.processing_run_repository import ProcessingRunRepository
@@ -35,7 +37,13 @@ from backend.app.services.document_content_service import (
 )
 from backend.app.services import file_renderer as renderer
 from backend.app.services.ai_read_progress import summary as ai_read_summary
-from backend.app.services.reviewed_evidence import mark_reread_items, reviews_for_latest_type
+from backend.app.services import workpaper_item_service
+from backend.app.services.reviewed_evidence import (
+    mark_reread_items,
+    reviews_for_latest_type,
+    set_aside_reason,
+    superseded_ids,
+)
 from backend.app.services.document_processing_service import (
     STILL_READING_MESSAGE,
     DocumentProcessingService,
@@ -395,11 +403,47 @@ def with_ai_read(documents: list[dict]) -> list[dict]:
     return out
 
 
+def set_aside_states(decisions: dict[str, dict[str, Any]]) -> dict[str, str]:
+    """document id -> why the reviewers' decisions leave it out (``withdrawn``, ``duplicate`` or ``superseded``),
+    for the documents that are left out. The same rule the Evidence tree uses (``set_aside_reason``)."""
+
+    superseded = superseded_ids(decisions)
+    found: dict[str, str] = {}
+    for document_id in {*decisions, *superseded}:
+        reason = set_aside_reason(decisions, document_id, superseded)
+        if reason is not None:
+            found[document_id] = reason
+    return found
+
+
+async def with_set_aside(db: AsyncSession, engagement_id: str, documents: list[dict]) -> list[dict]:
+    """Each document with ``withdrawn`` (bool) and ``set_aside`` (null, or why it is left out), read from the
+    reviewers' document decisions, so a list that counts documents (Dashboard intake) can leave them out."""
+
+    states: dict[str, str] = {}
+    if documents:
+        try:
+            engagement_uuid = uuid.UUID(str(engagement_id))
+        except ValueError:
+            engagement_uuid = None  # not an engagement id: no decisions can exist for it
+        if engagement_uuid is not None:
+            decisions = {
+                str(item["payload"].get("documentId") or item["item_key"]): item["payload"]
+                for item in await workpaper_item_service.list_items(db, engagement_uuid, "document")
+            }
+            states = set_aside_states(decisions)
+    return [{**d, "withdrawn": states.get(str(d.get("document_id"))) == "withdrawn",
+             "set_aside": states.get(str(d.get("document_id")))} for d in documents]
+
+
 @router.get("/engagements/{engagement_id}/documents")
-def list_documents(engagement_id: str, user: CurrentUser = Depends(s1_reader)) -> dict:
+async def list_documents(engagement_id: str, user: CurrentUser = Depends(s1_reader),
+                         db: AsyncSession = Depends(get_db_session, scope="function")) -> dict:
+    items = await run_in_threadpool(
+        lambda: with_ai_read(visible(_upload_service.list_documents(engagement_id), user)))
     return {
         "engagement_id": engagement_id,
-        "items": with_ai_read(visible(_upload_service.list_documents(engagement_id), user)),
+        "items": await with_set_aside(db, engagement_id, items),
     }
 
 
