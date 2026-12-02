@@ -371,11 +371,13 @@ async def _opening_files(db: AsyncSession, request: Request, user: CurrentUser, 
         raise
 
 
-def _methodology_ask_belongs(ask_id: str, body: RequestCreate) -> bool:
-    """Is ``ask_id`` one of the requests the Methodology row of this create is followed up under."""
+def _methodology_ask_belongs(ask: dict[str, Any], body: RequestCreate) -> bool:
+    """Does the stored ``ask`` follow up the Methodology row this create is about? Decided from what the request
+    records (its origin and ``source.fieldKey``), never by parsing its id."""
 
-    base = _methodology_base((body.source.fieldKey or "").strip())
-    return ask_id == base or ask_id.startswith(base + "-")
+    source = ask.get("source")
+    return (isinstance(source, dict) and source.get("origin") == "methodology_row"
+            and str(source.get("fieldKey") or "").strip() == (body.source.fieldKey or "").strip())
 
 
 @files_router.post("/engagements/{engagement_id}/requests", status_code=201, response_model=dict[str, Any],
@@ -405,12 +407,12 @@ async def create_request_with_files(
                 await replies.lock_submission(db, engagement, user, key)
                 again = await replies.existing_opening(db, engagement, user, key)
                 if again is not None:  # a double submit: the request that is already there
-                    same = (_methodology_ask_belongs(again["askId"], body) if body.source.origin == "methodology_row"
+                    ask = await replies.load_ask(db, engagement, again["askId"])
+                    same = (_methodology_ask_belongs(ask, body) if body.source.origin == "methodology_row"
                             else again["askId"] == body.id)
                     if not same:
                         raise replies.ReplyError(409, "idempotency_key_reused")
                     response.status_code = 200
-                    ask = await replies.load_ask(db, engagement, again["askId"])
                     return {**ask, "openingReply": again}
                 max_bytes = int(request.app.state.max_upload_bytes)
                 checked = [await rr._checked(upload, max_bytes) for upload in uploads]  # all, before any is stored

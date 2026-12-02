@@ -175,13 +175,16 @@ def test_a_client_sees_the_file_only_once_the_request_is_sent() -> None:
     assert served.status_code == 200 and served.content == PDF
 
 
-def test_a_client_cannot_create_a_request_with_files() -> None:
+def test_a_client_and_a_viewer_get_the_same_denial_on_multipart_as_on_json_create() -> None:
     engagement, ids = engagement_with_contacts()
-    token = invited_client(engagement, ids[DANA["email"]])
-    response = asyncio.run(_multipart("POST", f"{BASE}/{engagement}/requests", token,
-                                      {"payload": json.dumps(payload())}, [pdf_file()], None))
-    assert response.status_code == 404  # the client role is refused everywhere outside the portal
-    assert asks_in(engagement) == 0
+    client = invited_client(engagement, ids[DANA["email"]])
+    url = f"{BASE}/{engagement}/requests"
+    for token, status in ((client, 404), ("provider", 403)):  # provider_admin reads, never writes
+        as_json = call("POST", url, token, payload())
+        multipart = asyncio.run(_multipart("POST", url, token, {"payload": json.dumps(payload())}, [pdf_file()], None))
+        assert (as_json.status_code, multipart.status_code) == (status, status), token
+        assert multipart.json() == as_json.json(), token
+    assert asks_in(engagement) == 0 and rows("SELECT count(*) AS n FROM request_replies")[0]["n"] == 0
 
 
 # --- hostile input: nothing is written, no bytes are left ---------------------------------------
@@ -424,3 +427,24 @@ def test_opening_files_are_not_placeable_and_never_an_arrival() -> None:
     arrivals = call("GET", f"{BASE}/{engagement}/evidence/arrivals", "a_member")
     assert arrivals.status_code == 200 and arrivals.json()["arrivals"] == [] and arrivals.json()["count"] == 0
     assert "modesto" not in arrivals.text
+
+
+def test_a_methodology_replay_is_decided_by_the_stored_row_not_by_the_id() -> None:
+    engagement = create()["id"]
+
+    def body(field: str) -> dict[str, Any]:
+        return payload("ASK-m", source={"origin": "methodology_row", "fieldKey": field, "itemLabel": "Row"})
+
+    # row "gwp"'s second request is stored as ASK-METH-gwp-2: a prefix match would let row "gwp" claim it for a key
+    # that row "gwp-2" made. Seed that ask (as the second request of gwp) and a key made by another row's create.
+    first = made_ok(engagement, files=[pdf_file()], key="r-1", body=body("gwp"))
+    assert first["id"] == "ASK-METH-gwp"
+    rows("UPDATE request_replies SET ask_id = 'ASK-METH-gwp-2' WHERE opening")
+    rows("UPDATE workpaper_items SET item_key = 'ASK-METH-gwp-2' WHERE kind = 'ask' AND item_key = 'ASK-METH-gwp'")
+    rows("UPDATE workpaper_items SET payload = jsonb_set(payload, '{id}', '\"ASK-METH-gwp-2\"') "
+         "WHERE item_key = 'ASK-METH-gwp-2'")
+    # the stored ask says it follows up row gwp: row gwp-2 replaying that key is refused, row gwp is answered
+    claimed = create_with_files(engagement, files=[pdf_file()], key="r-1", body=body("gwp-2"))
+    assert (claimed.status_code, claimed.json()) == (409, {"detail": "idempotency_key_reused"})
+    own = create_with_files(engagement, files=[pdf_file()], key="r-1", body=body("gwp"))
+    assert own.status_code == 200 and own.json()["id"] == "ASK-METH-gwp-2"
