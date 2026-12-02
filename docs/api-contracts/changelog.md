@@ -1,5 +1,9 @@
 # Changelog
 
+## The workpaper-items PUT refuses requests (409)
+
+No route is new or renamed, and no migration. `PUT /api/v1/engagements/{engagement_id}/workpaper-items/ask/{item_key}` now answers `409` with `detail` `Requests are saved through their own actions now. Reload the page to continue.` before any other check: nothing is written and nothing is audited. Requests change only through the request actions ([requests.md](requests.md)). `GET .../workpaper-items?kind=ask` is unchanged, and every other kind saves as before. The frontend already saves requests only through the actions.
+
 ## A Methodology row with a client follow-up is no longer replaced by a re-read
 
 No route is new or renamed, and no migration. A re-read of the documents (`POST .../methodology-review/prefill`) replaces earlier suggested rows the new read supersedes, except rows a reviewer touched. A row with a client follow-up request counts as touched, but the check looked for the request under the wrong store kind (`methodology`; requests are kind `ask`), so it never found one and such a row could be marked `removed`. It now reads the requests (kind `ask`, `source.origin: "methodology_row"`, `source.fieldKey` = the row's field id, in any state) and leaves those rows alone. Response shapes are unchanged. No numbers change.
@@ -136,7 +140,7 @@ Both were checked against their PR branches' code (`git show origin/<branch>:<pa
 ### Not covered
 
 - **Client portal** (`feat/be8-client-portal`): still being built. A stub is in [requests.md](requests.md#client-portal--coming). Until it merges, replies are posted by the team only.
-- PR #192 (the workpaper-items `PUT` refusing requests with `409`): open, not merged. The book says not to use that route for requests either way.
+- The workpaper-items `PUT` refusing requests with `409`: see the entry at the top of this file (PR #192).
 
 ### Notes on the existing `docs/api_contract.md`
 

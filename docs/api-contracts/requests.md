@@ -8,7 +8,7 @@ Conventions:
 
 - Paths start with `/api/v1/engagements/{engagement_id}/...`. Reads: org_admin, org_member (if assigned), provider_admin. Writes: org_admin and org_member; provider_admin gets `403 {"detail": "Forbidden"}`; archived engagement is `409`; other org's engagement, or one an org_member is not on, is `404`.
 - Error shape: the request actions (`POST/PATCH .../requests...`) answer with **sentences**; the request categories and the thread and reply routes and everything marked `[merging]` answer with **codes** (`{"detail": "<code>"}`). Each route lists its own. See the [README](README.md#error-shapes).
-- Requests are stored as workpaper items of kind `ask`. They change only through the actions on this page. `PUT .../workpaper-items/ask/{key}` still exists but must not be used: it bypasses the state checks, numbering and history (an open PR, #192, will refuse it with `409`).
+- Requests are stored as workpaper items of kind `ask`. They change only through the actions on this page. `PUT .../workpaper-items/ask/{key}` is refused with `409` (`Requests are saved through their own actions now. Reload the page to continue.`): a request cannot be written there, so state checks, numbering and history cannot be bypassed.
 
 ## The request object (the "ask")
 
