@@ -1,5 +1,9 @@
 # Changelog
 
+## DA-6: document decisions are their own activity event
+
+No route is new or renamed, and no migration. `PUT /api/v1/engagements/{id}/workpaper-items/document/{key}` now writes the audit event `document_decision_saved` (metadata `{kind: "document", item_key, document_id, decision}`, `decision` one of `withdraw`, `restore`, `duplicate`, `supersede`, `note`, `relationship`, `update`) instead of `workpaper_item_saved`; other kinds (finding, examination, ask) keep `workpaper_item_saved`. In `GET .../activity` the item has `event_type: "document_decision_saved"`, `label: "Document decision"`, target `{type: "document", id, name}` and a sentence such as "Claire Q. withdrew bill.pdf", so the Activity log can leave it out of Findings. Events already written stay `workpaper_item_saved` and still read as before. The frontend filter chips need the new type added to the document group (Debo).
+
 ## Methodology follow-up request ids no longer collide across rows
 
 No route is new or renamed, and no migration. `POST /v1/engagements/{id}/requests` with `source.origin: "methodology_row"`: the server-made id is `ASK-METH-<field id>` for a row's first request and `-<n>` after it. Row `foo`'s second (`ASK-METH-foo-2`) was also row `foo-2`'s first, so `foo-2` was handed `foo`'s request back. Now a key held by another row's request is skipped (`foo-2` gets `ASK-METH-foo-2-2`). Ids already issued are unchanged. New: the generic request route answers `422 reserved_request_id` for a client `id` starting `ASK-METH-` (before, it could take a row's key). No numbers change.

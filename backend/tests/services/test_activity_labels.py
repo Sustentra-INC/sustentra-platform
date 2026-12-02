@@ -132,3 +132,26 @@ def test_actor_kinds_and_initials() -> None:
     assert erased["actor"]["name"] == "Deleted user" and erased["actor"]["kind"] == "team"
     assert log.initials("Madonna") == "MA" and log.initials("") == "?" and log.initials("a.b@c") == "AC"
     assert log.short_name("Claire Quinn") == "Claire Q." and log.short_name("Madonna") == "Madonna"
+
+
+def test_document_decision_sentences_and_kinds() -> None:
+    from backend.app.api.workpaper_items import document_decision_kind as kind
+
+    assert kind({}, {"disposition": "withdrawn"}) == "withdraw"
+    assert kind({"disposition": "withdrawn"}, {}) == "restore"
+    assert kind({}, {"relationships": [{"kind": "supersedes", "otherDocumentId": "d2"}]}) == "supersede"
+    assert kind({}, {"relationships": "junk", "note": "x"}) == "note"  # hostile shapes never raise
+    assert kind({"relationships": [None, 3]}, {"relationships": [{"kind": "x"}]}) == "relationship"
+    assert kind({"a": 1}, {"a": 1}) == "update"
+    ctx = log.Context("E", {"d1": "bill.pdf"}, {}, {}, {})
+    base = {"id": "1", "event_type": "document_decision_saved", "created_at": datetime(2030, 1, 1, tzinfo=UTC),
+            "actor_user_id": "u", "actor_role": "org_member", "actor_name": "Claire Quinn", "actor_email": None}
+    said = {}
+    for decision in ("withdraw", "restore", "duplicate", "supersede", "note", "relationship", "nonsense", None):
+        row = {**base, "metadata": {"kind": "document", "item_key": "d1", "document_id": "d1", "decision": decision}}
+        [item] = log.build_items([row], ctx, "e1")
+        said[decision] = item["summary"]
+        assert item["label"] == "Document decision" and item["target"] == {"type": "document", "id": "d1", "name": "bill.pdf"}
+    assert said["withdraw"] == "Claire Q. withdrew bill.pdf"
+    assert said["duplicate"] == "Claire Q. marked bill.pdf as a duplicate"
+    assert said["nonsense"] == said[None] == "Claire Q. saved changes to bill.pdf"

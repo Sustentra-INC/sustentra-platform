@@ -37,6 +37,34 @@ router = APIRouter(prefix="/v1", tags=["workpaper"])
 Kind = Literal["ask", "finding", "examination", "document", "methodology"]
 
 
+def _relationship_kinds(decision: dict[str, Any]) -> set[tuple[str, str]]:
+    found = decision.get("relationships")
+    return {(str(r.get("kind")), str(r.get("otherDocumentId"))) for r in found if isinstance(r, dict)} \
+        if isinstance(found, list) else set()
+
+
+def document_decision_kind(before: dict[str, Any], after: dict[str, Any]) -> str:
+    """What a save of a document's decision changed, as one fixed word (DA-6): ``withdraw``, ``restore`` (a withdrawn
+    document brought back), ``duplicate``, ``supersede``, ``note``, ``relationship`` (another relationship added or
+    removed) or ``update``. Only these words reach the audit log, never a value from the payload."""
+
+    was, now = before.get("disposition") == "withdrawn", after.get("disposition") == "withdrawn"
+    if now and not was:
+        return "withdraw"
+    if was and not now:
+        return "restore"
+    old_rel, new_rel = _relationship_kinds(before), _relationship_kinds(after)
+    added = {kind for kind, _ in new_rel - old_rel}
+    for kind, word in (("duplicate", "duplicate"), ("supersedes", "supersede")):
+        if kind in added:
+            return word
+    if new_rel != old_rel:
+        return "relationship"
+    if any("note" in str(k).lower() and before.get(k) != after.get(k) for k in {*before, *after}):
+        return "note"
+    return "update"
+
+
 class WorkpaperItemSave(BaseModel):
     payload: dict[str, Any]
 
@@ -97,6 +125,7 @@ async def save_workpaper_item(
         raise HTTPException(status_code=422, detail="item_key: letters, digits and : . _ - only (max 200).")
     assert user.org_id is not None  # s1_writer excludes provider_admin
     payload = body.payload
+    before_decision: dict[str, Any] = {}
     if kind == "document":
         # A document's placements change only through the Evidence actions (which log each move). This
         # save keeps whatever is stored, so a stale tab cannot put a document back where it was.
@@ -110,6 +139,7 @@ async def save_workpaper_item(
         for kept_key in ("placements", "folderId", "rereadPending", "origin"):
             if stored and kept_key in stored[0]["payload"]:
                 payload[kept_key] = stored[0]["payload"][kept_key]
+        before_decision = stored[0]["payload"] if stored and isinstance(stored[0]["payload"], dict) else {}
         before = stored[0]["payload"].get("relationships") if stored else None
         kept = [r for r in before if is_request_relationship(r)] if isinstance(before, list) else []
         if kept:
@@ -131,9 +161,14 @@ async def save_workpaper_item(
         payload=payload,
         user_id=user.id,
     )
+    event = "workpaper_item_saved"
+    metadata: dict[str, Any] = {"kind": kind, "item_key": item_key}  # never the payload
+    if kind == "document":  # DA-6: a document's decision has its own event, so the feed can tell it from a finding
+        event = "document_decision_saved"
+        metadata = {**metadata, "document_id": item_key, "decision": document_decision_kind(before_decision, payload)}
     await write_audit_event(
         db,
-        "workpaper_item_saved",
+        event,
         org_id=engagement["org_id"],
         actor_user_id=user.id,
         actor_role=user.role,
@@ -142,6 +177,6 @@ async def save_workpaper_item(
         request_id=getattr(request.state, "request_id", None),
         ip_address=request.client.host if request.client else None,
         user_agent=request.headers.get("user-agent"),
-        metadata={"kind": kind, "item_key": item_key},  # never the payload
+        metadata=metadata,
     )
     return WorkpaperItem(**row)
