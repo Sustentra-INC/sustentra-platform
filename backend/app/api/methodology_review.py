@@ -610,8 +610,6 @@ _FAILED = {
 }
 
 
-
-
 async def _replace_stale_rows(db: AsyncSession, engagement: dict[str, Any], user: _HasId,
                               wanted: list[tuple[str, Any]], read_groups: frozenset[str],
                               read_documents: frozenset[str] | None = None) -> set[str]:
