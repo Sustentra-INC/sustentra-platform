@@ -1,5 +1,9 @@
 # Changelog
 
+## A Methodology row with a client follow-up is no longer replaced by a re-read
+
+No route is new or renamed, and no migration. A re-read of the documents (`POST .../methodology-review/prefill`) replaces earlier suggested rows the new read supersedes, except rows a reviewer touched. A row with a client follow-up request counts as touched, but the check looked for the request under the wrong store kind (`methodology`; requests are kind `ask`), so it never found one and such a row could be marked `removed`. It now reads the requests (kind `ask`, `source.origin: "methodology_row"`, `source.fieldKey` = the row's field id, in any state) and leaves those rows alone. Response shapes are unchanged. No numbers change.
+
 ## BE-11i + BE-15f: the line's equation follows the company's method, and a bill's heat content feeds Eq. 2
 
 No route is new or renamed, and no migration. Stacked on BE-11e (#424). The numbers of every existing engagement are identical: no company method is read yet (`TODO(BE-11c)`), so every gas defaults to Eq. 1 as it always has, and a heat content read from a bill moves nothing until the company's method or a reviewer puts a gas on Eq. 2 (a test replays the output). What changes is availability, listed below.
