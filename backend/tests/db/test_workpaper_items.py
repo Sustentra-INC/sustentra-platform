@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import asyncio
 
+import pytest
+
 from backend.app.api.workpaper_items import ASKS_HAVE_ACTIONS
 from backend.tests.db.test_engagements import (  # noqa: F401 - `seeded` is an autouse fixture
     BASE,
@@ -133,9 +135,18 @@ def test_a_quality_resolution_is_stored_for_the_recalculation_only() -> None:
     assert asyncio.run(read_and_replace()) == (["abcdefabcdefabcdefab"], "separate_meters")
 
 
-def test_document_decisions_have_their_own_event_and_findings_keep_theirs() -> None:
+def test_document_decisions_have_their_own_event_and_findings_keep_theirs(monkeypatch: pytest.MonkeyPatch) -> None:
     """DA-6: withdraw / duplicate / supersede / note on a document are ``document_decision_saved`` (with the kind of
     decision, never the payload), so the Activity log can keep them apart from findings."""
+
+    # No uploaded documents in this test: DA-8's check that a replacement names a real document is covered by its own
+    # tests, so it is switched off here to keep this test about the events.
+    from backend.app.api import workpaper_items
+
+    async def anything_goes(*_: object) -> None:
+        return None
+
+    monkeypatch.setattr(workpaper_items, "_require_known_replacements", anything_goes)
 
     eng = create()["id"]
     doc = "doc-7"
