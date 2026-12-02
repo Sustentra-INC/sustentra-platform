@@ -1,5 +1,6 @@
 "use client";
 
+import { ExcludesLockedNote } from "./ExcludesLockedNote";
 import { ProvenanceLabel } from "./ProvenanceLabel";
 import { useState } from "react";
 
@@ -441,7 +442,10 @@ function LiveOutputScreen({
                   <td colSpan={2}>Total location-based Scope 1 + Scope 2</td>
                   <td className="s1-out-num">{location.reported === null ? "Not entered" : formatTonnes(location.reported)}</td>
                   <td className="s1-out-num">{location.recomputed === null ? "Not available" : formatTonnes(location.recomputed)}</td>
-                  <td>{location.partial ? <span className="s1-state s1-state--open">Partial</span> : null}</td>
+                  <td>
+                    {location.partial ? <span className="s1-state s1-state--open">Partial</span> : null}
+                    <ExcludesLockedNote names={location.excludesLocked} />
+                  </td>
                 </tr>
               </tfoot>
             </table>

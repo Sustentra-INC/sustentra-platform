@@ -113,27 +113,32 @@ const attentionRows = () =>
 
 const assessmentCard = () => screen.getByRole("button", { name: /Assessment/ });
 
-/** The live dashboard, with the recalculation the backend returns, once that has landed. */
+/** The live dashboard: every §5 read answered by path (the recalculation the test gives, the documents, nothing else
+ *  waiting), once they have landed. */
 async function renderLive(
   engagement: EngagementConfig,
   result: Recalculation,
   options: { examinations?: Record<string, Examination>; onNavigate?: (key: string) => void; evidence?: EvidenceItem[] } = {}
 ) {
-  vi.mocked(api).mockResolvedValue(result);
-  const props = {
-    engagement,
-    evidence: options.evidence ?? [],
-    values: [],
-    asks: [],
-    findings: [],
-    examinations: options.examinations ?? {},
-    onNavigate: options.onNavigate,
-    onError: () => false,
-  };
+  const zero = { all: 0, draft: 0, awaiting_client: 0, awaiting_review: 0, closed: 0 };
+  vi.mocked(api).mockImplementation(((path: string) => {
+    if (path.endsWith("/recalculation")) return Promise.resolve(result);
+    if (path.endsWith("/documents"))
+      return Promise.resolve({ items: (options.evidence ?? []).map((d) => ({ document_id: d.documentId, file_name: d.filename, processing_status: "completed" })) });
+    if (path.endsWith("/processing-runs")) return Promise.resolve({ items: [] });
+    if (path.endsWith("/evidence-tree")) return Promise.resolve({ blocks: { summary: [], unassigned: [], supporting: { scopes: [], unassigned: [] } }, facilities: [], lines: [], set_aside: [] });
+    if (path.includes("/workpaper-items"))
+      return Promise.resolve({ items: Object.entries(options.examinations ?? {}).map(([dataPointId, e]) => ({ kind: "examination", payload: { ...e, dataPointId } })) });
+    if (path.includes("/requests/tree")) return Promise.resolve({ statusCounts: zero });
+    return Promise.reject(new Error(`unexpected ${path}`));
+  }) as typeof api);
+  const props = { engagement, refreshKey: "", onNavigate: options.onNavigate, onError: () => false };
   const view = render(<BackendDashboard {...props} />);
   await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
   return { ...view, props };
 }
+
+const recalculationCalls = () => vi.mocked(api).mock.calls.filter(([path]) => String(path).endsWith("/recalculation")).length;
 
 beforeEach(() => {
   vi.mocked(api).mockReset();
@@ -178,7 +183,8 @@ describe("dashboard evidence figures: live coverage", () => {
     // The recalculation already fetched still has no end date; the engagement now has one.
     rerender(<BackendDashboard {...props} engagement={{ ...NEW_ENGAGEMENT, reportingPeriod: { start: "2026-10-08", end: "2027-10-07" } }} />);
     expect(screen.queryByText(/Reporting period needs/)).toBeNull();
-    expect(api).toHaveBeenCalledTimes(1);
+    // From the engagement itself: nothing was read again for it.
+    expect(recalculationCalls()).toBe(1);
 
     // And it comes back at once if a date is cleared.
     rerender(<BackendDashboard {...props} engagement={{ ...NEW_ENGAGEMENT, reportingPeriod: { start: "", end: "2027-10-07" } }} />);

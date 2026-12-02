@@ -1,173 +1,107 @@
 /* @vitest-environment jsdom */
 import { useState } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
-import { createEvent, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, createEvent, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
-import type { EvidenceTree, TreeCounts, TreeDocRow } from "../api/evidenceTree";
+import { ApiError } from "../../../lib/api";
+import { awaitingReviewCount, requestTreeView, type TreeNode } from "../api/requestTree";
 import { EvidenceRequests } from "../components/EvidenceRequests";
 import { S1Chrome } from "../components/S1Chrome";
 import { engagementConfig } from "../fixtures/engagementConfig";
 import { seedAsks } from "../fixtures/requests/seedAsks";
-import {
-  askStatus,
-  buildGroups,
-  deleteUserCategory,
-  EMPTY_LAYOUT,
-  indexGroups,
-  placeAsks,
-  type RequestLayout,
-  type RequestSources,
-} from "../requests/requestTree";
 import type { Ask } from "../types/requests";
-
-const COUNTS: TreeCounts = { documents: 1, values: 2, accepted: 0, to_review: 2, issues: 0, pct_accepted: 0 };
-const doc = (document_id: string, file_name: string): TreeDocRow => ({
-  document_id, file_name, period_start: null, period_end: null, facility_id: null, facility_name: null,
-  processing_status: "done", detected_type: null, also_in: [], values: 2, accepted: 0, flags: [],
-});
-const line = (key: string, category: string, level2: string, label: string, docs: TreeDocRow[]) => ({
-  line: { key, scope: "s1", category, level2, level2_label: label, anchor_kind: "facility" as const, anchor_id: "f", label: "Kent Cannery", facility_id: "f", created_by_user: false },
-  counts: COUNTS,
-  documents: docs,
-});
-
-/** A small Supporting documents tree: Scope 1 with two categories, Scope 2 with one. */
-const TREE: EvidenceTree = {
-  blocks: {
-    summary: [doc("DOC-SUM", "inventory_workbook.xlsx")],
-    unassigned: [doc("DOC-UN", "notes_from_client.docx")],
-    supporting: {
-      unassigned: [],
-      scopes: [
-        {
-          scope: "s1",
-          label: "Scope 1",
-          categories: [
-            { category: "stationary", label: "Stationary combustion", counts: COUNTS, level2s: [{ level2: "natural-gas", label: "Natural gas", counts: COUNTS, lines: [line("s1|stationary|natural-gas|kent", "stationary", "natural-gas", "Natural gas", [doc("DOC-PARTIAL", "kent_gas_sep_2025.pdf")])] }] },
-            { category: "mobile", label: "Mobile combustion", counts: COUNTS, level2s: [] },
-          ],
-        },
-        {
-          scope: "s2",
-          label: "Scope 2",
-          categories: [
-            { category: "purchased_energy", label: "Purchased energy", counts: COUNTS, level2s: [{ level2: "electricity", label: "Electricity", counts: COUNTS, lines: [line("s2|purchased_energy|electricity|modesto", "purchased_energy", "electricity", "Electricity", [doc("DOC-BLOCKED", "scan_0417.pdf")])] }] },
-          ],
-        },
-      ],
-    },
-  },
-  facilities: [],
-  lines: [],
-  set_aside: [],
-};
-const SOURCES: RequestSources = {
-  tree: TREE,
-  methodologyGroups: [
-    { group: "boundary", label: "Organizational boundary" },
-    { group: "exclusions", label: "Exclusions" },
-  ],
-};
+import { demoTreeApi } from "./demoRequestTree";
 
 const ask = (over: Partial<Ask> & { id: string }): Ask => ({ ...seedAsks[1], ...over, source: { ...seedAsks[1].source, ...(over.source ?? {}) } });
+const keys = (nodes: TreeNode[]): string[] => nodes.flatMap((n) => [n.key, ...keys(n.children)]);
 
-describe("requestTree: where each request sits", () => {
-  const roots = buildGroups(SOURCES, EMPTY_LAYOUT);
-  const index = indexGroups(roots);
+beforeEach(() => demoTreeApi(() => ({ asks: [] })).reset());
 
-  it("mirrors each screen, with a General folder under every emission category", () => {
-    expect(roots.documents.map((n) => n.label)).toEqual(["Summary documents and workbook", "Unassigned", "Scope 1", "Scope 2"]);
-    const stationary = index.get("doc:cat:s1:stationary")!;
-    expect(stationary.children.map((n) => n.label)).toEqual(["Natural gas", "General"]);
-    expect(index.get("doc:cat:s1:mobile")!.children.map((n) => n.label)).toEqual(["General"]);
-    expect(roots.methodology.map((n) => n.label)).toEqual(["Unassigned", "Organizational boundary", "Exclusions"]);
-    expect(roots.verification.map((n) => n.label)).toEqual(["Unassigned", "Scope 1", "Scope 2, location-based", "Scope 2, market-based", "Biogenic CO₂"]);
-    expect(index.get("ver:cat:scope1:stationary")!.children.map((n) => n.label)).toEqual(["Natural gas · Kent Cannery", "General"]);
+describe("the Requests tree from the demo backend, in the contract's shape (S-05)", () => {
+  it("has the server's keys and labels on every sub-tab, never one built by the page", async () => {
+    const { api } = demoTreeApi(() => ({ asks: seedAsks }));
+    const docs = await api.load("documents");
+    expect(docs.uncategorised).toMatchObject({ key: "root:documents", label: "Uncategorised", kind: "system" });
+    const all = keys(docs.nodes);
+    expect(all).toEqual(expect.arrayContaining(["block:summary", "scope:s1", "stationary", "stationary:natural-gas", "stationary:general", "scope:s2", "purchased_energy"]));
+    expect(all.every((k) => /^(block:summary|scope:[a-z0-9]+|[a-z_]+|[a-z_]+:[a-z0-9-]+|[a-z_]+:general)$/.test(k))).toBe(true);
+    const meth = await api.load("methodology");
+    expect(meth.uncategorised.key).toBe("root:methodology");
+    expect(keys(meth.nodes).every((k) => k.startsWith("methodology:"))).toBe(true);
+    const ver = await api.load("verification");
+    expect(keys(ver.nodes)).toEqual(expect.arrayContaining(["verification:scope:s1", "verification:stationary"]));
+    // The demo's locked category carries `locked` on both trees.
+    expect(docs.nodes.flatMap((n) => n.children).find((n) => n.key === "process")?.locked).toBe(true);
+    expect(ver.nodes.flatMap((n) => n.children).find((n) => n.key === "verification:process")?.locked).toBe(true);
   });
 
-  it("places a request by its document, a data point by its box, and the rest in Unassigned", () => {
-    const asks = [
-      ask({ id: "a", source: { ...seedAsks[1].source, documentId: "DOC-PARTIAL" } }),
-      ask({ id: "b", source: { ...seedAsks[1].source, documentId: "DOC-SUM" } }),
-      ask({ id: "c", source: { ...seedAsks[1].source, documentId: "DOC-UN" } }),
-      ask({ id: "d", source: { ...seedAsks[1].source, documentId: "DOC-GONE" } }),
-      ask({ id: "e", source: { origin: "data_point", fieldKey: "scope2_market_total", itemLabel: "scope2_market_total", facilityName: null, period: null, documentId: null } }),
-      ask({ id: "f", source: { origin: "expected_item", itemLabel: "General request", facilityName: null, period: null, documentId: null } }),
-    ];
-    const placed = placeAsks(asks, SOURCES, EMPTY_LAYOUT, index);
-    expect(Object.fromEntries(placed)).toEqual({
-      a: "doc:fuel:s1:stationary:natural-gas",
-      b: "doc:summary",
-      c: "doc:unassigned",
-      d: "doc:unassigned",
-      e: "ver:box:scope2_market",
-      f: "doc:unassigned",
-    });
+  it("files each request on one node, with its status, counts and the strip's tabCounts", async () => {
+    // The demo backend's seeded client reply (with its PDF) is on ASK-SEED-1.
+    const { api } = demoTreeApi(() => ({ asks: seedAsks }));
+    const docs = await api.load("documents");
+    const view = requestTreeView({ documents: docs });
+    expect(view.placement.get("ASK-SEED-2")).toBe("stationary:natural-gas");
+    expect(view.placement.get("ASK-SEED-1")).toBe("purchased_energy:electricity");
+    expect(view.requests.get("ASK-SEED-2")).toMatchObject({ status: "draft", fileName: "kent_gas_sep_2025.pdf", replyCount: 0 });
+    // The seeded client reply with a file: awaiting your review, with a new file.
+    expect(view.requests.get("ASK-SEED-1")).toMatchObject({ status: "awaiting_review", replyCount: 1, fileCount: 1, hasNewClientFile: true });
+    expect(docs.statusCounts).toEqual({ all: 2, draft: 1, awaiting_client: 0, awaiting_review: 1, closed: 0 });
+    expect(docs.tabCounts?.methodology?.openCount).toBe(0);
+    expect(awaitingReviewCount(docs)).toBe(1);
+    const stationary = docs.nodes.flatMap((n) => n.children).find((n) => n.key === "stationary")!;
+    expect(stationary).toMatchObject({ openCount: 1, closedCount: 0 });
   });
 
-  it("takes a move over the request's own home, unless that folder is gone", () => {
-    const asks = [ask({ id: "a", source: { ...seedAsks[1].source, documentId: "DOC-PARTIAL" } })];
-    const moved = placeAsks(asks, SOURCES, { categories: [], moves: { a: "mr:section:exclusions" } }, index);
-    expect(moved.get("a")).toBe("mr:section:exclusions");
-    const gone = placeAsks(asks, SOURCES, { categories: [], moves: { a: "user:deleted" } }, index);
-    expect(gone.get("a")).toBe("doc:fuel:s1:stationary:natural-gas");
+  it("a withdrawn request is closed, as the server counts it", async () => {
+    const { api } = demoTreeApi(() => ({ asks: [ask({ id: "W", state: "withdrawn" })] }));
+    const docs = await api.load("documents");
+    expect(requestTreeView({ documents: docs }).requests.get("W")?.status).toBe("closed");
   });
 
-  it("deleting a category sends its requests back home, with its sub-categories; only one with no home goes to Unassigned", () => {
-    const layout: RequestLayout = {
-      categories: [
-        { id: "meters", tab: "documents", parent: "doc:fuel:s1:stationary:natural-gas", name: "Meter questions" },
-        { id: "inner", tab: "documents", parent: "user:meters", name: "Inner" },
-        { id: "cfo", tab: "methodology", parent: null, name: "Questions for CFO" },
-      ],
-      moves: { a: "user:inner", b: "user:cfo", c: "user:cfo", d: "doc:summary" },
-    };
-    const asks = [
-      ask({ id: "a", source: { ...seedAsks[1].source, documentId: "DOC-PARTIAL" } }),
-      ask({ id: "b", source: { ...seedAsks[1].source, documentId: "DOC-BLOCKED" } }),
-      ask({ id: "c", source: { origin: "expected_item", itemLabel: "General request", facilityName: null, period: null, documentId: null } }),
-      ask({ id: "d", source: { ...seedAsks[1].source, documentId: "DOC-PARTIAL" } }),
-    ];
-    const afterMeters = deleteUserCategory(layout, "meters", asks);
-    expect(afterMeters.categories.map((c) => c.id)).toEqual(["cfo"]);
-    expect(afterMeters.moves).toEqual({ b: "user:cfo", c: "user:cfo", d: "doc:summary" });
-    const index = indexGroups(buildGroups(SOURCES, afterMeters));
-    expect(placeAsks(asks, SOURCES, afterMeters, index).get("a")).toBe("doc:fuel:s1:stationary:natural-gas");
+  it("answers categories and moves with the contract's codes", async () => {
+    const { api } = demoTreeApi(() => ({ asks: seedAsks }));
+    const refused = (p: Promise<unknown>, status: number, code: string) => expect(p).rejects.toMatchObject({ status, detail: code });
+    const { category } = (await api.createCategory("documents", null, "Utility bills")) as { category: { key: string; depth: number } };
+    expect(category.key).toMatch(/^cat-[0-9a-f]{12}$/);
+    expect(category.depth).toBe(1);
+    await refused(api.createCategory("documents", null, "utility BILLS"), 409, "category_exists");
+    const { category: sub } = (await api.createCategory("documents", category.key, "Electricity")) as { category: { key: string; depth: number } };
+    expect(sub.depth).toBe(2);
+    await refused(api.createCategory("documents", sub.key, "Too deep"), 422, "category_too_deep");
+    await refused(api.createCategory("documents", null, "  "), 422, "label_required");
+    await refused(api.createCategory("methodology", "stationary", "Wrong tab"), 422, "parent_tab_mismatch");
+    await refused(api.renameCategory("stationary", "Mine"), 409, "system_category");
+    await refused(api.move("ASK-SEED-2", "doc:unassigned"), 422, "invalid_category");
 
-    // Its own document's folder for one, the category's sub-tab Unassigned for the one with no home.
-    const afterCfo = deleteUserCategory(layout, "cfo", asks);
-    expect(afterCfo.moves).toEqual({ a: "user:inner", c: "mr:unassigned", d: "doc:summary" });
-    const placed = placeAsks(asks, SOURCES, afterCfo, indexGroups(buildGroups(SOURCES, afterCfo)));
-    expect(placed.get("b")).toBe("doc:fuel:s2:purchased_energy:electricity");
-    expect(placed.get("c")).toBe("mr:unassigned");
-  });
-
-  it("uses Requests' words for today's states and leaves withdrawn requests out", () => {
-    expect(askStatus({ ...seedAsks[1], state: "not_yet_sent" })).toBe("not_yet_sent");
-    expect(askStatus({ ...seedAsks[1], state: "requested" })).toBe("awaiting_client");
-    expect(askStatus({ ...seedAsks[1], state: "resolved" })).toBe("closed");
-    expect(askStatus({ ...seedAsks[1], state: "withdrawn" })).toBeNull();
+    await api.move("ASK-SEED-2", sub.key);
+    const answer = await api.deleteCategory(category.key);
+    expect(answer).toEqual({ deleted: [category.key, sub.key], movedRequests: 1, movedTo: "root:documents", message: "1 request was moved to Uncategorised." });
+    const docs = await api.load("documents");
+    expect(docs.uncategorised.requests.map((r) => r.id)).toEqual(["ASK-SEED-2"]);
+    await refused(api.deleteCategory(category.key), 404, "category_not_found");
+    await refused(api.load("nope" as never), 422, "invalid_tab");
   });
 });
 
-/** Requests with its own layout state, as the app keeps it. */
+/** Requests over the demo backend's tree, with its own asks, as the app holds them. */
 function setup(asks: Ask[] = seedAsks, onSaveAsk = vi.fn()) {
-  const layouts: RequestLayout[] = [];
+  const tree = demoTreeApi(() => ({ asks: current }));
+  let current = asks;
   function Page() {
-    const [layout, setLayout] = useState<RequestLayout>(EMPTY_LAYOUT);
+    const [list, setList] = useState(asks);
+    current = list;
     return (
       <EvidenceRequests
+        treeApi={tree.api}
         engagement={engagementConfig}
-        asks={asks}
+        asks={list}
         coverage={{ rules: [] }}
-        sources={SOURCES}
-        layout={layout}
-        onLayoutChange={(next) => {
-          layouts.push(next);
-          setLayout(next);
+        onSaveAsk={(draft) => {
+          const saved = onSaveAsk(draft);
+          if (saved) setList((cur) => [...cur, saved]);
+          return saved;
         }}
-        onSaveAsk={onSaveAsk}
         onSend={vi.fn(() => 1)}
         onResolve={vi.fn()}
         onWithdraw={vi.fn()}
@@ -178,7 +112,7 @@ function setup(asks: Ask[] = seedAsks, onSaveAsk = vi.fn()) {
     );
   }
   render(<Page />);
-  return { last: () => layouts[layouts.length - 1] };
+  return tree;
 }
 
 const requestRows = () => [...document.querySelectorAll("tr.s1-req-row")] as HTMLElement[];
@@ -188,128 +122,164 @@ const menuItem = (opener: string, item: string) => {
   fireEvent.click(screen.getByRole("button", { name: opener }));
   fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: item }));
 };
+/** Each change re-reads the three sub-tabs through the demo backend's latency. */
+const SOON = { timeout: 5000 };
+const loaded = () => waitFor(() => expect(requestRows().length).toBeGreaterThan(0), SOON);
 
 describe("Requests page", () => {
-  it("has the header, three sub-tabs with open counts, the filters and Claire's columns", () => {
+  it("has the header, three sub-tabs with the server's open counts, the filters and Claire's columns", async () => {
     setup();
+    await loaded();
     expect(screen.getByRole("heading", { level: 1, name: "Requests" })).toBeInTheDocument();
-    expect(screen.getByText("Every request and reply for this engagement, for your team and the client, in one place.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "New category" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "New request" })).toBeInTheDocument();
-    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual([
-      "Supporting documents2 open",
-      "Methodology review0 open",
-      "Verification0 open",
-    ]);
+    await waitFor(() =>
+      expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Supporting documents2 open", "Methodology review0 open", "Verification0 open"])
+    , SOON);
     expect(within(screen.getByRole("group", { name: "Show requests" })).getAllByRole("button").map((b) => b.textContent)).toEqual([
       "All",
-      "1awaiting client",
-      "0awaiting your review",
+      "0awaiting client",
+      "1awaiting your review",
       "0closed",
     ]);
     expect(screen.getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Move", "Request", "Status", "Replies", "Last activity", "Actions"]);
-    expect(screen.getByText("Drag a request by its handle to move it. Use ⋯ on a category to rename, add a sub-category or delete it.")).toBeInTheDocument();
   });
 
-  it("lists every request once, in its document's folder, with its status and sub-line", () => {
+  it("lists every request once, on the server's node, with its status and sub-line", async () => {
     setup();
+    await loaded();
     expect(requestRows()).toHaveLength(2);
     const kent = requestRows().find((r) => r.textContent?.includes("kent_gas_sep_2025.pdf"))!;
     expect(kent).toHaveTextContent("Raised on kent_gas_sep_2025.pdf · M. Osei · Sep 15, 2025");
     expect(kent.querySelector(".s1-req-state__label")).toHaveTextContent("Not yet sent");
-    // The row sits after its fuel folder, Natural gas, under Stationary combustion.
     const rows = [...document.querySelectorAll(".s1-reqtree tbody tr")];
     expect(rows.indexOf(kent)).toBeGreaterThan(rows.indexOf(folderRow("Natural gas")));
     expect(folderRow("Stationary combustion")).toHaveTextContent("· 1 open");
-    const scan = requestRows().find((r) => r.textContent?.includes("scan_0417.pdf"))!;
-    expect(scan.querySelector(".s1-req-state__label")).toHaveTextContent("Awaiting client");
-    expect(rows.indexOf(scan)).toBeGreaterThan(rows.indexOf(folderRow("Electricity")));
+    // Uncategorised where Claire's layout had Unassigned: right after Summary documents.
+    const groups = [...document.querySelectorAll("tr.s1-reqtree-group .s1-reqtree-name")].map((n) => n.textContent);
+    expect(groups.slice(0, 2)).toEqual(["Summary documents and workbook", "Uncategorised"]);
   });
 
-  it("narrows the rows with a filter and with search", () => {
+  it("counts the request itself in Replies, says Withdrawn, and shows the server's last activity", async () => {
+    const withdrawn = ask({ id: "ASK-W", state: "withdrawn", whatIsNeeded: "Old ask", source: { ...seedAsks[1].source, documentId: "DOC-PARTIAL" } });
+    setup([...seedAsks, withdrawn]);
+    await loaded();
+    const kent = requestRows().find((r) => r.textContent?.includes("kent_gas_sep_2025.pdf · Kent Cannery"))!;
+    // A fresh request: the server's replyCount is 0, Claire's column shows 1.
+    expect(kent.querySelector(".s1-reqtree-c-replies")).toHaveTextContent(/^1$/);
+    const old = requestRows().find((r) => r.textContent?.includes("Old ask"))!;
+    expect(old.querySelector(".s1-req-state__label")).toHaveTextContent("Closed");
+    expect(old).toHaveTextContent("· Withdrawn");
+  });
+
+    it("narrows the rows with a filter and with search", async () => {
     setup();
-    fireEvent.click(within(screen.getByRole("group", { name: "Show requests" })).getByRole("button", { name: /awaiting client/ }));
+    await loaded();
+    fireEvent.click(within(screen.getByRole("group", { name: "Show requests" })).getByRole("button", { name: /awaiting your review/ }));
     expect(requestRows().map((r) => r.textContent)).toEqual([expect.stringContaining("scan_0417.pdf")]);
-    expect(folderRow("Stationary combustion")).toBeUndefined();
     fireEvent.click(within(screen.getByRole("group", { name: "Show requests" })).getByRole("button", { name: "All" }));
     fireEvent.change(screen.getByLabelText("Search requests"), { target: { value: "kent_gas" } });
     expect(requestRows()).toHaveLength(1);
-    fireEvent.change(screen.getByLabelText("Search requests"), { target: { value: "nothing like this" } });
-    expect(screen.getByText("No requests match.")).toBeInTheDocument();
   });
 
-  it("creates a category, adds a sub-category, renames it inline and deletes it after confirming", () => {
-    const { last } = setup();
+  it("creates a category and a sub-category, renames and deletes it through the routes, and says what the server said", async () => {
+    const tree = setup();
+    await loaded();
     fireEvent.click(screen.getByRole("button", { name: "New category" }));
     const dialog = screen.getByRole("dialog", { name: "New category" });
     fireEvent.change(within(dialog).getByRole("textbox", { name: "Name" }), { target: { value: "Questions for CFO" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Create category" }));
-    expect(folderRow("Questions for CFO")).toHaveTextContent("Your category· 0 open · 0 closed");
-    expect(within(folderRow("Questions for CFO")).getByRole("button", { name: "Questions for CFO" })).toHaveAttribute("aria-expanded", "false");
+    await waitFor(() => expect(folderRow("Questions for CFO")).toHaveTextContent("Your category· 0 open · 0 closed"), SOON);
+    expect(tree.calls.find((c) => c.path.endsWith("/request-categories"))?.body).toEqual({ tab: "documents", parentKey: null, label: "Questions for CFO" });
 
     menuItem("Actions for Questions for CFO", "Add sub-category");
     const sub = screen.getByRole("dialog", { name: "New category" });
     fireEvent.change(within(sub).getByRole("textbox", { name: "Name" }), { target: { value: "Board pack" } });
     fireEvent.click(within(sub).getByRole("button", { name: "Create category" }));
-    expect(last().categories.map((c) => [c.name, c.parent])).toEqual([
-      ["Questions for CFO", null],
-      ["Board pack", `user:${last().categories[0].id}`],
-    ]);
+    await waitFor(() => expect(folderRow("Board pack")).toBeDefined(), SOON);
+    // A second-level category takes no further sub-category.
+    fireEvent.click(screen.getByRole("button", { name: "Actions for Board pack" }));
+    expect(within(screen.getByRole("menu")).getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Rename", "Delete"]);
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
 
     menuItem("Actions for Questions for CFO", "Rename");
     const input = screen.getByRole("textbox", { name: "Category name" });
     fireEvent.change(input, { target: { value: "Questions for the CFO" } });
     fireEvent.keyDown(input, { key: "Enter" });
-    expect(folderRow("Questions for the CFO")).toBeDefined();
+    await waitFor(() => expect(folderRow("Questions for the CFO")).toBeDefined(), SOON);
 
+    // Move a request into it, then delete it: its request goes where the server says, with its message.
+    menuItem("Actions for kent_gas_sep_2025.pdf", "Move to…");
+    const move = screen.getByRole("dialog", { name: "Move request" });
+    fireEvent.click(within(move).getByRole("button", { name: /Move to/ }));
+    fireEvent.click(screen.getByRole("option", { name: "Supporting documents › Questions for the CFO › Board pack" }));
+    fireEvent.click(within(move).getByRole("button", { name: "Move" }));
+    await waitFor(() => expect(folderRow("Questions for the CFO")).toHaveTextContent("1 open"), SOON);
     menuItem("Actions for Questions for the CFO", "Delete");
     const confirm = screen.getByRole("dialog", { name: "Delete Questions for the CFO?" });
-    expect(confirm).toHaveTextContent("It has no requests. Its sub-categories are deleted too.");
+    expect(confirm).toHaveTextContent("Its request moves to Uncategorised. Its sub-categories are deleted too.");
     fireEvent.click(within(confirm).getByRole("button", { name: "Delete category" }));
-    expect(last().categories).toEqual([]);
-  });
+    expect(await screen.findByText("1 request was moved to Uncategorised.", {}, SOON)).toBeInTheDocument();
+    await waitFor(() => expect(folderRow("Uncategorised")).toHaveTextContent("1 open"), SOON);
+    // Many round trips, each through the demo backend's latency.
+  }, 20_000);
 
-  it("built-in folders only take sub-categories; Unassigned and General take nothing", () => {
+  it("built-in folders take sub-categories but can't be renamed; Uncategorised, General and a locked category take nothing", async () => {
     setup();
+    await loaded();
     fireEvent.click(screen.getByRole("button", { name: "Actions for Natural gas" }));
     expect(within(screen.getByRole("menu")).getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Add sub-category"]);
-    expect(within(folderRow("Unassigned")).queryByRole("button", { name: /^Actions for/ })).toBeNull();
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    expect(within(folderRow("Uncategorised")).queryByRole("button", { name: /^Actions for/ })).toBeNull();
+    const locked = folderRow("Process emissions");
+    expect(locked).toHaveTextContent("Not in scope for this engagement");
+    expect(locked).not.toHaveTextContent("open");
+    expect(within(locked).queryByRole("button", { name: /^Actions for/ })).toBeNull();
   });
 
-  it("moves a request with Move to…, and with drag and drop onto a folder", () => {
-    const { last } = setup();
-    menuItem("Actions for kent_gas_sep_2025.pdf", "Move to…");
-    const dialog = screen.getByRole("dialog", { name: "Move request" });
-    fireEvent.click(within(dialog).getByRole("button", { name: /Move to/ }));
-    fireEvent.click(screen.getByRole("option", { name: "Methodology review › Exclusions" }));
-    fireEvent.click(within(dialog).getByRole("button", { name: "Move" }));
-    expect(last().moves).toEqual({ "ASK-SEED-2": "mr:section:exclusions" });
-    expect(screen.getAllByRole("tab")[1]).toHaveTextContent("Methodology review1 open");
-
-    // Drag the other request onto Mobile combustion's General folder.
+  it("moves a request by drag and drop onto a folder through the move route", async () => {
+    const tree = setup();
+    await loaded();
     fireEvent.click(within(folderRow("Mobile combustion")).getByRole("button", { name: "Mobile combustion" }));
-    const handle = requestRows()[0].querySelector(".s1-reqtree-handle [draggable]")!;
+    const handle = requestRows().find((r) => r.textContent?.includes("kent_gas"))!.querySelector(".s1-reqtree-handle [draggable]")!;
     const data = new Map<string, string>();
     const dataTransfer = { setData: (k: string, v: string) => data.set(k, v), getData: (k: string) => data.get(k) ?? "", effectAllowed: "", dropEffect: "" };
     fireEvent(handle, Object.assign(createEvent.dragStart(handle), { dataTransfer }));
-    const target = folderRow("Mobile combustion").nextElementSibling as HTMLElement;
-    expect(target).toHaveTextContent(/^General$/);
+    const target = folderRow("Mobile combustion");
     fireEvent(target, Object.assign(createEvent.dragOver(target), { dataTransfer }));
     expect(target).toHaveClass("is-drop");
     fireEvent(target, Object.assign(createEvent.drop(target), { dataTransfer }));
-    expect(last().moves["ASK-SEED-1"]).toBe("doc:general:s1:mobile");
+    await waitFor(() => expect(tree.calls.some((c) => c.path.endsWith("/requests/ASK-SEED-2/category"))).toBe(true), SOON);
+    expect(tree.calls.find((c) => c.path.endsWith("/category"))?.body).toEqual({ category: "mobile" });
+    await waitFor(() => expect(folderRow("Mobile combustion")).toHaveTextContent("1 open"), SOON);
   });
 
-  it("opens New request on the sub-tab it is on, in that sub-tab's Unassigned folder by default", () => {
-    const saved: Ask = { ...seedAsks[1], id: "ASK-NEW", source: { origin: "expected_item", itemLabel: "Confirm the boundary.", facilityName: null, period: null } };
-    const { last } = setup(seedAsks, vi.fn(() => saved));
+  it("a refused move leaves the request where it was and says why", async () => {
+    const tree = setup();
+    await loaded();
+    tree.api.move = () => Promise.reject(new ApiError(422, "invalid_category", { detail: "invalid_category" }, null));
+    menuItem("Actions for kent_gas_sep_2025.pdf", "Move to…");
+    const move = screen.getByRole("dialog", { name: "Move request" });
+    fireEvent.click(within(move).getByRole("button", { name: /Move to/ }));
+    fireEvent.click(screen.getByRole("option", { name: "Supporting documents › Scope 1 › Mobile combustion" }));
+    await act(async () => fireEvent.click(within(move).getByRole("button", { name: "Move" })));
+    expect(await screen.findByText("That folder is no longer on the tree. Reload Requests and pick another.", {}, SOON)).toBeInTheDocument();
+    expect(folderRow("Stationary combustion")).toHaveTextContent("· 1 open");
+  });
+
+  it("New request goes with origin requests_tab, its title as itemLabel and the picked node's key", async () => {
+    const saved: Ask = { ...seedAsks[1], id: "ASK-NEW", source: { origin: "requests_tab", itemLabel: "Confirm the boundary.", facilityName: null, period: null } };
+    const onSaveAsk = vi.fn(() => saved);
+    setup(seedAsks, onSaveAsk);
+    await loaded();
     fireEvent.click(screen.getByRole("tab", { name: /Methodology review/ }));
+    await waitFor(() => expect(folderRow("Exclusions")).toBeDefined(), SOON);
     fireEvent.click(screen.getByRole("button", { name: "New request" }));
     const dialog = screen.getByRole("dialog", { name: "New request" });
     expect(within(dialog).getByRole("radio", { name: "Methodology review" })).toBeChecked();
     fireEvent.change(within(dialog).getByRole("textbox", { name: "What is needed" }), { target: { value: "Confirm the boundary." } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Add request" }));
-    expect(last().moves).toEqual({ "ASK-NEW": "mr:unassigned" });
+    expect(onSaveAsk).toHaveBeenCalledWith(expect.objectContaining({ origin: "requests_tab", itemLabel: "Confirm the boundary.", category: "root:methodology" }));
   });
 });
 

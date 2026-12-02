@@ -90,7 +90,8 @@ test("provider -> org -> invited admin -> member invite", async ({ page }) => {
     await page.getByLabel("Email").fill(memberEmail);
     await page.getByLabel("First name").fill("Max");
     await page.getByLabel("Last name").fill("Member");
-    await page.getByLabel("Role").selectOption("org_member");
+    await page.getByLabel("Role").click();
+    await page.getByRole("option", { name: "Member", exact: true }).click();
     const sentAfter = new Date();
     await page.getByRole("button", { name: "Send invite" }).click();
     await expect(page.getByText(`Invite sent to ${memberEmail}`)).toBeVisible();

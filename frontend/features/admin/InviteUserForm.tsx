@@ -5,6 +5,7 @@ import Link from "next/link";
 
 import { ApiError } from "../../lib/api";
 import { inviteUser, type UserRole } from "./orgApi";
+import { Dropdown } from "../s1/components/Dropdown";
 import styles from "./admin.module.css";
 
 /** Invite a user (FE-005). Surfaces seat-limit (422) and duplicate (409) errors. */
@@ -78,7 +79,7 @@ export function InviteUserForm({ orgId, slug }: { orgId: string; slug: string })
           </label>
           <input
             id="email"
-            className={styles.input}
+            className="s1-input"
             type="email"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
@@ -92,7 +93,7 @@ export function InviteUserForm({ orgId, slug }: { orgId: string; slug: string })
             </label>
             <input
               id="first"
-              className={styles.input}
+              className="s1-input"
               value={first}
               onChange={(e) => setFirst(e.target.value)}
             />
@@ -103,31 +104,31 @@ export function InviteUserForm({ orgId, slug }: { orgId: string; slug: string })
             </label>
             <input
               id="last"
-              className={styles.input}
+              className="s1-input"
               value={last}
               onChange={(e) => setLast(e.target.value)}
             />
           </div>
         </div>
         <div className={styles.field}>
-          <label className={styles.label} htmlFor="role">
+          <span className={styles.label} id="role-label">
             Role
-          </label>
-          <select
-            id="role"
-            className={styles.select}
+          </span>
+          <Dropdown
+            labelId="role-label"
             value={role}
-            onChange={(e) => setRole(e.target.value as UserRole)}
-          >
-            <option value="org_member">Member</option>
-            <option value="org_admin">Admin</option>
-          </select>
+            onChange={(v) => setRole(v as UserRole)}
+            options={[
+              { value: "org_member", label: "Member" },
+              { value: "org_admin", label: "Admin" },
+            ]}
+          />
         </div>
         <div className={styles.actions}>
-          <button type="submit" className={styles.button} disabled={submitting}>
+          <button type="submit" className="s1-button s1-button--pri" disabled={submitting}>
             {submitting ? "Sending…" : "Send invite"}
           </button>
-          <Link className={`${styles.button} ${styles.ghost}`} href={`/org/${slug}/admin/users`}>
+          <Link className="s1-button" href={`/org/${slug}/admin/users`}>
             Back to users
           </Link>
         </div>

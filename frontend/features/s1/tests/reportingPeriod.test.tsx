@@ -23,6 +23,7 @@ import type { EngagementConfig, EvidenceItem } from "../types";
 import type { DashboardFigures } from "../utils/engagementActivity";
 import { formatReportingPeriod } from "../utils/formatPeriod";
 import workbookExample from "./fixtures/recalculationWorkbookExample.json";
+import { demoTreeApi } from "./demoRequestTree";
 
 const NO_FIGURES: DashboardFigures = {
   documents: 0,
@@ -156,6 +157,7 @@ describe("an engagement with only one date set", () => {
   it("writes the request without a year while the start date is not set", () => {
     render(
       <EvidenceRequests
+        treeApi={demoTreeApi(() => ({ asks: seedAsks })).api}
         engagement={{ ...engagementConfig, reportingPeriod: { start: "", end: "2025-12-31" } }}
         asks={seedAsks}
         coverage={{ rules: coverageRules }}

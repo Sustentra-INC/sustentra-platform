@@ -343,10 +343,10 @@ What accept-all would do now; writes nothing. Its `would_accept` is the number i
 - Response `200`:
 
 ```json
-{ "would_accept": 12, "fields": ["candidate::…"], "skipped": [ { "field": "candidate::…", "reason": "flagged" } ], "document_id": "document::…" }
+{ "would_accept": 12, "fields": ["candidate::…"], "skipped": [ { "field": "candidate::…", "reason": "flagged" } ], "held": { "flagged": 1 }, "document_id": "document::…" }
 ```
 
-`skipped[].reason`: `already_decided`, `awaiting_evidence`, `flagged`, `ai_reading` (Sustentra's AI reads are never accepted in bulk), `empty`, `not_selected`, `invalid`.
+`skipped[].reason`: `already_decided`, `awaiting_evidence`, `flagged`, `ai_reading` (Sustentra's AI reads are never accepted in bulk), `date_missing` (the value's record has no accepted or present service period: left for the user, who can accept it one at a time; `include_flagged` lifts it), `empty`, `not_selected`, `invalid`, `category_locked`. `held`: the number of values left, by reason (`would_accept` excludes them). The POST returns `held` too.
 
 - Errors (codes): `404 engagement_not_found`, `404` (sentence `Document not found.`), `409 engagement_archived`, `409 document_set_aside`, `409 reference_document` (a Block 1 document), `409 document_processing` (still being read).
 

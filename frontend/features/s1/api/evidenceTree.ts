@@ -86,6 +86,24 @@ export interface TreeDocRow {
   reread?: { canonical_type_id: string; type_name: string; status: "pending" | "failed"; error: string | null } | null;
   /** Block 1 rows only: the folder the document is in, or null at the top of Block 1. Absent on an older server. */
   folder_id?: string | null;
+  /** Values on this document not decided yet (requests.md, evidence-tree additions). */
+  valuesToAccept?: number;
+  /** Saved or replaced from a request's reply (requests.md, evidence-tree additions); null otherwise. */
+  fromRequest?: TreeFromRequest | null;
+  /** A row of `supersededDocuments`: replaced from a request, kept on record where it sat. */
+  superseded?: boolean;
+  supersededBy?: { document_id: string; file_name: string };
+}
+
+/** Where a document came from when a request's reply file was saved or used to replace one (requests.md). */
+export interface TreeFromRequest {
+  by: string;
+  at: string;
+  action: "saved" | "replaced";
+  askId: string;
+  replyId: string;
+  fileId: string;
+  replacedDocumentId: string | null;
 }
 
 /** A folder in Block 1 and how many of its documents the tree shows (the server counts them). */
@@ -99,6 +117,24 @@ export interface TreeLineNode {
   line: CalculationLine;
   counts: TreeCounts;
   documents: TreeDocRow[];
+  /** Values not yet decided on documents that came from requests, rolled up (requests.md): the red dot. */
+  pendingFromRequests?: number;
+  /** Documents replaced from requests, kept on record where they sat. */
+  supersededDocuments?: TreeDocRow[];
+}
+
+/** A category's General folder, exactly as the tree sends it. */
+export interface TreeGeneral {
+  key: string;
+  /** The server's name for it: show this, never a hard-coded "General". */
+  label: string;
+  kind: "general";
+  /** False: its documents are kept for the category but feed no calculation line. */
+  feedsCalculation: boolean;
+  counts: TreeCounts;
+  documents: TreeDocRow[];
+  pendingFromRequests?: number;
+  supersededDocuments?: TreeDocRow[];
 }
 
 export interface TreeLevel2 {
@@ -107,6 +143,7 @@ export interface TreeLevel2 {
   label: string;
   counts: TreeCounts;
   lines: TreeLineNode[];
+  pendingFromRequests?: number;
   /** True when every line under it is a reviewer's: only then may it be deleted. Absent on an older server. */
   created_by_user?: boolean;
   created_by?: string | null;
@@ -120,10 +157,13 @@ export interface TreeCategory {
   label: string;
   counts: TreeCounts;
   level2s: TreeLevel2[];
-  /** The category's General folder: documents for this category but no one fuel (W-08). Only the
-   *  demo sends it; the screen shows an empty General folder when it is absent.
-   *  TODO(backend): General folders as placements in the evidence tree, see W-12. */
-  general?: { key: string; counts: TreeCounts; documents: TreeDocRow[] };
+  pendingFromRequests?: number;
+  /** The category's General folder: documents for this category but no one fuel (supporting-documents.md). Its
+   *  `key` ("<category>:general") is the placement `to`; never build it. Absent on an older server. */
+  general?: TreeGeneral;
+  /** Not in scope for this engagement (locked-categories.md): documents still file and read here, but nothing in it
+   *  produces numbers. */
+  locked?: boolean;
 }
 
 export interface TreeScope {
@@ -131,6 +171,7 @@ export interface TreeScope {
   label: string;
   counts?: TreeCounts;
   categories: TreeCategory[];
+  pendingFromRequests?: number;
 }
 
 export interface EvidenceTree {
@@ -141,16 +182,28 @@ export interface EvidenceTree {
     summary_folders?: TreeFolder[];
     unassigned: TreeDocRow[];
     unassigned_counts?: TreeCounts;
-    supporting: { scopes: TreeScope[]; unassigned: TreeDocRow[]; unassigned_counts?: TreeCounts };
+    supporting: {
+      scopes: TreeScope[];
+      unassigned: TreeDocRow[];
+      unassigned_counts?: TreeCounts;
+      pendingFromRequests?: number;
+      unassigned_pendingFromRequests?: number;
+      unassigned_superseded?: TreeDocRow[];
+    };
+    /** Always 0 (Summary documents carry no values to accept). */
+    summary_pendingFromRequests?: number;
+    unassigned_pendingFromRequests?: number;
+    summary_superseded?: TreeDocRow[];
+    unassigned_superseded?: TreeDocRow[];
   };
   /** Vehicle groups from Setup: the anchors a mobile line can sit on. */
   vehicle_groups?: { anchor_id: string; label: string; fuel: string }[];
   /** The anchor id a contractual line uses (its anchor_kind is "company"). */
   anchors_for_contractual?: string;
-  facilities: { facility_id: string; name: string; address?: string }[];
+  facilities: { facility_id: string; name: string; address?: string; pendingFromRequests?: number }[];
   lines: CalculationLine[];
   /** Withdrawn, duplicate or superseded documents: filed nowhere. */
-  set_aside: { document_id: string; file_name: string; reason: string }[];
+  set_aside: { document_id: string; file_name: string; reason: string; superseded_by?: { document_id: string; file_name: string } }[];
 }
 
 export type CoverageStatus = "counted" | "counted_in_part" | "not_reviewed" | "no_document";
@@ -314,9 +367,47 @@ export function placementOfDocuments(tree: EvidenceTree): Map<string, "summary" 
   for (const d of tree.blocks.summary) where.set(d.document_id, "summary"); // Block 1 wins when a document is in several places
   return where;
 }
-/** A category's General folder, as a placement: "general:s1:stationary". */
-export const generalKey = (scope: string, category: string) => `general:${scope}:${category}`;
-/** A General folder placement: the demo's "general:<scope>:<category>", or the API's "<category>:general". */
+/** Every row of the tree (each document once), and every superseded row. */
+function treeRows(tree: EvidenceTree): { rows: TreeDocRow[]; superseded: TreeDocRow[] } {
+  const rows: TreeDocRow[] = [...tree.blocks.summary, ...tree.blocks.unassigned, ...tree.blocks.supporting.unassigned];
+  const superseded: TreeDocRow[] = [
+    ...(tree.blocks.summary_superseded ?? []),
+    ...(tree.blocks.unassigned_superseded ?? []),
+    ...(tree.blocks.supporting.unassigned_superseded ?? []),
+  ];
+  for (const s of tree.blocks.supporting.scopes)
+    for (const c of s.categories) {
+      for (const l2 of c.level2s)
+        for (const n of l2.lines) {
+          rows.push(...n.documents);
+          superseded.push(...(n.supersededDocuments ?? []));
+        }
+      rows.push(...(c.general?.documents ?? []));
+      superseded.push(...(c.general?.supersededDocuments ?? []));
+    }
+  const once = (list: TreeDocRow[]) => [...new Map(list.map((d) => [d.document_id, d])).values()];
+  return { rows: once(rows), superseded: once(superseded) };
+}
+
+/** What the tree says about documents from requests (requests.md, evidence-tree additions), for the screens that
+ *  list documents outside the tree: each document's `fromRequest` and `valuesToAccept`, and the superseded rows. */
+export interface RequestRows {
+  /** By document id: every row the tree has (with its `fromRequest`, `valuesToAccept`, `values`). */
+  rows: ReadonlyMap<string, TreeDocRow>;
+  /** Replaced documents kept on record, each with `supersededBy`. */
+  superseded: TreeDocRow[];
+}
+
+export function requestRowsOf(tree: EvidenceTree): RequestRows {
+  const { rows, superseded } = treeRows(tree);
+  return { rows: new Map(rows.map((d) => [d.document_id, d])), superseded };
+}
+
+/** A from-request document whose values still wait: its row stands out, with "N values to accept" and Review values. */
+export const waitingFromRequest = (row: TreeDocRow | undefined | null): row is TreeDocRow & { fromRequest: TreeFromRequest } =>
+  Boolean(row?.fromRequest) && (row?.valuesToAccept ?? 0) > 0;
+
+/** A General folder placement ("<category>:general"). The demo's older "general:<scope>:<category>" is read too. */
 export const isGeneralKey = (key: string) => key.startsWith("general:") || key.endsWith(":general");
 
 /** The tree; with a facility, only what belongs to it, recounted by the server. */

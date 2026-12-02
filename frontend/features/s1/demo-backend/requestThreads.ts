@@ -1,0 +1,356 @@
+/**
+ * Request threads in the demo, answered as staging answers them (requests.md, "Threads and replies"): the thread,
+ * posting a reply (multipart, with an Idempotency-Key), deleting my reply (a tombstone), a reply file's download, and
+ * closing a request. The demo keeps the replies here and saves them with the rest of its state; a reply's files are
+ * kept in the browser (requests/threadFiles.ts). The seeded client reply with its PDF is the starting point.
+ */
+import { ApiError } from "../../../lib/api";
+import type { FiledAnswer, PlacementSuggestions, Reply, ReplyFile, ThreadResponse } from "../api/requestThreads";
+import type { EvidenceFolderSetting } from "../api/evidenceTree";
+import { matchScore, replaceCandidates, saveTargets, suggestFolder, suggestReplacement } from "../requests/fileTargets";
+import { ATTACH_MAX_BYTES, ATTACH_TYPES } from "../requests/threads";
+import { fileBlob, keepFile, pdfPageCount } from "../requests/threadFiles";
+import { buildTree } from "./evidenceTree";
+import { engagementNow } from "./linesModel";
+import { demoArrivalsDismissedAt, saveDemoDecision, setDemoArrivalsDismissedAt, setDemoEngagement, setDemoFromRequests } from "./state";
+import type { Ask } from "../types/requests";
+import { DEMO_ACTOR } from "./methodologyData";
+import { demoAsks, demoRequestNodePath, demoTreeRequest } from "./requestsTree";
+import type { DemoRoute } from "./types";
+
+/** Who the demo is signed in as: the author of the team's replies. */
+export const DEMO_USER_ID = "demo-user-mosei";
+
+export const SEED_FILE: ReplyFile = { id: "FILE-SEED-1", name: "modesto_electricity_aug_2025.pdf", type: "application/pdf", size: 2979, pageCount: 2 };
+/** Files the demo serves from a fixed address (the seeded one); the others are kept in the browser by their id. */
+const FILE_URLS: Record<string, string> = { [SEED_FILE.id]: "/demo/requests/modesto_electricity_aug_2025.pdf" };
+
+const seed = (): Record<string, Reply[]> => ({
+  "ASK-SEED-1": [
+    {
+      id: "MSG-SEED-1", askId: "ASK-SEED-1", authorUserId: "demo-client-dana", authorName: "Dana Whitfield", authorKind: "client",
+      body: "The scan came off our old office printer. Here is the portal copy of the August electricity bill for Modesto Bottling.",
+      createdAt: "2025-09-16T15:40:00.000Z", editedAt: null, deleted: false, deletedAt: null, files: [SEED_FILE],
+    },
+  ],
+});
+
+let replies: Record<string, Reply[]> = seed();
+const byKey = new Map<string, Reply>();
+
+/** What became of each reply file saved or used to replace a document (the file is placed once). */
+interface Placed {
+  call: string;
+  answer: FiledAnswer;
+  /** When and by whom (the tree's `fromRequest`); absent on a copy saved before S-08. */
+  at?: string;
+  by?: string;
+}
+let placed: Record<string, Placed> = {};
+
+/** The placed files as the tree and the arrivals read them (`fromRequest`), by document id. */
+function publishPlaced(): void {
+  const out = new Map<string, Parameters<typeof setDemoFromRequests>[0] extends Map<string, infer V> ? V : never>();
+  for (const [id, p] of Object.entries(placed)) {
+    const [askId, replyId, fileId] = id.split("|");
+    const file = repliesOf(askId).find((r) => r.id === replyId)?.files.find((f) => f.id === fileId);
+    out.set(p.answer.document_id, {
+      by: p.by ?? DEMO_ACTOR.name, at: p.at ?? new Date(0).toISOString(), action: p.answer.action, askId, replyId, fileId,
+      replacedDocumentId: p.answer.replaced_document_id ?? null,
+      fileName: p.answer.document.file_name ?? file?.name ?? p.answer.document_id, folderPath: p.answer.folder_path, byUserId: DEMO_USER_ID,
+    });
+  }
+  setDemoFromRequests(out);
+}
+
+/** The demo's replies, placed files and banner dismissal, for the demo's saved state; read back once on start. */
+export function demoRepliesSnapshot(): { replies: Record<string, Reply[]>; placed: Record<string, Placed>; arrivalsDismissedAt: string | null } {
+  return { replies, placed, arrivalsDismissedAt: demoArrivalsDismissedAt() };
+}
+
+export function setDemoReplies(saved: unknown): void {
+  const s = saved as { replies?: unknown; placed?: unknown } | null;
+  const list = s && typeof s === "object" && "replies" in s ? s.replies : null;
+  const ok = list && typeof list === "object" && Object.values(list as object).every((l) => Array.isArray(l));
+  replies = ok ? { ...(list as Record<string, Reply[]>) } : seed();
+  placed = ok && s?.placed && typeof s.placed === "object" ? { ...(s.placed as Record<string, Placed>) } : {};
+  const dismissed = ok ? (s as { arrivalsDismissedAt?: unknown }).arrivalsDismissedAt : null;
+  setDemoArrivalsDismissedAt(typeof dismissed === "string" ? dismissed : null);
+  publishPlaced();
+}
+
+/** One request's thread, as the route answers it (synchronous: the demo's screens draw it at once). */
+export function demoThread(engagementId: string, askId: string): ThreadResponse {
+  askOf(askId);
+  return { ask: demoTreeRequest(engagementId, askId)!, replies: repliesOf(askId) };
+}
+
+/** A request's replies, oldest first (deleted ones as tombstones). */
+export function repliesOf(askId: string): Reply[] {
+  return replies[askId] ?? [];
+}
+
+/** Where the demo serves a reply file from: a fixed address, or null (kept in the browser by its id). */
+export function demoReplyFileUrl(fileId: string): string | null {
+  return FILE_URLS[fileId] ?? null;
+}
+
+const refuse = (status: number, code: string): never => {
+  throw new ApiError(status, code, { detail: code }, null);
+};
+
+function askOf(askId: string): Ask {
+  const ask = demoAsks().find((a) => a.id === askId);
+  if (!ask) refuse(404, "request_not_found");
+  return ask!;
+}
+
+const newId = (prefix: string) => `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+
+async function post(engagementId: string, askId: string, form: FormData, key: string | null): Promise<Reply> {
+  const ask = askOf(askId);
+  if (key) {
+    if (!/^[A-Za-z0-9._:-]{1,128}$/.test(key)) refuse(422, "invalid_idempotency_key");
+    const seen = byKey.get(key);
+    if (seen) return seen.askId === askId ? seen : refuse(409, "idempotency_key_reused");
+  }
+  if (ask.state === "not_yet_sent") refuse(409, "request_not_sent");
+  const body = String(form.get("body") ?? "").trim();
+  const files = form.getAll("files").filter((f): f is File => f instanceof File);
+  if (Array.from(body).length > 10000) refuse(422, "invalid_body");
+  if (files.length > 10) refuse(422, "too_many_files");
+  if (!body && !files.length) refuse(422, "empty_reply");
+  for (const f of files) {
+    const ext = f.name.includes(".") ? f.name.split(".").pop()!.toLowerCase() : "";
+    if (!ext) refuse(422, "invalid_file_name");
+    if (!(ext in ATTACH_TYPES)) refuse(415, "unsupported_type");
+    if (f.size === 0) refuse(422, "empty_file");
+    if (f.size > ATTACH_MAX_BYTES) refuse(413, "file_too_large");
+  }
+  const kept: ReplyFile[] = [];
+  for (const f of files) {
+    const id = newId("FILE");
+    await keepFile(id, f, true);
+    const ext = f.name.split(".").pop()!.toLowerCase();
+    // The server counts a PDF's pages (an image is one page).
+    const pageCount = ext === "pdf" ? await pdfPageCount(f) : ext === "csv" || ext.startsWith("xls") ? null : 1;
+    kept.push({ id, name: f.name, type: f.type || ATTACH_TYPES[ext], size: f.size, pageCount });
+  }
+  const reply: Reply = {
+    id: newId("MSG"), askId, authorUserId: DEMO_USER_ID, authorName: DEMO_ACTOR.name, authorKind: "team",
+    body, createdAt: new Date().toISOString(), editedAt: null, deleted: false, deletedAt: null, files: kept,
+  };
+  replies = { ...replies, [askId]: [...repliesOf(askId), reply] };
+  if (key) byKey.set(key, reply);
+  void engagementId;
+  return reply;
+}
+
+const ONE = "^/engagements/(?<id>[^/]+)/requests/(?<ask>[^/]+)";
+const FILE = `${ONE}/replies/(?<reply>[^/]+)/files/(?<file>[^/]+)`;
+
+function fileOf(askId: string, replyId: string, fileId: string): ReplyFile {
+  askOf(askId);
+  const file = repliesOf(askId).find((r) => r.id === replyId && !r.deleted)?.files.find((f) => f.id === fileId);
+  if (!file) refuse(404, "file_not_found");
+  return file!;
+}
+
+async function blobOf(file: ReplyFile): Promise<Blob> {
+  const blob = await fileBlob({ id: file.id, name: file.name, type: file.type, size: file.size, url: demoReplyFileUrl(file.id) });
+  if (!blob) refuse(404, "file_missing");
+  return new Blob([blob!], { type: file.type });
+}
+
+const refusePlaced = (answer: FiledAnswer): never => {
+  throw new ApiError(409, "already_placed", { detail: "already_placed", action: answer.action, document_id: answer.document_id }, null);
+};
+
+/** "Saved to … by …": a system line the server adds to the thread (not a reply, not counted). */
+function systemLine(askId: string, text: string): void {
+  const line: Reply = {
+    id: newId("SYS"), askId, authorUserId: null, authorName: null, authorKind: "system", body: text,
+    createdAt: new Date().toISOString(), editedAt: null, deleted: false, deletedAt: null, files: [],
+  };
+  replies = { ...replies, [askId]: [...repliesOf(askId), line] };
+}
+
+/**
+ * Where a reply's file could go, as staging answers it: every folder (lines, General folders, Summary documents and
+ * its folders), the suggested one from where the request sits and what the file's name says, and the documents it
+ * could replace (closest first). The demo's suggestion is structural: Sustentra's AI reads nothing here (ai_used
+ * false).
+ */
+function suggestions(engagementId: string, askId: string, replyId: string, fileId: string): PlacementSuggestions {
+  const ask = askOf(askId);
+  const file = fileOf(askId, replyId, fileId);
+  const tree = buildTree(null);
+  const targets = saveTargets(tree).filter((t) => t.key !== "supporting:unassigned");
+  const blockFolders = (engagementNow().evidenceFolders ?? []).map((f) => ({ key: `folder:${f.id}`, path: ["Summary documents and workbook", f.name] }));
+  const node = demoRequestNodePath(engagementId, askId);
+  const folder = suggestFolder(targets, node, node.path.slice(-2).join(" › "), ask.whatIsNeeded, file.name);
+  const candidates = replaceCandidates(tree);
+  const pick = suggestReplacement(candidates, ask.source.documentId ?? null, file.name);
+  const choice = (c: (typeof candidates)[number]) => ({
+    document_id: c.documentId, file_name: c.fileName, facility: c.facility, period: c.period,
+    folder: saveTargets(tree).find((t) => t.key === c.target)?.path ?? [c.where],
+  });
+  return {
+    folder: folder ? { key: folder.target.key, path: folder.target.path, reason: folder.reason } : null,
+    folders: [...targets.map((t) => ({ key: t.key, path: t.path })), ...blockFolders],
+    replace: pick ? { ...choice(pick.doc), accepted_values: pick.doc.accepted, reason: pick.reason } : null,
+    documents: [...candidates].sort((a, b) => matchScore(b, file.name) - matchScore(a, file.name)).slice(0, 50).map(choice),
+    ai_used: false,
+    ai_pending: false,
+  };
+}
+
+export const requestThreadRoutes: DemoRoute[] = [
+  {
+    method: "GET",
+    path: new RegExp(`${ONE}/thread$`),
+    handle: ({ params }): ThreadResponse => demoThread(params.id, params.ask),
+  },
+  {
+    method: "POST",
+    path: new RegExp(`${ONE}/replies$`),
+    handle: ({ params, body, headers }) => post(params.id, params.ask, body instanceof FormData ? body : new FormData(), headers.get("Idempotency-Key")),
+  },
+  {
+    method: "DELETE",
+    path: new RegExp(`${ONE}/replies/(?<reply>[^/]+)$`),
+    handle: ({ params }) => {
+      askOf(params.ask);
+      const reply = repliesOf(params.ask).find((r) => r.id === params.reply);
+      if (!reply) refuse(404, "reply_not_found");
+      if (reply!.deleted) return reply;
+      if (reply!.authorUserId !== DEMO_USER_ID) refuse(403, "not_author");
+      const tombstone: Reply = { ...reply!, deleted: true, deletedAt: new Date().toISOString(), body: null, files: [] };
+      replies = { ...replies, [params.ask]: repliesOf(params.ask).map((r) => (r.id === tombstone.id ? tombstone : r)) };
+      return tombstone;
+    },
+  },
+  {
+    method: "GET",
+    path: new RegExp(`${ONE}/replies/(?<reply>[^/]+)/files/(?<file>[^/]+)/download$`),
+    handle: async ({ params }) => {
+      const file = repliesOf(params.ask).find((r) => r.id === params.reply)?.files.find((f) => f.id === params.file);
+      if (!file) refuse(404, "file_not_found");
+      const blob = await fileBlob({ id: file!.id, name: file!.name, type: file!.type, size: file!.size, url: demoReplyFileUrl(file!.id) });
+      if (!blob) refuse(404, "file_missing");
+      return blob;
+    },
+  },
+  {
+    method: "GET",
+    path: new RegExp(`${FILE}/preview$`),
+    handle: async ({ params }) => {
+      const file = fileOf(params.ask, params.reply, params.file);
+      if (!/^(application\/pdf|image\/png|image\/jpeg)$/.test(file.type)) refuse(415, "preview_not_available");
+      return blobOf(file);
+    },
+  },
+  {
+    method: "GET",
+    path: new RegExp(`${FILE}/pages/(?<n>[^/]+)/image$`),
+    handle: async ({ params }) => {
+      const file = fileOf(params.ask, params.reply, params.file);
+      const n = Number(params.n);
+      if (!Number.isInteger(n) || n < 1 || n > (file.pageCount ?? 1)) refuse(404, "page_not_found");
+      // The demo draws no page pictures of a PDF; an image is its own page 1.
+      if (file.type === "application/pdf") refuse(422, "page_unrenderable");
+      return blobOf(file);
+    },
+  },
+  {
+    method: "GET",
+    path: new RegExp(`${FILE}/placement-suggestions$`),
+    handle: ({ params }) => suggestions(params.id, params.ask, params.reply, params.file),
+  },
+  {
+    method: "POST",
+    path: new RegExp(`${FILE}/save$`),
+    handle: ({ params, body }) => {
+      const { folder_key, new_folder_label = null } = (body ?? {}) as { folder_key?: string; new_folder_label?: string | null };
+      const file = fileOf(params.ask, params.reply, params.file);
+      const id = `${params.ask}|${params.reply}|${params.file}`;
+      const call = JSON.stringify({ kind: "save", folder_key, new_folder_label });
+      const before = placed[id];
+      if (before) return before.call === call ? { ...before.answer, already_saved: true } : refusePlaced(before.answer);
+      const folders = suggestions(params.id, params.ask, params.reply, params.file).folders;
+      const folder = folders.find((f) => f.key === folder_key);
+      if (!folder) refuse(422, "invalid_folder");
+      if (new_folder_label && folder_key !== "block:summary") refuse(422, "new_folder_not_allowed");
+      if (file.size === 0) refuse(422, "empty_file");
+      let created: EvidenceFolderSetting | null = null;
+      let path = folder!.path;
+      if (new_folder_label) {
+        const name = new_folder_label.trim();
+        if (!name || name.length > 80) refuse(422, "invalid_folder_label");
+        const existing = engagementNow().evidenceFolders ?? [];
+        if (existing.length >= 50) refuse(422, "too_many_folders");
+        if (existing.some((f) => f.name.toLowerCase() === name.toLowerCase())) refuse(409, "folder_exists");
+        created = { id: `fld-req${Date.now().toString(36)}`, name, created_by: DEMO_ACTOR.login, created_at: new Date().toISOString() };
+        setDemoEngagement({ ...engagementNow(), evidenceFolders: [...existing, created] });
+        path = [...folder!.path, name];
+      }
+      const documentId = newId("DOC-REQ");
+      const folderId = created?.id ?? (folder_key!.startsWith("folder:") ? folder_key!.slice("folder:".length) : null);
+      if (folderId) saveDemoDecision({ documentId, folderId } as Parameters<typeof saveDemoDecision>[0]);
+      const answer: FiledAnswer = {
+        document_id: documentId, document: { document_id: documentId, file_name: file.name, processing_run: null },
+        already_saved: false, action: "saved", folder_key: folder_key!, folder_path: path,
+        ...(created ? { created_folder: { id: created.id, name: created.name } } : {}),
+      };
+      placed = { ...placed, [id]: { call, answer, at: new Date().toISOString(), by: DEMO_ACTOR.name } };
+      publishPlaced();
+      systemLine(params.ask, `Saved to ${path.join(" › ")} by ${DEMO_ACTOR.name}`);
+      return answer;
+    },
+  },
+  {
+    method: "POST",
+    path: new RegExp(`${FILE}/replace$`),
+    handle: ({ params, body }) => {
+      const documentIdOld = (body as { document_id?: string } | null)?.document_id;
+      const file = fileOf(params.ask, params.reply, params.file);
+      const id = `${params.ask}|${params.reply}|${params.file}`;
+      const call = JSON.stringify({ kind: "replace", documentIdOld });
+      const before = placed[id];
+      if (before) return before.call === call ? { ...before.answer, already_saved: true } : refusePlaced(before.answer);
+      const tree = buildTree(null);
+      const aside = tree.set_aside.find((d) => d.document_id === documentIdOld);
+      if (aside) refuse(409, /^superseded/i.test(aside.reason ?? "") ? "already_superseded" : "document_set_aside");
+      const old = replaceCandidates(tree).find((c) => c.documentId === documentIdOld);
+      if (!old) refuse(404, "document_not_found");
+      // A reply's file is supporting evidence: it takes the place of a supporting document only.
+      if (old!.target === "block:summary") refuse(409, "kind_mismatch");
+      const documentId = newId("DOC-REQ");
+      const path = saveTargets(tree).find((t) => t.key === old!.target)?.path ?? [old!.where];
+      const answer: FiledAnswer = {
+        document_id: documentId, document: { document_id: documentId, file_name: file.name, processing_run: null },
+        already_saved: false, action: "replaced", folder_key: old!.target, folder_path: path,
+        replaced_document_id: old!.documentId, old_accepted_values_set_aside: old!.accepted,
+      };
+      placed = { ...placed, [id]: { call, answer, at: new Date().toISOString(), by: DEMO_ACTOR.name } };
+      publishPlaced();
+      systemLine(params.ask, `Replaced ${old!.fileName} by ${DEMO_ACTOR.name}`);
+      return answer;
+    },
+  },
+  {
+    method: "POST",
+    path: new RegExp(`${ONE}/resolve$`),
+    handle: ({ params, body }) => {
+      const ask = askOf(params.ask);
+      const { link = null, note = null } = (body ?? {}) as { link?: string | null; note?: string | null };
+      if ((link?.length ?? 0) > 2000 || (note?.length ?? 0) > 2000) throw new ApiError(422, "Link and note are at most 2000 characters.", { detail: "Link and note are at most 2000 characters." }, null);
+      if (ask.state !== "requested") {
+        const why = ask.state === "not_yet_sent" ? "it hasn't been sent yet" : "it is already closed";
+        const sentence = `"${ask.source.itemLabel}" can't be closed: ${why}.`;
+        throw new ApiError(409, sentence, { detail: sentence }, null);
+      }
+      return { ...ask, state: "resolved", resolution: { at: new Date().toISOString(), by: DEMO_ACTOR.name, link: link || null, note: note || null } };
+    },
+  },
+];

@@ -130,6 +130,8 @@ export interface InventoryTotal {
   recomputed: number | null;
   /** Open work remains, so the recalculated total is a lower bound. */
   partial: boolean;
+  /** Leaves out categories not in scope for this engagement: their names, for the note's tooltip. */
+  excludesLocked?: string[];
 }
 
 export interface LiveStatementRow {

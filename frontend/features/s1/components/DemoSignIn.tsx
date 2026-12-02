@@ -50,7 +50,7 @@ export function DemoSignIn({ onSignIn }: { onSignIn: () => void }) {
           <div className={styles.pwWrap}>
             <input
               id="demo-password"
-              className={styles.pwInput}
+              className="s1-input s1-input--lg s1-input--bare"
               type={showPassword ? "text" : "password"}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
@@ -58,7 +58,7 @@ export function DemoSignIn({ onSignIn }: { onSignIn: () => void }) {
             />
             <button
               type="button"
-              className={styles.pwShow}
+              className="s1-button s1-button--compact"
               onClick={() => setShowPassword((v) => !v)}
               aria-label={showPassword ? "Hide password" : "Show password"}
             >

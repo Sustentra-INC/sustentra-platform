@@ -18,7 +18,13 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from backend.app.services.reviewed_evidence import resolve_decisions, reviews_for_latest_type
+from backend.app.services.reviewed_evidence import (
+    DATED_TYPES,
+    PERIOD_FIELDS,
+    group_reviewed_records,
+    resolve_decisions,
+    reviews_for_latest_type,
+)
 
 # Flags that only inform: they never hold a value back (the same list as the review screen's INFORMATIONAL_FLAGS).
 INFORMATIONAL_FLAGS = frozenset({"field_not_found", "unit_converted", "biofuel_blend"})
@@ -29,6 +35,7 @@ ALREADY_DECIDED = "already_decided"
 AWAITING_EVIDENCE = "awaiting_evidence"  # needs_more_evidence: a request to the client is pending; bulk never overrides it
 FLAGGED = "flagged"
 AI_READING = "ai_reading"  # never lifted by include_flagged
+DATE_MISSING = "date_missing"  # BE-15d: the record has no accepted or present date; left for the user (include_flagged lifts it)
 EMPTY = "empty"
 NOT_SELECTED = "not_selected"
 CATEGORY_LOCKED = "category_locked"  # BE-14: the document is placed in a locked emission category
@@ -132,7 +139,8 @@ def plan_accept_all(
 
     A value is left, with one reason, in this order: not in ``field_keys`` (when given), already decided
     (``awaiting_evidence`` when the decision asks the client for more), invalid (a click would refuse it), empty,
-    an AI reading (never accepted in bulk), flagged (unless ``include_flagged``). ``locked`` (the document is placed
+    an AI reading (never accepted in bulk), flagged (unless ``include_flagged``), date missing (its record has no
+    accepted or present date, BE-15d; unless ``include_flagged``). ``locked`` (the document is placed
     in a locked emission category): every value with no decision yet is left, ``category_locked``, whatever else
     would have been said of it. ``field_keys`` name values by
     candidate id (the review screen's ``candidate:<id>`` key is accepted too)."""
@@ -146,6 +154,11 @@ def plan_accept_all(
     # A candidate id itself starts "candidate::", so the screen's "candidate:<id>" key is told from it by the extra id
     wanted = None if field_keys is None else {*field_keys, *(k[len("candidate:"):] for k in field_keys
                                                              if k.startswith("candidate:"))}
+    # BE-15d: the records with no date, as the decisions leave them (a rejected date is no date)
+    canonical = str(latest.get("canonical_type_id") or "")
+    undated = {r.record_index for r in group_reviewed_records(
+        {"document_id": document_id, "file_name": None}, canonical, items, applying)
+        if r.date_missing} if canonical in DATED_TYPES else set()
     seen: set[str] = set()
     for item, resolved in zip(items, resolve_decisions(items, applying)):
         key = str(item.get("candidate_id") or "")
@@ -169,6 +182,9 @@ def plan_accept_all(
                                  "warning_codes": [f for f in flags if f in AI_FLAGS]})
         elif warning_codes(flags) and not include_flagged:
             plan.skipped.append({"field": key, "reason": FLAGGED, "warning_codes": warning_codes(flags)})
+        elif item.get("record_index") in undated and item.get("field_name") not in PERIOD_FIELDS \
+                and not include_flagged:
+            plan.skipped.append({"field": key, "reason": DATE_MISSING})
         else:
             plan.accept.append(candidate_of(item))
     return plan

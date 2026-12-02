@@ -59,6 +59,15 @@ function amountsOf(cat: ReturnType<typeof buildCategories>[keyof ReturnType<type
 
 const sumCo2e = (a: Amounts) => GROUPS.reduce((s, g) => s + a[g].co2e_t, 0);
 
+/**
+ * The demo's emission categories not in scope for the engagement (locked-categories.md), by the Evidence tree's
+ * category key, and the roll-up sources each covers. Process emissions: the demo has no documents or calculation for
+ * it, and Scope 1 is already incomplete, so locking it changes no verdict.
+ */
+export const DEMO_LOCKED_CATEGORIES = ["process"];
+const LOCKED_SOURCES: Record<string, string> = { process_sources: "process" };
+const lockedSource = (source: string) => DEMO_LOCKED_CATEGORIES.includes(LOCKED_SOURCES[source] ?? "");
+
 export function buildRollup(c: Calculated, reported: Record<string, number>): Rollup {
   const cats = buildCategories(c);
   const awaitingBy = (source: string) => c.awaiting.filter((a) => a.category === source).length;
@@ -69,7 +78,8 @@ export function buildRollup(c: Calculated, reported: Record<string, number>): Ro
     const mkt = lc.backend_categories.market ? amountsOf(cats[lc.backend_categories.market as keyof typeof cats]) : loc;
     const open = awaitingBy(lc.key);
     let status: SourceStatus;
-    if (absent[lc.key]) status = "confirmed_absent";
+    if (lockedSource(lc.key)) status = "locked";
+    else if (absent[lc.key]) status = "confirmed_absent";
     else if (!lc.built) status = "not_built";
     else if (!loc) status = lc.key === "purchased_steam" || lc.key === "purchased_heating" || lc.key === "fugitive_refrigerants" ? "no_evidence" : "no_evidence";
     else status = open ? "partial" : "calculated";
@@ -82,6 +92,7 @@ export function buildRollup(c: Calculated, reported: Record<string, number>): Ro
       const cat: RollupCategory = {
         label: lc.label, scope: lc.scope, workbook_row: lc.workbook_row, built: lc.built, backend_categories: lc.backend_categories, gases: lc.gases,
         status: r.status, open_items: r.open, gaps: [], absent_reason: absent[lc.key] ?? null, flags: [],
+        ...(r.status === "locked" ? { locked: true } : {}),
       };
       if (lc.key === "fugitive_refrigerants" && cats.fugitive_refrigerants) {
         const f = cats.fugitive_refrigerants;
@@ -114,8 +125,22 @@ export function buildRollup(c: Calculated, reported: Record<string, number>): Ro
     let any = false;
     let co2e = 0;
     let partial = false;
+    // Categories not in scope: left out of the figure, which is kept and says so (excludes_locked).
+    const excluded: string[] = [];
+    let open = 0;
     for (const ref of l.terms) {
       const [type, name] = ref.split(":");
+      if (type === "category" && results[name].status === "locked") {
+        excluded.push(LOCKED_SOURCES[name]);
+        terms.push({ ref, co2e_t: null, ...(l.kind === "gas" ? { mass_t: null } : {}), status: "locked" });
+        continue;
+      }
+      if (type === "node" && evaluate(name).locked) {
+        excluded.push(...(evaluate(name).excludes_locked ?? []));
+        terms.push({ ref, co2e_t: null, status: "locked" });
+        continue;
+      }
+      open += 1;
       if (type === "category") {
         const r = results[name];
         const a = market ? r.market : r.location;
@@ -132,7 +157,8 @@ export function buildRollup(c: Calculated, reported: Record<string, number>): Ro
         terms.push(term);
       } else {
         const child = evaluate(name);
-        terms.push({ ref, co2e_t: child.co2e_t, status: child.status });
+        excluded.push(...(child.excludes_locked ?? []));
+        terms.push({ ref, co2e_t: child.co2e_t, status: child.status, ...(child.excludes_locked?.length ? { excludes_locked: child.excludes_locked } : {}) });
         if (child.co2e_t !== null) { any = true; co2e += child.co2e_t; }
         if (child.status === "partial") partial = true;
         missing.push(...child.missing);
@@ -140,8 +166,16 @@ export function buildRollup(c: Calculated, reported: Record<string, number>): Ro
       }
     }
     const uniq = (items: RollupMissing[]) => items.filter((m, i) => items.findIndex((o) => o.source === m.source && o.reason === m.reason) === i);
-    const status: NodeStatus = !any ? "not_available" : partial ? "partial" : "complete";
-    const node: RollupNode = { ...base, co2e_t: any ? co2e : null, status, terms, missing: uniq(missing), counted_as_zero: uniq(zeroed) } as RollupNode;
+    const excludes = [...new Set(excluded)].sort();
+    if (open === 0 && excludes.length) {
+      // Made only of categories not in scope: no figure at all.
+      return (nodes[key] = { ...base, co2e_t: null, lower_bound: null, gases: null, status: "locked", locked: true, terms, missing: [], excludes_locked: excludes } as unknown as RollupNode);
+    }
+    const status: NodeStatus = !any ? "not_available" : partial || excludes.length ? "partial" : "complete";
+    const node: RollupNode = {
+      ...base, co2e_t: any ? co2e : null, status, terms, missing: uniq(missing), counted_as_zero: uniq(zeroed), locked: false,
+      ...(excludes.length ? { excludes_locked: excludes } : {}),
+    } as RollupNode;
     if (l.kind === "gas" && l.gas) {
       node.gas = l.gas;
       node.mass_t = any ? total[l.gas].mass_t : null;
@@ -155,12 +189,21 @@ export function buildRollup(c: Calculated, reported: Record<string, number>): Ro
   const tolerance = c.inputs.tolerance_pct;
   const finalOutputs: RollupFinalOutput[] = LAYOUT_OUTPUTS.map((o) => {
     const node = nodes[o.node];
+    if (node.locked) {
+      return {
+        key: o.key, label: o.label, workbook_row: o.workbook_row, requirement: o.requirement, unit: o.unit, node: o.node, measure: o.measure,
+        reported: c.inputs.settings.reported?.[o.key] ?? reported[o.key] ?? null, reported_unit: null, recalculated: null, difference: null,
+        difference_pct: null, within_threshold: null, tolerance_pct: c.inputs.tolerance_pct, status: "locked", reason: null,
+        completeness: "locked", missing: [], flags: [], locked: true,
+      } as RollupFinalOutput;
+    }
     const value = o.measure === "mass_t" ? node.mass_t ?? node.co2e_t : node.co2e_t;
     const rep = c.inputs.settings.reported?.[o.key] ?? reported[o.key] ?? null;
     const base = {
       key: o.key, label: o.label, workbook_row: o.workbook_row, requirement: o.requirement, unit: o.unit, node: o.node, measure: o.measure,
       reported: rep, reported_unit: null, recalculated: value, tolerance_pct: tolerance, completeness: node.status, missing: node.missing,
       ...(node.counted_as_zero?.length ? { counted_as_zero: node.counted_as_zero } : {}), flags: [] as string[],
+      ...(node.excludes_locked?.length ? { excludes_locked: node.excludes_locked } : {}),
     };
     if (value === null) {
       const notBuilt = (node.counted_as_zero ?? []).some((z) => z.reason === "not_built");
@@ -171,9 +214,12 @@ export function buildRollup(c: Calculated, reported: Record<string, number>): Ro
     const pct = rep ? (difference / rep) * 100 : null;
     const within = pct === null ? difference === 0 : Math.abs(pct) <= tolerance;
     const incomplete = node.status === "partial";
+    // Partial only because a category is not in scope: a judged status becomes incomplete, with that reason.
+    const onlyLocked = incomplete && !node.missing.length && Boolean(node.excludes_locked?.length);
     return {
       ...base, difference, difference_pct: pct, within_threshold: incomplete ? false : within,
-      status: incomplete ? "incomplete" : within ? "within_tolerance" : "exceeds_tolerance", reason: incomplete ? "partial_total" : null,
+      status: incomplete ? "incomplete" : within ? "within_tolerance" : "exceeds_tolerance",
+      reason: onlyLocked ? "locked_categories_excluded" : incomplete ? "partial_total" : null,
     } as RollupFinalOutput;
   });
 
@@ -307,7 +353,11 @@ export function buildRecalculation(engagementId: string): Recalculation {
   const reviewed = new Set(c.lines.flatMap((l) => l.records.map((r) => r.r.documentId)));
   const considered = new Set([...reviewed, ...c.awaiting.map((a) => a.document_id)]);
   const open = new Set(c.awaiting.map((a) => a.document_id));
-  const total = (key: string) => (rollup.nodes[key]?.co2e_t != null ? { total_co2e: rollup.nodes[key].co2e_t as number } : null);
+  const total = (key: string) => {
+    const node = rollup.nodes[key];
+    if (node?.co2e_t == null) return null;
+    return { total_co2e: node.co2e_t, ...(node.excludes_locked?.length ? { excludes_locked: node.excludes_locked } : {}) };
+  };
   const fill = (key: string) => categories[key as keyof typeof categories] ?? null;
   void typeId;
   return {
@@ -326,7 +376,9 @@ export function buildRecalculation(engagementId: string): Recalculation {
     uncounted_values: uncountedValues(c),
     documents_considered: considered.size, documents_reviewed: [...considered].filter((d) => !open.has(d)).length,
     quality_checks: qualityChecks(c), rollup,
-    calculation_lines: c.lines.map((l) => withChosenMethod(l.line, demoDecided(engagementId, l.line.key))), calculation_unplaced: [],
+    ...(DEMO_LOCKED_CATEGORIES.length ? { locked_categories: [...DEMO_LOCKED_CATEGORIES].sort() } : {}),
+    // Every line says whether its category is locked (the demo locks none that has lines).
+    calculation_lines: c.lines.map((l) => ({ ...withChosenMethod(l.line, demoDecided(engagementId, l.line.key)), locked: false })), calculation_unplaced: [],
     calculation_line_inputs: { consolidated_shares: c.inputs.shares, unknown_line_keys: [], unknown_facility_ids: [] },
   };
 }

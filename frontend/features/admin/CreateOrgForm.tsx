@@ -81,7 +81,7 @@ export function CreateOrgForm({ onCreated }: { onCreated?: (orgId: string) => vo
           </label>
           <input
             id="name"
-            className={styles.input}
+            className="s1-input"
             value={name}
             onChange={(e) => setName(e.target.value)}
             autoFocus
@@ -93,7 +93,7 @@ export function CreateOrgForm({ onCreated }: { onCreated?: (orgId: string) => vo
           </label>
           <input
             id="slug"
-            className={styles.input}
+            className="s1-input"
             value={slug}
             onChange={(e) => setSlug(e.target.value.toLowerCase())}
             placeholder="acme-foods"
@@ -108,7 +108,7 @@ export function CreateOrgForm({ onCreated }: { onCreated?: (orgId: string) => vo
           </label>
           <input
             id="max-users"
-            className={styles.input}
+            className="s1-input"
             type="number"
             min={1}
             value={maxUsers}
@@ -126,7 +126,7 @@ export function CreateOrgForm({ onCreated }: { onCreated?: (orgId: string) => vo
           </label>
           <input
             id="admin-email"
-            className={styles.input}
+            className="s1-input"
             type="email"
             value={adminEmail}
             onChange={(e) => setAdminEmail(e.target.value)}
@@ -139,7 +139,7 @@ export function CreateOrgForm({ onCreated }: { onCreated?: (orgId: string) => vo
             </label>
             <input
               id="admin-first"
-              className={styles.input}
+              className="s1-input"
               value={adminFirst}
               onChange={(e) => setAdminFirst(e.target.value)}
             />
@@ -150,7 +150,7 @@ export function CreateOrgForm({ onCreated }: { onCreated?: (orgId: string) => vo
             </label>
             <input
               id="admin-last"
-              className={styles.input}
+              className="s1-input"
               value={adminLast}
               onChange={(e) => setAdminLast(e.target.value)}
             />
@@ -158,7 +158,7 @@ export function CreateOrgForm({ onCreated }: { onCreated?: (orgId: string) => vo
         </div>
 
         <div className={styles.actions}>
-          <button type="submit" className={styles.button} disabled={submitting}>
+          <button type="submit" className="s1-button s1-button--pri" disabled={submitting}>
             {submitting ? "Creating…" : "Create organization"}
           </button>
         </div>

@@ -176,7 +176,7 @@ export function OrgDetail({ orgId }: { orgId: string }) {
           <span aria-hidden="true">/</span>
           <span aria-current="page">{org.name}</span>
         </nav>
-        <button type="button" className={`${styles.button} ${styles.ghost}`} onClick={() => void onSignOut()}>
+        <button type="button" className="s1-button" onClick={() => void onSignOut()}>
           Sign out
         </button>
       </div>
@@ -206,7 +206,7 @@ export function OrgDetail({ orgId }: { orgId: string }) {
           <label className={styles.label} htmlFor="name">
             Name
           </label>
-          <input id="name" className={styles.input} value={name} onChange={(e) => setName(e.target.value)} />
+          <input id="name" className="s1-input" value={name} onChange={(e) => setName(e.target.value)} />
         </div>
         <div className={styles.field}>
           <label className={styles.label} htmlFor="max-users">
@@ -214,7 +214,7 @@ export function OrgDetail({ orgId }: { orgId: string }) {
           </label>
           <input
             id="max-users"
-            className={styles.input}
+            className="s1-input"
             type="number"
             min={1}
             value={maxUsers}
@@ -222,7 +222,7 @@ export function OrgDetail({ orgId }: { orgId: string }) {
           />
         </div>
         <div className={styles.actions}>
-          <button type="submit" className={styles.button} disabled={saving}>
+          <button type="submit" className="s1-button s1-button--pri" disabled={saving}>
             {saving ? "Saving…" : "Save changes"}
           </button>
           {saved ? (
@@ -233,7 +233,7 @@ export function OrgDetail({ orgId }: { orgId: string }) {
           {org.status === "active" ? (
             <button
               type="button"
-              className={`${styles.button} ${styles.danger}`}
+              className="s1-button s1-button--danger"
               onClick={() => setConfirming(true)}
             >
               Suspend
@@ -241,7 +241,7 @@ export function OrgDetail({ orgId }: { orgId: string }) {
           ) : (
             <button
               type="button"
-              className={`${styles.button} ${styles.ghost}`}
+              className="s1-button"
               onClick={() => void doActivate()}
             >
               Activate
@@ -327,7 +327,7 @@ function FirstAdmin({
           </p>
           {admin.status === "invited" ? (
             <div className={styles.actions}>
-              <button type="button" className={`${styles.button} ${styles.ghost}`} onClick={() => onResend(admin)}>
+              <button type="button" className="s1-button" onClick={() => onResend(admin)}>
                 Resend invite
               </button>
             </div>

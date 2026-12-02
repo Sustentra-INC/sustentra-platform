@@ -1,11 +1,11 @@
 import type { EngagementConfig } from "../types/engagement";
-import type { EvidenceItem } from "../types/evidence";
+import type { DocumentDecision, EvidenceItem } from "../types/evidence";
 import type { ReviewValue } from "../types/review";
 import type { InScopeField } from "../types/scope";
 import type { Ask } from "../types/requests";
 import type { Examination, Finding } from "../types/verification";
 import type { MethodologyState } from "../types/methodology";
-import type { RequestLayout } from "../requests/requestTree";
+
 import type { RequestThreads } from "../requests/threads";
 
 /**
@@ -20,8 +20,6 @@ import type { RequestThreads } from "../requests/threads";
 
 const KEY = "sustentra-demo-v1";
 
-import type { NoteThreads } from "../notes/notes";
-import type { SignOffs } from "../signoff/signoffs";
 
 export interface DemoSnapshot {
   /** 3: the demo runs the staging screens with review decisions in the fixtures (13 Nov 2026);
@@ -38,15 +36,19 @@ export interface DemoSnapshot {
   /** Added later: absent in snapshots saved before Methodology review. */
   methodology?: MethodologyState;
   /** Requests' user categories and moves, per engagement (W-04). Absent in older snapshots. */
-  requestLayouts?: Record<string, RequestLayout>;
+  /** Requests' user categories and moves (the demo backend's), per engagement. */
+  requestLayouts?: Record<string, unknown>;
+  /** Request replies (the demo backend's), for the demo engagement. */
+  requestReplies?: unknown;
   /** Request replies and notes, per engagement (W-05). Absent in older snapshots: the demo seed applies. */
   requestThreads?: Record<string, RequestThreads>;
-  /** Documents from requests whose Supporting documents banner was dismissed, per engagement (W-08). */
-  arrivalsDismissed?: Record<string, string[]>;
-  /** Internal notes on Methodology review and Verification, per engagement (W-09). */
-  notes?: Record<string, NoteThreads>;
-  /** Reviewer sign-offs with their history, per engagement (W-10). */
-  signOffs?: Record<string, SignOffs>;
+  /** Internal notes (W-09): the demo backend's comments, every engagement's. */
+  comments?: unknown;
+  /** Reviewer sign-offs (W-10): the demo backend's events and change counters. */
+  signoffs?: unknown;
+  /** Each document's saved decision (folder, moves, facility, type) as the demo backend holds it. Absent in older
+   *  snapshots: nothing was decided. Live, the server keeps these (workpaper items). */
+  documentDecisions?: Record<string, DocumentDecision>;
 }
 
 export function loadDemoState(): DemoSnapshot | null {

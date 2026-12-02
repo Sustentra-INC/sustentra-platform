@@ -31,37 +31,37 @@ export function OrgHome({ me, slug }: { me: Me; slug: string }) {
             {me.email} · {me.role.replace("_", " ")}
           </p>
         </div>
-        <button type="button" className={`${styles.button} ${styles.ghost}`} onClick={onSignOut}>
+        <button type="button" className="s1-button" onClick={onSignOut}>
           Sign out
         </button>
       </div>
       <div className={styles.actions}>
-        <Link className={styles.button} href="/">
+        <Link className="s1-button s1-button--pri" href="/">
           Open workpaper
         </Link>
       </div>
       {me.role !== "provider_admin" ? (
         <div className={styles.actions}>
-          <Link className={`${styles.button} ${styles.ghost}`} href={`/org/${slug}/tasks`}>
+          <Link className="s1-button" href={`/org/${slug}/tasks`}>
             My tasks
           </Link>
         </div>
       ) : null}
       {isAdmin ? (
         <div className={styles.actions}>
-          <Link className={styles.button} href={`/org/${slug}/admin/people?add=1`}>
+          <Link className="s1-button s1-button--pri" href={`/org/${slug}/admin/people?add=1`}>
             Add people
           </Link>
-          <Link className={`${styles.button} ${styles.ghost}`} href={`/org/${slug}/admin/people`}>
+          <Link className="s1-button" href={`/org/${slug}/admin/people`}>
             People
           </Link>
-          <Link className={`${styles.button} ${styles.ghost}`} href={`/org/${slug}/admin/users`}>
+          <Link className="s1-button" href={`/org/${slug}/admin/users`}>
             Manage users
           </Link>
-          <Link className={`${styles.button} ${styles.ghost}`} href={`/org/${slug}/admin/tasks`}>
+          <Link className="s1-button" href={`/org/${slug}/admin/tasks`}>
             Tasks
           </Link>
-          <Link className={`${styles.button} ${styles.ghost}`} href={`/org/${slug}/admin/audit-log`}>
+          <Link className="s1-button" href={`/org/${slug}/admin/audit-log`}>
             Audit log
           </Link>
         </div>
