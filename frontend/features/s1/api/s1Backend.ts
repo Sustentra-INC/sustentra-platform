@@ -1,3 +1,4 @@
+import { CATEGORY_LOCK_ERRORS } from "../utils/lockedCategories";
 import { api, ApiError, apiMaybe, apiPath } from "../../../lib/api";
 import { lastRealm, signInPath } from "../../auth/lastRealm";
 import { mapBackendDocumentToEvidenceItem, type BackendDocumentLike } from "../adapters/evidenceAdapter";
@@ -21,6 +22,17 @@ export interface PipelineRunSummary {
   warnings?: string[];
   errors?: string[];
   halt_reason?: { code: string; message: string } | null;
+  canonical_type_source?: string | null;
+  ai_routing?: {
+    canonical_type_id: string;
+    quote: string;
+    line: string;
+    reason_code: string;
+    page_number?: number | null;
+    used: boolean;
+    disagrees?: boolean;
+    review_required?: boolean;
+  } | null;
 }
 
 export interface BackendExtractionResult {
@@ -28,17 +40,36 @@ export interface BackendExtractionResult {
   document_id: string;
   canonical_type_id: string | null;
   candidate_count: number;
+  /** When this document's read was recorded (not when it was uploaded). */
+  created_at?: string | null;
   items: BackendExtractionCandidateLike[];
+  /** Claude's facility suggestion for a bill that names none (a suggestion, never a placement). */
+  facility_suggestion?: {
+    facility_id: string;
+    quote: string;
+    source: "file_name" | "line";
+    page_number?: number | null;
+    read_in_part?: string | null;
+    several?: boolean;
+    candidates?: { facility_id: string; quote: string; page_number?: number | null }[];
+  } | null;
 }
 
-interface BackendReviewDecision {
+export interface BackendReviewDecision {
   candidate_id: string;
+  /**
+   * After a re-read: the candidate this decision now applies to (its record moved), or null when it
+   * applies to no value of the latest read. Absent when it applies to its own candidate.
+   */
+  applies_to_candidate_id?: string | null;
   field_name: string;
   decision: "accepted" | "edited" | "rejected" | "needs_more_evidence";
   reviewed_value: string | number | boolean | null;
   reviewed_unit?: string | null;
   reviewer_id?: string | null;
   reviewed_at?: string | null;
+  /** Why a value was rejected (required for a rejection). */
+  reviewer_note?: string | null;
 }
 
 /**
@@ -47,6 +78,54 @@ interface BackendReviewDecision {
  * and the API scopes the data to the caller's org (SEC-001). A 401 means the
  * session ended: see `isSessionEnded` / `signInAgainPath`.
  */
+
+/**
+ * A document's extracted fields with the reviewer's latest decision on each laid over it. A rejected value, or one
+ * needing more evidence, is marked ``placementBlocked``: it is never used to place the bill (as on the backend).
+ */
+export function fieldsFromExtraction(
+  extractionResult: Pick<BackendExtractionResult, "items" | "created_at"> | null,
+  reviews: BackendReviewDecision[],
+  canonicalTypeId: string | null
+): ExtractedField[] {
+  const latestReviewByCandidate = new Map<string, BackendReviewDecision>();
+  for (const review of reviews) {
+    // A decision the re-read left on no value stays in the history only: it decides nothing here.
+    const target = review.applies_to_candidate_id === undefined ? review.candidate_id : review.applies_to_candidate_id;
+    if (target) latestReviewByCandidate.set(target, review);
+  }
+  return (
+    extractionResult?.items.map((candidate) => {
+      const field = {
+        ...mapBackendCandidateToExtractedField(candidate, canonicalTypeId),
+        ...(extractionResult.created_at ? { readAt: extractionResult.created_at } : {}),
+      };
+      const review = candidate.candidate_id ? latestReviewByCandidate.get(candidate.candidate_id) : undefined;
+      if (!review) return field;
+      const who = { reviewedBy: review.reviewer_id ?? null, reviewedAt: review.reviewed_at ?? null };
+      if (review.decision === "accepted") {
+        return { ...field, ...who, reviewStatus: "accepted" as const };
+      }
+      if (review.decision === "edited") {
+        return {
+          ...field,
+          ...who,
+          correctedUnit: review.reviewed_unit ?? null,
+          correctedValue:
+            review.reviewed_value === null || review.reviewed_value === undefined ? null : String(review.reviewed_value),
+          reviewStatus: field.value === null ? ("keyed_by_reviewer" as const) : ("corrected" as const),
+        };
+      }
+      if (review.decision === "rejected") {
+        return { ...field, ...who, reviewStatus: "rejected" as const, rejectionReason: review.reviewer_note ?? null, placementBlocked: true };
+      }
+      if (review.decision === "needs_more_evidence") {
+        return { ...field, ...who, placementBlocked: true };
+      }
+      return field;
+    }) ?? []
+  );
+}
 
 /** The signed-in user, as the workpaper needs it. */
 export interface SignedInUser {
@@ -83,38 +162,27 @@ export async function listWorkspaceEvidence(engagementId: string): Promise<{
         `/documents/${encodeURIComponent(document.document_id)}/reviews`
       );
       const canonicalTypeId = extractionResult?.canonical_type_id ?? latestRun?.canonical_type_id ?? null;
-      const latestReviewByCandidate = new Map<string, BackendReviewDecision>();
-      for (const review of reviews ?? []) {
-        latestReviewByCandidate.set(review.candidate_id, review);
-      }
 
+      const suggestion = extractionResult?.facility_suggestion;
       return {
-        evidence: mapBackendDocumentToEvidenceItem(document, latestRun),
-        fields:
-          extractionResult?.items.map((candidate) => {
-            const field = mapBackendCandidateToExtractedField(candidate, canonicalTypeId);
-            const review = candidate.candidate_id
-              ? latestReviewByCandidate.get(candidate.candidate_id)
-              : undefined;
-            if (!review) return field;
-            const who = { reviewedBy: review.reviewer_id ?? null, reviewedAt: review.reviewed_at ?? null };
-            if (review.decision === "accepted") {
-              return { ...field, ...who, reviewStatus: "accepted" as const };
-            }
-            if (review.decision === "edited") {
-              return {
-                ...field,
-                ...who,
-                correctedUnit: review.reviewed_unit ?? null,
-                correctedValue:
-                  review.reviewed_value === null || review.reviewed_value === undefined
-                    ? null
-                    : String(review.reviewed_value),
-                reviewStatus: field.value === null ? ("keyed_by_reviewer" as const) : ("corrected" as const),
-              };
-            }
-            return field;
-          }) ?? [],
+        evidence: {
+          ...mapBackendDocumentToEvidenceItem(document, latestRun),
+          ...(suggestion?.facility_id && suggestion.quote
+            ? {
+                facilitySuggestion: {
+                  facilityId: suggestion.facility_id,
+                  quote: suggestion.quote,
+                  where:
+                    suggestion.source === "file_name" ? "the file name" : suggestion.page_number ? `page ${suggestion.page_number}` : "the text",
+                  readInPart: suggestion.read_in_part ?? null,
+                  ...(suggestion.several && suggestion.candidates
+                    ? { candidates: suggestion.candidates.map((c) => ({ facility_id: c.facility_id, quote: c.quote, page: c.page_number ?? null })) }
+                    : {}),
+                },
+              }
+            : {}),
+        },
+        fields: fieldsFromExtraction(extractionResult, reviews ?? [], canonicalTypeId),
       };
     })
   );
@@ -126,6 +194,14 @@ export async function listWorkspaceEvidence(engagementId: string): Promise<{
 }
 
 /** Thrown before an upload is sent when the file is over the size limit. */
+/** The connection dropped mid-upload: nothing was stored, and trying again may work. */
+export class UploadInterruptedError extends Error {
+  constructor() {
+    super("The upload was interrupted. Check your connection and try again.");
+    this.name = "UploadInterruptedError";
+  }
+}
+
 export class FileTooLargeError extends Error {
   constructor() {
     super(UPLOAD_TOO_LARGE);
@@ -162,13 +238,20 @@ export async function uploadDocument(engagementId: string, file: File): Promise<
 export function uploadDocumentWithProgress(
   engagementId: string,
   file: File,
-  onProgress: (fraction: number) => void
+  onProgress: (fraction: number) => void,
+  /** The batch this file is uploaded in with others (see api/documentBatches.ts). */
+  batchId?: string,
+  /** A random id made once per file: sent on every attempt, so a retry after a dropped connection
+   *  gets the document already stored instead of a second copy. */
+  clientUploadId?: string
 ): Promise<BackendDocumentLike> {
   if (!isReadableUpload(file)) return Promise.reject(new UnreadableFileError(file.name));
   if (file.size > MAX_UPLOAD_BYTES) return Promise.reject(new FileTooLargeError());
   const body = new FormData();
   body.append("file", file);
   body.append("document_role", "source_evidence");
+  if (batchId) body.append("batch_id", batchId);
+  if (clientUploadId) body.append("client_upload_id", clientUploadId);
 
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
@@ -178,7 +261,7 @@ export function uploadDocumentWithProgress(
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable && event.total > 0) onProgress(event.loaded / event.total);
     };
-    xhr.onerror = () => reject(new Error("The upload was interrupted. Check your connection and try again."));
+    xhr.onerror = () => reject(new UploadInterruptedError());
     xhr.onload = () => {
       let parsed: unknown = null;
       try {
@@ -195,7 +278,8 @@ export function uploadDocumentWithProgress(
         parsed && typeof parsed === "object" && "detail" in parsed && typeof (parsed as { detail: unknown }).detail === "string"
           ? (parsed as { detail: string }).detail
           : `Request failed (${xhr.status})`;
-      reject(new ApiError(xhr.status, detail, parsed, null));
+      const retryAfter = Number(xhr.getResponseHeader("Retry-After"));
+      reject(new ApiError(xhr.status, detail, parsed, Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : null));
     };
     xhr.send(body);
   });
@@ -220,7 +304,7 @@ export async function submitFieldReview({
   reviewerNote,
 }: {
   field: Pick<ExtractedField, "reviewToken">;
-  decision: "accepted" | "edited";
+  decision: "accepted" | "edited" | "rejected";
   reviewedValue?: string | null;
   /** A corrected unit, when the reviewer changed it. */
   reviewedUnit?: string | null;
@@ -240,7 +324,7 @@ export async function submitFieldReview({
       decision,
       reviewed_value: decision === "edited" ? reviewedValue : undefined,
       reviewed_unit: decision === "edited" && reviewedUnit ? reviewedUnit : undefined,
-      reviewer_note: reviewerNote,
+      reviewer_note: reviewerNote || undefined,
     },
   });
 }
@@ -263,6 +347,12 @@ export function signInAgainPath(next = "/"): string | null {
 
 export function userFacingApiError(error: unknown): string {
   if (!(error instanceof Error)) return "Backend request failed.";
+  // A category not in scope for this engagement (locked-categories.md): the contract's meaning, nothing saved.
+  if (error instanceof ApiError && error.status === 409) {
+    const body = error.body as { detail?: unknown; code?: unknown } | null;
+    const code = [body?.code, body?.detail].find((c): c is string => typeof c === "string" && c in CATEGORY_LOCK_ERRORS);
+    if (code) return CATEGORY_LOCK_ERRORS[code];
+  }
   // 413 from the API (readable detail) or from Caddy (no body): same message.
   if (error instanceof ApiError && error.status === 413) return UPLOAD_TOO_LARGE;
   // 422 from processing = the pipeline halted on this document (see the API's halt message).

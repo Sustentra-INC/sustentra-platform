@@ -7,12 +7,62 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from .document_shape import narrative_ghg_document_type, usage_rows
 from ..reference.vocabulary_loader import (
     VocabularyLibrary,
     VocabularyVariant,
     load_default_vocabulary_library,
     load_vocabulary_library,
 )
+
+
+# --- content cues -----------------------------------------------------------------------
+# The vocabulary library's filename globs and header terms miss ordinary documents: a gas
+# bill is "Usage (CCF)" with no "gas bill" in its file name, a vehicle log is headed "Miles"
+# and "Gallons", a refrigerant invoice lists "R-134a" in a line item. Cues read units and
+# product names in the text itself and credit the canonical type that unit belongs to.
+GAS_UNIT_RE = re.compile(r"\b(?:therms?|ccf|hcf|mcf|dekatherms?|dth)\b")
+GAS_QUANTITY_RE = re.compile(
+    r"\d[\d,.]*\s*(?:therms?|ccf|hcf|mcf|dekatherms?|dth)\b|\((?:therms?|ccf|hcf|mcf|dth)\)"
+)
+CHARGE_RE = re.compile(r"\$\s?\d|amount due|total due|pay by|pay this amount|\bamount\b|\bcharges?\b|\binvoice\b")
+ELECTRICITY_RE = re.compile(r"\bk?wh\b|\bmwh\b|kilowatt|megawatt|electric")
+DISTANCE_RE = re.compile(r"\bmiles?\b|\bodometer\b|\bmileage\b|\bkilomet(?:er|re)s?\b|\bkm\b")
+FUEL_VOLUME_RE = re.compile(r"\bgallons?\b|\bgal\b|\blit(?:er|re)s?\b")
+VEHICLE_RE = re.compile(r"\bvehicles?\b|\btrucks?\b|\bvans?\b|\bpickup\b|\bfleet\b|\bdriver\b|\btractor\b")
+REFRIGERANT_RE = re.compile(
+    r"\br-?(?:11|12|22|32|123|125|134a|143a|152a|290|401a|402a|404a|407a|407c|407f|408a|410a|417a|422b|422d|427a|"
+    r"438a|448a|449a|452a|454b|507a?|508b|600a?|717|744)\b|\bhfc-?\d{3}|\bhcfc-?\d{2,3}|\brefrigerants?\b"
+)
+MASS_RE = re.compile(r"\d\s*(?:lbs?|pounds?|kg|kilograms?)\b|\bcylinders?\b|\blbs?\b")
+CUE_BONUS = 0.3
+# A company's own GHG inventory summary: a title that names it, Scope 1 and Scope 2 totals, a tonnes-CO2e unit
+# (with or without the subscript) and a reporting year. Together they are a summary document (Block 1), whatever
+# the file is called, so Methodology review can read it. A fuel or electricity bill has none of these together.
+GHG_SUMMARY_TITLE_RE = re.compile(
+    r"\b(?:ghg|greenhouse gas|emissions?|carbon)\s+(?:inventory|summary|report)\b|\binventory\s+summary\b")
+GHG_SCOPE_1_RE = re.compile(r"\bscope\s*1\b")
+GHG_SCOPE_2_RE = re.compile(r"\bscope\s*2\b")
+GHG_TONNES_RE = re.compile(
+    r"\b(?:m?t|tonnes?|(?:metric\s+)?tons?)\s?co[2\u2082]\s?-?\s?e(?:q)?\b|\b(?:tonnes?|(?:metric\s+)?tons?)\s+co[2\u2082]\b")
+GHG_YEAR_RE = re.compile(r"\b20\d{2}\b|\breporting year\b")
+# A fuel bill, delivery ticket or fuel log that happens to carry emissions columns is still activity data: bill
+# rows, or a quantity of fuel with its unit, keep the summary cue from outranking the fuel type.
+GHG_ACTIVITY_RE = re.compile(
+    r"\bamount due\b|\btotal due\b|\bbilling period\b|\bservice period\b|\baccount number\b|\binvoice\b|\bpay by\b"
+    r"|\d[\d,.]*\s*(?:gal(?:lons?)?|therms?|ccf|mcf|mmbtu|dth|litres?|liters?)\b"
+    # an activity column even when the value and its unit are split (a header row "Fuel type | Gallons | Scope 1"):
+    r"|\b(?:gallons?|litres?|liters?|therms?|ccf|mcf|kwh|mwh|mmbtu|dth|fuel type|odometer|run hours|meter reading)\b")
+# Fluorinated-gas inventory types match the word "inventory" alone; they are not bills, tickets or logs.
+FGAS_INVENTORY_TYPES = frozenset({"CT-S1-FGASINV", "CT-S1-EQUIPLEAK", "CT-S1-ELECSF6", "CT-S1-FGASPROC"})
+MAY_BE_REPORT = "may be a company GHG report \u2014 move it to Block 1 if so"
+WORKBOOK_TYPE = "CT-GHG-WORKBOOK"
+SUMMARY_PREFIX = "CT-GHG-"
+STATIONARY_TYPE = "CT-S1-FUELQTY"
+MOBILE_TYPE = "CT-S1-MOBFUEL"
+REFRIGERANT_TYPE = "CT-S1-REFRSVC"
+ELECTRICITY_TYPE = "CT-S2-ELEC"
+DISTANCE_TYPE = "CT-S1-TRANSACT"
 
 
 class ClassificationService:
@@ -83,7 +133,12 @@ class ClassificationService:
             search_text = self._build_search_text(payload)
             raw_file_name = payload.get("file_name")
             file_name = raw_file_name if isinstance(raw_file_name, str) else ""
-            scored_candidates = self._score_candidates(vocabulary_library, search_text, file_name)
+            parsed_output = payload.get("parser_output") if isinstance(payload.get("parser_output"), dict) else None
+            extracted = str(payload["extracted_text"]) if isinstance(payload.get("extracted_text"), str) else ""
+            narrative_type = narrative_ghg_document_type(parsed_output, extracted)
+            rows = usage_rows(parsed_output, extracted) if narrative_type else 0
+            scored_candidates = self._score_candidates(
+                vocabulary_library, search_text, file_name, narrative_type, rows)
 
             if not scored_candidates:
                 base_result["status"] = "unclassified"
@@ -128,6 +183,9 @@ class ClassificationService:
                     review_required = False
 
             primary = selected_candidates[0]
+            if MAY_BE_REPORT in str(primary.get("reason") or ""):
+                review_required = True
+                notes = f"The document {MAY_BE_REPORT}."
 
             base_result.update(
                 {
@@ -169,6 +227,8 @@ class ClassificationService:
         vocabulary_library: VocabularyLibrary,
         search_text: str,
         file_name: str = "",
+        narrative_type: str | None = None,
+        narrative_usage_rows: int = 0,
     ) -> list[dict[str, Any]]:
         candidates: list[dict[str, Any]] = []
 
@@ -185,6 +245,13 @@ class ClassificationService:
                 continue
 
             effective_threshold = min(variant.confidence_threshold_default, self._threshold_cap)
+            if variant.canonical_type_id.startswith(SUMMARY_PREFIX):
+                # A company-prepared summary is a claim about the whole document. A file name glob plus
+                # one generic header ("Fuel type") is not enough to make it one: a log of fuel
+                # deliveries is activity data. Without two content terms, stay below threshold.
+                content_terms = len(matched_signals["header_terms"]) + len(matched_signals["key_phrases"])
+                if content_terms < 2:
+                    confidence = min(confidence, effective_threshold - 0.01)
             candidate = {
                 "canonical_type_id": variant.canonical_type_id,
                 "variant_id": variant.variant_id,
@@ -196,6 +263,9 @@ class ClassificationService:
             }
             candidates.append(candidate)
 
+        candidates = self._apply_content_cues(vocabulary_library, search_text, candidates)
+        if narrative_type:
+            candidates = self._credit_narrative(vocabulary_library, narrative_type, candidates, narrative_usage_rows)
         candidates.sort(
             key=lambda item: (
                 -item["confidence"],
@@ -203,6 +273,112 @@ class ClassificationService:
                 item.get("variant_id") or "",
             )
         )
+        return candidates
+
+    def _apply_content_cues(
+        self,
+        vocabulary_library: VocabularyLibrary,
+        search_text: str,
+        candidates: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        """Credit the type a unit or product name belongs to; drop types the text contradicts."""
+
+        credits: dict[str, str] = {}
+        has_gas_quantity = bool(GAS_QUANTITY_RE.search(search_text)) or (
+            bool(GAS_UNIT_RE.search(search_text)) and "natural gas" in search_text
+        )
+        if has_gas_quantity and CHARGE_RE.search(search_text):
+            credits[STATIONARY_TYPE] = "cue: gas quantity (therms/CCF) with charges"
+        if DISTANCE_RE.search(search_text) and FUEL_VOLUME_RE.search(search_text) and VEHICLE_RE.search(search_text):
+            credits[MOBILE_TYPE] = "cue: vehicle distance and fuel volume"
+        if REFRIGERANT_RE.search(search_text) and MASS_RE.search(search_text):
+            credits[REFRIGERANT_TYPE] = "cue: refrigerant name with a mass or cylinders"
+        if (GHG_SUMMARY_TITLE_RE.search(search_text) and GHG_SCOPE_1_RE.search(search_text)
+                and GHG_SCOPE_2_RE.search(search_text) and GHG_TONNES_RE.search(search_text)
+                and GHG_YEAR_RE.search(search_text) and not GHG_ACTIVITY_RE.search(search_text)):
+            credits[WORKBOOK_TYPE] = "cue: GHG inventory summary (title, Scope 1 and 2, tonnes CO2e, year)"
+
+        for type_id, label in credits.items():
+            of_type = [c for c in candidates if c["canonical_type_id"] == type_id]
+            if of_type:
+                target = max(of_type, key=lambda c: c["confidence"])
+            else:
+                variants = [v for v in vocabulary_library.variants if v.canonical_type_id == type_id]
+                if not variants:
+                    continue
+                target = {
+                    "canonical_type_id": type_id,
+                    "variant_id": variants[0].variant_id,
+                    "confidence": 0.0,
+                    "threshold": min(variants[0].confidence_threshold_default, self._threshold_cap),
+                    "matched_signals": self._empty_matched_signals(),
+                    "reason": "",
+                    "review_required": True,
+                }
+                candidates.append(target)
+            target["matched_signals"]["key_phrases"].append(label)
+            target["confidence"] = round(min(target["confidence"] + CUE_BONUS, 1.0), 4)
+            target["reason"] = self._build_reason(target["matched_signals"])
+            target["review_required"] = target["confidence"] < target["threshold"]
+
+        kept: list[dict[str, Any]] = []
+        electricity_named = bool(ELECTRICITY_RE.search(search_text))
+        for candidate in candidates:
+            type_id = candidate["canonical_type_id"]
+            if type_id == ELECTRICITY_TYPE and not electricity_named and STATIONARY_TYPE in credits:
+                continue  # gas units and no kWh: not an electricity bill
+            if type_id == DISTANCE_TYPE and MOBILE_TYPE in credits:
+                # A log with fuel volume next to the distance is fuel activity (mobile combustion):
+                # the distance-only type no longer outranks it.
+                candidate["confidence"] = round(min(candidate["confidence"], candidate["threshold"] - 0.01), 4)
+                candidate["review_required"] = True
+            kept.append(candidate)
+        return kept
+
+    def _credit_narrative(
+        self,
+        vocabulary_library: VocabularyLibrary,
+        type_id: str,
+        candidates: list[dict[str, Any]],
+        usage_row_count: int = 0,
+    ) -> list[dict[str, Any]]:
+        """A company's narrative GHG document (see ``narrative_ghg_document_type``) is that summary type, but only
+        when no evidence type meets its threshold. When one does, the evidence type wins and is flagged for review:
+        a missed summary is one move into Block 1; a bill typed as a summary loses its emissions."""
+
+        from .calculation_lines import SUMMARY_TYPES
+
+        evidence = [c for c in candidates
+                    if c["canonical_type_id"] not in SUMMARY_TYPES and c["canonical_type_id"] not in FGAS_INVENTORY_TYPES
+                    and c["threshold"] is not None
+                    # a document that states a usage quantity and has any evidence signal is not outranked
+                    and (c["confidence"] >= c["threshold"] or (usage_row_count > 0 and c["confidence"] > 0))]
+        if evidence:
+            for candidate in evidence:
+                candidate["review_required"] = True
+                if MAY_BE_REPORT not in candidate["reason"]:
+                    candidate["reason"] = f"{candidate['reason']}; {MAY_BE_REPORT}".strip("; ")
+            return candidates
+        for candidate in candidates:
+            if candidate["canonical_type_id"] in FGAS_INVENTORY_TYPES:
+                candidate["confidence"] = round(min(candidate["confidence"], candidate["threshold"] - 0.01), 4)
+                candidate["review_required"] = True
+        label = "cue: company GHG document (title, mostly prose, no bill or log rows)"
+        of_type = [c for c in candidates if c["canonical_type_id"] == type_id]
+        if of_type:
+            target = max(of_type, key=lambda c: c["confidence"])
+        else:
+            variants = [v for v in vocabulary_library.variants if v.canonical_type_id == type_id]
+            if not variants:
+                return candidates
+            target = {"canonical_type_id": type_id, "variant_id": variants[0].variant_id, "confidence": 0.0,
+                      "threshold": min(variants[0].confidence_threshold_default, self._threshold_cap),
+                      "matched_signals": self._empty_matched_signals(), "reason": "", "review_required": True}
+            candidates.append(target)
+        target["matched_signals"]["key_phrases"].append(label)
+        target["confidence"] = round(min(max(target["confidence"] + CUE_BONUS, target["threshold"] + 0.15), 1.0), 4)
+        target["reason"] = self._build_reason(target["matched_signals"])
+        target["review_required"] = target["confidence"] < target["threshold"]
         return candidates
 
     def _build_search_text(self, payload: dict[str, Any]) -> str:

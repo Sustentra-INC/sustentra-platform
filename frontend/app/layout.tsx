@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { IBM_Plex_Sans } from "next/font/google";
+import { Inter } from "next/font/google";
 import type { ReactNode } from "react";
 
 import "../features/s1/styles/sustentra-tokens.css";
@@ -22,12 +22,19 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#2b2b77", // logo navy
+  themeColor: "#282870", // brand indigo
 };
 
-// The interface font: IBM Plex Sans, self-hosted by next/font and used through --font-sans
-// (sustentra-tokens.css). Plex isn't a variable font, so it loads the standard's two weights.
-const plex = IBM_Plex_Sans({ subsets: ["latin"], weight: ["400", "600"], variable: "--font-plex", display: "swap" });
+// The interface font: Inter, loaded from Google Fonts via next/font and exposed as
+// --font-inter so the --font-sans stack in sustentra-tokens.css resolves to it.
+// IBM Plex Sans files remain in ./fonts (SIL OFL 1.1, see ./fonts/OFL.txt) but are
+// no longer loaded; they can be removed in a later cleanup ticket.
+const inter = Inter({
+  subsets: ["latin"],
+  weight: ["400", "500", "600", "700"],
+  variable: "--font-inter",
+  display: "swap",
+});
 
 interface RootLayoutProps {
   children: ReactNode;
@@ -35,7 +42,7 @@ interface RootLayoutProps {
 
 export default function RootLayout({ children }: RootLayoutProps) {
   return (
-    <html lang="en" className={plex.variable}>
+    <html lang="en" className={inter.variable}>
       <body>{children}</body>
     </html>
   );

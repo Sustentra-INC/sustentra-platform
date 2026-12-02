@@ -25,7 +25,7 @@ frontend shows a string ``detail`` as it is.
 from __future__ import annotations
 
 import copy
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
@@ -164,7 +164,12 @@ def new_ask(ask_id: str, body: Mapping[str, Any], actor: Actor, at: datetime) ->
     from ``body``: who raised it, when, its state, numbers and history are the server's."""
 
     source = body.get("source") or {}
+    category = body.get("category")
     return {
+        **({"category": category} if category else {}),  # the Requests tree node (BE-5); absent: its default at read time
+        # BE-10: who the request is assigned to / tagged to; already checked by the route. Absent when none was given.
+        **({"assignees": list(body["assignees"])} if body.get("assignees") is not None else {}),
+        **({"client_contacts": list(body["client_contacts"])} if body.get("client_contacts") is not None else {}),
         "id": ask_id,
         "type": body["type"],
         "whatIsNeeded": body["whatIsNeeded"],
@@ -261,3 +266,83 @@ def resolve(
 def withdraw(ask: Mapping[str, Any], reason: str, actor: Actor, at: datetime) -> dict[str, Any]:
     _check(ask, "withdraw")
     return _appended(ask, _event("withdrawn", actor, at, reason), state=WITHDRAWN, withdrawReason=reason)
+
+
+# --- the thread under a request (BE-6) ----------------------------------------------------------
+AWAITING_CLIENT = "awaiting_client"
+AWAITING_REVIEW = "awaiting_review"
+CLOSED = "closed"
+DRAFT = "draft"
+STATUSES = (DRAFT, AWAITING_CLIENT, AWAITING_REVIEW, CLOSED)
+TEAM = "team"
+CLIENT = "client"
+AUTHOR_KINDS = (TEAM, CLIENT)
+
+
+def derive_status(state: Any, last_reply_kind: str | None) -> str:
+    """What the list shows for a request, from its state and who wrote the latest reply that is not deleted:
+
+        state                  latest reply   status
+        resolved / withdrawn   any            closed
+        not_yet_sent           any            draft
+        requested              none / team    awaiting_client
+        requested              client         awaiting_review
+
+    The ask's own state machine is unchanged: a reply never moves it, so a client reply on a resolved request is
+    shown in its thread and the request stays closed (the team follows up with the existing follow-up rule). A state
+    this version does not know counts as closed: nothing can be done with it."""
+
+    if state == NOT_YET_SENT:
+        return DRAFT
+    if state == REQUESTED:
+        return AWAITING_REVIEW if last_reply_kind == CLIENT else AWAITING_CLIENT
+    return CLOSED
+
+
+@dataclass(frozen=True)
+class Activity:
+    """The replies under one request, as the list needs them."""
+
+    reply_count: int = 0  # replies that are not deleted
+    file_count: int = 0  # files of those replies
+    last_reply_kind: str | None = None  # author_kind of the latest of them
+    last_reply_at: str | None = None  # its time, in ``stamp`` format
+    has_new_client_file: bool = False  # the latest client reply has a file and no team reply came after it
+
+
+NO_ACTIVITY = Activity()
+
+
+def summarize_replies(replies: Iterable[Mapping[str, Any]]) -> Activity:
+    """The activity of one request from its replies that are not deleted, each ``{author_kind, created_at (datetime),
+    file_count}`` (any order)."""
+
+    ordered = sorted(replies, key=lambda r: r["created_at"])
+    if not ordered:
+        return NO_ACTIVITY
+    last = ordered[-1]
+    client = [r for r in ordered if r["author_kind"] == CLIENT]
+    new_file = False
+    if client:
+        latest_client = client[-1]
+        new_file = latest_client["file_count"] > 0 and not any(
+            r["author_kind"] == TEAM and r["created_at"] > latest_client["created_at"] for r in ordered
+        )
+    return Activity(
+        reply_count=len(ordered),
+        file_count=sum(int(r["file_count"]) for r in ordered),
+        last_reply_kind=last["author_kind"],
+        last_reply_at=stamp(last["created_at"]),
+        has_new_client_file=new_file,
+    )
+
+
+def last_activity_at(ask: Mapping[str, Any], activity: Activity) -> str | None:
+    """The latest of the ask's own history (raised, sent, resolved...) and its latest reply, as ``stamp`` strings (they
+    sort as times)."""
+
+    history = ask.get("history")
+    times = [e.get("at") for e in history if isinstance(e, Mapping)] if isinstance(history, list) else []
+    times += [ask.get("raisedAt"), activity.last_reply_at]
+    found = [t for t in times if isinstance(t, str) and t]
+    return max(found) if found else None

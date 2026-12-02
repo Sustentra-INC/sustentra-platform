@@ -39,8 +39,11 @@ def _as_uuid(value: str) -> uuid.UUID | None:
 
 
 async def list_engagements(
-    db: AsyncSession, *, include_archived: bool = False, org_id: uuid.UUID | None = None
+    db: AsyncSession, *, include_archived: bool = False, org_id: uuid.UUID | None = None,
+    member_user_id: uuid.UUID | None = None,
 ) -> list[dict[str, Any]]:
+    """``member_user_id``: only engagements where that user has a live membership (BE-9)."""
+
     where = ["TRUE"]
     params: dict[str, Any] = {}
     if not include_archived:
@@ -48,6 +51,10 @@ async def list_engagements(
     if org_id is not None:
         where.append("org_id = :org_id")
         params["org_id"] = org_id
+    if member_user_id is not None:
+        where.append("EXISTS (SELECT 1 FROM engagement_members m WHERE m.engagement_id = engagements.id "
+                     "AND m.user_id = :member_user_id AND m.access = 'member' AND m.removed_at IS NULL)")
+        params["member_user_id"] = member_user_id
     rows = await db.execute(
         text(f"SELECT {_COLUMNS} FROM engagements WHERE {' AND '.join(where)} ORDER BY updated_at DESC, id"),
         params,
@@ -63,6 +70,20 @@ async def get_engagement(db: AsyncSession, engagement_id: str) -> dict[str, Any]
         await db.execute(text(f"SELECT {_COLUMNS} FROM engagements WHERE id = :id"), {"id": key})
     ).mappings().first()
     return _row(row) if row else None
+
+
+async def lock_engagement(db: AsyncSession, engagement_id: str) -> dict[str, Any] | None:
+    """The engagement, read again after taking its row lock (held until the transaction ends).
+    Everything that changes the engagement's lines or its documents' placements takes this lock
+    first, so two writers run one after the other and each reads what the other saved."""
+
+    key = _as_uuid(engagement_id)
+    if key is None:
+        return None
+    # NO KEY UPDATE, not UPDATE: it still makes writers take turns, but it does not block the inserts that
+    # reference this row (a workpaper item takes a KEY SHARE lock on its engagement), which would deadlock.
+    await db.execute(text("SELECT 1 FROM engagements WHERE id = :id FOR NO KEY UPDATE"), {"id": key})
+    return await get_engagement(db, engagement_id)
 
 
 async def create_engagement(
@@ -96,6 +117,19 @@ async def create_engagement(
                 "settings": json.dumps(settings),
                 "created_by": created_by,
             },
+        )
+    ).mappings().one()
+    return _row(row)
+
+
+async def set_settings_only(db: AsyncSession, engagement_id: uuid.UUID, settings: dict[str, Any]) -> dict[str, Any]:
+    """Replace the settings and leave ``updated_at`` alone: for settings that nothing the Evidence page is built from
+    reads (the Requests tree's categories), so the Evidence cache stamp stays the same. The caller holds the row lock."""
+
+    row = (
+        await db.execute(
+            text(f"UPDATE engagements SET settings = CAST(:settings AS jsonb) WHERE id = :id RETURNING {_COLUMNS}"),
+            {"id": engagement_id, "settings": json.dumps(settings)},
         )
     ).mappings().one()
     return _row(row)

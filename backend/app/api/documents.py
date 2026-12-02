@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import logging
+import uuid
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
@@ -20,9 +23,19 @@ from backend.app.api.s1_access import (
 from backend.app.core.auth import CurrentUser
 from backend.app.core.config import get_settings
 from backend.app.core.security import upload_too_large_detail
+from backend.app.repositories.document_chunk_repository import DocumentChunkRepository
 from backend.app.repositories.processing_run_repository import ProcessingRunRepository
-from backend.app.services.document_content_service import UnreadableContent, UnsupportedContent, document_content
-from backend.app.services.document_file_types import served_type
+from backend.app.services import document_audit
+from backend.app.services.document_content_service import (
+    FocusError,
+    UnreadableContent,
+    UnsupportedContent,
+    document_content,
+    document_content_at,
+)
+from backend.app.services import file_renderer as renderer
+from backend.app.services.ai_read_progress import summary as ai_read_summary
+from backend.app.services.reviewed_evidence import mark_reread_items, reviews_for_latest_type
 from backend.app.services.document_processing_service import (
     STILL_READING_MESSAGE,
     DocumentProcessingService,
@@ -31,11 +44,15 @@ from backend.app.services.document_processing_service import (
     RunParams,
 )
 from backend.app.services.document_upload_service import DocumentUploadService
+from backend.app.services.halt_text import plain_halt, plain_note, plain_pipeline_result
 from backend.app.services.local_storage_service import LocalStorageService
 from backend.app.services.parser_service import IMAGE_EXTENSIONS, ParserService
 from backend.app.services.pipeline_orchestration_service import PipelineOrchestrationService
 
 logger = logging.getLogger("sustentra.processing")
+READ_FAILED_DETAIL = "This document could not be read. Try uploading the file again."
+# Halts whose own sentence is already plain and specific; the 422 keeps it (see failed_run_error).
+CURATED_HALT_CODES = frozenset({"password_protected", "document_too_long"})
 
 router = APIRouter(prefix="/v1", tags=["documents"])
 
@@ -44,6 +61,8 @@ _pipeline_service = PipelineOrchestrationService()
 _storage_service = _upload_service.storage_service
 # The processing-run queue (migration 0015). It lives in Postgres whatever S1_STORE is.
 _run_repository: Any = ProcessingRunRepository()
+# The page chunks of the runs of large PDFs (migration 0018), read for the status of a run.
+_chunk_repository: Any = DocumentChunkRepository()
 
 
 def current_upload_service() -> DocumentUploadService:
@@ -58,15 +77,20 @@ def current_run_repository() -> Any:
     return _run_repository
 
 
+def current_chunk_repository() -> Any:
+    return _chunk_repository
+
+
 def configure_services(
     upload_service: DocumentUploadService | None = None,
     pipeline_service: PipelineOrchestrationService | None = None,
     storage_service: LocalStorageService | None = None,
     run_repository: Any | None = None,
+    chunk_repository: Any | None = None,
 ) -> None:
     """Swap module-level services for tests and local wiring."""
 
-    global _upload_service, _pipeline_service, _storage_service, _run_repository
+    global _upload_service, _pipeline_service, _storage_service, _run_repository, _chunk_repository
     if upload_service is not None:
         _upload_service = upload_service
         if storage_service is None:
@@ -77,6 +101,8 @@ def configure_services(
         _storage_service = storage_service
     if run_repository is not None:
         _run_repository = run_repository
+    if chunk_repository is not None:
+        _chunk_repository = chunk_repository
 
 
 def processing_service() -> DocumentProcessingService:
@@ -94,7 +120,8 @@ class CreateDocumentRequest(BaseModel):
     # Ignored: the uploader is the signed-in user (SEC-001). Kept for older clients.
     uploaded_by: str | None = None
     evidence_id: str | None = None
-    processing_status: str = "queued"
+    # Ignored: a new document always starts queued; the pipeline sets the status. Kept for older clients.
+    processing_status: str | None = None
 
 
 class ProcessUploadedDocumentRequest(BaseModel):
@@ -121,14 +148,14 @@ UPLOAD_IMAGE_TYPES = frozenset({"image/png", "image/jpeg", "image/tiff"})
 NOT_YET_READ_EXTENSIONS = frozenset({".msg"})
 
 
-def _unreadable_upload_detail(file_name: str) -> str:
+def unreadable_upload_detail(file_name: str) -> str:
     return (
         f"{file_name} can't be read here. Upload a PDF, Word (.docx), Excel (.xls or .xlsx), CSV or text file, "
         "an email (.eml), or a scan or photo (PNG, JPG or TIFF)."
     )
 
 
-def _is_readable_upload(file_name: str, mime_type: str | None) -> bool:
+def is_readable_upload(file_name: str, mime_type: str | None) -> bool:
     # Same detection the parser runs (extension first, then mime type), narrowed for images
     # to the formats the readers open.
     path = Path(file_name)
@@ -146,31 +173,41 @@ def _is_readable_upload(file_name: str, mime_type: str | None) -> bool:
 def _require_readable(file_name: str, mime_type: str | None) -> None:
     # A file no reader can open is refused before anything is stored, so it never becomes
     # blocked evidence.
-    if not _is_readable_upload(file_name, mime_type):
-        raise HTTPException(status_code=415, detail=_unreadable_upload_detail(file_name))
+    if not is_readable_upload(file_name, mime_type):
+        raise HTTPException(status_code=415, detail=unreadable_upload_detail(file_name))
 
 
-def _require_evidence_slot(evidence_id: str | None, user: CurrentUser) -> None:
-    # A client-supplied evidence id attaches the document to EXISTING evidence of the
-    # caller's org; anything else (unknown, or another org's) looks like it does not
-    # exist. Without one, the server generates a fresh id.
-    if evidence_id and not evidence_owned_by_caller(evidence_id, user):
+def _require_evidence_slot(evidence_id: str | None, user: CurrentUser, engagement_id: str) -> None:
+    # A client-supplied evidence id attaches the document to EXISTING evidence of this
+    # engagement; anything else (unknown, another org's, or another engagement's) looks like
+    # it does not exist. Without one, the server generates a fresh id.
+    if evidence_id and not evidence_owned_by_caller(evidence_id, user, engagement_id):
         raise HTTPException(status_code=404, detail="Evidence not found.")
+
+
+def _require_attachable_file(storage_uri: str, org_id: str, engagement_id: str) -> None:
+    """The metadata route may only name a file stored for THIS engagement of the caller's organization,
+    and that exists. Anything else (another engagement's file, another org's, a made-up path)
+    looks like it does not exist: a file's address must never be enough to read it from another
+    engagement's wall."""
+
+    if not _storage_service.is_in_engagement(storage_uri, org_id, engagement_id) or not _storage_service.exists(storage_uri):
+        raise HTTPException(status_code=404, detail="File not found.")
 
 
 @router.post("/engagements/{engagement_id}/documents")
 def create_document(
     engagement_id: str,
     payload: CreateDocumentRequest,
+    request: Request,
     user: CurrentUser = Depends(s1_writer),
     engagement: dict = Depends(require_open_engagement),
 ) -> dict:
     org_id = org_of(user)
-    _require_evidence_slot(payload.evidence_id, user)
-    if not _storage_service.is_owned_by(payload.storage_uri, org_id):
-        raise HTTPException(status_code=400, detail="storage_uri must point to a file uploaded by your organization.")
+    _require_evidence_slot(payload.evidence_id, user, engagement_id)
+    _require_attachable_file(payload.storage_uri, org_id, engagement_id)
     try:
-        return _upload_service.create_document_metadata(
+        created = _upload_service.create_document_metadata(
             engagement_id=engagement_id,
             file_name=payload.file_name,
             mime_type=payload.mime_type,
@@ -179,14 +216,15 @@ def create_document(
             uploaded_by=_uploader(user),
             evidence_id=payload.evidence_id,
             document_type=payload.document_type,
-            processing_status=payload.processing_status,
             org_id=org_id,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    document_audit.record(document_audit.DOCUMENT_UPLOADED, request, user, created, via="metadata")
+    return created
 
 
-def _queue_first_read(document: dict, user: CurrentUser) -> dict:
+def _queue_first_read(document: dict, user: CurrentUser, request: Request | None = None) -> dict:
     """Queued mode: the upload asks for the first read and answers at once with the queued run.
     If the run can't be queued, the upload still succeeds and the client asks for the read."""
     from backend.app.api.processing_runs import run_view  # processing_runs imports this module
@@ -197,6 +235,7 @@ def _queue_first_read(document: dict, user: CurrentUser) -> dict:
                                        requested_by=_uploader(user), params=RunParams())
         if created:
             service.mark_queued(run)
+            document_audit.record(document_audit.DOCUMENT_READ_REQUESTED, request, user, document, via="upload")
         view = run_view(run)
     except Exception as exc:
         # The type only, never the text or a traceback: SQL errors carry their parameters (the uploader's email).
@@ -208,6 +247,91 @@ def _queue_first_read(document: dict, user: CurrentUser) -> dict:
     return {**document, "processing_status": "queued", "processing_run": view}
 
 
+def _valid_client_upload_id(value: str | None) -> str | None:
+    """The browser's per-file upload id, normalized; a value that is not a UUID is a 422."""
+
+    if value is None or value == "":
+        return None
+    try:
+        return str(uuid.UUID(value.strip()))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="client_upload_id must be a UUID.") from exc
+
+
+def _answer_repeated_upload(document: dict, user: CurrentUser, request: Request | None = None) -> dict:
+    """The answer for an upload id that already stored a document: that document, not a second copy.
+    A read already asked for (any state) comes with it, so the client does not ask again; a document
+    whose first attempt stopped before its read was asked for gets it now (asking is idempotent while
+    a read is active). Whatever state the document is in since (withdrawn, duplicate), it is returned
+    as it is: the same upload id is the same upload."""
+
+    run = next(
+        (r for r in current_run_repository().latest_per_document(str(document["engagement_id"]))
+         if r.document_id == document["document_id"]),
+        None,
+    )
+    if run is not None:
+        from backend.app.api.processing_runs import run_view  # it imports this module
+
+        return {**document, "processing_run": run_view(run)}
+    return _queue_first_read(document, user, request) if get_settings().s1_processing == "queued" else document
+
+
+class ExistingUpload:
+    """``store_upload`` found the document an upload id already stored: ``answer`` is what the route returns."""
+
+    def __init__(self, answer: dict, document: dict) -> None:
+        self.answer = answer
+        self.document = document
+
+
+def store_upload(*, engagement_id: str, file_name: str, content: bytes, mime_type: str, document_role: str,
+                 user: CurrentUser, evidence_id: str | None = None, document_type: str | None = None,
+                 batch_id: str | None = None, client_upload_id: str | None = None,
+                 request: Request | None = None) -> dict | ExistingUpload:
+    """Store one checked file as a document of the engagement: the one place an upload becomes a document, shared by
+    the upload route and by the files saved from request replies (BE-7). The caller has checked the engagement, the
+    file's name, type, size and bytes. With an upload id, look-up and store happen under one lock (Postgres: an
+    advisory lock, so it holds across server processes), so a retry that arrives while the first attempt is still
+    being stored waits for it and then gets that document (``ExistingUpload``). Runs synchronously."""
+
+    org_id = org_of(user)
+    guard = (
+        _upload_service.upload_guard(org_id=org_id, engagement_id=engagement_id, client_upload_id=client_upload_id)
+        if client_upload_id
+        else nullcontext()
+    )
+    with guard:
+        if client_upload_id:
+            existing = _upload_service.find_by_client_upload_id(
+                engagement_id=engagement_id, org_id=org_id, client_upload_id=client_upload_id
+            )
+            if existing is not None:
+                return ExistingUpload(_answer_repeated_upload(existing, user, request), existing)
+        document = _upload_service.upload_document(
+            engagement_id=engagement_id,
+            file_name=file_name,
+            content=content,
+            mime_type=mime_type,
+            document_role=document_role,
+            uploaded_by=_uploader(user),
+            evidence_id=evidence_id,
+            document_type=document_type,
+            org_id=org_id,
+            batch_id=batch_id or None,
+            client_upload_id=client_upload_id,
+        )
+    document_audit.record(document_audit.DOCUMENT_UPLOADED, request, user, document, via="upload")
+    return document
+
+
+def first_read_of(document: dict, user: CurrentUser, request: Request | None = None) -> dict:
+    """What an upload answers once the document is stored: the document with its first read asked for (queued mode),
+    or as it is (inline mode: the client asks for the read)."""
+
+    return _queue_first_read(document, user, request) if get_settings().s1_processing == "queued" else document
+
+
 @router.post("/engagements/{engagement_id}/documents/upload")
 async def upload_document(
     request: Request,
@@ -217,11 +341,17 @@ async def upload_document(
     uploaded_by: str | None = Form(None),  # ignored: the signed-in user uploads (SEC-001)
     evidence_id: str | None = Form(None),
     document_type: str | None = Form(None),
+    batch_id: str | None = Form(None),
+    client_upload_id: str | None = Form(None),
     user: CurrentUser = Depends(s1_writer),
     engagement: dict = Depends(require_open_engagement),
 ) -> dict:
-    org_id = org_of(user)
-    _require_evidence_slot(evidence_id, user)
+    upload_id = _valid_client_upload_id(client_upload_id)
+    _require_evidence_slot(evidence_id, user, engagement_id)
+    if batch_id:  # one of several files uploaded together: the batch must be this engagement's
+        from backend.app.api.document_batches import require_batch  # it imports this module
+
+        require_batch(batch_id, engagement_id, user)
     if not file.filename:
         raise HTTPException(status_code=400, detail="Uploaded file name is required.")
     mime_type = file.content_type or "application/octet-stream"
@@ -233,33 +363,49 @@ async def upload_document(
         content = await file.read()
         if len(content) > max_bytes:
             raise HTTPException(status_code=413, detail=upload_too_large_detail(max_bytes))
-        document = _upload_service.upload_document(
-            engagement_id=engagement_id,
-            file_name=file.filename,
-            content=content,
-            mime_type=mime_type,
-            document_role=document_role,
-            uploaded_by=_uploader(user),
-            evidence_id=evidence_id,
-            document_type=document_type,
-            org_id=org_id,
-        )
+        stored = await run_in_threadpool(
+            store_upload, engagement_id=engagement_id, file_name=file.filename, content=content,
+            mime_type=mime_type, document_role=document_role, user=user, evidence_id=evidence_id,
+            document_type=document_type, batch_id=batch_id, client_upload_id=upload_id, request=request)
+        if isinstance(stored, ExistingUpload):
+            return stored.answer
+        document = stored
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return _queue_first_read(document, user) if get_settings().s1_processing == "queued" else document
+    return await run_in_threadpool(first_read_of, document, user, request)
+
+
+def with_ai_read(documents: list[dict]) -> list[dict]:
+    """Each document with ``ai_read`` (``ai_read_progress.summary``) when Sustentra's AI kept progress reading it in
+    parts across reader passes. Additive; never raises: a progress store that cannot be read leaves the field out."""
+
+    store = getattr(_pipeline_service, "progress_store", None)
+    ids = [str(d.get("document_id")) for d in documents if d.get("document_id")]
+    if store is None or not ids:
+        return documents
+    try:
+        grouped = store.summaries_by_documents(ids)
+    except Exception as exc:
+        logger.warning("ai_read_progress_unavailable", extra={"error_type": type(exc).__name__})
+        return documents
+    out: list[dict] = []
+    for document in documents:
+        view = ai_read_summary(grouped.get(str(document.get("document_id")), []))
+        out.append({**document, "ai_read": view} if view is not None else document)
+    return out
 
 
 @router.get("/engagements/{engagement_id}/documents")
 def list_documents(engagement_id: str, user: CurrentUser = Depends(s1_reader)) -> dict:
     return {
         "engagement_id": engagement_id,
-        "items": visible(_upload_service.list_documents(engagement_id), user),
+        "items": with_ai_read(visible(_upload_service.list_documents(engagement_id), user)),
     }
 
 
 @router.get("/documents/{document_id}")
 def get_document(document_id: str, user: CurrentUser = Depends(s1_reader)) -> dict:
-    return require_visible(_upload_service.get_document(document_id), user, "Document not found.")
+    return with_ai_read([require_visible(_upload_service.get_document(document_id), user, "Document not found.")])[0]
 
 
 @router.get("/documents/{document_id}/extraction-result/latest")
@@ -272,6 +418,12 @@ def latest_extraction_result(document_id: str, user: CurrentUser = Depends(s1_re
     if not results:
         raise HTTPException(status_code=404, detail="Extraction result not found.")
     latest = results[-1]
+    from backend.app.api.reviews import current_service as review_service
+
+    # A re-read can leave an earlier decision on a value it no longer fits: those items say so.
+    items = mark_reread_items(
+        latest.get("items") or [],
+        reviews_for_latest_type(results, visible(review_service().list_by_document(document_id), user)))
     return {
         "evidence_id": latest.get("evidence_id"),
         "document_id": latest.get("document_id"),
@@ -279,26 +431,14 @@ def latest_extraction_result(document_id: str, user: CurrentUser = Depends(s1_re
         "canonical_type_id": latest.get("canonical_type_id"),
         "status": latest.get("status"),
         "candidate_count": latest.get("candidate_count", 0),
-        "items": latest.get("items") or [],
+        "items": items,
         "created_at": latest.get("created_at"),
+        # Claude's facility suggestion for a bill that names none (a suggestion, not a placement); absent otherwise
+        **({"facility_suggestion": latest["facility_suggestion"]} if latest.get("facility_suggestion") else {}),
     }
 
 
-# Served-file headers (S1-BE-001). The API's own CSP/X-Frame-Options win over the
-# proxy defaults (deploy/Caddyfile sets them with `?`), so only the preview can be
-# framed, and only by the app itself.
-_NO_STORE = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"}
-_DOWNLOAD_HEADERS = {
-    **_NO_STORE,
-    "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'; sandbox",
-    "X-Frame-Options": "DENY",
-}
-_PREVIEW_HEADERS = {**_NO_STORE, "X-Frame-Options": "SAMEORIGIN"}
-# Chrome refuses to render a PDF under a `sandbox` CSP; images get the full lockdown.
-_PREVIEW_CSP = {
-    "application/pdf": "frame-ancestors 'self'",
-    "image": "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'self'; sandbox",
-}
+_NO_STORE = renderer.NO_STORE
 
 
 def _stored_file(document_id: str, user: CurrentUser) -> tuple[dict, Path]:
@@ -321,50 +461,34 @@ def _stored_file(document_id: str, user: CurrentUser) -> tuple[dict, Path]:
     return document, path
 
 
-def _download_name(document: dict, path: Path) -> str:
-    name = str(document.get("file_name") or path.name)
-    return "".join(ch for ch in name if ch.isprintable()) or path.name
+# The renderer (services/file_renderer.py) serves documents and request-reply files alike; these are the documents' words.
+_RENDER_MESSAGES = {
+    renderer.NOT_PREVIEWABLE: "Preview is not available for this file type.",
+    renderer.NO_PAGES: "Pages are not available for this file type.",
+    renderer.PAGE_NOT_FOUND: "Page not found.",
+    renderer.PDF_UNREADABLE: "This PDF could not be opened.",
+    renderer.PAGE_UNRENDERABLE: "This PDF page could not be rendered.",
+}
+
+
+def _render_failed(exc: renderer.RenderError) -> HTTPException:
+    return HTTPException(status_code=exc.status, detail=_RENDER_MESSAGES[exc.reason])
 
 
 @router.get("/documents/{document_id}/download")
-def download_document(document_id: str, user: CurrentUser = Depends(s1_reader)) -> FileResponse:
+def download_document(document_id: str, request: Request, user: CurrentUser = Depends(s1_reader)) -> FileResponse:
     document, path = _stored_file(document_id, user)
-    return FileResponse(
-        path,
-        media_type=served_type(path, document.get("file_name")).media_type,
-        filename=_download_name(document, path),
-        content_disposition_type="attachment",
-        headers=_DOWNLOAD_HEADERS,
-    )
+    document_audit.record(document_audit.DOCUMENT_DOWNLOADED, request, user, document)
+    return renderer.download_response(path, document.get("file_name") or path.name)
 
 
 @router.get("/documents/{document_id}/preview")
 def preview_document(document_id: str, user: CurrentUser = Depends(s1_reader)) -> FileResponse:
     document, path = _stored_file(document_id, user)
-    kind = served_type(path, document.get("file_name"))
-    if not kind.previewable:
-        raise HTTPException(status_code=415, detail="Preview is not available for this file type.")
-    csp = _PREVIEW_CSP["application/pdf" if kind.media_type == "application/pdf" else "image"]
-    return FileResponse(
-        path,
-        media_type=kind.media_type,
-        filename=_download_name(document, path),
-        content_disposition_type="inline",
-        headers={**_PREVIEW_HEADERS, "Content-Security-Policy": csp},
-    )
-
-
-# Page images: the source pane shows a PDF page as a picture so the extracted value can be
-# outlined on it (a framed PDF cannot be drawn over). Images are served at their own size.
-_PAGE_ZOOM = 2.0  # about 144 dpi: sharp text without a heavy image
-_MAX_PAGES = 500
-
-
-def _pdf_page_count(path: Path) -> int:
-    import fitz  # PyMuPDF, already the PDF parser
-
-    with fitz.open(path) as pdf:
-        return int(pdf.page_count)
+    try:
+        return renderer.preview_response(path, document.get("file_name"))
+    except renderer.RenderError as exc:
+        raise _render_failed(exc) from exc
 
 
 @router.get("/documents/{document_id}/pages")
@@ -372,15 +496,10 @@ def document_pages(document_id: str, user: CurrentUser = Depends(s1_reader)) -> 
     """How many pages the source pane can show (an image is one page)."""
 
     document, path = _stored_file(document_id, user)
-    kind = served_type(path, document.get("file_name"))
-    if kind.media_type == "application/pdf":
-        try:
-            return {"pages": min(_pdf_page_count(path), _MAX_PAGES), "kind": "pdf"}
-        except Exception as exc:  # unreadable PDF: the pane falls back to the snippet
-            raise HTTPException(status_code=422, detail="This PDF could not be opened.") from exc
-    if kind.previewable:
-        return {"pages": 1, "kind": "image"}
-    raise HTTPException(status_code=415, detail="Pages are not available for this file type.")
+    try:
+        return renderer.pages(path, document.get("file_name"))
+    except renderer.RenderError as exc:
+        raise _render_failed(exc) from exc
 
 
 @router.get("/documents/{document_id}/pages/{page}/image")
@@ -388,35 +507,29 @@ def document_page_image(document_id: str, page: int, user: CurrentUser = Depends
     """One page as a PNG (PDF), or the uploaded image itself (page 1)."""
 
     document, path = _stored_file(document_id, user)
-    kind = served_type(path, document.get("file_name"))
-    headers = {**_NO_STORE, "Content-Security-Policy": _PREVIEW_CSP["image"]}
-    if kind.media_type != "application/pdf":
-        if not kind.previewable or page != 1:
-            raise HTTPException(status_code=404, detail="Page not found.")
-        return FileResponse(path, media_type=kind.media_type, headers=headers)
-    import fitz
-
     try:
-        with fitz.open(path) as pdf:
-            if page < 1 or page > min(pdf.page_count, _MAX_PAGES):
-                raise HTTPException(status_code=404, detail="Page not found.")
-            pixmap = pdf[page - 1].get_pixmap(matrix=fitz.Matrix(_PAGE_ZOOM, _PAGE_ZOOM), alpha=False)
-            png = pixmap.tobytes("png")
-    except HTTPException:
-        raise
-    except Exception as exc:
-        raise HTTPException(status_code=422, detail="This PDF page could not be rendered.") from exc
-    return Response(content=png, media_type="image/png", headers=headers)
+        return renderer.page_image_response(path, document.get("file_name"), page)
+    except renderer.RenderError as exc:
+        raise _render_failed(exc) from exc
 
 
 @router.get("/documents/{document_id}/content")
-def document_content_view(document_id: str, response: Response, user: CurrentUser = Depends(s1_reader)) -> dict:
+def document_content_view(document_id: str, response: Response, sheet: str | None = None,
+                          cell: str | None = None, user: CurrentUser = Depends(s1_reader)) -> dict:
     """A spreadsheet, CSV or Word/text file's content (sheets or lines), so the source pane
-    can show where a value was read: these files have no page to outline it on."""
+    can show where a value was read: these files have no page to outline it on.
+
+    With ``sheet`` (exact name) and optionally ``cell`` (A1), a workbook opens at that cell: only
+    that sheet, a bounded window of rows around the cell, and ``focus`` marking the cell."""
 
     document, path = _stored_file(document_id, user)
     try:
-        content = document_content(path, document.get("mime_type"))
+        if sheet is None and cell is None:
+            content = document_content(path, document.get("mime_type"))
+        else:
+            content = document_content_at(path, document.get("mime_type"), sheet, cell)
+    except FocusError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.code) from exc
     except UnsupportedContent as exc:
         raise HTTPException(status_code=415, detail=str(exc)) from exc
     except UnreadableContent as exc:
@@ -440,8 +553,17 @@ def failed_run_error(run: dict) -> HTTPException:
 
     halt = run.get("halt_reason") or {}
     if halt.get("message"):
-        return HTTPException(status_code=422, detail=str(halt["message"]))
-    return HTTPException(status_code=500, detail=run.get("errors") or ["Pipeline run failed."])
+        # The pipeline's own sentence (type ids, scores, parser output) stays in the run record;
+        # the client gets the plain sentence for the halt's code.
+        code = halt.get("code")
+        if code in CURATED_HALT_CODES:
+            # Written for the person to act on, with no ids or scores (an encrypted email and an
+            # encrypted workbook each say what to ask the client for; a long file says its page counts).
+            return HTTPException(status_code=422, detail=str(halt["message"]))
+        return HTTPException(status_code=422, detail=plain_halt(code, str(halt["message"])) or READ_FAILED_DETAIL)
+    # The raw error text (an exception's words) stays in the stored run and the logs.
+    errors = [plain_note(item) for item in run.get("errors") or []]
+    return HTTPException(status_code=500, detail=errors or ["Pipeline run failed."])
 
 
 def processable_document(document_id: str, user: CurrentUser) -> dict:
@@ -459,8 +581,8 @@ def outcome_response(outcome: Outcome) -> dict:
     """What POST .../pipeline/process has always answered for a read: the pipeline's result,
     or 400 (refused input), 404 (document gone), 422 (a halt) and 500 (anything else)."""
 
-    if outcome.status == "completed":
-        return outcome.result
+    if outcome.status in ("completed", "continue"):  # inline never continues: the read is as far as it got
+        return plain_pipeline_result(outcome.result)
     if outcome.error_code == "invalid_request":
         raise HTTPException(status_code=400, detail=outcome.detail or outcome.error)
     if outcome.error_code == "document_missing":
@@ -476,6 +598,7 @@ def outcome_response(outcome: Outcome) -> dict:
 def process_uploaded_document(
     document_id: str,
     payload: ProcessUploadedDocumentRequest,
+    request: Request,
     user: CurrentUser = Depends(s1_writer),
 ) -> dict:
     """Read the document now and answer with the pipeline's result. Kept for local tools and
@@ -495,6 +618,8 @@ def process_uploaded_document(
                                         params=params)
     except RunConflict as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if _created:
+        document_audit.record(document_audit.DOCUMENT_READ_REQUESTED, request, user, document, via="process")
     _run, outcome = service.run_inline(run)
     if outcome is None:  # another request (or the reader) is reading it right now
         raise HTTPException(status_code=409, detail=STILL_READING_MESSAGE)

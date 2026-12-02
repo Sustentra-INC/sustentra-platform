@@ -43,7 +43,7 @@ export function ConfirmByTyping({
           </label>
           <input
             id="confirm-phrase"
-            className={styles.input}
+            className="s1-input"
             value={value}
             onChange={(e) => setValue(e.target.value)}
             autoFocus
@@ -53,13 +53,13 @@ export function ConfirmByTyping({
         <div className={styles.actions}>
           <button
             type="button"
-            className={`${styles.button} ${danger ? styles.danger : ""}`}
+            className={`s1-button ${danger ? "s1-button--danger" : "s1-button--pri"}`}
             disabled={!matches}
             onClick={onConfirm}
           >
             {confirmLabel}
           </button>
-          <button type="button" className={`${styles.button} ${styles.ghost}`} onClick={onCancel}>
+          <button type="button" className="s1-button" onClick={onCancel}>
             Cancel
           </button>
         </div>

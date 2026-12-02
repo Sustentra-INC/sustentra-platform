@@ -10,14 +10,77 @@ called.
 from __future__ import annotations
 
 import copy
+import logging
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Callable
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from backend.app.domain.review import ReviewDecision
 from backend.app.repositories.review_repository import InMemoryReviewDecisionRepository
+from backend.app.services.review_bulk_service import INVALID
+
+logger = logging.getLogger("sustentra.review_audit")
 
 VALID_DECISIONS = {"accepted", "rejected", "edited", "needs_more_evidence"}
+
+# One audit event per decision written through the API. The Activity log screen labels these.
+AUDIT_EVENT_TYPES = {
+    "accepted": "review_value_accepted",
+    "edited": "review_value_edited",
+    "rejected": "review_value_rejected",
+    "needs_more_evidence": "review_value_more_evidence_requested",
+}
+
+
+class CountChanged(Exception):
+    """accept-all was asked for a number of values and the document holds another number now."""
+
+    def __init__(self, current: int) -> None:
+        super().__init__(f"{current} values would be accepted")
+        self.current = current
+
+
+@dataclass(frozen=True)
+class AuditContext:
+    """Who made a decision and where, for its audit event. Ids only: the event never carries the
+    value, unit, note or a file name."""
+
+    org_id: str | None
+    actor_user_id: UUID | None
+    actor_role: str | None
+    engagement_id: str | None = None
+    pipeline_run_id: str | None = None
+    request_id: str | None = None
+    ip_address: str | None = None
+    user_agent: str | None = None
+
+
+def audit_event_for(record: dict, context: AuditContext) -> dict[str, Any]:
+    """Keyword arguments of ``write_audit_event_sync`` for a saved decision's record."""
+
+    ids = {
+        "review_decision_id": record["review_decision_id"],
+        "candidate_id": record["candidate_id"],
+        "field_name": record["field_name"],
+        "document_id": record["document_id"],
+        "evidence_id": record["evidence_id"],
+        "engagement_id": context.engagement_id,
+        "pipeline_run_id": context.pipeline_run_id,
+        "decision": record["decision"],
+    }
+    return {
+        "event_type": AUDIT_EVENT_TYPES[record["decision"]],
+        "org_id": context.org_id,
+        "actor_user_id": context.actor_user_id,
+        "actor_role": context.actor_role,
+        "target_type": "engagement" if context.engagement_id else "document",
+        "target_id": context.engagement_id or record["document_id"],
+        "request_id": context.request_id,
+        "ip_address": context.ip_address,
+        "user_agent": context.user_agent,
+        "metadata": {k: v for k, v in ids.items() if v is not None},
+    }
 
 REQUIRED_CANDIDATE_FIELDS = (
     "candidate_id",
@@ -42,10 +105,14 @@ class ReviewDecisionService:
         repository: Any | None = None,
         clock: Callable[[], str] | None = None,
         id_factory: Callable[[dict], str] | None = None,
+        audit_writer: Callable[[dict[str, Any]], None] | None = None,
     ) -> None:
         self._repository = repository or InMemoryReviewDecisionRepository()
         self._clock = clock or (lambda: datetime.now(timezone.utc).isoformat())
         self._id_factory = id_factory or self._default_id_factory
+        # Writes an audit event on its own, for repositories that cannot write it in the decision's
+        # transaction (the files). Raising is allowed: the failure is logged, never silent.
+        self._audit_writer = audit_writer
 
     @staticmethod
     def _default_id_factory(candidate: dict) -> str:
@@ -60,7 +127,94 @@ class ReviewDecisionService:
         reviewed_unit: str | None = None,
         reviewer_note: str | None = None,
         org_id: str | None = None,
+        audit: AuditContext | None = None,
     ) -> dict:
+        data = self._decision_record(candidate, decision, reviewer_id, reviewed_value, reviewed_unit, reviewer_note, org_id)
+        if audit is None:
+            return self._repository.save(data)
+        event = audit_event_for(data, audit)
+        if getattr(self._repository, "audits_atomically", False):
+            # Postgres: decision and event commit together; if either fails neither is saved and the
+            # caller gets the error, so a decision is never reported as saved without its event.
+            return self._repository.save(data, audit=event)
+        # Files: the decision is saved first (it must never be lost or reported lost because of the
+        # event), then the event. A failed event is logged as an error, with the ids to repair it.
+        saved = self._repository.save(data)
+        self._write_audit_after(saved, event)
+        return saved
+
+    def prepare_accepts(
+        self, candidates: list[dict], reviewer_id: str, org_id: str | None
+    ) -> tuple[list[dict], list[tuple[dict, str]]]:
+        """The records of "accepted" for each candidate, built exactly as ``submit_decision`` builds them, none
+        saved. Returns (records, rejected): a candidate the record cannot be built from is not an error here, it is
+        returned with the reason, so one bad value never stops the others."""
+
+        records: list[dict] = []
+        rejected: list[tuple[dict, str]] = []
+        for candidate in candidates:
+            try:
+                records.append(
+                    self._decision_record(candidate, "accepted", reviewer_id, None, None, None, org_id)
+                )
+            except ValueError as exc:  # pydantic's ValidationError is one
+                rejected.append((candidate, str(exc)))
+        return records, rejected
+
+    def accept_document(
+        self,
+        document_id: str,
+        *,
+        reviewer_id: str,
+        org_id: str | None,
+        audit: AuditContext,
+        plan: Callable[[list[dict]], Any],
+        summary_for: Callable[[int], dict[str, Any]],
+        expected_count: int | None = None,
+    ) -> tuple[list[dict], list[dict[str, Any]]]:
+        """Accept every value ``plan`` picks, as one unit under the document's lock.
+
+        ``plan(decisions)`` is given the document's decisions as read UNDER the lock and returns the values to accept
+        (``.accept``: candidates) and those left (``.skipped``). So a single Accept that committed first is seen, and
+        one that comes after waits and is the later decision: nothing is overridden. The records are those of
+        ``submit_decision``, each with its event, then ``summary_for(count)``; on Postgres all in one transaction.
+        Raises ``CountChanged`` (nothing saved) when ``expected_count`` is given and is not the number accepted.
+        Returns (records saved, skipped)."""
+
+        written: list[dict[str, Any]] = []
+
+        def decide(decisions: list[dict]) -> tuple[list[dict], list[dict[str, Any]], Any]:
+            planned = plan(decisions)
+            records, unbuildable = self.prepare_accepts(planned.accept, reviewer_id, org_id)
+            skipped = [*planned.skipped,
+                       *({"field": str(c.get("candidate_id") or ""), "reason": INVALID} for c, _ in unbuildable)]
+            if expected_count is not None and expected_count != len(records):
+                raise CountChanged(len(records))
+            events = [audit_event_for(record, audit) for record in records]
+            if records:
+                events.append(summary_for(len(records)))
+            written[:] = events
+            return records, events, (records, skipped)
+
+        records, skipped = self._repository.run_locked(document_id, decide)
+        if records and not getattr(self._repository, "audits_atomically", False):
+            for record, event in zip(records, written):
+                self._write_audit_after(record, event)
+            self._write_audit_after({}, written[-1])
+        return records, skipped
+
+    def _decision_record(
+        self,
+        candidate: dict,
+        decision: str,
+        reviewer_id: str,
+        reviewed_value: str | float | int | bool | None,
+        reviewed_unit: str | None,
+        reviewer_note: str | None,
+        org_id: str | None,
+    ) -> dict:
+        """The validated record of one decision (not yet saved): the one place a decision's record is built."""
+
         self._validate_candidate(candidate)
 
         if decision not in VALID_DECISIONS:
@@ -93,13 +247,33 @@ class ReviewDecisionService:
 
         # Validate against the strict domain model before persisting.
         model = ReviewDecision(**record)
-        return self._repository.save(model.model_dump())
+        return model.model_dump()
+
+    def _write_audit_after(self, saved: dict, event: dict[str, Any]) -> None:
+        try:
+            if self._audit_writer is None:
+                raise RuntimeError("no audit writer is configured")
+            self._audit_writer(event)
+        except Exception:
+            logger.error(
+                "Audit event %s missing for saved review decision %s (document %s, field %s)",
+                event["event_type"], saved.get("review_decision_id"), saved.get("document_id"),
+                saved.get("field_name"), exc_info=True,
+            )
 
     def list_by_evidence(self, evidence_id: str) -> list[dict]:
         return self._repository.list_by_evidence(evidence_id)
 
     def list_by_document(self, document_id: str) -> list[dict]:
         return self._repository.list_by_document(document_id)
+
+    def list_by_documents(self, document_ids: list[str]) -> dict[str, list[dict]]:
+        """The decisions of many documents in one read: oldest first, by document id (every id is a key)."""
+        return self._repository.list_by_documents(document_ids)
+
+    def engagement_stamp(self, engagement_id: str) -> str:
+        """Changes whenever a review decision on the engagement's documents is added."""
+        return self._repository.engagement_stamp(engagement_id)
 
     def list_by_candidate(self, candidate_id: str) -> list[dict]:
         return self._repository.list_by_candidate(candidate_id)

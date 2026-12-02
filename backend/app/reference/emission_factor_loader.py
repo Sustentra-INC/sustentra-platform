@@ -22,6 +22,22 @@ DEFAULT_PATH = (
     Path(__file__).resolve().parents[3] / "reference-data" / "emission-factors" / "epa_ghg_emission_factors_hub_2025.json"
 )
 
+_EF_DIR = Path(__file__).resolve().parents[3] / "reference-data" / "emission-factors"
+
+# The emission factor sources a calculation can read, by id. The default stays Hub 2025.
+DEFAULT_SOURCE_ID = "epa_ghg_hub_2025"
+SOURCE_PATHS: dict[str, Path] = {
+    "epa_ghg_hub_2025": DEFAULT_PATH,
+    "epa_ghg_hub_2024": _EF_DIR / "epa_ghg_emission_factors_hub_2024.json",
+    "epa_40cfr98_subpart_c": _EF_DIR / "epa_40cfr98_subpart_c.json",
+}
+SOURCE_EDITIONS: dict[str, str] = {
+    "epa_ghg_hub_2025": "Hub 2025 (last modified January 15, 2025)",
+    "epa_ghg_hub_2024": "Hub 2024 (last modified June 5, 2024)",
+    "epa_40cfr98_subpart_c": "40 CFR Part 98 Subpart C, Tables C-1 and C-2 (eCFR as of 2026-11-25)",
+}
+FUEL_KEY_MAP_PATH = _EF_DIR / "fuel_key_map.json"
+
 AR6_LIBRARY_PATH = (
     Path(__file__).resolve().parents[3] / "reference-data" / "config" / "libraries" / "emission_factor_library.json"
 )
@@ -31,9 +47,15 @@ EPA_UNIT_TO_CANONICAL = {"short ton": "short_ton", "scf": "scf", "gallon": "gal"
 
 # GWP sets the recalculation can use. AR5 is EPA Hub 2025 Table 11 (the set in the GHG
 # Required Data workbook's worked examples); AR6 is the combustion set in
-# reference-data/config/libraries/emission_factor_library.json. The engagement chooses.
-GWP_SETS = ("AR5", "AR6")
+# reference-data/config/libraries/emission_factor_library.json; AR4 is the three combustion
+# gases below (the Hub JSON and the library hold no AR4 values). The engagement chooses one.
+GWP_SETS = ("AR4", "AR5", "AR6")
 DEFAULT_GWP_SET = "AR5"
+
+# IPCC Fourth Assessment Report, 100-year GWPs of the combustion gases (WG1, Table 2.14).
+# Like AR6, AR4 has no HFC, PFC, SF6 or NF3 values here: a reviewer enters those (refrigerant_gwps).
+AR4_SOURCE = "IPCC AR4 WG1 Table 2.14 (100-year)"
+AR4_GWPS = {"co2": 1.0, "ch4": 25.0, "n2o": 298.0}
 
 # The gas groups reported separately (GHG Protocol / SB 253): CO2, CH4, N2O, HFCs, PFCs, SF6, NF3.
 GAS_GROUPS = ("CO2", "CH4", "N2O", "HFCs", "PFCs", "SF6", "NF3")
@@ -74,12 +96,22 @@ def _norm(text: str) -> str:
     return " ".join(str(text).lower().split())
 
 
+def fuel_key(fuel_type: str) -> str:
+    """The key of a stationary fuel: its Hub 2025 name, lower-case, runs of other characters as one
+    underscore ("Distillate Fuel Oil No. 2" -> "distillate_fuel_oil_no_2"). ``fuel_key_map.json``
+    lists every fuel of every source with its key."""
+
+    return re.sub(r"[^a-z0-9]+", "_", str(fuel_type).lower()).strip("_")
+
+
 class EmissionFactorReference:
     def __init__(self, data: dict[str, Any]) -> None:
         self.data = data
         self.dataset: str = data["dataset"]
         self.gwp_set: str = data["gwp_set"]
+        # Subpart C holds stationary fuels only; the other sections are empty lists there.
         self._stationary = {_norm(r["fuel_type"]): r for r in data["stationary_combustion"]}
+        self._stationary_by_key = {fuel_key(r["fuel_type"]): r for r in data["stationary_combustion"]}
         self._mobile_co2 = {_norm(r["fuel_type"]): r for r in data["mobile_co2"]}
         self._egrid = {_norm(r["egrid_subregion"]): r for r in data["electricity"]}
         self._gwp: dict[str, dict[str, Any]] = {}
@@ -93,6 +125,8 @@ class EmissionFactorReference:
     def gwp(self, gas: str, gwp_set: str = DEFAULT_GWP_SET) -> Factor:
         if gwp_set == "AR6":
             return _ar6_gwp(gas)
+        if gwp_set == "AR4":
+            return _ar4_gwp(gas)
         if gwp_set != "AR5":
             raise EmissionFactorNotFoundError(f"Unknown GWP set {gwp_set!r}; use one of {GWP_SETS}.")
         row = self._gwp.get(_norm(gas))
@@ -176,6 +210,27 @@ class EmissionFactorReference:
                 "Use the EPA fuel name, e.g. 'Natural Gas', 'Distillate Fuel Oil No. 2'."
             )
         return row
+
+    def stationary_fuel_by_key(self, key: str) -> dict[str, Any]:
+        """The stationary row for a fuel key (see ``fuel_key``); the same key finds the same fuel
+        in every source."""
+
+        row = self._stationary_by_key.get(key)
+        if row is None:
+            raise EmissionFactorNotFoundError(f"No stationary-combustion fuel with key {key!r} in {self.dataset}.")
+        return row
+
+    def has_stationary_fuel_key(self, key: str) -> bool:
+        return key in self._stationary_by_key
+
+    def stationary_fuel_keys(self) -> list[str]:
+        return list(self._stationary_by_key)
+
+    def cite_ch4_n2o(self, row: dict[str, Any]) -> str:
+        """Where a row's CH4 and N2O factors were read: the row's own source, unless the dataset
+        takes them from a separate table (Subpart C: Table C-2)."""
+
+        return _cite(self.dataset, row.get("source_ch4_n2o") or row["source"])
 
     def stationary_fuel_types(self) -> list[str]:
         return [r["fuel_type"] for r in self.data["stationary_combustion"]]
@@ -267,6 +322,13 @@ def _ar6_values() -> dict[str, tuple[float, str]]:
     return out
 
 
+def _ar4_gwp(gas: str) -> Factor:
+    value = AR4_GWPS.get(_norm(gas))
+    if value is None:
+        raise EmissionFactorNotFoundError(f"The AR4 set has no GWP for {gas!r} (it covers CO2, CH4, N2O).")
+    return Factor(value, "kg CO2e per kg", AR4_SOURCE)
+
+
 def _ar6_gwp(gas: str) -> Factor:
     hit = _ar6_values().get(_norm(gas))
     if hit is None:
@@ -284,3 +346,45 @@ def load_emission_factor_reference(path: Path | None = None) -> EmissionFactorRe
 @lru_cache(maxsize=1)
 def default_emission_factor_reference() -> EmissionFactorReference:
     return load_emission_factor_reference()
+
+
+def emission_factor_source_ids() -> list[str]:
+    return list(SOURCE_PATHS)
+
+
+@lru_cache(maxsize=None)
+def emission_factor_source(source_id: str) -> EmissionFactorReference:
+    """One emission factor source by id: ``epa_ghg_hub_2025`` (the default), ``epa_ghg_hub_2024`` or
+    ``epa_40cfr98_subpart_c``. An unknown id raises ``EmissionFactorNotFoundError``."""
+
+    path = SOURCE_PATHS.get(source_id)
+    if path is None:
+        raise EmissionFactorNotFoundError(
+            f"Unknown emission factor source {source_id!r}; use one of {emission_factor_source_ids()}."
+        )
+    return load_emission_factor_reference(path)
+
+
+def emission_factor_sources() -> list[dict[str, Any]]:
+    """The sources a calculation can read, with edition and file digest (for ``GET /reference/recalculation``)."""
+
+    out = []
+    for source_id in SOURCE_PATHS:
+        ref = emission_factor_source(source_id)
+        out.append({
+            "id": source_id,
+            "dataset": ref.dataset,
+            "edition": SOURCE_EDITIONS[source_id],
+            "source_file": ref.data["source_file"],
+            "source_sha256": ref.data["source_sha256"],
+            "stationary_fuel_count": len(ref.stationary_fuel_types()),
+            "default": source_id == DEFAULT_SOURCE_ID,
+        })
+    return out
+
+
+@lru_cache(maxsize=1)
+def fuel_key_map() -> dict[str, Any]:
+    """The fuel key map: every stationary fuel of each source and the key it maps to."""
+
+    return json.loads(FUEL_KEY_MAP_PATH.read_text(encoding="utf-8"))

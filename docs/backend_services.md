@@ -21,9 +21,74 @@
 ## Adapter Layer Stubs
 
 - parsers: textract/pdf/excel/image parser entry points.
-- llm: Claude adapter (`llm/claude.py`) for AI suggestions; see below.
+- llm: provider-neutral AI adapter (`llm/base.py`, one module per provider) for AI suggestions; see below.
 - storage: S3 read/write shell.
 - persistence: SQLAlchemy session/bootstrap shell.
+
+## Page chunks (large PDFs, queued mode)
+
+A scanned PDF of hundreds of pages used to be parsed in one run (50 OCR pages at most, and one
+failure lost everything). In queued mode a PDF with more than `S1_CHUNK_THRESHOLD_PAGES` pages
+is now read as page chunks on the same queue as the document reads. Inline mode and smaller
+documents are read as before, byte for byte.
+
+1. The reader claims the run (`processing_reader`). `DocumentChunkService.step` counts the pages
+   and, in one transaction (`DocumentChunkRepository.plan`), inserts one `s1_document_chunks` row per
+   `S1_CHUNK_PAGES` (10) pages and parks the run in `waiting_on_chunks`: no worker, no lease,
+   and the attempt is not spent.
+2. One loop, chunks first: a reader claims the oldest due chunk
+   (`claim_s1_document_chunk`, `SKIP LOCKED`), parses only its pages through
+   `ParserService.parse_document(..., pages=(from, to))` and stores the parser output on the
+   chunk. Page numbers in `pages`, `text_blocks` and `source_references` are the document's own.
+   The 50-page OCR cap (`OCR_MAX_PAGES`) applies per chunk.
+3. The chunk that ends the last unfinished chunk (completed, or failed for good) queues the run
+   again with `s1_wake_parent_run`: a fenced `UPDATE ... WHERE NOT EXISTS (unfinished chunk)`
+   taken under the run's row lock, so two readers ending the last two chunks together wake it
+   exactly once, never zero times.
+4. A reader claims the run again and assembles (`merge_chunk_outputs`): the chunks' text blocks,
+   key-value pairs, tables, source references, pages and warnings are concatenated in page
+   order into one parser output (an id that would collide gets a `c{index}:` prefix). Classify,
+   target planning, extraction and persist then run on that one output as for any document, so
+   the rule extractors see the whole document. The merged status is `parsed` when every chunk
+   is, `empty` when none found text, `partial` otherwise.
+
+Retries and leases are those of the runs: a chunk failure goes back to `queued` after
+`RETRY_DELAYS_SECONDS` (30 s, then 120 s), and after `S1_CHUNK_MAX_ATTEMPTS` (3) the chunk is
+`failed` (`error_code`, no text). A chunk whose Textract call failed on a page is also tried
+again, and on its last attempt it is kept with what it read. A chunk whose reader died is
+claimable again when its lease runs out (`requeue_expired_s1_document_chunks`, called by the
+reader every 30 s with the runs'). Assembly goes on with the pages it has: the pipeline run is
+`partial` with the warning `pages_unread: Pages 11-20 could not be read, ...`.
+
+Over `S1_MAX_DOCUMENT_PAGES` (500) pages the document is not read: a `partial` pipeline run with
+halt `document_too_long`.
+
+| Setting | Default | |
+|---|---|---|
+| `S1_CHUNK_THRESHOLD_PAGES` | 20 | A PDF with more pages is chunked (at or under: read whole). |
+| `S1_CHUNK_PAGES` | 10 | Pages per chunk. |
+| `S1_CHUNK_MAX_ATTEMPTS` | 3 | Reads of one chunk before it is failed. |
+| `S1_MAX_DOCUMENT_PAGES` | 500 | Over this, the run is partial with `document_too_long`. |
+
+Like the `S1_READER_*` settings they are read from the container's own environment; a value in
+`/opt/sustentra/.env` reaches it only once `write_app_env` in `deploy.sh` lists it.
+
+`GET /v1/processing-runs/{run_id}` adds `chunks: {total, completed, failed, failed_pages}` for a
+chunked run (see `api_contract.md`). Log lines for chunks carry the run id, chunk index, page
+range, attempt, status and error code only (`chunks_planned`, `document_chunk_claimed`,
+`chunk_finished`, `document_chunk_done`, `chunks_assembled`, `document_too_long`,
+`document_chunks_requeued`).
+
+## Document batches (migration 0019)
+
+Files dropped together are one batch: `POST /v1/engagements/{id}/document-batches` makes it and uploads
+carry its `batch_id`; `GET .../document-batches/{batch_id}` reports each document's status, chunk
+progress, type, halt sentence and records found, with totals (`api/document_batches.py`, contract in
+`api_contract.md`). `s1_document_batches` (id, org_id, engagement_id, created_by, created_at, label) has
+RLS like the other s1 tables and is never updated or deleted by the app; `s1_documents.batch_id` is a
+nullable filter column that must equal the record's own `batch_id`. The batch table lives in Postgres
+whatever `S1_STORE` is, like the run queue. The view reads the latest run of each document, its chunk
+summary and its pipeline run; it adds no new queue or state of its own.
 
 ## AI suggestions (Claude)
 
@@ -31,14 +96,19 @@ AI suggests a type or values for documents the system cannot read on its own; a 
 accepts or corrects every suggestion. This part is the foundation only: no route calls
 Claude yet, and the feature is off everywhere.
 
-`backend/app/adapters/llm/claude.py`:
+`backend/app/adapters/llm/` (nothing outside it imports `anthropic`; a test enforces that):
 
-- `get_claude()` returns a `ClaudeClient`, or `None` when `AI_PROVIDER=anthropic` has no key.
-- `ClaudeClient.structured()` sends one request whose reply must match a pydantic model
+- `base.py`: the neutral interface. `LlmClient` (abstract), `StructuredReply`, `TokenUsage`, and
+  the errors `LlmNotConfigured`, `LlmRequestRejected` and `LlmUnavailable`.
+- `anthropic_api.py` and `bedrock.py`: one module per provider, sharing `_claude_sdk.py`.
+- `factory.py`: `get_llm()` picks the provider from `AI_PROVIDER` and returns an `LlmClient`, or
+  `None` when `AI_PROVIDER=anthropic` has no key.
+- `LlmClient.structured()` sends one request whose reply must match a pydantic model
   (structured outputs). A refusal, a cut-off reply or a reply that does not match the model
   gives no output. On the Claude API, Claude Opus 5.5 and Claude Sonnet 5.5 requests carry
   `fallbacks: "default"` (server-side refusal fallback); Bedrock has no such fallback.
-- `PRICES` and `cost_microusd()`: Anthropic's prices per million tokens. A model without a
+- `pricing.py`: one price table per provider and `cost_microusd(provider, model, usage)`, in
+  USD per million tokens. A model without a
   price is refused, so changing `AI_MODEL` means checking the
   [price list](https://platform.claude.com/docs/en/about-claude/pricing) first. On Bedrock
   the cost is an estimate; AWS bills at its own rates.
@@ -53,8 +123,162 @@ Claude yet, and the feature is off everywhere.
 | `AI_PROVIDER` | `anthropic` | `anthropic` (Claude API, needs the key) or `bedrock` (instance role, no key). |
 | `ANTHROPIC_API_KEY` | none | Claude API key. A `SecretStr`: `show-settings` prints `**********`. |
 | `AI_MODEL` | `claude-sonnet-5-5` | Claude API model id; on Bedrock the adapter adds `anthropic.`. |
+| `AI_BEDROCK_MODEL_ID` | none | Bedrock only: full model id, sent as given. Unset, the adapter sends `anthropic.` + `AI_MODEL`. Prices stay keyed by `AI_MODEL`. |
 | `AI_EFFORT` | `low` | `low`, `medium` or `high`. |
-| `AI_MONTHLY_CAP_USD` | `25` | Per-organization monthly cap (enforced by the usage ledger, a later PR). |
+| `S1_AI_ROUTING_SHADOW` | `false` | Claude routing also reads documents the rules placed confidently, and may only add the warning `ai_type_disagrees`. One call per document; needs `AI_SUGGESTIONS_ENABLED`. Deployed only when the Parameter Store value `/<env>/s1_ai_routing_shadow` is `true`; a blank or unreadable value leaves it off. One call waits at most 15 s, with no retry. |
+| `AI_PART_TOKENS` | `40000` | Whole-document reads (MVP-237): the input tokens of one part, prompt and reply included. Every AI read (type, values, facility) cuts the whole document into parts of this size and reads every part; there is no page or window cap. |
+| `AI_WINDOW_PAGES` | `5` | Claude reading (values): at most this many pages in one part. |
+| `AI_INLINE_BUDGET_SECONDS` | `60` | Inline mode (inside the upload request): no part starts after this many seconds; the pages left are marked `ai_read_in_part`. |
+| `AI_MONTHLY_CAP_USD` | `25` | Per-organization monthly cap (UTC calendar month; enforced before each call against the `ai_usage` ledger, which records every call; used by Methodology review prefill). |
+
+### Claude routing (document type)
+
+`services/ai_routing.py`, called by `PipelineOrchestrationService` right after the rule
+classifier. Claude reads the whole document (`ai_locator.document_lines`, cut into parts by
+`services/document_parts.py`), one `structured()` call a part, in order, until a part names a type
+with high confidence or every part is read:
+`{canonical_type_id (the vocabulary's ids + "none"), quote, line, reason_code (title | header_terms | table_headers | other), confidence (high | low)}`.
+
+- The parts' verdicts are combined by evidence weight (high 2, low 1; a tie goes to the type read
+  first). When parts name more than one type, `ai_routing.other_types` lists the others and the run
+  gets the warning `ai_several_types` (a document that may hold several documents).
+
+- Runs when the classifier status is `unclassified` or `low_confidence` and the content-check
+  accept path did not take the document. A type that has extraction targets is used with
+  `canonical_type_source = "ai"` and `review_required`; the pipeline run carries
+  `ai_routing` (quote, line, page from the parser, reason code). Extraction proceeds; the
+  reviewer confirms or changes the type with the existing control.
+- With `S1_AI_ROUTING_SHADOW` on, a confidently classified document is also read; a
+  different answer only adds the warning `ai_type_disagrees` (both ids) and an `ai_routing`
+  with `used: false`. The type never changes.
+- A reviewer's override wins and Claude is not called.
+- The quote must locate on the parser's lines (`locate_quote`). Otherwise the answer is
+  ignored and counted: warning `ai_routing_ignored: <reason>` (`quote_not_on_document`,
+  `unknown_line`, `ambiguous_quote`, `no_targets`). The page never comes from the model.
+- Gate as prefill: `AI_SUGGESTIONS_ENABLED`, a client from `get_llm()`, and
+  `ai_usage.cap_reached`. Every call that returns a reply is recorded in `ai_usage`
+  (feature `routing`, no user) in its own short transaction after the call; no connection is
+  held while Claude answers. A failed call (network, refusal, bad reply) adds the warning
+  `ai_unavailable` and the run goes on as without AI. AI off: the run is byte-identical.
+- The cap is checked without the per-org advisory lock: documents are read concurrently by
+  several readers, and the lock is released before the call anyway, so it would only drop
+  routing at random. A burst can overshoot the cap by a few calls of well under a cent each.
+
+### Claude reading (extraction assist)
+
+`services/ai_extraction.py`, called by `PipelineOrchestrationService` after
+`ExtractionService.extract` and before the result is persisted (not when the extraction halted).
+Claude reads the whole document in parts and suggests values the rule extractors missed. Claude
+only suggests.
+
+- **Parts (MVP-237).** The parser's lines are cut by `services/document_parts.py`: whole pages, at
+  most `AI_WINDOW_PAGES` of them and at most `AI_PART_TOKENS` (100 lines of a workbook or CSV count
+  as a page); a page too long is cut between lines and a line too long (a 200 KB line) into
+  overlapping pieces. Parts overlap only where a table runs over a page break. Every part is read, in
+  sequence: no page or window cap. Every part's prompt starts with a header: canonical type, file
+  name and the account number, period and supplier the rules already read. A value read twice (an
+  overlap, a summary page) counts once.
+- **Read in part.** The monthly limit (AI and scans) is checked before every part. When it is
+  reached, when the time runs out (80% of `S1_READER_MAX_RUN_SECONDS`, or the inline budget) or a
+  call fails, the read stops, what was read is kept, the run is `partial`, and the warning says
+  `ai_read_in_part: Read in part: pages X–Y not read because ...`. Each part's call is recorded in
+  `ai_usage` with its `document_id` (migration 0030), so a document's cost is the sum of its rows
+  (`ai_usage.document_spend_microusd_sync`). The type and facility reads do the same, under the run's one
+  time budget (`document_parts.deadline_for`): inline, what the upload's budget allows is read and the rest is
+  marked read in part. Any AI read in part makes the run `partial`.
+- **Resumed across reader passes (RD-1, queued mode only).** A read that runs out of its pass's time does not end:
+  each AI read of the document (type, values, facility) keeps its progress in `s1_ai_reads` (migration 0038, one row per
+  processing run and feature: parts done, each part's verified result, the carried header, the cost, the state). The
+  reader queues the run again (`continue_reading`: no attempt used, due in 5 s; 30 s when another reader holds the next
+  part) and the next pass replays the saved parts without asking again and reads the rest. The run stays `partial` with
+  the warning `ai_reading` while it goes on; `ai_read` on the run and document responses says `reading`, `complete` or
+  `stopped` with `parts_done / parts_total`. It is final only when the monthly limit (`limit`), a failed call (`failed`)
+  or the pass limit of 100 (`passes`) stops it, and that reason is kept. A part is claimed before its call (a lease) and
+  committed after it, fenced on the claim, so two workers never read the same part and a pass killed midway resumes
+  from the last committed part. The values are merged in part order exactly as one pass would, so the result is
+  identical. The facility read waits until the values are read. Inline reads, and a multi-record file filled record by
+  record (`ai_record_fill`), are still one pass and keep the honest "Read in part" ending.
+- **What is asked.** Fields whose document-level candidate is empty (`normalized_value` and
+  `raw_value` null), each as an enum value with its label and allowed units, plus the known-gap
+  fields of the type (extraction-config rows with `ai_only: true`: `heat_content`
+  (fuel and mobile fuel; the fuel type's rule extractor also reads a printed one, BE-15f), `meter_number`, `vehicle_type`, `model_year`, `on_or_non_road`, `distance`; optional, not consumed by the
+  calculation, never planned for the rule extractors: `get_targets_for_canonical_type` leaves
+  them out unless `include_ai_only=True`). When a call is made anyway, the rule-read
+  document-level fields are included as read-only cross-checks. Candidates of a layout
+  extractor's records: a document with exactly one record is filled inside that record (the new
+  candidate takes its `record_index`); a document with several records (a bundle, a log, a fuel
+  card) is filled record by record by `ai_record_fill` (see **Records** below). No record is ever created. Nothing is asked when
+  nothing is missing and the type has no known-gap field. With AI on, every document of a type
+  with a known-gap field (fuel, mobile fuel, electricity, thermal) is read in full, up to the
+  window limit.
+- **Verify.** `ai_locator.locate` (quote on the cited parser line, value printed in the quote as
+  a whole token), the value must be a bare number for numeric fields, and the unit must be in
+  the field's allowed list (for `activity_unit`, the value is the unit). Dropped and counted by
+  reason: `empty_value`, `unknown_line`, `quote_not_on_document`, `ambiguous_quote`,
+  `value_not_in_quote`, `invalid_value`, `unit_not_allowed`, `number_not_as_printed`.
+- **Numbers are read from the page, not from the AI's answer** (`printed_numbers`). The stored
+  number (and `raw_value`) is the token printed on the quoted line (for a sheet, its cell) that
+  equals the AI's value. When the line prints the same digits as a different number (printed
+  "88,0", AI "880"), the value is dropped (`number_not_as_printed`). A comma that could mean two
+  things is not read (`invalid_value`): "0,500", "1234,567", "1,20", "12,34". The document's
+  convention is decided conservatively, because a wrong switch turns "1,204" into 1.204:
+  - A document counts as decimal-comma only with at least 2 unambiguous decimal-comma numbers
+    ("88,0", "1.234,56") and no unambiguous US-format number ("1,234.56", "12,345.6"). Its
+    ambiguous commas are then read as decimals.
+  - A document with no decimal-comma number reads "1,204" and "12,345.6" as thousands, as before.
+  - Any other document is unsettled (a single decimal-comma number, or mixed evidence). There,
+    "1,204" and "1.234" are not read either: they are dropped and left for a person.
+
+  When the AI read values, the extraction result carries `number_convention`
+  (`{convention, decimal_comma_numbers, decimal_point_numbers}`), so a reviewer can see how the
+  document's numbers were read.
+- **Records** (`ai_record_fill`, MVP-238). For a file with several records, each record's own
+  empty fields are asked from that record's own rows only. Own rows are the lines the extractor
+  cited for that record alone. On a page, they also include the lines between them, but never a
+  header line, a repeated header or a line placed on another record. Lines several records cite
+  are shown as header rows, for context only. A record's placement fields (facility, address,
+  period and transaction dates) are never asked. Up to 20 records go in one call, keyed `R<n>`.
+  A value is dropped for any of these reasons: it is for a record not asked about
+  (`unknown_record`) or a field not asked for that record (`field_not_asked`); its quote is not
+  on that record's rows (`quote_not_in_record`); or two different values were read for one
+  field of one record (`record_conflict`). In the last case both values are dropped: a record
+  cannot hold two candidates for one field the way a document can, and the system does not pick
+  one. A kept value fills the record's empty candidate in place, with the same id, record index
+  and record key, flagged `ai_suggested`. A value the extractor read is never asked about or
+  changed. The spend limit and the deadline are checked before every call. When the read stops,
+  `ai_read_in_part` names the records not read ("records 41–50").
+- **Merge.** A verified value fills the empty candidate (same `candidate_id`; raw, normalized,
+  unit; `source_reference` is the parser's reference of the quoted line; `confidence` =
+  min(0.6, the line's parser confidence); flags: `field_not_found` removed, `ai_suggested`
+  added). A known-gap field is added as a new candidate. The same field at the same parser
+  reference counts once (windows overlap); the same value twice counts once; two different
+  values for one field are two candidates (`...::ai2`) flagged `ai_conflict`. A rule-extracted
+  value is never changed: when Claude read a different value there, the candidate gets the flag
+  `ai_disagrees` and `ai_alternative {value, unit, source_reference}`.
+- **The calculation never reads a suggestion.** `reviewed_evidence.group_reviewed_records` hides
+  the value and unit of an `ai_suggested` candidate that has no accepted or edited decision, so
+  neither the recalculation, the evidence tree nor the Coverage page can read it until a
+  reviewer accepts or corrects it (an accept records the candidate's value as the reviewed
+  value, as for any value).
+- **Time.** Queued mode: windows as above, none starts after 80% of `S1_READER_MAX_RUN_SECONDS`.
+  Inline mode: at most `AI_INLINE_MAX_WINDOWS` (2) windows, none after `AI_INLINE_BUDGET_SECONDS`
+  (60 s). In both, a window starts only if one call's worst case (`REQUEST_TIMEOUT_S` x
+  (`MAX_RETRIES` + 1) = 180 s) still ends before `S1_READER_MAX_RUN_SECONDS`; otherwise
+  `ai_time_budget`. A reader run that overruns is killed and retried, and the retry reads (and
+  pays for) the windows again; accepted for now.
+- **Conflicts and the calculation.** When several candidates share a field (`ai_conflict`), the
+  one with an accepted or edited decision counts, so a rejected sibling never hides an accepted
+  value; two accepted with different values leave the field unreviewed.
+- **Workpaper.** The "Reviewed values" sheet labels an unreviewed Claude reading "Suggested by
+  Claude (not reviewed)"; the Evidence sheet's "Values extracted" leaves them out and, when Claude
+  read anything, shows them in a "Suggested by Claude" column.
+- **Gate, ledger, warnings.** As routing: `AI_SUGGESTIONS_ENABLED`, a client, `cap_reached`
+  (checked before each window against the month's spend plus what this run has spent). One
+  `ai_usage` row per call, feature `extraction`, no user; a call that raises has no row. Any
+  failure is the warning `ai_unavailable` and the run goes on. A summary warning carries counts
+  only: `ai_extraction: ai_suggested n, ai_disagrees n, ai_conflict n, dropped n (reason n, ...),
+  cost $x, windows k of m`. Logs carry ids, counts, cost and duration, never text. AI off: the
+  pipeline output is byte-identical.
 
 ### How the key reaches the api container (staging)
 
@@ -70,7 +294,7 @@ Claude yet, and the feature is off everywhere.
    logger at INFO, because at DEBUG the SDK logs whole request bodies.
 
 The optional String parameters `/<env>/ai_suggestions_enabled`, `/<env>/ai_provider`,
-`/<env>/ai_model` and `/<env>/ai_monthly_cap_usd` are written to `app.env` the same way,
+`/<env>/ai_model`, `/<env>/ai_bedrock_model_id`, `/<env>/ai_monthly_cap_usd` and `/<env>/s1_ai_routing_shadow` are written to `app.env` the same way,
 when they exist.
 
 ### Runbook
@@ -90,7 +314,32 @@ when they exist.
   `"anthropic_api_key": "**********"` when the key is set.
 - **Remove the key.** `aws ssm delete-parameter --region us-east-1 --name
   /staging/anthropic_api_key`, then redeploy. Revoke it in the Anthropic Console too.
-- **Bedrock instead.** Set `/staging/ai_provider` to `bedrock` and redeploy. Not yet tried
-  live: the app-host role (`infra/iam_app_host.tf`) has no Bedrock permission yet, and the
-  model must be enabled for the account.
+- **Bedrock instead.** Not yet tried live. The adapter uses the Bedrock Mantle endpoint
+  (`bedrock-mantle.<region>.api.aws`, SigV4 service `bedrock-mantle`), which takes model ids
+  like `anthropic.claude-sonnet-5-5` (no cross-region `us.` profile) and is authorized by
+  `bedrock-mantle:CreateInference`, granted to the app-host role in `infra/iam_app_host.tf`
+  (resource `*` until the model-ARN format is documented). See
+  [Claude in Amazon Bedrock](https://platform.claude.com/docs/en/build-with-claude/claude-in-amazon-bedrock).
+  No server-side refusal fallback on Bedrock.
+  1. **First use (once per account).** An admin sends one message to the chosen Claude model
+     in the Bedrock console playground in us-east-1. Anthropic models ask for a one-time
+     use-case form on first invoke; the old model-access page is retired.
+  2. **Apply the IAM change.** Run the terraform-apply workflow for staging.
+  3. **Switch.** `aws ssm put-parameter --region us-east-1 --overwrite --name
+     /staging/ai_provider --type String --value bedrock`; optionally set
+     `/staging/ai_model` and `/staging/ai_bedrock_model_id`; then redeploy.
+  4. **Smoke check.** On the host, in `/opt/sustentra`, one real call (a few tokens):
+
+     ```bash
+     docker compose -f docker-compose.prod.yml --env-file .env exec api python -c "
+     from pydantic import BaseModel
+     from backend.app.adapters.llm.factory import get_llm
+     class Pong(BaseModel):
+         word: str
+     c = get_llm()
+     r = c.structured(system='Reply with JSON.', content='Set word to pong.', output_type=Pong, max_tokens=200)
+     print(c.provider, c.model, r.outcome, r.output, r.cost_microusd)"
+     ```
+
+     Expect `bedrock ... ok word='pong'`. `AccessDeniedException` means step 1 or 2 is missing.
 - Prod has no AI parameters, so AI stays off there.

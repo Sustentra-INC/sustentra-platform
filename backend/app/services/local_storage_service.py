@@ -35,6 +35,7 @@ class LocalStorageService:
         evidence_id: str,
         document_id: str,
         owner: str | None = None,
+        kind: str = "document",
     ) -> dict:
         """Store an upload at ``[<owner>/]<engagement>/<evidence>/<document>/<file>``.
 
@@ -90,6 +91,11 @@ class LocalStorageService:
             "size_bytes": len(raw_bytes),
         }
 
+    def delete_upload(self, storage_uri: str) -> None:
+        """Remove a stored file (cleanup of bytes whose record was never written); a missing file is fine."""
+
+        self.resolve_storage_uri(storage_uri).unlink(missing_ok=True)
+
     def resolve_storage_uri(self, storage_uri: str) -> Path:
         if not isinstance(storage_uri, str) or not storage_uri.strip():
             raise ValueError("storage_uri must be a non-empty string.")
@@ -117,6 +123,20 @@ class LocalStorageService:
             path = self.resolve_storage_uri(storage_uri)
             owner_root = self._storage_root.joinpath(self._sanitize_component(owner, "owner")).resolve()
             path.relative_to(owner_root)
+        except ValueError:
+            return False
+        return True
+
+    def is_in_engagement(self, storage_uri: str, owner: str, engagement_id: str) -> bool:
+        """True when ``storage_uri`` resolves inside ``owner``'s folder for this engagement: the
+        ``<owner>/<engagement>/`` part of the path every upload is stored under."""
+
+        try:
+            path = self.resolve_storage_uri(storage_uri)
+            folder = self._storage_root.joinpath(
+                self._sanitize_component(owner, "owner"), self._sanitize_component(engagement_id, "engagement_id")
+            ).resolve()
+            path.relative_to(folder)
         except ValueError:
             return False
         return True

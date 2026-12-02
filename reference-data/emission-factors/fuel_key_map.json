@@ -1,0 +1,2081 @@
+{
+  "description": "Maps each stationary fuel of the three emission factor sources to one fuel key. A fuel a source does not list has no entry for it: no factor is invented.",
+  "key_rule": "fuel_key = the Hub 2025 fuel name, lower-case, runs of non-alphanumeric characters as one underscore",
+  "source_ids": [
+    "epa_ghg_hub_2025",
+    "epa_ghg_hub_2024",
+    "epa_40cfr98_subpart_c"
+  ],
+  "fuel_counts": {
+    "epa_ghg_hub_2025": 63,
+    "epa_ghg_hub_2024": 63,
+    "epa_40cfr98_subpart_c": 58
+  },
+  "fuels": [
+    {
+      "fuel_key": "agricultural_byproducts",
+      "canonical_name": "Agricultural Byproducts",
+      "sources": {
+        "epa_ghg_hub_2025": {
+          "name": "Agricultural Byproducts",
+          "table": "Table 1",
+          "row": 32
+        },
+        "epa_ghg_hub_2024": {
+          "name": "Agricultural Byproducts",
+          "table": "Table 1",
+          "row": 34
+        },
+        "epa_40cfr98_subpart_c": {
+          "name": "Agricultural Byproducts",
+          "table": "Table C-1",
+          "row": 59
+        }
+      }
+    },
+    {
+      "fuel_key": "anthracite",
+      "canonical_name": "Anthracite",
+      "sources": {
+        "epa_ghg_hub_2025": {
+          "name": "Anthracite",
+          "table": "Table 1",
+          "row": 17
+        },
+        "epa_ghg_hub_2024": {
+          "name": "Anthracite",
+          "table": "Table 1",
+          "row": 19
+        },
+        "epa_40cfr98_subpart_c": {
+          "name": "Anthracite",
+          "table": "Table C-1",
+          "row": 2
+        }
+      }
+    },
+    {
+      "fuel_key": "asphalt_and_road_oil",
+      "canonical_name": "Asphalt and Road Oil",
+      "sources": {
+        "epa_ghg_hub_2025": {
+          "name": "Asphalt and Road Oil",
+          "table": "Table 1",
+          "row": 49
+        },
+        "epa_ghg_hub_2024": {
+          "name": "Asphalt and Road Oil",
+          "table": "Table 1",
+          "row": 51
+        },
+        "epa_40cfr98_subpart_c": {
+          "name": "Asphalt and Road Oil",
+          "table": "Table C-1",
+          "row": 43
+        }
+      }
+    },
+    {
+      "fuel_key": "aviation_gasoline",
+      "canonical_name": "Aviation Gasoline",
+      "sources": {
+        "epa_ghg_hub_2025": {
+          "name": "Aviation Gasoline",
+          "table": "Table 1",
+          "row": 50
+        },
+        "epa_ghg_hub_2024": {
+          "name": "Aviation Gasoline",
+          "table": "Table 1",
+          "row": 52
+        },
+        "epa_40cfr98_subpart_c": {
+          "name": "Aviation Gasoline",
+          "table": "Table C-1",
+          "row": 41
+        }
+      }
+    },
+    {
+      "fuel_key": "bagasse",
+      "canonical_name": "Bagasse",
+      "sources": {
+        "epa_ghg_hub_2025": {
+          "name": "Bagasse",
+          "table": "Table 1",
+          "row": 87
+        },
+        "epa_ghg_hub_2024": {
+          "name": "Bagasse",
+          "table": "Table 1",
+          "row": 89
+        }
+      }
+    },
+    {
+      "fuel_key": "bamboo",
+      "canonical_name": "Bamboo",
+      "sources": {
+        "epa_ghg_hub_2025": {
+          "name": "Bamboo",
+          "table": "Table 1",
+          "row": 88
+        },
+        "epa_ghg_hub_2024": {
+          "name": "Bamboo",
+          "table": "Table 1",
+          "row": 90
+        }
+      }
+    },
+    {
+      "fuel_key": "biodiesel_100",
+      "canonical_name": "Biodiesel (100%)",
+      "sources": {
+        "epa_ghg_hub_2025": {
+          "name": "Biodiesel (100%)",
+          "table": "Table 1",
+          "row": 80
+        },
+        "epa_ghg_hub_2024": {
+          "name": "Biodiesel (100%)",
+          "table": "Table 1",
+          "row": 82
+        },
+        "epa_40cfr98_subpart_c": {
+          "name": "Biodiesel (100%)",
+          "table": "Table C-1",
+          "row": 67
+        }
+      }
+    },
+    {
+      "fuel_key": "bituminous",
+      "canonical_name": "Bituminous",
+      "sources": {
+        "epa_ghg_hub_2025": {
+          "name": "Bituminous",
+          "table": "Table 1",
+          "row": 18
+        },
+        "epa_ghg_hub_2024": {
+          "name": "Bituminous",
+          "table": "Table 1",
+          "row": 20
+        },
+        "epa_40cfr98_subpart_c": {
+          "name": "Bituminous",
+          "table": "Table C-1",
+          "row": 3
+        }
+      }
+    },
+    {
+      "fuel_key": "blast_furnace_gas",
+      "canonical_name": "Blast Furnace Gas",
+      "sources": {
+        "epa_ghg_hub_2025": {
+          "name": "Blast Furnace Gas",
+          "table": "Table 1",
+          "row": 40
+        },
+        "epa_ghg_hub_2024": {
+          "name": "Blast Furnace Gas",
+          "table": "Table 1",
+          "row": 42
+        },
+        "epa_40cfr98_subpart_c": {
+          "name": "Blast Furnace Gas",
+          "table": "Table C-1",
+          "row": 54
+        }
+      }
+    },
+    {
+      "fuel_key": "butane",
+      "canonical_name": "Butane",
+      "sources": {
+        "epa_ghg_hub_2025": {
+          "name": "Butane",
+          "table": "Table 1",
+          "row": 51
+        },
+        "epa_ghg_hub_2024": {
+          "name": "Butane",
+          "table": "Table 1",
+          "row": 53
+        },
+        "epa_40cfr98_subpart_c": {
+          "name": "Butane",
+          "table": "Table C-1",
+          "row": 29
+        }
+      }
+    },
+    {
+      "fuel_key": "butylene",
+      "canonical_name": "Butylene",
+      "sources": {
+        "epa_ghg_hub_2025": {
+          "name": "Butylene",
+          "table": "Table 1",
+          "row": 52
+        },
+        "epa_ghg_hub_2024": {
+          "name": "Butylene",
+          "table": "Table 1",
+          "row": 54
+        },
+        "epa_40cfr98_subpart_c": {
+          "name": "Butylene",
+          "table": "Table C-1",
+          "row": 30
+        }
+      }
+    },
+    {
+      "fuel_key": "coal_coke",
+      "canonical_name": "Coal Coke",
+      "sources": {
+        "epa_ghg_hub_2025": {
+          "name": "Coal Coke",
+          "table": "Table 1",
+          "row": 25
+        },
+        "epa_ghg_hub_2024": {
+          "name": "Coal Coke",
+          "table": "Table 1",
+          "row": 27
+        },
+        "epa_40cfr98_subpart_c": {
+          "name": "Coal Coke",
+          "table": "Table C-1",
+          "row": 6
+        }
+      }
+    },
+    {
+      "fuel_key": "coke_oven_gas",
+      "canonical_name": "Coke Oven Gas",
+      "sources": {
+        "epa_ghg_hub_2025": {
+          "name": "Coke Oven Gas",
+          "table": "Table 1",
+          "row": 41
+        },
+        "epa_ghg_hub_2024": {
+          "name": "Coke Oven Gas",
+          "table": "Table 1",
+          "row": 43
+        },
+        "epa_40cfr98_subpart_c": {
+          "name": "Coke Oven Gas",
+          "table": "Table C-1",
+          "row": 55
+        }
+      }
+    },
+    {
+      "fuel_key": "crude_oil",
+      "canonical_name": "Crude Oil",
+      "sources": {
+        "epa_ghg_hub_2025": {
+          "name": "Crude Oil",
+          "table": "Table 1",
+          "row": 53
+        },
+        "epa_ghg_hub_2024": {
+          "name": "Crude Oil",
+          "table": "Table 1",
+          "row": 55
+        },
+        "epa_40cfr98_subpart_c": {
+          "name": "Crude Oil",
+          "table": "Table C-1",
+          "row": 44
+        }
+      }
+    },
+    {
+      "fuel_key": "distillate_fuel_oil_no_1",
+      "canonical_name": "Distillate Fuel Oil No. 1",
+      "sources": {
+        "epa_ghg_hub_2025": {
+          "name": "Distillate Fuel Oil No. 1",
+          "table": "Table 1",
+          "row": 54
+        },
+        "epa_ghg_hub_2024": {
+          "name": "Distillate Fuel Oil No. 1",
+          "table": "Table 1",
+          "row": 56
+        },
+        "epa_40cfr98_subpart_c": {
+          "name": "Distillate Fuel Oil No. 1",
+          "table": "Table C-1",
+          "row": 14
+        }
+      }
+    },
+    {
+      "fuel_key": "distillate_fuel_oil_no_2",
+      "canonical_name": "Distillate Fuel Oil No. 2",
+      "sources": {
+        "epa_ghg_hub_2025": {
+          "name": "Distillate Fuel Oil No. 2",
+          "table": "Table 1",
+          "row": 55
+        },
+        "epa_ghg_hub_2024": {
+          "name": "Distillate Fuel Oil No. 2",
+          "table": "Table 1",
+          "row": 57
+        },
+        "epa_40cfr98_subpart_c": {
+          "name": "Distillate Fuel Oil No. 2",
+          "table": "Table C-1",
+          "row": 15
+        }
+      }
+    },
+    {
+      "fuel_key": "distillate_fuel_oil_no_4",
+      "canonical_name": "Distillate Fuel Oil No. 4",
+      "sources": {
+        "epa_ghg_hub_2025": {
+          "name": "Distillate Fuel Oil No. 4",
+          "table": "Table 1",
+          "row": 56
+        },
+        "epa_ghg_hub_2024": {
+          "name": "Distillate Fuel Oil No. 4",
+          "table": "Table 1",
+          "row": 58
+        },
+        "epa_40cfr98_subpart_c": {
+          "name": "Distillate Fuel Oil No. 4",
+          "table": "Table C-1",
+          "row": 16
+        }
+      }
+    },
+    {
+      "fuel_key": "ethane",
+      "canonical_name": "Ethane",
+      "sources": {
+        "epa_ghg_hub_2025": {
+          "name": "Ethane",
+          "table": "Table 1",
+          "row": 57
+        },
+        "epa_ghg_hub_2024": {
+          "name": "Ethane",
+          "table": "Table 1",
+          "row": 59
+        },
+        "epa_40cfr98_subpart_c": {
+          "name": "Ethane",
+          "table": "Table C-1",
+          "row": 24
+        }
+      }
+    },
+    {
+      "fuel_key": "ethanol_100",
+      "canonical_name": "Ethanol (100%)",
+      "sources": {
+        "epa_ghg_hub_2025": {
+          "name": "Ethanol (100%)",
+          "table": "Table 1",
+          "row": 81
+        },
+        "epa_ghg_hub_2024": {
+          "name": "Ethanol (100%)",
+          "table": "Table 1",
+          "row": 83
+        },
+        "epa_40cfr98_subpart_c": {
+          "name": "Ethanol",
+          "table": "Table C-1",
+          "row": 66
+        }
+      }
+    },
+    {
+      "fuel_key": "ethylene",
+      "canonical_name": "Ethylene",
+      "sources": {
+        "epa_ghg_hub_2025": {
+          "name": "Ethylene",
+          "table": "Table 1",
+          "row": 58
+        },
+        "epa_ghg_hub_2024": {
+          "name": "Ethylene",
+          "table": "Table 1",
+          "row": 60
+        },
+        "epa_40cfr98_subpart_c": {
+          "name": "Ethylene",
+          "table": "Table C-1",
+          "row": 26
+        }
+      }
+    },
+    {
+      "fuel_key": "fuel_gas",
+      "canonical_name": "Fuel Gas",
+      "sources": {
+        "epa_ghg_hub_2025": {
+          "name": "Fuel Gas",
+          "table": "Table 1",
+          "row": 42
+        },
+        "epa_ghg_hub_2024": {
+          "name": "Fuel Gas",
+          "table": "Table 1",
+          "row": 44
+        },
+        "epa_40cfr98_subpart_c": {
+          "name": "Fuel Gas",
+          "table": "Table C-1",
+          "row": 56
+        }
+      }
+    },
+    {
+      "fuel_key": "heavy_gas_oils",
+      "canonical_name": "Heavy Gas Oils",
+      "sources": {
+        "epa_ghg_hub_2025": {
+          "name": "Heavy Gas Oils",
+          "table": "Table 1",
+          "row": 59
+        },
+        "epa_ghg_hub_2024": {
+          "name": "Heavy Gas Oils",
+          "table": "Table 1",
+          "row": 61
+        },
+        "epa_40cfr98_subpart_c": {
+          "name": "Heavy Gas Oils",
+          "table": "Table C-1",
+          "row": 38
+        }
+      }
+    },
+    {
+      "fuel_key": "isobutane",
+      "canonical_name": "Isobutane",
+      "sources": {
+        "epa_ghg_hub_2025": {
+          "name": "Isobutane",
+          "table": "Table 1",
+          "row": 60
+        },
+        "epa_ghg_hub_2024": {
+          "name": "Isobutane",
+          "table": "Table 1",
+          "row": 62
+        },
+        "epa_40cfr98_subpart_c": {
+          "name": "Isobutane",
+          "table": "Table C-1",
+          "row": 27
+        }
+      }
+    },
+    {
+      "fuel_key": "isobutylene",
+      "canonical_name": "Isobutylene",
+      "sources": {
+        "epa_ghg_hub_2025": {
+          "name": "Isobutylene",
+          "table": "Table 1",
+          "row": 61
+        },
+        "epa_ghg_hub_2024": {
+          "name": "Isobutylene",
+          "table": "Table 1",
+          "row": 63
+        },
+        "epa_40cfr98_subpart_c": {
+          "name": "Isobutylene",
+          "table": "Table C-1",
+          "row": 28
+        }
+      }
+    },
+    {
+      "fuel_key": "kerosene",
+      "canonical_name": "Kerosene",
+      "sources": {
+        "epa_ghg_hub_2025": {
+          "name": "Kerosene",
+          "table": "Table 1",
+          "row": 62
+        },
+        "epa_ghg_hub_2024": {
+          "name": "Kerosene",
+          "table": "Table 1",
+          "row": 64
+        },
+        "epa_40cfr98_subpart_c": {
+          "name": "Kerosene",
+          "table": "Table C-1",
+          "row": 20
+        }
+      }
+    },
+    {
+      "fuel_key": "kerosene_type_jet_fuel",
+      "canonical_name": "Kerosene-Type Jet Fuel",
+      "sources": {
+        "epa_ghg_hub_2025": {
+          "name": "Kerosene-Type Jet Fuel",
+          "table": "Table 1",
+          "row": 63
+        },
+        "epa_ghg_hub_2024": {
+          "name": "Kerosene-Type Jet Fuel",
+          "table": "Table 1",
+          "row": 65
+        },
+        "epa_40cfr98_subpart_c": {
+          "name": "Kerosene-Type Jet Fuel",
+          "table": "Table C-1",
+          "row": 42
+        }
+      }
+    },
+    {
+      "fuel_key": "landfill_gas",
+      "canonical_name": "Landfill Gas",
+      "sources": {
+        "epa_ghg_hub_2025": {
+          "name": "Landfill Gas",
+          "table": "Table 1",
+          "row": 45
+        },
+        "epa_ghg_hub_2024": {
+          "name": "Landfill Gas",
+          "table": "Table 1",
+          "row": 47
+        },
+        "epa_40cfr98_subpart_c": {
+          "name": "Landfill Gas",
+          "table": "Table C-1",
+          "row": 63
+        }
+      }
+    },
+    {
+      "fuel_key": "lignite",
+      "canonical_name": "Lignite",
+      "sources": {
+        "epa_ghg_hub_2025": {
+          "name": "Lignite",
+          "table": "Table 1",
+          "row": 20
+        },
+        "epa_ghg_hub_2024": {
+          "name": "Lignite",
+          "table": "Table 1",
+          "row": 22
+        },
+        "epa_40cfr98_subpart_c": {
+          "name": "Lignite",
+          "table": "Table C-1",
+          "row": 5
+        }
+      }
+    },
+    {
+      "fuel_key": "liquefied_petroleum_gases_lpg",
+      "canonical_name": "Liquefied Petroleum Gases (LPG)",
+      "sources": {
+        "epa_ghg_hub_2025": {
+          "name": "Liquefied Petroleum Gases (LPG)",
+          "table": "Table 1",
+          "row": 64
+        },
+        "epa_ghg_hub_2024": {
+          "name": "Liquefied Petroleum Gases (LPG)",
+          "table": "Table 1",
+          "row": 66
+        },
+        "epa_40cfr98_subpart_c": {
+          "name": "Liquefied petroleum gases (LPG)",
+          "table": "Table C-1",
+          "row": 21
+        }
+      }
+    },
+    {
+      "fuel_key": "lubricants",
+      "canonical_name": "Lubricants",
+      "sources": {
+        "epa_ghg_hub_2025": {
+          "name": "Lubricants",
+          "table": "Table 1",
+          "row": 65
+        },
+        "epa_ghg_hub_2024": {
+          "name": "Lubricants",
+          "table": "Table 1",
+          "row": 67
+        },
+        "epa_40cfr98_subpart_c": {
+          "name": "Lubricants",
+          "table": "Table C-1",
+          "row": 39
+        }
+      }
+    },
+    {
+      "fuel_key": "mixed_commercial_sector",
+      "canonical_name": "Mixed (Commercial Sector)",
+      "sources": {
+        "epa_ghg_hub_2025": {
+          "name": "Mixed (Commercial Sector)",
+          "table": "Table 1",
+          "row": 21
+        },
+        "epa_ghg_hub_2024": {
+          "name": "Mixed (Commercial Sector)",
+          "table": "Table 1",
+          "row": 23
+        },
+        "epa_40cfr98_subpart_c": {
+          "name": "Mixed (Commercial sector)",
+          "table": "Table C-1",
+          "row": 7
+        }
+      }
+    },
+    {
+      "fuel_key": "mixed_electric_power_sector",
+      "canonical_name": "Mixed (Electric Power Sector)",
+      "sources": {
+        "epa_ghg_hub_2025": {
+          "name": "Mixed (Electric Power Sector)",
+          "table": "Table 1",
+          "row": 22
+        },
+        "epa_ghg_hub_2024": {
+          "name": "Mixed (Electric Power Sector)",
+          "table": "Table 1",
+          "row": 24
+        },
+        "epa_40cfr98_subpart_c": {
+          "name": "Mixed (Electric Power sector)",
+          "table": "Table C-1",
+          "row": 10
+        }
+      }
+    },
+    {
+      "fuel_key": "mixed_industrial_coking",
+      "canonical_name": "Mixed (Industrial Coking)",
+      "sources": {
+        "epa_ghg_hub_2025": {
+          "name": "Mixed (Industrial Coking)",
+          "table": "Table 1",
+          "row": 23
+        },
+        "epa_ghg_hub_2024": {
+          "name": "Mixed (Industrial Coking)",
+          "table": "Table 1",
+          "row": 25
+        },
+        "epa_40cfr98_subpart_c": {
+          "name": "Mixed (Industrial coking)",
+          "table": "Table C-1",
+          "row": 8
+        }
+      }
+    },
+    {
+      "fuel_key": "mixed_industrial_sector",
+      "canonical_name": "Mixed (Industrial Sector)",
+      "sources": {
+        "epa_ghg_hub_2025": {
+          "name": "Mixed (Industrial Sector)",
+          "table": "Table 1",
+          "row": 24
+        },
+        "epa_ghg_hub_2024": {
+          "name": "Mixed (Industrial Sector)",
+          "table": "Table 1",
+          "row": 26
+        },
+        "epa_40cfr98_subpart_c": {
+          "name": "Mixed (Industrial sector)",
+          "table": "Table C-1",
+          "row": 9
+        }
+      }
+    },
+    {
+      "fuel_key": "motor_gasoline",
+      "canonical_name": "Motor Gasoline",
+      "sources": {
+        "epa_ghg_hub_2025": {
+          "name": "Motor Gasoline",
+          "table": "Table 1",
+          "row": 66
+        },
+        "epa_ghg_hub_2024": {
+          "name": "Motor Gasoline",
+          "table": "Table 1",
+          "row": 68
+        },
+        "epa_40cfr98_subpart_c": {
+          "name": "Motor Gasoline",
+          "table": "Table C-1",
+          "row": 40
+        }
+      }
+    },
+    {
+      "fuel_key": "municipal_solid_waste",
+      "canonical_name": "Municipal Solid Waste",
+      "sources": {
+        "epa_ghg_hub_2025": {
+          "name": "Municipal Solid Waste",
+          "table": "Table 1",
+          "row": 27
+        },
+        "epa_ghg_hub_2024": {
+          "name": "Municipal Solid Waste",
+          "table": "Table 1",
+          "row": 29
+        },
+        "epa_40cfr98_subpart_c": {
+          "name": "Municipal Solid Waste",
+          "table": "Table C-1",
+          "row": 50
+        }
+      }
+    },
+    {
+      "fuel_key": "naphtha_401_deg_f",
+      "canonical_name": "Naphtha (<401 deg F)",
+      "sources": {
+        "epa_ghg_hub_2025": {
+          "name": "Naphtha (<401 deg F)",
+          "table": "Table 1",
+          "row": 67
+        },
+        "epa_ghg_hub_2024": {
+          "name": "Naphtha (<401 deg F)",
+          "table": "Table 1",
+          "row": 69
+        },
+        "epa_40cfr98_subpart_c": {
+          "name": "Naphtha (<401 deg F)",
+          "table": "Table C-1",
+          "row": 31
+        }
+      }
+    },
+    {
+      "fuel_key": "natural_gas",
+      "canonical_name": "Natural Gas",
+      "sources": {
+        "epa_ghg_hub_2025": {
+          "name": "Natural Gas",
+          "table": "Table 1",
+          "row": 38
+        },
+        "epa_ghg_hub_2024": {
+          "name": "Natural Gas",
+          "table": "Table 1",
+          "row": 40
+        },
+        "epa_40cfr98_subpart_c": {
+          "name": "Natural gas (Weighted U.S. Average)",
+          "table": "Table C-1",
+          "row": 12
+        }
+      }
+    },
+    {
+      "fuel_key": "natural_gasoline",
+      "canonical_name": "Natural Gasoline",
+      "sources": {
+        "epa_ghg_hub_2025": {
+          "name": "Natural Gasoline",
+          "table": "Table 1",
+          "row": 68
+        },
+        "epa_ghg_hub_2024": {
+          "name": "Natural Gasoline",
+          "table": "Table 1",
+          "row": 70
+        },
+        "epa_40cfr98_subpart_c": {
+          "name": "Natural Gasoline",
+          "table": "Table C-1",
+          "row": 32
+        }
+      }
+    },
+    {
+      "fuel_key": "north_american_hardwood",
+      "canonical_name": "North American Hardwood",
+      "sources": {
+        "epa_ghg_hub_2025": {
+          "name": "North American Hardwood",
+          "table": "Table 1",
+          "row": 86
+        },
+        "epa_ghg_hub_2024": {
+          "name": "North American Hardwood",
+          "table": "Table 1",
+          "row": 88
+        }
+      }
+    },
+    {
+      "fuel_key": "north_american_softwood",
+      "canonical_name": "North American Softwood",
+      "sources": {
+        "epa_ghg_hub_2025": {
+          "name": "North American Softwood",
+          "table": "Table 1",
+          "row": 85
+        },
+        "epa_ghg_hub_2024": {
+          "name": "North American Softwood",
+          "table": "Table 1",
+          "row": 87
+        }
+      }
+    },
+    {
+      "fuel_key": "other_biomass_gases",
+      "canonical_name": "Other Biomass Gases",
+      "sources": {
+        "epa_ghg_hub_2025": {
+          "name": "Other Biomass Gases",
+          "table": "Table 1",
+          "row": 46
+        },
+        "epa_ghg_hub_2024": {
+          "name": "Other Biomass Gases",
+          "table": "Table 1",
+          "row": 48
+        },
+        "epa_40cfr98_subpart_c": {
+          "name": "Other Biomass Gases",
+          "table": "Table C-1",
+          "row": 64
+        }
+      }
+    },
+    {
+      "fuel_key": "other_oil_401_deg_f",
+      "canonical_name": "Other Oil (>401 deg F)",
+      "sources": {
+        "epa_ghg_hub_2025": {
+          "name": "Other Oil (>401 deg F)",
+          "table": "Table 1",
+          "row": 69
+        },
+        "epa_ghg_hub_2024": {
+          "name": "Other Oil (>401 deg F)",
+          "table": "Table 1",
+          "row": 71
+        },
+        "epa_40cfr98_subpart_c": {
+          "name": "Other Oil (>401 deg F)",
+          "table": "Table C-1",
+          "row": 33
+        }
+      }
+    },
+    {
+      "fuel_key": "peat",
+      "canonical_name": "Peat",
+      "sources": {
+        "epa_ghg_hub_2025": {
+          "name": "Peat",
+          "table": "Table 1",
+          "row": 33
+        },
+        "epa_ghg_hub_2024": {
+          "name": "Peat",
+          "table": "Table 1",
+          "row": 35
+        },
+        "epa_40cfr98_subpart_c": {
+          "name": "Peat",
+          "table": "Table C-1",
+          "row": 60
+        }
+      }
+    },
+    {
+      "fuel_key": "pentanes_plus",
+      "canonical_name": "Pentanes Plus",
+      "sources": {
+        "epa_ghg_hub_2025": {
+          "name": "Pentanes Plus",
+          "table": "Table 1",
+          "row": 70
+        },
+        "epa_ghg_hub_2024": {
+          "name": "Pentanes Plus",
+          "table": "Table 1",
+          "row": 72
+        },
+        "epa_40cfr98_subpart_c": {
+          "name": "Pentanes Plus",
+          "table": "Table C-1",
+          "row": 34
+        }
+      }
+    },
+    {
+      "fuel_key": "petrochemical_feedstocks",
+      "canonical_name": "Petrochemical Feedstocks",
+      "sources": {
+        "epa_ghg_hub_2025": {
+          "name": "Petrochemical Feedstocks",
+          "table": "Table 1",
+          "row": 71
+        },
+        "epa_ghg_hub_2024": {
+          "name": "Petrochemical Feedstocks",
+          "table": "Table 1",
+          "row": 73
+        },
+        "epa_40cfr98_subpart_c": {
+          "name": "Petrochemical Feedstocks",
+          "table": "Table C-1",
+          "row": 35
+        }
+      }
+    },
+    {
+      "fuel_key": "petroleum_coke_solid",
+      "canonical_name": "Petroleum Coke (Solid)",
+      "sources": {
+        "epa_ghg_hub_2025": {
+          "name": "Petroleum Coke (Solid)",
+          "table": "Table 1",
+          "row": 28
+        },
+        "epa_ghg_hub_2024": {
+          "name": "Petroleum Coke (Solid)",
+          "table": "Table 1",
+          "row": 30
+        },
+        "epa_40cfr98_subpart_c": {
+          "name": "Petroleum Coke",
+          "table": "Table C-1",
+          "row": 46
+        }
+      }
+    },
+    {
+      "fuel_key": "plastics",
+      "canonical_name": "Plastics",
+      "sources": {
+        "epa_ghg_hub_2025": {
+          "name": "Plastics",
+          "table": "Table 1",
+          "row": 29
+        },
+        "epa_ghg_hub_2024": {
+          "name": "Plastics",
+          "table": "Table 1",
+          "row": 31
+        },
+        "epa_40cfr98_subpart_c": {
+          "name": "Plastics",
+          "table": "Table C-1",
+          "row": 52
+        }
+      }
+    },
+    {
+      "fuel_key": "propane",
+      "canonical_name": "Propane",
+      "sources": {
+        "epa_ghg_hub_2025": {
+          "name": "Propane",
+          "table": "Table 1",
+          "row": 72
+        },
+        "epa_ghg_hub_2024": {
+          "name": "Propane",
+          "table": "Table 1",
+          "row": 74
+        },
+        "epa_40cfr98_subpart_c": {
+          "name": "Propane",
+          "table": "Table C-1",
+          "row": 22
+        }
+      }
+    },
+    {
+      "fuel_key": "propane_gas",
+      "canonical_name": "Propane Gas",
+      "sources": {
+        "epa_ghg_hub_2025": {
+          "name": "Propane Gas",
+          "table": "Table 1",
+          "row": 43
+        },
+        "epa_ghg_hub_2024": {
+          "name": "Propane Gas",
+          "table": "Table 1",
+          "row": 45
+        },
+        "epa_40cfr98_subpart_c": {
+          "name": "Propane Gas",
+          "table": "Table C-1",
+          "row": 48
+        }
+      }
+    },
+    {
+      "fuel_key": "propylene",
+      "canonical_name": "Propylene",
+      "sources": {
+        "epa_ghg_hub_2025": {
+          "name": "Propylene",
+          "table": "Table 1",
+          "row": 73
+        },
+        "epa_ghg_hub_2024": {
+          "name": "Propylene",
+          "table": "Table 1",
+          "row": 75
+        },
+        "epa_40cfr98_subpart_c": {
+          "name": "Propylene",
+          "table": "Table C-1",
+          "row": 23
+        }
+      }
+    },
+    {
+      "fuel_key": "rendered_animal_fat",
+      "canonical_name": "Rendered Animal Fat",
+      "sources": {
+        "epa_ghg_hub_2025": {
+          "name": "Rendered Animal Fat",
+          "table": "Table 1",
+          "row": 82
+        },
+        "epa_ghg_hub_2024": {
+          "name": "Rendered Animal Fat",
+          "table": "Table 1",
+          "row": 84
+        },
+        "epa_40cfr98_subpart_c": {
+          "name": "Rendered Animal Fat",
+          "table": "Table C-1",
+          "row": 68
+        }
+      }
+    },
+    {
+      "fuel_key": "residual_fuel_oil_no_5",
+      "canonical_name": "Residual Fuel Oil No. 5",
+      "sources": {
+        "epa_ghg_hub_2025": {
+          "name": "Residual Fuel Oil No. 5",
+          "table": "Table 1",
+          "row": 74
+        },
+        "epa_ghg_hub_2024": {
+          "name": "Residual Fuel Oil No. 5",
+          "table": "Table 1",
+          "row": 76
+        },
+        "epa_40cfr98_subpart_c": {
+          "name": "Residual Fuel Oil No. 5",
+          "table": "Table C-1",
+          "row": 17
+        }
+      }
+    },
+    {
+      "fuel_key": "residual_fuel_oil_no_6",
+      "canonical_name": "Residual Fuel Oil No. 6",
+      "sources": {
+        "epa_ghg_hub_2025": {
+          "name": "Residual Fuel Oil No. 6",
+          "table": "Table 1",
+          "row": 75
+        },
+        "epa_ghg_hub_2024": {
+          "name": "Residual Fuel Oil No. 6",
+          "table": "Table 1",
+          "row": 77
+        },
+        "epa_40cfr98_subpart_c": {
+          "name": "Residual Fuel Oil No. 6",
+          "table": "Table C-1",
+          "row": 18
+        }
+      }
+    },
+    {
+      "fuel_key": "solid_byproducts",
+      "canonical_name": "Solid Byproducts",
+      "sources": {
+        "epa_ghg_hub_2025": {
+          "name": "Solid Byproducts",
+          "table": "Table 1",
+          "row": 34
+        },
+        "epa_ghg_hub_2024": {
+          "name": "Solid Byproducts",
+          "table": "Table 1",
+          "row": 36
+        },
+        "epa_40cfr98_subpart_c": {
+          "name": "Solid Byproducts",
+          "table": "Table C-1",
+          "row": 61
+        }
+      }
+    },
+    {
+      "fuel_key": "special_naphtha",
+      "canonical_name": "Special Naphtha",
+      "sources": {
+        "epa_ghg_hub_2025": {
+          "name": "Special Naphtha",
+          "table": "Table 1",
+          "row": 76
+        },
+        "epa_ghg_hub_2024": {
+          "name": "Special Naphtha",
+          "table": "Table 1",
+          "row": 78
+        },
+        "epa_40cfr98_subpart_c": {
+          "name": "Special Naphtha",
+          "table": "Table C-1",
+          "row": 36
+        }
+      }
+    },
+    {
+      "fuel_key": "straw",
+      "canonical_name": "Straw",
+      "sources": {
+        "epa_ghg_hub_2025": {
+          "name": "Straw",
+          "table": "Table 1",
+          "row": 89
+        },
+        "epa_ghg_hub_2024": {
+          "name": "Straw",
+          "table": "Table 1",
+          "row": 91
+        }
+      }
+    },
+    {
+      "fuel_key": "sub_bituminous",
+      "canonical_name": "Sub-bituminous",
+      "sources": {
+        "epa_ghg_hub_2025": {
+          "name": "Sub-bituminous",
+          "table": "Table 1",
+          "row": 19
+        },
+        "epa_ghg_hub_2024": {
+          "name": "Sub-bituminous",
+          "table": "Table 1",
+          "row": 21
+        },
+        "epa_40cfr98_subpart_c": {
+          "name": "Subbituminous",
+          "table": "Table C-1",
+          "row": 4
+        }
+      }
+    },
+    {
+      "fuel_key": "tires",
+      "canonical_name": "Tires",
+      "sources": {
+        "epa_ghg_hub_2025": {
+          "name": "Tires",
+          "table": "Table 1",
+          "row": 30
+        },
+        "epa_ghg_hub_2024": {
+          "name": "Tires",
+          "table": "Table 1",
+          "row": 32
+        },
+        "epa_40cfr98_subpart_c": {
+          "name": "Tires",
+          "table": "Table C-1",
+          "row": 51
+        }
+      }
+    },
+    {
+      "fuel_key": "unfinished_oils",
+      "canonical_name": "Unfinished Oils",
+      "sources": {
+        "epa_ghg_hub_2025": {
+          "name": "Unfinished Oils",
+          "table": "Table 1",
+          "row": 77
+        },
+        "epa_ghg_hub_2024": {
+          "name": "Unfinished Oils",
+          "table": "Table 1",
+          "row": 79
+        },
+        "epa_40cfr98_subpart_c": {
+          "name": "Unfinished Oils",
+          "table": "Table C-1",
+          "row": 37
+        }
+      }
+    },
+    {
+      "fuel_key": "used_oil",
+      "canonical_name": "Used Oil",
+      "sources": {
+        "epa_ghg_hub_2025": {
+          "name": "Used Oil",
+          "table": "Table 1",
+          "row": 78
+        },
+        "epa_ghg_hub_2024": {
+          "name": "Used Oil",
+          "table": "Table 1",
+          "row": 80
+        },
+        "epa_40cfr98_subpart_c": {
+          "name": "Used Oil",
+          "table": "Table C-1",
+          "row": 19
+        }
+      }
+    },
+    {
+      "fuel_key": "vegetable_oil",
+      "canonical_name": "Vegetable Oil",
+      "sources": {
+        "epa_ghg_hub_2025": {
+          "name": "Vegetable Oil",
+          "table": "Table 1",
+          "row": 83
+        },
+        "epa_ghg_hub_2024": {
+          "name": "Vegetable Oil",
+          "table": "Table 1",
+          "row": 85
+        },
+        "epa_40cfr98_subpart_c": {
+          "name": "Vegetable Oil",
+          "table": "Table C-1",
+          "row": 69
+        }
+      }
+    },
+    {
+      "fuel_key": "wood_and_wood_residuals",
+      "canonical_name": "Wood and Wood Residuals",
+      "sources": {
+        "epa_ghg_hub_2025": {
+          "name": "Wood and Wood Residuals",
+          "table": "Table 1",
+          "row": 35
+        },
+        "epa_ghg_hub_2024": {
+          "name": "Wood and Wood Residuals",
+          "table": "Table 1",
+          "row": 37
+        },
+        "epa_40cfr98_subpart_c": {
+          "name": "Wood and Wood Residuals (dry basis)",
+          "table": "Table C-1",
+          "row": 58
+        }
+      }
+    }
+  ],
+  "by_source": {
+    "epa_ghg_hub_2025": [
+      {
+        "name": "Anthracite",
+        "fuel_key": "anthracite"
+      },
+      {
+        "name": "Bituminous",
+        "fuel_key": "bituminous"
+      },
+      {
+        "name": "Sub-bituminous",
+        "fuel_key": "sub_bituminous"
+      },
+      {
+        "name": "Lignite",
+        "fuel_key": "lignite"
+      },
+      {
+        "name": "Mixed (Commercial Sector)",
+        "fuel_key": "mixed_commercial_sector"
+      },
+      {
+        "name": "Mixed (Electric Power Sector)",
+        "fuel_key": "mixed_electric_power_sector"
+      },
+      {
+        "name": "Mixed (Industrial Coking)",
+        "fuel_key": "mixed_industrial_coking"
+      },
+      {
+        "name": "Mixed (Industrial Sector)",
+        "fuel_key": "mixed_industrial_sector"
+      },
+      {
+        "name": "Coal Coke",
+        "fuel_key": "coal_coke"
+      },
+      {
+        "name": "Municipal Solid Waste",
+        "fuel_key": "municipal_solid_waste"
+      },
+      {
+        "name": "Petroleum Coke (Solid)",
+        "fuel_key": "petroleum_coke_solid"
+      },
+      {
+        "name": "Plastics",
+        "fuel_key": "plastics"
+      },
+      {
+        "name": "Tires",
+        "fuel_key": "tires"
+      },
+      {
+        "name": "Agricultural Byproducts",
+        "fuel_key": "agricultural_byproducts"
+      },
+      {
+        "name": "Peat",
+        "fuel_key": "peat"
+      },
+      {
+        "name": "Solid Byproducts",
+        "fuel_key": "solid_byproducts"
+      },
+      {
+        "name": "Wood and Wood Residuals",
+        "fuel_key": "wood_and_wood_residuals"
+      },
+      {
+        "name": "Natural Gas",
+        "fuel_key": "natural_gas"
+      },
+      {
+        "name": "Blast Furnace Gas",
+        "fuel_key": "blast_furnace_gas"
+      },
+      {
+        "name": "Coke Oven Gas",
+        "fuel_key": "coke_oven_gas"
+      },
+      {
+        "name": "Fuel Gas",
+        "fuel_key": "fuel_gas"
+      },
+      {
+        "name": "Propane Gas",
+        "fuel_key": "propane_gas"
+      },
+      {
+        "name": "Landfill Gas",
+        "fuel_key": "landfill_gas"
+      },
+      {
+        "name": "Other Biomass Gases",
+        "fuel_key": "other_biomass_gases"
+      },
+      {
+        "name": "Asphalt and Road Oil",
+        "fuel_key": "asphalt_and_road_oil"
+      },
+      {
+        "name": "Aviation Gasoline",
+        "fuel_key": "aviation_gasoline"
+      },
+      {
+        "name": "Butane",
+        "fuel_key": "butane"
+      },
+      {
+        "name": "Butylene",
+        "fuel_key": "butylene"
+      },
+      {
+        "name": "Crude Oil",
+        "fuel_key": "crude_oil"
+      },
+      {
+        "name": "Distillate Fuel Oil No. 1",
+        "fuel_key": "distillate_fuel_oil_no_1"
+      },
+      {
+        "name": "Distillate Fuel Oil No. 2",
+        "fuel_key": "distillate_fuel_oil_no_2"
+      },
+      {
+        "name": "Distillate Fuel Oil No. 4",
+        "fuel_key": "distillate_fuel_oil_no_4"
+      },
+      {
+        "name": "Ethane",
+        "fuel_key": "ethane"
+      },
+      {
+        "name": "Ethylene",
+        "fuel_key": "ethylene"
+      },
+      {
+        "name": "Heavy Gas Oils",
+        "fuel_key": "heavy_gas_oils"
+      },
+      {
+        "name": "Isobutane",
+        "fuel_key": "isobutane"
+      },
+      {
+        "name": "Isobutylene",
+        "fuel_key": "isobutylene"
+      },
+      {
+        "name": "Kerosene",
+        "fuel_key": "kerosene"
+      },
+      {
+        "name": "Kerosene-Type Jet Fuel",
+        "fuel_key": "kerosene_type_jet_fuel"
+      },
+      {
+        "name": "Liquefied Petroleum Gases (LPG)",
+        "fuel_key": "liquefied_petroleum_gases_lpg"
+      },
+      {
+        "name": "Lubricants",
+        "fuel_key": "lubricants"
+      },
+      {
+        "name": "Motor Gasoline",
+        "fuel_key": "motor_gasoline"
+      },
+      {
+        "name": "Naphtha (<401 deg F)",
+        "fuel_key": "naphtha_401_deg_f"
+      },
+      {
+        "name": "Natural Gasoline",
+        "fuel_key": "natural_gasoline"
+      },
+      {
+        "name": "Other Oil (>401 deg F)",
+        "fuel_key": "other_oil_401_deg_f"
+      },
+      {
+        "name": "Pentanes Plus",
+        "fuel_key": "pentanes_plus"
+      },
+      {
+        "name": "Petrochemical Feedstocks",
+        "fuel_key": "petrochemical_feedstocks"
+      },
+      {
+        "name": "Propane",
+        "fuel_key": "propane"
+      },
+      {
+        "name": "Propylene",
+        "fuel_key": "propylene"
+      },
+      {
+        "name": "Residual Fuel Oil No. 5",
+        "fuel_key": "residual_fuel_oil_no_5"
+      },
+      {
+        "name": "Residual Fuel Oil No. 6",
+        "fuel_key": "residual_fuel_oil_no_6"
+      },
+      {
+        "name": "Special Naphtha",
+        "fuel_key": "special_naphtha"
+      },
+      {
+        "name": "Unfinished Oils",
+        "fuel_key": "unfinished_oils"
+      },
+      {
+        "name": "Used Oil",
+        "fuel_key": "used_oil"
+      },
+      {
+        "name": "Biodiesel (100%)",
+        "fuel_key": "biodiesel_100"
+      },
+      {
+        "name": "Ethanol (100%)",
+        "fuel_key": "ethanol_100"
+      },
+      {
+        "name": "Rendered Animal Fat",
+        "fuel_key": "rendered_animal_fat"
+      },
+      {
+        "name": "Vegetable Oil",
+        "fuel_key": "vegetable_oil"
+      },
+      {
+        "name": "North American Softwood",
+        "fuel_key": "north_american_softwood"
+      },
+      {
+        "name": "North American Hardwood",
+        "fuel_key": "north_american_hardwood"
+      },
+      {
+        "name": "Bagasse",
+        "fuel_key": "bagasse"
+      },
+      {
+        "name": "Bamboo",
+        "fuel_key": "bamboo"
+      },
+      {
+        "name": "Straw",
+        "fuel_key": "straw"
+      }
+    ],
+    "epa_ghg_hub_2024": [
+      {
+        "name": "Anthracite",
+        "fuel_key": "anthracite"
+      },
+      {
+        "name": "Bituminous",
+        "fuel_key": "bituminous"
+      },
+      {
+        "name": "Sub-bituminous",
+        "fuel_key": "sub_bituminous"
+      },
+      {
+        "name": "Lignite",
+        "fuel_key": "lignite"
+      },
+      {
+        "name": "Mixed (Commercial Sector)",
+        "fuel_key": "mixed_commercial_sector"
+      },
+      {
+        "name": "Mixed (Electric Power Sector)",
+        "fuel_key": "mixed_electric_power_sector"
+      },
+      {
+        "name": "Mixed (Industrial Coking)",
+        "fuel_key": "mixed_industrial_coking"
+      },
+      {
+        "name": "Mixed (Industrial Sector)",
+        "fuel_key": "mixed_industrial_sector"
+      },
+      {
+        "name": "Coal Coke",
+        "fuel_key": "coal_coke"
+      },
+      {
+        "name": "Municipal Solid Waste",
+        "fuel_key": "municipal_solid_waste"
+      },
+      {
+        "name": "Petroleum Coke (Solid)",
+        "fuel_key": "petroleum_coke_solid"
+      },
+      {
+        "name": "Plastics",
+        "fuel_key": "plastics"
+      },
+      {
+        "name": "Tires",
+        "fuel_key": "tires"
+      },
+      {
+        "name": "Agricultural Byproducts",
+        "fuel_key": "agricultural_byproducts"
+      },
+      {
+        "name": "Peat",
+        "fuel_key": "peat"
+      },
+      {
+        "name": "Solid Byproducts",
+        "fuel_key": "solid_byproducts"
+      },
+      {
+        "name": "Wood and Wood Residuals",
+        "fuel_key": "wood_and_wood_residuals"
+      },
+      {
+        "name": "Natural Gas",
+        "fuel_key": "natural_gas"
+      },
+      {
+        "name": "Blast Furnace Gas",
+        "fuel_key": "blast_furnace_gas"
+      },
+      {
+        "name": "Coke Oven Gas",
+        "fuel_key": "coke_oven_gas"
+      },
+      {
+        "name": "Fuel Gas",
+        "fuel_key": "fuel_gas"
+      },
+      {
+        "name": "Propane Gas",
+        "fuel_key": "propane_gas"
+      },
+      {
+        "name": "Landfill Gas",
+        "fuel_key": "landfill_gas"
+      },
+      {
+        "name": "Other Biomass Gases",
+        "fuel_key": "other_biomass_gases"
+      },
+      {
+        "name": "Asphalt and Road Oil",
+        "fuel_key": "asphalt_and_road_oil"
+      },
+      {
+        "name": "Aviation Gasoline",
+        "fuel_key": "aviation_gasoline"
+      },
+      {
+        "name": "Butane",
+        "fuel_key": "butane"
+      },
+      {
+        "name": "Butylene",
+        "fuel_key": "butylene"
+      },
+      {
+        "name": "Crude Oil",
+        "fuel_key": "crude_oil"
+      },
+      {
+        "name": "Distillate Fuel Oil No. 1",
+        "fuel_key": "distillate_fuel_oil_no_1"
+      },
+      {
+        "name": "Distillate Fuel Oil No. 2",
+        "fuel_key": "distillate_fuel_oil_no_2"
+      },
+      {
+        "name": "Distillate Fuel Oil No. 4",
+        "fuel_key": "distillate_fuel_oil_no_4"
+      },
+      {
+        "name": "Ethane",
+        "fuel_key": "ethane"
+      },
+      {
+        "name": "Ethylene",
+        "fuel_key": "ethylene"
+      },
+      {
+        "name": "Heavy Gas Oils",
+        "fuel_key": "heavy_gas_oils"
+      },
+      {
+        "name": "Isobutane",
+        "fuel_key": "isobutane"
+      },
+      {
+        "name": "Isobutylene",
+        "fuel_key": "isobutylene"
+      },
+      {
+        "name": "Kerosene",
+        "fuel_key": "kerosene"
+      },
+      {
+        "name": "Kerosene-Type Jet Fuel",
+        "fuel_key": "kerosene_type_jet_fuel"
+      },
+      {
+        "name": "Liquefied Petroleum Gases (LPG)",
+        "fuel_key": "liquefied_petroleum_gases_lpg"
+      },
+      {
+        "name": "Lubricants",
+        "fuel_key": "lubricants"
+      },
+      {
+        "name": "Motor Gasoline",
+        "fuel_key": "motor_gasoline"
+      },
+      {
+        "name": "Naphtha (<401 deg F)",
+        "fuel_key": "naphtha_401_deg_f"
+      },
+      {
+        "name": "Natural Gasoline",
+        "fuel_key": "natural_gasoline"
+      },
+      {
+        "name": "Other Oil (>401 deg F)",
+        "fuel_key": "other_oil_401_deg_f"
+      },
+      {
+        "name": "Pentanes Plus",
+        "fuel_key": "pentanes_plus"
+      },
+      {
+        "name": "Petrochemical Feedstocks",
+        "fuel_key": "petrochemical_feedstocks"
+      },
+      {
+        "name": "Propane",
+        "fuel_key": "propane"
+      },
+      {
+        "name": "Propylene",
+        "fuel_key": "propylene"
+      },
+      {
+        "name": "Residual Fuel Oil No. 5",
+        "fuel_key": "residual_fuel_oil_no_5"
+      },
+      {
+        "name": "Residual Fuel Oil No. 6",
+        "fuel_key": "residual_fuel_oil_no_6"
+      },
+      {
+        "name": "Special Naphtha",
+        "fuel_key": "special_naphtha"
+      },
+      {
+        "name": "Unfinished Oils",
+        "fuel_key": "unfinished_oils"
+      },
+      {
+        "name": "Used Oil",
+        "fuel_key": "used_oil"
+      },
+      {
+        "name": "Biodiesel (100%)",
+        "fuel_key": "biodiesel_100"
+      },
+      {
+        "name": "Ethanol (100%)",
+        "fuel_key": "ethanol_100"
+      },
+      {
+        "name": "Rendered Animal Fat",
+        "fuel_key": "rendered_animal_fat"
+      },
+      {
+        "name": "Vegetable Oil",
+        "fuel_key": "vegetable_oil"
+      },
+      {
+        "name": "North American Softwood",
+        "fuel_key": "north_american_softwood"
+      },
+      {
+        "name": "North American Hardwood",
+        "fuel_key": "north_american_hardwood"
+      },
+      {
+        "name": "Bagasse",
+        "fuel_key": "bagasse"
+      },
+      {
+        "name": "Bamboo",
+        "fuel_key": "bamboo"
+      },
+      {
+        "name": "Straw",
+        "fuel_key": "straw"
+      }
+    ],
+    "epa_40cfr98_subpart_c": [
+      {
+        "name": "Anthracite",
+        "fuel_key": "anthracite"
+      },
+      {
+        "name": "Bituminous",
+        "fuel_key": "bituminous"
+      },
+      {
+        "name": "Subbituminous",
+        "fuel_key": "sub_bituminous"
+      },
+      {
+        "name": "Lignite",
+        "fuel_key": "lignite"
+      },
+      {
+        "name": "Coal Coke",
+        "fuel_key": "coal_coke"
+      },
+      {
+        "name": "Mixed (Commercial sector)",
+        "fuel_key": "mixed_commercial_sector"
+      },
+      {
+        "name": "Mixed (Industrial coking)",
+        "fuel_key": "mixed_industrial_coking"
+      },
+      {
+        "name": "Mixed (Industrial sector)",
+        "fuel_key": "mixed_industrial_sector"
+      },
+      {
+        "name": "Mixed (Electric Power sector)",
+        "fuel_key": "mixed_electric_power_sector"
+      },
+      {
+        "name": "Natural gas (Weighted U.S. Average)",
+        "fuel_key": "natural_gas"
+      },
+      {
+        "name": "Distillate Fuel Oil No. 1",
+        "fuel_key": "distillate_fuel_oil_no_1"
+      },
+      {
+        "name": "Distillate Fuel Oil No. 2",
+        "fuel_key": "distillate_fuel_oil_no_2"
+      },
+      {
+        "name": "Distillate Fuel Oil No. 4",
+        "fuel_key": "distillate_fuel_oil_no_4"
+      },
+      {
+        "name": "Residual Fuel Oil No. 5",
+        "fuel_key": "residual_fuel_oil_no_5"
+      },
+      {
+        "name": "Residual Fuel Oil No. 6",
+        "fuel_key": "residual_fuel_oil_no_6"
+      },
+      {
+        "name": "Used Oil",
+        "fuel_key": "used_oil"
+      },
+      {
+        "name": "Kerosene",
+        "fuel_key": "kerosene"
+      },
+      {
+        "name": "Liquefied petroleum gases (LPG)",
+        "fuel_key": "liquefied_petroleum_gases_lpg"
+      },
+      {
+        "name": "Propane",
+        "fuel_key": "propane"
+      },
+      {
+        "name": "Propylene",
+        "fuel_key": "propylene"
+      },
+      {
+        "name": "Ethane",
+        "fuel_key": "ethane"
+      },
+      {
+        "name": "Ethanol",
+        "fuel_key": "ethanol_100"
+      },
+      {
+        "name": "Ethylene",
+        "fuel_key": "ethylene"
+      },
+      {
+        "name": "Isobutane",
+        "fuel_key": "isobutane"
+      },
+      {
+        "name": "Isobutylene",
+        "fuel_key": "isobutylene"
+      },
+      {
+        "name": "Butane",
+        "fuel_key": "butane"
+      },
+      {
+        "name": "Butylene",
+        "fuel_key": "butylene"
+      },
+      {
+        "name": "Naphtha (<401 deg F)",
+        "fuel_key": "naphtha_401_deg_f"
+      },
+      {
+        "name": "Natural Gasoline",
+        "fuel_key": "natural_gasoline"
+      },
+      {
+        "name": "Other Oil (>401 deg F)",
+        "fuel_key": "other_oil_401_deg_f"
+      },
+      {
+        "name": "Pentanes Plus",
+        "fuel_key": "pentanes_plus"
+      },
+      {
+        "name": "Petrochemical Feedstocks",
+        "fuel_key": "petrochemical_feedstocks"
+      },
+      {
+        "name": "Special Naphtha",
+        "fuel_key": "special_naphtha"
+      },
+      {
+        "name": "Unfinished Oils",
+        "fuel_key": "unfinished_oils"
+      },
+      {
+        "name": "Heavy Gas Oils",
+        "fuel_key": "heavy_gas_oils"
+      },
+      {
+        "name": "Lubricants",
+        "fuel_key": "lubricants"
+      },
+      {
+        "name": "Motor Gasoline",
+        "fuel_key": "motor_gasoline"
+      },
+      {
+        "name": "Aviation Gasoline",
+        "fuel_key": "aviation_gasoline"
+      },
+      {
+        "name": "Kerosene-Type Jet Fuel",
+        "fuel_key": "kerosene_type_jet_fuel"
+      },
+      {
+        "name": "Asphalt and Road Oil",
+        "fuel_key": "asphalt_and_road_oil"
+      },
+      {
+        "name": "Crude Oil",
+        "fuel_key": "crude_oil"
+      },
+      {
+        "name": "Petroleum Coke",
+        "fuel_key": "petroleum_coke_solid"
+      },
+      {
+        "name": "Propane Gas",
+        "fuel_key": "propane_gas"
+      },
+      {
+        "name": "Municipal Solid Waste",
+        "fuel_key": "municipal_solid_waste"
+      },
+      {
+        "name": "Tires",
+        "fuel_key": "tires"
+      },
+      {
+        "name": "Plastics",
+        "fuel_key": "plastics"
+      },
+      {
+        "name": "Blast Furnace Gas",
+        "fuel_key": "blast_furnace_gas"
+      },
+      {
+        "name": "Coke Oven Gas",
+        "fuel_key": "coke_oven_gas"
+      },
+      {
+        "name": "Fuel Gas",
+        "fuel_key": "fuel_gas"
+      },
+      {
+        "name": "Wood and Wood Residuals (dry basis)",
+        "fuel_key": "wood_and_wood_residuals"
+      },
+      {
+        "name": "Agricultural Byproducts",
+        "fuel_key": "agricultural_byproducts"
+      },
+      {
+        "name": "Peat",
+        "fuel_key": "peat"
+      },
+      {
+        "name": "Solid Byproducts",
+        "fuel_key": "solid_byproducts"
+      },
+      {
+        "name": "Landfill Gas",
+        "fuel_key": "landfill_gas"
+      },
+      {
+        "name": "Other Biomass Gases",
+        "fuel_key": "other_biomass_gases"
+      },
+      {
+        "name": "Biodiesel (100%)",
+        "fuel_key": "biodiesel_100"
+      },
+      {
+        "name": "Rendered Animal Fat",
+        "fuel_key": "rendered_animal_fat"
+      },
+      {
+        "name": "Vegetable Oil",
+        "fuel_key": "vegetable_oil"
+      }
+    ]
+  },
+  "only_in_some_sources": {
+    "north_american_softwood": [
+      "epa_ghg_hub_2024",
+      "epa_ghg_hub_2025"
+    ],
+    "north_american_hardwood": [
+      "epa_ghg_hub_2024",
+      "epa_ghg_hub_2025"
+    ],
+    "bagasse": [
+      "epa_ghg_hub_2024",
+      "epa_ghg_hub_2025"
+    ],
+    "bamboo": [
+      "epa_ghg_hub_2024",
+      "epa_ghg_hub_2025"
+    ],
+    "straw": [
+      "epa_ghg_hub_2024",
+      "epa_ghg_hub_2025"
+    ]
+  },
+  "unmapped": []
+}

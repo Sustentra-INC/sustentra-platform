@@ -27,6 +27,7 @@ def test_ai_is_off_by_default() -> None:
     assert settings.ai_provider == "anthropic"
     assert settings.anthropic_api_key is None
     assert settings.ai_model == "claude-sonnet-5-5"
+    assert settings.ai_bedrock_model_id is None
     assert settings.ai_effort == "low"
     assert settings.ai_monthly_cap_usd == 25.0
 
@@ -35,9 +36,11 @@ def test_ai_settings_come_from_the_environment(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setenv("AI_SUGGESTIONS_ENABLED", "true")
     monkeypatch.setenv("AI_PROVIDER", "bedrock")
     monkeypatch.setenv("AI_MODEL", " claude-opus-5-5 ")
+    monkeypatch.setenv("AI_BEDROCK_MODEL_ID", " anthropic.claude-opus-5-5 ")
     monkeypatch.setenv("AI_EFFORT", "medium")
     monkeypatch.setenv("AI_MONTHLY_CAP_USD", "40")
     settings = Settings()
+    assert settings.ai_bedrock_model_id == "anthropic.claude-opus-5-5"
     assert settings.ai_suggestions_enabled is True
     assert settings.ai_provider == "bedrock"
     assert settings.ai_model == "claude-opus-5-5"
@@ -74,3 +77,23 @@ def test_show_settings_masks_the_key(monkeypatch: pytest.MonkeyPatch, capsys: py
     printed = capsys.readouterr().out
     assert TEST_KEY not in printed
     assert json.loads(printed)["anthropic_api_key"] == "**********"
+
+
+def test_blank_bedrock_model_id_is_unset(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("AI_BEDROCK_MODEL_ID", "  ")
+    assert Settings().ai_bedrock_model_id is None
+
+
+def test_routing_shadow_is_off_by_default_and_on_only_when_asked(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("S1_AI_ROUTING_SHADOW", raising=False)
+    assert Settings().s1_ai_routing_shadow is False
+    monkeypatch.setenv("S1_AI_ROUTING_SHADOW", "true")
+    assert Settings().s1_ai_routing_shadow is True
+
+
+@pytest.mark.parametrize("value", ["", "  ", "maybe", "2", "yes please"])
+def test_a_bad_routing_shadow_value_leaves_it_off_and_does_not_stop_the_app(
+    monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    monkeypatch.setenv("S1_AI_ROUTING_SHADOW", value)
+    assert Settings().s1_ai_routing_shadow is False

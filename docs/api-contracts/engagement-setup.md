@@ -1,0 +1,206 @@
+# Engagement setup
+
+Create, list, open, update and archive engagements, and the reference lists the Setup screen uses. All routes are `[live on staging]`.
+
+Conventions on this page:
+
+- `{engagement_id}` is a UUID. An engagement of another org, an unknown id, a malformed id, and (for an org_member) an engagement they are not assigned to all answer `404 {"detail": "Engagement not found."}`.
+- Errors are sentences unless a code is shown. See the [README](README.md#error-shapes).
+- Times are ISO 8601 UTC. Dates are `YYYY-MM-DD`.
+
+---
+
+## The settings object (read this first)
+
+Every engagement has `settings`, one JSON object that carries the whole Setup screen. **`PATCH` replaces it as a whole**: any key you leave out is deleted (except the four server-owned keys below, which are always kept). So Setup autosave must send back the complete `settings` it got from `GET`, with the user's edit applied. Never send only the changed key.
+
+Accepted keys (any other key is `422`):
+
+| Key | Type | Notes |
+|---|---|---|
+| `facilities` | array of facility | see below |
+| `regulation`, `regulationJurisdiction`, `conclusionType`, `assuranceLevel`, `boundaryApproach`, `scopeBoundaryStatement`, `methodology`, `dataScope`, `assuranceStandard`, `verifierEmail` | any | free values the screen owns; stored as sent |
+| `clientContacts` | array of contact | up to 25. The first is mirrored into `clientContact` |
+| `clientContact` | object | older single-contact shape (`name`, `email`, `company`). Still accepted |
+| `engagementTeam` | array of team member | up to 50 |
+| `materialityThreshold` | string or number | percent, e.g. `"5%"` or `5`. Stored as text such as `"5%"`. Empty or `null` removes it |
+| `materialityThresholdPct` | number | **read-only**, derived from `materialityThreshold`. Accepted so a client may echo `GET` back; the server drops it and recomputes it |
+| `outOfScopeDataPoints` | array of string | data point keys the engagement does not cover. Keys come from `GET /api/v1/reference/recalculation` (`data_points[].key`); an unknown key is `422` |
+| `recalculation` | object | inputs for the calculation, see below |
+| `evidenceLines`, `evidenceFolders`, `evidenceLevel2Names`, `requestCategories` | server-owned | changed only by their own routes (Evidence actions, request categories). Whatever you send for them is **dropped** and the stored value is kept, so a stale autosave cannot delete or bring back a line, folder, fuel name or category. They are present in `GET`; echoing them is harmless |
+
+Size: the stored settings (without the four server-owned keys) must be at most 64 KB: `422 {"detail": "settings_too_large"}`.
+
+### facility (inside `facilities`)
+
+```json
+{ "facilityId": "fac-kc01", "name": "Kent Cannery", "address": "12 Dock Rd, Kent WA 98032", "gridRegion": "NWPP", "accountNumbers": ["4417-2290-31"], "meterNumbers": ["M-88231"] }
+```
+
+`facilityId` and `name` are chosen by the client and kept as sent. `gridRegion` must be a known eGRID subregion (`GET /api/v1/reference/recalculation` -> `egrid_subregions`), else `422`. Account and meter numbers are checked for format and count (at most a fixed number per facility); a bad one is `422` with a sentence.
+
+### clientContacts (each entry)
+
+`{ "id": "<32 hex>", "name": "Dana Ortiz", "email": "dana@acme.com", "company": "Acme", "title": "Controller", "phone": "555-0100" }`
+
+`id` is made by the server for a new entry (leave it out) and returned by `GET`; send it back unchanged. `name` and `email` are required, `name` at most 120 characters, `company`, `title`, `phone` at most 120. Emails are lower-cased and must be unique among the contacts.
+
+### engagementTeam (each entry)
+
+`{ "id": "<32 hex>", "name": "Claire Quinn", "initials": "CQ", "initialsDerived": true, "title": "Reviewer", "email": "claire@acme.com", "login": "claire@acme.com", "userId": "<uuid>" }`
+
+`initials` is 1-4 letters; if you leave it out the server derives it from the name and sets `initialsDerived: true` (and re-derives it when the name changes). `userId` (optional) must be an active user of this org. Send `id` back unchanged.
+
+### Strict on changes, lenient on the rest
+
+The server validates only entries that are new or changed against what is stored (matched by `id`). An entry sent back exactly as `GET` returned it passes through even if today's rules would reject it (an old team member with no name). So: send `GET`'s entries back untouched, and only edit what the user edited.
+
+### recalculation (inputs the evidence does not carry)
+
+Object with only these keys (others `422`): `grid_regions`, `fuel_choices`, `certificates`, `reported`, `refrigerant_gwps`, `vehicle_groups`, `absent_sources`, `reported_units`, `steam_heat_content`, `reported_lines`, `reported_activity`, `consolidated_shares`. Typed definitions: `frontend/features/s1/types/engagement.ts` (`RecalculationSettings`). `gwp_set` is **not** accepted here (the GWP set is chosen in Methodology review): sending it is `422`. Every `vehicle_groups` entry gets a `group_id` from the server when new; send it back unchanged.
+
+---
+
+## GET /api/v1/engagements  `[live on staging]`
+
+- Who: org_admin (own org), org_member (only engagements they are on), provider_admin (read-only, all orgs).
+- Query:
+
+| Param | Type | Default | Notes |
+|---|---|---|---|
+| `include_archived` | bool | false | |
+| `org_id` | UUID | none | provider_admin only: one org's engagements. Ignored for others |
+
+- Response `200` (no paging; newest `updated_at` first):
+
+```json
+{
+  "items": [
+    {
+      "id": "7c3f0000-0000-4000-8000-000000000010",
+      "org_id": "9a770000-0000-4000-8000-000000000002",
+      "name": "FY2025 Acme",
+      "client_name": "Acme Corp",
+      "reporting_period_start": "2025-01-01",
+      "reporting_period_end": "2025-12-31",
+      "status": "active",
+      "settings": { "facilities": [], "clientContacts": [] },
+      "created_by": "5d1c0000-0000-4000-8000-000000000009",
+      "created_at": "2026-11-01T10:00:00Z",
+      "updated_at": "2026-11-20T10:00:00Z"
+    }
+  ]
+}
+```
+
+`status` is `active` or `archived`. `settings` is the full object described above, in its read view (see "Reading" below).
+
+- Errors: `401`.
+- UI notes: engagement picker. Opening one: call `GET /api/v1/engagements/{engagement_id}` for a fresh copy before showing Setup.
+
+## POST /api/v1/engagements  `[live on staging]`
+
+- Who: org_admin, org_member. provider_admin gets `403 {"detail": "Forbidden"}`.
+- Body:
+
+```json
+{
+  "name": "FY2025 Acme",
+  "client_name": "Acme Corp",
+  "reporting_period_start": "2025-01-01",
+  "reporting_period_end": "2025-12-31",
+  "settings": {}
+}
+```
+
+| Field | Type | Notes |
+|---|---|---|
+| `name` | string, max 200 | required; trimmed; blank is `422` |
+| `client_name` | string or null, max 200 | |
+| `reporting_period_start`, `reporting_period_end` | date or null | end before start is `422` |
+| `settings` | object, default `{}` | rules above. The four server-owned keys are dropped |
+
+- Response `201`: the engagement object (as in the list item).
+- Errors:
+
+| Status | `detail` | When |
+|---|---|---|
+| 401 | `Not authenticated` | |
+| 403 | `Forbidden` | provider_admin |
+| 422 | validation array (`loc`, `msg`) | blank name, unknown settings key (`Value error, unknown settings: x`), bad `recalculation` / `facilities` / `outOfScopeDataPoints`, end before start |
+| 422 | a code string, e.g. `invalid_materiality`, `contact_email_invalid`, `team_user_not_in_org`, `settings_too_large` | Setup rules (full list under PATCH) |
+
+- Side effects: audit `engagement_created`. If an org_member creates it, they are added as a member (audit `engagement_member_added`, `reason: "creator"`); other members must be added by an admin or a member (see [members-and-invites.md](members-and-invites.md)).
+- Idempotency: **not idempotent**. A double submit makes two engagements. Disable the button while sending; do not auto-retry.
+
+## GET /api/v1/engagements/{engagement_id}  `[live on staging]`
+
+- Who: org_admin, org_member (if assigned), provider_admin.
+- Response `200`: the engagement object.
+- Reading: `settings` is returned in its read view: an older single `clientContact` shows as a one-entry `clientContacts` (with a stable `id`); team entries get an `id`, `initials` and `initialsDerived`; `materialityThresholdPct` is added.
+- Errors: `401`, `404 Engagement not found.`
+
+## PATCH /api/v1/engagements/{engagement_id}  `[live on staging]`
+
+- Who: org_admin, org_member (if assigned). provider_admin gets `403`. Allowed on an archived engagement (so it can be reactivated).
+- Body: any of the fields below; omitted fields are unchanged. `null` is refused for `name`, `status`, `settings` (send the field or leave it out).
+
+```json
+{
+  "name": "FY2025 Acme",
+  "client_name": "Acme Corp",
+  "reporting_period_start": "2025-01-01",
+  "reporting_period_end": "2025-12-31",
+  "status": "active",
+  "settings": { "...": "the complete object from GET, with the edit applied" }
+}
+```
+
+- Response `200`: the updated engagement (read view). Sending nothing that changes anything returns the current engagement and writes no audit event.
+- Errors:
+
+| Status | `detail` | When |
+|---|---|---|
+| 404 | `Engagement not found.` | |
+| 422 | validation array | blank/null `name`, null `status`/`settings`, status not `active`/`archived`, unknown key in `settings`, bad `recalculation`, `facilities`, `outOfScopeDataPoints` (`msg` carries the sentence) |
+| 422 | `reporting_period_end must not be before reporting_period_start` | checked against the stored dates too |
+| 422 | sentence | a new reviewer line (`evidenceLines`) not anchored on a facility or vehicle group in the same settings, or one the system already makes (these only arise through the Evidence actions; a Setup autosave cannot trigger them because those keys are dropped) |
+| 422 | `contacts_invalid`, `too_many_contacts`, `contact_name_invalid`, `contact_name_required`, `contact_email_invalid`, `contact_id_invalid`, `contact_field_invalid`, `contact_email_duplicate` | contacts (codes) |
+| 422 | `team_invalid`, `too_many_team_members`, `team_name_invalid`, `team_name_required`, `team_initials_invalid`, `team_initials_required`, `team_id_invalid`, `team_title_invalid`, `team_email_invalid`, `team_login_invalid`, `team_user_not_in_org` | team (codes) |
+| 422 | `invalid_materiality` | not a percentage above 0 and up to 100, with at most 4 decimals |
+| 422 | `settings_too_large` | over 64 KB |
+
+- Side effects: audit `engagement_updated` (or `engagement_archived` when `status` becomes `archived`), with the names of the changed settings keys (never values). The engagement row is locked while settings are saved, so a Setup save and an Evidence action take turns and neither is lost. Saving changes `updated_at`, which invalidates cached Evidence and Results views (they reload).
+- Idempotency: sending the same body again is safe.
+- UI notes: Setup autosave. Debounce, send the complete settings, and replace local state with the response. If a save fails with `422`, keep the user's text and show the code's message; do not retry unchanged.
+
+---
+
+## GET /api/v1/reference/recalculation  `[live on staging]`
+
+Choices for the Setup and recalculation inputs.
+
+- Who: any signed-in org user or provider_admin.
+- Response `200` (top-level fields):
+
+| Field | Type | Notes |
+|---|---|---|
+| `dataset` | string | the default emission factor dataset name (EPA GHG Emission Factors Hub 2025) |
+| `ef_sources` | array of `{id, dataset, edition, source_file, source_sha256, stationary_fuel_count, default}` | every emission factor source loaded, by id: `epa_ghg_hub_2025` (`default: true`), `epa_ghg_hub_2024`, `epa_40cfr98_subpart_c`. A scope's source comes from the Methodology review and a stationary line can be moved to another (BE-11e: `ef_sources` on the Methodology and recalculation responses, the line choice `ef_source`). `stationary_fuels` still lists the Hub 2025 names |
+| `gwp_sets` | string[] | e.g. `["AR4","AR5","AR6"]` |
+| `default_gwp_set` | string | |
+| `egrid_subregions` | array | valid `gridRegion` values |
+| `stationary_fuels`, `mobile_fuels`, `vehicle_types` | arrays | choices for `fuel_choices` and `vehicle_groups` |
+| `reported_data_points` | array of `{key, label, workbook_row, unit}` | keys for `recalculation.reported` |
+| `data_points` | array of `{key, label, workbook_row, unit, layer, requirement, check}` | the in-scope list; `key` values go in `outOfScopeDataPoints` |
+| `rollup_layout` | object | structure of the emissions roll-up (no values) |
+
+- Errors: `401`.
+- UI notes: load once per session; it does not depend on the engagement.
+
+## GET /api/v1/reference/egrid-zip/{zip_code}  `[live on staging]`
+
+- Who: as above. Path: `zip_code`, 5 digits.
+- Response `200`: `{ "zip": "98032", "subregions": ["NWPP"], "dataset": "eGRID2023" }`. One subregion is definitive; several mean the utility decides.
+- Errors: `422 A ZIP code is 5 digits.`, `404 ZIP code 98032 is not in the EPA lookup.` (the code is in the sentence), `401`.
+- UI notes: the facility "look up grid region" helper.

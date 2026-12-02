@@ -8,6 +8,8 @@
  * model looks up what it needs through read-only tools and cites what it used.
  */
 
+import { SHOW_COVERAGE } from "../constants/features";
+
 export const ASSISTANT_MODEL = "claude-sonnet-5-5";
 /** Per step: an answer, or the next tool calls. */
 export const ASSISTANT_MAX_TOKENS = 1200;
@@ -18,14 +20,14 @@ export const ASSISTANT_MAX_BODY_BYTES = 400_000;
 
 export const PAGE_LABEL: Record<string, string> = {
   dashboard: "Dashboard",
-  setup: "Setup",
+  setup: "Engagement setup",
   upload: "Upload",
-  evidence: "Evidence",
-  requests: "Coverage & requests",
-  coverage: "Coverage & requests",
+  evidence: "Supporting documents",
+  requests: "Requests",
+  coverage: "Requests",
   methodology: "Methodology review",
-  results: "Verification results",
-  output: "Output",
+  results: "Verification",
+  output: "Findings and conclusions",
 };
 
 export function systemPrompt(page: string | null): string {
@@ -41,6 +43,14 @@ export function systemPrompt(page: string | null): string {
     "  a document, a facility or a status. If the tools do not have it, say what is missing.",
     "- Cite every figure, document, request or check you rely on, right after it, with the ref the tool gave you,",
     "  in square brackets: [doc:ID], [val:ID], [req:ID], [chk:ID]. Use refs exactly as given; never make one up.",
+    "- Why Sustentra's AI suggested something on the Methodology review (a consolidation approach, a gas, a scope,",
+    "  the reporting period, ...): call explain_methodology_suggestion and answer only from what it returns. Quote the",
+    "  stored reason in the AI's own words, then the exact quote and its page, with the document's [doc:ID], and say",
+    "  which checks it passed. If reason is null, say that no reason was recorded for that suggestion and that",
+    "  re-reading the reports would record one; never write a rationale yourself. If it returns no match, say that no",
+    "  suggestion is stored for it. Say \"Sustentra's AI\", never the model's name or id.",
+    "- For what Sustentra's AI found in a document (\"what did it find in the GHG statement?\"), call",
+    "  get_methodology_summary with the document name and list only what it returns.",
     "- Use lookup_reference for regulations, methods and how Sustentra works; cite it as [ref:TOPIC].",
     "- You read; you never decide. Accepting, correcting or requesting a value, raising a finding and signing off",
     "  are the auditor's calls. You may suggest what to look at, and draft text (a request to the client, a note)",
@@ -65,7 +75,22 @@ export interface ToolSpec {
 
 const text = (description: string) => ({ type: "string", description });
 
-export const ASSISTANT_TOOLS: ToolSpec[] = [
+/** Topics lookup_reference can answer; coverage only while coverage checks are shown. */
+const REFERENCE_TOPICS = [
+  "sb253",
+  "ghg_protocol_scopes",
+  "scope2_methods",
+  "materiality",
+  "limited_assurance",
+  "emission_factors",
+  "refrigerants",
+  ...(SHOW_COVERAGE ? ["coverage"] : []),
+  "review_states",
+  "requests",
+  "sustentra_workflow",
+];
+
+const ALL_TOOLS: ToolSpec[] = [
   {
     name: "get_engagement",
     description:
@@ -93,7 +118,7 @@ export const ASSISTANT_TOOLS: ToolSpec[] = [
     name: "get_values",
     description:
       "Values read from the documents: what each is, the value and unit, scope, period, facility, the page it " +
-      "came from, its review state (to_review, accepted, corrected, requested) and its record (who did what). " +
+      "came from, its review state (to_review, accepted, corrected, requested, rejected) and its record (who did what). " +
       "Filter by document id, facility, free text (e.g. 'natural gas', 'R-404A') or review state.",
     input_schema: {
       type: "object",
@@ -101,7 +126,7 @@ export const ASSISTANT_TOOLS: ToolSpec[] = [
         document_id: text("A document id from search_documents (the part after doc:)."),
         facility: text("Facility name."),
         query: text("Words to match in what the value is, its document or its period."),
-        review_state: text("to_review | accepted | corrected | requested"),
+        review_state: text("to_review | accepted | corrected | requested | rejected"),
       },
     },
   },
@@ -121,7 +146,7 @@ export const ASSISTANT_TOOLS: ToolSpec[] = [
   {
     name: "get_results",
     description:
-      "Verification results: per box (Scope 1, Scope 2 location-based, Scope 2 market-based, biogenic) each " +
+      "Verification: per box (Scope 1, Scope 2 location-based, Scope 2 market-based, biogenic) each " +
       "reported line with reported and recomputed tCO2e, the difference, share and % material, and per facility " +
       "the cause of any difference and whether it was examined.",
     input_schema: { type: "object", properties: {} },
@@ -132,14 +157,38 @@ export const ASSISTANT_TOOLS: ToolSpec[] = [
     input_schema: { type: "object", properties: { limit: { type: "number", description: "How many entries (default 25)." } } },
   },
   {
+    name: "explain_methodology_suggestion",
+    description:
+      "Why Sustentra's AI suggested a value on the Methodology review: the AI's stored reason (null when none was " +
+      "recorded), the exact quote, the document and page, the checks it passed and anything implied, and the field's " +
+      "review status. Give words from the field or the suggested value (e.g. 'consolidation approach', " +
+      "'operational control'), or a field id. Read-only; returns no match when nothing is stored.",
+    input_schema: {
+      type: "object",
+      properties: {
+        question: text("Words naming the field or its suggested value."),
+        field: text("A Methodology field id, if known (e.g. consolidation_approach)."),
+      },
+    },
+  },
+  {
+    name: "get_methodology_summary",
+    description:
+      "Everything Sustentra's AI suggested on the Methodology review, one line each: field, suggested value, review " +
+      "status, document and page, and whether a reason was recorded. Optionally only from documents whose file name " +
+      "contains the given words (e.g. 'GHG statement'). Read-only.",
+    input_schema: { type: "object", properties: { document: text("Words from a document's file name.") } },
+  },
+  {
     name: "lookup_reference",
     description:
-      "Reference material on regulations, methods and how Sustentra works. Topics: sb253, ghg_protocol_scopes, " +
-      "scope2_methods, materiality, limited_assurance, emission_factors, refrigerants, coverage, review_states, " +
-      "requests, sustentra_workflow.",
+      `Reference material on regulations, methods and how Sustentra works. Topics: ${REFERENCE_TOPICS.join(", ")}.`,
     input_schema: { type: "object", properties: { topic: text("One of the topics listed.") }, required: ["topic"] },
   },
 ];
+
+/** The tools the model gets. get_coverage only while coverage checks are shown (constants/features.ts). */
+export const ASSISTANT_TOOLS: ToolSpec[] = ALL_TOOLS.filter((tool) => SHOW_COVERAGE || tool.name !== "get_coverage");
 
 export const TOOL_NAMES = new Set(ASSISTANT_TOOLS.map((tool) => tool.name));
 
@@ -152,5 +201,7 @@ export const TOOL_ACTIVITY: Record<string, string> = {
   get_requests: "Reading the requests",
   get_results: "Reading the verification results",
   get_activity: "Reading the activity log",
+  explain_methodology_suggestion: "Reading why it was suggested",
+  get_methodology_summary: "Reading the methodology suggestions",
   lookup_reference: "Looking up the reference",
 };

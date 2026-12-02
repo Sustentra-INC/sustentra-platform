@@ -1,0 +1,190 @@
+"""Accept all on one document: which of its values are accepted, and which are left, and why.
+
+The values are the ones the document-review screen shows, from the same two reads it makes: the items of the
+document's latest extraction result (``GET /documents/{id}/extraction-result/latest``) and the decisions that
+apply to them (``GET /documents/{id}/reviews``, judged by ``reviewed_evidence.resolve_decisions`` as every other
+reader does, so a re-read that voided an earlier decision leaves the value to review again). There is no second
+definition of "a value to review" here.
+
+The warning rule is the review screen's own (frontend ``utils/valueWarnings.ts`` and the card's
+``needsOwnAccept``): a value is flagged when its ``validation_flags`` hold a flag that is not merely informational.
+Sustentra's AI readings are never accepted in bulk. A value a click on Accept would refuse is left, never coerced.
+
+Pure: no store is read or written here.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any
+
+from backend.app.services.reviewed_evidence import (
+    DATED_TYPES,
+    PERIOD_FIELDS,
+    group_reviewed_records,
+    resolve_decisions,
+    reviews_for_latest_type,
+)
+
+# Flags that only inform: they never hold a value back (the same list as the review screen's INFORMATIONAL_FLAGS).
+INFORMATIONAL_FLAGS = frozenset({"field_not_found", "unit_converted", "biofuel_blend"})
+# Sustentra's AI readings (and both sides of a conflict) are accepted one by one, against the page: never in bulk.
+AI_FLAGS = frozenset({"ai_suggested", "ai_conflict"})
+
+ALREADY_DECIDED = "already_decided"
+AWAITING_EVIDENCE = "awaiting_evidence"  # needs_more_evidence: a request to the client is pending; bulk never overrides it
+FLAGGED = "flagged"
+AI_READING = "ai_reading"  # never lifted by include_flagged
+DATE_MISSING = "date_missing"  # BE-15d: the record has no accepted or present date; left for the user (include_flagged lifts it)
+EMPTY = "empty"
+NOT_SELECTED = "not_selected"
+CATEGORY_LOCKED = "category_locked"  # BE-14: the document is placed in a locked emission category
+INVALID = "invalid"  # a value a click on Accept would refuse (or no decision can hold): left, never coerced
+UNREADABLE_FLAGS = "invalid_flags"
+# What the click needs present on the candidate (the review screen sends these as stored)
+REQUIRED_KEYS = ("candidate_id", "evidence_id", "document_id", "field_name", "display_label", "normalized_value", "unit")
+
+
+def flag_codes(flags: Any) -> list[str]:
+    """The flags of a value, in order, without repeats. Anything but a list or an object of flags is itself a
+    warning (``invalid_flags``): a value whose flags cannot be read is not known to be clean."""
+
+    if flags is None:
+        return []
+    if isinstance(flags, dict):
+        flags = list(flags)
+    if not isinstance(flags, (list, tuple)):
+        return [UNREADABLE_FLAGS]
+    out: list[str] = []
+    for flag in flags:
+        code = str(flag)
+        if code not in out:
+            out.append(code)
+    return out
+
+
+def warning_codes(flags: Any) -> list[str]:
+    """The flags of a value that hold it back from "accept all" (the informational ones left out)."""
+
+    return [c for c in flag_codes(flags) if c not in INFORMATIONAL_FLAGS]
+
+
+def is_empty(value: Any) -> bool:
+    """Nothing was read: there is no value to accept (a blank text is nothing, a zero or False is a value)."""
+
+    return value is None or (isinstance(value, str) and not value.strip())
+
+
+def is_acceptable_candidate(item: dict[str, Any], document_id: str | None, evidence_id: str | None) -> bool:
+    """Whether a click on Accept would take this item: what ``PUT /evidence/{id}/fields/{field}/review`` checks of
+    the candidate the screen sends (its keys, the id built from evidence, document and field, a source reference
+    that is an object), plus that it is this document's and this evidence's. Nothing is filled in or coerced."""
+
+    if any(k not in item for k in REQUIRED_KEYS):
+        return False
+    ev, doc, name, cid = item["evidence_id"], item["document_id"], item["field_name"], item["candidate_id"]
+    if not all(isinstance(v, str) and v for v in (ev, doc, name, cid)):
+        return False
+    if (document_id is not None and doc != document_id) or (evidence_id and ev != evidence_id):
+        return False
+    prefix = f"candidate::{ev}::{doc}::{name}"
+    if cid != prefix and not cid.startswith(prefix + "::"):
+        return False
+    return isinstance(item.get("source_reference"), dict)
+
+
+def candidate_of(item: dict[str, Any]) -> dict[str, Any]:
+    """The candidate a review decision is made on, built from the stored item exactly as the review screen builds the
+    one it sends (frontend ``encodeReviewCandidateToken``)."""
+
+    raw = item.get("raw_value")
+    return {
+        "candidate_id": item["candidate_id"],
+        "evidence_id": item["evidence_id"],
+        "document_id": item["document_id"],
+        "field_name": item["field_name"],
+        "display_label": item["display_label"],
+        "raw_value": raw if raw is not None else item["normalized_value"],
+        "normalized_value": item["normalized_value"],
+        "unit": item["unit"],
+        "confidence": item.get("confidence"),
+        "source_reference": item["source_reference"],
+        "validation_flags": item.get("validation_flags") or [],
+    }
+
+
+@dataclass
+class Plan:
+    """What accept all does with a document's values now."""
+
+    accept: list[dict[str, Any]] = field(default_factory=list)  # candidates, in the order the screen lists them
+    skipped: list[dict[str, Any]] = field(default_factory=list)  # {field, reason, warning_codes?}
+
+    @property
+    def count(self) -> int:
+        return len(self.accept)
+
+
+def plan_accept_all(
+    results: list[dict[str, Any]],
+    reviews: list[dict[str, Any]],
+    *,
+    include_flagged: bool = False,
+    field_keys: list[str] | None = None,
+    document_id: str | None = None,
+    evidence_id: str | None = None,
+    locked: bool = False,
+) -> Plan:
+    """``results``: the document's extraction results, oldest first; ``reviews``: its decisions, oldest first.
+
+    A value is left, with one reason, in this order: not in ``field_keys`` (when given), already decided
+    (``awaiting_evidence`` when the decision asks the client for more), invalid (a click would refuse it), empty,
+    an AI reading (never accepted in bulk), flagged (unless ``include_flagged``), date missing (its record has no
+    accepted or present date, BE-15d; unless ``include_flagged``). ``locked`` (the document is placed
+    in a locked emission category): every value with no decision yet is left, ``category_locked``, whatever else
+    would have been said of it. ``field_keys`` name values by
+    candidate id (the review screen's ``candidate:<id>`` key is accepted too)."""
+
+    plan = Plan()
+    if not results:
+        return plan
+    latest = results[-1]
+    items = [i for i in (latest.get("items") or []) if isinstance(i, dict)]
+    applying = reviews_for_latest_type(results, reviews)
+    # A candidate id itself starts "candidate::", so the screen's "candidate:<id>" key is told from it by the extra id
+    wanted = None if field_keys is None else {*field_keys, *(k[len("candidate:"):] for k in field_keys
+                                                             if k.startswith("candidate:"))}
+    # BE-15d: the records with no date, as the decisions leave them (a rejected date is no date)
+    canonical = str(latest.get("canonical_type_id") or "")
+    undated = {r.record_index for r in group_reviewed_records(
+        {"document_id": document_id, "file_name": None}, canonical, items, applying)
+        if r.date_missing} if canonical in DATED_TYPES else set()
+    seen: set[str] = set()
+    for item, resolved in zip(items, resolve_decisions(items, applying)):
+        key = str(item.get("candidate_id") or "")
+        if key in seen:  # a read that repeats a candidate id: one value per id, as the decision is per id
+            continue
+        seen.add(key)
+        flags = flag_codes(item.get("validation_flags"))
+        if wanted is not None and key not in wanted:
+            plan.skipped.append({"field": key, "reason": NOT_SELECTED})
+        elif resolved.decision is not None:
+            awaiting = resolved.decision.get("decision") == "needs_more_evidence"
+            plan.skipped.append({"field": key, "reason": AWAITING_EVIDENCE if awaiting else ALREADY_DECIDED})
+        elif locked:
+            plan.skipped.append({"field": key, "reason": CATEGORY_LOCKED})
+        elif not is_acceptable_candidate(item, document_id, evidence_id):
+            plan.skipped.append({"field": key, "reason": INVALID})
+        elif is_empty(item.get("normalized_value")):
+            plan.skipped.append({"field": key, "reason": EMPTY})
+        elif any(f in AI_FLAGS for f in flags):
+            plan.skipped.append({"field": key, "reason": AI_READING,
+                                 "warning_codes": [f for f in flags if f in AI_FLAGS]})
+        elif warning_codes(flags) and not include_flagged:
+            plan.skipped.append({"field": key, "reason": FLAGGED, "warning_codes": warning_codes(flags)})
+        elif item.get("record_index") in undated and item.get("field_name") not in PERIOD_FIELDS \
+                and not include_flagged:
+            plan.skipped.append({"field": key, "reason": DATE_MISSING})
+        else:
+            plan.accept.append(candidate_of(item))
+    return plan

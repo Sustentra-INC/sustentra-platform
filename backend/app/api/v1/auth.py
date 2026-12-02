@@ -19,7 +19,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ...core.auth import CurrentUser, get_current_user
+from ...core.auth import CLIENT_ROLE, CurrentUser, allows_client, get_current_user
 from ...core.db import get_db_session, get_sessionmaker_dependency
 from ...core.rate_limit import auth_rate_limit, session_rate_limit
 from ...services import invite_service
@@ -161,6 +161,7 @@ async def password_reset_confirm(
 
 @router.get("/me")
 @session_rate_limit
+@allows_client
 async def me(request: Request, user: CurrentUser = Depends(get_current_user)) -> JSONResponse:
     return JSONResponse(
         {
@@ -172,12 +173,15 @@ async def me(request: Request, user: CurrentUser = Depends(get_current_user)) ->
             "role": user.role,
             "org_id": str(user.org_id) if user.org_id else None,
             "org_slug": user.org_slug,
+            # Where this person's app starts: only a client user has a hint (BE-8); the others' answer is unchanged.
+            **({"home": "/portal"} if user.role == CLIENT_ROLE else {}),
         }
     )
 
 
 @router.post("/logout")
 @auth_rate_limit
+@allows_client
 async def logout(
     request: Request,
     user: CurrentUser = Depends(get_current_user),

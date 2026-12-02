@@ -127,6 +127,13 @@ _THERMAL_TOKEN_RE = _token_re({**_ALIASES, **_THERMAL_ALIASES})
 _AMBIGUOUS_IN_TEXT = {"l", "t", "mt", "st", "dt", "lt", "gl", "cf", "ton", "tons"}
 
 
+def is_ambiguous_in_text(word: str) -> bool:
+    """Whether ``word`` is a unit alias too ambiguous to trust outside a cell of its own ("St", "T", "L", "CF",
+    "Ton": a street, a letter, a cubic foot)."""
+
+    return word.strip(".,:;").lower() in _AMBIGUOUS_IN_TEXT
+
+
 class UnitError(ValueError):
     """Raised for unknown units or conversions across dimensions."""
 
@@ -204,6 +211,17 @@ def _convert(value: float | int | Decimal, from_unit: str, to_unit: str) -> Deci
             f"cannot convert {from_unit} ({from_dim}) to {to_unit} ({to_dim}) without a heating value"
         )
     return Decimal(str(value)) * from_size / to_size
+
+
+def heat_content_mmbtu_per(value: float | int | Decimal, energy_unit: str, per_unit: str, to_unit: str) -> float:
+    """A heat content of ``value`` ``energy_unit`` per ``per_unit`` (1.030 therm per ccf), as MMBtu per ``to_unit``
+    (0.00103 per scf). Exact, never rounded: a Btu or therm figure is energy, and ``per_unit`` and ``to_unit`` must
+    measure the same thing (gas volume, liquid volume or mass)."""
+
+    if dimension_of(energy_unit) != ENERGY:
+        raise UnitError(f"{energy_unit} is not a unit of energy")
+    energy = _convert(Decimal(str(value)), energy_unit, "MMBtu")
+    return float(energy * _convert(1, to_unit, per_unit))
 
 
 def normalize_quantity(value: float | int, unit_text: str) -> NormalizedQuantity:

@@ -16,6 +16,7 @@ import type { TeamMember } from "../types/engagement";
 import type { GasResultRow, ResultBoxKey, ResultBoxTotal, ResultLine } from "../types/verificationResults";
 import type { VerificationStore } from "../verification/verificationStore";
 import { VerificationWorkspace, type FindingTarget } from "./VerificationWorkspace";
+import { Dropdown } from "./Dropdown";
 
 /**
  * Verification results (screen 6). Two tabs. The workpaper: every data point,
@@ -74,6 +75,8 @@ export function VerificationResults({
   onOpenDocument,
   registerFindings = false,
   liveMateriality,
+  panels,
+  lineDetail,
 }: {
   rows: VerificationRow[];
   store: VerificationStore;
@@ -100,6 +103,10 @@ export function VerificationResults({
   registerFindings?: boolean;
   /** Live results: the materiality tolerance as a fraction (0.05), for the % material colours. */
   liveMateriality?: number;
+  /** Live results: the per-line calculation panels, under the boxes. */
+  panels?: ReactNode;
+  /** Live results: what a row's drawer shows in place of its facility table, or null to keep the table. */
+  lineDetail?: (line: ResultLine) => ReactNode | null;
 }) {
   const [tab, setTab] = useState<"results" | "findings">("results");
   const [findingFor, setFindingFor] = useState<FindingTarget | null>(null);
@@ -108,8 +115,8 @@ export function VerificationResults({
     <section className="s1-content s1-vr">
       <header className="s1-ws-header">
         <div className="s1-ws-header__id">
-          <h1>Verification results</h1>
-          <InfoTip label="Verification results">
+          <h1>Verification</h1>
+          <InfoTip label="Verification">
             {lines
               ? "What the client reported against what the evidence recomputes, down to the input that explains each difference."
               : "Every data point: reported, recomputed, and your position on each."}
@@ -118,12 +125,12 @@ export function VerificationResults({
         </div>
         {/* The three-pane page has no Results / Findings switch for now (product, 2026-10-15). */}
         {lines ? null : (
-          <div className="s1-ws-header__counts">
-            <button className={`s1-ws-count${tab === "results" ? " is-on" : ""}`} type="button" onClick={() => setTab("results")}>
+          <div className="s1-ws-factabs s1-ws-factabs--seg" role="group" aria-label="Show">
+            <button className={`s1-ws-factab${tab === "results" ? " is-on" : ""}`} type="button" aria-pressed={tab === "results"} onClick={() => setTab("results")}>
               Results
             </button>
-            <button className={`s1-ws-count${tab === "findings" ? " is-on" : ""}`} type="button" onClick={() => setTab("findings")}>
-              <span className="s1-ws-count__n">{store.findings.length}</span> Findings
+            <button className={`s1-ws-factab${tab === "findings" ? " is-on" : ""}`} type="button" aria-pressed={tab === "findings"} onClick={() => setTab("findings")}>
+              <span className="s1-ws-factab__n">{store.findings.length}</span> Findings
             </button>
           </div>
         )}
@@ -143,6 +150,7 @@ export function VerificationResults({
               onOpenDocument={onOpenDocument}
               onRegisterFinding={registerFindings ? setFindingFor : undefined}
               materiality={liveMateriality}
+              detail={lineDetail}
             />
           ) : (
             <ResultsTab
@@ -152,6 +160,7 @@ export function VerificationResults({
               onRegister={(row) => setFindingFor({ dataPointId: row.dataPointId, label: rowLabel(row), delta: row.delta })}
             />
           )}
+          {panels}
         </>
       ) : (
         <FindingsTab store={store} />
@@ -269,34 +278,26 @@ function ResultsTab({
                             <div className="s1-muted s1-ws-src">{row.checkReason}</div>
                           </td>
                           <td>
-                            <select
+                            <Dropdown
+                              ariaLabel={`Examination: ${row.label}`}
                               value={exam?.examinationState ?? "not_examined"}
-                              onChange={(e) => store.setExaminationState(row.dataPointId, e.target.value as ExaminationState)}
-                            >
-                              {EXAM_OPTIONS.map((o) => (
-                                <option key={o.value} value={o.value}>
-                                  {o.label}
-                                </option>
-                              ))}
-                            </select>
+                              onChange={(next) => store.setExaminationState(row.dataPointId, next as ExaminationState)}
+                              options={EXAM_OPTIONS}
+                            />
                           </td>
                           <td>
-                            <select
+                            <Dropdown
+                              ariaLabel={`Next action: ${row.label}`}
                               value={exam?.nextActionWith ?? "none"}
-                              onChange={(e) => store.setNextAction(row.dataPointId, e.target.value as NextActionWith)}
-                            >
-                              {NEXT_OPTIONS.map((o) => (
-                                <option key={o.value} value={o.value}>
-                                  {o.label}
-                                </option>
-                              ))}
-                            </select>
+                              onChange={(next) => store.setNextAction(row.dataPointId, next as NextActionWith)}
+                              options={NEXT_OPTIONS}
+                            />
                           </td>
                           <td>
                             <div className="s1-vr-rowactions">
                               {workingOf(row) ? (
                                 <button
-                                  className={`s1-vr-working-btn${isOpen ? " is-on" : ""}`}
+                                  className="s1-button s1-button--compact"
                                   type="button"
                                   aria-expanded={isOpen}
                                   onClick={() => toggle(row.dataPointId)}
@@ -444,7 +445,7 @@ const WORKING: Record<string, WorkingSpec> = {
       { label: "Electricity — all sites, year", value: "44,304,900 kWh", source: "12 electricity bills · 3 facilities" },
     ],
     factor: { value: "0.223 kgCO₂e/kWh", source: "eGRID 2024 · WECC/NWPP subregion · location-based" },
-    result: "Reported 9,880 tCO₂e. Auto-reconciliation for Scope 2 not run yet — extracted data and factor shown so the figure can be cross-checked to source.",
+    result: "Reported figure as above. Auto-reconciliation for Scope 2 not run yet — extracted data and factor shown so the figure can be cross-checked to source.",
     references: ["GHG Protocol Scope 2 Guidance — location-based", "eGRID 2024 subregion factors", "CA SB 253"],
   },
   "DP-ELEC-MKT": {
@@ -624,15 +625,15 @@ function RegisterFindingModal({
         </div>
         <label className="s1-modal__field">
           <span>Finding — in one sentence</span>
-          <textarea rows={2} value={sentence} onChange={(e) => setSentence(e.target.value)} placeholder="What is wrong, in plain words" />
+          <textarea className="s1-textarea" rows={2} value={sentence} onChange={(e) => setSentence(e.target.value)} placeholder="What is wrong, in plain words" />
         </label>
         <label className="s1-modal__field">
           <span>Cause</span>
-          <input value={cause} onChange={(e) => setCause(e.target.value)} placeholder="e.g. Emission factor mismatch" />
+          <input className="s1-input" value={cause} onChange={(e) => setCause(e.target.value)} placeholder="e.g. Emission factor mismatch" />
         </label>
         <label className="s1-modal__field">
           <span>Magnitude</span>
-          <input value={magnitude} onChange={(e) => setMagnitude(e.target.value)} placeholder="e.g. +10.7% / 165 tCO₂e" />
+          <input className="s1-input" value={magnitude} onChange={(e) => setMagnitude(e.target.value)} placeholder="e.g. +10.7% / 165 tCO₂e" />
         </label>
         <div className="s1-modal__actions">
           <button

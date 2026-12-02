@@ -2,6 +2,8 @@
 
 import { useState, type FormEvent } from "react";
 
+import { Dropdown } from "./Dropdown";
+
 /**
  * Setup's engagement chooser (S1-BE-002): pick one of the org's engagements or
  * create a new one. Shown in backend mode only; the fixture demo has one engagement.
@@ -63,16 +65,15 @@ export function EngagementPicker({
       <h2>Engagement</h2>
       {engagements.length === 0 && !creating ? null : engagements.length > 0 ? (
         <div className="s1-setup-inline">
-          <label className="s1-setup-field">
-            <span>Working on</span>
-            <select value={selectedId} onChange={(e) => onSelect(e.target.value)} aria-label="Working on">
-              {engagements.map((e) => (
-                <option key={e.id} value={e.id}>
-                  {e.clientName ? `${e.name} — ${e.clientName}` : e.name}
-                </option>
-              ))}
-            </select>
-          </label>
+          <div className="s1-setup-field">
+            <span id="picker-engagement-label">Working on</span>
+            <Dropdown
+              value={selectedId}
+              onChange={(v) => onSelect(v)}
+              options={engagements.map((e) => ({ value: e.id, label: e.clientName ? `${e.name} — ${e.clientName}` : e.name }))}
+              labelId="picker-engagement-label"
+            />
+          </div>
           {!creating ? (
             <button className="s1-button" type="button" onClick={() => setCreating(true)}>
               New engagement
@@ -90,15 +91,16 @@ export function EngagementPicker({
 
       {creating ? (
         <form className="s1-setup-inline" onSubmit={submit}>
-          <label className="s1-setup-field">
+          <label className="s1-setup-field s1-setup-field--name">
             <span>New engagement name</span>
             <input
+              className="s1-input"
               value={name}
               onChange={(e) => {
                 setName(e.target.value);
                 setError(null);
               }}
-              placeholder="e.g. FY2024 GHG verification"
+              placeholder="e.g. FY2025 GHG verification"
               maxLength={200}
               autoFocus
             />
@@ -117,6 +119,12 @@ export function EngagementPicker({
             </span>
           ) : null}
         </form>
+      ) : null}
+      {creating ? (
+        <p className="s1-setup-hint">
+          The engagement name is your label for this piece of work. The client&apos;s company name goes under Details
+          once it is created.
+        </p>
       ) : null}
     </div>
   );

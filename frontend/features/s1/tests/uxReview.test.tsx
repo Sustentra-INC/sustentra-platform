@@ -8,6 +8,13 @@ import { EvidenceWorkspace } from "../components/EvidenceWorkspace";
 import { engagementConfig } from "../fixtures/engagementConfig";
 import { manufacturerEvidence } from "../fixtures/evidence/manufacturerEvidence";
 import { dashboardFigures, engagementActivity, type DashboardFigures } from "../utils/engagementActivity";
+import { demoTreeApi } from "./demoRequestTree";
+
+// These tests cover the coverage checks themselves: run them with coverage shown (constants/features.ts).
+vi.mock("../constants/features", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../constants/features")>()),
+  SHOW_COVERAGE: true,
+}));
 
 const FIGURES: DashboardFigures = {
   documents: 152,
@@ -20,33 +27,52 @@ const FIGURES: DashboardFigures = {
   requestsAwaitingClient: 1,
   requestsResolved: 0,
   requestsRaised: 2,
-  coverage: { present: 9, missing: 3, notApplicable: 1, outOfScope: 1 },
+  coverage: { present: 9, awaitingReview: 0, needsChoice: 0, missing: 3, obtained: 9, inScope: 12, notApplicable: 1, outOfScope: 1 },
   dataPointsCalculated: 0,
   dataPointsExamined: 0,
   findings: 0,
 };
 
 describe("dashboard: progress only", () => {
-  it("shows the timeline, the two meters and what needs attention, most urgent first", () => {
+  it("shows stage cards and what needs attention, most urgent first", () => {
     const onNavigate = vi.fn();
     render(<DashboardScreen engagement={engagementConfig} figures={FIGURES} onNavigate={onNavigate} />);
 
-    const timeline = screen.getByRole("list", { name: "Engagement timeline" });
-    expect(within(timeline).getAllByRole("button").map((b) => b.textContent)).toEqual([
-      expect.stringContaining("Setup"),
-      expect.stringContaining("Evidence intake152 documents in"),
-      expect.stringContaining("67 values to review"),
+    const progress = screen.getByRole("region", { name: "Engagement progress" });
+    const cards = within(progress).getAllByRole("button");
+    expect(cards.map((b) => b.textContent)).toEqual([
+      expect.stringContaining("Evidence intake"),
+      expect.stringContaining("Review"),
       expect.stringContaining("Assessment"),
-      expect.stringContaining("Statement not issued"),
+      expect.stringContaining("Opinion"),
     ]);
-    expect(screen.getByText("9 of 12 in-scope data points have their evidence")).toBeInTheDocument();
-    expect(screen.getByText("41 of 108 values accepted or corrected")).toBeInTheDocument();
+    // Evidence intake: 9 present, 3 missing → 9/12 = 75%
+    expect(cards[0]).toHaveTextContent("75%");
+    expect(cards[0]).toHaveTextContent(/9 of 12 data points/);
+    // Review: 41 reviewed of 108 total = 38%
+    expect(cards[1]).toHaveTextContent("38%");
+    expect(cards[1]).toHaveTextContent(/41/);
+    // Assessment: not started
+    expect(cards[2]).toHaveTextContent(/not started/);
+    // Opinion: not issued
+    expect(cards[3]).toHaveTextContent("Not issued");
 
-    const attention = screen.getAllByRole("button").filter((b) => b.className.includes("s1-attention__item"));
-    expect(attention[0]).toHaveTextContent("1document can't be read");
-    expect(attention.map((b) => b.textContent)).toContain("67values waiting for reviewReview");
+    // blocked item is in focus card; queue shows the remaining open/waiting items
+    const queueRows = screen.getAllByRole("button").filter((b) => b.className.includes("s1-queue__row"));
+    expect(queueRows[0]).toHaveTextContent("documents need a type or facility");
+    expect(queueRows.some((b) => b.textContent?.includes("values waiting for review"))).toBe(true);
     fireEvent.click(screen.getByText("data points missing evidence"));
     expect(onNavigate).toHaveBeenCalledWith("requests");
+  });
+
+  it("only the first unfinished stage shows In progress", () => {
+    // FIGURES has intake/review/assessment all with open work — only intake should be active
+    render(<DashboardScreen engagement={engagementConfig} figures={FIGURES} onNavigate={vi.fn()} />);
+    const progress = screen.getByRole("region", { name: "Engagement progress" });
+    const cards = within(progress).getAllByRole("button");
+    expect(cards[0]).toHaveTextContent("In progress");
+    expect(cards[1]).not.toHaveTextContent("In progress");
+    expect(cards[2]).not.toHaveTextContent("In progress");
   });
 
   it("says so when nothing needs anyone", () => {
@@ -81,7 +107,7 @@ describe("evidence: bird's-eye first", () => {
     const heads = screen.getAllByRole("button", { expanded: false });
     expect(heads.length).toBeGreaterThan(3);
 
-    fireEvent.click(heads.find((b) => b.textContent?.startsWith("Electricity bill"))!);
+    fireEvent.click(heads.find((b) => b.getAttribute("aria-label")?.startsWith("Expand Electricity bill"))!);
     const table = screen.getByRole("table");
     expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toEqual([
       "Document",
@@ -115,19 +141,18 @@ describe("activity log", () => {
   });
 });
 
-describe("coverage & requests: a request's state on one line", () => {
-  it("fits the chip to its words, offers Resolve, and keeps the rest in the row menu", async () => {
+describe("requests: a request's status on one line", () => {
+  it("shows the status pill and keeps every action in the row menu", async () => {
     const { EvidenceRequests } = await import("../components/EvidenceRequests");
     const { coverageRules } = await import("../fixtures/verification/coverageRules");
     const { seedAsks } = await import("../fixtures/requests/seedAsks");
     const onWithdraw = vi.fn();
     render(
       <EvidenceRequests
+        treeApi={demoTreeApi(() => ({ asks: seedAsks })).api}
         engagement={engagementConfig}
         asks={seedAsks}
         coverage={{ rules: coverageRules }}
-        valuesToReview={0}
-        onReview={vi.fn()}
         onSaveAsk={vi.fn()}
         onSend={vi.fn(() => 1)}
         onResolve={vi.fn()}
@@ -139,31 +164,31 @@ describe("coverage & requests: a request's state on one line", () => {
     );
     const requested = seedAsks.find((a) => a.state === "requested")!;
     const row = screen.getByRole("button", { name: requested.source.itemLabel }).closest("tr") as HTMLElement;
-    expect(row.querySelector(".s1-req-state__label")?.textContent).toBe(`Requested · #${requested.requestNumber}`);
-    expect(within(row).getByRole("button", { name: "Resolve" })).toBeInTheDocument();
-    // No loose links: Withdraw and History live in the menu.
+    // The demo's seeded client reply is the last word: the server's status is awaiting your review.
+    expect(row.querySelector(".s1-req-state__label")?.textContent).toBe("Awaiting your review");
+    expect(row.querySelector(".s1-req-state__label")).toHaveAttribute("title", `Request ${requested.requestNumber}`);
+    // No loose buttons: moving, Withdraw and History live in the menu; closing is in the open thread.
+    expect(within(row).queryByRole("button", { name: "Resolve" })).toBeNull();
     expect(within(row).queryByRole("button", { name: "Withdraw" })).toBeNull();
     fireEvent.click(within(row).getByRole("button", { name: `Actions for ${requested.source.itemLabel}` }));
     const menu = screen.getByRole("menu");
-    expect(within(menu).getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Withdraw", "History"]);
+    expect(within(menu).getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Move to…", "Withdraw", "History"]);
     fireEvent.click(within(menu).getByRole("menuitem", { name: "History" }));
     expect(screen.queryByRole("menu")).toBeNull();
   });
 });
 
 describe("coverage & requests: one page", () => {
-  it("leads with the values waiting for review, filters checks, and turns a missing check into a request", async () => {
+  it("filters checks, and turns a missing check into a request", async () => {
     const { EvidenceRequests } = await import("../components/EvidenceRequests");
     const { coverageRules } = await import("../fixtures/verification/coverageRules");
-    const onReview = vi.fn();
     const onSaveAsk = vi.fn();
     render(
       <EvidenceRequests
+        treeApi={demoTreeApi(() => ({ asks: [] })).api}
         engagement={{ ...engagementConfig, engagementTeam: [{ name: "M. Osei", login: "mosei" }], signedInLogin: "mosei" }}
         asks={[]}
         coverage={{ rules: coverageRules }}
-        valuesToReview={14}
-        onReview={onReview}
         onSaveAsk={onSaveAsk}
         onSend={vi.fn(() => 1)}
         onResolve={vi.fn()}
@@ -174,15 +199,12 @@ describe("coverage & requests: one page", () => {
       />
     );
 
-    fireEvent.click(screen.getByRole("button", { name: /14 values waiting for review/ }));
-    expect(onReview).toHaveBeenCalled();
-
     // Opens on the checks missing their inputs; a filter shows another state.
     const missing = coverageRules.filter((r) => r.status === "inputs_missing");
     expect(screen.getAllByRole("button", { name: /^Request$/ })).toHaveLength(missing.length);
-    fireEvent.click(screen.getByRole("button", { name: /Inputs present/ }));
+    fireEvent.click(screen.getByRole("button", { name: /present/ }));
     expect(screen.queryAllByRole("button", { name: /^Request$/ })).toHaveLength(0);
-    fireEvent.click(screen.getByRole("button", { name: /Inputs present/ })); // off again: every check
+    fireEvent.click(screen.getByRole("button", { name: /present/ })); // off again: every check
 
     fireEvent.click(screen.getAllByRole("button", { name: /^Request$/ })[0]);
     fireEvent.click(screen.getByRole("button", { name: "Add to requests" }));
@@ -245,7 +267,7 @@ describe("extraction review: one card per reading", () => {
     const { ExtractionReview } = await import("../components/ExtractionReview");
     const { manufacturerValues } = await import("../fixtures/extraction/manufacturerValues");
     const { useState } = await import("react");
-    const elec = manufacturerValues.filter((v) => v.documentId === "DOC-tualatin-elec-jan");
+    const elec = manufacturerValues.filter((v) => v.documentId === "DOC-modesto-elec-nov");
     expect(elec.map((v) => v.scope).sort()).toEqual(["scope2_location", "scope2_market"]);
     let latest = manufacturerValues;
     function Harness() {
@@ -256,7 +278,7 @@ describe("extraction review: one card per reading", () => {
           engagement={engagementConfig}
           values={values}
           onValuesChange={setValues}
-          initialDocumentId="DOC-tualatin-elec-jan"
+          initialDocumentId="DOC-modesto-elec-nov"
           onSaveAsk={vi.fn()}
           onBack={vi.fn()}
         />
@@ -269,8 +291,9 @@ describe("extraction review: one card per reading", () => {
     expect(card()[0].textContent).toContain("Scope 2 · location- and market-based");
 
     fireEvent.click(within(card()[0]).getByRole("button", { name: "Accept" }));
-    expect(latest.filter((v) => v.documentId === "DOC-tualatin-elec-jan").map((v) => v.reviewState)).toEqual(["accepted", "accepted"]);
-    expect(card()).toHaveLength(1);
+    expect(latest.filter((v) => v.documentId === "DOC-modesto-elec-nov").map((v) => v.reviewState)).toEqual(["accepted", "accepted"]);
+    // Nothing else of this document is open, so the review moves on to the next open one.
+    expect(card()).toHaveLength(0);
   });
 });
 
@@ -283,7 +306,7 @@ describe("extraction review: compact cards", () => {
         engagement={engagementConfig}
         values={manufacturerValues}
         onValuesChange={vi.fn()}
-        initialDocumentId="DOC-tualatin-elec-jan"
+        initialDocumentId="DOC-modesto-elec-nov"
         onSaveAsk={vi.fn()}
         onBack={vi.fn()}
       />
@@ -308,6 +331,7 @@ describe("extraction review: compact cards", () => {
       expect.stringMatching(/^\d+Corrected$/),
       // Every value added to requests, sent or not: "Requests", not "Requested".
       expect.stringMatching(/^\d+Requests$/),
+      expect.stringMatching(/^\d+Rejected$/),
     ]);
   });
 });
@@ -336,8 +360,8 @@ describe("extraction review: the document's key, pinned with the cards", () => {
     const key = screen.getByRole("group", { name: "Highlights on the document" });
     expect(key.textContent).toContain("1 not found");
     expect(within(key).getByText("Not found")).toBeInTheDocument();
-    fireEvent.click(within(key).getByRole("button", { name: "Highlight a figure" }));
-    expect(within(key).getByRole("button", { name: "Done highlighting" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(within(key).getByRole("button", { name: "Extract" }));
+    expect(within(key).getByRole("button", { name: "Done extracting" })).toHaveAttribute("aria-pressed", "true");
     expect(seen.at(-1)).toBe(true);
   });
 
@@ -387,7 +411,7 @@ describe("extraction review: the document's key, pinned with the cards", () => {
     );
     const key = screen.getByRole("group", { name: "Highlights on the document" });
     expect(key.textContent).toContain("2 values read · 1 not found");
-    expect(Array.from(key.querySelectorAll(".s1-dd-key")).map((k) => k.textContent)).toEqual(["To review", "Accepted", "Corrected", "Requests", "Not found"]);
+    expect(Array.from(key.querySelectorAll(".s1-dd-key")).map((k) => k.textContent)).toEqual(["To review", "Accepted", "Corrected", "Requests", "Rejected", "Not found"]);
     // Adding a value is not saved on staging yet: no switch to highlight a figure.
     expect(within(key).queryByRole("button")).toBeNull();
     // The page is drawn once per render, with the document's marks.
@@ -422,7 +446,7 @@ describe("demo documents: the whole document, values highlighted in place", () =
   it("draws a bill whole, marks each value read and each value not found, and picks values from the page", async () => {
     const { DemoDocument } = await import("../components/demo/DemoDocument");
     const { manufacturerValues } = await import("../fixtures/extraction/manufacturerValues");
-    const elec = manufacturerValues.filter((v) => v.documentId === "DOC-tualatin-elec-jan");
+    const elec = manufacturerValues.filter((v) => v.documentId === "DOC-modesto-elec-nov");
     const onPick = vi.fn();
     render(<DemoDocument values={elec} engagement={engagementConfig} selectedId={elec[0].id} onPick={onPick} />);
 
@@ -443,7 +467,7 @@ describe("demo documents: the whole document, values highlighted in place", () =
     const highlighted = Array.from(document.querySelectorAll(".s1-dd-hl")).map((h) => h.textContent);
     expect(highlighted).toEqual(["01 Feb 2025 – 28 Feb 2025", "182,400 kWh", "1,240 kW", "0.223 kgCO2e/kWh", "40.68 tCO2e"]);
     // Its key and highlight switch, like any other demo document.
-    expect(screen.getByRole("button", { name: "Highlight a figure" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Extract" })).toBeInTheDocument();
   });
 
   it("marks a value the reading could not find where it belongs", async () => {
@@ -476,7 +500,7 @@ describe("evidence row menu", () => {
         onOpenExtraction={vi.fn()}
       />
     );
-    fireEvent.click(screen.getAllByRole("button", { expanded: false }).find((b) => b.textContent?.startsWith("Electricity bill"))!);
+    fireEvent.click(screen.getAllByRole("button", { expanded: false }).find((b) => b.getAttribute("aria-label")?.startsWith("Expand Electricity bill"))!);
     fireEvent.click(screen.getAllByRole("button", { name: /^Actions for / })[0]);
     const menu = screen.getByRole("menu");
     expect(menu).toHaveClass("s1-menu__panel--float");
@@ -494,7 +518,7 @@ describe("highlight a figure the reading missed", () => {
       <DemoDocument values={gas} engagement={engagementConfig} selectedId={null} onPick={vi.fn()} onAddValue={onAddValue} />
     );
     expect(container.querySelector(".s1-dd-fig")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Highlight a figure" }));
+    fireEvent.click(screen.getByRole("button", { name: "Extract" }));
     fireEvent.click(container.querySelector('[data-anchor="heat-content"]')!);
 
     expect(screen.getByText("Add this figure as a value")).toBeInTheDocument();
@@ -512,7 +536,7 @@ describe("highlight a figure the reading missed", () => {
     const { container } = render(
       <DemoDocument values={partial} engagement={engagementConfig} selectedId={null} onPick={vi.fn()} onAddValue={onAddValue} />
     );
-    fireEvent.click(screen.getByRole("button", { name: "Highlight a figure" }));
+    fireEvent.click(screen.getByRole("button", { name: "Extract" }));
     fireEvent.click(container.querySelector('[data-anchor="current-read-date"]')!);
     expect(screen.getByText("Fill in a value the reading missed")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Fill in" }));

@@ -38,7 +38,7 @@ export function useBackendCoverage(
     };
   }, [engagementId, enabled]);
 
-  if (!engagementId) return { rules: null, message: "Pick or create an engagement in Setup to see what can be checked." };
+  if (!engagementId) return { rules: null, message: "Pick or create an engagement in Engagement setup to see what can be checked." };
   if (error) return { rules: null, message: `Could not load coverage. ${error}` };
   if (!result || result.engagement_id !== engagementId) return { rules: null };
   return { rules: coverageFromRecalculation(result) };

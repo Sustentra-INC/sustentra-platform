@@ -1,17 +1,29 @@
 "use client";
 
+import { ProvenanceLabel } from "./ProvenanceLabel";
 import { Highlighter, Plus } from "lucide-react";
-import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { IconChevronDown, IconInfo } from "./icons";
+import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 
-import { withRequestsFromAsks } from "../adapters/reviewValueAdapter";
-import type { EngagementConfig } from "../types";
+import { REJECTED_ACTION, withRequestsFromAsks } from "../adapters/reviewValueAdapter";
+import type { EngagementConfig, EvidenceItem } from "../types";
+import { AiFacilityNote } from "./AiFacilityNote";
+import { AiTypeNote } from "./AiTypeNote";
+import { AiValueNote, EstimatedReadNote } from "./AiValueNote";
+import { RereadNote } from "./RereadNote";
+import { ACCEPT_ALL, AI_VALUE, REJECT } from "../constants/copy";
+import { acceptAllCode, candidateIdOf, NEEDS_A_LOOK, type AcceptAllPreview, type AcceptAllResult } from "../api/acceptAll";
+import { warningWords } from "../utils/valueWarnings";
 import type { PageMark, ReviewSpan, ReviewValue, ScopePlacement, ValueRecordEntry, ValueReviewState } from "../types/review";
 import type { Ask } from "../types/requests";
 import { andThen, useStillOpen, type MaybePromise } from "../requests/maybePromise";
 import type { AskDraft } from "../requests/requestsStore";
 import { AddToRequestsModal, type AddToRequestsTarget } from "./AddToRequestsModal";
 import { readablePeriod } from "../utils/formatPeriod";
+import { valueCards } from "../utils/valueCards";
+import { Dialog } from "./Dialog";
 import type { HighlightEntry } from "./demo/DemoDocument";
+import type { MethodologyFacts } from "./SummaryDocumentReview";
 
 /**
  * Extraction Review (screen 3), built to the 09/16 revision. Three panes:
@@ -32,6 +44,13 @@ interface ExtractionReviewProps {
   initialDocumentId?: string | null;
   /** The opened document's file name, said when no value was read from it. */
   initialDocumentName?: string;
+  /** The opened document's evidence row: its header says when Claude suggested the type. */
+  typeItem?: EvidenceItem;
+  /** The document sits in Block 1 (Summary documents and workbook): reference only, so no values to review.
+   *  Decided by placement; without it the detected type decides, as it did before. */
+  inSummaryBlock?: boolean;
+  /** The reviewer takes Claude's facility suggestion for this document (their own decision, audited). */
+  onPlaceOnFacility?: (documentId: string, facilityId: string) => Promise<void>;
   /** Open with this value selected (a link from the assistant). */
   initialValueId?: string;
   /** Facility->type (or entity/not-yet-known) node the clicked row maps to, so
@@ -47,6 +66,13 @@ interface ExtractionReviewProps {
   /** The engagement's asks: a card added to requests says whether its request was sent. */
   asks?: Ask[];
   onBack: () => void;
+  /** Where the back link goes ("evidence", "schedule", "dashboard", ...). */
+  backLabel?: string;
+  /** A company summary document: the Methodology facts read from it, as a second tab beside its reported figures, with
+   *  their highlights on the same page. */
+  facts?: MethodologyFacts;
+  /** Opened from a Methodology source link: the facts tab is the one shown. */
+  factsDeepLinked?: boolean;
   /** Render the real source page for a document (else a facsimile is drawn).
    *  `onPickBox` lets a clicked highlight on the page select its value card (by its id
    *  when the page knows it); `marks` are every value of the document that has a position.
@@ -63,6 +89,16 @@ interface ExtractionReviewProps {
   reviewerName?: string;
   /** Records an accept on the backend; on failure the card goes back to "to review". */
   onPersistAccept?: (value: ReviewValue) => Promise<void>;
+  /** "Accept all N" on its own endpoints (supporting-documents.md): the preview's count, then one POST with that
+   *  count. Live and demo answer the same routes. Without it a document offers no Accept all. */
+  acceptAll?: {
+    preview: (documentId: string) => Promise<AcceptAllPreview>;
+    accept: (documentId: string, expectedCount: number) => Promise<AcceptAllResult>;
+  };
+  /** Accept all saved on a document: the app refreshes the Supporting documents tree. */
+  onAcceptedAll?: (documentId: string) => void;
+  /** Records a rejection and its reason on the backend; on failure the card goes back to how it was. */
+  onPersistReject?: (value: ReviewValue, reason: string) => Promise<void>;
   /** Records a correction on the backend; on failure the card goes back to how it was. */
   onPersistCorrect?: (value: ReviewValue, next: { value: string; unit: string }) => Promise<void>;
   /** Lets the reviewer key a value the reading missed (kept in the session; not yet saved to the backend). */
@@ -73,6 +109,22 @@ interface ExtractionReviewProps {
    *  key above the cards offers the switch to highlight a figure on it. The key itself shows
    *  for any document the source pane draws (renderPage), in both data modes. */
   drawnWhole?: (documentId: string) => boolean;
+  /** Opens Methodology review, where a summary document's facts are read. */
+  onOpenMethodology?: () => void;
+}
+
+/** Company-prepared summary documents (Block 1): their facts are read in Methodology review, not value-extracted. */
+const SUMMARY_DOCUMENT_TYPES = new Set([
+  "Inventory workbook",
+  "Organizational boundary statement",
+  "Inventory methodology statement",
+  "Facility list",
+  "Emission factor source list",
+  "Prior-year inventory or report",
+]);
+
+export function isSummaryDocument(item?: EvidenceItem): boolean {
+  return Boolean(item?.detectedType && SUMMARY_DOCUMENT_TYPES.has(item.detectedType));
 }
 
 const SCOPE_LABEL: Record<ScopePlacement, string> = {
@@ -84,6 +136,8 @@ const SCOPE_LABEL: Record<ScopePlacement, string> = {
   not_placed: "Not placed",
 };
 
+/** The longest reason the API takes (backend api/reviews.py MAX_NOTE). */
+export const MAX_REJECT_REASON = 500;
 const REVIEW_CAP = 60; // stressor render cap; the count still shows the true total
 const NO_ASKS: Ask[] = [];
 
@@ -93,47 +147,85 @@ export function ExtractionReview({
   onValuesChange,
   initialDocumentId,
   initialDocumentName,
+  typeItem,
+  inSummaryBlock,
+  onPlaceOnFacility,
   initialValueId,
   initialNodeKey,
   onSaveAsk,
   serverRecordsActor = false,
   asks = NO_ASKS,
   onBack,
+  backLabel = "evidence",
   renderPage,
   reviewerName = "M. Osei",
   onPersistAccept,
+  acceptAll: acceptAllApi,
+  onAcceptedAll,
+  onPersistReject,
   onPersistCorrect,
   allowAddValue = false,
   onValueAdded,
   drawnWhole,
+  onOpenMethodology,
+  facts,
+  factsDeepLinked = false,
 }: ExtractionReviewProps) {
   // Review data lives in app state (via onValuesChange); selection below is
   // local, ephemeral UI. So accepts/corrections/requests survive navigation.
   // A card's latest request decides whether it is requested (resolved or withdrawn: back to review).
-  const items = useMemo(() => withRequestsFromAsks(values, asks), [values, asks]);
+  // A document in Block 1 is reference only: whatever values it holds are not offered for review.
+  const items = useMemo(
+    () => withRequestsFromAsks(inSummaryBlock && initialDocumentId ? values.filter((v) => v.documentId !== initialDocumentId) : values, asks),
+    [values, asks, inSummaryBlock, initialDocumentId]
+  );
 
   const initial = useMemo(
     () => resolveInitial(items, initialDocumentId, initialNodeKey, initialValueId),
     [items, initialDocumentId, initialNodeKey, initialValueId]
   );
 
-  // A document opened with no values: say so, rather than open another document's value.
-  const [unreadDocument] = useState<string | null>(() =>
-    initialDocumentId && !initialValueId && !items.some((v) => v.documentId === initialDocumentId) ? (initialDocumentName ?? "this document") : null
-  );
+  // A document with no values: say so, rather than open another document's value.
+  const docHasValues = (list: ReviewValue[]) => !initialDocumentId || list.some((v) => v.documentId === initialDocumentId);
+  const unreadDocument = !docHasValues(items) ? (initialDocumentName ?? "this document") : null;
   const [nodeKey, setNodeKey] = useState<string>(initial.nodeKey);
-  const [selectedId, setSelectedId] = useState<string | null>(unreadDocument ? null : initial.valueId);
+  const [selectedId, setSelectedId] = useState<string | null>(docHasValues(items) ? initial.valueId : null);
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set(initial.rootKey ? [initial.rootKey] : []));
+  // A reload or a link opens this page before the workspace has loaded: the values arrive after
+  // mount. Pick the document, value and navigator node once they do, as the in-app path does.
+  const [seeded, setSeeded] = useState(items.length > 0);
+  if (!seeded && items.length > 0) {
+    setSeeded(true);
+    setNodeKey(initial.nodeKey);
+    setSelectedId(docHasValues(items) ? initial.valueId : null);
+    setExpanded(new Set(initial.rootKey ? [initial.rootKey] : []));
+  }
   const [filter, setFilter] = useState<ValueReviewState | null>(null);
   // A long document: show the values of one page at a time.
   const [pageFilter, setPageFilter] = useState<number | null>(null);
   const [adding, setAdding] = useState(false);
+  // A summary document with both: its reported figures to review come first; otherwise (or from a Methodology
+  // source link) the Methodology facts. The default follows the values as they load; a tab the reviewer picked stays.
+  const [picked, setTab] = useState<"values" | "facts" | null>(null);
+  const defaultTab =
+    facts && (factsDeepLinked || !items.some((v) => v.documentId === initialDocumentId && v.reviewState === "to_review" && !v.withdrawn && !v.missing))
+      ? "facts"
+      : "values";
+  const tab = facts ? (picked ?? defaultTab) : "values";
   // Highlight mode, for one document: it ends when another document is selected.
   const [highlightDoc, setHighlightDoc] = useState<string | null>(null);
   // A pick on the document asks the values pane to bring the picked card into view.
   const [scrollTo, setScrollTo] = useState<{ id: string; tick: number } | null>(null);
   const valuesPane = useRef<HTMLDivElement>(null);
-  const [expanded, setExpanded] = useState<Set<string>>(() => new Set(initial.rootKey ? [initial.rootKey] : []));
   const [modalTarget, setModalTarget] = useState<AddToRequestsTarget | null>(null);
+  // "Accept all" (W-11, S-02): each document's preview from the server, the document waiting for its confirm (with a
+  // note when the document changed since), and the document whose POST is in flight.
+  const [previews, setPreviews] = useState<Record<string, PreviewState>>({});
+  const [confirmAll, setConfirmAll] = useState<string | null>(null);
+  const [changedNote, setChangedNote] = useState<string | null>(null);
+  const [running, setRunning] = useState<string | null>(null);
+  // Where focus goes when the confirm closes: back to the button on Cancel, the values panel once accepted.
+  const acceptAllReturn = useRef<HTMLElement | null>(null);
   // The values a request is for: every data point of the reading.
   const [requestIds, setRequestIds] = useState<string[]>([]);
   const modalTargetOpen = useStillOpen(modalTarget);
@@ -162,8 +254,8 @@ export function ExtractionReview({
 
   // Counted by card: values that share one reading are one card.
   const counts = useMemo(() => {
-    const c = { to_review: 0, accepted: 0, corrected: 0, requested: 0 };
-    readings(nodeValues).forEach((vs) => (c[vs[0].reviewState] += 1));
+    const c = { to_review: 0, accepted: 0, corrected: 0, requested: 0, rejected: 0 };
+    valueCards(nodeValues).forEach((vs) => (c[vs[0].reviewState] += 1));
     return c;
   }, [nodeValues]);
 
@@ -186,6 +278,12 @@ export function ExtractionReview({
    *  can share one line ("Total kWh Used: 700,000 kWh" holds the amount and its unit), so a
    *  second click on the same box moves to the next of them. */
   function selectByBox(box: { x: number; y: number; w: number; h: number }, id?: string) {
+    const fact = id ? facts?.marks.find((m) => m.id === id) : undefined;
+    if (fact && facts) {
+      facts.pick(fact);
+      setTab("facts");
+      return;
+    }
     const sameBox = items.filter(
       (v) => v.span && Math.abs(v.span.x - box.x) < 0.003 && Math.abs(v.span.y - box.y) < 0.003
     );
@@ -205,6 +303,7 @@ export function ExtractionReview({
   }
 
   function focusValue(match: ReviewValue) {
+    setTab("values");
     const nk = nodeKeyForValue(match);
     if (nk !== nodeKey) {
       setNodeKey(nk);
@@ -234,44 +333,112 @@ export function ExtractionReview({
     return () => window.cancelAnimationFrame(frame);
   }, [scrollTo]);
 
+  // Values whose decision is still being saved: a second decision on them waits, so the server hears
+  // them in the order they were made. The ref answers at once (two clicks in one tick); the state redraws.
+  const savingRef = useRef(new Set<string>());
+  const [saving, setSaving] = useState<ReadonlySet<string>>(() => new Set());
+  const isSaving = (vs: ReviewValue[]) => vs.some((x) => savingRef.current.has(x.id));
+  // The decisions still being saved, so Accept all (its preview and its POST) waits until the queue is empty: it
+  // never overrides a Reject or Correct still on its way.
+  const inFlight = useRef(new Set<Promise<unknown>>());
+  function holdWhileSaving(ids: string[], saves: Promise<unknown>) {
+    ids.forEach((id) => savingRef.current.add(id));
+    setSaving(new Set(savingRef.current));
+    const done = saves.finally(() => {
+      ids.forEach((id) => savingRef.current.delete(id));
+      setSaving(new Set(savingRef.current));
+      inFlight.current.delete(done);
+    });
+    inFlight.current.add(done);
+  }
+  async function whenSaved() {
+    while (inFlight.current.size) await Promise.allSettled([...inFlight.current]);
+  }
+
+  /** A value as Accept leaves it: one Accept and "Accept all" record exactly the same. */
+  function accepted(x: ReviewValue, at: string, batch?: ValueRecordEntry["batch"]): ReviewValue {
+    return {
+      ...x,
+      reviewState: "accepted",
+      record: [
+        ...x.record,
+        {
+          kind: "human",
+          code: "accepted",
+          actor: reviewerName,
+          at,
+          action: "accepted as read",
+          // Carry the S1->S2 handoff id: Accept is what mints the
+          // MethodologyValue keyed on this methodology field.
+          reason: x.methodologyFieldId ? `mints methodology value ${x.methodologyFieldId}` : undefined,
+          ...(batch ? { batch } : {}),
+        },
+      ],
+    };
+  }
+
   /** Accept one reading: every data point it feeds. */
   function accept(vs: ReviewValue[]) {
+    if (isSaving(vs)) return;
+    const now = new Date().toISOString();
+    const ids = new Set(vs.map((v) => v.id));
+    onValuesChange((cur) => cur.map((x) => (ids.has(x.id) ? accepted(x, now) : x)));
+    flash("Accepted · number, unit, field, facility and period confirmed");
+    advanceFrom(ids);
+    if (!onPersistAccept) {
+      void loadPreview(vs[0].documentId);
+      return;
+    }
+    holdWhileSaving(
+      vs.map((v) => v.id),
+      Promise.all(
+        vs.map((v) =>
+          onPersistAccept(v).catch((error: unknown) => {
+            onValuesChange((cur) => cur.map((x) => (x.id === v.id ? v : x)));
+            flash(`Not saved, back to ${v.reviewState === "rejected" ? "rejected" : "review"}. ${error instanceof Error ? error.message : ""}`.trim());
+          })
+        )
+      )
+    );
+    void loadPreview(vs[0].documentId);
+  }
+
+  /** Reject one reading with the reviewer's reason: every data point it feeds. */
+  function reject(vs: ReviewValue[], reason: string) {
+    const text = reason.trim().slice(0, MAX_REJECT_REASON);
+    if (!text || isSaving(vs) || vs.some((x) => x.missing || x.withdrawn)) return;
     const now = new Date().toISOString();
     const ids = new Set(vs.map((v) => v.id));
     onValuesChange((cur) =>
       cur.map((x) =>
         ids.has(x.id)
-          ? {
-              ...x,
-              reviewState: "accepted",
-              record: [
-                ...x.record,
-                {
-                  kind: "human",
-                  actor: reviewerName,
-                  at: now,
-                  action: "accepted as read",
-                  // Carry the S1->S2 handoff id: Accept is what mints the
-                  // MethodologyValue keyed on this methodology field.
-                  reason: x.methodologyFieldId ? `mints methodology value ${x.methodologyFieldId}` : undefined,
-                },
-              ],
-            }
+          ? { ...x, reviewState: "rejected", record: [...x.record, { kind: "human", code: "rejected", actor: reviewerName, at: now, action: REJECTED_ACTION, reason: text }] }
           : x
       )
     );
-    flash("Accepted · number, unit, field, facility and period confirmed");
+    flash("Rejected · not used in the calculation");
     advanceFrom(ids);
-    for (const v of vs) {
-      onPersistAccept?.(v).catch((error: unknown) => {
-        onValuesChange((cur) => cur.map((x) => (x.id === v.id ? v : x)));
-        flash(`Not saved, back to review. ${error instanceof Error ? error.message : ""}`.trim());
-      });
+    if (!onPersistReject) {
+      void loadPreview(vs[0].documentId);
+      return;
     }
+    holdWhileSaving(
+      vs.map((v) => v.id),
+      Promise.all(
+        vs.map((v) =>
+          onPersistReject(v, text).catch((error: unknown) => {
+            onValuesChange((cur) => cur.map((x) => (x.id === v.id ? v : x)));
+            flash(`${REJECT.failed} ${error instanceof Error ? error.message : ""}`.trim());
+          })
+        )
+      )
+    );
+    void loadPreview(vs[0].documentId);
   }
 
   /** Correct one reading: every data point it feeds. */
   function correct(vs: ReviewValue[], next: { value: string; unit: string }) {
+    if (isSaving(vs)) return;
     const v = vs[0];
     const now = new Date().toISOString();
     const was = `${v.value}${v.unit ? ` ${v.unit}` : ""}`;
@@ -291,6 +458,7 @@ export function ExtractionReview({
                 ...x.record,
                 {
                   kind: "human",
+                  code: v.value ? "corrected" : "keyed",
                   actor: reviewerName,
                   at: now,
                   action: v.value ? `corrected from ${was}` : "entered a value the extractor did not find",
@@ -302,53 +470,129 @@ export function ExtractionReview({
     );
     flash(`${v.value ? "Corrected to" : "Entered"} ${next.value}${next.unit ? ` ${next.unit}` : ""}`);
     if (v.reviewState === "to_review") advanceFrom(ids);
-    for (const one of vs) {
-      onPersistCorrect?.(one, next).catch((error: unknown) => {
-        onValuesChange((cur) => cur.map((x) => (x.id === one.id ? one : x)));
-        flash(`Correction not saved, back as it was. ${error instanceof Error ? error.message : ""}`.trim());
-      });
+    if (!onPersistCorrect) {
+      void loadPreview(v.documentId);
+      return;
+    }
+    holdWhileSaving(
+      vs.map((x) => x.id),
+      Promise.all(
+        vs.map((one) =>
+          onPersistCorrect(one, next).catch((error: unknown) => {
+            onValuesChange((cur) => cur.map((x) => (x.id === one.id ? one : x)));
+            flash(`Correction not saved, back as it was. ${error instanceof Error ? error.message : ""}`.trim());
+          })
+        )
+      )
+    );
+    void loadPreview(v.documentId);
+  }
+
+  /** Asks the server what Accept all would take on a document, once every decision still saving has been saved. */
+  async function loadPreview(documentId: string): Promise<AcceptAllPreview | null> {
+    if (!acceptAllApi) return null;
+    await whenSaved();
+    try {
+      const preview = await acceptAllApi.preview(documentId);
+      setPreviews((cur) => ({ ...cur, [documentId]: { kind: "ready", preview } }));
+      return preview;
+    } catch (error) {
+      const code = acceptAllCode(error);
+      setPreviews((cur) => ({ ...cur, [documentId]: code && code in BLOCKED ? { kind: "blocked", code } : { kind: "failed" } }));
+      return null;
     }
   }
 
-  /** Accept every value of one document still to review, saving up to six at a time. */
-  function acceptAll(documentId: string) {
-    // Values not found on the document need the reviewer to enter them; they are never "accepted".
-    const pending = items.filter(
-      (x) => x.documentId === documentId && x.reviewState === "to_review" && !x.withdrawn && !x.missing
-    );
-    if (pending.length === 0) return;
-    const now = new Date().toISOString();
-    const ids = new Set(pending.map((x) => x.id));
-    onValuesChange((cur) =>
-      cur.map((x) =>
-        ids.has(x.id)
-          ? {
-              ...x,
-              reviewState: "accepted",
-              record: [...x.record, { kind: "human", actor: reviewerName, at: now, action: "accepted as read (accept all)" }],
-            }
-          : x
-      )
-    );
-    flash(`Accepted ${pending.length} value${pending.length === 1 ? "" : "s"} from this document`);
-    if (!onPersistAccept) return;
-    const failed: ReviewValue[] = [];
-    const queue = [...pending];
-    const worker = async () => {
-      for (let next = queue.shift(); next; next = queue.shift()) {
-        try {
-          await onPersistAccept(next);
-        } catch {
-          failed.push(next);
-        }
-      }
+  // Each document shown asks for its preview when it opens (once; a decision on it asks again).
+  const shownDocuments = [...new Set(nodeValues.map((v) => v.documentId))].join("\n");
+  const previewAsked = useRef(new Set<string>());
+  useEffect(() => {
+    if (!acceptAllApi) return;
+    for (const documentId of shownDocuments ? shownDocuments.split("\n") : []) {
+      if (previewAsked.current.has(documentId)) continue;
+      previewAsked.current.add(documentId);
+      void loadPreview(documentId);
+    }
+    // Asks once per document shown; loadPreview and previews change on every answer.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shownDocuments]);
+
+  /** The values a preview's candidate ids name, on one document. */
+  function valuesNamed(documentId: string, fields: string[]): ReviewValue[] {
+    const named = new Set(fields);
+    return items.filter((x) => x.documentId === documentId && named.has(candidateIdOf(x)));
+  }
+
+  /**
+   * A preview as the list shows it: its fields as the value cards on screen (one reading feeding several data points
+   * is one card), so "Accept all (N)" and "M values need a look first" count what the reviewer sees. The server still
+   * gets would_accept as expected_count. Should no field match a card here, the server's number shows.
+   */
+  function previewCards(documentId: string, preview: AcceptAllPreview) {
+    const take = valueCards(valuesNamed(documentId, preview.fields));
+    const lookSkips = preview.skipped.filter((x) => NEEDS_A_LOOK.has(x.reason));
+    const look = valueCards(valuesNamed(documentId, lookSkips.map((x) => x.field)));
+    const reasonOf = new Map(lookSkips.map((x) => [x.field, x.reason]));
+    return {
+      take,
+      count: preview.would_accept ? take.length || preview.would_accept : 0,
+      look,
+      lookCount: look.length || lookSkips.length,
+      /** Each look card's reason (its first value's), for the reasons line. */
+      lookReasons: look.length ? look.map((c) => reasonOf.get(candidateIdOf(c[0])) ?? "flagged") : lookSkips.map((x) => x.reason),
     };
-    void Promise.all(Array.from({ length: Math.min(6, queue.length) }, worker)).then(() => {
-      if (failed.length === 0) return;
-      const back = new Map(failed.map((x) => [x.id, x]));
-      onValuesChange((cur) => cur.map((x) => back.get(x.id) ?? x));
-      flash(`${failed.length} of ${pending.length} were not saved and are back to review.`);
+  }
+
+  /**
+   * Accept all on one document: one POST with the preview's count, once every decision still saving is saved. The
+   * server accepts each value exactly as a single Accept, and the page records the same on the values it names.
+   * `count_changed`: the preview again, and the confirm again with the new number. `busy_try_again`: once more after
+   * a short pause, then "Try again".
+   */
+  async function runAcceptAll(documentId: string, expected: number, retried = false): Promise<void> {
+    if (!acceptAllApi) return;
+    setRunning(documentId);
+    setPreviews((cur) => {
+      const was = cur[documentId];
+      return was?.kind === "ready" ? { ...cur, [documentId]: { ...was, busy: false } } : cur;
     });
+    try {
+      await whenSaved();
+      const result = await acceptAllApi.accept(documentId, expected);
+      const taken = valuesNamed(documentId, result.accepted_fields).filter((x) => x.reviewState === "to_review" && !x.withdrawn);
+      if (taken.length) {
+        const batchId = newBatchId();
+        const now = new Date().toISOString();
+        const card = new Map(valueCards(taken).flatMap((c) => c.map((x) => [x.id, c[0].id] as const)));
+        onValuesChange((cur) => cur.map((x) => (card.has(x.id) ? accepted(x, now, { id: batchId, card: card.get(x.id)! }) : x)));
+      }
+      flash(`Accepted ${valuesWord(taken.length ? valueCards(taken).length : result.accepted)} from this document`);
+      onAcceptedAll?.(documentId);
+      await loadPreview(documentId);
+    } catch (error) {
+      const code = acceptAllCode(error);
+      if (code === "count_changed") {
+        const preview = await loadPreview(documentId);
+        if (preview && preview.would_accept > 0) {
+          setChangedNote(ACCEPT_ALL.changed(valuesWord(previewCards(documentId, preview).count)));
+          setConfirmAll(documentId);
+        }
+      } else if (code === "busy_try_again" && !retried) {
+        await new Promise((resolve) => window.setTimeout(resolve, BUSY_PAUSE_MS));
+        return runAcceptAll(documentId, expected, true);
+      } else if (code === "busy_try_again") {
+        setPreviews((cur) => {
+          const was = cur[documentId];
+          return was?.kind === "ready" ? { ...cur, [documentId]: { ...was, busy: true } } : cur;
+        });
+      } else if (code && code in BLOCKED) {
+        setPreviews((cur) => ({ ...cur, [documentId]: { kind: "blocked", code } }));
+      } else {
+        flash(`Not accepted. ${error instanceof Error ? error.message : ""}`.trim());
+      }
+    } finally {
+      setRunning((cur) => (cur === documentId ? null : cur));
+    }
   }
 
   function advanceFrom(done: Set<string>) {
@@ -426,7 +670,7 @@ export function ExtractionReview({
         asPrinted: undefined,
         reviewState: "corrected",
         originalValue: "not found",
-        record: [...gap.record, { kind: "human", actor: reviewerName, at: now, action: "filled in a value the reading missed", reason: where }],
+        record: [...gap.record, { kind: "human", code: "keyed", actor: reviewerName, at: now, action: "filled in a value the reading missed", reason: where }],
       };
       onValuesChange((cur) => cur.map((x) => (x.id === gap.id ? result : x)));
     } else {
@@ -449,7 +693,7 @@ export function ExtractionReview({
         asPrinted: undefined,
         reviewState: "corrected",
         originalValue: null,
-        record: [{ kind: "human", actor: reviewerName, at: now, action: "added a value the reading missed", reason: where }],
+        record: [{ kind: "human", code: "keyed", actor: reviewerName, at: now, action: "added a value the reading missed", reason: where }],
       };
       onValuesChange((cur) => {
         const at = cur.findIndex((x) => x.id === base.id);
@@ -477,7 +721,7 @@ export function ExtractionReview({
         // the ask so the card can say "requested from client" once the request goes out. When the
         // server saved the ask, the record names the person and the time it recorded.
         const recorded = serverRecordsActor && ask ? { actor: ask.raisedByName, at: ask.raisedAt } : { actor: reviewerName, at: now };
-        const entry: ValueRecordEntry = { kind: "human", ...recorded, action: "added to requests", ...(ask ? { askId: ask.id } : {}) };
+        const entry: ValueRecordEntry = { kind: "human", code: "queued", ...recorded, action: "added to requests", ...(ask ? { askId: ask.id } : {}) };
         onValuesChange((cur) =>
           cur.map((x) =>
             ids.has(x.id)
@@ -500,7 +744,7 @@ export function ExtractionReview({
 
   // The cards as listed, so arrow keys can move through them.
   const groups = groupValues(filtered).map((group) => {
-    const cards = readings(group.values);
+    const cards = valueCards(group.values);
     const capped = cards.slice(0, REVIEW_CAP);
     // A value picked on the document beyond the cap still gets its card.
     const picked = cards.find((vs) => vs.some((x) => x.id === selectedId));
@@ -509,13 +753,31 @@ export function ExtractionReview({
   });
   const listed = groups.flatMap((g) => g.capped);
 
+  // Opening the page on a document (in the app, or from a link or a reload) brings the selected
+  // card into view once. Without this, the card could sit below other documents' cards, out of sight.
+  const scrolledFor = useRef<string | null>(null);
+  useEffect(() => {
+    const opening = `${initialDocumentId ?? ""}|${initialValueId ?? ""}`;
+    if (!selectedId || scrolledFor.current === opening) return;
+    scrolledFor.current = opening;
+    const id = typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(selectedId) : selectedId;
+    const frame = window.requestAnimationFrame(() => {
+      valuesPane.current?.querySelector<HTMLElement>(`[data-value-id="${id}"]`)?.scrollIntoView?.({ block: "center" });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [selectedId, initialDocumentId, initialValueId]);
+
   // The selected value's document, drawn with its values marked (the demo's drawing, or the
   // uploaded file's pages or content). Whenever it is drawn, the key above the cards says what
   // its marks mean and how many values were read.
+  const onFacts = tab === "facts";
   const realPage =
     selected && renderPage
-      ? renderPage(selected.documentId, selected.span ?? null, selectByBox, pageMarks(items, selected.documentId), {
+      ? renderPage(selected.documentId, onFacts && facts ? facts.span : selected.span ?? null, selectByBox, [...pageMarks(items, selected.documentId), ...(facts?.marks ?? [])], {
           selectedId: selected.id,
+          ...(onFacts && facts
+            ? { openPage: facts.page, selectedMarkIds: facts.selectedMarkIds, pageNote: facts.pageNote, viewerKey: facts.viewerKey }
+            : {}),
           onPickAmong: selectAmong,
           onAddValue: allowAddValue && !selected.withdrawn ? (entry) => addValue(selected, entry) : undefined,
           highlighting,
@@ -540,11 +802,50 @@ export function ExtractionReview({
     });
   }
 
+  // A document with no values (a summary document is not value-extracted) is still a document:
+  // draw it whole, with a note on why there is nothing to review.
+  if (initialDocumentId && !docHasValues(items)) {
+    const stillReading =
+      typeItem !== undefined &&
+      (typeItem.reading !== undefined || ["not_ingested", "ingested"].includes(typeItem.processingState));
+    const viewer = stillReading || !renderPage ? null : renderPage(initialDocumentId, null, undefined, [], undefined);
+    const summary = inSummaryBlock ?? isSummaryDocument(typeItem);
+    if (stillReading || viewer || summary || items.length === 0) {
+      return (
+        <section className="s1-content s1-xr">
+          <button className="s1-linklike s1-backlink" type="button" onClick={onBack}>
+            ‹ Back to {backLabel}
+          </button>
+          {unreadDocument ? <h2>{unreadDocument}</h2> : null}
+          {stillReading ? (
+            <p className="s1-xr-unread" role="status">
+              This document is still being read. It will open here when it is ready.
+            </p>
+          ) : summary ? (
+            <p className="s1-xr-unread" role="status">
+              Company-prepared summary document. Its facts are read in Methodology review, not here.{" "}
+              {onOpenMethodology ? (
+                <button className="s1-button s1-button--compact" type="button" onClick={onOpenMethodology}>
+                  Open Methodology review
+                </button>
+              ) : null}
+            </p>
+          ) : (
+            <p className="s1-xr-unread" role="status">
+              No values were read from this document. You can set its document type or move it from {backLabel}.
+            </p>
+          )}
+          {stillReading ? <div className="s1-ws-empty" aria-busy="true">Loading document…</div> : viewer}
+        </section>
+      );
+    }
+  }
+
   if (items.length === 0) {
     return (
       <section className="s1-content s1-xr">
-        <button className="s1-linklike" type="button" onClick={onBack}>
-          ‹ Back to evidence
+        <button className="s1-linklike s1-backlink" type="button" onClick={onBack}>
+          ‹ Back to {backLabel}
         </button>
         <div className="s1-ws-empty">No values to review yet.</div>
       </section>
@@ -556,8 +857,8 @@ export function ExtractionReview({
       <div className="s1-xr-grid">
         {/* Navigator */}
         <aside className="s1-xr-nav" aria-label="Navigator">
-          <button className="s1-linklike s1-xr-back" type="button" onClick={onBack}>
-            ‹ Back to evidence
+          <button className="s1-linklike s1-backlink s1-xr-back" type="button" onClick={onBack}>
+            ‹ Back to {backLabel}
           </button>
           {tree.map((root) => (
             <div key={root.key} className="s1-xr-navgroup">
@@ -596,23 +897,59 @@ export function ExtractionReview({
         </aside>
 
         {/* Values */}
-        <div className="s1-xr-values" ref={valuesPane} onKeyDown={onListKey}>
+        <div className="s1-xr-values" ref={valuesPane} tabIndex={-1} onKeyDown={onListKey}>
+          {facts ? (
+            <div className="s1-xr-tabs s1-ws-factabs s1-ws-factabs--seg" role="tablist" aria-label="What was read from this document">
+              {(["values", "facts"] as const).map((key) => (
+                <button
+                  key={key}
+                  type="button"
+                  role="tab"
+                  id={`s1-xr-tab-${key}`}
+                  aria-selected={tab === key}
+                  className={`s1-ws-factab${tab === key ? " is-on" : ""}`}
+                  onClick={() => setTab(key)}
+                >
+                  {key === "values" ? "Reported figures" : "Methodology facts"}
+                  {key === "facts" && facts.count ? <span className="s1-ws-factab__n">{facts.count}</span> : null}
+                </button>
+              ))}
+            </div>
+          ) : null}
+          {facts && tab === "facts" ? (
+            <div className="s1-xr-facts" role="tabpanel" aria-labelledby="s1-xr-tab-facts">
+              {facts.panel}
+            </div>
+          ) : (
+            <>
           <div className="s1-xr-vhead">
             <div className="s1-xr-vhead__top">
-              <h2>{nodeHeaderLabel(nodeKey, engagement)}</h2>
+              <div className="s1-xr-vhead__title">
+                <span className="s1-xr-vhead__context">Reviewing</span>
+                <h2>{nodeHeaderLabel(nodeKey, engagement)}</h2>
+              </div>
               {allowAddValue && (selected ?? nodeValues[0]) ? (
-                <button className="s1-xr-addvalue" type="button" aria-expanded={adding} onClick={() => setAdding((v) => !v)}>
+                <button className="s1-button s1-button--pri s1-button--compact" type="button" aria-expanded={adding} onClick={() => setAdding((v) => !v)}>
                   <Plus aria-hidden /> Add a value
                 </button>
               ) : null}
             </div>
+            {typeItem ? <AiTypeNote item={typeItem} /> : null}
+            {typeItem?.facilitySuggestion && onPlaceOnFacility ? (
+              <FacilitySuggestion
+                item={typeItem}
+                facilities={engagement.facilities}
+                onPlace={(facilityId) => onPlaceOnFacility(typeItem.documentId, facilityId)}
+              />
+            ) : null}
             <div className="s1-xr-filters" role="group" aria-label="Show cards by review state">
-              {(["to_review", "accepted", "corrected", "requested"] as ValueReviewState[]).map((k) => (
+              {(["to_review", "accepted", "corrected", "requested", "rejected"] as ValueReviewState[]).map((k) => (
                 <button
                   key={k}
                   className={`s1-xr-filter s1-xr-filter--${k}${filter === k ? " is-on" : ""}`}
                   type="button"
                   aria-pressed={filter === k}
+                  data-empty={counts[k] === 0}
                   onClick={() => setFilter((cur) => (cur === k ? null : k))}
                 >
                   <span className="s1-xr-filter__n">{counts[k]}</span>
@@ -663,15 +1000,71 @@ export function ExtractionReview({
                     ) : null}
                     {(() => {
                       const docId = group.values[0]?.documentId;
-                      // Counted by card, like the list: one reading is one accept.
-                      const left = readings(
-                        items.filter((x) => x.documentId === docId && x.reviewState === "to_review" && !x.withdrawn && !x.missing)
-                      ).length;
-                      return left > 1 && docId ? (
-                        <button className="s1-button s1-button--compact s1-xr-acceptall" type="button" onClick={() => acceptAll(docId)}>
-                          Accept all {left}
-                        </button>
-                      ) : null;
+                      if (!docId) return null;
+                      // The counts come from the server's preview (supporting-documents.md, accept-all).
+                      const state = previews[docId];
+                      if (!state) return null;
+                      if (state.kind === "blocked") {
+                        return (
+                          <span className="s1-xr-acceptall">
+                            {state.code === "document_processing" ? (
+                              <button className="s1-button s1-button--compact" type="button" disabled>
+                                Accept all
+                              </button>
+                            ) : null}
+                            <span className="s1-muted s1-xr-skipnote">{BLOCKED[state.code]}</span>
+                          </span>
+                        );
+                      }
+                      if (state.kind === "failed") {
+                        return (
+                          <span className="s1-xr-acceptall">
+                            <span className="s1-muted s1-xr-skipnote">{ACCEPT_ALL.failed}</span>
+                            <button className="s1-linklike" type="button" onClick={() => void loadPreview(docId)}>
+                              Try again
+                            </button>
+                          </span>
+                        );
+                      }
+                      const { preview } = state;
+                      const { count, look, lookCount, lookReasons } = previewCards(docId, preview);
+                      if (!count && !lookCount) return null;
+                      return (
+                        <span className="s1-xr-acceptall">
+                          {count ? (
+                            <button
+                              className="s1-button s1-button--compact"
+                              type="button"
+                              disabled={running !== null}
+                              onClick={(e) => {
+                                acceptAllReturn.current = e.currentTarget;
+                                setChangedNote(null);
+                                setConfirmAll(docId);
+                              }}
+                            >
+                              {`Accept all (${count})`}
+                            </button>
+                          ) : null}
+                          {lookCount ? (
+                            <button
+                              className="s1-linklike s1-xr-acceptall__look"
+                              type="button"
+                              onClick={() => (look[0] ? focusValue(look[0][0]) : undefined)}
+                            >
+                              {lookCount} {lookCount === 1 ? "value needs" : "values need"} a look first
+                            </button>
+                          ) : null}
+                          {lookCount ? <span className="s1-muted s1-xr-skipnote">{leftFor(lookReasons, look.flat())}</span> : null}
+                          {state.busy ? (
+                            <span className="s1-muted s1-xr-skipnote">
+                              {ACCEPT_ALL.busy}{" "}
+                              <button className="s1-linklike" type="button" onClick={() => void runAcceptAll(docId, preview.would_accept)}>
+                                Try again
+                              </button>
+                            </span>
+                          ) : null}
+                        </span>
+                      );
                     })()}
                   </div>
                   {(() => {
@@ -681,7 +1074,7 @@ export function ExtractionReview({
                     return (
                       <div className="s1-xr-pages" role="group" aria-label="Values by page">
                         <button
-                          className={`s1-xr-pagechip${pageFilter === null ? " is-on" : ""}`}
+                          className={`s1-ws-factab${pageFilter === null ? " is-on" : ""}`}
                           type="button"
                           aria-pressed={pageFilter === null}
                           onClick={() => setPageFilter(null)}
@@ -691,7 +1084,7 @@ export function ExtractionReview({
                         {pages.map((n) => (
                           <button
                             key={n}
-                            className={`s1-xr-pagechip${pageFilter === n ? " is-on" : ""}`}
+                            className={`s1-ws-factab${pageFilter === n ? " is-on" : ""}`}
                             type="button"
                             aria-pressed={pageFilter === n}
                             onClick={() => {
@@ -718,6 +1111,8 @@ export function ExtractionReview({
                       }}
                       onAccept={() => accept(vs)}
                       onCorrect={(next) => correct(vs, next)}
+                      onReject={(reason) => reject(vs, reason)}
+                      busy={vs.some((x) => saving.has(x.id))}
                       onAddToRequests={() => openAddToRequests(vs)}
                     />
                   ))}
@@ -730,6 +1125,8 @@ export function ExtractionReview({
               );
             })
           )}
+            </>
+          )}
         </div>
 
         {/* Source */}
@@ -737,6 +1134,34 @@ export function ExtractionReview({
           <SourcePane value={selected} realPage={realPage} />
         </aside>
       </div>
+
+      {(() => {
+        const state = confirmAll ? previews[confirmAll] : undefined;
+        if (!confirmAll || state?.kind !== "ready") return null;
+        const { preview } = state;
+        const cards = previewCards(confirmAll, preview);
+        return (
+          <AcceptAllDialog
+            fileName={items.find((x) => x.documentId === confirmAll)?.filename ?? "this document"}
+            count={cards.count}
+            listed={cards.take}
+            needLook={cards.lookCount}
+            changed={changedNote}
+            returnFocusTo={acceptAllReturn}
+            onCancel={() => {
+              setConfirmAll(null);
+              setChangedNote(null);
+            }}
+            onConfirm={() => {
+              acceptAllReturn.current = valuesPane.current;
+              const documentId = confirmAll;
+              setConfirmAll(null);
+              setChangedNote(null);
+              void runAcceptAll(documentId, preview.would_accept);
+            }}
+          />
+        );
+      })()}
 
       {modalTarget ? (
         <AddToRequestsModal
@@ -784,7 +1209,10 @@ function AddValueForm({
       </div>
       <label className="s1-xr-addform__what">
         <span>What it is</span>
-        <input list="s1-xr-addform-suggestions" value={whatItIs} autoFocus onChange={(e) => setWhatItIs(e.target.value)} placeholder="e.g. Peak demand" />
+        <div className="s1-xr-addform__what-wrap">
+          <input className="s1-input" list="s1-xr-addform-suggestions" value={whatItIs} autoFocus onChange={(e) => setWhatItIs(e.target.value)} placeholder="e.g. Peak demand" />
+          <IconChevronDown size={16} aria-hidden />
+        </div>
         <datalist id="s1-xr-addform-suggestions">
           {suggestions.map((s) => (
             <option key={s} value={s} />
@@ -793,24 +1221,27 @@ function AddValueForm({
       </label>
       <label>
         <span>Value</span>
-        <input value={value} inputMode="decimal" onChange={(e) => setValue(e.target.value)} />
+        <input className="s1-input" value={value} inputMode="decimal" onChange={(e) => setValue(e.target.value)} />
       </label>
       <label>
         <span>Unit</span>
-        <input value={unit} onChange={(e) => setUnit(e.target.value)} />
+        <input className="s1-input" value={unit} onChange={(e) => setUnit(e.target.value)} />
       </label>
       <label>
         <span>Page</span>
-        <input type="number" min={1} max={base.pageCount} value={page} onChange={(e) => setPage(Number(e.target.value))} />
+        <input className="s1-input" type="number" min={1} max={base.pageCount} value={page} onChange={(e) => setPage(Number(e.target.value))} />
       </label>
       <div className="s1-xr-addform__actions">
-        <button className="s1-button s1-button--pri s1-button--compact" type="submit" disabled={!ready}>
-          Add value
-        </button>
+        <span className="s1-xr-addform__note">
+          <IconInfo size={14} aria-hidden />
+          Recorded as keyed by you; it counts as reviewed.
+        </span>
         <button className="s1-linklike" type="button" onClick={onCancel}>
           Cancel
         </button>
-        <span className="s1-xr-addform__note">Recorded as keyed by you; it counts as reviewed.</span>
+        <button className="s1-button s1-button--pri s1-button--compact" type="submit" disabled={!ready}>
+          Add value
+        </button>
       </div>
     </form>
   );
@@ -822,7 +1253,7 @@ function AddValueForm({
  *  highlight a figure the reading missed. */
 function DocumentKey({ values, highlight }: { values: ReviewValue[]; highlight?: { on: boolean; toggle: () => void } }) {
   const missing = values.filter((v) => v.missing || v.value === "not found").length;
-  const read = readings(values.filter((v) => !(v.missing || v.value === "not found"))).length;
+  const read = valueCards(values.filter((v) => !(v.missing || v.value === "not found"))).length;
   return (
     <div className="s1-xr-key" role="group" aria-label="Highlights on the document">
       <div className="s1-xr-key__top">
@@ -842,7 +1273,7 @@ function DocumentKey({ values, highlight }: { values: ReviewValue[]; highlight?:
             aria-pressed={highlight.on}
             onClick={highlight.toggle}
           >
-            <Highlighter aria-hidden /> {highlight.on ? "Done highlighting" : "Highlight a figure"}
+            <Highlighter aria-hidden /> {highlight.on ? "Done extracting" : "Extract"}
           </button>
         ) : null}
       </div>
@@ -851,6 +1282,7 @@ function DocumentKey({ values, highlight }: { values: ReviewValue[]; highlight?:
         <span className="s1-dd-key s1-dd-key--accepted">Accepted</span>
         <span className="s1-dd-key s1-dd-key--corrected">Corrected</span>
         <span className="s1-dd-key s1-dd-key--requested">{filterLabel("requested")}</span>
+        <span className="s1-dd-key s1-dd-key--rejected">{filterLabel("rejected")}</span>
         <span className="s1-dd-key s1-dd-key--missing">Not found</span>
       </div>
     </div>
@@ -867,6 +1299,8 @@ function ValueCard({
   onSelect,
   onAccept,
   onCorrect,
+  onReject,
+  busy,
   onAddToRequests,
 }: {
   /** One reading: the values it feeds (two when location- and market-based share it). */
@@ -878,15 +1312,39 @@ function ValueCard({
   onSelect: () => void;
   onAccept: () => void;
   onCorrect: (next: { value: string; unit: string }) => void;
+  /** Rejects the reading with the reason the reviewer gave. */
+  onReject: (reason: string) => void;
+  /** A decision on this reading is still being saved: no other decision until it is. */
+  busy: boolean;
   onAddToRequests: () => void;
 }) {
   const v = vs[0];
   const done = v.reviewState !== "to_review";
   const stateLabel = valueStateLabel(v.reviewState, request);
   const [editing, setEditing] = useState(false);
+  const [rejecting, setRejecting] = useState(false);
+  const [reason, setReason] = useState("");
+  const rejectButton = useRef<HTMLButtonElement>(null);
+  const refocusReject = useRef(false);
+  // Closing the reason box (Escape, Cancel) puts focus back on the button that opened it.
+  useEffect(() => {
+    if (rejecting || !refocusReject.current) return;
+    refocusReject.current = false;
+    rejectButton.current?.focus();
+  }, [rejecting]);
+  const closeReject = () => {
+    refocusReject.current = true;
+    setRejecting(false);
+  };
   const [draftValue, setDraftValue] = useState(v.value);
   const [draftUnit, setDraftUnit] = useState(v.unit);
+  const startRejecting = () => {
+    setEditing(false);
+    setReason("");
+    setRejecting(true);
+  };
   const startEditing = () => {
+    setRejecting(false);
     setDraftValue(v.value);
     setDraftUnit(v.unit);
     setEditing(true);
@@ -929,6 +1387,11 @@ function ValueCard({
           </span>
         ) : null}
       </div>
+      <div className="s1-xr-prov">{cardProvenance(v, request)}</div>
+      {v.reviewState === "rejected" ? <div className="s1-muted s1-xr-reread">{REJECT.notUsed}</div> : null}
+      <EstimatedReadNote value={v} />
+      <AiValueNote value={v} />
+      <RereadNote value={v} />
       <div className="s1-xr-card__scopes">
         {scopeChips(vs).map((chip) => (
           <span key={chip.label} className={`s1-xr-scope s1-xr-scope--${chip.scope}`}>
@@ -938,7 +1401,7 @@ function ValueCard({
       </div>
 
       {/* The selected card opens: where it came from, its record, and what to do. */}
-      {selected || editing ? (
+      {selected || editing || rejecting ? (
         <div className="s1-xr-card__more">
           <div className="s1-xr-record">
             {v.record.map((r, i) => (
@@ -951,7 +1414,7 @@ function ValueCard({
                   </span>
                 )}
                 <span className="s1-xr-rec__act">
-                  {r.kind === "machine" ? `System read · ${v.documentType}, page ${v.page}` : `${r.actor} · ${recordAction(r, askById)}`}
+                  {r.kind === "machine" ? `${v.ai?.suggested ? AI_VALUE.readBy : "System read"} · ${v.documentType}, page ${v.page}` : `${r.actor} · ${recordAction(r, askById)}`}
                 </span>
                 {r.reason ? <span className="s1-muted"> · {r.reason}</span> : null}
                 <span className="s1-muted s1-xr-rec__at">{formatTime(r.at)}</span>
@@ -974,11 +1437,11 @@ function ValueCard({
             >
               <label className="s1-xr-edit__field">
                 <span>Value</span>
-                <input autoFocus value={draftValue} onChange={(e) => setDraftValue(e.target.value)} />
+                <input className="s1-input" autoFocus value={draftValue} onChange={(e) => setDraftValue(e.target.value)} />
               </label>
               <label className="s1-xr-edit__field s1-xr-edit__field--unit">
                 <span>Unit</span>
-                <input value={draftUnit} onChange={(e) => setDraftUnit(e.target.value)} />
+                <input className="s1-input" value={draftUnit} onChange={(e) => setDraftUnit(e.target.value)} />
               </label>
               <div className="s1-xr-edit__actions">
                 <button className="s1-button s1-button--pri" type="submit" disabled={!draftValue.trim() || !changed}>
@@ -989,10 +1452,50 @@ function ValueCard({
                 </button>
               </div>
             </form>
+          ) : rejecting ? (
+            <form
+              className="s1-xr-edit"
+              onKeyDown={(e) => {
+                if (e.key !== "Escape") return;
+                e.stopPropagation();
+                closeReject();
+              }}
+              onSubmit={(e) => {
+                e.preventDefault();
+                const text = reason.trim();
+                if (!text || busy) return;
+                onReject(text);
+                setRejecting(false);
+              }}
+            >
+              <label className="s1-xr-edit__field s1-xr-edit__field--reason">
+                <span>{REJECT.prompt}</span>
+                <input className="s1-input" autoFocus value={reason} maxLength={MAX_REJECT_REASON} onChange={(e) => setReason(e.target.value.slice(0, MAX_REJECT_REASON))} />
+              </label>
+              <div className="s1-xr-edit__actions">
+                <button className="s1-button s1-button--pri" type="submit" disabled={!reason.trim() || busy}>
+                  {REJECT.confirm}
+                </button>
+                <button className="s1-button" type="button" onClick={closeReject}>
+                  Cancel
+                </button>
+              </div>
+            </form>
+          ) : v.reviewState === "rejected" ? (
+            // Put back: a rejected value is accepted or corrected like one still to review.
+            <>
+              <span className="s1-muted">{stateLabel}</span>
+              <button className="s1-button s1-button--pri" type="button" disabled={busy} onClick={onAccept}>
+                Accept
+              </button>
+              <button className="s1-button" type="button" disabled={busy} onClick={startEditing}>
+                Correct
+              </button>
+            </>
           ) : done ? (
             <>
               <span className="s1-muted">{stateLabel}</span>
-              <button className="s1-linklike s1-xr-recorrect" type="button" onClick={startEditing}>
+              <button className="s1-linklike s1-xr-recorrect" type="button" disabled={busy} onClick={startEditing}>
                 Correct
               </button>
             </>
@@ -1007,14 +1510,17 @@ function ValueCard({
             </>
           ) : (
             <>
-              <button className="s1-button s1-button--pri" type="button" onClick={onAccept}>
+              <button className="s1-button s1-button--pri" type="button" disabled={busy} onClick={onAccept}>
                 Accept
               </button>
-              <button className="s1-button" type="button" onClick={startEditing}>
+              <button className="s1-button" type="button" disabled={busy} onClick={startEditing}>
                 Correct
               </button>
-              <button className="s1-button" type="button" onClick={onAddToRequests}>
+              <button className="s1-button" type="button" disabled={busy} onClick={onAddToRequests}>
                 Request
+              </button>
+              <button ref={rejectButton} className="s1-button" type="button" disabled={busy} onClick={startRejecting}>
+                {REJECT.button}
               </button>
             </>
           )}
@@ -1041,8 +1547,105 @@ function pageMarks(items: ReviewValue[], documentId: string): PageMark[] {
 }
 
 /** What a content view (workbook, CSV, Word) needs to select values from the file. */
+/** One Accept all run's id, written on each value it accepts. */
+const newBatchId = () => `accept-all-${Date.now().toString(36)}`;
+
+/** A document's Accept all as the server last answered: its preview, or why it isn't offered. */
+type PreviewState =
+  | { kind: "ready"; preview: AcceptAllPreview; busy?: boolean }
+  | { kind: "blocked"; code: string }
+  | { kind: "failed" };
+
+/** Refusals that mean Accept all isn't offered on the document, with the line that says why. */
+const BLOCKED: Record<string, string> = {
+  document_processing: ACCEPT_ALL.processing,
+  document_set_aside: ACCEPT_ALL.document_set_aside,
+  reference_document: ACCEPT_ALL.reference_document,
+  engagement_archived: ACCEPT_ALL.engagement_archived,
+};
+
+/** How long Accept all waits before its one retry after `busy_try_again`. */
+const BUSY_PAUSE_MS = 800;
+
+const valuesWord = (n: number) => `${n} ${n === 1 ? "value" : "values"}`;
+
+/** "Left for you: 2 with a warning (unit unclear), 1 suggested by Sustentra's AI.": the preview's reasons, with the
+ *  reading's own warning words beside "with a warning". */
+function leftFor(reasons: string[], values: ReviewValue[]): string {
+  const counts = new Map<string, number>();
+  for (const reason of reasons) counts.set(reason, (counts.get(reason) ?? 0) + 1);
+  const words = warningWords(values.flatMap((v) => v.warnings ?? []));
+  const parts = [...counts].map(([reason, n]) => {
+    const said = `${n} ${ACCEPT_ALL.reasons[reason] ?? reason}`;
+    return reason === "flagged" && words.length ? `${said} (${words.join(", ")})` : said;
+  });
+  return ACCEPT_ALL.left(parts);
+}
+
+/** "Accept N values?": what Accept all takes and what it leaves, from the server's preview. */
+function AcceptAllDialog({
+  fileName,
+  count,
+  listed: cards,
+  needLook,
+  changed,
+  returnFocusTo,
+  onCancel,
+  onConfirm,
+}: {
+  fileName: string;
+  /** The value cards Accept all takes (the preview's fields, as the list shows them). */
+  count: number;
+  /** The values the preview's fields name, as cards. */
+  listed: ReviewValue[][];
+  needLook: number;
+  /** "The document changed. N values now." after a count_changed. */
+  changed?: string | null;
+  returnFocusTo: RefObject<HTMLElement | null>;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const values = valuesWord(count);
+  const listed = cards.slice(0, 3);
+  const more = cards.length - listed.length;
+  return (
+    <Dialog title={`Accept ${values}?`} onClose={onCancel} returnFocusTo={returnFocusTo}>
+      {changed ? <p className="s1-modal__note" role="status">{changed}</p> : null}
+      <p className="s1-modal__note">
+        This accepts every remaining value in {fileName} as read and signs them off as preparer.
+        {needLook ? ` Values that need a look first (${needLook}) are left for you.` : ""}
+      </p>
+      <ul className="s1-xr-acceptall__list">
+        {listed.map((card) => (
+          <li key={card[0].id}>
+            <span>{card[0].whatItIs}</span>
+            <span className="s1-num">
+              {shown(card[0]).value}
+              {shown(card[0]).unit ? ` ${shown(card[0]).unit}` : ""}
+            </span>
+          </li>
+        ))}
+        {more > 0 ? <li className="s1-muted">and {more} more</li> : null}
+      </ul>
+      <div className="s1-modal__actions">
+        <button className="s1-button s1-button--pri" type="button" onClick={onConfirm}>
+          Accept {values}
+        </button>
+        <button className="s1-button" type="button" onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
+    </Dialog>
+  );
+}
+
 export interface SourcePick {
   selectedId: string;
+  /** The Methodology facts tab is shown: where its selected quote is (a page, its boxes, or a note that it was not found). */
+  openPage?: number | null;
+  selectedMarkIds?: string[];
+  pageNote?: string | null;
+  viewerKey?: string;
   onPickAmong: (ids: string[]) => void;
   /** Add (or fill in) a value from a figure the reviewer highlighted on the page. */
   onAddValue?: (entry: HighlightEntry) => void;
@@ -1081,17 +1684,19 @@ function SourcePane({
   return (
     <div className="s1-xr-src">
       <div className="s1-xr-src-head">
-        <div className="s1-xr-src-fn">{value.filename}</div>
-        <div className="s1-muted">
-          {realPage && value.reviewToken
-            ? placed
-              ? "The uploaded document, the value outlined where it was read."
-              : "The uploaded document. Check the value against it."
-            : realPage
-              ? "Click a highlighted figure to review it."
-              : value.span
-              ? "Opened at the page, value highlighted."
-              : "Highlight unavailable for this value."}
+        <div className="s1-xr-src-info">
+          <div className="s1-xr-src-fn">{value.filename}</div>
+          <div className="s1-muted">
+            {realPage && value.reviewToken
+              ? placed
+                ? "The uploaded document, the value outlined where it was read."
+                : "The uploaded document. Check the value against it."
+              : realPage
+                ? "Click a highlighted figure to review it."
+                : value.span
+                ? "Opened at the page, value highlighted."
+                : "Highlight unavailable for this value."}
+          </div>
         </div>
         {value.sourceKind !== "text" && !realPage ? (
           <div className="s1-xr-pager">
@@ -1174,7 +1779,7 @@ function SheetView({ value }: { value: ReviewValue }) {
   const targetRow = Math.min(rawRow, lastRow);
 
   return (
-    <div className="s1-xr-sheet">
+    <div>
       <div className="s1-muted s1-xr-sheet__head">
         {value.filename}{value.sheet ? ` · sheet ‘${value.sheet}’` : ""} · cell {value.cell ?? "—"} outlined
       </div>
@@ -1189,7 +1794,7 @@ function SheetView({ value }: { value: ReviewValue }) {
             </tr>
           </thead>
           <tbody>
-            <tr className="s1-xr-sheet__titlerow">
+            <tr>
               <th className="s1-xr-sheet__rowhead">1</th>
               {titles.map((t, i) => (
                 <td key={i} className="s1-xr-sheet__title">{t}</td>
@@ -1374,26 +1979,6 @@ function nodeHeaderLabel(key: string, engagement: EngagementConfig): string {
   return engagement.facilities.find((f) => f.facilityId === fid)?.name ?? "Facility";
 }
 
-/**
- * One reading of a document can feed several data points: an electricity bill's kWh is
- * both Scope 2 location-based and market-based. Values with the same figure, from the same
- * spot, in the same review state are one card, reviewed together.
- */
-function readingKey(v: ReviewValue): string {
-  const at = v.span ? `${v.span.page}:${v.span.x.toFixed(3)},${v.span.y.toFixed(3)}` : (v.docAnchor ?? "");
-  return [v.documentId, v.whatItIs, v.value, v.unit, v.page, v.period, at, v.reviewState, v.missing ? "missing" : "", v.withdrawn ? "withdrawn" : ""].join("|");
-}
-
-function readings(values: ReviewValue[]): ReviewValue[][] {
-  const map = new Map<string, ReviewValue[]>();
-  for (const v of values) {
-    const key = readingKey(v);
-    const same = map.get(key);
-    if (same) same.push(v);
-    else map.set(key, [v]);
-  }
-  return [...map.values()];
-}
 
 /** The scopes a reading feeds, as chips: location- and market-based share one, whether they
  *  come as two values (the demo) or one value placed in both (a backend quantity). */
@@ -1428,7 +2013,18 @@ function distinct(xs: string[]): string[] {
 }
 
 function reviewStateLabel(s: ValueReviewState): string {
-  return s === "to_review" ? "To review" : s === "accepted" ? "Accepted" : s === "corrected" ? "Corrected" : "Requested";
+  switch (s) {
+    case "to_review":
+      return "To review";
+    case "accepted":
+      return "Accepted";
+    case "corrected":
+      return "Corrected";
+    case "rejected":
+      return "Rejected";
+    case "requested":
+      return "Requested";
+  }
 }
 
 /** The filter bar and the document's key. The last bucket holds every value added to
@@ -1452,6 +2048,28 @@ function linkedAsk(vs: ReviewValue[], asks: Ask[]): Ask | null {
 /** The client was asked once the ask went out in a request, whatever happened to it since. */
 function wasSent(ask: Ask): boolean {
   return ask.requestNumber != null || ask.history.some((e) => e.kind === "sent");
+}
+
+/** The one provenance label of a value card: who read it until a person decides, then who and when. */
+export function cardProvenance(v: ReviewValue, ask: Ask | null) {
+  const human = [...v.record].reverse().find((r) => r.kind === "human");
+  if (v.reviewState === "to_review") {
+    if (v.missing) return null;
+    // Only a value the AI really read says so; a rule's reading says that.
+    return v.ai?.suggested ? <ProvenanceLabel source="ai" /> : <ProvenanceLabel source="system" read />;
+  }
+  const by = human?.actor;
+  const at = human?.at;
+  if (v.reviewState === "corrected") {
+    return v.originalValue ? (
+      <ProvenanceLabel source="human" action="corrected" by={by} at={at} detail={`was ${v.originalValue}`} />
+    ) : (
+      <ProvenanceLabel source="human" action="keyed" by={by} at={at} detail={`highlighted on page ${v.page}`} />
+    );
+  }
+  if (v.reviewState === "rejected") return <ProvenanceLabel source="human" action="rejected" by={by} at={at} />;
+  if (v.reviewState === "requested") return <ProvenanceLabel source="human" action={ask && !wasSent(ask) ? "queued" : "requested"} by={ask?.raisedByName ?? by} at={ask?.raisedAt ?? at} />;
+  return <ProvenanceLabel source="human" action="accepted" by={by} at={at} />;
 }
 
 /** A card's state chip. A value added to requests says where its request stands: the
@@ -1486,4 +2104,42 @@ function initials(name: string): string {
   const base = name.includes("@") ? name.split("@")[0] : name;
   const parts = base.split(/[\s._-]+/).filter(Boolean);
   return (parts.length > 1 ? parts[0][0] + parts[1][0] : (parts[0] ?? "?").slice(0, 2)).toUpperCase();
+}
+
+
+/** Claude's facility suggestion on the review screen, with the one-click "Place on <facility>" (and its failure, in words). */
+function FacilitySuggestion({
+  item,
+  facilities,
+  onPlace,
+}: {
+  item: EvidenceItem;
+  facilities: EngagementConfig["facilities"];
+  onPlace: (facilityId: string) => Promise<void>;
+}) {
+  const suggestion = item.facilitySuggestion;
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const facility = facilities.find((f) => f.facilityId === suggestion?.facilityId);
+  if (!suggestion || !facility) return null;
+  return (
+    <>
+      <AiFacilityNote
+        facilityName={facility.name}
+        quote={suggestion.quote}
+        where={suggestion.where}
+        readInPart={suggestion.readInPart}
+        candidates={suggestion.candidates}
+        disabled={busy}
+        onPlace={() => {
+          setBusy(true);
+          setProblem(null);
+          onPlace(facility.facilityId)
+            .catch((error: unknown) => setProblem(error instanceof Error ? error.message : "Try again in a moment."))
+            .finally(() => setBusy(false));
+        }}
+      />
+      {problem ? <div role="alert">Couldn&apos;t place the document. {problem}</div> : null}
+    </>
+  );
 }

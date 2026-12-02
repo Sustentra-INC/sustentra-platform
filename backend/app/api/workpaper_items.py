@@ -27,13 +27,14 @@ from backend.app.api.engagements import _visible, require_open_engagement
 from backend.app.api.s1_access import s1_reader, s1_writer
 from backend.app.core.auth import CurrentUser
 from backend.app.core.db import get_db_session
-from backend.app.services import workpaper_item_service
+from backend.app.services import engagement_service, methodology_review, workpaper_item_service
 from backend.app.services.audit_log import write_audit_event
+from backend.app.services.request_origin import is_request_relationship
 from backend.app.services.workpaper_item_service import ITEM_KEY, MAX_PAYLOAD_BYTES
 
 router = APIRouter(prefix="/v1", tags=["workpaper"])
 
-Kind = Literal["ask", "finding", "examination", "document"]
+Kind = Literal["ask", "finding", "examination", "document", "methodology"]
 
 ASKS_HAVE_ACTIONS = "Requests are saved through their own actions now. Reload the page to continue."
 
@@ -72,7 +73,14 @@ async def list_workpaper_items(
 ) -> WorkpaperItemList:
     engagement = await _visible(db, engagement_id, user)
     rows = await workpaper_item_service.list_items(db, engagement["id"], kind)
-    return WorkpaperItemList(items=[WorkpaperItem(**row) for row in rows])
+    items = []
+    for row in rows:
+        if row["kind"] == "methodology":  # same shape as the review's GET; removed rows are not listed
+            if row["payload"].get("removed") or row["item_key"] == methodology_review.META_KEY:
+                continue  # the page-state item is not a field
+            row = {**row, "payload": methodology_review.public(row["payload"])}
+        items.append(WorkpaperItem(**row))
+    return WorkpaperItemList(items=items)
 
 
 @router.put("/engagements/{engagement_id}/workpaper-items/{kind}/{item_key}", response_model=WorkpaperItem)
@@ -87,16 +95,38 @@ async def save_workpaper_item(
 ) -> WorkpaperItem:
     if kind == "ask":
         raise HTTPException(status_code=409, detail=ASKS_HAVE_ACTIONS)
+    if kind == "methodology":  # decisions are recorded by the review actions, which name who acted
+        raise HTTPException(status_code=422, detail="Methodology decisions are changed through the methodology review actions.")
     if not ITEM_KEY.match(item_key):
         raise HTTPException(status_code=422, detail="item_key: letters, digits and : . _ - only (max 200).")
     assert user.org_id is not None  # s1_writer excludes provider_admin
+    payload = body.payload
+    if kind == "document":
+        # A document's placements change only through the Evidence actions (which log each move). This
+        # save keeps whatever is stored, so a stale tab cannot put a document back where it was.
+        await engagement_service.lock_engagement(db, str(engagement["id"]))
+        stored = await workpaper_item_service.get_items(db, engagement["id"], "document", [item_key], for_update=True)
+        # The same goes for the folder a summary document sits in (Evidence Block 1 folders) and for a re-read a
+        # move asked for (``rereadPending``).
+        # Also where it came from when it was saved or replaced from a request reply's file (``origin``), and the
+        # ``supersedes`` that replace added: the reviewers' other relationships stay theirs to edit.
+        payload = {k: v for k, v in payload.items() if k not in ("placements", "folderId", "rereadPending", "origin")}
+        for kept_key in ("placements", "folderId", "rereadPending", "origin"):
+            if stored and kept_key in stored[0]["payload"]:
+                payload[kept_key] = stored[0]["payload"][kept_key]
+        before = stored[0]["payload"].get("relationships") if stored else None
+        kept = [r for r in before if is_request_relationship(r)] if isinstance(before, list) else []
+        if kept:
+            sent = payload.get("relationships")
+            payload["relationships"] = [*(r for r in sent if not is_request_relationship(r)), *kept] \
+                if isinstance(sent, list) else kept
     row = await workpaper_item_service.save_item(
         db,
         org_id=engagement["org_id"],
         engagement_id=engagement["id"],
         kind=kind,
         item_key=item_key,
-        payload=body.payload,
+        payload=payload,
         user_id=user.id,
     )
     await write_audit_event(

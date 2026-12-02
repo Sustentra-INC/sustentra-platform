@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 
 import { listAuditLog, type AuditEvent } from "./orgApi";
+import { Dropdown } from "../s1/components/Dropdown";
 import styles from "./admin.module.css";
 
 /** Event names as the backend writes them (audit_logs.event_type). */
@@ -16,10 +17,21 @@ const EVENT_LABELS: Record<string, string> = {
   user_deleted: "User deleted",
   login_success: "Signed in",
   login_fail: "Sign-in failed",
+  // A sign-in wait began (auth.md, login and verify). It replaced account_locked, which stays for older rows.
+  login_throttled: "Sign-in paused",
   account_locked: "Account locked",
   logout: "Signed out",
   password_reset: "Password reset",
   engagement_created: "Engagement created",
+  task_created: "Task assigned",
+  task_completed: "Task completed",
+  task_cancelled: "Task cancelled",
+  review_value_accepted: "Accepted a value",
+  review_value_edited: "Corrected a value",
+  review_value_rejected: "Rejected a value",
+  review_value_more_evidence_requested: "Asked for more evidence",
+  workpaper_exported: "Downloaded the workpaper",
+  workpaper_copy_downloaded: "Downloaded a saved workpaper",
   org_created: "Organization created",
   org_updated: "Organization updated",
   org_suspended: "Organization suspended",
@@ -102,18 +114,7 @@ export function AuditLog({ orgId }: { orgId: string }) {
       </div>
 
       <div className={styles.toolbar}>
-        <select
-          className={styles.select}
-          value={type}
-          onChange={(e) => setType(e.target.value)}
-          aria-label="Filter by event type"
-        >
-          {EVENT_TYPES.map((opt) => (
-            <option key={opt.value} value={opt.value}>
-              {opt.label}
-            </option>
-          ))}
-        </select>
+        <Dropdown value={type} onChange={setType} ariaLabel="Filter by event type" options={EVENT_TYPES} />
       </div>
 
       {error ? (
@@ -163,7 +164,7 @@ export function AuditLog({ orgId }: { orgId: string }) {
         <div className={styles.toolbar}>
           <button
             type="button"
-            className={styles.button}
+            className="s1-button s1-button--pri"
             onClick={() => void loadMore()}
             disabled={loadingMore}
           >

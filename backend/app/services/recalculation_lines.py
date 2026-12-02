@@ -1,0 +1,1130 @@
+"""Per-calculation-line recalculation: the response's ``calculation_lines``.
+
+The category results (stationary, mobile, electricity) are built per fuel or per facility. This
+module re-adds the very same reviewed records per *calculation line* (``calculation_lines``:
+fuel x facility, fuel x vehicle group), runs the same calculator on each line's quantity, and
+lays each line out as Step 1 (activity data) -> Step 2 (unit conversion) -> Step 3 (per gas) ->
+Results, with the company's side run through the same steps when it gave its annual activity.
+
+Nothing here changes a calculator number or a category result. The records and quantities come
+from the recalculation's ledger (what the categories counted), the line of a record from
+``calculation_lines.place_record`` and the reviewer's moves (``file_documents``), the numbers from
+``emissions_calculator`` and unit conversions from ``fuel_units``. A record with no line is reported
+under ``unplaced`` with its quantity and its own result, so lines plus unplaced add up to the
+category (on ``sum_co2e_t``: a consolidated share below 100% scales ``total_co2e_t`` only).
+
+Fugitive refrigerants: one line per refrigerant and facility, from each service record's simplified material balance
+terms (``calc_trace/fugitive.line_parts``); its results are by refrigerant, not by gas.
+
+Purchased steam: one line per facility, from its steam bills (``calc_trace/steam.line_parts``): by weight × the
+facility's heat content, or as energy, × EPA Table 7, as the purchased steam category counts them.
+
+Biomass: a biomass fuel's record sits on a ``biogenic`` line. Its CO2 row is marked ``biogenic``
+and carries ``co2e_t`` 0 (the CO2 is reported apart, in ``results.biogenic_co2_t``); its CH4 and N2O
+count as usual. ``counts_toward`` names the category those CH4 and N2O roll into.
+"""
+
+from __future__ import annotations
+
+import logging
+import math
+import re
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any, Protocol
+
+from backend.app.domain import fuel_units
+from backend.app.domain.refrigerants import find_refrigerant
+from backend.app.reference.emission_factor_loader import (
+    DEFAULT_SOURCE_ID, EmissionFactorNotFoundError, EmissionFactorReference, emission_factor_source,
+)
+from backend.app.services import calculation_lines as cl
+from backend.app.services import category_lock
+from backend.app.services import ef_source
+from backend.app.services import emissions_calculator as calc
+from backend.app.services.calc_trace import (
+    Decided, build_trace, decided_trace, electricity, fugitive, stationary, steam,
+)
+from backend.app.services.calc_trace._line import normalise_unit
+from backend.app.services.calc_trace import company_method as method_source
+from backend.app.services.calc_trace.decisions import Figures
+from backend.app.services.calc_trace.panel_shape import share_adjusted
+from backend.app.services.recalculation_ledger import BASE_UNIT, Contribution, Ledger
+from backend.app.services.reviewed_evidence import ReviewedRecord, place_on_facility, to_date
+
+if TYPE_CHECKING:
+    from backend.app.services.engagement_recalculation_service import RecalculationInputs
+
+COUNTS_TOWARD = {"stationary": "stationary", "mobile": "mobile", "electricity": "purchased_energy",
+                 "fugitive": "fugitive", "steam": "steam"}
+ROLLUP_SOURCE = {"stationary": "stationary_combustion", "mobile": "mobile_combustion",
+                 "electricity": "purchased_electricity", "fugitive": "fugitive_refrigerants", "steam": "purchased_steam"}
+FAMILY_CATEGORIES = {"stationary": {"stationary", "biogenic"}, "mobile": {"mobile", "biogenic"},
+                     "electricity": {"purchased_energy"}, "fugitive": {"fugitive"}, "steam": {"purchased_energy"}}
+ELECTRICITY_LEVEL2 = "Electricity"
+STEAM_LEVEL2 = "Steam"
+UNIT_SOURCE = "fuel_units conversion table"
+DISTANCE_SOURCE = "Vehicle group distance entered under Recalculation inputs"
+BIOGENIC_FLAG = "biogenic_co2_reported_separately"
+log = logging.getLogger(__name__)
+NO_FIGURE_FLAG = "negative_activity_total"  # BE-11k
+
+
+class Proposal(Protocol):
+    """``calc_line_review.Proposal``: a decision POST's move, offered the target line's automatic trace."""
+
+    stream: str
+    line_key: str
+
+    def offer(self, line_key: str, trace: dict[str, Any] | None) -> dict[str, Any] | None: ...
+
+
+@dataclass
+class DecidedLine:
+    """A line whose reviewer decisions change its numbers. ``line`` is the line as calculated (its results are what
+    the category counted for it) until ``write`` puts the decided figures on it; ``sub`` is the calculator run the
+    category holds it under, (fuel, base unit) or (facility,); ``activity`` is its Step 2 result as calculated."""
+
+    line: dict[str, Any]
+    family: str
+    sub: tuple[str, ...]
+    activity: float
+    decided: Decided
+    figures: Figures
+    before: dict[str, Any] = field(default_factory=dict)
+
+    def write(self, tolerance: float) -> None:
+        """The decided figures on the line: its results, the difference to the company and to the reported total,
+        and Steps 1 to 3. The evidence rows of Step 1 stay as they were read."""
+
+        out, figures = self.line, self.figures
+        results = out["results"]
+        self.before = {k: (dict(v) if isinstance(v, dict) else v) for k, v in results.items()}
+        if self.family == "fugitive":
+            self._write_fugitive(tolerance)
+            return
+        results["mass_t"] = {g: figures.mass_t.get(g, results["mass_t"].get(g, 0.0)) for g in calc.GASES}
+        results["gas_co2e_t"] = {g: figures.gas_co2e_t.get(g, results["gas_co2e_t"].get(g, 0.0)) for g in calc.GASES}
+        results["sum_co2e_t"], results["total_co2e_t"] = figures.sum_co2e_t, figures.total_co2e_t
+        results["biogenic_co2_t"] = figures.biogenic_co2_t
+        if self.family == "stationary":
+            results["share_adjusted"] = share_adjusted(
+                results["mass_t"], results["gas_co2e_t"], float(out["consolidated_share_pct"]),
+                results["biogenic_co2_t"])
+        if results.get("company_total_co2e_t") is not None:
+            results["difference_to_company_t"] = figures.total_co2e_t - results["company_total_co2e_t"]
+        reported = out.get("reported_total_co2e_t")
+        if reported is not None:
+            out["difference_t"] = figures.total_co2e_t - reported
+            verdict = calc.compare(out["key"], reported, figures.total_co2e_t, tolerance)
+            out["difference_pct_of_base"] = verdict["difference_pct"]
+            out["status"] = "within" if verdict["status"] == "within_tolerance" else "above"
+        out["step1"]["total"]["quantity"] = figures.activity_total
+        out["step2"]["result"]["quantity"] = figures.activity
+        for row in out["step3"]["gases"]:
+            worked = figures.rows.get(row["gas"])
+            if worked is None:
+                continue
+            row["activity"]["value"], row["ef"]["value"] = worked["activity"], worked["ef"]
+            if "ef_unit" in worked:  # a gas on Eq. 2 or Eq. 3: its activity, factor and units are its own
+                row["activity"]["unit"], row["ef"]["unit"] = worked["activity_unit"], worked["ef_unit"]
+                row["ef"]["source"], row["unit_conversion"] = worked["ef_source"], worked["unit_conversion"]
+                out["method"]["equations"][row["gas"]] = worked["equation"]  # the label names the equation used
+            row["mass_t"], row["co2e_t"] = worked["mass_t"], worked["co2e_t"]
+            if row.get("company_co2e_t") is not None:
+                row["difference_to_company_t"] = row["co2e_t"] - row["company_co2e_t"]
+        self._summary_distance()
+        if self.family == "steam":  # the enthalpy and the option it was worked with (``calc_trace/steam``)
+            steam.write_summary(out, figures.rows.get("steam") or {})
+        if self.family != "stationary" or self.decided.applied:  # the company's own default is not a reviewer's decision
+            out["flags"] = sorted({*out["flags"], "reviewer_decisions_applied"})
+
+    def _write_fugitive(self, tolerance: float) -> None:
+        """A fugitive line's decided figures: its refrigerant's mass and CO2e, Step 1's emitted total, Step 2's tonnes,
+        and the GWP it was worked with (a blend's from its decided components)."""
+
+        out, figures, results = self.line, self.figures, self.line["results"]
+        gas = str(out["smb"]["gas"])
+        worked = figures.rows.get(gas) or {}
+        results["mass_t"], results["gas_co2e_t"] = dict(figures.mass_t), dict(figures.gas_co2e_t)
+        results["sum_co2e_t"], results["total_co2e_t"] = figures.sum_co2e_t, figures.total_co2e_t
+        out["step1"]["total"]["quantity"] = figures.activity_total
+        out["step2"]["result"]["quantity"] = figures.activity
+        out["smb"] = {**out["smb"], "emitted": figures.activity_total, "emitted_t": figures.activity}
+        if worked.get("route") and worked["route"] != out["method"]["route"]:  # the screening method (C5)
+            out["method"] = {**out["method"], "route": worked["route"]}
+        if out["smb"].get("gwp") is None and "gwp" in worked:
+            out["smb"]["decided_gwp"] = {"value": worked["gwp"], "source": "component GWPs decided for this line"}
+        company = out.get("company")
+        if company is not None and company.get("counted") is False and "gwp" in worked:
+            # the company's emitted mass, now that the line has a GWP: the same GWP, as on every panel
+            tonnes = float(company["step2"]["result"]["quantity"])
+            co2e = tonnes * float(worked["gwp"])
+            share = float(out["consolidated_share_pct"])
+            company["results"] = {**company["results"], "gas_co2e_t": {gas: co2e}, "sum_co2e_t": co2e,
+                                  "total_co2e_t": co2e * share / 100}
+            company["counted"] = True
+            results["company_total_co2e_t"] = co2e * share / 100
+        if results.get("company_total_co2e_t") is not None:
+            results["difference_to_company_t"] = figures.total_co2e_t - results["company_total_co2e_t"]
+        reported = out.get("reported_total_co2e_t")
+        if reported is not None:
+            out["difference_t"] = figures.total_co2e_t - reported
+            verdict = calc.compare(out["key"], reported, figures.total_co2e_t, tolerance)
+            out["difference_pct_of_base"] = verdict["difference_pct"]
+            out["status"] = "within" if verdict["status"] == "within_tolerance" else "above"
+        flags = set(out["flags"]) - {fugitive.NO_GWP_FLAG, fugitive.NEGATIVE_FLAG}
+        if figures.activity_total < 0:
+            flags.add(fugitive.NEGATIVE_FLAG)
+        out["flags"] = sorted(flags | {"reviewer_decisions_applied"})
+
+    def _summary_distance(self) -> None:
+        """An on-road line's summary fields (``step2.distance`` and the fuel economy it implies) follow the distance
+        the decided figures worked, so the summary panel never contradicts the trace and the total."""
+
+        step2 = self.line["step2"]
+        distance = step2.get("distance")
+        row = next((r for r in self.line["step3"]["gases"] if r["gas"] == "CH4"), None)
+        if not distance or row is None or row["activity"]["unit"] != "mi":
+            return
+        miles, fuel = float(row["activity"]["value"]), float(step2["result"]["quantity"])
+        decided = {a.get("id") for a in self.decided.applied if a.get("status") in ("accepted", "edited")}
+        if "fuel_economy" in decided:
+            source = "Fuel decided for this line x the fuel economy decided for it"
+        elif "distance" in decided:
+            source = "Distance decided for this line"
+        else:
+            return
+        step2["distance"] = {**distance, "quantity": miles, "source": source}
+        if step2.get("implied_fuel_economy") is not None and fuel > 0:
+            step2["implied_fuel_economy"] = {**step2["implied_fuel_economy"], "value": miles / fuel}
+
+
+@dataclass
+class Built:
+    lines: list[dict[str, Any]] = field(default_factory=list)
+    unplaced: list[dict[str, Any]] = field(default_factory=list)
+    inputs: dict[str, Any] = field(default_factory=dict)
+    needs_input: list[dict[str, Any]] = field(default_factory=list)
+    decided: list[DecidedLine] = field(default_factory=list)  # lines whose decisions change a number (not yet written)
+
+
+@dataclass
+class _Sub:
+    """One calculator run inside a line: one fuel and base unit, or one facility."""
+
+    sub: tuple[str, ...]
+    rows: list[dict[str, Any]]  # step 3 rows; "driven" rows follow the line's activity quantity
+    result: calc.LineResult
+    to_unit: str  # the unit the factors are applied in (Step 2's target)
+    activity: float  # that activity, in ``to_unit``
+
+
+@dataclass
+class _Bucket:
+    family: str
+    line: cl.CalculationLine | None
+    level2: str
+    anchor: str | None
+    target: str | None = None
+    reason: str | None = None
+    no_evidence: bool = False
+    contribs: list[Contribution] = field(default_factory=list)
+    groups: dict[tuple[str, ...], calc.VehicleGroup] = field(default_factory=dict)
+    # Facility lines only: where a zero-evidence electricity line finds its eGRID subregion.
+    facility: dict[str, Any] | None = None
+
+
+# --- unit and step helpers -----------------------------------------------------------------------
+def _display_unit(text: str) -> str:
+    for old, new in (("mmBtu", "MMBtu"), ("miles", "mi"), ("gallon", "gal"), ("short ton", "short_ton")):
+        text = re.sub(rf"(?<![A-Za-z]){old}(?![A-Za-z])", new, text)
+    return text
+
+
+def _to_tons(ef_unit: str) -> float:
+    """Multiplier from the factor's mass (kg, g, lb) to metric tons."""
+
+    first = ef_unit.split()[0]
+    return {"kg": 1 / calc.KG_PER_METRIC_TON, "g": 1 / calc.G_PER_METRIC_TON,
+            "lb": 1 / calc.LB_PER_METRIC_TON}[first]
+
+
+def _eq(text: str) -> str:
+    return re.sub(r"\bEq (\d)", r"Eq. \1", text)
+
+
+def _iso(value: Any) -> str | None:
+    found = to_date(value)
+    return found.isoformat() if found else None
+
+
+def _fuel_rows(result: calc.LineResult, gwp: dict[str, Any], mobile: bool) -> list[dict[str, Any]]:
+    biogenic = BIOGENIC_FLAG in result.flags
+    rows: list[dict[str, Any]] = []
+    for gas in calc.GASES:
+        for step in result.steps:
+            if not step.label.startswith(f"{gas} (") or "metric tons" in step.label:
+                continue
+            activity, ef = list(step.inputs.values())[:2]
+            kept_apart = biogenic and gas == "CO2"  # biomass CO2 is shown, and not counted in CO2e
+            rows.append({
+                "gas": gas, "activity": {"value": activity["value"], "unit": _display_unit(str(activity["unit"]))},
+                "ef": {"value": ef["value"], "unit": _display_unit(str(ef["unit"])), "source": ef["source"]},
+                "unit_conversion": _to_tons(str(ef["unit"])), "mass_t": step.result,
+                "gwp": gwp[gas], "co2e_t": 0.0 if kept_apart else step.result * gwp[gas]["value"],
+                "biogenic": kept_apart,
+                # CO2 follows the fuel; a vehicle group's CH4 and N2O follow its distance or fuel.
+                "driven": not mobile or gas == "CO2"})
+    return rows
+
+
+def _group_miles(sub: _Sub) -> float | None:
+    row = next((r for r in sub.rows if r["gas"] == "CH4"), None)
+    return float(row["activity"]["value"]) if row is not None and row["activity"]["unit"] == "mi" else None
+
+
+class _Builder:
+    def __init__(self, ref: EmissionFactorReference, ledger: Ledger, inputs: RecalculationInputs,
+                 tolerance: float, open_sources: dict[str, bool], with_traces: bool = False,
+                 line_decisions: dict[str, dict[str, dict[str, Any]]] | None = None,
+                 proposal: Proposal | None = None) -> None:
+        self.with_traces = with_traces
+        self.proposal = proposal
+        self.line_decisions = line_decisions or {}
+        self.decided: list[DecidedLine] = []
+        self._forced_records: dict[str, dict[str, Any]] = {}  # a decision POST's heat content, as if stored
+        self._forced_source: dict[str, str] = {}  # a decision POST's pick, worked in the run that checks it
+        self.setup_facilities: dict[str, dict[str, Any]] = {}  # Setup facility by anchor id (electricity's ZIP code)
+        self.ref = ref
+        self.ledger = ledger
+        self.inputs = inputs
+        self.tolerance = tolerance
+        self.open_sources = open_sources
+        self.gwp = {gas: self._gwp(gas) for gas in calc.GASES}
+        self.needs_input: list[dict[str, Any]] = []
+        # (fuel, base) -> everything the category counted of it, to tell a line that holds all of a fuel
+        self.fuel_totals: dict[tuple[str, ...], float] = {}
+        for c in ledger.contributions:
+            if c.family == "mobile":
+                self.fuel_totals[c.sub] = self.fuel_totals.get(c.sub, 0.0) + fuel_units.convert_exact(
+                    c.counted, c.unit, c.sub[1])
+
+    def _gwp(self, gas: str) -> dict[str, Any]:
+        factor = self.ref.gwp(gas, self.inputs.gwp_set)
+        return {"value": factor.value, "source": factor.source}
+
+    # --- one calculator run ---------------------------------------------------------------------
+    def heat_records(self, bucket: _Bucket) -> dict[str, dict[str, Any]] | None:
+        """The line's decisions, with the heat content a decision POST proposes in the run that checks it."""
+
+        key = bucket.line.key if bucket.line is not None else None
+        records = self.line_decisions.get(key) if key is not None else None
+        forced = self._forced_records.get(key) if key is not None else None
+        return {**(records or {}), **forced} if forced else records
+
+    def line_source(self, bucket: _Bucket) -> str:
+        """The emission factor source a stationary line is calculated on (BE-11e): the one a reviewer moved it to
+        (``ef_source`` decision on the line, or the pick a decision POST is checking), else the scope's."""
+
+        key = bucket.line.key if bucket.line is not None else None
+        if key is None:
+            return self.inputs.ef_source
+        if key in self._forced_source:
+            return self._forced_source[key]
+        return ef_source.line_override(self.line_decisions.get(key)) or self.inputs.ef_source
+
+    def run_sub(self, bucket: _Bucket, sub: tuple[str, ...], contribs: list[Contribution],
+                group: calc.VehicleGroup | None, source: str = DEFAULT_SOURCE_ID) -> _Sub:
+        gwp_set = self.inputs.gwp_set
+        family = bucket.family
+        if family == "electricity":
+            mwh = sum(c.counted / 1000 if c.unit == "kWh" else c.counted for c in contribs)
+            region = self.ledger.regions.get(sub[0]) or self._region_of(bucket, sub[0])
+            if region is None:
+                raise calc.CalculationError(f"No eGRID subregion is known for {sub[0]}.")
+            result = calc.electricity_location_based(
+                [calc.FacilityElectricity(sub[0], calc.Measure(mwh, "MWh"), region)], self.ref,
+                gwp_set=gwp_set).lines[0]
+            factors = self.ref.electricity(region)
+            rows = [{
+                "gas": gas, "activity": {"value": mwh, "unit": "MWh"},
+                "ef": {"value": factors[gas].value, "unit": factors[gas].unit, "source": factors[gas].source},
+                "unit_conversion": 1 / calc.LB_PER_METRIC_TON, "mass_t": result.mass_t[gas],
+                "gwp": self.gwp[gas], "co2e_t": result.mass_t[gas] * self.gwp[gas]["value"],
+                "biogenic": False, "driven": True,
+            } for gas in calc.GASES]
+            return _Sub(sub, rows, result, "MWh", mwh)
+        fuel, base = sub
+        quantity = sum(fuel_units.convert_exact(c.counted, c.unit, base) for c in contribs)
+        if family == "stationary":
+            item = calc.StationaryFuel(fuel, calc.Measure(quantity, base))
+            if source != DEFAULT_SOURCE_ID:  # the GWP stays the engagement's (``self.ref``); the factors are the source's
+                item.source, item.source_id = emission_factor_source(source), source
+                hhv = ef_source.hhv_available(self.heat_records(bucket), base)
+                if ef_source.availability(source, fuel, base, hhv=hhv).basis == "per_energy_eq2":
+                    # no per-unit factor in the source: Eq. 2 on the line's heat content, with the per-MMBtu factors
+                    item.heat_content = calc.Measure(float(hhv or 0), f"MMBtu per {base}")
+            result = calc.stationary_combustion([item], self.ref, gwp_set=gwp_set).lines[0]
+        else:
+            result = calc.mobile_combustion(
+                [calc.MobileFuel(fuel, calc.Measure(quantity, base), vehicle_groups=[group] if group else [])],
+                self.ref, gwp_set=gwp_set).lines[0]
+        rows = _fuel_rows(result, self.gwp, family == "mobile")
+        first = next((r for r in rows if r["gas"] == "CO2"), None)
+        to_unit = str(first["activity"]["unit"]) if first else base
+        return _Sub(sub, rows, result, to_unit, float(first["activity"]["value"]) if first else 0.0)
+
+    def _region_of(self, bucket: _Bucket, name: str) -> str | None:
+        found = self.inputs.grid_regions.get(name) or (bucket.facility or {}).get("gridRegion")
+        if not found:
+            return None
+        try:
+            self.ref.electricity(str(found))
+        except EmissionFactorNotFoundError:
+            return None
+        return str(found)
+
+    # --- a whole line --------------------------------------------------------------------------
+    def _no_figure_line(self, bucket: _Bucket, share_pct: float) -> dict[str, Any]:
+        """A line whose accepted records net to 0 or below (BE-11k): its Step 1 rows stay, so the credit can be found,
+        and it shows no figure. Counted in no category (``Ledger.no_figure``)."""
+
+        line = bucket.line
+        first = bucket.contribs[0].sub if bucket.contribs else ("",)
+        base = "MWh" if bucket.family == "electricity" else (first[1] if len(first) > 1 else "MMBtu")
+        try:
+            step1 = self._step1(bucket, _Sub(first, [], None, base, 0.0))  # type: ignore[arg-type]
+        except (fuel_units.UnitError, KeyError, IndexError, ValueError):  # units that do not add (steam by weight)
+            step1 = {"rows": [{"period_start": _iso(c.start), "period_end": _iso(c.end or c.start),
+                               "document_id": c.record.document_id, "file_name": c.record.file_name,
+                               "quantity": c.quantity, "unit": c.unit, "share_in_period": c.share,
+                               "counted_quantity": c.counted, "counted_in_base": None,
+                               "operator": "−" if c.counted < 0 else "+", "date_missing": c.date_missing,
+                               "crosses_period": c.crosses_period, "outside_period": c.outside_period,
+                               "period_boundary": c.period_boundary} for c in bucket.contribs],
+                     "total": {"quantity": None, "unit": None}}
+        return {
+            "key": line.key if line else None, "scope": line.scope if line else "s1",
+            "category": line.category if line else COUNTS_TOWARD[bucket.family],
+            "counts_toward": COUNTS_TOWARD[bucket.family],
+            "level2": line.level2_label if line else bucket.level2,
+            "level2_key": line.level2 if line else cl.slug(bucket.level2),
+            "label": bucket.anchor or (line.label if line else bucket.level2),
+            "facility_id": line.facility_id if line else None, "consolidated_share_pct": share_pct,
+            "step1": step1, "results": None, "status": NO_FIGURE_FLAG, "reason": NO_FIGURE_FLAG,
+            "flags": [NO_FIGURE_FLAG], "inputs_incomplete": True}
+
+    def assemble(self, bucket: _Bucket, share_pct: float) -> dict[str, Any]:
+        family = bucket.family
+        if (bucket.line is not None and bucket.line.key in self.ledger.no_figure) or (
+                family == "steam" and bucket.contribs and bucket.contribs[0].sub[0] in self.ledger.steam_no_figure):
+            return self._no_figure_line(bucket, share_pct)
+        if family == "fugitive":  # the simplified material balance of one refrigerant (``calc_trace/fugitive``)
+            made = self._fugitive_line(bucket, share_pct)
+            return self._finish(made, family, bucket, None, (str(made["smb"]["gas"]),))
+        if family == "steam":  # one facility's purchased steam (``calc_trace/steam``)
+            made = self._steam_line(bucket, share_pct)
+            return self._finish(made, family, bucket, None, (str(made["steam"]["facility"]),))
+        subs_order: list[tuple[str, ...]] = []
+        for sub in [c.sub for c in bucket.contribs] + list(bucket.groups):
+            if sub not in subs_order:
+                subs_order.append(sub)
+        flags = {f for c in bucket.contribs for f in c.flags}
+        if bucket.no_evidence:
+            flags.add("no_evidence")
+            subs_order = subs_order or [self._empty_sub(bucket)]
+        subs: list[_Sub] = []
+        source = self.line_source(bucket) if family == "stationary" else DEFAULT_SOURCE_ID
+        issue: dict[str, Any] | None = None
+        for sub in subs_order:
+            try:
+                subs.append(self.run_sub(bucket, sub, [c for c in bucket.contribs if c.sub == sub],
+                                         bucket.groups.get(sub), source))
+            except (calc.CalculationError, EmissionFactorNotFoundError, fuel_units.UnitError, KeyError):
+                flags.add("calculation_failed")  # the line stays, with what could be calculated
+                if family == "stationary" and source != DEFAULT_SOURCE_ID:
+                    hhv = ef_source.hhv_available(self.heat_records(bucket), sub[1])
+                    found = ef_source.availability(source, sub[0], sub[1], hhv=hhv)
+                    if not found.available:  # never another source's factor in its place: the reviewer picks
+                        issue = ef_source.issue(source, sub[0], sub[1], str(found.why), str(found.missing), hhv)
+                        flags.add(ef_source.reason_of(found.missing))
+        line = bucket.line
+        for s in subs:
+            flags |= set(s.result.flags)
+        if len(subs) > 1:
+            flags.add("mixed_units_or_fuels")
+        primary = subs[0] if subs else None
+        step1 = self._step1(bucket, primary)
+        step2 = self._step2(step1["total"], primary)
+        step2["distance"], step2["implied_fuel_economy"] = self._distance(bucket, primary, subs)
+        rows = [{k: v for k, v in r.items() if k != "driven"} for s in subs for r in s.rows]
+        out: dict[str, Any] = {
+            "key": line.key if line else None,
+            "scope": line.scope if line else ("s2" if family == "electricity" else "s1"),
+            "category": line.category if line else COUNTS_TOWARD[family],
+            "counts_toward": COUNTS_TOWARD[family],
+            "level2": line.level2_label if line else bucket.level2,
+            "level2_key": line.level2 if line else cl.slug(bucket.level2),
+            "label": bucket.anchor or (line.label if line else bucket.level2),
+            "facility_id": line.facility_id if line else None,
+            "consolidated_share_pct": share_pct,
+            "method": {"route": self._route(family, primary, bucket),
+                       "equations": {gas: _eq(eq) for gas, eq in (primary.result.equations.items() if primary
+                                                                  else []) if eq}},
+            "step1": step1, "step2": step2, "step3": {"gases": rows},
+            "results": self._results([s.result for s in subs], share_pct),
+            "company": None, "reported_total_co2e_t": None, "difference_t": None,
+            "difference_pct_of_base": None, "status": "not_reported",
+            "inputs_incomplete": self.open_sources.get(ROLLUP_SOURCE[family], False), "flags": [],
+        }
+        if line is None:
+            out["reason"] = bucket.reason or "no_calculation_line"
+            out["target"] = bucket.target
+        else:
+            self._company_and_reported(out, bucket, subs, share_pct)
+        out["flags"] = sorted(flags | set(out["flags"]))
+        if family == "stationary":  # BE-11e: the source the line is calculated on, and why it could not be
+            pinned = source != self.inputs.ef_source
+            unconfirmed = None if pinned else self.inputs.ef_source_flag  # a pin is a reviewer's own decision
+            out["ef_source"] = {"id": source, "scope_default": self.inputs.ef_source,
+                                "chosen_by": "reviewer" if pinned else "default",
+                                **({"flag": unconfirmed} if unconfirmed else {}),
+                                **({"issue": issue} if issue is not None else {})}
+        if family == "stationary":  # BE-11a: the figures after the consolidated share, beside the pre-share ones
+            out["results"]["share_adjusted"] = share_adjusted(
+                out["results"]["mass_t"], out["results"]["gas_co2e_t"], share_pct,
+                out["results"]["biogenic_co2_t"])
+        return self._finish(out, family, bucket, primary, primary.sub if primary is not None else None)
+
+    def _finish(self, out: dict[str, Any], family: str, bucket: _Bucket, primary: _Sub | None,
+                sub: tuple[str, ...] | None) -> dict[str, Any]:
+        """The reviewer's decisions on the line read into its working (or its plain trace): ``sub`` is the calculator
+        run the category holds it under."""
+
+        line = bucket.line
+        records = self.line_decisions.get(line.key) if line is not None else None
+        if self.proposal is not None and line is not None and line.key == self.proposal.line_key:
+            made = self.proposal.offer(line.key, build_trace(family, out, self._context(family, bucket, primary, out)))
+            if made is not None:  # the decision POST's move, worked in as if it were stored
+                records = {**(records or {}), self.proposal.stream: made}
+                if family == "stationary" and self.proposal.stream == "input|hhv|recomputed" \
+                        and line.key not in self._forced_records:
+                    # a heat content moves a source's Eq. 2: the line is calculated again with it
+                    self._forced_records[line.key] = {self.proposal.stream: made}
+                    return self.assemble(bucket, float(out["consolidated_share_pct"]))
+                if family == "stationary" and self.proposal.stream == ef_source.STREAM \
+                        and line.key not in self._forced_source:
+                    # a source pick moves the line's factors, so the line is calculated again on it (its category
+                    # follows from the lines as it does for a stored pick)
+                    self._forced_source[line.key] = ef_source.line_override({self.proposal.stream: made}) \
+                        or self.inputs.ef_source
+                    if self._forced_source[line.key] != out["ef_source"]["id"]:
+                        return self.assemble(bucket, float(out["consolidated_share_pct"]))
+        # BE-11i: a company method that is not Eq. 1 on every gas moves the line's default, with or without a decision
+        company_default = family == "stationary" and line is not None and any(
+            method_source.company_method(out).equation(g) != "eq_1" for g in ("CO2", "CH4", "N2O"))
+        if records or company_default:  # the reviewer's decisions on the line, read into its working
+            records = records or {}
+            decided = decided_trace(family, out, self._context(family, bucket, primary, out), records,
+                                    serialise=self.with_traces)
+            out["decisions"] = {"applied": decided.applied, "not_applied": decided.not_applied}
+            if line is not None and any(n.get("reason") == "needs_reconfirm" for n in decided.not_applied):
+                self.needs_input.append({"kind": "eq2_reconfirm", "key": line.key, "message": (
+                    f"{out['level2']}, {out['label']}: Eq. 2 was chosen before it could use a heat content the line "
+                    "has not decided. Choose it again to confirm; until then the line stays on Eq. 1.")})
+            if self.with_traces:
+                out["trace"] = decided.trace
+            if decided.figures is not None and sub is not None:
+                self.decided.append(DecidedLine(out, family, sub, float(out["step2"]["result"]["quantity"]),
+                                                decided, decided.figures))
+        elif self.with_traces:  # opt-in: the default response carries no trace key at all
+            out["trace"] = self._trace(family, out, bucket, primary) if line is not None else None
+        return out
+
+    def _fugitive_line(self, bucket: _Bucket, share_pct: float) -> dict[str, Any]:
+        """One refrigerant's line: its records' terms, the balance, and the GWP the category counted it with."""
+
+        line = bucket.line
+        by_gas: dict[str, list[Contribution]] = {}
+        for c in bucket.contribs:
+            by_gas.setdefault(c.sub[0], []).append(c)
+        own = line.level2_label if line else bucket.level2
+        gwp_set = self.inputs.refrigerant_gwp_set
+        if len(by_gas) > 1:  # one balance per refrigerant: a line holding two is blocked, never summed under one GWP
+            parts = fugitive.mixed_parts(by_gas, own=own, gwps={g: self.ledger.refrigerant_gwp.get(g) for g in by_gas},
+                                         gwp_set=gwp_set, share_pct=share_pct, iso=_iso)
+        else:
+            gas = next(iter(by_gas), own)
+            gwp = self.ledger.refrigerant_gwp.get(gas)
+            if gwp is None and not by_gas:  # the company's figures, no evidence: the reference GWP, when it has one
+                try:
+                    found = self.ref.gwp(gas, gwp_set)
+                    gwp = {"value": found.value, "source": found.source}
+                except EmissionFactorNotFoundError:
+                    gwp = None
+            awaiting = "component GWPs" if fugitive.blend_of(gas, self.ref) is not None else "a GWP"
+            parts = fugitive.line_parts(bucket.contribs, gas=gas, gwp=gwp, gwp_set=gwp_set, share_pct=share_pct,
+                                        iso=_iso, awaiting=awaiting)
+        out: dict[str, Any] = {
+            "key": line.key if line else None, "scope": line.scope if line else "s1",
+            "category": line.category if line else "fugitive", "counts_toward": "fugitive",
+            "level2": line.level2_label if line else bucket.level2,
+            "level2_key": line.level2 if line else cl.slug(bucket.level2),
+            "label": bucket.anchor or (line.label if line else bucket.level2),
+            "facility_id": line.facility_id if line else None, "consolidated_share_pct": share_pct,
+            "method": parts["method"], "step1": parts["step1"], "step2": parts["step2"], "step3": parts["step3"],
+            "results": parts["results"], "smb": parts["smb"],
+            "company": None, "reported_total_co2e_t": None, "difference_t": None,
+            "difference_pct_of_base": None, "status": "not_reported",
+            "inputs_incomplete": self.open_sources.get(ROLLUP_SOURCE["fugitive"], False),
+            "flags": sorted({*parts["flags"], *(["no_evidence"] if bucket.no_evidence else [])}),
+        }
+        if line is None:
+            out["reason"] = bucket.reason or "no_calculation_line"
+            out["target"] = bucket.target
+            return out
+        key = line.key
+        reported = self.inputs.reported_lines.get(key)
+        if parts["smb"].get("mixed"):  # no total of its own: nothing to compare until the records are moved apart
+            out["reported_total_co2e_t"] = reported
+            return out
+        if reported is not None:
+            recomputed = out["results"]["total_co2e_t"]
+            out["reported_total_co2e_t"], out["difference_t"] = reported, recomputed - reported
+            verdict = calc.compare(key, reported, recomputed, self.tolerance)
+            out["difference_pct_of_base"] = verdict["difference_pct"]
+            out["status"] = "within" if verdict["status"] == "within_tolerance" else "above"
+        given = self.inputs.reported_activity.get(key)
+        if given is not None:
+            company = fugitive.company_parts(given, out)
+            if isinstance(company, str):
+                self.needs_input.append({"kind": "company_activity", "key": key,
+                                         "message": f"{out['level2']}, {out['label']}: {company}"})
+            else:
+                out["company"] = company
+                if company["counted"]:
+                    total = company["results"]["total_co2e_t"]
+                    out["results"]["company_total_co2e_t"] = total
+                    out["results"]["difference_to_company_t"] = out["results"]["total_co2e_t"] - total
+                    out["results"]["company_gas_co2e_t"] = company["results"]["gas_co2e_t"]
+        return out
+
+    def _steam_line(self, bucket: _Bucket, share_pct: float) -> dict[str, Any]:
+        """One facility's steam: its bills, as the category counted them, and the company's side."""
+
+        line = bucket.line
+        setup = bucket.facility or self.setup_facilities.get(line.anchor_id if line else "") or {}
+        facility = next((c.sub[0] for c in bucket.contribs), None) or str(setup.get("name") or bucket.anchor or "")
+        parts = steam.line_parts(bucket.contribs, facility=facility,
+                                 heat_content=self.inputs.steam_heat_content.get(facility), ref=self.ref,
+                                 gwp=self.gwp, gwp_set=self.inputs.gwp_set, share_pct=share_pct, iso=_iso)
+        out: dict[str, Any] = {
+            "key": line.key if line else None, "scope": "s2", "category": "purchased_energy", "counts_toward": "steam",
+            "level2": line.level2_label if line else STEAM_LEVEL2, "level2_key": line.level2 if line else "steam",
+            "label": bucket.anchor or (line.label if line else facility),
+            "facility_id": line.facility_id if line else None, "consolidated_share_pct": share_pct,
+            "method": parts["method"], "step1": parts["step1"], "step2": parts["step2"], "step3": parts["step3"],
+            "results": parts["results"], "steam": parts["steam"],
+            "company": None, "reported_total_co2e_t": None, "difference_t": None,
+            "difference_pct_of_base": None, "status": "not_reported",
+            "inputs_incomplete": self.open_sources.get(ROLLUP_SOURCE["steam"], False),
+            "flags": sorted({*parts["flags"], *(["no_evidence"] if bucket.no_evidence else [])}),
+        }
+        if line is None:
+            out["reason"] = bucket.reason or "no_calculation_line"
+            out["target"] = bucket.target
+            return out
+        key = line.key
+        reported = self.inputs.reported_lines.get(key)
+        if reported is not None:
+            recomputed = out["results"]["total_co2e_t"]
+            out["reported_total_co2e_t"], out["difference_t"] = reported, recomputed - reported
+            verdict = calc.compare(key, reported, recomputed, self.tolerance)
+            out["difference_pct_of_base"] = verdict["difference_pct"]
+            out["status"] = "within" if verdict["status"] == "within_tolerance" else "above"
+        given = self.inputs.reported_activity.get(key)
+        if given is not None:
+            company = steam.company_parts(given, out, steam.company_values(self.line_decisions.get(key)), self.ref)
+            if isinstance(company, str):
+                self.needs_input.append({"kind": "company_activity", "key": key,
+                                         "message": f"{out['level2']}, {out['label']}: {company}"})
+            else:
+                out["company"] = company
+                if company["counted"]:
+                    total = company["results"]["total_co2e_t"]
+                    out["results"]["company_total_co2e_t"] = total
+                    out["results"]["difference_to_company_t"] = out["results"]["total_co2e_t"] - total
+                    out["results"]["company_gas_co2e_t"] = company["results"]["gas_co2e_t"]
+                    for row in out["step3"]["gases"]:
+                        row["company_co2e_t"] = company["results"]["gas_co2e_t"][row["gas"]]
+                        row["difference_to_company_t"] = row["co2e_t"] - row["company_co2e_t"]
+        return out
+
+    def _context(self, family: str, bucket: _Bucket, primary: _Sub | None,
+                 out: dict[str, Any] | None = None) -> dict[str, Any]:
+        context: dict[str, Any] = {}
+        if family == "steam":  # the reference (the factors), the company's own values, and the line to rework
+            records = self.line_decisions.get(bucket.line.key) if bucket.line is not None else None
+            return {"ref": self.ref, "company": steam.company_values(records), "line": out}
+        if family == "fugitive":  # the reference (a blend's components), the company's terms, and the line to rework
+            records = self.line_decisions.get(bucket.line.key) if bucket.line is not None else None
+            return {"ref": self.ref, "company_terms": fugitive.company_terms_of(records), "line": out}
+        if family == "electricity":
+            name = primary.sub[0] if primary is not None else (bucket.anchor or bucket.level2)
+            setup = bucket.facility or self.setup_facilities.get(bucket.line.anchor_id if bucket.line else "") or {}
+            records = self.line_decisions.get(bucket.line.key) if bucket.line is not None else None
+            addresses = [setup.get("address"), *(c.record.best("service_address") for c in bucket.contribs)]
+            context = electricity.context(
+                self.ref, region=self.ledger.regions.get(name) or self._region_of(bucket, name),
+                chosen=self.inputs.grid_regions.get(name), setup_region=setup.get("gridRegion"),
+                addresses=addresses, records=records) | {"ref": self.ref}
+        run = primary.sub if primary is not None else (bucket.contribs[0].sub if bucket.contribs else None)
+        if family == "stationary" and run is not None:  # the equations a line can be worked on (C1)
+            records = self.line_decisions.get(bucket.line.key) if bucket.line is not None else None
+            context["fuel"], context["decided"] = run[0], stationary.site_decided(records)
+            context["company_method"] = method_source.company_method(out or {})  # BE-11i: the line's default equation follows it
+            # BE-11e: the line's emission factor source: the scope's, the one it is calculated on, and why it cannot be
+            shown = (out or {}).get("ef_source") or {}
+            context["ef_source"] = {"default": self.inputs.ef_source, "effective": shown.get("id", self.inputs.ef_source),
+                                    "unit": run[1], "flag": shown.get("flag"),
+                                    "hhv": ef_source.hhv_available(self.heat_records(bucket), run[1]), **({"issue": shown["issue"]} if shown.get("issue") else {})}
+            if primary is not None and not shown.get("issue"):  # BE-15f: the heat contents Eq. 2 can use for the line
+                context["hhv_offer"] = stationary.hhv_offer([c for c in bucket.contribs if c.sub == primary.sub],
+                                                            normalise_unit(primary.to_unit), context)
+        group = bucket.groups.get(primary.sub) if family == "mobile" and primary is not None else None
+        if group is not None and group.on_road:  # what a decided fuel economy is decided for (its stale basis)
+            context["vehicle_group"] = (f"Vehicle group: {group.vehicle_type}, {group.factor_fuel_type}, "
+                                        f"model year {group.model_year}")
+        return context
+
+    def _trace(self, family: str, out: dict[str, Any], bucket: _Bucket, primary: _Sub | None) -> dict[str, Any] | None:
+        """The step-level working of the line (``calc_trace``). Read-only: it restates ``out``, never changes it."""
+
+        return build_trace(family, out, self._context(family, bucket, primary, out))
+
+    def _empty_sub(self, bucket: _Bucket) -> tuple[str, ...]:
+        """The run a line with no evidence stands on: its fuel in the unit the company gave (or the
+        fuel's usual one), or its facility."""
+
+        if bucket.family == "electricity":
+            return (bucket.anchor or bucket.level2,)
+        fuel = bucket.level2
+        given = self.inputs.reported_activity.get(bucket.line.key if bucket.line else "", {})
+        unit = fuel_units.canonical_unit(str(given.get("unit", ""))) or fuel_units.find_unit(str(given.get("unit", "")))
+        if unit is not None:
+            return (fuel, BASE_UNIT.get(fuel_units.dimension_of(unit), "MMBtu"))
+        if bucket.family == "mobile":
+            try:
+                epa = self.ref.mobile_co2(fuel)["unit"]
+                return (fuel, {"gallon": "gal", "scf": "scf", "short ton": "short_ton"}.get(epa, "gal"))
+            except EmissionFactorNotFoundError:
+                return (fuel, "gal")
+        return (fuel, "MMBtu")
+
+    def _step1(self, bucket: _Bucket, primary: _Sub | None) -> dict[str, Any]:
+        mine = [c for c in bucket.contribs if primary is not None and c.sub == primary.sub]
+        base = "MWh" if bucket.family == "electricity" else (
+            primary.sub[1] if primary and len(primary.sub) > 1 else "MMBtu")  # a steam sub is (facility,)
+        units = {c.unit for c in mine}
+        if len(units) == 1:
+            total_unit = next(iter(units))
+        else:
+            total_unit = base
+        total = sum(c.counted if c.unit == total_unit else fuel_units.convert_exact(c.counted, c.unit, total_unit)
+                    for c in mine)
+        rows = []
+        for c in sorted(bucket.contribs, key=lambda c: (_iso(c.start) or "9999", c.record.file_name or "")):
+            field_ = c.record.fields["activity_quantity"]
+            try:
+                in_total = c.counted if c.unit == total_unit else fuel_units.convert_exact(c.counted, c.unit,
+                                                                                           total_unit)
+            except fuel_units.UnitError:  # another run of the line, in a unit of another kind
+                in_total = None
+            rows.append({
+                "period_start": _iso(c.start), "period_end": _iso(c.end or c.start),
+                "document_id": c.record.document_id, "evidence_code": None, "file_name": c.record.file_name,
+                "candidate_id": field_.candidate_id, "review": field_.status, "quantity": c.quantity,
+                "unit": c.unit, "share_in_period": c.share, "counted_quantity": c.counted,
+                "counted_in_base": in_total,
+                # BE-11k: the record is exactly what the user accepted. Its sign is its Step 1 operator; a bill with
+                # no date still counts and says so (the red dot); a bill across the period is counted in full and
+                # carries its dates for the Evidence flag.
+                "operator": "−" if c.counted < 0 else "+", "date_missing": c.date_missing,
+                "crosses_period": c.crosses_period, "outside_period": c.outside_period, "period_boundary": c.period_boundary})
+        return {"rows": rows, "total": {"quantity": total, "unit": total_unit}}
+
+    @staticmethod
+    def _step2(total: dict[str, Any], primary: _Sub | None) -> dict[str, Any]:
+        from_unit = str(total["unit"])
+        to_unit = primary.to_unit if primary else from_unit
+        source: str | None = None if from_unit == to_unit else UNIT_SOURCE
+        try:
+            factor = 1.0 if from_unit == to_unit else fuel_units.convert_exact(1, from_unit, to_unit)
+        except fuel_units.UnitError:  # Eq. 2: the fuel to energy by the line's heat content (MMBtu per ``from_unit``)
+            factor = primary.activity / float(total["quantity"]) if primary and float(total["quantity"]) else 1.0
+            source = "Heat content (HHV) decided for this line"
+        return {"from_unit": from_unit, "to_unit": to_unit, "factor": factor,
+                "source": source,
+                "result": {"quantity": primary.activity if primary else 0.0, "unit": to_unit}}
+
+    def _distance(self, bucket: _Bucket, primary: _Sub | None, subs: list[_Sub]
+                  ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+        """On-road mobile: the distance the vehicle group states (an input, not a conversion), and
+        the fuel economy it implies against the fuel on the line, as a reasonableness check only."""
+
+        group = bucket.groups.get(primary.sub) if primary else None
+        if bucket.family != "mobile" or primary is None or group is None or not group.on_road:
+            return None, None
+        miles = _group_miles(primary)
+        if miles is None:
+            return None, None
+        distance = {"quantity": miles, "unit": "mi", "source": DISTANCE_SOURCE}
+        holds_all_fuel = (len(subs) == 1 and primary.to_unit == "gal" and primary.activity > 0
+                          and not bucket.no_evidence
+                          and math.isclose(self.fuel_totals.get(primary.sub, 0.0), primary.activity, rel_tol=1e-9)
+                          and len(self.ledger.mobile_groups.get((primary.sub[0], primary.sub[1]), [])) == 1)
+        implied = ({"value": miles / primary.activity, "unit": "mi/gal", "role": "reasonableness_check"}
+                   if holds_all_fuel else None)
+        return distance, implied
+
+    @staticmethod
+    def _route(family: str, primary: _Sub | None, bucket: _Bucket) -> str:
+        if family == "electricity":
+            return "Electricity (MWh) × eGRID factor (lb per MWh) ÷ 2,204.62, location-based"
+        if family == "stationary":
+            if primary is not None and primary.to_unit == "MMBtu":
+                return "Energy content × per-MMBtu factor (Eq. 1)"
+            return "Fuel quantity × per-unit factor (Eq. 1)"
+        text = "Fuel × CO₂ factor (Eq. 1)"
+        group = bucket.groups.get(primary.sub) if primary else None
+        if group is None:
+            return text
+        if group.on_road:
+            return text + "; distance × CH₄ and N₂O factors (Eq. 4, on-road)"
+        return text + "; fuel × CH₄ and N₂O factors (Eq. 5, non-road)"
+
+    def _results(self, lines: list[calc.LineResult], share_pct: float) -> dict[str, Any]:
+        mass = {gas: sum(r.mass_t.get(gas, 0.0) for r in lines) for gas in calc.GASES}
+        gas_co2e = {g: mass[g] * self.gwp[g]["value"] for g in calc.GASES}
+        total = sum(gas_co2e.values())
+        return {"mass_t": mass, "gas_co2e_t": gas_co2e, "sum_co2e_t": total, "total_co2e_t": total * share_pct / 100,
+                "biogenic_co2_t": sum(r.biogenic_co2_t for r in lines)}
+
+    # --- the company's side -----------------------------------------------------------------------
+    def _company_and_reported(self, out: dict[str, Any], bucket: _Bucket, subs: list[_Sub], share_pct: float) -> None:
+        key = out["key"]
+        reported = self.inputs.reported_lines.get(key)
+        if reported is not None:
+            recomputed = out["results"]["total_co2e_t"]
+            out["reported_total_co2e_t"] = reported
+            out["difference_t"] = recomputed - reported
+            # The line's own reported value is the base, judged as the comparisons judge (R8).
+            verdict = calc.compare(key, reported, recomputed, self.tolerance)
+            out["difference_pct_of_base"] = verdict["difference_pct"]
+            out["status"] = "within" if verdict["status"] == "within_tolerance" else "above"
+        given = self.inputs.reported_activity.get(key)
+        if given is None:
+            return
+
+        def ask(message: str) -> None:
+            self.needs_input.append({"kind": "company_activity", "key": key,
+                                     "message": f"{out['level2']}, {out['label']}: {message}"})
+
+        if len(subs) != 1:
+            ask("the company's activity cannot be run on this line: it mixes units or fuels, or it cannot be "
+                "calculated. Move the other records to their own line first.")
+            return
+        sub = subs[0]
+        entered = str(given["unit"]).strip()
+        unit = fuel_units.canonical_unit(entered) or fuel_units.find_unit(entered)
+        try:
+            if unit is None:
+                raise fuel_units.UnitError(entered)
+            quantity = float(given["quantity"])
+            factor = 1.0 if unit == sub.to_unit else fuel_units.convert_exact(1, unit, sub.to_unit)
+            converted = quantity if unit == sub.to_unit else fuel_units.convert_exact(quantity, unit, sub.to_unit)
+        except fuel_units.UnitError:
+            ask(f"'{entered}' cannot be converted to {sub.to_unit}. Enter the company's activity in a unit of "
+                f"the same kind as {sub.to_unit}.")
+            return
+        rows = []
+        company_ef = electricity.company_factors(self.ref, self.line_decisions.get(key)) if bucket.family == "electricity" \
+            else None  # the company's own region: its factors, not ours
+        for row in sub.rows:
+            row = dict(row)
+            if company_ef is not None:
+                row["ef"] = company_ef[row["gas"]]
+            if row.pop("driven"):
+                mass = converted * row["ef"]["value"] * row["unit_conversion"]
+                row.update(activity={"value": converted, "unit": sub.to_unit}, mass_t=mass,
+                           co2e_t=0.0 if row["biogenic"] else mass * row["gwp"]["value"])
+            rows.append(row)
+        company_mass = {gas: sum(r["mass_t"] for r in rows if r["gas"] == gas) for gas in calc.GASES}
+        biogenic = 0.0
+        if BIOGENIC_FLAG in sub.result.flags:  # as the category: the CO2 is kept apart
+            biogenic, company_mass["CO2"] = company_mass["CO2"], 0.0
+        gas_co2e = {g: company_mass[g] * self.gwp[g]["value"] for g in calc.GASES}
+        total = sum(gas_co2e.values())
+        for mine, theirs in zip(out["step3"]["gases"], rows, strict=True):
+            mine["company_co2e_t"] = theirs["co2e_t"]
+            mine["difference_to_company_t"] = mine["co2e_t"] - theirs["co2e_t"]
+        out["results"]["company_total_co2e_t"] = total * share_pct / 100
+        out["results"]["difference_to_company_t"] = out["results"]["total_co2e_t"] - total * share_pct / 100
+        out["results"]["company_gas_co2e_t"] = gas_co2e
+        out["company"] = {
+            "activity": {"quantity": quantity, "unit": entered},
+            "step2": {"from_unit": entered, "to_unit": sub.to_unit, "factor": factor,
+                      "source": None if unit == sub.to_unit else UNIT_SOURCE, "distance": None,
+                      "implied_fuel_economy": None,
+                      "result": {"quantity": converted, "unit": sub.to_unit}},
+            "step3": {"gases": rows},
+            "results": {"mass_t": company_mass, "gas_co2e_t": gas_co2e, "sum_co2e_t": total,
+                        "total_co2e_t": total * share_pct / 100, "biogenic_co2_t": biogenic}}
+        if bucket.family == "mobile" and bucket.groups.get(sub.sub) is not None:
+            out["flags"] = sorted({*out["flags"], "company_ch4_n2o_use_vehicle_group"})
+
+
+# --- lines the company has figures for but that have no evidence ---------------------------------------
+def _resolve_key(key: str, known: dict[str, cl.CalculationLine], facilities: list[dict[str, Any]],
+                 anchors: list[tuple[str, dict[str, Any]]], ref: EmissionFactorReference
+                 ) -> tuple[cl.CalculationLine, str, dict[str, Any] | None] | None:
+    """A line key as a (line, family, facility) when it is a known line or names a Setup facility or
+    vehicle group with a fuel the calculator knows; None when it matches nothing."""
+
+    line = known.get(key)
+    parts = key.split(":")
+    if line is None:
+        if len(parts) != 4 or cl.CATEGORY_SCOPE.get(parts[1]) != parts[0]:
+            return None
+        _, category, level2, anchor = parts
+        facility = next((f for f in facilities if cl.slug(cl.facility_anchor_id(f)) == anchor), None)
+        group = next(((a, g) for a, g in anchors if cl.slug(a) == anchor), None)
+        if category == "purchased_energy" and level2 != "steam":
+            if level2 != "electricity" or facility is None:
+                return None
+            line = cl.facility_line(category, "electricity", ELECTRICITY_LEVEL2, facility)
+        elif category == "purchased_energy":  # the company's steam figures at a facility, no bill yet
+            if facility is None:
+                return None
+            line = cl.facility_line(category, "steam", STEAM_LEVEL2, facility)
+        elif category == "fugitive":  # a refrigerant the company gave figures for at a facility, with no record yet
+            gas = find_refrigerant(level2.replace("-", " ")) if facility is not None else None
+            if gas is None or gas.montreal or facility is None or cl.slug(gas.name) != level2:  # the exact refrigerant
+                return None
+            line = cl.facility_line(category, level2, gas.name, facility)
+        elif category in ("stationary", "mobile", "biogenic"):
+            stationary = [n for n in ref.stationary_fuel_types() if cl.slug(n) == level2]
+            mobile = [r["fuel_type"] for r in ref.data["mobile_co2"] if cl.slug(r["fuel_type"]) == level2]
+            if facility is not None and stationary and category != "mobile":
+                line = cl.facility_line(category, level2, stationary[0], facility)
+            elif group is not None and mobile and category != "stationary" and str(
+                    group[1].get("fuel", "")).strip().lower() == mobile[0].lower():
+                line = cl.vehicle_group_line(category, level2, mobile[0], group[0], group[1])
+            else:
+                return None
+        else:
+            return None
+        if line.key != key:
+            return None
+    if line.category == "purchased_energy":
+        if line.level2 not in ("electricity", "steam"):
+            return None
+        family = str(line.level2)
+    elif line.category == "mobile" or line.anchor_kind == "vehicle_group":
+        family = "mobile"
+    elif line.category in ("stationary", "biogenic") and line.anchor_kind == "facility":
+        family = "stationary"
+    elif line.category == "fugitive":
+        family = "fugitive"
+    else:
+        return None
+    facility = next((f for f in facilities if cl.facility_anchor_id(f) == line.anchor_id), None)
+    return line, family, facility
+
+
+@dataclass
+class Filing:
+    """Where each record is filed: its placement, the known lines, and the slot of every record."""
+
+    placements: dict[int, cl.RecordPlacement]
+    known: dict[str, cl.CalculationLine]
+    slot_of: dict[int, cl.Slot]
+    # Documents moved onto a line of another type whose re-read has not finished (or failed): their records, still
+    # of the old type, count on no line until the new read arrives.
+    awaiting_reread: frozenset[str] = frozenset()
+
+    def in_summary_block(self, record: ReviewedRecord) -> bool:
+        """True when the record's document sits in Block 1 (reference only), by placement and not by type."""
+
+        slot = self.slot_of.get(id(record))
+        return slot is not None and cl.in_summary_block([slot])
+
+    def on_a_line(self, record: ReviewedRecord) -> bool:
+        """True when the record's document is placed on a calculation line (not unassigned, not a block)."""
+
+        if record.document_id in self.awaiting_reread:
+            return False
+        slot = self.slot_of.get(id(record))
+        return slot is not None and slot.target in self.known
+
+
+def line_for(known: dict[str, cl.CalculationLine], slot_of: dict[int, cl.Slot], c: Contribution
+             ) -> cl.CalculationLine | None:
+    """The calculation line a contribution is counted on, or None (no line, or moved out of its family)."""
+
+    slot = slot_of.get(id(c.record), cl.Slot(cl.SUPPORTING_UNASSIGNED))
+    line = known.get(slot.target)
+    # steam only on a steam line, and no electricity on one (an energy line holds one calculation)
+    if line is not None and line.category in FAMILY_CATEGORIES[c.family] and (
+            c.family not in ("steam", "electricity") or (line.level2 == "steam") == (c.family == "steam")):
+        return line
+    return None
+
+
+def file_records(ref: EmissionFactorReference, records: list[ReviewedRecord], inputs: RecalculationInputs,
+                 settings: dict[str, Any], decisions: dict[str, dict[str, Any]], facilities: list[dict[str, Any]],
+                 company: str | None = None) -> Filing:
+    """The line each record is filed on (default placement, then the reviewer's moves)."""
+
+    placements = {
+        id(r): cl.place_record(r, ref=ref, facilities=facilities, decisions=decisions,
+                               vehicle_groups=inputs.vehicle_groups, fuel_choices=inputs.fuel_choices,
+                               company=company)
+        for r in records}
+    system = cl.default_lines(placements.values(), facilities, inputs.vehicle_groups)
+    known = {line.key: line for line in cl.merge_lines(system, cl.user_lines(settings), cl.stored_level2_names(settings))}
+    by_document: dict[str, list[ReviewedRecord]] = {}
+    for record in records:
+        by_document.setdefault(record.document_id, []).append(record)
+    filed = cl.file_documents(
+        ((doc, recs[0].canonical_type_id, [placements[id(r)] for r in recs]) for doc, recs in by_document.items()),
+        decisions, set(known), category_lock.locked_set(settings))
+    slot_of: dict[int, cl.Slot] = {}
+    for doc, slots in filed.items():
+        for slot in slots:
+            for index in slot.records:
+                slot_of[id(by_document[doc][index])] = slot
+    awaiting = frozenset(doc for doc, recs in by_document.items()
+                         if cl.reread_pending(decisions.get(doc), recs[0].canonical_type_id) is not None)
+    return Filing(placements, known, slot_of, awaiting)
+
+
+def build(ref: EmissionFactorReference, ledger: Ledger, records: list[ReviewedRecord],
+          inputs: RecalculationInputs, settings: dict[str, Any], decisions: dict[str, dict[str, Any]],
+          tolerance: float, open_sources: dict[str, bool], facilities: list[dict[str, Any]],
+          company: str | None, filing: Filing, with_traces: bool = False,
+          line_decisions: dict[str, dict[str, dict[str, Any]]] | None = None,
+          proposal: Proposal | None = None) -> Built:
+    """The calculation lines of one recalculation, from what its categories counted (``ledger``).
+    ``records`` are all the records the lines are made from (a line exists because a document files
+    there, counted or not); ``filing`` is ``file_records`` of them, made once by the caller.
+    ``line_decisions`` are the reviewer's current decisions on the lines (``{line key: {stream: record}}``,
+    ``calc_line_review``): a line with any is traced with them read in, and carries ``decisions``."""
+
+    placements, known, slot_of = filing.placements, filing.known, filing.slot_of
+    builder = _Builder(ref, ledger, inputs, tolerance, open_sources, with_traces, line_decisions, proposal)
+    builder.setup_facilities = {cl.facility_anchor_id(f): f for f in facilities}
+    facility_names = {cl.facility_anchor_id(f): str(f.get("name")) for f in facilities}
+    anchors = cl.vehicle_group_anchors(inputs.vehicle_groups)
+    biogenic_fuels = calc.biogenic_fuel_names(ref)
+    groups_using: dict[str, int] = {}
+    for _, group in anchors:
+        name = str(group.get("fuel", "")).strip().lower()
+        groups_using[name] = groups_using.get(name, 0) + 1
+
+    def anchor_label(line: cl.CalculationLine) -> str | None:
+        if line.anchor_kind == "facility":
+            return facility_names.get(line.anchor_id, line.label)
+        if line.anchor_kind == "vehicle_group":
+            return next((cl.vehicle_group_label(g) for a, g in anchors if a == line.anchor_id), line.label)
+        return line.label
+
+    def reason_for(c: Contribution, slot: cl.Slot, line: cl.CalculationLine | None) -> str:
+        if "unknown_line" in slot.flags:
+            return "unknown_line"
+        by_system = cl.PLACED_BY_CATEGORY in slot.flags  # BE-15h: in General because no line fits: say why, not "moved"
+        if line is not None or slot.target in cl.FIXED_TARGETS and slot.target != cl.SUPPORTING_UNASSIGNED and not by_system:
+            return "moved_to_another_place"
+        place = placements[id(c.record)]
+        if c.family == "mobile" and place.level2_label:
+            count = groups_using.get(place.level2_label.lower(), 0)
+            return "fuel_shared_by_vehicle_groups" if count > 1 else "no_vehicle_group"
+        if place.anchor_id is None and place.facility is None:
+            if place_on_facility(facilities, decisions, c.record.document_id, c.record, company).ambiguous:
+                return "identifier_on_two_facilities"
+            return "no_facility_match"
+        return "no_calculation_line"
+
+    buckets: dict[Any, _Bucket] = {}
+    for c in ledger.contributions:
+        slot = slot_of.get(id(c.record), cl.Slot(cl.SUPPORTING_UNASSIGNED))
+        line = known.get(slot.target)
+        if line_for(known, slot_of, c) is not None and line is not None:
+            bucket = buckets.setdefault(line.key, _Bucket(c.family, line, line.level2_label, anchor_label(line)))
+        else:  # no line, or moved out of its family: reported on its own, never dropped
+            name = c.sub[0]
+            reason = reason_for(c, slot, line)
+            level2 = {"electricity": ELECTRICITY_LEVEL2, "steam": STEAM_LEVEL2}.get(c.family)
+            bucket = buckets.setdefault(("unplaced", c.family, name, reason), _Bucket(
+                c.family, None, level2 or name, name if level2 else None, slot.target, reason))
+        bucket.contribs.append(c)
+    # Each vehicle group carries its own CH4 and N2O, with or without a fuel record placed on it.
+    for (fuel, base), indexed in ledger.mobile_groups.items():
+        category = "biogenic" if fuel.lower() in biogenic_fuels else "mobile"
+        for settings_index, vg in indexed:
+            made = cl.vehicle_group_line(category, cl.slug(fuel), fuel, anchors[settings_index][0],
+                                         inputs.vehicle_groups[settings_index])
+            line = known.get(made.key, made)
+            bucket = buckets.setdefault(line.key, _Bucket("mobile", line, line.level2_label, anchor_label(line)))
+            bucket.groups[(fuel, base)] = vg
+
+    # The company's figures for a line with no evidence: a line of zero, so the gap shows.
+    wanted = sorted(set(inputs.reported_lines) | set(inputs.reported_activity))
+    unknown: list[dict[str, str]] = []
+    for key in wanted:
+        if key in buckets:
+            continue
+        found = _resolve_key(key, known, facilities, anchors, ref)
+        if found is None:
+            unknown.extend({"setting": name, "key": key} for name, mapping in
+                           (("reported_lines", inputs.reported_lines), ("reported_activity", inputs.reported_activity))
+                           if key in mapping)
+            continue
+        line, family, facility = found
+        buckets[key] = _Bucket(family, line, ELECTRICITY_LEVEL2 if family == "electricity" else line.level2_label,
+                               anchor_label(line), no_evidence=True, facility=facility)
+
+    built = Built()
+    for bucket in buckets.values():
+        share = 100.0
+        if bucket.line is not None and bucket.line.anchor_kind == "facility":
+            share = inputs.consolidated_shares.get(bucket.line.anchor_id, 100.0)
+        try:
+            item = builder.assemble(bucket, share)
+        except Exception as exc:  # noqa: BLE001 - one line that cannot be built must never empty the response
+            log.warning("calculation line could not be built: %s", type(exc).__name__)
+            builder.needs_input.append({
+                "kind": "calculation_line", "key": bucket.line.key if bucket.line else f"{bucket.family}:{bucket.level2}",
+                "category": ROLLUP_SOURCE[bucket.family],  # its category reads incomplete, never calculated
+                "message": f"{', '.join(x for x in (bucket.level2, bucket.anchor) if x)}: this line could not be built. "
+                           "Try again, and report it if it persists."})
+            continue
+        if bucket.no_evidence and "calculation_failed" in item["flags"]:
+            builder.needs_input.append({
+                "kind": "company_activity", "key": item["key"],
+                "message": f"{item['level2']}, {item['label']}: there is no evidence for this line and it could not "
+                           "be calculated from the company's figures alone. Check its fuel, unit and grid region."})
+        (built.lines if bucket.line is not None else built.unplaced).append(item)
+    order = {name: i for i, (name, _, _) in enumerate(cl.CATEGORIES)}
+    built.lines.sort(key=lambda ln: (order.get(ln["category"], 99), ln["level2"].lower(), str(ln["label"]).lower(),
+                                     ln["key"]))
+    built.unplaced.sort(key=lambda ln: (ln["counts_toward"], ln["level2"].lower(), str(ln["label"]), ln["reason"]))
+    known_facilities = set(facility_names)
+    built.inputs = {
+        "consolidated_shares": dict(inputs.consolidated_shares),
+        "unknown_line_keys": sorted(unknown, key=lambda e: (e["setting"], e["key"])),
+        "unknown_facility_ids": sorted(set(inputs.consolidated_shares) - known_facilities),
+    }
+    built.needs_input = builder.needs_input
+    built.decided = builder.decided
+    return built

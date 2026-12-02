@@ -16,6 +16,8 @@ export interface OrgUser {
   last_name: string;
   role: UserRole;
   status: UserStatus;
+  /** When the person was added (for an invited person, when the invite was first sent). */
+  created_at?: string | null;
 }
 
 export interface UsersResult {
@@ -93,6 +95,48 @@ export interface InviteInput {
 
 export function inviteUser(orgId: string, input: InviteInput): Promise<OrgUser> {
   return api<OrgUser>(`/orgs/${encodeURIComponent(orgId)}/invites`, { method: "POST", body: input });
+}
+
+export type BulkInviteStatus = "invited" | "already_member" | "duplicate" | "invalid" | "seat_limit";
+
+export interface BulkInviteResult {
+  email: string;
+  status: BulkInviteStatus;
+}
+
+export interface BulkInviteResponse {
+  results: BulkInviteResult[];
+  invited: number;
+}
+
+/** The most emails the API takes in one bulk invite (422 above it). */
+export const BULK_INVITE_MAX = 50;
+
+/** Invite many people at once (one result per email, bad rows reported, the rest still sent). */
+export function bulkInvite(orgId: string, emails: string[], role: UserRole): Promise<BulkInviteResponse> {
+  return api<BulkInviteResponse>(`/orgs/${encodeURIComponent(orgId)}/invites/bulk`, {
+    method: "POST",
+    body: { emails, role },
+  });
+}
+
+/** A person in the org's directory: what the Setup team picker may see (no role, no other orgs). */
+export interface OrgMember {
+  id: string;
+  email: string;
+  name: string;
+  status: "active" | "invited";
+}
+
+export interface MembersResult {
+  org_name: string;
+  items: OrgMember[];
+}
+
+/** The company's people (active and invited, at most 200). `q` matches a name or email, case-insensitive. */
+export function listMembers(orgId: string, q?: string): Promise<MembersResult> {
+  const query = q?.trim() ? `?q=${encodeURIComponent(q.trim().slice(0, 100))}` : "";
+  return api<MembersResult>(`/orgs/${encodeURIComponent(orgId)}/members${query}`);
 }
 
 export function resendInvite(orgId: string, userId: string): Promise<void> {

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, cast
@@ -13,9 +14,24 @@ from backend.app.domain.pipeline import (
     PipelineStageStatus,
     PipelineStageStatuses,
     PipelineStatus,
+    AiRoutingRecord,
 )
 from backend.app.repositories import s1_stores
 from backend.app.repositories.extraction_result_repository import InMemoryExtractionResultRepository
+from backend.app.services.ai_extraction import AiExtraction
+from backend.app.services.ai_facility import AiFacility
+from backend.app.core.config import get_settings
+from backend.app.services import ai_read_progress
+from backend.app.services import document_parts as dp
+from backend.app.services.ai_routing import AiRouting, RoutingResult
+from backend.app.services.document_parts import READ_IN_PART
+from backend.app.services.calculation_lines import SUMMARY_TYPES
+from backend.app.services.document_shape import (
+    CONTRACT_MESSAGE,
+    NOT_EVIDENCE_MESSAGE,
+    looks_like_a_contract,
+    looks_like_a_note,
+)
 from backend.app.services.approved_evidence_service import ApprovedEvidenceService
 from backend.app.services.classification_service import ClassificationService
 from backend.app.services.electricity_extractor import (
@@ -27,10 +43,18 @@ from backend.app.services.electricity_extractor import (
 from backend.app.services.extraction_service import ExtractionService
 from backend.app.services.thermal_extractor import CANONICAL_TYPE_ID as THERMAL_TYPE_ID
 from backend.app.services.thermal_extractor import ThermalExtractor
-from backend.app.services.extraction_target_service import ExtractionTargetService
+from backend.app.services.extraction_target_service import DISPLAY_ONLY_FIELDS, ExtractionTargetService
 from backend.app.adapters.parsers.email_parser import PARSER_NAME as EMAIL_PARSER_NAME
 from backend.app.adapters.parsers.email_reader import ENCRYPTED_EMAIL
 from backend.app.adapters.parsers.xls_parser import PASSWORD_PROTECTED
+from backend.app.services.document_chunk_service import pages_unread_message
+from backend.app.services.pdf_scan_pages import (
+    SCAN_CAP_REACHED,
+    SCAN_LIMIT_SENTENCE,
+    SCAN_UNCHECKED,
+    SCAN_UNCHECKED_SENTENCE,
+    unread_scan_pages,
+)
 from backend.app.services.parser_service import ParserService
 from backend.app.services.mobile_combustion_extractor import (
     CANONICAL_TYPE_ID as MOBFUEL_TYPE_ID,
@@ -60,9 +84,15 @@ HALT_UNREADABLE = "unreadable_document"
 HALT_OCR_REQUIRED = "ocr_required"
 # An encrypted file (a reader said ``password_protected``): readable once a copy without one arrives.
 HALT_PASSWORD_PROTECTED = "password_protected"
+# The month's AI and scan limit stopped the scan: readable later (next month, or when the limit is raised).
+HALT_SCAN_LIMIT = "scan_limit_reached"
+# The limit could not be checked, so nothing was scanned: the next read tries again.
+HALT_SCAN_UNCHECKED = "scan_limit_unchecked"
 PDF_PARSER_NAMES = {"pymupdf", "pdfplumber", "pdf_parser"}
 HALT_UNSUPPORTED = "unsupported_document"
 LOW_CONFIDENCE_THRESHOLD = 0.5
+# Claude routing reads a document only when the classifier found nothing or too little.
+AI_ROUTING_STATUSES = {"unclassified", "low_confidence"}
 # EXT-001/002: a low-confidence Scope 1 fuel match (FUELQTY or MOBFUEL) is accepted when it is the classifier's
 # best match overall, scores at least this much (two content signal groups, e.g. header
 # terms + layout features), and the stationary-combustion content check passes (a
@@ -81,6 +111,9 @@ LAYOUT_EXTRACTOR_TYPE_IDS = FUEL_TYPE_IDS | {ELEC_TYPE_ID, REFRIGERANT_TYPE_ID, 
 FGAS_RELATED_TYPE_IDS = {"CT-S1-FGASINV", "CT-S1-EQUIPLEAK", "CT-S1-ELECSF6", "CT-S1-FGASPROC"}
 
 
+DOUBLE_CHECK_SKIPPED = "ai_double_check_skipped: The type was not double-checked by Sustentra's AI this time."
+
+
 class PipelineOrchestrationService:
     def __init__(
         self,
@@ -94,7 +127,20 @@ class PipelineOrchestrationService:
         extraction_result_repository: Any | None = None,
         clock: Callable[[], str] | None = None,
         id_factory: Callable[[str, str], str] | None = None,
+        ai_routing: Any | None = None,
+        ai_extraction: Any | None = None,
+        ai_facility: Any | None = None,
+        ai_progress_store: Any | None = None,
     ) -> None:
+        # Claude routing (system 1): a no-op unless AI_SUGGESTIONS_ENABLED and the gate allow it.
+        self._ai_routing = ai_routing or AiRouting()
+        # Claude reading (system 2): fills what the rule extractors missed; a no-op unless the gate allows it.
+        self._ai_extraction = ai_extraction or AiExtraction()
+        # Claude's facility suggestion for a bill that names none (EXT-026): a suggestion only, never a placement.
+        self._ai_facility = ai_facility or AiFacility()
+        # Where a queued read keeps the progress of its AI reads, so a long document is read across reader passes (RD-1).
+        # None: the default store (Postgres, when S1_STORE is not jsonl).
+        self._ai_progress_store = ai_progress_store
         self._parser_service = parser_service or ParserService()
         self._classification_service = classification_service or ClassificationService()
 
@@ -125,6 +171,25 @@ class PipelineOrchestrationService:
     def _default_id_factory(prefix: str, seed: str) -> str:
         return f"{prefix}::{seed}::{uuid4().hex[:12]}"
 
+    @property
+    def progress_store(self) -> Any:
+        """The store the AI reads keep their progress in (None: nothing is kept and every read is one pass)."""
+
+        return self._ai_progress_store if self._ai_progress_store is not None else ai_read_progress.default_store()
+
+    def _read_scope(self, org_id: str | None, engagement_id: str, processing_run_id: str, document_id: str,
+                    persist_run: bool) -> ai_read_progress.ReadScope | None:
+        """Where this read keeps the progress of its AI reads: only the background reader (queued) resumes, and only
+        a read that is recorded (``persist_run``) with an organization and a store to keep it in."""
+
+        settings = getattr(self._ai_routing, "settings", None) or get_settings()
+        if not org_id or not persist_run or not ai_read_progress.resumable(settings):
+            return None
+        store = self.progress_store
+        if store is None:
+            return None
+        return ai_read_progress.ReadScope(store, str(org_id), str(engagement_id), processing_run_id, document_id)
+
     def process_local_document(
         self,
         local_file_path: str,
@@ -139,7 +204,25 @@ class PipelineOrchestrationService:
         include_deprecated: bool = False,
         persist_run: bool = True,
         org_id: str | None = None,
+        prebuilt_parser_output: dict | None = None,
+        unread_pages: list[tuple[int, int]] | None = None,
+        halt_override: dict[str, str] | None = None,
+        resume: bool = False,
     ) -> dict:
+        """Read a stored file: parse, classify, plan targets, extract, record the run.
+
+        The last three are for documents read in page chunks (queued mode), and are ``None``
+        otherwise, which reads exactly as before. ``prebuilt_parser_output``: the merged output of the
+        chunks, used instead of parsing the file. ``unread_pages``: page ranges no chunk could
+        read; the run is then ``partial`` with a ``pages_unread`` warning, never ``completed``.
+        ``halt_override``: stop before parsing, with this halt (the document is too long): a
+        ``partial`` run with no candidates.
+
+        ``resume``: only the background reader sets it (RD-1). Sustentra's AI then keeps the progress of a long read
+        and the reader's next pass goes on. Without it (a read in the request, tools, tests) nothing is saved and a read
+        that runs out of time says "Read in part", as before.
+        """
+
         path = Path(local_file_path)
         if not path.exists() or not path.is_file():
             raise ValueError(f"local_file_path does not exist or is not a file: {local_file_path}")
@@ -154,6 +237,13 @@ class PipelineOrchestrationService:
         resolved_pipeline_run_id = self._id_factory("pipeline", resolved_evidence_id)
         resolved_file_name = file_name or path.name
 
+        started = time.monotonic()
+        # One time budget for the run's AI reads (type, values, facility), counted from its start.
+        ai_deadline = dp.deadline_for(getattr(self._ai_routing, "settings", None) or get_settings(), started,
+                                      time.monotonic)
+        read_scope = self._read_scope(org_id, engagement_id, resolved_processing_run_id, resolved_document_id,
+                                      persist_run and resume)
+        type_pending = False  # Sustentra's AI is still reading the document to name its type (RD-1)
         created_at = self._clock()
         stage_statuses = PipelineStageStatuses()
         warnings: list[str] = []
@@ -174,16 +264,67 @@ class PipelineOrchestrationService:
         canonical_type_id: str | None = None
         canonical_type_source = "none"
         halt_reason: dict[str, str] | None = None
+        ai_routing: dict[str, Any] | None = None
 
         try:
-            parser_output = self._parser_service.parse_document(
-                file_path=str(path),
-                document_id=resolved_document_id,
-                processing_run_id=resolved_processing_run_id,
-                mime_type=mime_type,
-            )
+            if halt_override is not None:
+                stage_statuses.parse = "skipped"
+                stage_statuses.classify = "skipped"
+                stage_statuses.target_plan = "skipped"
+                stage_statuses.candidate_generation = "skipped"
+                warnings.append(halt_override["message"])
+                run = self._build_pipeline_run(
+                    pipeline_run_id=resolved_pipeline_run_id,
+                    engagement_id=engagement_id,
+                    evidence_id=resolved_evidence_id,
+                    document_id=resolved_document_id,
+                    processing_run_id=resolved_processing_run_id,
+                    status="partial",
+                    stage_statuses=stage_statuses,
+                    input_file_name=resolved_file_name,
+                    canonical_type_id=None,
+                    canonical_type_source="none",
+                    classification_status=None,
+                    parser_status=None,
+                    extraction_targets=[],
+                    extraction_result=extraction_result,
+                    warnings=warnings,
+                    errors=errors,
+                    created_at=created_at,
+                    completed_at=self._clock(),
+                    halt_reason=halt_override,
+                )
+                saved_run = self._persist_if_needed({**run, "org_id": org_id}, persist_run, extraction_result)
+                return {
+                    "pipeline_run": saved_run,
+                    "parser_output": parser_output,
+                    "classification_result": classification_result,
+                    "extraction_targets": extraction_targets,
+                    "extraction_result": extraction_result,
+                }
+
+            if prebuilt_parser_output is not None:
+                parser_output = prebuilt_parser_output
+            else:
+                parser_output = self._parser_service.parse_document(
+                    file_path=str(path),
+                    document_id=resolved_document_id,
+                    processing_run_id=resolved_processing_run_id,
+                    mime_type=mime_type,
+                    org_id=org_id,
+                )
             parser_status = str(parser_output.get("status") or "") or None
             stage_statuses.parse = self._parser_stage_status(parser_status)
+            unread_pages = [*(unread_pages or []), *unread_scan_pages(parser_output)]  # scans OCR did not read
+            if unread_pages:
+                warnings.append(
+                    "pages_unread: " + pages_unread_message(unread_pages)
+                )
+            parser_codes = {w.get("code") for w in parser_output.get("warnings") or [] if isinstance(w, dict)}
+            if SCAN_CAP_REACHED in parser_codes:
+                warnings.append(f"{SCAN_CAP_REACHED}: {SCAN_LIMIT_SENTENCE}")
+            if SCAN_UNCHECKED in parser_codes:
+                warnings.append(f"{SCAN_UNCHECKED}: {SCAN_UNCHECKED_SENTENCE}")
 
             if parser_status == "failed" or (parser_status == "empty" and not canonical_type_id_override):
                 halt_reason = self._unreadable_halt(parser_output)
@@ -331,6 +472,14 @@ class PipelineOrchestrationService:
                             include_optional=include_optional,
                             include_deprecated=include_deprecated,
                         )
+                    elif canonical_type_id in SUMMARY_TYPES:
+                        # A company's own summary (its workbook, boundary statement, inventory report) is read
+                        # as itself: the runner-up types of a multi-type match must not add their fuel fields.
+                        extraction_targets = self._get_target_service().get_targets_for_canonical_type(
+                            canonical_type_id,
+                            include_optional=include_optional,
+                            include_deprecated=include_deprecated,
+                        )
                     else:
                         extraction_targets = (
                             self._get_target_service().get_targets_for_classification_result(
@@ -362,6 +511,11 @@ class PipelineOrchestrationService:
                         reason = "names steam, hot water or chilled water and a thermal quantity."
                     elif confirmed == MOBFUEL_TYPE_ID:
                         reason = "names a combusted fuel and a quantity in a fuel unit with vehicle/fleet details."
+                    elif confirmed == FUELQTY_TYPE_ID and StationaryCombustionExtractor().reads_as_fuelless_run_log(
+                        parser_output
+                    ):
+                        reason = ("is a run log (run hours and fuel added) with a quantity in a fuel unit; "
+                                  "the fuel is left for the reviewer.")
                     else:
                         reason = "names a combusted fuel and a quantity in a fuel unit."
                     warnings.append(
@@ -369,14 +523,86 @@ class PipelineOrchestrationService:
                         f"its threshold; accepted {confirmed} because the document {reason}"
                     )
                 else:
+                    routed = (
+                        self._route(parser_output, org_id, engagement_id, include_optional, include_deprecated,
+                                    deadline=ai_deadline, progress=read_scope)
+                        if classification_status in AI_ROUTING_STATUSES
+                        else None
+                    )
+                    if routed is not None:
+                        warnings.extend(self._routing_warnings(routed))
+                    if routed is not None and routed.status == "suggested":
+                        canonical_type_id = str(routed.canonical_type_id)
+                        canonical_type_source = "ai"
+                        extraction_targets = self._get_target_service().get_targets_for_canonical_type(
+                            canonical_type_id,
+                            include_optional=include_optional,
+                            include_deprecated=include_deprecated,
+                        )
+                        ai_routing = routed.as_record(used=True, disagrees=False)
+                        warnings.append(
+                            f"Sustentra's AI suggested {canonical_type_id} from the document; the rules could not place "
+                            "this document. Confirm the type."
+                        )
+                    elif routed is not None and routed.reading:
+                        # Sustentra's AI is still reading the document to name its type (a long one, read across
+                        # reader passes): nothing is decided or halted yet; the run says so and the next pass goes on.
+                        canonical_type_id = None
+                        canonical_type_source = "none"
+                        type_pending = True
+                    else:
+                        canonical_type_id = None
+                        canonical_type_source = "none"
+                        warnings.append(
+                            "No confident canonical_type_id available; target planning and candidate generation were skipped."
+                        )
+                        if halt_reason is None:
+                            halt_reason = self._unsupported_halt(classification_result, parser_output)
+                            warnings.append(halt_reason["message"])
+
+                # A note from a person (prose, however many quantities it quotes) is not a bill or a record,
+                # whoever suggested the type: the rules, the content check or Claude. It stops here, with a
+                # plain reason, and waits in Unassigned documents.
+                # (Not while the type read is unfinished: the type is empty only because the read goes on, and a halt
+                # now would end it. These checks run once the read has named a type or given up.)
+                if (not type_pending and (canonical_type_id is None or canonical_type_id in LAYOUT_EXTRACTOR_TYPE_IDS)
+                        and looks_like_a_note(parser_output)):
                     canonical_type_id = None
                     canonical_type_source = "none"
-                    warnings.append(
-                        "No confident canonical_type_id available; target planning and candidate generation were skipped."
-                    )
-                    if halt_reason is None:
-                        halt_reason = self._unsupported_halt(classification_result, parser_output)
-                        warnings.append(halt_reason["message"])
+                    extraction_targets = []
+                    ai_routing = None
+                    if halt_reason is not None:  # an earlier "closest match" reason would contradict this one
+                        warnings[:] = [w for w in warnings if w != halt_reason["message"]]
+                    halt_reason = {"code": HALT_UNSUPPORTED, "message": NOT_EVIDENCE_MESSAGE}
+                    warnings.append(NOT_EVIDENCE_MESSAGE)
+
+                # A contract or agreement (an electric service agreement, a supply contract) is not a bill either:
+                # it states terms, not quantities used. It is never typed as a fuel or electricity record.
+                if (not type_pending and (canonical_type_id is None or canonical_type_id in LAYOUT_EXTRACTOR_TYPE_IDS)
+                        and looks_like_a_contract(parser_output)):
+                    canonical_type_id = None
+                    canonical_type_source = "none"
+                    extraction_targets = []
+                    ai_routing = None
+                    if halt_reason is not None:
+                        warnings[:] = [w for w in warnings if w != halt_reason["message"]]
+                    halt_reason = {"code": HALT_UNSUPPORTED, "message": CONTRACT_MESSAGE}
+                    warnings.append(CONTRACT_MESSAGE)
+
+                if canonical_type_source in ("classifier", "content_check") and self._ai_routing.shadow:
+                    # Shadow mode: Claude reads the document too, and may only disagree in a warning.
+                    shadow = self._route(parser_output, org_id, engagement_id, include_optional, include_deprecated,
+                                         quick=True, deadline=ai_deadline)
+                    if shadow.status == "unavailable" or (shadow.status == "off" and shadow.warning):
+                        # The rules placed this type; a failed check is a plain note, never an alarm.
+                        warnings.append(DOUBLE_CHECK_SKIPPED)
+                    if shadow.status == "suggested" and shadow.canonical_type_id != canonical_type_id:
+                        warnings.append(
+                            f"ai_type_disagrees: the rules chose {canonical_type_id}, Sustentra's AI read the document "
+                            f"as {shadow.canonical_type_id}. The type was not changed."
+                        )
+                        ai_routing = shadow.as_record(used=False, disagrees=True)
+                    warnings.extend(shadow.notes())
 
             if canonical_type_id is None:
                 stage_statuses.target_plan = "skipped"
@@ -401,6 +627,7 @@ class PipelineOrchestrationService:
                     created_at=created_at,
                     completed_at=self._clock(),
                     halt_reason=halt_reason,
+                    ai_routing=ai_routing,
                 )
                 saved_run = self._persist_if_needed({**run, "org_id": org_id}, persist_run, extraction_result)
                 return {
@@ -409,6 +636,7 @@ class PipelineOrchestrationService:
                     "classification_result": classification_result,
                     "extraction_targets": extraction_targets,
                     "extraction_result": extraction_result,
+                    **self._reading_marker(warnings, halt_reason),
                 }
 
             if extraction_targets:
@@ -428,15 +656,44 @@ class PipelineOrchestrationService:
                     }
                 )
                 stage_statuses.candidate_generation = "completed"
-                overall_status = "completed"
+                overall_status = "partial" if unread_pages else "completed"
                 if extraction_result.get("halt_reason"):
                     halt_reason = dict(extraction_result["halt_reason"])
                     stage_statuses.candidate_generation = "skipped"
                     overall_status = "partial"
                     warnings.append(halt_reason["message"])
+                else:
+                    assist = self._ai_extraction.assist(
+                        parser_output=parser_output,
+                        extraction_result=extraction_result,
+                        extraction_targets=extraction_targets,
+                        canonical_type_id=canonical_type_id,
+                        file_name=resolved_file_name,
+                        org_id=org_id,
+                        engagement_id=engagement_id,
+                        started=started,
+                        gap_targets=lambda: self._get_target_service().get_targets_for_canonical_type(
+                            canonical_type_id, include_deprecated=include_deprecated, include_ai_only=True
+                        ),
+                        progress=read_scope,
+                    )
+                    extraction_result = assist.result
+                    warnings.extend(assist.warnings)
+                    warnings.extend(str(note) for note in extraction_result.get("notes") or [])
+                    # The facility read waits while the values are still being read (what it looks at is the values'
+                    # result): the next pass makes it.
+                    suggestion = None if getattr(assist, "reading", False) else self._ai_facility.suggest(
+                        parser_output=parser_output, extraction_result=extraction_result,
+                        canonical_type_id=canonical_type_id, file_name=resolved_file_name, org_id=org_id,
+                        engagement_id=engagement_id, document_id=resolved_document_id, warnings=warnings,
+                        deadline=ai_deadline, **({"progress": read_scope} if read_scope is not None else {}))
+                    if suggestion is not None:
+                        extraction_result = {**extraction_result, "facility_suggestion": suggestion.as_record()}
             else:
                 stage_statuses.candidate_generation = "skipped"
                 overall_status = "partial"
+            if overall_status == "completed" and any(str(w).startswith((READ_IN_PART, dp.READING)) for w in warnings):
+                overall_status = "partial"  # an AI read (type, values, facility) stopped in the document, or goes on
 
             run = self._build_pipeline_run(
                 pipeline_run_id=resolved_pipeline_run_id,
@@ -458,6 +715,7 @@ class PipelineOrchestrationService:
                 created_at=created_at,
                 completed_at=self._clock(),
                 halt_reason=halt_reason,
+                ai_routing=ai_routing,
             )
             saved_run = self._persist_if_needed({**run, "org_id": org_id}, persist_run, extraction_result)
             return {
@@ -466,6 +724,7 @@ class PipelineOrchestrationService:
                 "classification_result": classification_result,
                 "extraction_targets": extraction_targets,
                 "extraction_result": extraction_result,
+                **self._reading_marker(warnings, halt_reason),
             }
         except Exception as exc:
             errors.append(f"Pipeline orchestration failed: {exc}")
@@ -497,6 +756,7 @@ class PipelineOrchestrationService:
                 errors=errors,
                 created_at=created_at,
                 completed_at=self._clock(),
+                ai_routing=ai_routing,
             )
             saved_run = self._persist_if_needed({**run, "org_id": org_id}, persist_run, extraction_result)
             return {
@@ -517,6 +777,9 @@ class PipelineOrchestrationService:
         return self._pipeline_repository.get_latest_by_evidence(evidence_id)
 
     def get_evidence_status(self, evidence_id: str) -> dict:
+        """Status of an evidence id. ``review_decision_count`` counts the stored decisions (the history,
+        including any a re-read made void); the approved fields come from the guarded projection."""
+
         latest_pipeline_run = self._pipeline_repository.get_latest_by_evidence(evidence_id)
         review_decisions = self._review_service.list_by_evidence(evidence_id)
         latest_approved_evidence = self._approved_evidence_service.get_latest_by_evidence(
@@ -572,7 +835,14 @@ class PipelineOrchestrationService:
         else:
             fuel_type = str(next(iter(fuel_leaders)))
         if PipelineOrchestrationService._fuel_cues_conflict(fuel_type, mobile, stationary):
-            return None
+            # A run log (run hours plus fuel added) is a generator's, whatever the classifier guessed: read it
+            # as stationary fuel use, as a confident classification already does. Any other mixed-cue document
+            # (for example a bulk diesel statement for a standby generator) stays untyped for the reviewer.
+            if fuel_type != MOBFUEL_TYPE_ID or not StationaryCombustionExtractor().reads_as_fuelless_run_log(
+                parser_output
+            ):
+                return None
+            fuel_type = FUELQTY_TYPE_ID
         extractor = StationaryCombustionExtractor() if fuel_type == FUELQTY_TYPE_ID else MobileCombustionExtractor()
         return fuel_type if extractor.confirms(parser_output) else None
 
@@ -684,6 +954,10 @@ class PipelineOrchestrationService:
             "while OCR is off, a password-protected or corrupt file)."
         )
         codes = {str(w.get("code")) for w in (parser_output.get("warnings") or []) if isinstance(w, dict)}
+        if SCAN_CAP_REACHED in codes:
+            return {"code": HALT_SCAN_LIMIT, "message": SCAN_LIMIT_SENTENCE}
+        if SCAN_UNCHECKED in codes:
+            return {"code": HALT_SCAN_UNCHECKED, "message": SCAN_UNCHECKED_SENTENCE}
         if "password_protected" in codes:
             if parser_output.get("parser_name") == EMAIL_PARSER_NAME:
                 return {"code": HALT_PASSWORD_PROTECTED, "message": ENCRYPTED_EMAIL}
@@ -762,6 +1036,8 @@ class PipelineOrchestrationService:
                     "status": run.get("status"),
                     "candidate_count": int(extraction_result.get("candidate_count") or 0),
                     "items": copy.deepcopy(extraction_result.get("items") or []),
+                    **({"facility_suggestion": copy.deepcopy(extraction_result["facility_suggestion"])}
+                       if extraction_result.get("facility_suggestion") else {}),
                     "org_id": run.get("org_id"),
                     "created_at": run.get("completed_at") or run.get("created_at"),
                 }
@@ -771,6 +1047,18 @@ class PipelineOrchestrationService:
     def list_extraction_results_by_document(self, document_id: str) -> list[dict]:
         """Every persisted extraction result for a document, oldest first."""
         return self._extraction_result_repository.list_by_document(document_id)
+
+    def list_extraction_results_by_documents(self, document_ids: list[str]) -> dict[str, list[dict]]:
+        """The same, for many documents in one read: oldest first, by document id (every id is a key)."""
+        return self._extraction_result_repository.list_by_documents(document_ids)
+
+    def extraction_stamp(self, engagement_id: str) -> str:
+        """Changes whenever an extraction result of the engagement's documents is added."""
+        return self._extraction_result_repository.engagement_stamp(engagement_id)
+
+    def list_extraction_results_by_evidence(self, evidence_id: str) -> list[dict]:
+        """Every persisted extraction result for an evidence id, oldest first."""
+        return self._extraction_result_repository.list_by_evidence(evidence_id)
 
     def _build_pipeline_run(
         self,
@@ -794,6 +1082,7 @@ class PipelineOrchestrationService:
         created_at: str,
         completed_at: str,
         halt_reason: dict[str, str] | None = None,
+        ai_routing: dict[str, Any] | None = None,
     ) -> dict:
         items = extraction_result.get("items") or []
         if not isinstance(items, list):
@@ -819,7 +1108,7 @@ class PipelineOrchestrationService:
             canonical_type_source=cast(CanonicalTypeSource, canonical_type_source),
             classification_status=classification_status,
             parser_status=parser_status,
-            target_count=len(extraction_targets),
+            target_count=len(self._expected_targets(extraction_targets, items)),
             candidate_count=candidate_count,
             found_candidate_count=found_candidate_count,
             missing_candidate_count=missing_candidate_count,
@@ -827,6 +1116,7 @@ class PipelineOrchestrationService:
             warnings=[str(item) for item in warnings],
             errors=[str(item) for item in errors],
             halt_reason=HaltReason(**halt_reason) if halt_reason else None,
+            ai_routing=AiRoutingRecord(**ai_routing) if ai_routing else None,
             created_at=created_at,
             completed_at=completed_at,
             artifacts={
@@ -835,7 +1125,58 @@ class PipelineOrchestrationService:
                 "approved_evidence_id": None,
             },
         )
-        return model.model_dump()
+        dumped = model.model_dump()
+        if dumped["ai_routing"] is None:
+            del dumped["ai_routing"]  # a run Claude did not read is stored exactly as before
+        return dumped
+
+    @staticmethod
+    def _reading_marker(warnings: list[str], halt_reason: dict[str, str] | None) -> dict[str, bool]:
+        """``{"ai_reading": True}`` when an AI read of the document stopped for time and its progress is kept, so
+        the reader's next pass goes on (the run is queued again, no attempt used). Never with a halt: a halted
+        document has nothing more to read."""
+
+        if halt_reason is None and any(str(w).startswith(dp.READING) for w in warnings):
+            return {"ai_reading": True,
+                    **({"ai_busy": True} if any(dp.BUSY_NOTE in str(w) for w in warnings) else {})}
+        return {}
+
+    def _route(self, parser_output: dict, org_id: str | None, engagement_id: str, include_optional: bool,
+               include_deprecated: bool, quick: bool = False, deadline: Any = None,
+               progress: Any = None) -> RoutingResult:
+        """Claude's suggestion for the document's type (a no-op, ``off``, when AI is not enabled)."""
+
+        def has_targets(type_id: str) -> bool:
+            return bool(self._get_target_service().get_targets_for_canonical_type(
+                type_id, include_optional=include_optional, include_deprecated=include_deprecated))
+
+        extra: dict[str, Any] = {"quick": True} if quick else {}  # only the optional double-check asks for the quick client
+        if deadline is not None:
+            extra["deadline"] = deadline
+        if progress is not None and not quick:
+            extra["progress"] = progress
+        result: RoutingResult = self._ai_routing.suggest(
+            parser_output, org_id=org_id, engagement_id=engagement_id, has_targets=has_targets, **extra)
+        return result
+
+    @staticmethod
+    def _routing_warnings(result: RoutingResult) -> list[str]:
+        if result.status in ("unavailable", "off") and result.warning:
+            return [result.warning]
+        notes = result.notes()
+        if result.status == "ignored":
+            return [f"ai_routing_ignored: {result.ignored_reason}", *notes]
+        return [*([result.warning] if result.warning else []), *notes]
+
+    @staticmethod
+    def _expected_targets(extraction_targets: list[dict], items: list[Any]) -> list[dict]:
+        """The targets that count in "n of m fields": every one, except a display-only optional field (meter number,
+        statement date) the bill did not print."""
+
+        read = {str(i.get("field_name")) for i in items
+                if isinstance(i, dict) and i.get("normalized_value") is not None}
+        return [t for t in extraction_targets
+                if str(t.get("field_id")) not in DISPLAY_ONLY_FIELDS or str(t.get("field_id")) in read]
 
     @staticmethod
     def _candidate_has_value(candidate: Any) -> bool:

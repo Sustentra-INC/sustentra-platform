@@ -1,0 +1,903 @@
+"""The Evidence tree and a calculation line's schedule, built from the same reads the
+recalculation uses (documents, extraction results, review decisions: injected seams).
+
+All rules live in ``calculation_lines`` (pure); this module gathers the inputs and shapes
+the two responses. It writes nothing and logs nothing.
+"""
+
+from __future__ import annotations
+
+import unicodedata
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import date
+from typing import Any
+
+from backend.app.domain import fuel_units
+from backend.app.reference.emission_factor_loader import EmissionFactorReference, default_emission_factor_reference
+from backend.app.services import ai_facility
+from backend.app.services import calculation_lines as cl
+from backend.app.services import category_lock, data_quality_checks, evidence_cache, request_origin
+from backend.app.services.document_reads import DocumentReads, gc_paused
+from backend.app.services.engagement_recalculation_service import (
+    EngagementRecalculationService,
+    parse_inputs,
+    setup_facilities,
+)
+from backend.app.services.reviewed_evidence import (
+    AI_SUGGESTED,
+    REVIEWED,
+    THERMAL,
+    VALUE_CHANGED,
+    ReviewedRecord,
+    _norm_text as norm_text,
+    group_reviewed_records,
+    reviews_for_latest_type,
+    set_aside_reason,
+    superseded_ids,
+    to_date,
+    to_number,
+)
+
+IDENTIFIERS = (("Facility", "facility_name"), ("Service address", "service_address"),
+               ("Account number", "account_number"), ("Meter number", "meter_number"),
+               ("Statement date", "statement_date"))
+# Facility and the statement date apply to every line (every bill carries a date); the address, account and
+# meter number are printed on utility bills, so they apply only to lines fed by one: metered natural gas,
+# electricity, steam, heat and cooling.
+UTILITY_ONLY = {"service_address", "account_number", "meter_number"}
+# The schedule's optional columns, in order: (key, label, extracted field name). A column shows
+# only when a row on the line has a value. No extractor produces these fields yet (a column
+# appears as soon as one does).
+EXTRA_COLUMNS = (("heat_content", "Heat content (HHV)", "heat_content"),
+                 ("carbon_content", "Carbon content", "carbon_content"),
+                 ("vehicle_type", "Vehicle type", "vehicle_type"),
+                 ("model_year", "Model year", "model_year"),
+                 ("on_or_non_road", "On-road or non-road", "on_or_non_road"),
+                 ("distance", "Distance", "distance"))
+THERMAL_LEVEL2 = tuple(level2 for level2, _ in cl.THERMAL_LEVEL2.values())
+ACTIVITY_NOTES = {
+    "stationary": "fuel quantity combusted", "biogenic": "fuel quantity combusted",
+    "mobile": "fuel use quantity",
+    "contractual": "certificates retired (MWh)",
+}  # fugitive and process lines have no note
+# Plain labels for the fields a record can still be waiting on (the recalculation's awaiting_review).
+FIELD_LABELS = {"fuel_type": "Fuel type", "activity_quantity": "Activity quantity", "energy_type": "Energy type",
+                "refrigerant_type": "Refrigerant type", "refrigerant_added": "Refrigerant added",
+                "equipment_capacity": "Equipment capacity", "refrigerant_recovered": "Refrigerant recovered",
+                "service_type": "Service type", "technician": "Technician"}
+# A review decision -> the history action the page words ("edited" is "corrected", or "added" when the
+# extractor found nothing and the reviewer keyed the value).
+ACTIONS = {"accepted": "accepted", "edited": "corrected", "rejected": "rejected",
+           "needs_more_evidence": "asked_for_more_evidence"}
+HISTORY_CAP = 200
+HISTORY_FIELD_LABELS = {**{name: label for label, name in IDENTIFIERS}, **{name: label for _, label, name in EXTRA_COLUMNS},
+                        **FIELD_LABELS}
+
+
+@dataclass
+class DocState:
+    document: dict[str, Any]
+    document_id: str
+    canonical_type_id: str | None
+    extracted_at: str | None
+    records: list[ReviewedRecord]
+    slots: list[cl.Slot] = field(default_factory=list)
+    facility_ids: list[str | None] = field(default_factory=list)  # the Setup facility of each record
+    # why a record's account or meter number could not place it ("Account 4417-2290-31 is listed on two facilities")
+    facility_notes: list[str | None] = field(default_factory=list)
+    default_slots: list[cl.Slot] = field(default_factory=list)  # where it is filed before the reviewer's moves
+    # Claude's suggested facility for a bill that names none (a suggestion, not a placement: services/ai_facility.py)
+    facility_suggestion: dict[str, Any] | None = None
+
+
+@dataclass
+class Loaded:
+    docs: list[DocState]
+    set_aside: list[dict[str, Any]]
+    system: list[cl.CalculationLine]
+    lines: list[cl.CalculationLine]
+    facilities: list[dict[str, Any]]
+    period: tuple[date | None, date | None]
+    vehicle_groups: list[dict[str, Any]] = field(default_factory=list)
+    company: str | None = None  # the engagement's own company: "Company - Site" names are matched by their site
+    # Documents set aside (withdrawn, duplicate, replaced): not on any line, but a move saved for one is
+    # still kept (``default_slots`` only), so a document that comes back is filed as its owner left it.
+    aside: list[DocState] = field(default_factory=list)
+
+
+def _iso(value: Any) -> str | None:
+    if value is None or value == "":
+        return None
+    return value.isoformat() if hasattr(value, "isoformat") else str(value)
+
+
+def superseded_by(decisions: dict[str, dict[str, Any]]) -> dict[str, str]:
+    """document id -> the document whose decision says it supersedes it (the first, in a stable order)."""
+
+    found: dict[str, str] = {}
+    for new_id in sorted(decisions):
+        for rel in decisions[new_id].get("relationships") or []:
+            if isinstance(rel, dict) and rel.get("kind") == "supersedes" and rel.get("otherDocumentId"):
+                found.setdefault(str(rel["otherDocumentId"]), new_id)
+    return found
+
+
+class EvidenceTreeService:
+    def __init__(self, upload_service: Any, pipeline_service: Any, review_service: Any,
+                 reference: EmissionFactorReference | None = None) -> None:
+        self._upload = upload_service
+        self._pipeline = pipeline_service
+        self._reviews = review_service
+        self._reference = reference
+
+    @property
+    def reference(self) -> EmissionFactorReference:
+        if self._reference is None:
+            self._reference = default_emission_factor_reference()
+        return self._reference
+
+    async def cache_stamp(self, db: Any, engagement: dict[str, Any], *, fresh: bool = False) -> str | None:
+        """The digest the Evidence cache keeps this engagement's results under (None: do not cache)."""
+
+        return await evidence_cache.stamp(db, engagement, self._upload, self._pipeline, self._reviews, fresh=fresh)
+
+    def document_targets(self, engagement: dict[str, Any], document: dict[str, Any], results: list[dict[str, Any]],
+                         reviews: list[dict[str, Any]], decision: dict[str, Any] | None) -> list[str]:
+        """The places ONE document is filed in (its default places with the reviewer's saved moves applied), read from
+        that document alone, not the whole tree. A move onto a line this document alone cannot vouch for is kept as
+        it is (never sent to Unassigned), so a lock errs towards refusing."""
+
+        settings = engagement.get("settings") or {}
+        inputs = parse_inputs(settings)
+        facilities = setup_facilities(settings)
+        decisions = {str(document.get("document_id")): decision or {}}
+        latest = results[-1] if results else {}
+        canonical = str(latest.get("canonical_type_id") or "") or None
+        records = group_reviewed_records(document, canonical or "", latest.get("items") or [],
+                                         reviews_for_latest_type(results, reviews))
+        placements = [cl.place_record(r, ref=self.reference, facilities=facilities, decisions=decisions,
+                                      vehicle_groups=inputs.vehicle_groups, fuel_choices=inputs.fuel_choices,
+                                      company=engagement.get("client_name")) for r in records]
+        default = cl.document_slots(canonical, placements, category_lock.locked_set(settings))
+        moves = (decision or {}).get("placements")
+        moves = moves if isinstance(moves, list) else []
+        known = {s.target for s in default} | {
+            str(m[k]) for m in moves if isinstance(m, dict) for k in ("from", "to") if isinstance(m.get(k), str)}
+        return [slot.target for slot in cl.apply_placements(default, moves, known)]
+
+    # ------------------------------------------------------------------------------------
+    def load(self, engagement: dict[str, Any], can_see: Callable[[dict], bool],
+             decisions: dict[str, dict[str, Any]] | None = None) -> Loaded:
+        """Every visible document with its records, its default and moved placements, and the
+        engagement's lines (system and reviewer-made)."""
+
+        with gc_paused():
+            return self._load(engagement, can_see, decisions)
+
+    def _load(self, engagement: dict[str, Any], can_see: Callable[[dict], bool],
+              decisions: dict[str, dict[str, Any]] | None) -> Loaded:
+        decisions = decisions or {}
+        settings = engagement.get("settings") or {}
+        facilities = setup_facilities(settings)
+        inputs = parse_inputs(settings)
+        engagement_id = str(engagement.get("id") or engagement.get("engagement_id"))
+        docs: list[DocState] = []
+        set_aside: list[dict[str, Any]] = []
+        aside: list[DocState] = []
+        superseded = superseded_ids(decisions)
+        # one bulk read of every document's results and decisions: the queries do not grow with the documents
+        for read in DocumentReads(self._upload, self._pipeline, self._reviews, engagement_id, can_see):
+            document, results = read.document, read.results
+            document_id = str(document.get("document_id"))
+            reason = set_aside_reason(decisions, document_id, superseded)
+            latest = results[-1] if results else {}
+            canonical = str(latest.get("canonical_type_id") or "") or None
+            reviews = reviews_for_latest_type(results, read.reviews)
+            records = group_reviewed_records(document, canonical or "", latest.get("items") or [], reviews,
+                                             with_history=True)
+            state = DocState(document, document_id, canonical, _iso(latest.get("created_at")), records,
+                             facility_suggestion=latest.get("facility_suggestion") or None)
+            if reason is not None:
+                set_aside.append({"document_id": document_id, "file_name": document.get("file_name"),
+                                  "reason": reason})
+                aside.append(state)
+                continue
+            docs.append(state)
+        names = {d.document_id: d.document.get("file_name") for d in [*docs, *aside]}
+        replaced_by = superseded_by(decisions)
+        for entry in set_aside:  # which document took a superseded one's place, so the page can say so
+            new_id = replaced_by.get(entry["document_id"])
+            if entry["reason"] == "superseded" and new_id is not None:
+                entry["superseded_by"] = {"document_id": new_id, "file_name": names.get(new_id)}
+        placements = {
+            id(record): cl.place_record(record, ref=self.reference, facilities=facilities, decisions=decisions,
+                                        vehicle_groups=inputs.vehicle_groups, fuel_choices=inputs.fuel_choices,
+                                        company=engagement.get("client_name"))
+            for doc in docs for record in doc.records
+        }
+        system = cl.default_lines(placements.values(), facilities, inputs.vehicle_groups)
+        lines = cl.merge_lines(system, cl.user_lines(settings), cl.stored_level2_names(settings))
+        known = {line.key for line in lines}
+        locked = category_lock.locked_set(settings)
+        filed = cl.file_documents(
+            [(doc.document_id, doc.canonical_type_id, [placements[id(r)] for r in doc.records]) for doc in docs],
+            decisions, known, locked)
+        for doc in aside:  # never feeds the system lines: only where its records would go by default
+            doc.default_slots = cl.document_slots(doc.canonical_type_id, [
+                cl.place_record(r, ref=self.reference, facilities=facilities, decisions=decisions,
+                                vehicle_groups=inputs.vehicle_groups, fuel_choices=inputs.fuel_choices)
+                for r in doc.records], locked)
+        for doc in docs:
+            doc.slots = filed[doc.document_id]
+            doc.default_slots = cl.document_slots(doc.canonical_type_id, [placements[id(r)] for r in doc.records], locked)
+            doc.facility_ids = [cl.facility_anchor_id(f) if (f := placements[id(r)].facility) else None
+                                for r in doc.records]
+            doc.facility_notes = [None if placements[id(r)].facility else
+                                  cl.unplaced_note(facilities, decisions, doc.document_id, r, engagement.get("client_name")) for r in doc.records]
+        period = (to_date(engagement.get("reporting_period_start")), to_date(engagement.get("reporting_period_end")))
+        return Loaded(docs, set_aside, system, lines, facilities, period, inputs.vehicle_groups,
+                      company=engagement.get("client_name"), aside=aside)
+
+    def system_line_keys(self, engagement: dict[str, Any], can_see: Callable[[dict], bool],
+                         decisions: dict[str, dict[str, Any]] | None = None) -> set[str]:
+        return {line.key for line in self.load(engagement, can_see, decisions).system}
+
+    # ------------------------------------------------------------------------------------
+    def tree(self, engagement: dict[str, Any], can_see: Callable[[dict], bool],
+             decisions: dict[str, dict[str, Any]] | None = None, facility_id: str | None = None,
+             creator_names: dict[str, str] | None = None, loaded: Loaded | None = None) -> dict[str, Any]:
+        """The tree. With ``facility_id`` every level shows only placements at that Setup facility
+        (rows whose ``facility_id`` and lines whose ``facility_id`` match) and every count is
+        recomputed for that view. ``creator_names`` maps a user id to the name shown on a reviewer's line
+        ("created_by_name"; absent when the user is unknown). ``loaded``: the result of ``load`` for these same
+        inputs, when the caller kept it (it is only read here)."""
+
+        def line_dict(line: cl.CalculationLine) -> dict[str, Any]:
+            out = line.to_dict()
+            read_as = cl.line_type_id(line)  # a document of another type moved here is read again as this
+            out["read_as_id"], out["read_as"] = read_as, cl.type_name(read_as)
+            out["locked"] = line.category in locked  # BE-14
+            if line.created_by_user:
+                out["created_by_name"] = (creator_names or {}).get(str(line.created_by)) if line.created_by else None
+            return out
+
+        locked = category_lock.locked_set(engagement.get("settings"))
+        loaded = loaded or self.load(engagement, can_see, decisions)
+        by_key = {line.key: line for line in loaded.lines}
+        shown_lines = [ln for ln in loaded.lines if facility_id is None or ln.facility_id == facility_id]
+        made_by: dict[tuple[str, str], list[cl.CalculationLine]] = {}  # every line of a Level 2, shown or not
+        for ln in loaded.lines:
+            made_by.setdefault((ln.category, ln.level2), []).append(ln)
+        facility_names = {cl.facility_anchor_id(f): str(f.get("name")) for f in loaded.facilities}
+        setup_names = {str(f.get("facilityId")): str(f.get("name")) for f in loaded.facilities}
+        rows: dict[str, list[tuple[dict[str, Any], DocState, cl.Slot]]] = {}
+        for doc in loaded.docs:
+            for slot in doc.slots:
+                row = self._row(doc, slot, by_key, facility_names, setup_names, decisions)
+                if facility_id is None or row["facility_id"] == facility_id:
+                    rows.setdefault(slot.target, []).append((row, doc, slot))
+
+        def documents(target: str) -> list[dict[str, Any]]:
+            return sorted((r for r, _, _ in rows.get(target, [])),
+                          key=lambda r: (r["period_start"] or "9999", str(r["file_name"] or "")))
+
+        by_id = {d.document_id: d for d in loaded.docs}
+
+        def counts_of(targets: list[str]) -> dict[str, Any]:
+            """Documents distinct; values once per (document, record), however many places show them."""
+
+            seen: set[tuple[str, int]] = set()
+            ids: set[str] = set()
+            for target in targets:
+                for _, doc, slot in rows.get(target, []):
+                    ids.add(doc.document_id)
+                    if target != cl.BLOCK_SUMMARY:  # Block 1 is reference only: its documents carry no values
+                        seen |= {(doc.document_id, i) for i in slot.records}
+            total = {"values": 0, "accepted": 0, "to_review": 0, "issues": 0}
+            for document_id, index in seen:
+                for name, number in cl.tally([by_id[document_id].records[index]]).items():
+                    total[name] += number
+            return cl.with_percentage({"documents": len(ids), **total})
+
+        from_requests = set(request_origin.origins(decisions or {}))
+
+        def pending_of(targets: list[str]) -> int:
+            """The red dot: values not yet decided on documents that came from requests, once per (document, record)
+            however many places show them, rolled up like ``counts_of``. Block 1 carries no values."""
+
+            seen: set[tuple[str, int]] = set()
+            for target in targets:
+                if target != cl.BLOCK_SUMMARY:
+                    for _, doc, slot in rows.get(target, []):
+                        if doc.document_id in from_requests:
+                            seen |= {(doc.document_id, i) for i in slot.records}
+            return sum(cl.tally([by_id[d].records[i]])["to_review"] for d, i in seen)
+
+        superseded_rows = self._superseded_rows(loaded, decisions or {}, facility_names, facility_id)
+
+        scopes = []
+        for scope, scope_label in cl.SCOPES:
+            categories = []
+            for category, label, owner in cl.CATEGORIES:
+                if owner != scope:
+                    continue
+                in_category = [ln for ln in shown_lines if ln.category == category]
+                level2s: dict[str, dict[str, Any]] = {}
+                for line in in_category:
+                    level2 = level2s.setdefault(line.level2, {"level2": line.level2, "label": line.level2_label,
+                                                              "lines": []})
+                    level2["lines"].append({"line": line_dict(line), "counts": counts_of([line.key]),
+                                            "pendingFromRequests": pending_of([line.key]),
+                                            "documents": documents(line.key),
+                                            "supersededDocuments": superseded_rows.get(line.key, [])})
+                for level2 in level2s.values():
+                    level2["counts"] = counts_of([entry["line"]["key"] for entry in level2["lines"]])
+                    level2["pendingFromRequests"] = pending_of([entry["line"]["key"] for entry in level2["lines"]])
+                    # Whose it is: every line of it a reviewer's, so the reviewer may delete it. The first one made names it.
+                    every = made_by[(category, level2["level2"])]
+                    level2["created_by_user"] = all(ln.created_by_user for ln in every)
+                    if level2["created_by_user"]:
+                        first = min(every, key=lambda ln: (ln.created_at or "", ln.key))
+                        level2["created_by"], level2["created_at"] = first.created_by, first.created_at
+                        level2["created_by_name"] = (
+                            (creator_names or {}).get(str(first.created_by)) if first.created_by else None)
+                general_key = cl.general_target(category)
+                categories.append({
+                    "category": category, "label": label, "locked": category in locked,
+                    "counts": counts_of([*(ln.key for ln in in_category), general_key]),
+                    "pendingFromRequests": pending_of([*(ln.key for ln in in_category), general_key]),
+                    "level2s": [{k: level2[k] for k in ("level2", "label", "counts", "pendingFromRequests", "lines",
+                                                        "created_by_user", "created_by", "created_at",
+                                                        "created_by_name") if k in level2}
+                                for level2 in level2s.values()],
+                    # The General folder: always there, last, and not a calculation line (its documents feed no
+                    # calculation until they are moved onto a line). Its values are reviewed like any other.
+                    "general": {"key": general_key, "label": cl.GENERAL_LABEL, "kind": "general",
+                                "feedsCalculation": False, "counts": counts_of([general_key]),
+                                "pendingFromRequests": pending_of([general_key]),
+                                "documents": documents(general_key),
+                                "supersededDocuments": superseded_rows.get(general_key, [])}})
+            in_scope = [ln.key for ln in shown_lines if cl.CATEGORY_SCOPE[ln.category] == scope]
+            in_scope += [cl.general_target(c) for c, _, owner in cl.CATEGORIES if owner == scope]
+            scopes.append({"scope": scope, "label": scope_label, "categories": categories,
+                           "counts": counts_of(in_scope), "pendingFromRequests": pending_of(in_scope)})
+        folders = cl.stored_folders(engagement.get("settings"))
+        folder_ids = {f["id"] for f in folders}
+        summary = documents(cl.BLOCK_SUMMARY)
+        for row in summary:  # one level: a row is in a folder or at the top of Block 1
+            row["folder_id"] = cl.document_folder((decisions or {}).get(row["document_id"]), folder_ids)
+        def pending_at(anchor: str) -> int:
+            """The red dot of a Setup facility: the same count over every place its values sit."""
+
+            seen: set[tuple[str, int]] = set()
+            for target, found in rows.items():
+                if target != cl.BLOCK_SUMMARY:
+                    for row, doc, slot in found:
+                        if row["facility_id"] == anchor and doc.document_id in from_requests:
+                            seen |= {(doc.document_id, i) for i in slot.records}
+            return sum(cl.tally([by_id[d].records[i]])["to_review"] for d, i in seen)
+
+        summary_superseded = superseded_rows.get(cl.BLOCK_SUMMARY, [])
+        for row in summary_superseded:
+            row["folder_id"] = cl.document_folder((decisions or {}).get(row["document_id"]), folder_ids)
+        supporting_targets = [*(ln.key for ln in shown_lines), *cl.GENERAL_TARGETS, cl.SUPPORTING_UNASSIGNED,
+                              cl.CLIENT_UPLOADS]
+        return {
+            "blocks": {
+                "summary": summary, "summary_counts": counts_of([cl.BLOCK_SUMMARY]),
+                "summary_pendingFromRequests": 0,  # reference only: no values to accept
+                "summary_superseded": summary_superseded,
+                "summary_folders": [{"folder_id": f["id"], "name": f["name"],
+                                     "documents": sum(1 for r in summary if r["folder_id"] == f["id"])}
+                                    for f in folders],
+                "unassigned": documents(cl.BLOCK_UNASSIGNED), "unassigned_counts": counts_of([cl.BLOCK_UNASSIGNED]),
+                "unassigned_pendingFromRequests": pending_of([cl.BLOCK_UNASSIGNED]),
+                "unassigned_superseded": superseded_rows.get(cl.BLOCK_UNASSIGNED, []),
+                "supporting": {"scopes": scopes, "unassigned": documents(cl.SUPPORTING_UNASSIGNED),
+                               "unassigned_counts": counts_of([cl.SUPPORTING_UNASSIGNED]),
+                               "unassigned_pendingFromRequests": pending_of([cl.SUPPORTING_UNASSIGNED]),
+                               "unassigned_superseded": superseded_rows.get(cl.SUPPORTING_UNASSIGNED, []),
+                               # BE-8: "Uploaded by client": a fixed folder like General; what the client uploads
+                               # through the portal is filed here and feeds no calculation until it is moved.
+                               "client_uploads": {"key": cl.CLIENT_UPLOADS, "label": cl.CLIENT_UPLOADS_LABEL,
+                                                  "kind": "client_uploads", "feedsCalculation": False,
+                                                  "counts": counts_of([cl.CLIENT_UPLOADS]),
+                                                  "pendingFromRequests": pending_of([cl.CLIENT_UPLOADS]),
+                                                  "documents": documents(cl.CLIENT_UPLOADS),
+                                                  "supersededDocuments": superseded_rows.get(cl.CLIENT_UPLOADS, [])},
+                               "pendingFromRequests": pending_of(supporting_targets)},
+            },
+            "facilities": [{"facility_id": cl.facility_anchor_id(f), "name": f.get("name"),
+                            "address": f.get("address"),
+                            "pendingFromRequests": pending_at(cl.facility_anchor_id(f))}
+                           for f in loaded.facilities],
+            "lines": [line_dict(line) for line in shown_lines],
+            # the ids a client uses to create a mobile line (anchor_kind "vehicle_group"), built here
+            "vehicle_groups": [{"anchor_id": anchor_id, "label": cl.vehicle_group_label(group),
+                                "fuel": group.get("fuel")}
+                               for anchor_id, group in cl.vehicle_group_anchors(loaded.vehicle_groups)],
+            "anchors_for_contractual": cl.COMPANY_ANCHOR,  # contractual lines: anchor_kind "company"
+            "set_aside": loaded.set_aside,
+        }
+
+    @staticmethod
+    def _suggestion(doc: DocState, setup_names: dict[str, str],
+                    decisions: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
+        """Claude's facility suggestion for this document, while it awaits a decision: the bill is unplaced, the
+        reviewer has not chosen a facility for it, and the suggested facility is still in Setup."""
+
+        found = doc.facility_suggestion
+        decided = (decisions.get(doc.document_id) or {}).get("facilityId")
+        # a decision whose facility has left Setup places nothing: the suggestion shows again
+        if not isinstance(found, dict) or (decided and str(decided) in setup_names):
+            return None
+        if any(norm_text(r.for_placement("facility_name")) or norm_text(r.for_placement("service_address"))
+               for r in doc.records):
+            return None  # the bill names a place (Setup does not have it): that is the reviewer's choice, not Claude's
+        facility_id = str(found.get("facility_id") or "")
+        name = setup_names.get(facility_id)
+        quote = str(found.get("quote") or "").strip()
+        if not name or not quote:
+            return None
+        page = found.get("page_number")
+        where = "the file name" if found.get("source") == "file_name" else (f"page {page}" if page else "the text")
+        return {"facility_id": facility_id, "facility_name": name, "quote": quote, "where": where,
+                "label": "Suggested by Sustentra's AI",
+                "explanation": ai_facility.explanation(found, name, str(doc.document.get("file_name") or ""),
+                                                       doc.document_id)}
+
+    def _row(self, doc: DocState, slot: cl.Slot, lines: dict[str, cl.CalculationLine],
+             facility_names: dict[str, str], setup_names: dict[str, str] | None = None,
+             decisions: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
+        records = [doc.records[i] for i in sorted(slot.records)]
+        periods = [cl.record_period(r) for r in records]
+        starts = [p[0] for p in periods if p[0]]
+        ends = [p[1] for p in periods if p[1]]
+        line = lines.get(slot.target)
+        facility_id = line.facility_id if line else None
+        if facility_id is None:  # blocks and unassigned: the Setup facility of the shown records, if any
+            facility_id = next((doc.facility_ids[i] for i in sorted(slot.records) if doc.facility_ids[i]), None)
+        facility_name = facility_names.get(facility_id) if facility_id else None
+        if facility_id is None and records:
+            name = records[0].best("facility_name")
+            facility_name = " ".join(str(name).split()) if name else None
+        facility_note = next((doc.facility_notes[i] for i in sorted(slot.records) if doc.facility_notes[i]), None)
+        counts = (cl.tally([]) if slot.target == cl.BLOCK_SUMMARY  # reference only: no values to accept
+                  else cl.tally(records))
+        families = {cl.record_family(r.canonical_type_id) for r in records}
+        return {
+            "document_id": doc.document_id, "file_name": doc.document.get("file_name"),
+            "uploaded_by_client": bool(doc.document.get("uploaded_by_client")),  # BE-8: came through the portal
+            "period_start": min(starts).isoformat() if starts else None,
+            "period_end": max(ends).isoformat() if ends else None,
+            "facility_id": facility_id, "facility_name": facility_name,
+            "facility_note": facility_note if facility_id is None else None,
+            "facility_suggestion": (self._suggestion(doc, setup_names or {}, decisions or {})
+                                    if facility_id is None and not facility_note else None),
+            "processing_status": doc.document.get("processing_status"),
+            "detected_type": cl.type_name(doc.canonical_type_id),
+            "also_in": [s.target for s in doc.slots if s.target != slot.target and s.target in lines],
+            "values": counts["values"], "accepted": counts["accepted"], "flags": list(slot.flags),
+            # the calculation these values feed (None when mixed, or when none reads them): a move
+            # onto a line of another family would leave them not placed
+            "value_family": families.pop() if len(families) == 1 else None,
+            # what the UI sends as a move's "from" to move this row
+            "placement_from": slot.target,
+            # a re-read this document's move asked for that has not finished (or failed): its values do not count
+            "reread": self._reread_of(doc, decisions),
+            # values here still waiting for a decision, and where the document came from when it was saved or
+            # replaced from a request reply's file (null otherwise): "New from request · Saved by Claire Q. · ..."
+            "valuesToAccept": counts["to_review"],
+            "fromRequest": self._from_request(doc.document_id, decisions),
+        }
+
+    @staticmethod
+    def _from_request(document_id: str, decisions: dict[str, dict[str, Any]] | None) -> dict[str, Any] | None:
+        found = request_origin.origin_of((decisions or {}).get(document_id))
+        if found is None:
+            return None
+        return {"by": found.get("saved_by_name"), "at": found["saved_at"], "action": found["action"],
+                "askId": found["ask_id"], "replyId": found["reply_id"], "fileId": found["file_id"],
+                "replacedDocumentId": found.get("replaced_document_id")}
+
+    def _superseded_rows(self, loaded: Loaded, decisions: dict[str, dict[str, Any]],
+                         facility_names: dict[str, str], facility_id: str | None) -> dict[str, list[dict[str, Any]]]:
+        """The documents a newer one supersedes, kept on record where they sat: ``target -> rows``. They are on no
+        line and count in nothing (``set_aside``); the page shows them struck through, "Superseded · kept on record".
+        A row is shaped like a document row, with ``superseded`` true and ``supersededBy``."""
+
+        replaced_by = superseded_by(decisions)
+        reasons = {e["document_id"]: e["reason"] for e in loaded.set_aside}
+        names = {d.document_id: d.document.get("file_name") for d in [*loaded.docs, *loaded.aside]}
+        known = {line.key for line in loaded.lines}
+        lines = {line.key: line for line in loaded.lines}
+        out: dict[str, list[dict[str, Any]]] = {}
+        for doc in loaded.aside:
+            new_id = replaced_by.get(doc.document_id)
+            if new_id is None or reasons.get(doc.document_id) != "superseded":
+                continue
+            chain = (decisions.get(doc.document_id) or {}).get("placements")
+            slots = cl.merge_slots([cl.resolve_target(s, known)
+                                    for s in cl.apply_placements(doc.default_slots, chain, known)])
+            for slot in slots:
+                records = [doc.records[i] for i in sorted(slot.records) if i < len(doc.records)]
+                periods = [cl.record_period(r) for r in records]
+                starts, ends = [p[0] for p in periods if p[0]], [p[1] for p in periods if p[1]]
+                line = lines.get(slot.target)
+                anchor = line.facility_id if line else None
+                if facility_id is not None and anchor != facility_id:
+                    continue
+                name = records[0].best("facility_name") if records else None
+                counts = cl.tally([]) if slot.target == cl.BLOCK_SUMMARY else cl.tally(records)
+                out.setdefault(slot.target, []).append({
+                    "document_id": doc.document_id, "file_name": doc.document.get("file_name"),
+                    "period_start": min(starts).isoformat() if starts else None,
+                    "period_end": max(ends).isoformat() if ends else None,
+                    "facility_id": anchor,
+                    "facility_name": facility_names.get(anchor) if anchor else (" ".join(str(name).split()) if name else None),
+                    "processing_status": doc.document.get("processing_status"),
+                    "detected_type": cl.type_name(doc.canonical_type_id),
+                    "values": counts["values"], "accepted": counts["accepted"],
+                    "placement_from": slot.target,
+                    "superseded": True,
+                    "supersededBy": {"document_id": new_id, "file_name": names.get(new_id)},
+                    "fromRequest": self._from_request(doc.document_id, decisions),
+                })
+        for found in out.values():
+            found.sort(key=lambda r: (r["period_start"] or "9999", str(r["file_name"] or "")))
+        return out
+
+    @staticmethod
+    def _reread_of(doc: DocState, decisions: dict[str, dict[str, Any]] | None) -> dict[str, Any] | None:
+        pending = cl.reread_pending((decisions or {}).get(doc.document_id), doc.canonical_type_id)
+        if pending is None:
+            return None
+        error = pending.get("error")
+        return {"canonical_type_id": pending["canonical_type_id"], "type_name": pending.get("type_name"),
+                "status": "failed" if error else "pending", "error": error or None}
+
+    # ------------------------------------------------------------------------------------
+    def schedule(self, engagement: dict[str, Any], can_see: Callable[[dict], bool], key: str,
+                 decisions: dict[str, dict[str, Any]] | None = None,
+                 name_of: Callable[[str], str] = lambda login: login,
+                 line_decisions: list[dict[str, Any]] | None = None, loaded: Loaded | None = None,
+                 recalculation: dict[str, Any] | None = None) -> dict[str, Any] | None:
+        """The line's schedule, or None when the engagement has no such line. ``line_decisions``: the reviewer's
+        decisions on the calculation lines, so its recalculation is the very one Results runs. ``loaded`` and
+        ``recalculation``: the results of ``load`` and of that recalculation for these same inputs, when the caller
+        kept them (they are only read here); otherwise both are worked out."""
+
+        loaded = loaded or self.load(engagement, can_see, decisions)
+        line = next((ln for ln in loaded.lines if ln.key == key), None)
+        if line is None:
+            return None
+        # The recalculation decides what counts: a record it lists as awaiting review does not, and
+        # the line is calculated only when the recalculation has it.
+        if recalculation is None:
+            recalculation = EngagementRecalculationService(
+                self._upload, self._pipeline, self._reviews, self._reference).recalculate(
+                    engagement, can_see, decisions, line_decisions=line_decisions)
+        waiting_by_record = {(str(a["document_id"]), str(a["record"])): list(a["fields"])
+                             for a in recalculation["awaiting_review"]}
+        calculated = key in {str(ln["key"]) for ln in recalculation["calculation_lines"]}
+        on_line = [(doc, [doc.records[i] for i in sorted(slot.records)])
+                   for doc in loaded.docs for slot in doc.slots if slot.target == key
+                   and cl.reread_pending((decisions or {}).get(doc.document_id), doc.canonical_type_id) is None]
+        values: list[dict[str, Any]] = []
+        rows: list[dict[str, Any]] = []
+        covered: list[cl.Covered] = []
+        history: list[dict[str, Any]] = []
+        for doc, records in on_line:
+            for record in records:
+                name = cl.quantity_field(record)
+                item = record.fields.get(name) if name else None
+                start, end = cl.record_period(record)
+                open_fields = [f for f in waiting_by_record.get((doc.document_id, record.label), []) if f != name]
+
+                def label_of(f: str) -> str:
+                    return FIELD_LABELS.get(f, f.replace("_", " ").capitalize())
+
+                rejected = [label_of(f) for f in open_fields if f in record.fields and record.fields[f].status == "rejected"]
+                waiting = [label_of(f) for f in open_fields if label_of(f) not in rejected]
+                if item is None:
+                    rows.append(self._row_of(doc, record, None, None, None, (start, end), name_of, [], [], line))
+                    continue
+                thermal = record.canonical_type_id == THERMAL
+                unit_text = item.unit or record.best("activity_unit")
+                unit = (fuel_units.canonical_unit(str(unit_text), thermal) or str(unit_text)) if unit_text else None
+                shown = item.value if item.status in REVIEWED else item.extracted
+                reviewed = item.status in REVIEWED
+                waiting, rejected = (waiting, rejected) if reviewed else ([], [])
+                held = bool(waiting or rejected)  # the recalculation does not count this record yet
+                rows.append(self._row_of(doc, record, item, shown, unit, (start, end), name_of, waiting, rejected, line))
+                covered.append(cl.Covered(start, end, to_number(shown), unit, reviewed and not held,
+                                          doc.document_id, tuple(waiting)))
+                who = name_of(item.reviewer) if item.reviewer else None
+                page = (item.source_reference or {}).get("page_number")
+                decision = item.status if item.status != "unreviewed" else "not_reviewed"
+                if held:
+                    decision = "awaiting_other_fields"
+                values.append({
+                    "service_period_start": _iso(start), "service_period_end": _iso(end),
+                    "days": (end - start).days + 1 if start and end and end >= start else None,
+                    "quantity": shown, "unit": unit, "document_id": doc.document_id,
+                    "file_name": doc.document.get("file_name"), "page": page, "candidate_id": item.candidate_id,
+                    "decided_by": who, "decided_at": _iso(item.reviewed_at), "decision": decision,
+                    "waiting_on": waiting, "rejected_fields": rejected,
+                    "_record_key": f"{doc.document_id}:{0 if record.record_index is None else record.record_index}",
+                    "date_missing": record.date_missing,  # BE-15d: a red dot, not a warning
+                })
+                history.extend(self._decision_entries(doc, record, name_of))
+        # BE-15c: a record that may be counted twice (a possible duplicate, or overlapping days) says so, with the
+        # other record and why; the flag stays until the pair is resolved. Present only on a flagged record.
+        flags = data_quality_checks.flags_by_record(recalculation.get("quality_checks") or [])
+        for entry in values:  # a value has no key of its own: only a flagged one is given its record's
+            key = entry.pop("_record_key")
+            if key in flags:
+                entry["record_key"], entry["quality"] = key, flags[key]
+        for entry in rows:
+            if entry["record_key"] in flags:
+                entry["quality"] = flags[entry["record_key"]]
+        values.sort(key=lambda v: (v["service_period_start"] or "9999", str(v["file_name"] or "")))
+        rows.sort(key=lambda r: (r["date"]["start"] or "9999", str(r["file_name"] or ""), r["record_key"]))
+        extracted = [d.extracted_at for d, _ in on_line if d.extracted_at]
+        history = self._group_bulk_accepts(history)
+        if values:
+            history.append({"action": "extracted", "actor_name": "System", "at": max(extracted) if extracted else None,
+                            "field": None, "value": None, "unit": None, "file_name": None, "page": None,
+                            "count": len(values), "documents": len(on_line)})
+        # Newest first; an entry without a time goes last.
+        history.sort(key=lambda h: h["at"] or "", reverse=True)
+        history.sort(key=lambda h: h["at"] is None)
+        history_total = len(history)
+        history = history[:HISTORY_CAP]
+        return {
+            "line": line.to_dict(),
+            "calculated": calculated,
+            # why nothing is calculated when Methodology review chose a GWP set the data cannot calculate
+            "calculation_blocked": recalculation.get("gwp_blocked"),
+            "reporting_period": {"start": _iso(loaded.period[0]), "end": _iso(loaded.period[1])},
+            "coverage": cl.month_coverage(loaded.period, covered),
+            "identifiers": self._identifiers(line, on_line),
+            "identifier_groups": self._identifier_groups(line, on_line, loaded.facilities, decisions or {},
+                                                              loaded.company),
+            "values": values,
+            "rows": rows,
+            "columns": self._columns(rows),
+            "activity_quantity_note": self._activity_note(line),
+            "history": history,
+            "history_total": history_total,
+        }
+
+    @staticmethod
+    def _row_of(doc: DocState, record: ReviewedRecord, item: Any, shown: Any, unit: str | None,
+                period: tuple[date | None, date | None], name_of: Callable[[str], str],
+                waiting: list[str], rejected: list[str], line: cl.CalculationLine) -> dict[str, Any]:
+        """One record of the line as a schedule row: every extracted value, accepted or not.
+        ``waiting`` / ``rejected``: labels of the record's other required fields the recalculation still
+        awaits, or that the reviewer rejected (only for a reviewed quantity); such a row does not count."""
+
+        start, end = period
+        reviewed = item is not None and item.status in REVIEWED
+        accepted = reviewed and not (waiting or rejected)
+        cells: dict[str, dict[str, Any]] = {}
+        for key, _, field_name in EXTRA_COLUMNS:
+            extra = record.fields.get(field_name)
+            value = (extra.value if extra.status in REVIEWED else extra.extracted) if extra is not None else None
+            if extra is not None and value not in (None, ""):
+                cells[key] = {"value": value, "unit": extra.unit, **EvidenceTreeService._source(extra)}
+        index = record.record_index
+        return {
+            "record_key": f"{doc.document_id}:{0 if index is None else index}", "record_index": index,
+            "accepted": accepted,
+            # BE-15d: no accepted or present date. A red dot, never a warning; it holds nothing back from counting
+            # (TODO(BE-11k): the calculation-line records carry the same name).
+            "date_missing": record.date_missing,
+            "decision": ("awaiting_other_fields" if waiting or rejected else
+                         "not_reviewed" if item is None or item.status == "unreviewed" else item.status),
+            "waiting_on": waiting, "rejected_fields": rejected,
+            # A decision made before the document was re-read no longer applies (the row is unreviewed),
+            # or an edit/reject carried over although the extracted value changed.
+            # The keys are present only when true, so a document nobody re-read answers exactly as before.
+            **({"reread_changed": True} if item is not None and item.reread_changed else {}),
+            **({"value_changed_since_review": True} if item is not None and VALUE_CHANGED in item.flags else {}),
+            "date": {"start": _iso(start), "end": _iso(end),
+                     "days": (end - start).days + 1 if start and end and end >= start else None,
+                     "label": EvidenceTreeService._date_label(line, record.canonical_type_id, start, end)},
+            "activity_quantity": {"value": shown, "unit": unit,
+                                  **(EvidenceTreeService._source(item) if item is not None else {})},
+            "cells": cells,
+            "saved_by": ({"name": name_of(item.reviewer), "at": _iso(item.reviewed_at)}
+                         if reviewed and item.reviewer else None),
+            "document_id": doc.document_id, "file_name": doc.document.get("file_name"),
+            "page": (item.source_reference or {}).get("page_number") if item is not None else None,
+            "candidate_id": item.candidate_id if item is not None else None,
+        }
+
+    @staticmethod
+    def _columns(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        columns = [{"key": "date", "label": "Date", "unit_in_cells": True},
+                   {"key": "activity_quantity", "label": "Activity quantity", "unit_in_cells": True}]
+        columns.extend({"key": key, "label": label, "unit_in_cells": True}
+                       for key, label, _ in EXTRA_COLUMNS if any(key in row["cells"] for row in rows))
+        return columns
+
+    @staticmethod
+    def _source(item: Any) -> dict[str, Any]:
+        """Where one value was read, so the page can open the document at it: the candidate, and the
+        page (a PDF or image) or the sheet and cell (a workbook or CSV). Missing parts are None."""
+
+        ref = item.source_reference or {}
+        page = ref.get("page_number")
+        return {"candidate_id": item.candidate_id, "page": page if isinstance(page, int) and page > 0 else None,
+                "sheet": ref.get("sheet_name") or None, "cell": ref.get("cell_or_range") or None}
+
+    @staticmethod
+    def _text(value: Any) -> str | None:
+        if value is None or value == "":
+            return None
+        return str(int(value)) if isinstance(value, float) and value.is_integer() else str(value)
+
+    @classmethod
+    def _decision_entries(cls, doc: DocState, record: ReviewedRecord,
+                          name_of: Callable[[str], str]) -> list[dict[str, Any]]:
+        """Every decision on every field of one record, as history entries (who, when, what, where)."""
+
+        out: list[dict[str, Any]] = []
+        for field_name, item in record.fields.items():
+            past = item.history or ([{"decision": item.status, "reviewer_id": item.reviewer,
+                                      "reviewed_at": item.reviewed_at, "reviewed_value": item.value,
+                                      "reviewed_unit": item.unit}] if item.status in ACTIONS else [])
+            page = (item.source_reference or {}).get("page_number")
+            for entry in past:
+                decision = str(entry.get("decision"))
+                action = ACTIONS.get(decision)
+                if action is None:
+                    continue
+                snapshot = entry.get("candidate_snapshot") or {}
+                found = snapshot.get("normalized_value") if snapshot else item.extracted
+                if decision in REVIEWED:
+                    value, unit = entry.get("reviewed_value"), entry.get("reviewed_unit") or item.unit
+                    if decision == "edited" and snapshot and found in (None, "") \
+                            and AI_SUGGESTED not in (snapshot.get("validation_flags") or []):
+                        action = "added"  # the extractor found nothing; the reviewer keyed the value
+                else:
+                    value, unit = found, snapshot.get("unit") or item.unit
+                login = entry.get("reviewer_id")
+                out.append({
+                    **({"superseded_by_reread": True} if entry.get("superseded_by_reread") else {}),
+                    "action": action, "actor_name": name_of(str(login)) if login else None,
+                    "at": _iso(entry.get("reviewed_at")),
+                    "field": HISTORY_FIELD_LABELS.get(field_name, field_name.replace("_", " ").capitalize()),
+                    "value": cls._text(value), "unit": unit, "file_name": doc.document.get("file_name"), "page": page,
+                    "count": 1, "_field_key": (doc.document_id, record.label, field_name), "_login": login})
+        return out
+
+    @staticmethod
+    def _group_bulk_accepts(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Accepts by one person within one minute, on different values, become one entry:
+        "K. Lee accepted 9 values". The same value accepted twice is never folded together."""
+
+        groups: dict[tuple[Any, str], list[dict[str, Any]]] = {}
+        for entry in entries:
+            if entry["action"] == "accepted" and entry["at"] and entry["_login"] \
+                    and not entry.get("superseded_by_reread"):
+                groups.setdefault((entry["_login"], entry["at"][:16]), []).append(entry)
+        folded: set[int] = set()
+        out: list[dict[str, Any]] = []
+        for members in groups.values():
+            keys = [m["_field_key"] for m in members]
+            if len(members) > 1 and len(set(keys)) == len(keys):
+                folded.update(id(m) for m in members)
+                latest = max(members, key=lambda m: m["at"])
+                out.append({**latest, "field": None, "value": None, "unit": None, "file_name": None, "page": None,
+                            "count": len(members)})
+        out.extend(e for e in entries if id(e) not in folded)
+        for entry in out:
+            entry.pop("_field_key", None)
+            entry.pop("_login", None)
+        return out
+
+    @staticmethod
+    def _date_label(line: cl.CalculationLine, canonical_type_id: str | None, start: date | None,
+                    end: date | None) -> str:
+        """What the row's date is called: a bill's service period, a statement's period, a service visit's
+        date, or the single date of a fuel purchase or delivery."""
+
+        spans = start is not None and end is not None and start != end
+        label = cl.date_label(canonical_type_id)
+        if canonical_type_id == cl.MOBILE:
+            return "Statement period" if spans else "Transaction date"
+        if label == "Service period" and not spans and line.category == "stationary" and line.level2 != "natural-gas":
+            return "Delivery date"
+        return label
+
+    @staticmethod
+    def _activity_note(line: cl.CalculationLine) -> str | None:
+        if line.category == "purchased_energy":
+            what: str | None = ("energy quantity purchased" if line.level2 in THERMAL_LEVEL2
+                                else "electricity quantity purchased / consumed")
+        else:
+            what = ACTIVITY_NOTES.get(line.category)
+        return f"Activity quantity: {what}" if what else None
+
+    @staticmethod
+    def _is_utility_line(line: cl.CalculationLine) -> bool:
+        return line.category == "purchased_energy" or (line.category == "stationary" and line.level2 == "natural-gas")
+
+    @classmethod
+    def _identifier_defs(cls, line: cl.CalculationLine) -> list[tuple[str, str]]:
+        utility = cls._is_utility_line(line)
+        return [(label, name) for label, name in IDENTIFIERS if utility or name not in UTILITY_ONLY]
+
+    @staticmethod
+    def _spelling(raw: Any) -> tuple[str, str]:
+        """(display, comparison key) of an identifier: whitespace collapsed; the key is NFKC, case-folded and whitespace-collapsed."""
+
+        text = " ".join(str(raw).split()) if raw not in (None, "") else ""
+        return text, " ".join(unicodedata.normalize("NFKC", text).casefold().split())
+
+    @classmethod
+    def _identifier_groups(cls, line: cl.CalculationLine, on_line: list[tuple[DocState, list[ReviewedRecord]]],
+                           facilities: list[dict[str, Any]],
+                           decisions: dict[str, dict[str, Any]], company: str | None = None) -> list[dict[str, Any]]:
+        """Each identifier that applies to the line, with its documents grouped by value, and the documents without it."""
+
+        out: list[dict[str, Any]] = []
+        for label, field_name in cls._identifier_defs(line):
+            is_facility = field_name == "facility_name"
+            groups: dict[str, dict[str, dict[str, Any]]] = {}
+            shown: dict[str, str] = {}  # comparison key -> the first spelling seen
+            for doc, records in on_line:
+                for record in records:
+                    how: str | None = None
+                    if is_facility:
+                        found = cl.facility_match(facilities, decisions, doc.document_id, record, company)
+                        reads = [(str(found[0].get("name")), False)] if found else []
+                        how = found[1] if found else None
+                    else:
+                        reads = record.identifiers(field_name)
+                    for raw, by_claude in reads:
+                        text, norm = cls._spelling(raw)
+                        if not text:
+                            continue
+                        shown.setdefault(norm, text)
+                        entry = groups.setdefault(norm, {}).setdefault(
+                            doc.document_id, {"document_id": doc.document_id, "file_name": doc.document.get("file_name")})
+                        if is_facility:
+                            entry["matched_by"] = how
+                        else:
+                            # A document counts once; a value a rule also read is not marked as Claude's.
+                            entry["read_by_claude"] = by_claude and entry.get("read_by_claude", True)
+            with_value = {d for docs in groups.values() for d in docs}
+            item: dict[str, Any] = {
+                "label": label,
+                "values": [{"value": shown[norm], "documents": sorted(docs.values(), key=lambda d: str(d["file_name"]))}
+                           for norm, docs in sorted(groups.items())],
+                "not_found": [{"document_id": d.document_id, "file_name": d.document.get("file_name")}
+                              for d, _ in on_line if d.document_id not in with_value],
+                "documents_with": len(with_value), "documents_total": len(on_line),
+            }
+            if is_facility:
+                item["matched_by"] = sorted({str(d["matched_by"]) for g in groups.values() for d in g.values()})
+            out.append(item)
+        return out
+
+    @classmethod
+    def _identifiers(cls, line: cl.CalculationLine,
+                     on_line: list[tuple[DocState, list[ReviewedRecord]]]) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        for label, field_name in cls._identifier_defs(line):
+            found: dict[str, set[str]] = {}
+            shown: dict[str, str] = {}
+            for doc, records in on_line:
+                for record in records:
+                    for raw, _ in record.identifiers(field_name):
+                        text, norm = cls._spelling(raw)
+                        if text:
+                            shown.setdefault(norm, text)
+                            found.setdefault(norm, set()).add(doc.document_id)
+            out.extend({"label": label, "value": shown[norm], "documents_with": len(ids), "documents_total": len(on_line)}
+                       for norm, ids in sorted(found.items()))
+        return out

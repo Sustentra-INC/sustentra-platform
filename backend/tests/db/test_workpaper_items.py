@@ -95,3 +95,39 @@ def test_asks_are_refused_and_point_at_the_request_actions() -> None:
     assert rows[0]["n"] == 0
     events = asyncio.run(_admin("SELECT event_type FROM audit_logs WHERE event_type = 'workpaper_item_saved'"))
     assert events == []
+
+
+def test_a_quality_resolution_is_stored_for_the_recalculation_only() -> None:
+    """BE-15c (migration 0049): the kind exists for the resolve action; the generic screens never list or save it."""
+
+    from backend.app.core import db as core_db
+    from backend.app.services import workpaper_item_service
+    from backend.tests.db.test_engagements import APP_URL, A_MEMBER, ORG_A
+
+    engagement = create()
+    asyncio.run(_admin(
+        "INSERT INTO workpaper_items (org_id, engagement_id, kind, item_key, payload) VALUES ($1, $2, "
+        "'quality_resolution', 'abcdefabcdefabcdefab', '{\"resolution\": \"not_duplicate\"}'::jsonb)",
+        ORG_A, __import__("uuid").UUID(engagement["id"])))
+    save(engagement["id"], "finding", "finding-1", FINDING)
+    assert [i["kind"] for i in items(engagement["id"]).json()["items"]] == ["finding"]  # not in the generic list
+    assert items(engagement["id"], kind="quality_resolution").status_code == 422
+    assert save(engagement["id"], "quality_resolution", "abcdefabcdefabcdefab", {"resolution": "x"}).status_code == 422
+
+    async def read_and_replace() -> tuple[list[str], str]:
+        engine = core_db.create_engine(APP_URL or "", pool_size=1, max_overflow=0)
+        try:
+            sessionmaker = core_db.build_sessionmaker(engine)
+            async with sessionmaker() as session, session.begin():
+                await core_db.set_tenant(session, ORG_A)  # as the API does
+                found = await workpaper_item_service.list_items(session, __import__("uuid").UUID(engagement["id"]),
+                                                                "quality_resolution")
+                saved = await workpaper_item_service.save_item(
+                    session, org_id=ORG_A, engagement_id=__import__("uuid").UUID(engagement["id"]),
+                    kind="quality_resolution", item_key="abcdefabcdefabcdefab",
+                    payload={"resolution": "separate_meters"}, user_id=A_MEMBER)
+                return [r["item_key"] for r in found], saved["payload"]["resolution"]
+        finally:
+            await engine.dispose()
+
+    assert asyncio.run(read_and_replace()) == (["abcdefabcdefabcdefab"], "separate_meters")

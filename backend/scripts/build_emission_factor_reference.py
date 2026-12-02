@@ -6,10 +6,13 @@ EPA table number and the workbook row it came from, so a calculation step can ci
 exactly where its factor was read.
 
 Usage:
-    python backend/scripts/build_emission_factor_reference.py [path/to/hub.xlsx] [out.json]
+    python backend/scripts/build_emission_factor_reference.py [path/to/hub.xlsx] [out.json] [2025|2024]
 
 Defaults: reference-data/emission-factors/source/ghg-emission-factors-hub-2025.xlsx
        -> reference-data/emission-factors/epa_ghg_emission_factors_hub_2025.json
+Hub 2024: python backend/scripts/build_emission_factor_reference.py \
+    reference-data/emission-factors/source/ghg-emission-factors-hub-2024.xlsx \
+    reference-data/emission-factors/epa_ghg_emission_factors_hub_2024.json 2024
 """
 
 from __future__ import annotations
@@ -31,14 +34,19 @@ SHEET = "Emission Factors Hub"
 Row = tuple[int, list[Any]]  # (1-based workbook row, non-empty cells in order)
 
 
-def _cells(raw: tuple[Any, ...]) -> list[Any]:
+def _cells(raw: tuple[Any, ...], zero_text: bool = False) -> list[Any]:
+    """Non-empty cells of a row. With ``zero_text`` a cell holding the text "0" (the Hub 2024 workbook
+    stores a few zero factors that way) is read as the number 0."""
+
     out: list[Any] = []
     for cell in raw:
         if cell is None:
             continue
         if isinstance(cell, str):
             text = " ".join(cell.split())
-            if text:
+            if zero_text and text == "0":
+                out.append(0)
+            elif text:
                 out.append(text)
         else:
             out.append(cell)
@@ -239,13 +247,24 @@ def gwp_blends(rows: list[Row]) -> list[dict[str, Any]]:
     return out
 
 
-def build(source: Path) -> dict[str, Any]:
+# Per edition: the dataset name and the eGRID vintage printed on the units line. Hub 2025 stays
+# byte-identical to the committed JSON; Hub 2024 is the edition EPA posted before it.
+EDITIONS: dict[str, dict[str, Any]] = {
+    "2025": {"dataset": "EPA GHG Emission Factors Hub 2025", "egrid": "eGRID2023", "zero_text": False},
+    "2024": {"dataset": "EPA GHG Emission Factors Hub 2024", "egrid": "eGRID2022", "zero_text": True},
+}
+
+
+def build(source: Path, edition: str = "2025") -> dict[str, Any]:
+    cfg = EDITIONS[edition]
     ws = openpyxl.load_workbook(source, data_only=True, read_only=True)[SHEET]
-    rows: list[Row] = [(i, _cells(raw)) for i, raw in enumerate(ws.iter_rows(values_only=True), start=1)]
+    rows: list[Row] = [
+        (i, _cells(raw, cfg["zero_text"])) for i, raw in enumerate(ws.iter_rows(values_only=True), start=1)
+    ]
     gwp_values = gwp(rows)
     by_formula = {g["formula"]: g["gwp_100yr"] for g in gwp_values}
     return {
-        "dataset": "EPA GHG Emission Factors Hub 2025",
+        "dataset": cfg["dataset"],
         "source_file": source.name,
         "source_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
         "sheet": SHEET,
@@ -255,7 +274,7 @@ def build(source: Path) -> dict[str, Any]:
             "mobile_co2": "kg CO2 per unit (unit given per row)",
             "mobile_on_road": "g per vehicle-mile",
             "mobile_non_road": "g per gallon",
-            "electricity": "lb per MWh (eGRID2023 subregion output rates)",
+            "electricity": f"lb per MWh ({cfg['egrid']} subregion output rates)",
             "steam_heat": "kg CO2 / g CH4 / g N2O per mmBtu",
         },
         "stationary_combustion": stationary(rows),
@@ -273,7 +292,8 @@ def build(source: Path) -> dict[str, Any]:
 def main(argv: list[str]) -> int:
     source = Path(argv[1]) if len(argv) > 1 else DEFAULT_SOURCE
     out = Path(argv[2]) if len(argv) > 2 else DEFAULT_OUT
-    data = build(source)
+    edition = argv[3] if len(argv) > 3 else "2025"
+    data = build(source, edition)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     counts = {k: len(v) for k, v in data.items() if isinstance(v, list)}

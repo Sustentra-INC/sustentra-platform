@@ -2,9 +2,10 @@
 
 import { useState } from "react";
 
-import { leftOutMessage, type Recalculation, type RecalculationReference } from "../api/recalculation";
+import { gwpLabel, leftOutMessage, reportedSourceWords, type Recalculation, type RecalculationReference, type ReportedSource } from "../api/recalculation";
 import type { RecalculationCertificate, RecalculationSettings } from "../types";
-import { draftProblem, draftsFrom, settingsFrom, VehicleGroupsFieldset, type VehicleGroupDraft } from "./VehicleGroupsFieldset";
+import { Dropdown } from "./Dropdown";
+import { draftProblem, draftsFrom, settingsFrom, VehicleGroupsFieldset, withSavedIds, type VehicleGroupDraft } from "./VehicleGroupsFieldset";
 
 /** Btu per lb as typed: suppliers write "1,194". */
 const steamNumber = (text: string) => Number(text.replace(/,/g, "").trim());
@@ -37,14 +38,34 @@ export function RecalculationInputs({
   const [certificateText, setCertificateText] = useState<{ label: string; mwh: string }[]>(() =>
     (settings.certificates ?? []).map((c) => ({ label: c.label, mwh: String(c.mwh) }))
   );
-  const [vehicleDrafts, setVehicleDrafts] = useState<VehicleGroupDraft[]>(() => draftsFrom(settings.vehicle_groups));
+  const [typedVehicles, setVehicleDrafts] = useState<VehicleGroupDraft[]>(() => draftsFrom(settings.vehicle_groups));
+  // Groups added here have no id until the save answers: show them with the id the server gave.
+  const [removedVehicles, setRemovedVehicles] = useState<string[]>([]);
+  const vehicleDrafts = withSavedIds(typedVehicles, settings.vehicle_groups, removedVehicles);
+  function changeVehicles(next: VehicleGroupDraft[]) {
+    const kept = new Set(next.map((d) => d.groupId));
+    const gone = vehicleDrafts.map((d) => d.groupId).filter((id): id is string => Boolean(id) && !kept.has(id));
+    if (gone.length) setRemovedVehicles((current) => [...current, ...gone]);
+    setVehicleDrafts(next);
+  }
+  // A refrigerant GWP belongs to the set it was entered under; a plain number (saved without a set) belongs to
+  // none and is asked about again. Only entries of the set the refrigerants use show here; the others stay as entered.
+  const activeSet = result.gwp_refrigerant_set ?? result.gwp_set;
+  const entryOf = (v: number | { value: number; gwp_set: string }) =>
+    typeof v === "number" ? { value: v, gwp_set: "" } : v;
   const [gwpText, setGwpText] = useState<Record<string, string>>(() =>
-    Object.fromEntries(Object.entries(settings.refrigerant_gwps ?? {}).map(([gas, value]) => [gas, String(value)]))
+    Object.fromEntries(
+      Object.entries(settings.refrigerant_gwps ?? {})
+        .map(([gas, v]) => [gas, entryOf(v)] as const)
+        .filter(([, e]) => e.gwp_set === activeSet)
+        .map(([gas, e]) => [gas, String(e.value)])
+    )
   );
   const [steamText, setSteamText] = useState<Record<string, string>>(() =>
     Object.fromEntries(Object.entries(settings.steam_heat_content ?? {}).map(([site, value]) => [site, String(value)]))
   );
-  const asks = result.needs_input;
+  // A calculation_lines item has no key or message: the questions below are the keyed ones.
+  const asks = result.needs_input.map((a) => ({ ...a, key: a.key ?? "", message: a.message ?? (a.kind === "calculation_lines" ? "The per-line calculations could not be built. The totals are not affected." : "") }));
   const [open, setOpen] = useState(asks.length > 0);
 
   const facilities = Array.from(
@@ -85,8 +106,15 @@ export function RecalculationInputs({
       label: c.label.trim(),
       mwh: Number(c.mwh),
     }));
-    const refrigerant_gwps: Record<string, number> = {};
-    for (const [gas, text] of Object.entries(gwpText)) if (text.trim()) refrigerant_gwps[gas] = Number(text);
+    const refrigerant_gwps: Record<string, number | { value: number; gwp_set: string }> = {};
+    for (const [gas, v] of Object.entries(settings.refrigerant_gwps ?? {})) {
+      const entry = entryOf(v);
+      if (entry.gwp_set !== activeSet) refrigerant_gwps[gas] = v; // another set's, or one saved without a set, stays as entered
+    }
+    for (const [gas, text] of Object.entries(gwpText)) {
+      if (text.trim() && activeSet) refrigerant_gwps[gas] = { value: Number(text), gwp_set: activeSet };
+      else delete refrigerant_gwps[gas];
+    }
     const steam_heat_content: Record<string, number> = {};
     for (const [site, text] of Object.entries(steamText)) if (text.trim()) steam_heat_content[site] = steamNumber(text);
     onSave({
@@ -117,13 +145,13 @@ export function RecalculationInputs({
       <button className="s1-rc__head" type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
         <span className="s1-rc__title">Recalculation inputs</span>
         <span className={`s1-state s1-state--${asks.length ? "open" : "resolved"}`}>
-          {asks.length ? `${asks.length} needed` : "Complete"}
+          {asks.length ? `${asks.length} needed` : "Inputs entered"}
         </span>
         {result.awaiting_review.length ? (
           <span className="s1-state s1-state--unverifiable">{result.awaiting_review.length} awaiting review</span>
         ) : null}
         <span className="s1-muted s1-rc__meta">
-          {reference.dataset} · {result.gwp_set} GWPs · ±{result.tolerance_pct}% tolerance
+          {reference.dataset} · GWP set: {gwpLabel(result)} · ±{result.tolerance_pct}% tolerance
         </span>
       </button>
 
@@ -167,14 +195,12 @@ export function RecalculationInputs({
                         {facility}
                         {ask ? <span className="s1-rc__need"> needed</span> : null}
                       </span>
-                      <select value={draft.grid_regions?.[facility] ?? ""} onChange={(e) => setRegion(facility, e.target.value)}>
-                        <option value="">Choose a subregion</option>
-                        {choices.map((r) => (
-                          <option key={r.egrid_subregion} value={r.egrid_subregion}>
-                            {r.egrid_subregion} · {r.name}
-                          </option>
-                        ))}
-                      </select>
+                      <Dropdown
+                        ariaLabel={`Grid region: ${facility}`}
+                        value={draft.grid_regions?.[facility] ?? ""}
+                        onChange={(next) => setRegion(facility, next)}
+                        options={[{ value: "", label: "Choose a subregion" }, ...choices.map((r) => ({ value: r.egrid_subregion, label: `${r.egrid_subregion} · ${r.name}` }))]}
+                      />
                       {ask ? <span className="s1-muted s1-rc__hint">{ask.message}</span> : null}
                     </label>
                   );
@@ -184,30 +210,22 @@ export function RecalculationInputs({
 
             <fieldset className="s1-rc__group">
               <legend>Method</legend>
-              <label className="s1-rc__field">
+              <p className="s1-rc__field">
                 <span>GWP set</span>
-                <select value={draft.gwp_set ?? reference.default_gwp_set} onChange={(e) => setDraft({ ...draft, gwp_set: e.target.value })}>
-                  {reference.gwp_sets.map((g) => (
-                    <option key={g} value={g}>
-                      {g === "AR5" ? "AR5 (EPA Hub, Table 11)" : `${g} (IPCC)`}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                <span>{gwpLabel(result)}. Change it in Methodology review.</span>
+              </p>
               {fuelAsks.map((a) => (
                 <label key={a.key} className="s1-rc__field">
                   <span>
                     {a.message}
                     <span className="s1-rc__need"> needed</span>
                   </span>
-                  <select value={draft.fuel_choices?.[a.key] ?? ""} onChange={(e) => setFuel(a.key, e.target.value)}>
-                    <option value="">Choose the EPA fuel</option>
-                    {(a.options ?? []).map((o) => (
-                      <option key={o} value={o}>
-                        {o}
-                      </option>
-                    ))}
-                  </select>
+                  <Dropdown
+                    ariaLabel={a.message}
+                    value={draft.fuel_choices?.[a.key] ?? ""}
+                    onChange={(next) => setFuel(a.key, next)}
+                    options={[{ value: "", label: "Choose the EPA fuel" }, ...(a.options ?? []).map((o) => ({ value: o, label: o }))]}
+                  />
                 </label>
               ))}
               {Object.entries(draft.fuel_choices ?? {})
@@ -225,7 +243,7 @@ export function RecalculationInputs({
 
             {gases.length ? (
               <fieldset className="s1-rc__group">
-                <legend>Refrigerant GWP (not in the EPA Hub)</legend>
+                <legend>Refrigerant GWP (not in the reference data for {gwpLabel(result)})</legend>
                 {gases.map((gas) => {
                   const ask = gwpAsks.find((a) => a.key === gas);
                   return (
@@ -235,8 +253,9 @@ export function RecalculationInputs({
                         {ask ? <span className="s1-rc__need"> needed</span> : null}
                       </span>
                       <input
+                        className="s1-input"
                         inputMode="decimal"
-                        placeholder={`${result.gwp_set} 100-year GWP`}
+                        placeholder={`${activeSet ?? ""} 100-year GWP`}
                         value={gwpText[gas] ?? ""}
                         aria-invalid={badGwps.some(([key]) => key === gas)}
                         onChange={(e) => setGwpText({ ...gwpText, [gas]: e.target.value })}
@@ -260,6 +279,7 @@ export function RecalculationInputs({
                         {ask ? <span className="s1-rc__need"> needed</span> : null}
                       </span>
                       <input
+                        className="s1-input"
                         inputMode="decimal"
                         placeholder="Btu per lb, e.g. 1,194"
                         value={steamText[site] ?? ""}
@@ -280,6 +300,7 @@ export function RecalculationInputs({
               {certificateText.map((c, index) => (
                 <div key={index} className="s1-rc__cert">
                   <input
+                    className="s1-input"
                     aria-label="Certificate"
                     placeholder="e.g. REC retirement report 1"
                     value={c.label}
@@ -288,6 +309,7 @@ export function RecalculationInputs({
                     }
                   />
                   <input
+                    className="s1-input"
                     aria-label="MWh"
                     inputMode="decimal"
                     placeholder="MWh"
@@ -320,7 +342,7 @@ export function RecalculationInputs({
                 fuels={mobileFuels}
                 types={vehicleTypes}
                 asks={vehicleAsks}
-                onChange={setVehicleDrafts}
+                onChange={changeVehicles}
               />
             ) : null}
 
@@ -334,16 +356,31 @@ export function RecalculationInputs({
                     </span>
                     <span className="s1-rc__num">
                       <input
+                        className="s1-input"
                         inputMode="decimal"
                         value={reportedText[p.key] ?? ""}
+                        placeholder={result.reported_sources?.[p.key]?.used === "document" ? String(result.reported_sources[p.key].document?.value ?? "") : undefined}
                         aria-invalid={badReported.some(([key]) => key === p.key)}
                         onChange={(e) => setReportedText({ ...reportedText, [p.key]: e.target.value })}
                       />
                       <span className="s1-muted">{p.unit === "t CO2e" ? "tCO₂e" : p.unit}</span>
                     </span>
+                    <ReportedSourceNote source={result.reported_sources?.[p.key]} />
                   </label>
                 ))}
               </div>
+              {result.reported_only?.length ? (
+                <div role="note">
+                  <strong>Reported only, not compared (not recalculated)</strong>
+                  <ul>
+                    {result.reported_only.map((f) => (
+                      <li key={f.key}>
+                        {f.label}: {f.printed} <span className="s1-muted">· {reportedSourceWords(f)}{f.excluded ? ` · ${f.excluded}` : ""}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
             </fieldset>
           </div>
 
@@ -365,5 +402,31 @@ export function RecalculationInputs({
         </div>
       ) : null}
     </section>
+  );
+}
+
+/** Under a Reported row: where an accepted document figure came from, and that it differs from the typed one. */
+export function ReportedSourceNote({ source }: { source?: ReportedSource }) {
+  if (!source) return null;
+  if (source.conflict?.length) {
+    return (
+      <span className="s1-muted" role="note">
+        Two documents give different figures ({source.conflict.map((f) => `${f.printed}, ${reportedSourceWords(f)}`).join("; ")}): none is used.
+      </span>
+    );
+  }
+  const figure = source.document;
+  if (!figure) return null;
+  return (
+    <span className="s1-muted" role="note">
+      {reportedSourceWords(figure)} · {figure.printed}
+      {source.excluded
+        ? ` · ${source.excluded}${source.used === "manual" ? "; the figure entered here is used" : ""}`
+        : source.used === "manual"
+        ? source.differs
+          ? " · differs from the figure entered here, which is used"
+          : " · matches the figure entered here"
+        : " · used as reported"}
+    </span>
   );
 }

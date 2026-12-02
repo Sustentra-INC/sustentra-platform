@@ -20,11 +20,18 @@ import { BackendDashboard } from "../components/BackendDashboard";
 import { DashboardScreen } from "../components/DashboardScreen";
 import { engagementConfig } from "../fixtures/engagementConfig";
 import { coverageRules } from "../fixtures/verification/coverageRules";
-import type { EngagementConfig } from "../types";
+import { manufacturerEvidence } from "../fixtures/evidence/manufacturerEvidence";
+import type { EngagementConfig, EvidenceItem } from "../types";
 import type { Examination } from "../types/verification";
 import { dashboardFigures } from "../utils/engagementActivity";
 import { testedExaminationKeys } from "../utils/verificationTable";
 import workbookExample from "./fixtures/recalculationWorkbookExample.json";
+
+// These tests cover the coverage checks themselves: run them with coverage shown (constants/features.ts).
+vi.mock("../constants/features", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../constants/features")>()),
+  SHOW_COVERAGE: true,
+}));
 
 /** Claire's workbook example: reviewed gas and electricity bills, reported totals entered. */
 const RESULT = workbookExample as unknown as Recalculation;
@@ -76,35 +83,62 @@ const examinedAll = (result: Recalculation): Record<string, Examination> =>
     ])
   );
 
+/** The bills the workbook example's engagement has uploaded (one is enough to leave the empty state). */
+const ONE_DOCUMENT = [manufacturerEvidence[0]];
+
+/** Setup takes these data points out of scope, as `outOfScopeDataPoints` does. */
+const withoutScope = (result: Recalculation, ...keys: string[]): Recalculation => {
+  const stub = (key: string) => ({
+    ...result.comparisons[0],
+    key,
+    data_point: key,
+    reported: null,
+    recalculated: null,
+    difference: null,
+    difference_pct: null,
+  });
+  // The backend lists every data point; the older fixture lacks some, so add what is missing.
+  const have = new Set(result.comparisons.map((c) => c.key));
+  const all = [...result.comparisons, ...keys.filter((k) => !have.has(k)).map(stub)];
+  return { ...result, comparisons: all.map((c) => (keys.includes(c.key) ? { ...c, status: "not_in_scope" as const } : c)) };
+};
+/** The workbook example covers gas and electricity only: the other two sources are out of scope. */
+const GAS_AND_ELECTRICITY = (result: Recalculation) => withoutScope(result, "mobile_combustion_total", "fugitive_total");
+
 const figuresFor = (coverage: Parameters<typeof dashboardFigures>[0]["coverage"]) =>
   dashboardFigures({ evidence: [], values: [], asks: [], findings: [], coverage });
 
 const attentionRows = () =>
-  screen.getAllByRole("button").filter((b) => b.className.includes("s1-attention__item"));
+  screen.getAllByRole("button").filter((b) => b.className.includes("s1-queue__row"));
 
-const assessmentStep = () => screen.getByText("Assessment").closest("li");
+const assessmentCard = () => screen.getByRole("button", { name: /Assessment/ });
 
-/** The live dashboard, with the recalculation the backend returns, once that has landed. */
+/** The live dashboard: every §5 read answered by path (the recalculation the test gives, the documents, nothing else
+ *  waiting), once they have landed. */
 async function renderLive(
   engagement: EngagementConfig,
   result: Recalculation,
-  options: { examinations?: Record<string, Examination>; onNavigate?: (key: string) => void } = {}
+  options: { examinations?: Record<string, Examination>; onNavigate?: (key: string) => void; evidence?: EvidenceItem[] } = {}
 ) {
-  vi.mocked(api).mockResolvedValue(result);
-  const props = {
-    engagement,
-    evidence: [],
-    values: [],
-    asks: [],
-    findings: [],
-    examinations: options.examinations ?? {},
-    onNavigate: options.onNavigate,
-    onError: () => false,
-  };
+  const zero = { all: 0, draft: 0, awaiting_client: 0, awaiting_review: 0, closed: 0 };
+  vi.mocked(api).mockImplementation(((path: string) => {
+    if (path.endsWith("/recalculation")) return Promise.resolve(result);
+    if (path.endsWith("/documents"))
+      return Promise.resolve({ items: (options.evidence ?? []).map((d) => ({ document_id: d.documentId, file_name: d.filename, processing_status: "completed" })) });
+    if (path.endsWith("/processing-runs")) return Promise.resolve({ items: [] });
+    if (path.endsWith("/evidence-tree")) return Promise.resolve({ blocks: { summary: [], unassigned: [], supporting: { scopes: [], unassigned: [] } }, facilities: [], lines: [], set_aside: [] });
+    if (path.includes("/workpaper-items"))
+      return Promise.resolve({ items: Object.entries(options.examinations ?? {}).map(([dataPointId, e]) => ({ kind: "examination", payload: { ...e, dataPointId } })) });
+    if (path.includes("/requests/tree")) return Promise.resolve({ statusCounts: zero });
+    return Promise.reject(new Error(`unexpected ${path}`));
+  }) as typeof api);
+  const props = { engagement, refreshKey: "", onNavigate: options.onNavigate, onError: () => false };
   const view = render(<BackendDashboard {...props} />);
   await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
   return { ...view, props };
 }
+
+const recalculationCalls = () => vi.mocked(api).mock.calls.filter(([path]) => String(path).endsWith("/recalculation")).length;
 
 beforeEach(() => {
   vi.mocked(api).mockReset();
@@ -117,24 +151,28 @@ describe("dashboard evidence figures: live coverage", () => {
     expect(rules.find((r) => r.ruleId === "COV-GWP")?.status).toBe("inputs_present");
     expect(rules.find((r) => r.ruleId === "COV-PERIOD")?.status).toBe("inputs_missing");
 
-    // ... and neither is evidence for a data point.
-    expect(figuresFor(rules).coverage).toMatchObject({ present: 0, missing: 0 });
+    // ... and neither is evidence for a data point. With nothing uploaded, the four in-scope
+    // sources have no documents yet.
+    expect(figuresFor(rules).coverage).toMatchObject({ present: 0, missing: 4, inScope: 4 });
   });
 
-  it("reads 'Nothing uploaded yet' on a brand-new engagement, and sends the missing end date to Setup", async () => {
+  it("reads 'Not started' on a brand-new engagement, and sends the missing end date to Setup", async () => {
     const onNavigate = vi.fn();
     await renderLive(NEW_ENGAGEMENT, EMPTY, { onNavigate });
     expect(api).toHaveBeenCalledWith("/engagements/ENG-NEW/recalculation");
 
-    const meter = screen.getByRole("button", { name: /Evidence obtained/ });
-    expect(meter).toHaveTextContent("Evidence obtained0%Nothing uploaded yet");
+    const card = screen.getByRole("button", { name: /Evidence intake/ });
+    expect(card).toHaveTextContent(/Not started/);
+    expect(card).toHaveTextContent(/Upload documents to begin/);
+    expect(card).not.toHaveTextContent(/0%/);
     expect(screen.queryByText(/in-scope data points/)).toBeNull();
     expect(screen.queryByText(/of 0/)).toBeNull();
 
-    const rows = attentionRows();
-    expect(rows.map((b) => b.textContent)).toEqual(["Reporting period needs a start and an end dateSetup"]);
+    // period item is the only open item → it goes to focus card, not queue
+    expect(screen.getByText("Reporting period needs a start and an end date")).toBeInTheDocument();
+    expect(attentionRows()).toHaveLength(0);
     expect(screen.queryByText(/missing evidence/)).toBeNull();
-    fireEvent.click(rows[0]);
+    fireEvent.click(screen.getByRole("button", { name: "Open Engagement setup" }));
     expect(onNavigate).toHaveBeenCalledWith("setup");
   });
 
@@ -145,7 +183,8 @@ describe("dashboard evidence figures: live coverage", () => {
     // The recalculation already fetched still has no end date; the engagement now has one.
     rerender(<BackendDashboard {...props} engagement={{ ...NEW_ENGAGEMENT, reportingPeriod: { start: "2026-10-08", end: "2027-10-07" } }} />);
     expect(screen.queryByText(/Reporting period needs/)).toBeNull();
-    expect(api).toHaveBeenCalledTimes(1);
+    // From the engagement itself: nothing was read again for it.
+    expect(recalculationCalls()).toBe(1);
 
     // And it comes back at once if a date is cleared.
     rerender(<BackendDashboard {...props} engagement={{ ...NEW_ENGAGEMENT, reportingPeriod: { start: "", end: "2027-10-07" } }} />);
@@ -160,16 +199,18 @@ describe("dashboard evidence figures: live coverage", () => {
 
   it("falls back to documents read while no evidence check is in play", () => {
     const figures = {
-      ...figuresFor(coverageFromRecalculation(EMPTY)),
+      ...figuresFor(null),
       documents: 4,
       documentsReadable: 1,
     };
     render(<DashboardScreen engagement={NEW_ENGAGEMENT} figures={figures} />);
-    expect(screen.getByRole("button", { name: /Evidence obtained/ })).toHaveTextContent("25%1 of 4 documents read");
+    const card = screen.getByRole("button", { name: /Evidence intake/ });
+    expect(card).toHaveTextContent(/25%/);
+    expect(card).toHaveTextContent(/1 of 4 documents/);
   });
 
   it("flags a missing reported total on its own row, not as a data point missing evidence", async () => {
-    const result = withoutReported("scope1_total");
+    const result = GAS_AND_ELECTRICITY(withoutReported("scope1_total"));
     const rules = coverageFromRecalculation(result);
     expect(rules.find((r) => r.ruleId === "COV-REPORTED")).toMatchObject({
       status: "inputs_missing",
@@ -180,14 +221,14 @@ describe("dashboard evidence figures: live coverage", () => {
     expect(figuresFor(rules).coverage).toMatchObject({ present: 3, missing: 0 });
 
     const onNavigate = vi.fn();
-    await renderLive(WORKBOOK_ENGAGEMENT, result, { onNavigate });
-    expect(screen.getByText("3 of 3 in-scope data points have their evidence")).toBeInTheDocument();
+    await renderLive(WORKBOOK_ENGAGEMENT, result, { onNavigate, evidence: ONE_DOCUMENT });
+    expect(screen.getByText(/3 of 3 data points/)).toBeInTheDocument();
     expect(screen.queryByText(/missing evidence/)).toBeNull();
     expect(screen.queryByText(/Reporting period needs/)).toBeNull();
 
-    const row = attentionRows().find((b) => b.textContent?.startsWith("Reported total"));
-    expect(row).toHaveTextContent(/^Reported total not enteredResults$/);
-    fireEvent.click(row!);
+    // reported total is the only open item → focus card shows it, queue is empty
+    expect(screen.getByText("Reported total not entered")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Enter totals" }));
     expect(onNavigate).toHaveBeenCalledWith("results");
   });
 
@@ -200,16 +241,16 @@ describe("dashboard evidence figures: live coverage", () => {
   });
 
   it("keeps the Assessment step open until the reported totals are entered", async () => {
-    const missing = withoutReported("scope1_total");
-    const first = await renderLive(WORKBOOK_ENGAGEMENT, missing, { examinations: examinedAll(missing) });
-    expect(screen.getByText(/results examined/)).toHaveTextContent(/^(\d+) of \1 results examined$/);
-    expect(assessmentStep()).not.toHaveClass("s1-timeline__step--done");
+    const missing = GAS_AND_ELECTRICITY(withoutReported("scope1_total"));
+    const first = await renderLive(WORKBOOK_ENGAGEMENT, missing, { examinations: examinedAll(missing), evidence: ONE_DOCUMENT });
+    expect(assessmentCard()).toHaveTextContent(/all examined/);
+    expect(assessmentCard()).not.toHaveClass("s1-stage-card--done");
     first.unmount();
 
-    await renderLive(WORKBOOK_ENGAGEMENT, RESULT, { examinations: examinedAll(RESULT) });
+    await renderLive(WORKBOOK_ENGAGEMENT, GAS_AND_ELECTRICITY(RESULT), { examinations: examinedAll(RESULT), evidence: ONE_DOCUMENT });
     expect(missingReportedTotals(RESULT)).toEqual([]);
     expect(screen.queryByText(/Reported totals? not entered/)).toBeNull();
-    expect(assessmentStep()).toHaveClass("s1-timeline__step--done");
+    expect(assessmentCard()).toHaveClass("s1-stage-card--done");
   });
 
   it("names every method check the recalculation can produce", () => {
@@ -229,7 +270,11 @@ describe("dashboard evidence figures: demo coverage", () => {
     const count = (status: string) => coverageRules.filter((r) => r.status === status).length;
     expect(figures.coverage).toEqual({
       present: count("inputs_present"),
+      awaitingReview: 0,
+      needsChoice: 0,
       missing: count("inputs_missing"),
+      obtained: count("inputs_present"),
+      inScope: count("inputs_present") + count("inputs_missing"),
       notApplicable: count("not_applicable"),
       outOfScope: count("out_of_scope"),
     });
@@ -239,7 +284,7 @@ describe("dashboard evidence figures: demo coverage", () => {
 
     render(<DashboardScreen engagement={engagementConfig} figures={figures} />);
     const covered = count("inputs_present") + count("inputs_missing");
-    expect(screen.getByText(`${count("inputs_present")} of ${covered} in-scope data points have their evidence`)).toBeInTheDocument();
+    expect(screen.getByText(new RegExp(`${count("inputs_present")} of ${covered} data points`))).toBeInTheDocument();
     expect(screen.getByText("data points missing evidence")).toBeInTheDocument();
     expect(screen.queryByText(/Reporting period needs/)).toBeNull();
     expect(screen.queryByText(/Reported totals? not entered/)).toBeNull();

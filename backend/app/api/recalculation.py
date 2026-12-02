@@ -1,17 +1,22 @@
 """Emissions recalculation for an engagement, and the reference lists its inputs use.
 
 GET /v1/engagements/{engagement_id}/recalculation runs the recalculation on the reviewed
-evidence (see services/engagement_recalculation_service.py). Its inputs (GWP set, grid
+evidence (see services/engagement_recalculation_service.py). The GWP set is the one chosen on
+the Methodology review (services/methodology_gwp.py), not an input here. Its inputs (grid
 region per facility, fuel choices, certificates, reported totals) are saved through
 PATCH /v1/engagements/{engagement_id} under settings["recalculation"].
 """
 
 from __future__ import annotations
 
+import logging
 import re
+import uuid
+from functools import partial
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.api import documents as documents_api
@@ -19,20 +24,35 @@ from backend.app.api import reviews as reviews_api
 from backend.app.api.engagements import _visible
 from backend.app.api.s1_access import can_see, s1_reader
 from backend.app.core.auth import CurrentUser
+from backend.app.core.config import get_settings
 from backend.app.core.db import get_db_session
 from backend.app.reference import egrid_zip
 from backend.app.reference.emission_factor_loader import (
     DEFAULT_GWP_SET,
     GWP_SETS,
     default_emission_factor_reference,
+    emission_factor_sources,
 )
-from backend.app.services import emissions_rollup, workpaper_export_service, workpaper_item_service
+from backend.app.services import calc_line_review, comment_service, emissions_rollup, evidence_cache, methodology_gwp
+from backend.app.services import workpaper_export_service
+from backend.app.services import workpaper_item_service
+from backend.app.services import workpaper_copy_service
 from backend.app.services.audit_log import write_audit_event
 from backend.app.services.engagement_recalculation_service import (
     DATA_POINT_CATALOGUE,
     DATA_POINTS,
     EngagementRecalculationService,
 )
+from backend.app.services.workpaper_copy_store import (
+    CopyRecord,
+    PostgresWorkpaperCopyStore,
+    WorkpaperCopyCorrupt,
+    WorkpaperCopyStore,
+)
+
+logger = logging.getLogger("sustentra.workpaper_copies")
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+FILE_NAME_CHARS = 80  # of the engagement's name, in the file name
 
 router = APIRouter(prefix="/v1", tags=["recalculation"])
 
@@ -52,11 +72,133 @@ async def get_recalculation(
     db: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> dict:
     engagement = await _visible(db, engagement_id, user)
+    return await run_recalculation(db, engagement, user)
+
+
+LOAD = "load"  # run_recalculation's default: the engagement's current line decisions
+
+
+async def run_recalculation(db: AsyncSession, engagement: dict, user: CurrentUser, *, with_traces: bool = False,
+                            line_decisions: list[dict] | None | str = LOAD,
+                            proposal: calc_line_review.Proposal | None = None) -> dict:
+    """THE entry point of one recalculation (Results, the trace, the decision checks): the documents' decisions, the
+    Methodology GWP and, by default, the reviewer's decisions on the calculation lines (``calc_line_review.current``),
+    then ``EngagementRecalculationService.recalculate``. ``line_decisions=None`` runs without them; a list runs with
+    exactly those. ``proposal``: a decision POST's move, made and checked in the same run. The engine is synchronous:
+    it runs in a worker thread, never on the event loop.
+
+    The result of a plain run (no traces, no proposal) is kept per organization and engagement while nothing it is
+    built from has changed (``services/evidence_cache.py``: a digest of the engagement, every workpaper item, which
+    includes the document and line decisions and the Methodology choice, and the documents, results and decisions),
+    and the line decisions in use are part of the key. A run with a ``proposal`` or traces is never kept or served
+    from the cache. The result is shared: treat it as read-only."""
+
+    service = _service()
+    keep = proposal is None and not with_traces
+    stamp = await service.cache_stamp(db, engagement) if keep else None  # before any read
+    key: tuple | None = None
+    if keep:
+        # which line decisions: the engagement's current ones (covered by the stamp), none, or exactly this list
+        which = "current" if line_decisions == LOAD else "none" if line_decisions is None else evidence_cache.digest(line_decisions)
+        key = (evidence_cache.scope_of(user), str(engagement["id"]), which)
+        found = evidence_cache.RECALCULATION.get(key, stamp)
+        if found is not None:
+            return found
     decisions = {
         str(item["payload"].get("documentId") or item["item_key"]): item["payload"]
         for item in await workpaper_item_service.list_items(db, engagement["id"], "document")
     }
-    return _service().recalculate(engagement, lambda record: can_see(record, user), decisions)
+    resolutions = {  # the user's resolutions of possible duplicates and overlaps, by finding id (BE-15c)
+        str(item["item_key"]): item["payload"]
+        for item in await workpaper_item_service.list_items(db, engagement["id"], "quality_resolution")
+    }
+    engagement = await methodology_gwp.attach_choice(db, engagement)  # the Methodology review's GWP set
+    events = await calc_line_review.current(db, engagement["id"]) if line_decisions == LOAD else line_decisions
+    assert not isinstance(events, str)
+    result = await run_in_threadpool(partial(
+        service.recalculate, engagement, lambda record: can_see(record, user), decisions, with_traces=with_traces,
+        line_decisions=events, proposal=proposal, quality_resolutions=resolutions))
+    # Kept only when nothing changed while it was calculated: the stamp taken again must be the one taken before.
+    if key is not None and stamp is not None and await service.cache_stamp(db, engagement, fresh=True) == stamp:
+        evidence_cache.RECALCULATION.put(key, stamp, result, evidence_cache.size_of_response(result))
+    return result
+
+
+async def traced_recalculation(db: AsyncSession, engagement: dict, user: CurrentUser, *,
+                               with_line_decisions: bool = True, line_decisions: list[dict] | None = None) -> dict:
+    """One engine run with every line's trace (``with_traces``): the trace endpoint and the reviewer's decisions on
+    a line (``calculation_line_review``) both read the line from it, so they agree with the recalculation.
+
+    ``with_line_decisions`` reads the reviewer's decisions on the lines into their working (as the recalculation
+    does); ``line_decisions`` runs with exactly those instead (a decision POST checking what it would do). The
+    decision endpoints read the automatic working (off): the state machine and the stored context of a decision are
+    the calculators' values, never an earlier decision's."""
+
+    chosen: list[dict] | None | str = line_decisions if line_decisions is not None else (
+        LOAD if with_line_decisions else None)
+    return await run_recalculation(db, engagement, user, with_traces=True, line_decisions=chosen)
+
+
+@router.get("/engagements/{engagement_id}/recalculation/lines/{line_key}/trace")
+async def get_line_trace(
+    engagement_id: str,
+    line_key: str,
+    user: CurrentUser = Depends(s1_reader),
+    db: AsyncSession = Depends(get_db_session, scope="function"),
+) -> dict:
+    """The step-level working of one calculation line (``services/calc_trace``), fetched when a panel is opened.
+    The same engine run as the recalculation, so it agrees with it; the recalculation response itself never
+    carries traces. ``trace`` is null when the line cannot be traced. The working is the decided one (accepted and
+    edited values, chosen options); each choice and input side also carries the reviewer's decision on it
+    (``decision``) and any AI suggestion. ``decisions`` says which were applied and which not, and why."""
+
+    engagement = await _visible(db, engagement_id, user)
+    stamp = await _service().cache_stamp(db, engagement)  # before the run: BE-11j keeps its boxes under it
+    result = await traced_recalculation(db, engagement, user)
+    await comment_service.remember_box_index(db, engagement, user, stamp, result)
+    line = next((ln for ln in result.get("calculation_lines", []) if ln.get("key") == line_key), None)
+    if line is None:
+        raise HTTPException(status_code=404, detail="No such calculation line.")
+    trace = line.get("trace")
+    if trace:
+        events = await calc_line_review.current(db, engagement["id"], line_key)
+        trace = calc_line_review.with_decisions(trace, calc_line_review.records_of(events))
+        # BE-11j: how many live notes each box has (one query for the line; counts only, never a note's text)
+        counts = await comment_service.box_note_counts(db, engagement["id"], line_key)
+        trace = comment_service.with_note_counts(trace, line_key, counts)
+    out = {"line_key": line_key, "trace": trace}
+    if line.get("decisions"):
+        out["decisions"] = line["decisions"]
+    return out
+
+
+def copy_store(db: AsyncSession) -> WorkpaperCopyStore:
+    """Where kept copies live (tests swap it; a later S3 store is returned here)."""
+
+    return PostgresWorkpaperCopyStore(db)
+
+
+def _file_name(engagement: dict, day: datetime) -> str:
+    name = re.sub(r"[^A-Za-z0-9 ._-]+", "", str(engagement.get("name") or "engagement"))[:FILE_NAME_CHARS]
+    return f"{name.strip(' .-_') or 'engagement'} workpaper {day:%Y-%m-%d}.xlsx"
+
+
+def _attachment(content: bytes, file_name: str, sha256: str) -> Response:
+    return Response(
+        content=content, media_type=XLSX,
+        headers={"Content-Disposition": f'attachment; filename="{file_name}"', "ETag": f'"{sha256}"',
+                 "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"},
+    )
+
+
+def _audit(request: Request, user: CurrentUser, engagement: dict, event: str, metadata: dict) -> dict:
+    return {
+        "event_type": event, "org_id": engagement["org_id"], "actor_user_id": user.id, "actor_role": user.role,
+        "target_type": "engagement", "target_id": str(engagement["id"]),
+        "request_id": getattr(request.state, "request_id", None),
+        "ip_address": request.client.host if request.client else None,
+        "user_agent": request.headers.get("user-agent"), "metadata": metadata,
+    }
 
 
 @router.get("/engagements/{engagement_id}/export")
@@ -66,35 +208,118 @@ async def export_workpaper(
     user: CurrentUser = Depends(s1_reader),
     db: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> Response:
-    """The workpaper as an Excel file (the same numbers the screens show)."""
+    """The workpaper as an Excel file (the same numbers the screens show).
+
+    The exact bytes served are kept first (``workpaper_copies``), in this request's transaction with the
+    download record and the audit event. If any of that cannot be saved nothing is sent: 503, retry. A
+    download is never served without a record of it. Allowed for an archived engagement, as before.
+    """
 
     engagement = await _visible(db, engagement_id, user)
     items = await workpaper_item_service.list_items(db, engagement["id"])
-    decisions = {str(i["payload"].get("documentId") or i["item_key"]): i["payload"]
-                 for i in items if i["kind"] == "document"}
     service = _service()
     visible = lambda record: can_see(record, user)  # noqa: E731
-    recalculation = service.recalculate(engagement, visible, decisions)
+    # the one run Results answers (kept while unchanged); given the engagement as read, so its stamp is the same
+    recalculation = await run_recalculation(db, engagement, user)
+    engagement = await methodology_gwp.attach_choice(db, engagement)
+    if recalculation.get("gwp_blocked"):  # the workpaper must not state numbers Results does not show
+        raise HTTPException(status_code=409, detail=recalculation["gwp_blocked"])
     register = service.evidence_register(str(engagement["id"]), visible)
-    content = workpaper_export_service.build_workbook(
-        engagement=engagement, recalculation=recalculation, register=register, items=items,
-        exported_by=user.email,
-    )
-    await write_audit_event(
-        db, "workpaper_exported", org_id=engagement["org_id"], actor_user_id=user.id, actor_role=user.role,
-        target_type="engagement", target_id=str(engagement["id"]),
-        request_id=getattr(request.state, "request_id", None),
-        ip_address=request.client.host if request.client else None,
-        user_agent=request.headers.get("user-agent"), metadata={"format": "xlsx"},
-    )
-    name = re.sub(r"[^A-Za-z0-9 ._-]+", "", str(engagement.get("name") or "engagement")).strip() or "engagement"
-    filename = f"{name} workpaper {datetime.now(UTC):%Y-%m-%d}.xlsx"
-    return Response(
-        content=content,
-        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"',
-                 "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"},
-    )
+    settings = get_settings()
+    request_id = getattr(request.state, "request_id", None)
+    try:
+        kept = await workpaper_copy_service.keep_for_download(
+            copy_store(db),
+            build=lambda: workpaper_export_service.build_workbook_with_fingerprint(
+                engagement=engagement, recalculation=recalculation, register=register, items=items,
+                exported_by=user.email),
+            org_id=str(engagement["org_id"]), engagement_id=str(engagement["id"]),
+            file_name=_file_name(engagement, datetime.now(UTC)), app_version=settings.git_sha,
+            user_id=user.id, email=user.email, request_id=request_id, max_bytes=settings.workpaper_copy_max_bytes,
+        )
+        await write_audit_event(db, **_audit(request, user, engagement, "workpaper_exported", {
+            "format": "xlsx", "copy_id": str(kept.copy.id), "sha256": kept.copy.sha256,
+            "size_bytes": kept.copy.size_bytes, "copy_reused": kept.reused}))
+    except workpaper_copy_service.CopyTooLarge as exc:
+        logger.error("workpaper too large to keep: engagement %s, %s", engagement["id"], exc)
+        raise HTTPException(
+            status_code=413,
+            detail=f"This workpaper is larger than the {settings.workpaper_copy_max_mb} MB Sustentra keeps for each "
+                   "saved copy, so it was not downloaded. Please contact support.") from exc
+    except Exception as exc:
+        logger.exception("workpaper download refused: copy or audit event not saved (engagement %s)", engagement["id"])
+        raise HTTPException(
+            status_code=503, headers={"Retry-After": "5"},
+            detail="The workpaper could not be saved, so it was not downloaded. Please try again in a moment."
+        ) from exc
+    return _attachment(kept.content, kept.copy.file_name, kept.copy.sha256)
+
+
+def _copy_json(copy: CopyRecord) -> dict:
+    return {
+        "id": str(copy.id), "created_at": copy.created_at.isoformat() if copy.created_at else None,
+        "prepared_by": copy.prepared_by_email, "file_name": copy.file_name, "size_bytes": copy.size_bytes,
+        "sha256": copy.sha256, "app_version": copy.app_version, "downloads": copy.downloads,
+    }
+
+
+@router.get("/engagements/{engagement_id}/workpaper-copies")
+async def list_workpaper_copies(
+    engagement_id: str,
+    limit: int = Query(20, ge=1, le=100),
+    offset: int = Query(0, ge=0, le=1_000_000),
+    user: CurrentUser = Depends(s1_reader),
+    db: AsyncSession = Depends(get_db_session, scope="function"),
+) -> dict:
+    """The workpapers kept for this engagement, newest first: when, who, size, SHA-256 and how many times
+    each was downloaded."""
+
+    engagement = await _visible(db, engagement_id, user)
+    copies, total = await copy_store(db).list(str(engagement["id"]), limit=limit, offset=offset)
+    return {"items": [_copy_json(c) for c in copies], "total": total, "limit": limit, "offset": offset}
+
+
+@router.get("/engagements/{engagement_id}/workpaper-copies/{copy_id}/download")
+async def download_workpaper_copy(
+    engagement_id: str,
+    copy_id: str,
+    request: Request,
+    user: CurrentUser = Depends(s1_reader),
+    db: AsyncSession = Depends(get_db_session, scope="function"),
+) -> Response:
+    """One kept workpaper, byte for byte. Its SHA-256 is checked on the way out: a copy that no longer
+    matches is not sent (500, and an error in the log). The download is recorded, with an audit event,
+    before anything is sent (503 if that cannot be saved)."""
+
+    engagement = await _visible(db, engagement_id, user)
+    try:
+        key = uuid.UUID(copy_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="No such saved workpaper.") from None
+    store = copy_store(db)
+    try:
+        found = await store.read(str(engagement["id"]), key)
+    except WorkpaperCopyCorrupt:
+        logger.error("kept workpaper %s of engagement %s does not match its SHA-256 or size", key, engagement["id"])
+        raise HTTPException(
+            status_code=500,
+            detail="This saved workpaper no longer matches its checksum, so it was not sent. "
+                   "Please contact support.") from None
+    if found is None:
+        raise HTTPException(status_code=404, detail="No such saved workpaper.")
+    copy, content = found
+    try:
+        await store.add_download(copy, kind="saved", user_id=user.id, email=user.email,
+                                 request_id=getattr(request.state, "request_id", None))
+        await write_audit_event(db, **_audit(request, user, engagement, "workpaper_copy_downloaded", {
+            "copy_id": str(copy.id), "sha256": copy.sha256, "size_bytes": copy.size_bytes}))
+    except Exception as exc:
+        logger.exception("saved workpaper download refused: record not saved (copy %s)", key)
+        raise HTTPException(
+            status_code=503, headers={"Retry-After": "5"},
+            detail="The download could not be recorded, so the workpaper was not sent. Please try again in a moment."
+        ) from exc
+    return _attachment(content, copy.file_name, copy.sha256)
 
 
 @router.get("/reference/egrid-zip/{zip_code}")
@@ -118,6 +343,7 @@ def recalculation_reference(user: CurrentUser = Depends(s1_reader)) -> dict:
     ref = default_emission_factor_reference()
     return {
         "dataset": ref.dataset,
+        "ef_sources": emission_factor_sources(),  # additive: every source a calculation can read, by id
         "gwp_sets": list(GWP_SETS),
         "default_gwp_set": DEFAULT_GWP_SET,
         "egrid_subregions": ref.egrid_subregions(),

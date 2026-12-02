@@ -30,34 +30,123 @@ describe("frontend contract checks", () => {
     }
   });
 
-  // docs/design_standard.md, section 2: one family, three sizes, two weights.
-  it("keeps the interface to one font family, three text sizes and two weights", () => {
+  // docs/design_standard.md, section 2: one family, eight sizes, four weights.
+  it("lets the context bar wrap at phone width, so the header never scrolls the page sideways", () => {
+    const css = readFileSync(join(process.cwd(), "features", "s1", "styles", "s1-workpaper.css"), "utf8");
+    const phone = css.slice(css.indexOf("Context bar tidies up on a phone"));
+    const block = phone.slice(0, phone.indexOf("\n}") + 2);
+    expect(block).toMatch(/\.s1-ctx__bar\s*\{[^}]*flex-wrap:\s*wrap/);
+    expect(block).toMatch(/\.s1-ctx__actions\s*\{[^}]*flex-wrap:\s*wrap/);
+    expect(block).toMatch(/\.s1-ctx__actions\s*\{[^}]*min-width:\s*0/);
+    expect(block).toMatch(/\.s1-ctx__user\s*\{[^}]*flex-wrap:\s*wrap/);
+  });
+
+  // Measured on staging at 792px: the summary was 0 wide, the client name wrapped to three lines
+  // and the actions drew over it. The rules below are what keeps that from coming back at any width.
+  it("keeps the context bar's summary readable at medium widths: actions wrap first, names truncate", () => {
+    const css = readFileSync(join(process.cwd(), "features", "s1", "styles", "s1-workpaper.css"), "utf8");
+    const rule = (selector: string) => {
+      const match = css.match(new RegExp(`^${selector.replace(/\./g, "\\.")}\\s*\\{([^}]*)\\}`, "m"));
+      return match ? match[1] : "";
+    };
+    expect(rule(".s1-ctx__bar")).toMatch(/flex-wrap:\s*wrap/);
+    // A minimum width the summary keeps, and room to grow.
+    expect(rule(".s1-ctx__summary")).toMatch(/min-width:\s*min\(var\(--ctx-summary-min\),\s*100%\)/);
+    expect(rule(".s1-ctx__summary")).toMatch(/flex:\s*1 1 var\(--ctx-summary-min\)/);
+    expect(css).toMatch(/--ctx-summary-min:\s*[0-9.]+rem/);
+    // The actions wrap and may shrink; they never push the summary down to nothing.
+    expect(rule(".s1-ctx__actions")).toMatch(/flex-wrap:\s*wrap/);
+    expect(rule(".s1-ctx__actions")).toMatch(/min-width:\s*0/);
+    // Long names are cut with an ellipsis on one line.
+    for (const name of [".s1-ctx__client", ".s1-ctx__id"]) {
+      expect(rule(name)).toMatch(/text-overflow:\s*ellipsis/);
+      expect(rule(name)).toMatch(/white-space:\s*nowrap/);
+      expect(rule(name)).toMatch(/min-width:\s*0/);
+    }
+  });
+
+  it("gives the context bar's names a title, so a cut name can still be read in full", () => {
+    const source = readFileSync(join(process.cwd(), "features", "s1", "components", "S1Chrome.tsx"), "utf8");
+    expect(source).toMatch(/className="s1-ctx__client" title=\{contextTitle\.title\}/);
+    expect(source).toMatch(/className="s1-ctx__id" title=\{contextTitle\.sub\}/);
+  });
+
+  it("keeps the interface to one font family, eight text sizes and four weights", () => {
     const css = readFileSync(join(process.cwd(), "features", "s1", "styles", "s1-workpaper.css"), "utf8");
     const values = (property: string) => [...css.matchAll(new RegExp(`${property}:\\s*([^;}]+)`, "g"))].map((m) => m[1].trim());
 
-    const sizes = new Set(["var(--text-sm)", "var(--text-md)", "var(--text-lg)", "inherit", "82%" /* the root scale */]);
+    const sizes = new Set([
+      "var(--text-xs)", "var(--text-sm)", "var(--text-base)", "var(--text-md)",
+      "var(--text-title)", "var(--text-lg)", "var(--text-xl)", "var(--text-display)",
+      "inherit", "82%" /* the root scale */,
+    ]);
     expect(values("font-size").filter((v) => !sizes.has(v))).toEqual([]);
     expect(css.match(/font-size:\s*82%/g)).toHaveLength(1);
-    const weights = new Set(["var(--weight-regular)", "var(--weight-strong)", "inherit"]);
+    const weights = new Set(["var(--weight-regular)", "var(--weight-medium)", "var(--weight-strong)", "var(--weight-bold)", "inherit"]);
     expect(values("font-weight").filter((v) => !weights.has(v))).toEqual([]);
     const families = new Set(["var(--font-sans)", "inherit"]);
     expect(values("font-family").filter((v) => !families.has(v))).toEqual([]);
     expect(css).not.toContain("--font-mono");
-    expect(css).not.toContain("--text-xs");
   });
 
-  // docs/design_standard.md, section 2: the text in a field is smaller than the section title above it.
-  it("sets the text in form fields at the small size", () => {
+  // docs/design_standard.md, section 2: standard inputs use --text-md, search inner input uses --text-base.
+  it("sets the text in form fields at an allowed size", () => {
     const css = readFileSync(join(process.cwd(), "features", "s1", "styles", "s1-workpaper.css"), "utf8");
     const field = /(^|[\s,>+~(])(input|select|textarea)\b|[-_](input|select)\b/;
+    const allowed = new Set(["var(--text-sm)", "var(--text-md)", "var(--text-base)", "var(--text-title)", "inherit"]);
     const offenders: string[] = [];
     postcss.parse(css).walkRules((rule) => {
       if (!field.test(rule.selector)) return;
       rule.walkDecls("font-size", (d) => {
-        if (d.value !== "var(--text-sm)" && d.value !== "inherit") offenders.push(`${rule.selector} { font-size: ${d.value} }`);
+        if (!allowed.has(d.value)) offenders.push(`${rule.selector} { font-size: ${d.value} }`);
       });
     });
     expect(offenders).toEqual([]);
+  });
+
+  // Inheritance must not decide a field's size. The app-wide reset (`.s1-app :where(...) { font-size: inherit }`)
+  // ties with a single-class field rule and comes later in the file, so such a rule loses to it and the field
+  // computes the body size. A field rule that sets no size, or a single-class one, is only safe because of one
+  // explicit, more specific rule after the reset: check that it is there and that the reset is not below it.
+  it("sets every form field's text size explicitly, not by inheritance", () => {
+    const css = readFileSync(join(process.cwd(), "features", "s1", "styles", "s1-workpaper.css"), "utf8");
+    const rules: { selector: string; size: string | null; line: number }[] = [];
+    postcss.parse(css).walkRules((rule) => {
+      let size: string | null = null;
+      rule.walkDecls("font-size", (d) => {
+        size = d.value;
+      });
+      rules.push({ selector: rule.selector.replace(/\s+/g, " "), size, line: rule.source?.start?.line ?? 0 });
+    });
+    const reset = rules.find((r) => r.selector.startsWith(".s1-app :where(button, input, select, textarea"));
+    const explicit = rules.find((r) => r.selector === ".s1-app input, .s1-app select, .s1-app textarea");
+    expect(reset, "the app-wide control reset").toBeDefined();
+    expect(explicit?.size).toBe("var(--text-md)");
+    expect(explicit!.line).toBeGreaterThan(reset!.line);
+  });
+
+  // docs/design_standard.md, section 2: bold is for structure. The last declaration wins, so read the cascade's end.
+  it("keeps links regular weight, every weight a token, and the schedule title at the page-title size", () => {
+    const css = readFileSync(join(process.cwd(), "features", "s1", "styles", "s1-workpaper.css"), "utf8");
+    const last = (selector: string, prop: string) => {
+      let found: string | undefined;
+      postcss.parse(css).walkRules((rule) => {
+        if (!rule.selectors.includes(selector)) return;
+        rule.walkDecls(prop, (d) => {
+          found = d.value;
+        });
+      });
+      return found;
+    };
+    // The restyle's design standard (section 2: eight sizes, four weights) gives identifier values, counts and
+    // extracted values the strong/bold weights; links stay regular, and the schedule title is a page title.
+    for (const sel of [".s1-backlink"]) {
+      expect(last(sel, "font-weight"), sel).toBe("var(--weight-regular)");
+    }
+    for (const sel of [".s1-sch-ids__value", ".s1-sch-ids__n", ".s1-xr-node__count", ".s1-xr-card .s1-xr-val"]) {
+      expect(["var(--weight-regular)", "var(--weight-medium)", "var(--weight-strong)", "var(--weight-bold)"], sel).toContain(last(sel, "font-weight"));
+    }
+    expect(last(".s1-sch-head__id h1", "font-size")).toBe("var(--text-display)");
   });
 
   // docs/design_standard.md, section 4: text reads at 4.5:1 or better on every surface it sits on.

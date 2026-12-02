@@ -1,0 +1,200 @@
+# Verification
+
+The recalculation (Results), each calculation line's schedule and step-by-step working (trace), and the reviewer's decisions on a line's choices and inputs. Sign-off and "stale" are in [comments-and-signoff.md](comments-and-signoff.md). Findings and examinations are saved through the workpaper-items route in [workpaper-and-output.md](workpaper-and-output.md#workpaper-items). All routes are `[live on staging]`.
+
+Conventions:
+
+- Paths start with `/api/v1/engagements/{engagement_id}/...`. Reads: org_admin, org_member (if assigned), provider_admin. Writes: org_admin and org_member; provider_admin gets `403 {"detail": "Forbidden"}`; archived engagement `409 {"detail": "Engagement is archived."}`; other org's engagement, or one an org_member is not on, `404 {"detail": "Engagement not found."}`.
+- `line_key` is a calculation line key such as `s1:stationary:natural-gas:fac-kc01` (letters, digits and `: . _ -`, at most 200). Keys come from `GET /evidence-tree` (`lines[].key`) or from `calculation_lines[].key` in the recalculation. A malformed key is `422`; a well-formed key the engagement does not have is `404`.
+- Large responses: the recalculation and the trace are big and depend on the engagement's data. The shapes below name the top-level fields; the typed definitions the frontend uses are in `frontend/features/s1/types/verificationResults.ts` and `frontend/features/s1/api/calcTrace.ts`, and the trace schema is `contracts/calculation_trace.schema.json`. Ignore fields you do not know.
+
+---
+
+## GET /api/v1/engagements/{engagement_id}/recalculation  `[live on staging]`
+
+The engagement's emissions recalculated from the **reviewed** evidence. This is the one run that Results, the schedule, the trace and the Excel workpaper all read, so they agree. The server keeps the result until anything it is built from changes; a second call is cheap.
+
+- Who: readers. No parameters.
+- Response `200` (top-level fields):
+
+| Field | Type | Notes |
+|---|---|---|
+| `engagement_id` | string | |
+| `gwp_set`, `gwp_refrigerant_set` | string or null | the GWP set from Methodology review; `null` when blocked |
+| `gwp_row`, `gwp_refrigerant_row`, `gwp_info`, `gwp_horizon`, `gwp_label`, `gwp_source` | various | how the GWP set was applied |
+| `gwp_blocked` | string or null | a sentence when Methodology review chose a set the data cannot calculate. When set, nothing is calculated and the Excel export refuses (`409`) |
+| `reporting_period` | `{start, end}` | dates or null |
+| `categories` | object | per emission category result (`stationary_combustion`, `mobile_combustion`, `fugitive_refrigerants`, `purchased_electricity_location_based`, `purchased_electricity_market_based`, steam, heating ...) or `null` |
+| `scope_totals` | object | `scope1`, `scope2_location`, `scope2_market`, each `null` or `{total_co2e, mass_t, co2e_t, biogenic_co2_t, categories}` |
+| `tolerance_pct` | number | 5.0 |
+| `comparisons` | array | reported vs recalculated, below |
+| `needs_input` | array | engagement inputs still missing (grid region, fuel, refrigerant GWP, steam heat content, vehicle groups ...), and each unresolved possible duplicate (`kind: "possible_double_count"`, `key` and `finding_id` the finding's id, `category`, `message`): its category is never shown as complete |
+| `awaiting_review` | array | values that must be reviewed before they count |
+| `excluded` | array | records left out, with a `reason` |
+| `not_recalculated` | string[] | sources the tool does not recalculate |
+| `documents_considered`, `documents_reviewed` | int | |
+| `uncounted_values` | object | accepted values whose document is on no calculation line (`accepted_records`, `documents`, `by_category`, `general_documents`, `excluded`) |
+| `quality_checks` | array | missing months, duplicates, overlaps, revised bills. Each finding has `id`, `record_refs[]` and (BE-15c) the duplicate and overlap findings also `record_pairs`, `signature`, `resolved`, `open`; see [Possible duplicates and overlaps](#possible-duplicates-and-overlaps) |
+| `rollup` | object | the roll-up with `final_outputs` |
+| `calculation_lines` | array | one per calculation line, with totals, `flags`, `counts_toward`, `inputs_incomplete`, `decisions`. A stationary line's `results` also carries `share_adjusted` (below) |
+| `calculation_unplaced` | array | records that could not be placed on a line |
+| `calculation_line_inputs` | array | |
+| `calculation_line_decisions` | object | only when decisions exist: `{lines_with_decisions, not_applied, orphaned...}` |
+| `reported_sources`, `reported_only` | objects | |
+
+`comparisons[]` item: `{ "key": "scope1_total", "data_point": "Scope 1 total", "workbook_row": 21, "unit": "t CO2e", "reported": 1200.0, "recalculated": 1185.4, "difference": -14.6, "difference_pct": -1.2, "status": "within_tolerance", "tolerance_pct": 5.0, "inputs_incomplete": false }`. `status`: `within_tolerance`, `exceeds_tolerance`, `not_reported`, `no_evidence`, `not_recalculated`, `not_in_scope`. A company-reported number comes from `settings.recalculation.reported` (Setup).
+
+- Errors: `401`, `404 Engagement not found.`
+- UI notes: the Verification results screen. Reload after any review decision, placement, line decision or Setup change (values and inputs feed it).
+
+## GET /api/v1/engagements/{engagement_id}/recalculation/lines/{line_key}/trace  `[live on staging]`
+
+The step-by-step working of one line, fetched when its panel opens. Includes the reviewer's decisions on each choice and input, and which decisions were applied.
+
+- Who: readers. Response `200` (abridged; the values are illustrative, the field names are from the schema):
+
+```json
+{
+  "line_key": "s1:stationary:natural-gas:fac-kc01",
+  "trace": {
+    "trace_version": 1, "line_key": "s1:stationary:natural-gas:fac-kc01", "panel": "…", "state": "…",
+    "blocking": null,
+    "choices": [ { "id": "…", "label": "…", "options": [ { "id": "…", "label": "…", "available": true, "equation": "…", "why_unavailable": null } ], "chosen": "…", "chosen_by": "…", "company": null, "suggestion": null, "decision": null } ],
+    "inputs": [ { "id": "…", "label": "…", "symbol": "…", "kind": "…", "decidable": true, "company": { "value": 1200, "unit": "gal", "status": "…", "source": { "kind": "document", "document_id": "…", "page": 2 }, "decision": null }, "recomputed": { "value": 1190, "unit": "gal", "status": "…" }, "differs": true, "difference": -10, "rows": [] } ],
+    "steps": [ { "id": "…", "n": 1, "title": "…", "note": null, "blocks": [] } ],
+    "result": { "unit": "t CO2e", "company": 12.1, "recomputed": 11.9, "difference": -0.2 },
+    "method_mismatch": null, "flags": []
+  },
+  "decisions": { "applied": true, "not_applied": [] }
+}
+```
+
+  `trace` is `null` when the line cannot be traced. `decisions` is present only when the line has decisions. Full structure: `contracts/calculation_trace.schema.json` (`LineTrace`, `Choice`, `TraceInput`, `Side`, `Decision`).
+
+  **Notes per box (BE-11j).** The trace endpoint adds two fields to every block of every step: `notes_key` (the `target_key` to post a note on that box, as given; never build it yourself; `null` if it would not fit) and `notes_count` (an integer, 0 when none): the live notes on that box (comment `target_type` `calc_box`; see [comments-and-signoff.md](comments-and-signoff.md#comments)). One query per response; counts only, never any text. Open the thread with `GET …/comments?target_type=calc_box&target_key=<notes_key>`. A locked line has no trace, so no counts.
+
+  **Stationary panel shape (BE-11a).** Purely additive, stationary lines only: every other field and number is as before, nothing is rounded, and a locked line stays a stub (`results: null`, no trace). How category and scope totals roll up is not changed (they still add the pre-share figures; that is BE-11b).
+
+  - `line.results.share_adjusted` (on the recalculation's `calculation_lines[]` and the same line here): `{ "mass_t": {"CH4": n, "N2O": n, "CO2": n}, "co2e_t": {"CH4": n, "N2O": n, "CO2": n}, "biogenic_co2_t": n }`. Each is the pre-share figure in `results.mass_t`, `results.gas_co2e_t` and `results.biogenic_co2_t` times `consolidated_share_pct / 100`. Gases are always in the order CH4, N2O, CO2. The sum of `co2e_t` equals `results.total_co2e_t` (to 1e-9). A biogenic line's CO2 is not in `mass_t` or `co2e_t` (0), as in `results.mass_t`; it is given apart in `biogenic_co2_t`. `share_adjusted.biogenic_co2_t` is share-scaled, while `results.biogenic_co2_t` and the roll-up's biogenic figure stay pre-share until BE-11b.
+  - `trace.steps[id=results].blocks` gain, after `results.sum` and `results.total` (both unchanged), for each gas in the order CH4, N2O, CO2: `results.gas.<gas>.mass` (mass × share, result column `mass_share`, unit `t`) and `results.gas.<gas>.co2e` (mtCO₂e × share, result column `co2e_share`, unit `t CO2e`). Each is `{terms: [gas figure, × share]}` with the share operand pointing at `inputs.share`; a biogenic CO2 `co2e` is 0, and the CO2 `mass` block then holds 0 (it matches `share_adjusted.mass_t.CO2`). The biogenic mass shows in its own block `results.gas.CO2.biogenic` ("Biogenic CO₂ (mt) (share-adjusted)", after the CO2 `co2e` block, not part of the total). When the line has company figures the block has a `company` operation too, with `difference` and `differs` **on the result only** (an operand in a new block never carries one). The last block is `results.gas_total`: one `+` term per gas (`co2e_share`, `step_ref: results.gas.<gas>.co2e`) and the result column `total`, equal to `trace.result.recomputed` (to 1e-9).
+  - `TraceBlock.display_name` (new, optional): set on the new blocks. `results.gas.<gas>.mass` is "Mass (mt) (share-adjusted)", `results.gas.<gas>.co2e` is "mtCO₂e (share-adjusted)", and `results.gas_total` is generated from the line: "Total mtCO₂e of <facility or vehicle> / <fuel> / <scope>" (`label`, `level2` and the scope as "Scope 1"; a part the line does not have is left out, so a line with no facility reads "Total mtCO₂e of <fuel> / Scope 1").
+  - Units: `Column.display_unit` (new, optional) is `"mt"` on a column whose `unit` is `"t"` and `"mtCO₂e"` on one whose `unit` is `"t CO2e"`; `trace.result.display_unit` is `"mtCO₂e"`. `unit` keeps its value (`t`, `t CO2e`) so nothing downstream changes.
+  - Methodology purple: `TraceInput.depends_on` and `Choice.depends_on` (new, optional, array of `"method"`, `"ef_source"`, `"gwp_set"`, `"share"`) mark a value that follows a Methodology Review decision. `ef.<gas>` and `ef2.<gas>` are `["ef_source"]`, `gwp.<gas>` is `["gwp_set"]`, `share` is `["share"]`, and the `method` choice is `["method"]`. The per-gas `equation:<gas>` choices are per-line choices, not Methodology, and carry no marker. A factor a reviewer entered (`source.kind: entered`) loses its marker. Anything without the key is not a Methodology value. (`inputs.share.recomputed.source` still says `kind: methodology`: where the share is set is an open product question, so it is unchanged.)
+  - **Emission factor source (BE-11e).** Stationary lines: the choice `ef_source` (last in `choices`) has one option per loaded source; `chosen` is the scope's source (Methodology) with `chosen_by: "default"` and `depends_on: ["ef_source"]`, or the reviewer's pick with `chosen_by: "reviewer"`. An option has `available` and, when false, `code: "no_factor_in_source"` with `why_unavailable` (for example Subpart C has no per-gallon factor). Choosing one is `POST …/choices/ef_source {action: "choose", option_id, reason}`: every gas of the line, the line, its category and the scope totals recompute, and the frontend refetches once. The line carries `ef_source: {id, scope_default, chosen_by, issue?}`; with `issue` (`reason`, `missing`, `message`, `options`) the line has no figures and the trace is `blocked` until a source that can value it is chosen. The citation of each gas's factor (`inputs["ef.<gas>"].recomputed.source`) names the source, table and row: Subpart C reads CO₂ from Table C-1 and CH₄ and N₂O from Table C-2. A hand-entered factor made before a source change is in `decisions.not_applied` (`reason: "stale"`).
+  - **Equation defaults and heat content (BE-11i, BE-15f).** A gas defaults to the company's equation (`chosen_by: "company"`, the company's own in `choices[].company`); Eq. 1 while the company's method is unknown or it used no HHV; a reviewer's choice always wins. Eq. 2 works with, in order: the HHV a reviewer entered (`inputs.hhv`), the bills' accepted heat contents (choice `hhv_source` = `bill`, each record its own, a record without one the source's typical, listed in `assumption`: Σ(qᵢ·HHVᵢ)/Σqᵢ), else the emission factor source's typical one (`hhv_source` = `default`). `inputs.hhv.recomputed` shows the value used when a gas is on Eq. 2, with `source` (`document` for one bill, `derived` listing the documents for several, `reference` with the table and row for the source's) and, for the source's, `assumption`. `hhv_source` is on the trace only when a bill of the line has an accepted heat content. Accepting a heat content alone never moves the line to Eq. 2.
+  - Differences on outputs only: the new blocks follow it. The existing `difference` and `differs` on input operands and on `inputs["activity.total"]` are kept as they were (removing them would change existing output); the panel draws a difference only where the column has `is_result: true`, and on `trace.result`.
+- Errors: `404 No such calculation line.`
+- UI notes: the calculation panel; open it, then draw `steps`, then Accept/Edit controls from `choices` and `inputs`.
+
+## GET /api/v1/engagements/{engagement_id}/calculation-lines/{line_key}/schedule  `[live on staging]`
+
+The line's schedule: every value on it by month, with its rows, coverage and history.
+
+- Who: readers. Response `200` (top-level fields):
+
+| Field | Type | Notes |
+|---|---|---|
+| `line` | object | as `lines[]` in the evidence tree |
+| `calculated` | bool | the recalculation counts this line |
+| `calculation_blocked` | string or null | the GWP-blocked sentence |
+| `reporting_period` | `{start, end}` | |
+| `coverage` | array | months covered / missing |
+| `identifiers`, `identifier_groups` | arrays | account and meter numbers seen on the line's documents |
+| `values` | array | `{service_period_start, service_period_end, days, quantity, unit, document_id, file_name, page, candidate_id, decided_by, decided_at, decision, waiting_on, rejected_fields, date_missing}`; `decision` is `accepted`, `edited`, `rejected`, `needs_more_evidence`, `not_reviewed` or `awaiting_other_fields`. `date_missing` (bool): the red dot, see `rows`. A value whose record may be counted twice also has `record_key` and `quality[]` (BE-15c) |
+| `rows` | array | one per record: `record_key`, `record_index`, `accepted`, `date`, `file_name`, `cells`, ... `date_missing` (bool) is true when the record has no accepted or present service period (a rejected period counts as none; a period Sustentra's AI read and nobody has decided is awaiting, not missing; one side is enough). It is a red dot, not a warning: it is not in `waiting_on` or `rejected_fields` and it does not change what counts. The user may still accept the quantity. A record that may be counted twice also has `quality[]` (BE-15c) |
+| `columns` | array | the extra columns to show |
+| `activity_quantity_note` | string or null | |
+| `history` | array | newest first, `{action, actor_name, at, field, value, unit, file_name, page, ...}` |
+| `history_total` | int | `history` is capped |
+
+- Errors: `404 This calculation line does not exist in this engagement.`
+- UI notes: the line schedule screen; reached from a line in the Evidence tree or a task link (`/?view=schedule&e=<engagement id>&line=<line key>`).
+
+---
+
+## Line decisions
+
+A **decision** is a reviewer's accept / choose / edit / reject / revert on one **choice** (which method or factor to use) or one **input side** (`company` = what the client reported, `recomputed` = what Sustentra calculated) of a line's working. Decisions are add-only; each action inserts one event. Accepted or edited values on the recomputed side, and chosen options, are counted into the line's totals; a pending suggestion never is.
+
+Allowed moves (anything else is `409` with a sentence): none/pending to accepted (`accept`), edited (`edit`), rejected (`reject`); accepted/edited/rejected to edited (`edit`) or back one step (`revert`). `choose` picks an option of a choice.
+
+Response of both POST routes (`200`):
+
+```json
+{
+  "line_key": "s1:stationary:natural-gas:fac-kc01", "target": "input", "id": "fuel_quantity/r1", "side": "recomputed", "seq": 3,
+  "suggestion": null,
+  "decision": { "status": "edited", "value": 1250, "unit": "gal", "reason": null, "document_id": null, "by": "Jane Doe", "at": "2026-11-29T10:05:00.000Z" },
+  "history": [ { "at": "…", "by": { "name": "Jane Doe", "login": "jane@acme.com" }, "action": "edit", "to": 1250 } ],
+  "value_history": []
+}
+```
+
+`target` is `choice` or `input`; `side` is `null` for a choice. `decision.by` is the name.
+
+Errors common to both POST routes:
+
+| Status | Body | When |
+|---|---|---|
+| 404 | `{"detail": "No such calculation line. Reload the page to see the current lines."}` | the line is not in this engagement |
+| 404 | `{"detail": "That choice is not on this line. Reload the page."}` / `{"detail": "That input is not on this line. Reload the page."}` | |
+| 409 | `{"detail": "<sentence>", "code": "<code>"}` | the line's working would not take it. Nothing is written. `code`: `not_decidable`, `mixed_line`, `stale`, `no_working`, `unit_mismatch`, `invalid_value`, `no_route`, `total_decided`, `not_counted`, `state_changed` (someone else changed it a moment ago: reload) |
+| 409 | `{"detail": "<sentence>"}` | state machine refusals (already decided ...), `This line has no working to decide on yet.` |
+| 422 | `{"detail": "<sentence>"}` | bad input; `line_key: letters, digits and : . _ - only (max 200).` |
+
+Audit: `calc_line_decision` with `line_key`, `target`, `id`, `side`, `action`, `status` (never the value, unit, quote or reason). Idempotency: not idempotent; a repeat of an `accept` is a `409` (already decided). Two quick clicks are serialised per line; the second gets `state_changed` or the state-machine `409`.
+
+### POST /api/v1/engagements/{engagement_id}/calculation-lines/{line_key}/choices/{choice_id}  `[live on staging]`
+
+- Who: writers.
+- Body (unknown fields rejected): `{ "action": "choose", "option_id": "…", "reason": null }`; `action` is `accept`, `choose`, `reject` or `revert`; `option_id` (max 200) for `choose`; `reason` (max 2000).
+- Response `200`: as above.
+
+### POST /api/v1/engagements/{engagement_id}/calculation-lines/{line_key}/inputs/{input_id}/{side}  `[live on staging]`
+
+- Who: writers. `side` is `company` or `recomputed`. `input_id` is the input's `id` from the trace; for an input's row it is `<input>/<row id>`, which contains a slash: put it in the path unescaped.
+- Body (unknown fields rejected): `{ "action": "edit", "value": 1250, "unit": "gal", "reason": null, "document_id": null }`; `action` is `accept`, `edit`, `reject` or `revert`; `value` a number or text the rules check against the input; `unit` and `document_id` max 200; `reason` max 2000. A `document_id` must be a document of this engagement the caller can see (`404 Document not found.`).
+- Response `200`: as above.
+
+### GET /api/v1/engagements/{engagement_id}/calculation-lines/decisions  `[live on staging]`
+
+Every current decision, and the orphaned ones (the line was deleted or renamed: kept, reported, never applied to another line).
+
+- Who: readers. Response `200`: `{ "decisions": [ { "line_key": "…", "target": "input", "id": "…", "side": "company", "suggestion": null, "decision": { … }, "history": [], "value_history": [] } ], "orphaned_decisions": [ ] }`
+
+
+## Possible duplicates and overlaps
+
+Two bills that may be one bill counted twice (or cover the same days) are **flagged on the records**, and stay open until the user resolves them. Claire's rule: the system highlights them, the user decides. Nothing is dropped automatically and no number changes: a record counts only when its quantity is accepted, so two accepted copies both count until the user acts.
+
+**Detection** (per facility and fuel, over every document the engagement has): the same or overlapping service periods (2 days or more), the same account or meter, the same quantity (formula library Q-003 and Q-004), and, new in BE-15c, **undated pairs**: two bills in different documents with no service period at all, for the same facility and fuel, the same non-zero quantity and unit, and no account, meter, invoice or statement number that tells them apart (`Q-003 duplicate_counting_risk`, `detail.undated: true`, severity `review`). Another engagement's, or another organization's, records are never paired.
+
+**The finding** (`recalculation.quality_checks[]`) gains, for every finding, `id` (a stable hash of the check, trigger and the sorted record keys) and `record_refs[] {document_id, record_key, label}`. A duplicate or overlap finding (`Q-003`, `Q-004`; not the revised-bill suggestion) also has:
+
+| Field | Type | Notes |
+|---|---|---|
+| `record_pairs` | `[[record_key, record_key], ...]` | the pairs it is about; `record_key` is `<document id>:<record index>` (index 0 when the document has one record), the same as `rows[].record_key` |
+| `signature` | string | what the finding is about, as the records now read (dates, quantity, unit, account, meter, invoice) |
+| `open` | bool | it keeps its category from being complete. True for every possible duplicate, and for an overlap of severity `warning`; false once resolved or settled. An overlap on different accounts (severity `review`) is shown but not open |
+| `resolved` | object or null | `{by, at, resolution, reason}` once the user resolved it |
+| `stale_resolution` | object (optional) | a resolution made on records that have since changed: the finding is open again |
+| `settled` | `"record_rejected"` (optional) | a record of the pair was rejected, so it counts nowhere: the pair is no risk (not open, no flags) |
+
+**On each record** (Data Point Review: schedule `rows[]` and `values[]`; calculation line records: `calculation_lines[].step1.rows[]` and the trace's `inputs["activity.total"].rows[]`) a flagged record has `quality[]`, present only on a flagged record:
+
+`{ "finding_id": "…", "flag": "possible_duplicate_of" | "overlaps_with", "trigger": "…", "severity": "warning", "other_record_key": "DOC-2:0", "other_document_id": "DOC-2", "other_label": "bill-2.pdf", "reason": "<the sentence>", "resolved": null, "open": true }`
+
+A resolved flag stays on the records with `resolved` filled and `open: false`.
+
+**Completeness.** While a pair is open, `needs_input` has `{kind: "possible_double_count", key: <finding id>, finding_id, category, message}`, its category's roll-up source is `partial` with `open_items` counting it, and every comparison that reads it says `inputs_incomplete`. Resolving the pair, rejecting one of its records, or marking one of its documents a duplicate, withdrawn or superseded removes the open item.
+
+### POST /api/v1/engagements/{engagement_id}/quality-findings/{finding_id}/resolve  `[merging: PR #426]`
+
+- Who: writers (`org_admin`, `org_member`) on an open engagement. A provider admin gets `403`, another organization's engagement `404`, an archived engagement `409`; a client user is refused as on every route that is not the portal's.
+- Body (unknown fields rejected): `{ "resolution": "not_duplicate", "reason": "Two meters on one site" }`. `resolution` is `not_duplicate` or `separate_meters` (the pair is closed: both records count if both are accepted) or `reopen` (takes a resolution back). `reason` (max 2000) is required for the first two (`422`).
+- Response `200`: `{ "finding_id": "…", "resolution": "not_duplicate", "resolved": { "by": "Ana Reyes", "at": "2026-11-30T14:03:07.123Z", "resolution": "not_duplicate", "reason": "…" } }` (`resolved` is `null` for `reopen`). Who and when come from the session.
+- Errors: `404 finding_not_found` (no duplicate or overlap finding with this id now: it may have changed, reload), `409` when one of the records was rejected (nothing to resolve; this includes `reopen`), `422`.
+- To count only one of the two: reject the value (the review actions), or mark the document a duplicate, withdrawn or superseded (the Evidence document decision). The finding then goes away on its own.
+- The resolution is stored as a `workpaper_items` row (kind `quality_resolution`, migration 0049; never in the generic list) and read back against the finding's `signature`. Audit: `quality_finding_resolved` with `finding_id`, `resolution`, `category`, `trigger` (never the reason).
+- Idempotency: the latest resolution of a finding wins.
+- UI notes: show the flag on both records with its `reason` and a link to the other record (`other_record_key`); offer "Not a duplicate", "Separate meters" (each asks for a reason) and, once resolved, "Reopen".

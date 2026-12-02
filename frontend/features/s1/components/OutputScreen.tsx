@@ -1,9 +1,13 @@
 "use client";
 
-import { Cpu } from "lucide-react";
+import { ExcludesLockedNote } from "./ExcludesLockedNote";
+import { ProvenanceLabel } from "./ProvenanceLabel";
 import { useState } from "react";
 
+import { SHOW_COVERAGE } from "../constants/features";
 import type { EngagementConfig } from "../types";
+import { SavedCopies } from "./SavedCopies";
+import { useFileDownload } from "./useFileDownload";
 import type { Finding } from "../types/verification";
 import type { ResultLine, ResultState } from "../types/verificationResults";
 import type { DashboardFigures } from "../utils/engagementActivity";
@@ -61,7 +65,7 @@ export function OutputScreen({
     <section className="s1-content s1-output">
       <header className="s1-ws-header">
         <div className="s1-ws-header__id">
-          <h1>Output</h1>
+          <h1>Findings and conclusions</h1>
           <span className="s1-muted">The assurance deliverable this engagement produces.</span>
         </div>
         <div className="s1-out-actions">
@@ -162,7 +166,7 @@ export function OutputScreen({
             </table>
           </div>
           <p className="s1-muted s1-out-foot">
-            Figures in tCO2e, as on Verification results. Scope 2 location-based uses eGRID subregion factors; biogenic CO₂ is
+            Figures in tCO2e, as on Verification. Scope 2 location-based uses eGRID subregion factors; biogenic CO₂ is
             reported outside the scopes.
           </p>
         </section>
@@ -193,9 +197,9 @@ export function OutputScreen({
                 <li>
                   <strong>{figures.valuesReviewed}</strong> of {figures.valuesReviewed + figures.valuesToReview} values reviewed
                 </li>
-                {figures.coverage ? (
+                {SHOW_COVERAGE && figures.coverage ? (
                   <li>
-                    <strong>{figures.coverage.present}</strong> of {figures.coverage.present + figures.coverage.missing} in-scope data
+                    <strong>{figures.coverage.present}</strong> of {figures.coverage.inScope} in-scope data
                     points with their inputs present
                   </li>
                 ) : null}
@@ -229,15 +233,23 @@ export interface LiveOutput {
   statement: LiveStatementFigures;
   /** The whole workpaper as an Excel workbook (the one real export). */
   exportHref: string;
-  /** "AR5 (EPA Hub Table 11)". */
+  /** Set when downloads are kept (the real backend): the engagement whose saved copies are listed under the button.
+   *  Absent on the demo site, which serves a fixed file and keeps nothing. */
+  savedCopiesFor?: string;
+  /** The screen's handler for an ended session (true when it dealt with it). */
+  onError?: (error: unknown) => boolean;
+  /** The GWP set as Results names it, e.g. "AR5 · 100-year (Methodology review)". */
   gwpBasis: string;
+  /** Set when Methodology review chose a GWP set that cannot be calculated: the notice replaces the download. */
+  blocked?: string | null;
   /** The findings the verifier registered. */
   findings: Finding[];
   /** More lines for Basis of evidence: fully reviewed documents, records left out, what is not calculated. */
   basisLines: string[];
 }
 
-const NOT_SET = "Not set in Setup";
+// Setup has no boundary field; it is set in the methodology review, so no place is named here.
+const NOT_SET = "Not set";
 
 /**
  * The demo's statement on live data. Only what exists is shown: the one real export, a
@@ -254,6 +266,9 @@ function LiveOutputScreen({
   live: LiveOutput;
 }) {
   const { statement } = live;
+  const [savedRefresh, setSavedRefresh] = useState(0);
+  // Fetched in the page, not a plain link, so a refusal shows its own words instead of a failed or JSON file.
+  const download = useFileDownload(live.onError, () => setSavedRefresh((n) => n + 1));
   const client = engagement?.clientName || engagement?.engagementName || "Engagement";
   const period = engagement ? formatReportingPeriod(engagement.reportingPeriod.start, engagement.reportingPeriod.end) : NOT_SET;
   const team = engagement?.engagementTeam?.map((m) => m.name).filter(Boolean).join(", ");
@@ -268,16 +283,54 @@ function LiveOutputScreen({
     <section className="s1-content s1-output">
       <header className="s1-ws-header">
         <div className="s1-ws-header__id">
-          <h1>Output</h1>
+          <h1>Findings and conclusions</h1>
           <span className="s1-muted">The assurance deliverable this engagement produces, from the reviewed evidence.</span>
         </div>
         <div className="s1-out-actions">
           <span className="s1-state s1-state--open s1-out-status">Draft · not issued</span>
-          <a className="s1-button s1-button--pri" href={live.exportHref} download>
-            <CsvIcon /> Download workpaper (Excel)
-          </a>
+          {live.blocked ? (
+            <button className="s1-button s1-button--pri" type="button" disabled aria-describedby="s1-out-blocked">
+              <CsvIcon /> Download workpaper (Excel)
+            </button>
+          ) : (
+            live.savedCopiesFor ? (
+              <button
+                className="s1-button s1-button--pri"
+                type="button"
+                disabled={download.busy}
+                aria-busy={download.busyId === "live"}
+                onClick={() => void download.start("live", live.exportHref, "workpaper.xlsx")}
+              >
+                <CsvIcon /> {download.busyId === "live" ? "Preparing…" : "Download workpaper (Excel)"}
+              </button>
+            ) : (
+              <a className="s1-button s1-button--pri" href={live.exportHref} download>
+                <CsvIcon /> Download workpaper (Excel)
+              </a>
+            )
+          )}
         </div>
       </header>
+      {live.blocked ? (
+        <p id="s1-out-blocked" className="s1-vw-red" role="alert">
+          {live.blocked} The workpaper cannot be produced until this is fixed there.
+        </p>
+      ) : null}
+
+      {download.message ? (
+        <p className="s1-vw-red" role="alert">
+          {download.message}
+        </p>
+      ) : null}
+
+      {live.savedCopiesFor ? (
+        <SavedCopies
+          engagementId={live.savedCopiesFor}
+          refreshKey={savedRefresh}
+          busyId={download.busyId}
+          onDownload={(id, url) => void download.start(id, url, "workpaper.xlsx")}
+        />
+      ) : null}
 
       <article className="s1-out-doc">
         <div className="s1-out-doc__band">
@@ -389,13 +442,16 @@ function LiveOutputScreen({
                   <td colSpan={2}>Total location-based Scope 1 + Scope 2</td>
                   <td className="s1-out-num">{location.reported === null ? "Not entered" : formatTonnes(location.reported)}</td>
                   <td className="s1-out-num">{location.recomputed === null ? "Not available" : formatTonnes(location.recomputed)}</td>
-                  <td>{location.partial ? <span className="s1-state s1-state--open">Partial</span> : null}</td>
+                  <td>
+                    {location.partial ? <span className="s1-state s1-state--open">Partial</span> : null}
+                    <ExcludesLockedNote names={location.excludesLocked} />
+                  </td>
                 </tr>
               </tfoot>
             </table>
           </div>
           <p className="s1-muted s1-out-foot">
-            Figures in tCO2e, as on Verification results: recalculated from reviewed evidence on the EPA GHG Emission Factors
+            Figures in tCO2e, as on Verification: recalculated from reviewed evidence on the EPA GHG Emission Factors
             Hub 2025. Reported figures are the client&rsquo;s totals entered under Recalculation inputs. Biogenic CO₂ is reported
             outside the scopes.
           </p>
@@ -455,9 +511,9 @@ function LiveOutputScreen({
                   <li>
                     <strong>{figures.valuesReviewed}</strong> of {figures.valuesReviewed + figures.valuesToReview} values reviewed
                   </li>
-                  {figures.coverage ? (
+                  {SHOW_COVERAGE && figures.coverage ? (
                     <li>
-                      <strong>{figures.coverage.present}</strong> of {figures.coverage.present + figures.coverage.missing} in-scope
+                      <strong>{figures.coverage.present}</strong> of {figures.coverage.inScope} in-scope
                       data points with their inputs present
                     </li>
                   ) : null}
@@ -504,9 +560,7 @@ function LiveOutcome({ outcome, state }: { outcome: StatementRow["outcome"] | nu
 /** Design standard §7: what the system worked out is labelled as the system's. */
 function CheckedBySystem() {
   return (
-    <span className="s1-out-by">
-      <Cpu className="s1-out-by__icon" aria-hidden /> Checked by system
-    </span>
+    <ProvenanceLabel source="system" />
   );
 }
 

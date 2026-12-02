@@ -1,3 +1,4 @@
+import type { ProvenanceAction } from "../components/ProvenanceLabel";
 import type { SourceAnchor } from "../utils/sourceAnchor";
 import type { RequestType } from "./requests";
 
@@ -5,7 +6,7 @@ import type { RequestType } from "./requests";
  *  that feeds Scope 2 location- and market-based alike (a backend electricity quantity). */
 export type ScopePlacement = "general" | "scope1" | "scope2_location" | "scope2_market" | "scope2_both" | "not_placed";
 
-export type ValueReviewState = "to_review" | "accepted" | "corrected" | "requested";
+export type ValueReviewState = "to_review" | "accepted" | "corrected" | "requested" | "rejected";
 
 export type SourceKind = "pdf" | "image" | "spreadsheet" | "text";
 
@@ -14,11 +15,16 @@ export interface ValueRecordEntry {
   actor: string;
   at: string;
   action: string;
+  /** What the person did, as a code (never read from `action`'s words). Without one, no provenance label is drawn for it. */
+  code?: ProvenanceAction;
   reason?: string;
   /** The ask this entry added the value to, so the card can say whether it was sent. */
   askId?: string;
   /** The ask whose outcome (resolved, withdrawn) this entry records. */
   outcomeOf?: string;
+  /** Part of one "Accept all" (W-11): the Activity log shows the batch as one line. `card` is the
+   *  first value of the card it was accepted with, so the line counts cards as the list does. */
+  batch?: { id: string; card: string };
 }
 
 /** A value drawn on its document in the source pane: clicking it selects the value. A PDF
@@ -105,4 +111,23 @@ export interface ReviewValue {
    * for the calculation, so the card also shows the value the calculation uses.
    */
   asPrinted?: { value: string; unit: string; converted?: boolean };
+  /** The bill says this reading was estimated by the utility, not read from the meter (backend flag `estimated_read`). The value is as printed. */
+  estimatedRead?: boolean;
+  /** Backend values: the reading's validation flags that are warnings (see utils/valueWarnings.ts), so
+   *  "Accept all" leaves the value for the reviewer. Absent when there are none. */
+  warnings?: string[];
+  /** The document was re-read and an earlier decision on this value no longer applies (the card is to review). */
+  rereadChanged?: boolean;
+  /** A correction or rejection carried over a re-read although the extracted value changed. */
+  valueChangedSinceReview?: boolean;
+  /**
+   * Claude read this value (backend services/ai_extraction.py). `suggested`: Claude read it where the
+   * rules found nothing, so it is never pre-accepted and needs a reviewer. `conflict`: Claude read
+   * another, different value elsewhere. `disagrees`: the rules read this value and Claude read another.
+   */
+  ai?: {
+    suggested?: boolean;
+    conflict?: boolean;
+    disagrees?: { value: string; unit: string; quote: string; page: number | null };
+  };
 }

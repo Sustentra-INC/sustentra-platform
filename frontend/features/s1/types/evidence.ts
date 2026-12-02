@@ -35,6 +35,20 @@ export interface NoteEntry {
   text: string;
 }
 
+export interface AiTypeReading {
+  /** The words Claude cited, printed on the document. */
+  quote: string;
+  page: number | null;
+  /** The type Claude named, as its display name (never the id). */
+  typeName: string;
+  used: boolean;
+  disagrees: boolean;
+  /** Other types parts of the document were read as (display names): it may hold several documents. */
+  otherTypes?: string[];
+  /** What the type read did not reach ("pages 12–40"), when it stopped in the document. */
+  readInPart?: string | null;
+}
+
 export interface EvidenceItem {
   documentId: string;
   filename: string;
@@ -46,12 +60,32 @@ export interface EvidenceItem {
   disposition: EvidenceDisposition;
   processingState: ProcessingState;
   haltReason: string | null;
+  /** Page ranges (as the server wrote them) a chunked read could not read; the values on them are missing. */
+  unreadPages?: string | null;
   detectedType: string | null;
   typeReviewBand: TypeReviewBand;
   typeReviewReason: string | null;
   /** The reviewer chose or confirmed this type, so it is no longer the machine's guess. */
   typeConfirmed?: boolean;
+  /** Claude's reading of the type: it set the type (`used`, to confirm) or only disagreed with the rules. */
+  aiType?: AiTypeReading;
   facilityState: FacilityState;
+  /**
+   * Claude's suggested facility for a bill that names none: shown with its quote while the bill is unplaced and the
+   * reviewer has not chosen one (utils/documentView.ts decides when). A suggestion, never a placement.
+   */
+  facilitySuggestion?: {
+    facilityId: string;
+    quote: string;
+    where: string;
+    /** What the facility read did not reach ("pages 12–40"). */
+    readInPart?: string | null;
+    /** Every facility the document's parts point at, when more than one. */
+    candidates?: { facility_id: string; quote: string; page: number | null }[];
+  };
+  /** The account and meter number read from the bill, for the provisional placement step (utils/facilityNumbers.ts). */
+  accountNumber?: string | null;
+  meterNumber?: string | null;
   facilityId: string | null;
   facilityName: string | null;
   facilityCount: number | null;
@@ -86,6 +120,10 @@ export interface EvidenceItem {
   arrivedSinceLastVisit?: boolean;
   /** For "partially extracted": the required fields the extractor did not find. */
   missingFields?: string[];
+  /** Saved from a request's reply file (W-07): the request it answers. W-08 shows it as "New from request". */
+  fromRequestId?: string;
+  /** Demo only: the Supporting documents folder it was saved to (the demo's placement moves don't survive a refresh). */
+  requestPlacement?: string;
   /**
    * Backend mode only: the document is waiting to be read or being read, so the row says
    * "Reading…". Set while its processing run is active; never stored.
@@ -109,4 +147,11 @@ export interface DocumentDecision {
   detectedType?: string | null;
   /** The reviewer confirmed the type (the one set, or the machine's as it stood). */
   typeConfirmed?: boolean;
+  /** Moves of this document between calculation lines and blocks, applied in order to where the
+   *  backend first placed it. Saved with the rest of this payload, which must be merged, not replaced. */
+  placements?: { from: string; to: string }[];
+  /** A re-read a move asked for that has not finished; set and cleared by the server only (a save never sends it). */
+  rereadPending?: { canonical_type_id: string; type_name: string; requested_at: string; error: string | null } | null;
+  /** The Block 1 folder this summary document sits in; set only by the Evidence folder actions (the server keeps it). */
+  folderId?: string;
 }

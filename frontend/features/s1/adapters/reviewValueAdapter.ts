@@ -1,3 +1,4 @@
+import type { ProvenanceAction } from "../components/ProvenanceLabel";
 import type { EvidenceItem, ExtractedField } from "../types";
 import type { ReviewValue, ScopePlacement, SourceKind, ValueRecordEntry } from "../types/review";
 import type { Ask } from "../types/requests";
@@ -5,6 +6,7 @@ import { resolveCanonicalTypeDisplayName } from "./evidenceAdapter";
 import { anchorOf } from "../utils/sourceAnchor";
 import { decodeReviewCandidateToken } from "./fieldAdapter";
 import { asPrinted, printedUnitsByRecord } from "./printedValue";
+import { warningFlags } from "../utils/valueWarnings";
 
 /**
  * Extracted fields from the backend (one per candidate) as Extraction Review cards.
@@ -29,6 +31,9 @@ const KEY_FIELDS = new Set([
   "service_date",
 ]);
 
+/** What a rejection says on the value's record, here and when the card rejects it in the session. */
+export const REJECTED_ACTION = "rejected, not used in the calculation";
+
 export function reviewValuesFromFields(fields: ExtractedField[], evidence: EvidenceItem[]): ReviewValue[] {
   const documents = new Map(evidence.map((item) => [item.documentId, item]));
   const periods = periodsByDocument(fields);
@@ -47,6 +52,7 @@ export function reviewValuesFromFields(fields: ExtractedField[], evidence: Evide
       const rawValue = candidate?.raw_value ?? candidate?.normalized_value;
       const page = location?.kind === "page" ? location.page : 1;
       const accepted = field.reviewStatus === "accepted";
+      const rejected = field.reviewStatus === "rejected";
       const corrected = field.reviewStatus === "corrected" || field.reviewStatus === "keyed_by_reviewer";
       // A card id must be unique even if an extraction repeats a candidate id.
       const repeat = seen.get(field.fieldKey) ?? 0;
@@ -67,25 +73,29 @@ export function reviewValuesFromFields(fields: ExtractedField[], evidence: Evide
         value: (corrected ? field.correctedValue : field.value) ?? "",
         unit: (corrected ? field.correctedUnit ?? field.unit : field.unit) ?? "",
         methodologyFieldId: fieldNameOf(field) ?? undefined,
-        reviewState: accepted ? "accepted" : corrected ? "corrected" : "to_review",
+        reviewState: accepted ? "accepted" : corrected ? "corrected" : rejected ? "rejected" : "to_review",
         originalValue: corrected ? field.value : undefined,
         record: [
           {
             kind: "machine",
-            actor: "Extraction",
-            at: document?.uploadedAt ?? "",
+            actor: field.valueProperties.includes("ai_suggested") ? "Sustentra's AI" : "Extraction",
+            at: field.readAt ?? document?.uploadedAt ?? "",
             action: field.value === null ? "did not find this on the document" : field.snippet ? `read "${field.snippet}"` : "extracted",
           },
-          ...(accepted || corrected
+          ...(accepted || corrected || rejected
             ? [{
                 kind: "human" as const,
+                code: (accepted ? "accepted" : rejected ? "rejected" : field.value === null ? "keyed" : "corrected") as ProvenanceAction,
                 actor: field.reviewedBy ?? "Reviewer",
                 at: field.reviewedAt ?? "",
                 action: accepted
                   ? "accepted as read"
-                  : field.value === null
-                    ? "entered a value the extractor did not find"
-                    : `corrected from ${field.value}${field.unit ? ` ${field.unit}` : ""}`,
+                  : rejected
+                    ? REJECTED_ACTION
+                    : field.value === null
+                      ? "entered a value the extractor did not find"
+                      : `corrected from ${field.value}${field.unit ? ` ${field.unit}` : ""}`,
+                ...(rejected && field.rejectionReason ? { reason: field.rejectionReason } : {}),
               }]
             : []),
         ],
@@ -104,8 +114,27 @@ export function reviewValuesFromFields(fields: ExtractedField[], evidence: Evide
         reviewToken: field.reviewToken,
         missing: field.value === null && field.correctedValue === null,
         asPrinted: corrected ? undefined : asPrinted(field, candidate, printedUnits),
+        ai: aiOf(field),
+        ...(warningFlags(field.validationFlags).length ? { warnings: warningFlags(field.validationFlags) } : {}),
+        ...(field.valueProperties.includes("estimated_read") ? { estimatedRead: true } : {}),
+        ...(field.rereadChanged ? { rereadChanged: true } : {}),
+        ...(field.valueChangedSinceReview ? { valueChangedSinceReview: true } : {}),
       } satisfies ReviewValue;
     });
+}
+
+/** Claude's part in a value, from the flags the backend set; undefined when it read nothing here. */
+function aiOf(field: ExtractedField): ReviewValue["ai"] {
+  const flags = field.valueProperties;
+  const alt = field.aiAlternative;
+  const suggested = flags.includes("ai_suggested");
+  const conflict = flags.includes("ai_conflict");
+  const disagrees =
+    flags.includes("ai_disagrees") && alt && alt.value !== null
+      ? { value: alt.value, unit: alt.unit ?? "", quote: alt.quote ?? "", page: alt.page }
+      : undefined;
+  if (!suggested && !conflict && !disagrees) return undefined;
+  return { ...(suggested ? { suggested } : {}), ...(conflict ? { conflict } : {}), ...(disagrees ? { disagrees } : {}) };
 }
 
 function fieldNameOf(field: ExtractedField): string | null {
@@ -150,6 +179,9 @@ const GENERAL_FIELDS = new Set([
   "facility_name",
   "service_address",
   "account_number",
+  "meter_number", // printed on a utility bill; display only
+  "statement_date", // the bill's own date; display only, never the service period
+  "supersedes_reference", // the earlier bill a revised bill says it replaces
   "supplier_name",
   "service_period_start",
   "service_period_end",
@@ -161,6 +193,7 @@ const GENERAL_FIELDS = new Set([
   "transaction_id",
   "equipment_id",
   "service_provider",
+  "technician",
 ]);
 
 /** Fields the recalculation turns into emissions: the quantity, its unit, what was burned,
@@ -244,7 +277,7 @@ export function withRequestsFromAsks(values: ReviewValue[], asks: Ask[]): Review
     const lines: ValueRecordEntry[] = [
       ...linked
         .filter((ask) => !ask.linkedFromAskId && !added.has(ask.id))
-        .map((ask): ValueRecordEntry => ({ kind: "human", actor: ask.raisedByName, at: ask.raisedAt, action: "added to requests", askId: ask.id })),
+        .map((ask): ValueRecordEntry => ({ kind: "human", code: ask.state === "not_yet_sent" ? "queued" : "requested", actor: ask.raisedByName, at: ask.raisedAt, action: "added to requests", askId: ask.id })),
       ...linked.filter((ask) => !settled.has(ask.id)).flatMap(outcomeLine),
     ];
     const open = isOpen(latestOf(linked));
@@ -276,6 +309,7 @@ function outcomeLine(ask: Ask): ValueRecordEntry[] {
   return [
     {
       kind: "human",
+      code: ask.state === "resolved" ? "resolved" : "withdrawn",
       actor: event?.actorName ?? ask.resolution?.by ?? ask.raisedByName,
       at: event?.at ?? ask.resolution?.at ?? ask.raisedAt,
       action: `${name} ${ask.state}`,

@@ -13,7 +13,7 @@ from sqlalchemy import Text, bindparam, text
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncSession
 
-KINDS = ("ask", "finding", "examination", "document")
+KINDS = ("ask", "finding", "examination", "document", "methodology", "calc_line", "quality_resolution")
 # An item's key (a request's id, a finding's id ...): it appears in URLs.
 ITEM_KEY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9:._\-]{0,199}$")
 MAX_PAYLOAD_BYTES = 32 * 1024
@@ -29,7 +29,11 @@ def _row(mapping: Any) -> dict[str, Any]:
 
 
 async def list_items(db: AsyncSession, engagement_id: uuid.UUID, kind: str | None = None) -> list[dict[str, Any]]:
-    where = "engagement_id = :engagement_id" + (" AND kind = :kind" if kind else "")
+    # An unfiltered list leaves out ``calc_line``: one row per decision ever made on a calculation line, read only
+    # through ``calc_line_review``, never by the screens' generic list or the workpaper export.
+    # ``quality_resolution`` (BE-15c) is written by the resolve action and read by the recalculation, the same way.
+    where = "engagement_id = :engagement_id" + (
+        " AND kind = :kind" if kind else " AND kind NOT IN ('calc_line', 'quality_resolution')")
     params: dict[str, Any] = {"engagement_id": engagement_id}
     if kind:
         params["kind"] = kind
@@ -47,7 +51,7 @@ async def save_item(
     kind: str,
     item_key: str,
     payload: dict[str, Any],
-    user_id: uuid.UUID,
+    user_id: uuid.UUID | None,
 ) -> dict[str, Any]:
     """Create the item, or replace its payload if it exists (latest save wins)."""
 
@@ -76,9 +80,9 @@ async def save_item(
 
 
 def payload_size(payload: dict[str, Any]) -> int:
-    """The payload's size as MAX_PAYLOAD_BYTES counts it."""
+    """The payload's size as MAX_PAYLOAD_BYTES counts it: UTF-8 bytes, as it is stored."""
 
-    return len(json.dumps(payload))
+    return len(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
 
 
 async def get_items(
@@ -113,7 +117,7 @@ async def insert_item(
     kind: str,
     item_key: str,
     payload: dict[str, Any],
-    user_id: uuid.UUID,
+    user_id: uuid.UUID | None,
 ) -> dict[str, Any] | None:
     """Create the item. None when one with this key already exists: it is never replaced."""
 
@@ -146,7 +150,7 @@ async def update_payload(
     kind: str,
     item_key: str,
     payload: dict[str, Any],
-    user_id: uuid.UUID,
+    user_id: uuid.UUID | None,
 ) -> dict[str, Any]:
     """Replace an existing item's payload. The caller has locked the row and checked it."""
 

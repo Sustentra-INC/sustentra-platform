@@ -1,87 +1,62 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo } from "react";
 
-import { liveResultsFromRecalculation } from "../adapters/recalculationResultsAdapter";
-import {
-  coverageFromRecalculation,
-  getRecalculation,
-  missingReportedTotals,
-  type Recalculation,
-} from "../api/recalculation";
-import type { EngagementConfig, EvidenceItem, ReviewValue } from "../types";
-import type { Ask } from "../types/requests";
-import type { Examination, Finding } from "../types/verification";
-import { dashboardFigures } from "../utils/engagementActivity";
-import { testedExaminationKeys } from "../utils/verificationTable";
-import { DashboardScreen } from "./DashboardScreen";
+import { dashboardFiguresFromReads } from "../api/dashboard";
+import { useDashboardReads, type DashboardRead } from "../hooks/useDashboardReads";
+import type { EngagementConfig } from "../types";
+import { DashboardScreen, type CardState, type QueueProblem } from "./DashboardScreen";
 import type { NavKey } from "./S1Chrome";
 
-/** The dashboard in backend mode: every figure from the engagement's live state. */
+/**
+ * The dashboard from the server's reads (screens.md §5, dashboard.md): there is no dashboard route. Every read loads in
+ * parallel and on its own; a card whose read is loading or failed says so in its own place and the rest draw. The demo
+ * backend answers the same reads, so the demo draws the same way.
+ */
 export function BackendDashboard({
   engagement,
-  evidence,
-  values,
-  asks,
-  findings,
-  examinations,
+  refreshKey,
   onNavigate,
+  onOpenReview,
   onError,
 }: {
   engagement: EngagementConfig;
-  evidence: EvidenceItem[];
-  values: ReviewValue[];
-  asks: Ask[];
-  findings: Finding[];
-  examinations: Record<string, Examination>;
+  /** Changes after the user's own actions (a review, a placement, a Setup save, an upload, a request sent): the reads
+   *  run again. Nothing is read on a timer except processing-runs while reads are in flight. */
+  refreshKey: string;
   onNavigate?: (key: NavKey) => void;
+  onOpenReview?: () => void;
   onError: (error: unknown) => boolean;
 }) {
-  const [result, setResult] = useState<Recalculation | null>(null);
-  const onErrorRef = useRef(onError);
-  useEffect(() => {
-    onErrorRef.current = onError;
-  });
-  // Refetch when the reviewed values change, so the figures follow the review.
-  const reviewedCount = values.filter((v) => v.reviewState === "accepted" || v.reviewState === "corrected").length;
-  useEffect(() => {
-    if (!engagement.engagementId) return;
-    let live = true;
-    getRecalculation(engagement.engagementId)
-      .then((next) => {
-        if (live) setResult(next);
-      })
-      .catch((error: unknown) => {
-        onErrorRef.current(error); // the dashboard keeps its empty states
-      });
-    return () => {
-      live = false;
-    };
-  }, [engagement.engagementId, reviewedCount, evidence.length]);
+  const { reads, loaded, failed, retry } = useDashboardReads(engagement.engagementId, refreshKey, onError);
+  const figures = useMemo(() => dashboardFiguresFromReads(reads, engagement), [reads, engagement]);
 
-  const { start, end } = engagement.reportingPeriod;
-  const figures = useMemo(() => {
-    const current = result && result.engagement_id === engagement.engagementId ? result : null;
-    // The facility rows of Verification results, as its Examined counts key them.
-    const calculatedIds = current ? testedExaminationKeys(liveResultsFromRecalculation(current).lines) : [];
-    return {
-      ...dashboardFigures({
-        evidence,
-        values,
-        asks,
-        findings,
-        examinations,
-        coverage: current ? coverageFromRecalculation(current) : null,
-        calculatedIds,
-      }),
-      // From the engagement, not the recalculation: that may be fetched before a Setup
-      // save lands, and the row should clear as soon as the period has both dates.
-      reportingPeriodIncomplete: Boolean(engagement.engagementId) && (!start || !end),
-      reportedTotalsMissing: current ? missingReportedTotals(current).length : 0,
-    };
-  }, [result, engagement.engagementId, start, end, values, evidence, asks, findings, examinations]);
+  /** A card is ready when every read it draws from has answered; else loading, or failed with Try again. */
+  const card = (needs: DashboardRead[]): CardState | undefined => {
+    const broken = needs.filter((r) => failed.has(r));
+    if (broken.length) return { state: "failed", onRetry: () => broken.forEach(retry) };
+    return needs.every((r) => loaded.has(r)) ? undefined : { state: "loading" };
+  };
+  const cards = engagement.engagementId
+    ? { intake: card(["documents", "runs"]), review: card(["tree"]), assessment: card(["recalculation", "examinations"]) }
+    : {};
+
+  // What the queue counts on, and what it says when that read failed.
+  const QUEUE: [DashboardRead, string][] = [
+    ["tree", "Couldn't check documents and values waiting for you."],
+    ["requests", "Couldn't count the requests."],
+    ["recalculation", "Couldn't check the results."],
+  ];
+  const queueProblems: QueueProblem[] = QUEUE.filter(([read]) => failed.has(read)).map(([read, text]) => ({ key: read, text, onRetry: () => retry(read) }));
 
   return (
-    <DashboardScreen engagement={engagement} figures={figures} onNavigate={onNavigate} />
+    <DashboardScreen
+      engagement={engagement}
+      figures={figures}
+      onNavigate={onNavigate}
+      onOpenReview={onOpenReview}
+      cards={cards}
+      queueProblems={queueProblems}
+    />
   );
 }

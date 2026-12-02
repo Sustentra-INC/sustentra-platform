@@ -115,6 +115,38 @@ describe("S1 data seam on cookie auth (FE-007)", () => {
     expect(JSON.parse(String(review.init.body))).not.toHaveProperty("reviewer_id");
   });
 
+  it("sends a rejection as rejected with its reason and no value", async () => {
+    await submitFieldReview({
+      field: { reviewToken: encodeReviewCandidateToken(candidate) } as unknown as ExtractedField,
+      decision: "rejected",
+      reviewedValue: "99",
+      reviewerNote: "Wrong meter",
+    });
+    const review = calls().find((c) => c.url.endsWith("/review"))!;
+    const body = JSON.parse(String(review.init.body));
+    expect(body.decision).toBe("rejected");
+    expect(body.reviewer_note).toBe("Wrong meter");
+    expect(body).not.toHaveProperty("reviewed_value");
+    expect(body).not.toHaveProperty("reviewer_id");
+  });
+
+  it("carries the read's own time onto each extracted field", async () => {
+    fetchMock.mockImplementation((input: RequestInfo | URL) =>
+      String(input).endsWith("/extraction-result/latest")
+        ? Promise.resolve(
+            json(200, {
+              evidence_id: "EV-1", document_id: "DOC-1", canonical_type_id: "CT-S1-FUELQTY", candidate_count: 1,
+              created_at: "2026-11-15T09:30:00+00:00",
+              items: [{ candidate_id: "C1", evidence_id: "EV-1", document_id: "DOC-1", field_name: "activity_quantity",
+                display_label: "Activity quantity", normalized_value: 120, unit: "therms" }],
+            })
+          )
+        : routeFetch(input)
+    );
+    const workspace = await listWorkspaceEvidence("ENG-1");
+    expect(workspace.fields.map((f) => f.readAt)).toEqual(["2026-11-15T09:30:00+00:00"]);
+  });
+
   it("treats a 404 on optional per-document data as missing, not an error", async () => {
     const workspace = await listWorkspaceEvidence("ENG-1");
     expect(workspace.evidence).toHaveLength(1);
@@ -223,7 +255,7 @@ describe("halted documents (unreadable / unsupported)", () => {
     const run = { status: "partial", candidate_count: 0, target_count: 0,
       halt_reason: { code: "unsupported_document", message: "Unsupported document type: ..." } };
     expect(mapBackendDocumentToEvidenceItem(DOCUMENT, run).haltReason).toBe(
-      "Document type not recognised. Choose its type on Evidence and it is read again."
+      "We couldn't tell what kind of document this is. Choose its type in Supporting documents."
     );
   });
 
@@ -237,6 +269,6 @@ describe("halted documents (unreadable / unsupported)", () => {
     expect(userFacingApiError(new ApiError(422, "Unreadable document: no text could be extracted ...", null, null)))
       .toBe("File could not be read.");
     expect(userFacingApiError(new ApiError(422, "Unsupported document type: it does not match ...", null, null)))
-      .toBe("Document type not recognised. Choose its type on Evidence and it is read again.");
+      .toBe("We couldn't tell what kind of document this is. Choose its type in Supporting documents.");
   });
 });

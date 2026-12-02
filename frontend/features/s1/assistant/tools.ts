@@ -4,6 +4,8 @@ import type { CoverageRule, Examination, Finding } from "../types/verification";
 import type { ResultLine } from "../types/verificationResults";
 import type { ActivityEntry, DashboardFigures } from "../utils/engagementActivity";
 import { buildResultBoxes, examinationKey } from "../utils/verificationTable";
+import { documentFacilityLabel } from "../utils/searchIndex";
+import { COVERAGE_HIDDEN_ANSWER, SHOW_COVERAGE } from "../constants/features";
 
 /**
  * The assistant's tools, run in the browser over the engagement data the signed-in user
@@ -41,6 +43,7 @@ export function runAssistantTool(name: string, input: Record<string, unknown>, d
       case "get_values":
         return getValues(data, input);
       case "get_coverage":
+        if (!SHOW_COVERAGE) return { note: COVERAGE_HIDDEN_ANSWER };
         return data.coverage
           ? { checks: data.coverage.map((r) => ({ ref: `chk:${r.ruleId}`, check: r.assertion, data_points: r.appliesTo, status: r.status, reason: r.reason })) }
           : { note: "Coverage has not been worked out for this engagement yet." };
@@ -115,7 +118,7 @@ function searchDocuments(data: AssistantData, input: Record<string, unknown>) {
       ref: `doc:${item.documentId}`,
       file: item.filename,
       type: item.detectedType ?? "type not set",
-      facility: item.facilityName ?? (item.facilityState === "multiple" ? "multiple facilities" : item.facilityState === "not_facility_scoped" ? "entity-level" : "not yet known"),
+      facility: documentFacilityLabel(item),
       period: item.periodStart && item.periodEnd ? `${item.periodStart} to ${item.periodEnd}` : null,
       status: statusOf(item),
       ...(item.haltReason ? { why_blocked: item.haltReason } : {}),
@@ -149,7 +152,7 @@ function getValues(data: AssistantData, input: Record<string, unknown>) {
       (!input.review_state || v.reviewState === String(input.review_state))
     );
   });
-  const states = { to_review: 0, accepted: 0, corrected: 0, requested: 0 };
+  const states = { to_review: 0, accepted: 0, corrected: 0, requested: 0, rejected: 0 };
   matches.forEach((v) => (states[v.reviewState] += 1));
   return {
     total: matches.length,
@@ -195,7 +198,7 @@ function getRequests(data: AssistantData, input: Record<string, unknown>) {
 /* =================================== results =================================== */
 
 function getResults(data: AssistantData) {
-  if (!data.resultLines) return { note: "Verification results are not loaded on this screen yet." };
+  if (!data.resultLines) return { note: "Verification is not loaded on this screen yet." };
   const lines = data.resultLines;
   const boxes = buildResultBoxes(lines, (lineId, facilityId) => {
     const exam = data.examinations[examinationKey(lineId, facilityId)];
@@ -255,7 +258,7 @@ const REFERENCE: Record<string, string> = {
     "certificates, supplier-specific rates, PPAs), with a residual mix where it has none. Instruments must meet quality " +
     "criteria (vintage, market boundary, one claim per MWh).",
   materiality:
-    "Materiality in Sustentra: set in Setup as a share of the total (for example 5%). For each line, the difference is " +
+    "Materiality in Sustentra: set in Engagement setup as a share of the total (for example 5%). For each line, the difference is " +
     "recomputed minus reported, % difference is the difference over reported, share is the line's reported over the box " +
     "total, and % material is % difference times share. A box's % material adds up its lines; differences beyond the " +
     "threshold, alone or together, are material.",
@@ -272,26 +275,30 @@ const REFERENCE: Record<string, string> = {
     "equipment minus its capacity, plus refrigerant added in service, plus the capacity of retired equipment minus what was " +
     "recovered from it, times the refrigerant's GWP (R-404A: 3,943 under AR5). CFCs and HCFCs are reported separately.",
   coverage:
-    "Coverage shows what can and cannot be checked with the evidence held. Inputs present: the evidence and reviewed values " +
-    "a check needs are in. Inputs missing: something is missing, and a request to the client can be raised. Not applicable " +
+    "Coverage shows what can and cannot be checked with the evidence held. Present: the evidence and reviewed values " +
+    "a check needs are in. Missing: something is missing, and a request to the client can be raised. Not applicable " +
     "or out of scope: the check does not apply. It states input readiness, not a pass or fail.",
   review_states:
     "Each value read from a document is to review until the auditor acts: accepted (as read), corrected (changed, with the " +
-    "value as read kept beside it), or requested (asked of the client). A value the reviewer keys by hand counts as " +
-    "reviewed. Only reviewed values count toward coverage and the recomputation.",
+    "value as read kept beside it), requested (asked of the client), or rejected (not used, with the reviewer's reason). A value the reviewer keys by hand counts as " +
+    "reviewed. Only reviewed values count toward coverage and the recomputation; a rejected value never does.",
   requests:
     "Requests are asks to the client: missing document, replace document, missing data, clarify, or confirm or restate. " +
-    "They are raised from a document, a value or a check missing its inputs, sent together in one message, and resolved by " +
+    (SHOW_COVERAGE
+      ? "They are raised from a document, a value or a check missing its inputs, sent together in one message, and resolved by "
+      : "They are raised from a document or a value, sent together in one message, and resolved by ") +
     "hand when the answer arrives. Sustentra does not email the client yet: the auditor copies the message or opens it in mail.",
   sustentra_workflow:
-    "The Sustentra workflow: Setup (engagement, facilities, scope, materiality) → Evidence (upload, documents read and " +
-    "typed) → Extraction review (accept or correct each value against its document) → Coverage & requests (what can be " +
-    "checked, what to ask for) → Verification results (reported vs recomputed, each difference explained, rows examined) " +
-    "→ Output (workbook, statement).",
+    "The Sustentra workflow: Engagement setup (engagement, facilities, scope, materiality) → Supporting documents (upload, documents read and " +
+    "typed) → Extraction review (accept or correct each value against its document) → Requests (" +
+    (SHOW_COVERAGE ? "what can be checked, what to ask for" : "what to ask the client for") +
+    ") → Verification (reported vs recomputed, each difference explained, rows examined) " +
+    "→ Findings and conclusions (workbook, statement).",
 };
 
 function lookupReference(topic: string) {
   const key = topic.toLowerCase().replace(/[^a-z0-9_]/g, "");
+  if (key === "coverage" && !SHOW_COVERAGE) return { note: COVERAGE_HIDDEN_ANSWER };
   const text = REFERENCE[key];
   return text ? { ref: `ref:${key}`, text } : { error: `No reference on "${topic}". Topics: ${Object.keys(REFERENCE).join(", ")}.` };
 }

@@ -1,12 +1,23 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+
+import { IconMore } from "./icons";
 
 export interface ActionMenuEntry {
   label: string;
   action: () => void;
   disabled?: boolean;
+  /** Why the entry can't be used now. It stays in the menu (reachable by keyboard), reads as unavailable and does nothing
+   *  when chosen. The sentence shows as its tooltip and as visible text in the menu, which the entry is described by;
+   *  choosing it keeps the menu open, so it never closes without saying why. */
+  unavailable?: string;
+  danger?: boolean;
+  /** Optional 16px icon shown to the left of the label. */
+  icon?: ReactNode;
+  /** Show a separator line before this item. */
+  separator?: boolean;
 }
 
 /**
@@ -25,10 +36,12 @@ export function ActionMenu({
   isOpen: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
+  const hintId = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   // Where the floating menu opens: under the button, or above it near the bottom of the window.
   const [place, setPlace] = useState<{ top: number; left: number; up: boolean } | null>(null);
+
   useLayoutEffect(() => {
     if (!isOpen || !triggerRef.current) {
       setPlace(null);
@@ -38,7 +51,7 @@ export function ActionMenu({
       const box = triggerRef.current?.getBoundingClientRect();
       if (!box) return;
       const height = menuRef.current?.offsetHeight ?? 320;
-      const width = menuRef.current?.offsetWidth ?? 208;
+      const width = menuRef.current?.offsetWidth ?? 250;
       const up = box.bottom + height + 8 > window.innerHeight && box.top - height - 8 > 0;
       setPlace({ top: up ? box.top - height - 4 : box.bottom + 4, left: Math.max(8, box.right - width), up });
     };
@@ -53,6 +66,7 @@ export function ActionMenu({
     };
   }, [isOpen]);
 
+  // Close on outside click
   useEffect(() => {
     if (!isOpen) return;
     function onDown(e: PointerEvent) {
@@ -63,6 +77,29 @@ export function ActionMenu({
     document.addEventListener("pointerdown", onDown);
     return () => document.removeEventListener("pointerdown", onDown);
   }, [isOpen, onOpenChange]);
+
+  // Keyboard: opening focuses the first item; arrows, Home and End move; Escape closes and returns to the button; Tab closes.
+  useEffect(() => {
+    if (isOpen && place) menuRef.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
+  }, [isOpen, place === null]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  function onMenuKey(e: KeyboardEvent<HTMLDivElement>) {
+    const items = Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? []);
+    const at = items.indexOf(document.activeElement as HTMLButtonElement);
+    const go = (i: number) => {
+      e.preventDefault();
+      items[(i + items.length) % items.length]?.focus();
+    };
+    if (e.key === "ArrowDown") go(at + 1);
+    else if (e.key === "ArrowUp") go(at - 1);
+    else if (e.key === "Home") go(0);
+    else if (e.key === "End") go(items.length - 1);
+    else if (e.key === "Escape" || e.key === "Tab") {
+      if (e.key === "Escape") e.preventDefault();
+      onOpenChange(false);
+      triggerRef.current?.focus();
+    }
+  }
 
   return (
     <div className="s1-menu">
@@ -75,7 +112,7 @@ export function ActionMenu({
         aria-label={label}
         onClick={() => onOpenChange(!isOpen)}
       >
-        ⋯
+        <IconMore size={18} aria-hidden />
       </button>
       {isOpen && place
         ? createPortal(
@@ -83,27 +120,61 @@ export function ActionMenu({
               className="s1-menu__panel s1-menu__panel--float"
               role="menu"
               ref={menuRef}
+              onKeyDown={onMenuKey}
               style={{ top: place.top, left: place.left, transformOrigin: place.up ? "bottom right" : "top right" }}
             >
-              {entries.map((entry) => (
-                <button
+              {entries.map((entry, index) => (
+                <MenuEntry
                   key={entry.label}
-                  className="s1-menu__item"
-                  type="button"
-                  role="menuitem"
-                  disabled={entry.disabled}
-                  onClick={() => {
+                  entry={entry}
+                  describedBy={entry.unavailable ? `${hintId}-${index}` : undefined}
+                  onActivate={() => {
+                    if (entry.unavailable) return; // stays open: the reason is on show under the entries
                     entry.action();
                     onOpenChange(false);
                   }}
-                >
-                  {entry.label}
-                </button>
+                />
               ))}
+              {entries.map((entry, index) =>
+                entry.unavailable ? (
+                  <p key={`hint-${entry.label}`} id={`${hintId}-${index}`} className="s1-menu__empty">
+                    {entry.label}: {entry.unavailable}
+                  </p>
+                ) : null
+              )}
             </div>,
             document.querySelector(".s1-app") ?? document.body
           )
         : null}
     </div>
+  );
+}
+
+function MenuEntry({
+  entry,
+  describedBy,
+  onActivate,
+}: {
+  entry: ActionMenuEntry;
+  describedBy?: string;
+  onActivate: () => void;
+}) {
+  return (
+    <>
+      {entry.separator ? <hr className="s1-menu__sep" aria-hidden /> : null}
+      <button
+        className={`s1-menu__item${entry.danger ? " s1-menu__item--danger" : ""}${entry.unavailable ? " is-unavailable" : ""}`}
+        type="button"
+        role="menuitem"
+        disabled={entry.disabled}
+        aria-disabled={entry.unavailable ? true : undefined}
+        title={entry.unavailable}
+        aria-describedby={describedBy}
+        onClick={onActivate}
+      >
+        {entry.icon ? <span className="s1-menu__item-icon" aria-hidden>{entry.icon}</span> : null}
+        {entry.label}
+      </button>
+    </>
   );
 }

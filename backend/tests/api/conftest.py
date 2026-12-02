@@ -12,11 +12,16 @@ from collections.abc import Callable, Iterator
 
 import pytest
 
+from backend.app.api import document_batches as batches_api
 from backend.app.api import documents as documents_api
+from backend.app.api.engagement_access import BODY_GUARDS, engagement_guard
 from backend.app.api.engagements import require_open_engagement
 from backend.app.core.auth import CurrentUser, get_current_user
+from backend.app.core.db import get_db_session
 from backend.app.main import app
+from backend.app.repositories.document_batch_repository import InMemoryDocumentBatchRepository
 from backend.app.repositories.document_repository import InMemoryDocumentRepository
+from backend.app.repositories.document_chunk_repository import InMemoryDocumentChunkRepository
 from backend.app.repositories.processing_run_repository import InMemoryProcessingRunRepository
 from backend.app.services.document_upload_service import DocumentUploadService
 from backend.app.services.local_storage_service import LocalStorageService
@@ -25,9 +30,12 @@ ORG_A = uuid.UUID("aaaaaaaa-0000-4000-8000-00000000000a")
 ORG_B = uuid.UUID("bbbbbbbb-0000-4000-8000-00000000000b")
 
 # Existing S1 route tests that predate SEC-001: signed in as an org-A member.
-_S1_MODULES = {"test_documents", "test_evidence", "test_methodology", "test_pipeline", "test_reviews"}
+_S1_MODULES = {"test_documents", "test_evidence", "test_methodology", "test_pipeline", "test_reviews",
+               "test_plain_pipeline_runs"}
+# Test modules that run the real engagement guard (BE-9).
+REAL_GUARD_MODULES = {"test_engagement_access", "test_engagement_guard_coverage"}
 # Evidence ids those tests use, owned by org A.
-_SEEDED_EVIDENCE = ("EV-1", "EV-2", "EV-9", "EV-123", "EV-PIPE", "EV-STATUS", "EV-EMPTY")
+_SEEDED_EVIDENCE = ("EV-1", "EV-2", "EV-9", "EV-123", "EV-PIPE", "EV-STATUS", "EV-EMPTY", "EV-U", "EV-S")
 
 
 def make_user(role: str = "org_member", org_id: uuid.UUID | None = ORG_A) -> CurrentUser:
@@ -118,22 +126,53 @@ def run_queue() -> Iterator[InMemoryProcessingRunRepository]:
     by default, so each read through the pipeline routes is recorded as a run here."""
 
     original = documents_api.current_run_repository()
+    original_chunks = documents_api.current_chunk_repository()
     queue = InMemoryProcessingRunRepository()
-    documents_api.configure_services(run_repository=queue)
+    documents_api.configure_services(run_repository=queue, chunk_repository=InMemoryDocumentChunkRepository(queue))
     try:
         yield queue
     finally:
-        documents_api.configure_services(run_repository=original)
+        documents_api.configure_services(run_repository=original, chunk_repository=original_chunks)
 
 
 @pytest.fixture(autouse=True)
-def _engagements_exist() -> Iterator[None]:
+def document_batches() -> Iterator[InMemoryDocumentBatchRepository]:
+    """Document batches (migration 0019) in memory for every API test."""
+
+    original = batches_api.current_batch_repository()
+    batches = InMemoryDocumentBatchRepository()
+    batches_api.configure_batch_repository(batches)
+    try:
+        yield batches
+    finally:
+        batches_api.configure_batch_repository(original)
+
+
+@pytest.fixture(autouse=True)
+def _engagements_exist(request: pytest.FixtureRequest) -> Iterator[None]:
     """API tests use engagement ids like ENG-1 that are not rows in Postgres: treat
     every engagement as an existing, active one of the caller's org. The real check
-    (require_open_engagement) is covered against the database in tests/db."""
+    (require_open_engagement) is covered against the database in tests/db.
+
+    The same for BE-9's engagement membership guard (it needs the database): it is replaced by a no-op,
+    except in the modules in REAL_GUARD_MODULES, which run the real guard with the lookup faked."""
 
     app.dependency_overrides[require_open_engagement] = lambda: {"status": "active"}
+
+    async def no_session() -> Iterator[None]:  # BE-14: the single value review looks the engagement up (see reviews.py)
+        yield None
+
+    own_session = get_db_session not in app.dependency_overrides  # a module that brings its own keeps it
+    if own_session:
+        app.dependency_overrides[get_db_session] = no_session
+    if request.module.__name__.rsplit(".", 1)[-1] not in REAL_GUARD_MODULES:
+        for guard in (engagement_guard, *BODY_GUARDS):
+            app.dependency_overrides[guard] = lambda: None
     try:
         yield
     finally:
         app.dependency_overrides.pop(require_open_engagement, None)
+        if own_session:
+            app.dependency_overrides.pop(get_db_session, None)
+        for guard in (engagement_guard, *BODY_GUARDS):
+            app.dependency_overrides.pop(guard, None)

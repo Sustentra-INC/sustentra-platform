@@ -41,13 +41,38 @@ class MirroredRepository:
         self._primary = primary
         self._mirror = mirror
 
-    def save(self, record: Any) -> dict:
-        saved = self._primary.save(record)
+    def save(self, record: Any, **kwargs: Any) -> dict:
+        saved = self._primary.save(record, **kwargs)
         try:
             self._mirror.save(saved)
         except Exception:
             logger.exception("S1 mirror write to %s failed", getattr(self._mirror, "path", "the JSONL file"))
         return saved
+
+    def save_many(self, records: list[Any], **kwargs: Any) -> list[dict]:
+        saved = self._primary.save_many(records, **kwargs)
+        for record in saved:
+            try:
+                self._mirror.save(record)
+            except Exception:
+                logger.exception("S1 mirror write to %s failed", getattr(self._mirror, "path", "the JSONL file"))
+        return saved
+
+    def run_locked(self, document_id: str, decide: Callable[[list[dict]], tuple[list[dict], list[dict], Any]]) -> Any:
+        added: list[dict] = []
+
+        def tracked(decisions: list[dict]) -> tuple[list[dict], list[dict], Any]:
+            records, events, answer = decide(decisions)
+            added.extend(records)
+            return records, events, answer
+
+        answer = self._primary.run_locked(document_id, tracked)
+        for record in added:
+            try:
+                self._mirror.save(record)
+            except Exception:
+                logger.exception("S1 mirror write to %s failed", getattr(self._mirror, "path", "the JSONL file"))
+        return answer
 
     def update_processing_status(self, document_id: str, processing_status: str) -> dict:
         existing = self._primary.get_by_id(document_id)
@@ -78,6 +103,13 @@ class MirroredFileStore:
         except Exception:
             logger.exception("S1 mirror write of %s to disk failed", result["storage_uri"])
         return result
+
+    def delete_upload(self, storage_uri: str) -> None:
+        self._primary.delete_upload(storage_uri)
+        try:
+            self._mirror.delete_upload(storage_uri)
+        except Exception:
+            logger.exception("S1 mirror delete of %s from disk failed", storage_uri)
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._primary, name)
@@ -110,6 +142,17 @@ def review_decisions() -> Any:
 
 def approved_evidence() -> Any:
     return _pick(JsonlApprovedEvidenceRepository, PostgresApprovedEvidenceRepository)
+
+
+def parsed_texts() -> Any:
+    """The kept parser outputs (migration 0027). Not mirrored: it is a cache, rebuilt by reading again."""
+
+    from backend.app.repositories.parsed_text_repository import (
+        JsonlParsedTextRepository,
+        PostgresParsedTextRepository,
+    )
+
+    return JsonlParsedTextRepository() if get_settings().s1_store == "jsonl" else PostgresParsedTextRepository()
 
 
 def files() -> Any:

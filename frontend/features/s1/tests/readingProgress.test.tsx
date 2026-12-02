@@ -4,7 +4,7 @@ import "@testing-library/jest-dom/vitest";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 
 import type { BackendDocumentLike } from "../adapters/evidenceAdapter";
-import { READ_FAILED_ON_OUR_SIDE, type ProcessingRunView } from "../api/processingRuns";
+import { READ_FAILED_ON_OUR_SIDE, isActiveRun, type ProcessingRunView } from "../api/processingRuns";
 import { uploadDocumentWithProgress } from "../api/s1Backend";
 import { EvidenceWorkspace } from "../components/EvidenceWorkspace";
 import { HALT_REASONS } from "../constants/copy";
@@ -13,6 +13,7 @@ import { manufacturerEvidence } from "../fixtures/evidence/manufacturerEvidence"
 import { S1WorkpaperApp } from "../pages/S1WorkpaperApp";
 import type { EvidenceItem } from "../types";
 import { RUN_MESSAGE_CODES, readAfterUpload, withReadingState } from "../utils/readingState";
+import { choose } from "./dropdown";
 
 // The upload goes over XMLHttpRequest, which jsdom cannot serve; everything else is the real client.
 vi.mock("../api/s1Backend", async (importOriginal) => ({
@@ -24,9 +25,9 @@ vi.mock("../api/s1Backend", async (importOriginal) => ({
 // Status cell of manufacturerEvidence, in screen order (every type group opened), then each
 // group's status mix. Fixture mode must keep showing exactly this.
 const MANUFACTURER_STATUS_CELLS = [
-  "Extracting", "Extracting", "ExtractedPeriod outside reporting year", "Extracted", "Extracted", "Extracted",
+  "Extracting", "Extracting", "ExtractedOutside period", "Extracted", "Extracted", "Extracted",
   "Extracted", "BlockedScan is unreadable · no extractable text on any page.",
-  "ExtractedPeriod outside reporting year", "Extracted", "Extracted", "Extracted", "Extracted", "Extracted",
+  "ExtractedOutside period", "Extracted", "Extracted", "Extracted", "Extracted", "Extracted",
   "Extracted", "Extracted", "Extracted", "Extracted", "Extracted", "Extracted", "Extracted", "Extracted",
   "Extracted", "Extracted", "Extracted", "Extracted", "Extracted",
   "ExtractedDuplicate of tualatin_electric_july_copy.pdf",
@@ -36,7 +37,7 @@ const MANUFACTURER_STATUS_CELLS = [
   "Extracted", "Extracted", "Extracted", "Extracted", "Extracted", "Extracted", "Extracted", "Extracted",
   "Extracted", "Extracted", "Extracted", "ExtractedSuperseded by tualatin_gas_apr_2025_corrected.pdf",
   "ExtractedSupersedes tualatin_gas_apr_2025.pdf", "Extracted", "Extracted", "Extracted", "Extracted",
-  "Extracted", "Extracted", "Extracted", "Extracted", "Extracted", "Extracted", "Extracted", "Extracted",
+  "Withdrawn", "Extracted", "Extracted", "Extracted", "Extracted", "Extracted", "Extracted", "Extracted",
   "Extracted", "Extracted", "Partially extractedNot found: Service period end date", "Extracted", "Extracted",
   "Extracted", "Extracted", "Extracted", "Extracted", "Extracted", "Extracted", "Extracted", "Extracted",
   "Extracted", "Extracted", "Extracted", "Extracted", "Extracted", "Extracted", "Extracted", "Extracted",
@@ -44,16 +45,19 @@ const MANUFACTURER_STATUS_CELLS = [
   "Extracted", "Extracted", "Extracted", "Extracted", "Extracted", "Extracted", "Extracted", "Extracted",
   "Extracted", "Extracted", "Extracted", "Extracted", "Extracted", "Extracted", "Extracted", "Extracted",
   "Extracted", "Extracted", "Extracted", "Extracted", "Extracted", "Extracted", "Extracted", "Extracted",
-  "Extracted", "Extracted", "ExtractedConflicts with modesto_electric_aug_2025.pdf", "Extracted", "Extracted",
+  "Extracted", "Extracted", "Extracted", "ExtractedConflicts with modesto_electric_aug_2025.pdf", "Extracted",
   "Extracted", "Extracted", "Extracted", "Extracted", "Extracted", "Extracted", "Extracted", "Extracted",
   "Extracted", "Extracted", "Extracted", "Extracted", "Extracted", "Extracted", "Extracted", "Extracted",
-  "Extracted", "Extracted", "Extracted", "Extracted",
+  "Extracted", "Extracted", "Extracted", "Extracted", "Extracted",
+  // Kent Cannery's twelve purchased steam statements (C9)
+  "Extracted", "Extracted", "Extracted", "Extracted", "Extracted", "Extracted", "Extracted", "Extracted",
+  "Extracted", "Extracted", "Extracted", "Extracted"
 ];
 
 const MANUFACTURER_GROUP_MIX = [
-  "2 to review", "5 extracted", "1 blocked3 to review33 extracted", "3 to review34 extracted", "4 extracted",
-  "12 extracted", "3 extracted", "1 to review36 extracted", "2 extracted", "3 extracted", "1 extracted",
-  "2 extracted", "1 extracted", "1 extracted",
+  "2 to review", "5 extracted", "1 blocked3 to review33 extracted", "4 to review33 extracted1 withdrawn", "4 extracted",
+  "1 to review11 extracted", "3 extracted", "1 to review36 extracted", "2 extracted", "3 extracted", "1 extracted",
+  "2 extracted", "1 extracted", "1 extracted", "12 extracted",
 ];
 
 /** A document just uploaded: the row the workspace shows before its read has produced anything. */
@@ -106,6 +110,10 @@ function run(overrides: Partial<ProcessingRunView> = {}): ProcessingRunView {
 
 const TIMED_OUT = "Reading stopped before it finished. Try again later, or upload a smaller file.";
 
+// These render the real app or a whole screen: about 1-2 s alone, but over the 5 s default when the
+// full suite runs on a loaded machine. A longer limit for this file only; a hang still fails.
+vi.setConfig({ testTimeout: 30_000 });
+
 describe("withReadingState", () => {
   const rows = [uploadedRow(), uploadedRow({ documentId: "DOC-2", filename: "other.pdf" })];
 
@@ -115,6 +123,14 @@ describe("withReadingState", () => {
 
     expect(queued.reading).toBe("queued");
     expect(inProgress.reading).toBe("in_progress");
+  });
+
+  it("keeps a large PDF read in page chunks marked as being read, so the workspace goes on polling", () => {
+    const waiting = run({ status: "waiting_on_chunks", chunks: { total: 3, completed: 1, failed: 0, failed_pages: [] } });
+    const [view] = withReadingState(rows, { "DOC-1": waiting });
+
+    expect(view.reading).toBe("in_progress");
+    expect(isActiveRun(waiting)).toBe(true);
   });
 
   it("leaves the other documents as they were", () => {
@@ -246,7 +262,7 @@ function renderWorkspace(evidence = manufacturerEvidence) {
     />
   );
   // Groups open on a click; open them all so every row is on screen.
-  for (const head of view.container.querySelectorAll(".s1-ws-gr__head")) fireEvent.click(head);
+  for (const toggle of view.container.querySelectorAll(".s1-ws-gr__toggle")) fireEvent.click(toggle);
   return view;
 }
 
@@ -403,7 +419,10 @@ async function advance(ms: number) {
 async function openEvidence() {
   render(<S1WorkpaperApp user={USER} />);
   await settle();
-  fireEvent.click(sidebarItem("Evidence"));
+  fireEvent.click(sidebarItem("Supporting documents"));
+  await settle();
+  // These tests are about the table by document type (the tree has its own tests).
+  fireEvent.click(screen.getByRole("button", { name: "By document type" }));
   await settle();
 }
 
@@ -424,14 +443,12 @@ async function uploadFiles(...names: string[]) {
 /** The reviewer sets the type of the (only) document on screen, which reads it again as that type. */
 async function setTypeOfOnlyDocument() {
   openGroups();
-  fireEvent.change(screen.getByLabelText("Set document type"), {
-    target: { value: "Stationary fuel consumption record" },
-  });
+  choose(screen.getByLabelText("Set document type"), "Stationary fuel consumption record");
   await settle();
 }
 
 function openGroups() {
-  for (const head of document.querySelectorAll(".s1-ws-gr__head")) fireEvent.click(head);
+  for (const toggle of document.querySelectorAll(".s1-ws-gr__toggle")) fireEvent.click(toggle);
 }
 
 describe("S1WorkpaperApp: reads in the background", () => {

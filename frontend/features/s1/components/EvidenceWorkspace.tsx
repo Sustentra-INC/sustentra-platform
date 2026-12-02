@@ -1,6 +1,7 @@
 "use client";
 
-import { ChevronRight, Send, StickyNote, Upload } from "lucide-react";
+import { ChevronRight, Send, StickyNote, Upload, UserPlus } from "lucide-react";
+import { IconActivity, IconBuilding, IconCheckCircle, IconCopy, IconDocument, IconLayoutSplit, IconNote, IconSend, IconTag, IconTrash } from "./icons";
 import { Fragment, useMemo, useRef, useState } from "react";
 
 import { createAuditIntent, type AuditIntentAction, type SessionAuditEntry } from "../utils/auditIntent";
@@ -14,12 +15,22 @@ import type {
 } from "../types";
 import type { QualityCheck } from "../api/recalculation";
 import { qualityIssueLines } from "./QualityChecksPanel";
+import { useAssignTask } from "../../tasks/AssignTaskContext";
 import { ActionMenu, type ActionMenuEntry } from "./ActionMenu";
 import { AddToRequestsModal, type AddToRequestsTarget } from "./AddToRequestsModal";
+import { ConfirmDialog } from "./ConfirmDialog";
+import { AiTypeNote } from "./AiTypeNote";
+import { EvidenceTabs, EvidenceTree, type EvidenceTreeProps } from "./EvidenceTree";
+import type { EvidenceTab } from "../api/evidenceTree";
 import { formatPeriod } from "../utils/formatPeriod";
-import { UPLOAD_ACCEPT } from "../constants/uploads";
+import { UPLOAD_PICKER_ACCEPT } from "../constants/uploads";
+import { pickFromDrop, pickFromFileList, type UploadPick } from "../utils/uploadSources";
 import { andThen, NOT_SAVED_TITLE, problemText, settle, useStillOpen, type MaybePromise } from "../requests/maybePromise";
 import type { AskDraft } from "../requests/requestsStore";
+import type { ArrivalsResponse } from "../api/arrivals";
+import { waitingFromRequest, type RequestRows, type TreeDocRow } from "../api/evidenceTree";
+import { ArrivalAction, ArrivalBanner, ArrivalMeta, NewDot, SupersededMeta, valuesText } from "./RequestArrivals";
+import { Dropdown } from "./Dropdown";
 
 /**
  * Evidence Workspace (screen 2), built to the 09/16 revision. One table, one
@@ -96,7 +107,8 @@ interface EvidenceWorkspaceProps {
   onOpenExtraction: (documentId: string) => void;
   onOpenRequests?: () => void;
   onOpenSetup?: () => void;
-  onUploadFiles?: (files: FileList) => void;
+  onOpenMethodology?: () => void;
+  onUploadFiles?: (pick: UploadPick) => void;
   /** Opens the upload pop-up. */
   onOpenUpload?: () => void;
   isUploading?: boolean;
@@ -110,6 +122,23 @@ interface EvidenceWorkspaceProps {
   demoState?: ContainerState;
   auditIntents?: SessionAuditEntry[];
   onAuditIntent?: (intent: SessionAuditEntry) => void;
+  /** Documents saved or replaced from Requests (W-08): the server's arrivals, for the banner. */
+  arrivals?: ArrivalsResponse | null;
+  /** The tree's rows (fromRequest, valuesToAccept) and superseded rows, for the rows of the By document type view. */
+  requestRows?: RequestRows | null;
+  /** Hides the banner for this user (POST …/evidence/arrivals/dismiss). */
+  onDismissArrivals?: () => MaybePromise<void>;
+  /** Changes when the server's counts may have changed (an accept, a save from Requests): the tree is read again. */
+  refreshKey?: string;
+  /** Backend mode: shows the calculation-line tree instead of the grouping by document type. */
+  tree?: Pick<
+    EvidenceTreeProps,
+    "openIds" | "onOpenIdsChange" | "onOpenSchedule" | "onMovePlacement" | "onPlaceOnFacility" | "onCreateLine" | "onRenameLine" | "onDeleteLine" | "onRenameFuel" | "onDeleteFuel" | "onCreateFolder" | "onRenameFolder" | "onDeleteFolder" | "onSetDocumentFolder" | "rereads" | "onRetryReread" | "onError" | "facilityId" | "onFacilityChange" | "tab" | "onTabChange"
+  > & {
+    /** Which grouping shows, and a change to it; kept by the app with the tree's open rows. */
+    view: "lines" | "types";
+    onViewChange: (view: "lines" | "types") => void;
+  };
 }
 
 type FacilityFilter = string | "multiple" | "none" | "unknown" | null;
@@ -126,6 +155,7 @@ export function EvidenceWorkspace({
   onOpenExtraction,
   onOpenRequests,
   onOpenSetup,
+  onOpenMethodology,
   onUploadFiles,
   onOpenUpload,
   isUploading = false,
@@ -136,12 +166,36 @@ export function EvidenceWorkspace({
   demoState,
   auditIntents = [],
   onAuditIntent,
+  arrivals = null,
+  requestRows = null,
+  onDismissArrivals,
+  refreshKey = "",
+  tree,
 }: EvidenceWorkspaceProps) {
   // Evidence data lives in app state (via onEvidenceChange); filters/menus below
   // are local, ephemeral UI. So manual edits survive navigation.
   const items = evidence;
   const [facilityFilter, setFacilityFilter] = useState<FacilityFilter>(null);
   const [headerFilter, setHeaderFilter] = useState<HeaderFilter>(null);
+  // Backend mode: the calculation-line tree, or the table by document type (set type, facility, notes).
+  const view = tree?.view ?? "types";
+  const setView = (next: "lines" | "types") => tree?.onViewChange(next);
+  // The two top-level tabs: Block 1 (reference) and Block 3. Kept by the app; the document-type grouping
+  // belongs to Supporting evidence, so the Summary tab always shows the tree.
+  const [ownTab, setOwnTab] = useState<EvidenceTab>("supporting");
+  const blockTab = tree?.tab ?? ownTab;
+  const setBlockTab = tree?.onTabChange ?? setOwnTab;
+  const showTree = Boolean(tree) && (blockTab === "summary" || view === "lines");
+  const viewSwitch = (
+    <span className="s1-et-views s1-ws-factabs s1-ws-factabs--seg" role="group" aria-label="Group documents">
+      <button className={`s1-ws-factab${view === "lines" ? " is-on" : ""}`} type="button" aria-pressed={view === "lines"} onClick={() => setView("lines")}>
+        By calculation line
+      </button>
+      <button className={`s1-ws-factab${view === "types" ? " is-on" : ""}`} type="button" aria-pressed={view === "types"} onClick={() => setView("types")}>
+        By document type
+      </button>
+    </span>
+  );
   // Bird's-eye by default: every type starts folded to its summary bar.
   const [openTypes, setOpenTypes] = useState<Set<string>>(new Set());
   const toggleType = (t: string) =>
@@ -161,6 +215,8 @@ export function EvidenceWorkspace({
   const [relateTarget, setRelateTarget] = useState("");
   const [noteDraft, setNoteDraft] = useState("");
   const [modalDoc, setModalDoc] = useState<EvidenceItem | null>(null);
+  // The document whose Withdraw is waiting for the reviewer's yes (the app's own window, not the browser's).
+  const [withdrawing, setWithdrawing] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   // A change to a request that did not go through (resolving the request a file answers).
   const [actionProblem, setActionProblem] = useState<string | null>(null);
@@ -173,7 +229,21 @@ export function EvidenceWorkspace({
     toastTimer.current = window.setTimeout(() => setToast(null), 2400);
   }
 
-  const active = useMemo(() => items.filter((i) => i.disposition === "active"), [items]);
+  // A document a from-request document replaced shows under it, and no longer counts.
+  // Everything about documents from requests is the server's: the tree's rows and superseded rows, the arrivals.
+  const replaced = useMemo(() => new Set((requestRows?.superseded ?? []).map((r) => r.document_id)), [requestRows]);
+  const supersededUnder = useMemo(() => {
+    const map = new Map<string, TreeDocRow[]>();
+    for (const old of requestRows?.superseded ?? []) if (old.supersededBy) map.set(old.supersededBy.document_id, [...(map.get(old.supersededBy.document_id) ?? []), old]);
+    return map;
+  }, [requestRows]);
+  const waitingRow = (documentId: string) => {
+    const row = requestRows?.rows.get(documentId);
+    return waitingFromRequest(row) ? row : null;
+  };
+  const [dismissing, setDismissing] = useState(false);
+  const replacedFile = (documentId: string) => requestRows?.superseded.find((r) => r.supersededBy?.document_id === documentId)?.file_name ?? null;
+  const active = useMemo(() => items.filter((i) => i.disposition === "active" && !replaced.has(i.documentId)), [items, replaced]);
 
   // --- counts (withdrawn rows are out of every count) ---
   const facilityCounts = useMemo(() => {
@@ -208,6 +278,7 @@ export function EvidenceWorkspace({
 
   const filtered = useMemo(() => {
     return items.filter((item) => {
+      if (replaced.has(item.documentId)) return false;
       if (facilityFilter) {
         if (facilityFilter === "multiple" && item.facilityState !== "multiple") return false;
         if (facilityFilter === "none" && item.facilityState !== "not_facility_scoped") return false;
@@ -224,10 +295,14 @@ export function EvidenceWorkspace({
       if (headerFilter === "blocked" && !isBlocked(item)) return false;
       return true;
     });
-  }, [items, facilityFilter, headerFilter]);
+  }, [items, facilityFilter, headerFilter, replaced]);
 
   const groups = useMemo(() => groupByType(filtered), [filtered]);
   const hasFilter = facilityFilter !== null || headerFilter !== null;
+  const treeReloadKey = useMemo(
+    () => `${items.map((i) => `${i.documentId}:${i.processingState}:${i.disposition}`).join("|")}#${refreshKey}`,
+    [items, refreshKey]
+  );
   const activeCount = active.length;
 
   // --- writes (all real, recorded via audit intents) ---
@@ -325,9 +400,13 @@ export function EvidenceWorkspace({
   }
 
   function withdraw(documentId: string) {
+    if (items.some((i) => i.documentId === documentId)) setWithdrawing(documentId);
+  }
+
+  function confirmWithdraw(documentId: string) {
+    setWithdrawing(null);
     const item = items.find((i) => i.documentId === documentId);
     if (!item) return;
-    if (!window.confirm(`Withdraw ${item.filename}? The row stays, greyed, and the action is logged.`)) return;
     onEvidenceChange((cur) => cur.map((i) => (i.documentId === documentId ? { ...i, disposition: "withdrawn" } : i)));
     record("withdraw_document", documentId, "active", "withdrawn");
     flash(`Withdrew ${item.filename}`);
@@ -353,7 +432,7 @@ export function EvidenceWorkspace({
 
   return (
     <section
-      className={`s1-content s1-ws${dragging ? " s1-ws--drag" : ""}`}
+      className="s1-content s1-ws"
       onDragOver={(e) => {
         if (!onUploadFiles || !Array.from(e.dataTransfer.types).includes("Files")) return;
         e.preventDefault();
@@ -367,7 +446,7 @@ export function EvidenceWorkspace({
         if (!onUploadFiles || !e.dataTransfer.files.length) return;
         e.preventDefault();
         setDragging(false);
-        onUploadFiles(e.dataTransfer.files);
+        void pickFromDrop(e.dataTransfer).then(onUploadFiles);
       }}
     >
       {dragging ? (
@@ -381,6 +460,27 @@ export function EvidenceWorkspace({
         activeFilter={headerFilter}
         onFilter={(f) => setHeaderFilter((cur) => (cur === f ? null : f))}
         onUpload={onOpenUpload}
+        showFilters={!showTree}
+      />
+
+      <ArrivalBanner
+        arrivals={arrivals?.arrivals ?? []}
+        count={arrivals?.count ?? 0}
+        replacedFile={replacedFile}
+        dismissing={dismissing}
+        onReview={onOpenExtraction}
+        onDismiss={() => {
+          if (!onDismissArrivals) return;
+          setDismissing(true);
+          settle(
+            onDismissArrivals,
+            () => setDismissing(false),
+            (error) => {
+              setDismissing(false);
+              flash(problemText(error));
+            }
+          );
+        }}
       />
 
       {backendError ? (
@@ -397,19 +497,62 @@ export function EvidenceWorkspace({
         </div>
       ) : null}
 
+      {tree ? <EvidenceTabs tab={blockTab} onTabChange={setBlockTab} /> : null}
+
       {showEmpty ? (
-        <FirstDayEmpty onUploadFiles={onUploadFiles} isUploading={isUploading} />
+        <>
+          {tree && blockTab === "supporting" ? <div className="s1-et-bar">{viewSwitch}</div> : null}
+          <FirstDayEmpty onUploadFiles={onUploadFiles} isUploading={isUploading} />
+        </>
       ) : (
         <>
-          <FacilityFilterStrip
-            engagement={engagement}
-            total={activeCount}
-            counts={facilityCounts}
-            active={facilityFilter}
-            onSelect={(f) => setFacilityFilter((cur) => (cur === f ? null : f))}
-          />
+          {showTree ? null : (
+            <div className="s1-et-bar" role="tabpanel" id="s1-et-panel-supporting" aria-labelledby="s1-et-tab-supporting">
+              {viewSwitch}
+            </div>
+          )}
+          {showTree ? null : (
+            <FacilityFilterStrip
+              engagement={engagement}
+              total={activeCount}
+              counts={facilityCounts}
+              active={facilityFilter}
+              onSelect={(f) => setFacilityFilter((cur) => (cur === f ? null : f))}
+            />
+          )}
 
-          {showFilteredEmpty ? (
+          {tree && showTree ? (
+            <EvidenceTree
+              viewSwitch={blockTab === "supporting" ? viewSwitch : undefined}
+              openIds={tree.openIds}
+              onOpenIdsChange={tree.onOpenIdsChange}
+              onOpenSchedule={tree.onOpenSchedule}
+              onMovePlacement={tree.onMovePlacement}
+              onPlaceOnFacility={tree.onPlaceOnFacility}
+              onCreateLine={tree.onCreateLine}
+              onRenameLine={tree.onRenameLine}
+              onDeleteLine={tree.onDeleteLine}
+              onRenameFuel={tree.onRenameFuel}
+              onDeleteFuel={tree.onDeleteFuel}
+              rereads={tree.rereads}
+              onRetryReread={tree.onRetryReread}
+              onCreateFolder={tree.onCreateFolder}
+              onRenameFolder={tree.onRenameFolder}
+              onDeleteFolder={tree.onDeleteFolder}
+              onSetDocumentFolder={tree.onSetDocumentFolder}
+              onError={tree.onError}
+              facilityId={tree.facilityId}
+              onFacilityChange={tree.onFacilityChange}
+              tab={blockTab}
+              onTabChange={setBlockTab}
+              engagement={engagement}
+              reloadKey={treeReloadKey}
+              onOpenExtraction={onOpenExtraction}
+              onOpenSetup={onOpenSetup}
+              onOpenMethodology={onOpenMethodology}
+              writesEnabled={writesEnabled}
+            />
+          ) : showFilteredEmpty ? (
             <div className="s1-ws-empty" role="status">
               <p>No files match {describeFilter(facilityFilter, headerFilter, engagement)}.</p>
               <button
@@ -434,12 +577,22 @@ export function EvidenceWorkspace({
                 const done = mix.find((part) => part.role === "resolved")?.n ?? 0;
                 // Never round up to 100% while anything is still open.
                 const pctDone = counted === 0 ? 0 : done === counted ? 100 : Math.floor((done / counted) * 100);
+                const unresolved = group.type === "Type unresolved";
                 return (
-                  <section key={group.type} className={`s1-ws-gr${open ? " is-open" : ""}${prepared ? " s1-ws-gr--prepared" : ""}`}>
-                    <button className="s1-ws-gr__head" type="button" aria-expanded={open} onClick={() => toggleType(group.type)}>
-                      <ChevronRight className="s1-ws-gr__caret" aria-hidden />
+                  <section key={group.type} className={`s1-ws-gr${open ? " is-open" : ""}${unresolved ? " s1-ws-gr--warn" : ""}`}>
+                    <div className="s1-ws-gr__head">
+                      <button
+                        className="s1-ws-gr__toggle"
+                        type="button"
+                        aria-expanded={open}
+                        aria-label={`${open ? "Collapse" : "Expand"} ${group.type}`}
+                        onClick={() => toggleType(group.type)}
+                      >
+                        <ChevronRight className="s1-ws-gr__caret" aria-hidden />
+                      </button>
                       <span className="s1-ws-gr__type">
                         {group.type}
+                        {group.items.some((i) => waitingRow(i.documentId)) ? <NewDot /> : null}
                         {prepared ? <span className="s1-ws-gr__tag">Inventory, not source evidence</span> : null}
                       </span>
                       <span className="s1-ws-gr__n">
@@ -455,21 +608,21 @@ export function EvidenceWorkspace({
                       </span>
                       <span className="s1-ws-gr__mix">
                         {mix.map((part) => (
-                          <span key={part.role} className={`s1-ws-gr__mixitem s1-ws-gr__mixitem--${part.role}`}>
-                            <span className="s1-ws-gr__mixn">{part.n}</span> {part.label}
+                          <span key={part.role} className={`s1-ws-gr__chip s1-ws-gr__chip--${part.role}`}>
+                            {part.n} {part.label}
                           </span>
                         ))}
                       </span>
-                    </button>
+                    </div>
                     {open ? (
                       <div className="s1-table-wrap s1-ws-gr__body">
                         <table className="s1-table s1-ws-table">
                           <colgroup>
-                            <col style={{ width: "34%" }} /* Document */ />
-                            <col style={{ width: "18%" }} /* Facility */ />
-                            <col style={{ width: "20%" }} /* Type */ />
-                            <col style={{ width: "22%" }} /* Status */ />
-                            <col style={{ width: "6%" }} /* Menu */ />
+                            <col className="s1-ws-col-doc" />
+                            <col className="s1-ws-col-fac" />
+                            <col className="s1-ws-col-type" />
+                            <col className="s1-ws-col-status" />
+                            <col className="s1-ws-col-menu" />
                           </colgroup>
                           <thead>
                             <tr>
@@ -485,6 +638,7 @@ export function EvidenceWorkspace({
                               <Fragment key={item.documentId}>
                                 <WorkspaceRow
                                   item={item}
+                                  arrival={waitingRow(item.documentId)}
                                   items={items}
                                   asks={asks}
                                   engagement={engagement}
@@ -494,7 +648,7 @@ export function EvidenceWorkspace({
                                   editing={editing?.id === item.documentId ? editing.field : null}
                                   menuOpen={openMenuId === item.documentId}
                                   onOpenExtraction={onOpenExtraction}
-                                  onOpenRequests={() => (onOpenRequests ? onOpenRequests() : flash("Evidence requests is built next."))}
+                                  onOpenRequests={() => (onOpenRequests ? onOpenRequests() : flash("Requests is built next."))}
                                   onStartEdit={(field) => setEditing({ id: item.documentId, field })}
                                   onSetType={setType}
                                   onSetFacility={setFacility}
@@ -517,6 +671,14 @@ export function EvidenceWorkspace({
                                   onWithdraw={() => withdraw(item.documentId)}
                                   onReinstate={() => reinstate(item.documentId)}
                                 />
+                                {(supersededUnder.get(item.documentId) ?? []).map((old) => (
+                                  <SupersededRow
+                                    key={old.document_id}
+                                    row={old}
+                                    old={items.find((i) => i.documentId === old.document_id)}
+                                    onOpenExtraction={onOpenExtraction}
+                                  />
+                                ))}
                                 {noteFor === item.documentId ? (
                                   <tr className="s1-history-row">
                                     <td colSpan={5}>
@@ -538,16 +700,15 @@ export function EvidenceWorkspace({
                                           <span>
                                             Mark {item.filename} as {relateFor.kind === "duplicate" ? "a duplicate of" : "superseding"}
                                           </span>
-                                          <select value={relateTarget} onChange={(e) => setRelateTarget(e.target.value)}>
-                                            <option value="">Choose a file</option>
-                                            {items
-                                              .filter((i) => i.documentId !== item.documentId && i.disposition === "active")
-                                              .map((i) => (
-                                                <option key={i.documentId} value={i.documentId}>
-                                                  {i.filename}
-                                                </option>
-                                              ))}
-                                          </select>
+                                          <Dropdown
+                                            ariaLabel={`Mark ${item.filename} as ${relateFor.kind === "duplicate" ? "a duplicate of" : "superseding"}`}
+                                            value={relateTarget}
+                                            onChange={setRelateTarget}
+                                            options={[
+                                              { value: "", label: "Choose a file" },
+                                              ...items.filter((i) => i.documentId !== item.documentId && i.disposition === "active").map((i) => ({ value: i.documentId, label: i.filename })),
+                                            ]}
+                                          />
                                         </label>
                                         <button className="s1-button s1-button--pri" type="button" disabled={!relateTarget}
                                           onClick={saveRelationship}>
@@ -591,6 +752,16 @@ export function EvidenceWorkspace({
         />
       ) : null}
 
+      {withdrawing ? (
+        <ConfirmDialog
+          title="Withdraw this document?"
+          message={`${items.find((i) => i.documentId === withdrawing)?.filename ?? "This document"} stays in the list, greyed, and the action is logged. You can reinstate it.`}
+          confirmLabel="Withdraw"
+          onConfirm={() => confirmWithdraw(withdrawing)}
+          onCancel={() => setWithdrawing(null)}
+        />
+      ) : null}
+
       {toast ? <div className="s1-ws-toast">{toast}</div> : null}
     </section>
   );
@@ -604,7 +775,9 @@ function WorkspaceHeader({
   activeFilter,
   onFilter,
   onUpload,
+  showFilters = true,
 }: {
+  showFilters?: boolean;
   total: number;
   counts: { needs: number; arrived: number; blocked: number };
   activeFilter: HeaderFilter;
@@ -614,17 +787,19 @@ function WorkspaceHeader({
   return (
     <header className="s1-ws-header s1-ws-top">
       <div className="s1-ws-header__id">
-        <h1>Evidence</h1>
+        <h1>Supporting documents</h1>
         <span className="s1-ws-top__total">
           {total} {total === 1 ? "document" : "documents"}
         </span>
       </div>
       <div className="s1-ws-top__right">
-        <div className="s1-ws-header__counts" role="group" aria-label="Show only">
-          <CountFilter label="To review" tone="open" n={counts.needs} on={activeFilter === "needs"} onClick={() => onFilter("needs")} />
-          <CountFilter label="New since last visit" tone="neutral" n={counts.arrived} on={activeFilter === "arrived"} onClick={() => onFilter("arrived")} />
-          <CountFilter label="Blocked" tone="blocking" n={counts.blocked} on={activeFilter === "blocked"} onClick={() => onFilter("blocked")} />
-        </div>
+        {showFilters ? (
+          <div className="s1-ws-header__counts" role="group" aria-label="Show only">
+            <CountFilter label="To review" tone="open" n={counts.needs} on={activeFilter === "needs"} onClick={() => onFilter("needs")} />
+            <CountFilter label="New since last visit" tone="neutral" n={counts.arrived} on={activeFilter === "arrived"} onClick={() => onFilter("arrived")} />
+            <CountFilter label="Blocked" tone="blocking" n={counts.blocked} on={activeFilter === "blocked"} onClick={() => onFilter("blocked")} />
+          </div>
+        ) : null}
         {onUpload ? (
           <button className="s1-button s1-button--pri s1-ws-top__upload" type="button" onClick={onUpload}>
             <Upload aria-hidden /> Upload
@@ -655,6 +830,7 @@ function CountFilter({
       aria-pressed={on}
       onClick={onClick}
     >
+      <span className="s1-ws-count__dot" aria-hidden="true" />
       <span className="s1-ws-count__n">{n}</span>
       <span className="s1-ws-count__label">{label}</span>
     </button>
@@ -703,8 +879,13 @@ function FacilityTab({ label, n, on, onClick }: { label: string; n: number; on: 
 
 /* =============================== row =============================== */
 
+/** A request's state as a status pill's tone. */
+const ASK_ROLE: Record<string, string> = { not_yet_sent: "open", requested: "active", resolved: "resolved", withdrawn: "na" };
+
 function WorkspaceRow(props: {
   item: EvidenceItem;
+  /** A from-request document with values waiting (W-08): its tree row (fromRequest, valuesToAccept). */
+  arrival?: (TreeDocRow & { fromRequest: NonNullable<TreeDocRow["fromRequest"]> }) | null;
   items: EvidenceItem[];
   asks: Ask[];
   engagement: EngagementConfig;
@@ -729,10 +910,13 @@ function WorkspaceRow(props: {
   onReinstate: () => void;
 }) {
   const { item, items, asks, engagement } = props;
+  const assign = useAssignTask();
   const withdrawn = item.disposition === "withdrawn";
   const proc = processingDisplay(item);
+  const isOutsidePeriod = periodOutsideYear(item, engagement);
+  const addOutsidePeriodPill = isOutsidePeriod && proc.role === "resolved";
   const issues = [
-    ...issueLines(item, items, engagement).filter((line) => line !== proc.sub),
+    ...issueLines(item, items, engagement).filter((line) => line !== proc.sub && (addOutsidePeriodPill ? line !== "Period outside reporting year" : true)),
     ...(withdrawn
       ? []
       : qualityIssueLines(props.qualityChecks, item.documentId, (id) => items.find((d) => d.documentId === id)?.filename ?? id)),
@@ -740,47 +924,46 @@ function WorkspaceRow(props: {
   const ask = latestAsk(asks, item.documentId);
   const notes = item.notes ?? [];
   const period = item.periodStart && item.periodEnd ? formatPeriod(item.periodStart, item.periodEnd) : null;
+  const ext = fileExt(item.filename);
 
   return (
-    <tr className={withdrawn ? "s1-row-withdrawn" : ""}>
-      {/* Document: name (opens its extraction), period, and markers for notes and requests */}
+    <tr className={withdrawn ? "s1-row-withdrawn" : props.arrival ? "s1-ws-row--new" : ""}>
+      {/* Document: file type tag, name (opens its extraction), period, and markers for notes and requests */}
       <td>
-        <button className="s1-doc-link" type="button" onClick={() => props.onOpenExtraction(item.documentId)}>
-          {item.filename}
-        </button>
-        <div className="s1-ws-docmeta">
-          {period ? <span>{period}</span> : null}
-          {notes.length ? (
-            <button className="s1-ws-marker" type="button" onClick={props.onToggleExpand} title={notes[notes.length - 1].text}>
-              <StickyNote aria-hidden /> {notes.length} {notes.length === 1 ? "note" : "notes"}
+        <div className="s1-ws-doc-cell">
+          <span className={`s1-ws-doc-tag s1-ws-doc-tag--${ext}`} aria-hidden>{ext.toUpperCase()}</span>
+          <div className="s1-ws-doc-info">
+            <button className="s1-doc-link s1-ws-doc-name" type="button" onClick={() => props.onOpenExtraction(item.documentId)}>
+              {item.filename}
             </button>
-          ) : null}
-          {ask ? (
-            <button className={`s1-ws-marker s1-ws-marker--${ask.state}`} type="button" onClick={props.onOpenRequests}>
-              <Send aria-hidden /> {askLabel(ask)}
-            </button>
-          ) : null}
+            <div className="s1-ws-docmeta">
+              {props.arrival ? <ArrivalMeta from={props.arrival.fromRequest} /> : null}
+              {period ? <span>{period}</span> : null}
+              {notes.length ? (
+                <button className="s1-chip s1-ws-marker" type="button" onClick={props.onToggleExpand} title={notes[notes.length - 1].text}>
+                  <StickyNote aria-hidden /> {notes.length} {notes.length === 1 ? "note" : "notes"}
+                </button>
+              ) : null}
+              {ask ? (
+                <button className={`s1-state s1-state--${ASK_ROLE[ask.state] ?? "na"} s1-ws-marker`} type="button" onClick={props.onOpenRequests}>
+                  <Send aria-hidden /> {askLabel(ask)}
+                </button>
+              ) : null}
+            </div>
+          </div>
         </div>
       </td>
 
       {/* Facility: the picker sits inline while it is not known */}
       <td>
         {props.writesEnabled && (props.editing === "facility" || item.facilityState === "unresolved") ? (
-          <select
-            className="s1-inline-input s1-select"
-            defaultValue={item.facilityId ?? ""}
-            aria-label="Set facility"
-            onChange={(e) => props.onSetFacility(item.documentId, e.target.value)}
-          >
-            <option value="" disabled>
-              Choose facility
-            </option>
-            {engagement.facilities.map((f) => (
-              <option key={f.facilityId} value={f.facilityId}>
-                {f.name}
-              </option>
-            ))}
-          </select>
+          <Dropdown
+            ariaLabel="Set facility"
+            value={item.facilityId ?? ""}
+            placeholder="Choose facility"
+            onChange={(next) => props.onSetFacility(item.documentId, next)}
+            options={engagement.facilities.map((f) => ({ value: f.facilityId, label: f.name }))}
+          />
         ) : (
           <FacilityCell item={item} />
         )}
@@ -793,21 +976,13 @@ function WorkspaceRow(props: {
           item.detectedType == null ||
           (!item.typeConfirmed && (item.typeReviewBand === "needs_review" || item.typeReviewBand === "cannot_determine"))) ? (
           <div className="s1-ws-setcell">
-            <select
-              className="s1-inline-input s1-select"
-              defaultValue={item.detectedType ?? ""}
-              aria-label="Set document type"
-              onChange={(e) => props.onSetType(item.documentId, e.target.value)}
-            >
-              <option value="" disabled>
-                Choose type
-              </option>
-              {props.typeOptions.map((t) => (
-                <option key={t} value={t}>
-                  {t}
-                </option>
-              ))}
-            </select>
+            <Dropdown
+              ariaLabel="Set document type"
+              value={item.detectedType ?? ""}
+              placeholder="Choose type"
+              onChange={(next) => props.onSetType(item.documentId, next)}
+              options={props.typeOptions.map((t) => ({ value: t, label: t }))}
+            />
             {item.detectedType != null && !item.typeConfirmed ? (
               <button
                 className="s1-linklike s1-ws-confirm"
@@ -821,18 +996,26 @@ function WorkspaceRow(props: {
         ) : (
           <span>{item.detectedType ?? "Type unresolved"}</span>
         )}
+        <AiTypeNote item={item} />
       </td>
 
-      {/* Status: processing state, and any issue under it */}
+      {/* Status: processing state, plus amber "Outside period" pill when extracted but dated outside year */}
       <td>
-        <span className={`s1-state s1-state--${proc.role}`}>{proc.label}</span>
-        {proc.sub || issues.length ? (
-          <div className="s1-ws-issues">
-            {[proc.sub, ...issues].filter(Boolean).map((line) => (
-              <div key={line as string}>{line}</div>
-            ))}
-          </div>
-        ) : null}
+        {props.arrival ? (
+          <ArrivalAction waiting={props.arrival.valuesToAccept ?? 0} onReview={() => props.onOpenExtraction(item.documentId)} />
+        ) : (
+          <>
+            <span className={`s1-state s1-state--${proc.role}`}>{proc.label}</span>
+            {addOutsidePeriodPill ? <span className="s1-state s1-state--open">Outside period</span> : null}
+            {(proc.sub || issues.length) ? (
+              <div className="s1-ws-issues">
+                {[proc.sub, ...issues].filter(Boolean).map((line) => (
+                  <div key={line as string}>{line}</div>
+                ))}
+              </div>
+            ) : null}
+          </>
+        )}
       </td>
 
       <td>
@@ -843,6 +1026,17 @@ function WorkspaceRow(props: {
           onOpenChange={props.onMenu}
           onOpen={() => props.onOpenExtraction(item.documentId)}
           onAddToRequests={props.onAddToRequests}
+          onAssign={
+            assign
+              ? () =>
+                  assign({
+                    kind: "Document",
+                    label: item.filename,
+                    target: { kind: "document", item_id: item.documentId },
+                    title: `Review ${item.filename}`,
+                  })
+              : undefined
+          }
           onOpenRequests={props.onOpenRequests}
           onSetType={() => props.onStartEdit("type")}
           onSetFacility={() => props.onStartEdit("facility")}
@@ -855,6 +1049,32 @@ function WorkspaceRow(props: {
           onHistory={props.onToggleExpand}
         />
       </td>
+    </tr>
+  );
+}
+
+/** The document a from-request document replaced, right under it: struck through, kept on record, read-only. */
+function SupersededRow({ row, old, onOpenExtraction }: { row: TreeDocRow; old: EvidenceItem | undefined; onOpenExtraction: (id: string) => void }) {
+  const ext = fileExt(row.file_name);
+  return (
+    <tr className="s1-ws-row--superseded">
+      <td>
+        <div className="s1-ws-doc-cell">
+          <span className={`s1-ws-doc-tag s1-ws-doc-tag--${ext}`} aria-hidden>{ext.toUpperCase()}</span>
+          <div className="s1-ws-doc-info">
+            <button className="s1-doc-link s1-ws-doc-name s1-arrival__old" type="button" onClick={() => onOpenExtraction(row.document_id)}>
+              {row.file_name}
+            </button>
+            <div className="s1-ws-docmeta">
+              <SupersededMeta />
+            </div>
+          </div>
+        </div>
+      </td>
+      <td>{old ? <FacilityCell item={old} /> : null}</td>
+      <td>{old?.detectedType ?? null}</td>
+      <td className="s1-arrival__by">{valuesText(row.values)}</td>
+      <td />
     </tr>
   );
 }
@@ -918,7 +1138,7 @@ function NoteEditor({
   return (
     <div className="s1-ws-noteedit">
       <input
-        className="s1-inline-input"
+        className="s1-input"
         value={draft}
         autoFocus
         aria-label={`Note on ${filename}`}
@@ -946,6 +1166,7 @@ function RowMenu({
   onOpenChange,
   onOpen,
   onAddToRequests,
+  onAssign,
   onOpenRequests,
   onSetType,
   onSetFacility,
@@ -963,6 +1184,8 @@ function RowMenu({
   onOpenChange: (open: boolean) => void;
   onOpen: () => void;
   onAddToRequests: () => void;
+  /** Absent where assigning is not available (the demo site). */
+  onAssign?: () => void;
   onOpenRequests: () => void;
   onSetType: () => void;
   onSetFacility: () => void;
@@ -977,21 +1200,24 @@ function RowMenu({
   const withdrawn = item.disposition === "withdrawn";
   const entries: ActionMenuEntry[] = withdrawn
     ? [
-        { label: "Open", action: onOpen },
-        { label: "History", action: onHistory },
+        { label: "Open", action: onOpen, icon: <IconDocument size={16} /> },
+        { label: "History", action: onHistory, icon: <IconActivity size={16} />, separator: true },
         { label: "Reinstate document", action: onReinstate },
       ]
     : [
-        { label: "Open extraction", action: onOpen },
-        hasAsk ? { label: "View in requests", action: onOpenRequests } : { label: "Add to requests", action: onAddToRequests },
-        { label: "Set type", action: onSetType },
-        { label: "Set facility", action: onSetFacility },
-        { label: "Add note", action: onAddNote },
-        { label: "Mark duplicate of…", action: onMarkDuplicate },
-        { label: "Mark supersedes…", action: onMarkSupersedes },
-        { label: "Answers request", action: onAnswersRequest },
-        { label: "History", action: onHistory },
-        { label: "Withdraw", action: onWithdraw },
+        { label: "Open extraction", action: onOpen, icon: <IconDocument size={16} /> },
+        hasAsk
+          ? { label: "View in requests", action: onOpenRequests, icon: <IconSend size={16} /> }
+          : { label: "Add to requests", action: onAddToRequests, icon: <IconSend size={16} /> },
+        ...(onAssign ? [{ label: "Assign to…", action: onAssign, icon: <UserPlus size={16} /> }] : []),
+        { label: "Set type", action: onSetType, icon: <IconTag size={16} />, separator: true },
+        { label: "Set facility", action: onSetFacility, icon: <IconBuilding size={16} /> },
+        { label: "Add note", action: onAddNote, icon: <IconNote size={16} /> },
+        { label: "Mark duplicate of…", action: onMarkDuplicate, icon: <IconCopy size={16} />, separator: true },
+        { label: "Mark supersedes…", action: onMarkSupersedes, icon: <IconLayoutSplit size={16} /> },
+        { label: "Answers request", action: onAnswersRequest, icon: <IconCheckCircle size={16} /> },
+        { label: "History", action: onHistory, icon: <IconActivity size={16} />, separator: true },
+        { label: "Withdraw", action: onWithdraw, icon: <IconTrash size={16} />, danger: true, separator: true },
       ];
 
   return <ActionMenu label={`Actions for ${item.filename}`} entries={entries} isOpen={isOpen} onOpenChange={onOpenChange} />;
@@ -1018,7 +1244,7 @@ function workspaceTarget(item: EvidenceItem): AddToRequestsTarget {
 
 /* =============================== states =============================== */
 
-function FirstDayEmpty({ onUploadFiles, isUploading }: { onUploadFiles?: (files: FileList) => void; isUploading: boolean }) {
+function FirstDayEmpty({ onUploadFiles, isUploading }: { onUploadFiles?: (pick: UploadPick) => void; isUploading: boolean }) {
   const [drag, setDrag] = useState(false);
   return (
     <div
@@ -1031,7 +1257,7 @@ function FirstDayEmpty({ onUploadFiles, isUploading }: { onUploadFiles?: (files:
       onDrop={(e) => {
         e.preventDefault();
         setDrag(false);
-        if (e.dataTransfer.files.length && onUploadFiles) onUploadFiles(e.dataTransfer.files);
+        if (e.dataTransfer.files.length && onUploadFiles) void pickFromDrop(e.dataTransfer).then(onUploadFiles);
       }}
     >
       <div>
@@ -1044,9 +1270,9 @@ function FirstDayEmpty({ onUploadFiles, isUploading }: { onUploadFiles?: (files:
           className="s1-file-input"
           type="file"
           multiple
-          accept={UPLOAD_ACCEPT}
+          accept={UPLOAD_PICKER_ACCEPT}
           onChange={(e) => {
-            if (e.target.files?.length && onUploadFiles) onUploadFiles(e.target.files);
+            if (e.target.files?.length && onUploadFiles) onUploadFiles(pickFromFileList(e.target.files));
           }}
         />
       </label>
@@ -1117,6 +1343,16 @@ function sortDocs(items: EvidenceItem[]): EvidenceItem[] {
   return [...items].sort((a, b) => (a.periodStart ?? "").localeCompare(b.periodStart ?? ""));
 }
 
+function fileExt(name: string): string {
+  const parts = name.split(".");
+  if (parts.length < 2) return "file";
+  const ext = parts.pop()!.toLowerCase();
+  if (ext === "jpeg") return "jpg";
+  if (ext === "doc") return "docx";
+  if (ext === "xls") return "xlsx";
+  return ext;
+}
+
 /** Blocked, and not being read again: a row that is being read says so, and its earlier failure
  *  is not shown or counted until the read ends. */
 function isBlocked(item: EvidenceItem): boolean {
@@ -1141,6 +1377,8 @@ function processingDisplay(item: EvidenceItem): { role: string; label: string; s
   if (item.reading)
     return { role: "active", label: "Reading…", sub: item.reading === "queued" ? "Waiting to be read" : null };
   if (item.processingState === "blocked") return { role: "blocking", label: "Blocked", sub: item.haltReason };
+  if (item.processingState === "extracted" && item.unreadPages)
+    return { role: "open", label: "Partly read", sub: `Pages ${item.unreadPages} could not be read` };
   if (
     item.processingState === "extracted" &&
     item.fieldsExpectedDisplay != null &&

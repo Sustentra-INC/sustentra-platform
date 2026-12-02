@@ -1,7 +1,7 @@
 /* @vitest-environment jsdom */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { afterEach, describe, it, expect, vi, beforeEach } from "vitest";
 import "@testing-library/jest-dom/vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 
 import { ApiError } from "../../../lib/api";
 
@@ -10,10 +10,11 @@ vi.mock("../api", async () => {
   return { ...actual, login: vi.fn(), verifyOtp: vi.fn(), resendOtp: vi.fn() };
 });
 
-import { login, verifyOtp } from "../api";
-import { ACCOUNT_READY_NOTICE, LoginFlow } from "../LoginFlow";
+import { login, resendOtp, verifyOtp } from "../api";
+import { ACCOUNT_READY_NOTICE, CODE_EXPIRED_MESSAGE, LoginFlow, RESENDS_USED_MESSAGE } from "../LoginFlow";
 
 const loginMock = login as unknown as ReturnType<typeof vi.fn>;
+const resendMock = resendOtp as unknown as ReturnType<typeof vi.fn>;
 const verifyMock = verifyOtp as unknown as ReturnType<typeof vi.fn>;
 
 function fillCredentials() {
@@ -34,7 +35,8 @@ async function signInThroughOtp(props: Partial<Parameters<typeof LoginFlow>[0]> 
   render(<LoginFlow realm={{ kind: "org", slug: "acme" }} onAuthenticated={onAuthenticated} {...props} />);
   fillCredentials();
   fireEvent.click(screen.getByRole("button", { name: /sign in/i }));
-  fireEvent.change(await screen.findByLabelText(/6-digit code/i), { target: { value: "123456" } });
+  const digit1 = await screen.findByLabelText("Digit 1");
+  fireEvent.paste(digit1, { clipboardData: { getData: () => "123456" } });
   await waitFor(() => expect(onAuthenticated).toHaveBeenCalled());
   return onAuthenticated.mock.calls[0][0] as string;
 }
@@ -71,9 +73,9 @@ describe("LoginFlow", () => {
     fillCredentials();
     fireEvent.click(screen.getByRole("button", { name: /sign in/i }));
 
-    const otp = await screen.findByLabelText(/6-digit code/i);
+    const digit1 = await screen.findByLabelText("Digit 1");
     expect(verifyMock).not.toHaveBeenCalled();
-    fireEvent.change(otp, { target: { value: "123456" } });
+    fireEvent.paste(digit1, { clipboardData: { getData: () => "123456" } });
 
     await waitFor(() => expect(verifyMock).toHaveBeenCalledWith("ch_1", "123456"));
     await waitFor(() => expect(onAuthenticated).toHaveBeenCalledWith("/"));
@@ -101,9 +103,148 @@ describe("LoginFlow", () => {
   });
 });
 
+const THROTTLED = "Too many failed attempts. Try again later.";
+
+/** One tick per render, so each interval and countdown step runs. */
+async function tick(seconds: number) {
+  for (let i = 0; i < seconds; i += 1) await act(() => vi.advanceTimersByTimeAsync(1000));
+}
+
+async function toCodeStep() {
+  loginMock.mockResolvedValueOnce({ challenge_id: "ch_1" });
+  render(<LoginFlow realm={{ kind: "org", slug: "acme" }} onAuthenticated={vi.fn()} />);
+  fillCredentials();
+  fireEvent.click(screen.getByRole("button", { name: /sign in/i }));
+  return screen.findByLabelText("Digit 1");
+}
+
+async function enterCode() {
+  const digit1 = await screen.findByLabelText("Digit 1");
+  await waitFor(() => expect(digit1).not.toBeDisabled());
+  fireEvent.paste(digit1, { clipboardData: { getData: () => "123456" } });
+}
+
+describe("LoginFlow sign-in throttle (S-13)", () => {
+  beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }));
+  afterEach(() => vi.useRealTimers());
+
+  it("counts a password-step wait down and keeps Sign in off until it ends", async () => {
+    loginMock.mockRejectedValueOnce(new ApiError(429, THROTTLED, { detail: THROTTLED }, 90));
+    render(<LoginFlow realm={{ kind: "org", slug: "acme" }} />);
+    fillCredentials();
+    fireEvent.click(screen.getByRole("button", { name: /sign in/i }));
+
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Too many attempts. Try again in 2 minutes."));
+    expect(screen.getByRole("button", { name: "Sign in" })).toBeDisabled();
+    await tick(31);
+    expect(screen.getByRole("alert")).toHaveTextContent("Too many attempts. Try again in under a minute.");
+    expect(screen.getByRole("button", { name: "Sign in" })).toBeDisabled();
+    await tick(60);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Sign in" })).toBeEnabled();
+  });
+
+  it("says under a minute for a short wait and never which check failed", async () => {
+    loginMock.mockRejectedValueOnce(new ApiError(429, THROTTLED, { detail: THROTTLED }, 45));
+    render(<LoginFlow realm={{ kind: "provider" }} />);
+    fillCredentials();
+    fireEvent.click(screen.getByRole("button", { name: /sign in/i }));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Too many attempts. Try again in under a minute."));
+    expect(screen.getByRole("alert")).not.toHaveTextContent(/locked|code|password/i);
+  });
+
+  it("says later, and leaves Sign in on, when the 429 has no Retry-After", async () => {
+    loginMock.mockRejectedValueOnce(new ApiError(429, "Request failed (429)", { error: "Rate limit exceeded: 100 per 5 minutes" }, null));
+    render(<LoginFlow realm={{ kind: "provider" }} />);
+    fillCredentials();
+    fireEvent.click(screen.getByRole("button", { name: /sign in/i }));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Too many attempts. Try again later."));
+    expect(screen.getByRole("button", { name: "Sign in" })).toBeEnabled();
+  });
+
+  it("a 429 on the code step goes back to email and password with the wait", async () => {
+    await toCodeStep();
+    verifyMock.mockRejectedValueOnce(new ApiError(429, THROTTLED, { detail: THROTTLED }, 300));
+    await enterCode();
+    expect(await screen.findByLabelText("Email")).toHaveValue("user@example.com");
+    expect(screen.getByRole("alert")).toHaveTextContent("Too many attempts. Try again in 5 minutes.");
+    expect(screen.getByRole("button", { name: "Sign in" })).toBeDisabled();
+  });
+
+  it("ends the challenge on the third wrong code in all, resends included", async () => {
+    await toCodeStep();
+    verifyMock.mockRejectedValue(new ApiError(401, "Invalid or expired code", null, null));
+    resendMock.mockResolvedValue(undefined);
+
+    await enterCode();
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("That code is incorrect."));
+    await tick(61);
+    fireEvent.click(screen.getByRole("button", { name: "Resend code" }));
+    await waitFor(() => expect(screen.getByText("A new code is on its way.")).toBeInTheDocument());
+    expect(document.body).not.toHaveTextContent(/3 (more )?(tries|attempts)|fresh/i);
+
+    await enterCode();
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("That code is incorrect."));
+    await enterCode();
+
+    expect(await screen.findByLabelText("Email")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent(CODE_EXPIRED_MESSAGE);
+    expect(verifyMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("does not count a failure that isn't a wrong code", async () => {
+    await toCodeStep();
+    verifyMock.mockRejectedValueOnce(new ApiError(503, "Service unavailable", null, null));
+    await enterCode();
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Could not check the code. Try again in a moment."));
+    expect(screen.getByLabelText("Digit 1")).toBeInTheDocument();
+  });
+
+  it("a 410 on resend goes straight back to email and password", async () => {
+    await toCodeStep();
+    resendMock.mockRejectedValueOnce(new ApiError(410, "This code has expired. Sign in again.", null, null));
+    await tick(61);
+    fireEvent.click(screen.getByRole("button", { name: "Resend code" }));
+    expect(await screen.findByLabelText("Email")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent(CODE_EXPIRED_MESSAGE);
+  });
+
+  it("a resend 429 with Retry-After counts the server's wait down on the link", async () => {
+    await toCodeStep();
+    resendMock.mockRejectedValueOnce(new ApiError(429, "Please wait before requesting another code.", null, 40));
+    await tick(61);
+    fireEvent.click(screen.getByRole("button", { name: "Resend code" }));
+    expect(await screen.findByRole("button", { name: "Resend code in 40s" })).toBeDisabled();
+  });
+
+  it("a resend 429 with no wait means the resends are used: Resend goes away", async () => {
+    await toCodeStep();
+    resendMock.mockRejectedValueOnce(new ApiError(429, "Too many codes requested. Sign in again.", null, null));
+    await tick(61);
+    fireEvent.click(screen.getByRole("button", { name: "Resend code" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: /resend code/i })).not.toBeInTheDocument());
+    expect(screen.getByRole("alert")).toHaveTextContent(RESENDS_USED_MESSAGE);
+    expect(screen.getByRole("alert")).not.toHaveTextContent("Too many codes requested");
+    expect(screen.getByLabelText("Digit 1")).toBeInTheDocument();
+  });
+
+  it("hides Resend after three resends", async () => {
+    await toCodeStep();
+    resendMock.mockResolvedValue(undefined);
+    for (let n = 0; n < 3; n += 1) {
+      await tick(61);
+      fireEvent.click(screen.getByRole("button", { name: "Resend code" }));
+      await waitFor(() => expect(resendMock).toHaveBeenCalledTimes(n + 1));
+    }
+    await tick(61);
+    expect(screen.queryByRole("button", { name: /resend code/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Use a different email" })).toBeInTheDocument();
+  });
+});
+
 describe("LoginFlow notices", () => {
   it("shows the account-ready message after an accepted invite (FE-003)", () => {
     render(<LoginFlow realm={{ kind: "org", slug: "acme" }} initialNotice={ACCOUNT_READY_NOTICE} />);
-    expect(screen.getByText("Your account is ready — sign in.")).toBeInTheDocument();
+    expect(screen.getByText("Your account is ready. Sign in to continue.")).toBeInTheDocument();
   });
 });

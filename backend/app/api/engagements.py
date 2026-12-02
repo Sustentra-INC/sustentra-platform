@@ -20,16 +20,20 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.app.api.engagement_access import require_engagement_access
 from backend.app.api.s1_access import s1_reader, s1_writer
 from backend.app.core.auth import CurrentUser
 from backend.app.core.db import get_db_session
-from backend.app.services import engagement_service
+from backend.app.services import category_lock, client_portal_service, engagement_member_service, engagement_service
+from backend.app.services.calculation_lines import assign_group_ids, check_new_lines
 from backend.app.services.engagement_recalculation_service import (
+    setup_facilities,
     validate_facilities,
     validate_out_of_scope,
     validate_recalculation_settings,
 )
 from backend.app.services.audit_log import write_audit_event
+from backend.app.services.engagement_setup import SetupSettingsError, prepare_setup_settings, present_settings
 
 router = APIRouter(prefix="/v1", tags=["engagements"])
 
@@ -45,16 +49,31 @@ SETTINGS_KEYS = frozenset(
         "scopeBoundaryStatement",
         "methodology",
         "clientContact",
+        "clientContacts",  # BE-1: several contacts; the first is mirrored into clientContact
+        "materialityThresholdPct",  # derived and read-only: accepted (a client may echo GET back), then dropped
         "engagementTeam",
         "verifierEmail",
         "outOfScopeDataPoints",
         "dataScope",
         "assuranceStandard",
         "materialityThreshold",
+        "enabledCategories",  # BE-14: emission categories not listed are locked; null/absent = all enabled
         "recalculation",
+        # Calculation lines reviewers added on the Evidence page (the system's own lines are
+        # never stored here). See services/calculation_lines.py.
+        "evidenceLines",
+        # Folders in Evidence Block 1 (the summary documents). Changed only through the Evidence actions.
+        "evidenceFolders",
+        # Renamed Level 2 fuels (id -> new label). Changed only through the Evidence actions.
+        "evidenceLevel2Names",
+        # The user's categories of the Requests tree. Changed only through the request-category actions.
+        "requestCategories",
     }
 )
+# Settings the Evidence actions own: a save through Setup never writes, drops or brings back any of them.
+ACTION_OWNED_SETTINGS = ("evidenceLines", "evidenceFolders", "evidenceLevel2Names", "requestCategories")
 MAX_SETTINGS_BYTES = 64 * 1024
+MAX_SETTINGS_PRECHECK_BYTES = 1024 * 1024  # a cheap guard before the setup keys are processed
 _NOT_FOUND = HTTPException(status_code=404, detail="Engagement not found.")
 
 
@@ -66,10 +85,14 @@ def _clean_name(value: str) -> str:
 
 
 def _check_settings(value: dict[str, Any]) -> dict[str, Any]:
+    # The reviewers' lines change only through the Evidence actions (api/evidence_actions.py), which
+    # lock the engagement, check the line and write an audit event. Whatever a save sends for them is
+    # dropped here, so a stale Setup autosave can never delete, rename or bring back a line.
+    value = {k: v for k, v in value.items() if k not in ACTION_OWNED_SETTINGS}
     unknown = sorted(set(value) - SETTINGS_KEYS)
     if unknown:
         raise ValueError(f"unknown settings: {', '.join(unknown)}")
-    if len(json.dumps(value)) > MAX_SETTINGS_BYTES:
+    if len(json.dumps(value)) > MAX_SETTINGS_PRECHECK_BYTES:  # the real 64 KB cap runs after _prepare_settings
         raise ValueError("settings are too large")
     if "recalculation" in value:
         validate_recalculation_settings(value["recalculation"])
@@ -131,6 +154,22 @@ class EngagementUpdate(BaseModel):
         return _check_settings(value)
 
 
+def _out(row: dict[str, Any]) -> "EngagementResponse":
+    """The engagement as the API answers: old settings shapes read as the new ones (BE-1)."""
+
+    settings = present_settings(row.get("settings"), row["id"])
+    return EngagementResponse(**{**row, "settings": settings, "enabledCategories": category_lock.enabled_categories(settings),
+                                 "categories": category_lock.categories_view(settings)})
+
+
+async def _out_with_portal(db: AsyncSession, row: dict[str, Any]) -> "EngagementResponse":
+    """``_out`` plus each client contact's derived ``portal`` status (BE-8): read from the memberships, never stored."""
+
+    out = _out(row)
+    await client_portal_service.attach_portal(db, {"id": out.id, "settings": out.settings})
+    return out
+
+
 class EngagementResponse(BaseModel):
     id: uuid.UUID
     org_id: uuid.UUID
@@ -140,6 +179,9 @@ class EngagementResponse(BaseModel):
     reporting_period_end: date | None
     status: str
     settings: dict[str, Any]
+    # BE-14: the emission category lock (null = every category enabled) and the derived list the page draws
+    enabledCategories: list[str] | None = None
+    categories: list[dict[str, Any]] = Field(default_factory=list)
     created_by: uuid.UUID | None
     created_at: datetime
     updated_at: datetime
@@ -149,7 +191,27 @@ class EngagementListResponse(BaseModel):
     items: list[EngagementResponse]
 
 
-async def _audit(db: AsyncSession, request: Request, user: CurrentUser, event: str, row: dict, fields: list[str]) -> None:
+async def _prepare_settings(db: AsyncSession, settings: dict[str, Any], org_id: Any,
+                            stored: dict[str, Any] | None = None, engagement_id: Any = "") -> dict[str, Any]:
+    try:
+        out = await prepare_setup_settings(db, settings, org_id, stored, engagement_id)
+    except SetupSettingsError as exc:
+        raise HTTPException(status_code=422, detail=exc.code) from exc
+    # The 64 KB cap is checked on what will be stored (ids, mirrors and flags included).
+    if len(json.dumps({k: v for k, v in out.items() if k not in ACTION_OWNED_SETTINGS})) > MAX_SETTINGS_BYTES:
+        raise HTTPException(status_code=422, detail="settings_too_large")
+    return out
+
+
+def _changed_keys(before: dict[str, Any] | None, after: dict[str, Any] | None) -> list[str]:
+    """Names of the settings keys a save added, removed or changed (never their values)."""
+
+    before, after = before or {}, after or {}
+    return sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))
+
+
+async def _audit(db: AsyncSession, request: Request, user: CurrentUser, event: str, row: dict, fields: list[str],
+                 changed_keys: list[str] | None = None) -> None:
     await write_audit_event(
         db,
         event,
@@ -161,7 +223,8 @@ async def _audit(db: AsyncSession, request: Request, user: CurrentUser, event: s
         request_id=getattr(request.state, "request_id", None),
         ip_address=request.client.host if request.client else None,
         user_agent=request.headers.get("user-agent"),
-        metadata={"fields": fields},  # names only, never values
+        # names only, never values
+        metadata={"fields": fields} if changed_keys is None else {"fields": fields, "changedKeys": changed_keys},
     )
 
 
@@ -170,6 +233,8 @@ async def _visible(db: AsyncSession, engagement_id: str, user: CurrentUser) -> d
     # RLS already hides other orgs' rows; the check below is the belt to its braces.
     if row is None or (not user.is_provider and str(row["org_id"]) != str(user.org_id)):
         raise _NOT_FOUND
+    # BE-9: an org member sees only the engagements they are a member of (404, never 403).
+    await require_engagement_access(db, user, row["id"])
     return row
 
 
@@ -187,6 +252,59 @@ async def require_open_engagement(
     return row
 
 
+def _give_group_ids(settings: dict[str, Any] | None, stored: dict[str, Any] | None) -> None:
+    """Every vehicle group of a save has a ``group_id``: the one it has, or a new one the server makes."""
+
+    recalculation = (settings or {}).get("recalculation")
+    if isinstance(recalculation, dict) and isinstance(recalculation.get("vehicle_groups"), list):
+        before = (stored or {}).get("recalculation")
+        settings["recalculation"] = {  # type: ignore[index]
+            **recalculation,
+            "vehicle_groups": assign_group_ids(recalculation["vehicle_groups"],
+                                               before.get("vehicle_groups") if isinstance(before, dict) else None)}
+
+
+def _check_line_anchors(settings: dict[str, Any] | None, current: dict[str, Any] | None) -> None:
+    """New reviewer lines must sit on a facility or vehicle group in the same settings (422 otherwise)."""
+
+    lines = (settings or {}).get("evidenceLines")
+    if not lines:
+        return
+    stored = {str(line.get("key")) for line in ((current or {}).get("settings") or {}).get("evidenceLines") or []
+              if isinstance(line, dict)}
+    recalculation = (settings or {}).get("recalculation")
+    groups = recalculation.get("vehicle_groups") if isinstance(recalculation, dict) else None
+    try:
+        check_new_lines(lines, stored_keys=stored, facilities=setup_facilities(settings),
+                        vehicle_groups=[g for g in groups or [] if isinstance(g, dict)])
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+async def _reject_system_lines(db: AsyncSession, current: dict[str, Any], settings: dict[str, Any] | None,
+                               user: CurrentUser) -> None:
+    """settings["evidenceLines"] holds the reviewers' own lines only: a line the system already
+    makes (a level 2 with documents, at a Setup facility or vehicle group) cannot be added to it.
+    Lines already stored are left alone, so saving other settings never fails over an old line."""
+
+    added = [line["key"] for line in (settings or {}).get("evidenceLines") or []]
+    added = [key for key in added if key not in {line.get("key") for line in
+                                                 (current.get("settings") or {}).get("evidenceLines") or []}]
+    if not added:
+        return
+    from backend.app.api import evidence_tree  # imports this module, so not at the top
+    from backend.app.api.s1_access import can_see
+
+    decisions = await evidence_tree.document_decisions(db, current)
+    system = evidence_tree.system_line_keys({**current, "settings": settings}, lambda r: can_see(r, user), decisions)
+    clash = [key for key in added if key in system]
+    if clash:
+        raise HTTPException(
+            status_code=422,
+            detail=f"{clash[0]} is a line the system already creates for this engagement, so it can't be added "
+                   "as your own. Use the existing line.")
+
+
 @router.get("/engagements", response_model=EngagementListResponse)
 async def list_engagements(
     include_archived: bool = Query(False),
@@ -195,8 +313,13 @@ async def list_engagements(
     db: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> EngagementListResponse:
     scope = org_id if user.is_provider else user.org_id
-    rows = await engagement_service.list_engagements(db, include_archived=include_archived, org_id=scope)
-    return EngagementListResponse(items=[EngagementResponse(**row) for row in rows])
+    # BE-9: an org member's list holds only their engagements (one query, no per-row lookups).
+    if not (user.is_provider or user.role in ("org_admin", "org_member")):
+        return EngagementListResponse(items=[])  # an allow-list: any other role sees nothing here
+    rows = await engagement_service.list_engagements(
+        db, include_archived=include_archived, org_id=scope,
+        member_user_id=user.id if user.role == "org_member" else None)
+    return EngagementListResponse(items=[await _out_with_portal(db, row) for row in rows])
 
 
 @router.post("/engagements", response_model=EngagementResponse, status_code=201)
@@ -207,6 +330,8 @@ async def create_engagement(
     db: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> EngagementResponse:
     assert user.org_id is not None  # s1_writer excludes provider_admin
+    settings = await _prepare_settings(db, payload.settings, user.org_id)
+    _give_group_ids(settings, None)
     row = await engagement_service.create_engagement(
         db,
         org_id=user.org_id,
@@ -215,10 +340,19 @@ async def create_engagement(
         client_name=payload.client_name,
         reporting_period_start=payload.reporting_period_start,
         reporting_period_end=payload.reporting_period_end,
-        settings=payload.settings,
+        settings=settings,
     )
-    await _audit(db, request, user, "engagement_created", row, sorted(payload.model_fields_set))
-    return EngagementResponse(**row)
+    await _audit(db, request, user, "engagement_created", row, sorted(payload.model_fields_set),
+                 sorted(settings))
+    if user.role == "org_member":  # BE-9: the creator can see what they made
+        await engagement_member_service.add_member(
+            db, org_id=user.org_id, engagement_id=row["id"], user_id=user.id, added_by=user.id)
+        await write_audit_event(
+            db, "engagement_member_added", org_id=row["org_id"], actor_user_id=user.id, actor_role=user.role,
+            target_type="engagement", target_id=str(row["id"]), request_id=getattr(request.state, "request_id", None),
+            ip_address=request.client.host if request.client else None, user_agent=request.headers.get("user-agent"),
+            metadata={"user_id": str(user.id), "access": "member", "reason": "creator"})
+    return _out(row)
 
 
 @router.get("/engagements/{engagement_id}", response_model=EngagementResponse)
@@ -227,7 +361,7 @@ async def get_engagement(
     user: CurrentUser = Depends(s1_reader),
     db: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> EngagementResponse:
-    return EngagementResponse(**await _visible(db, engagement_id, user))
+    return await _out_with_portal(db, await _visible(db, engagement_id, user))
 
 
 @router.patch("/engagements/{engagement_id}", response_model=EngagementResponse)
@@ -240,6 +374,13 @@ async def update_engagement(
 ) -> EngagementResponse:
     current = await _visible(db, engagement_id, user)
     changes = payload.model_dump(exclude_unset=True)
+    if "settings" in changes:  # the evidence actions change lines too: take turns, and keep the lines they saved
+        current = await engagement_service.lock_engagement(db, engagement_id) or current
+        changes["settings"] = {k: v for k, v in changes["settings"].items() if k not in ACTION_OWNED_SETTINGS}
+        for kept_key in ACTION_OWNED_SETTINGS:
+            kept = (current.get("settings") or {}).get(kept_key)
+            if kept is not None:
+                changes["settings"][kept_key] = kept
     start = changes.get("reporting_period_start", current["reporting_period_start"])
     end = changes.get("reporting_period_end", current["reporting_period_end"])
     try:
@@ -247,8 +388,19 @@ async def update_engagement(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     if not changes:
-        return EngagementResponse(**current)
+        return await _out_with_portal(db, current)
+    if "settings" in changes:
+        changes["settings"] = await _prepare_settings(db, changes["settings"], current["org_id"],
+                                                      current.get("settings"), current["id"])
+    _give_group_ids(changes.get("settings"), current.get("settings"))
     row = await engagement_service.update_engagement(db, current["id"], changes)
     event = "engagement_archived" if changes.get("status") == "archived" else "engagement_updated"
-    await _audit(db, request, user, event, row, sorted(changes))
-    return EngagementResponse(**row)
+    changed = _changed_keys(current.get("settings"), row.get("settings")) if "settings" in changes else []
+    await _audit(db, request, user, event, row, sorted(changes), changed)
+    if "settings" in changes:  # BE-8: a contact removed from Setup, or given another email, loses its portal access
+        await client_portal_service.revoke_changed_contacts(
+            db, row, current.get("settings"), row.get("settings"), user,
+            {"request_id": getattr(request.state, "request_id", None),
+             "ip_address": request.client.host if request.client else None,
+             "user_agent": request.headers.get("user-agent")})
+    return await _out_with_portal(db, row)

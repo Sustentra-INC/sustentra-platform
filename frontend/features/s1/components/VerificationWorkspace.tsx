@@ -1,5 +1,7 @@
 "use client";
 
+import { ExcludesLockedNote } from "./ExcludesLockedNote";
+import { ProvenanceLabel } from "./ProvenanceLabel";
 import {
   ArrowDownRight,
   ArrowRight,
@@ -9,7 +11,6 @@ import {
   ChevronRight,
   CircleCheck,
   ClipboardCheck,
-  Cpu,
   FileSpreadsheet,
   FileText,
   Files,
@@ -25,7 +26,7 @@ import {
   Zap,
   type LucideIcon,
 } from "lucide-react";
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import type { TeamMember } from "../types/engagement";
 import type { Examination } from "../types/verification";
@@ -60,7 +61,10 @@ import {
 } from "../utils/verificationTable";
 import type { VerificationStore } from "../verification/verificationStore";
 import { InfoTip } from "./InfoTip";
+import { NoteButton } from "./Notes";
+import { SignOffControl } from "./SignOff";
 import { VerificationSource } from "./VerificationSource";
+import { avatarTone } from "../utils/personAvatar";
 
 /**
  * Verification results. The four boxes (Reported vs recomputed) fill the page and fold
@@ -100,7 +104,10 @@ export function VerificationWorkspace({
   onOpenDocument,
   onRegisterFinding,
   materiality,
+  detail,
 }: {
+  /** Live results: what a line's drawer shows in place of its facility table; null keeps the table. */
+  detail?: (line: ResultLine) => ReactNode | null;
   lines: ResultLine[];
   store: VerificationStore;
   /** "Examined by" options: the engagement team from Setup. */
@@ -198,7 +205,7 @@ export function VerificationWorkspace({
       {selected ? (
         <aside className="s1-vw-panel" aria-label={`${BOX_CRUMB[selected.box]} · ${selected.activity}`}>
           <div className="s1-vw-panel__grid">
-            <section className="s1-vw-pane s1-vw-pane--calc" aria-label="Calculation">
+            <section className="s1-vw-pane" aria-label="Calculation">
               <CalculationPane
                 key={selected.id}
                 line={selected}
@@ -211,6 +218,7 @@ export function VerificationWorkspace({
                 onClose={close}
                 onRegisterFinding={onRegisterFinding}
                 material={selectedMaterial}
+                detail={detail}
               />
             </section>
             <section ref={sourcePane} className="s1-vw-pane s1-vw-pane--source" aria-label="Source">
@@ -310,68 +318,74 @@ function BoxPanel({
       : " s1-vw-pill--differs";
   return (
     <div className={`s1-vw-box s1-vw-tone--${box.key}${open ? " is-open" : ""}`}>
-      <button
-        className={`s1-vw-box__head${live ? " s1-vw-box__head--live" : ""}`}
-        type="button"
-        aria-expanded={open}
-        aria-controls={bodyId}
-        onClick={onToggle}
-      >
-        <ChevronRight className="s1-vw-ico s1-vw-box__chev" aria-hidden />
-        <span className="s1-vw-box__icon">
-          <Icon className="s1-vw-ico" aria-hidden />
-        </span>
-        <span className="s1-vw-box__name">
-          <span className="s1-vw-box__title">{box.title}</span>
-          <span className="s1-vw-box__sub">
-            {box.key === "biogenic"
-              ? "Outside scopes · not added to any total"
-              : live
-                ? `${recomputedRows} recomputed ${recomputedRows === 1 ? "line" : "lines"}${differing ? ` · ${differing} differ` : ""}`
-                : `${reportedRows.length} reported ${reportedRows.length === 1 ? "line" : "lines"} · ${
-                    differing ? `${differing} differ` : "all agree"
-                  }`}
+      <div className="s1-vw-box__headrow">
+        <button
+          className={`s1-vw-box__head${live ? " s1-vw-box__head--live" : ""}`}
+          type="button"
+          aria-expanded={open}
+          aria-controls={bodyId}
+          onClick={onToggle}
+        >
+          <ChevronRight className="s1-vw-ico s1-vw-box__chev" aria-hidden />
+          <span className="s1-vw-box__icon">
+            <Icon className="s1-vw-ico" aria-hidden />
           </span>
-        </span>
-        <span className={`s1-vw-box__figures${live ? " s1-vw-box__figures--live" : ""}`}>
-          <span className="s1-vw-fig">
-            <span className="s1-vw-fig__label">Reported</span>
-            <span className="s1-vw-fig__value">
-              {live?.reported === null ? <span className="s1-muted">Not entered</span> : formatTonnes(totals.reported)}
+          <span className="s1-vw-box__name">
+            <span className="s1-vw-box__title">{box.title}</span>
+            <span className="s1-vw-box__sub">
+              {box.key === "biogenic"
+                ? "Outside scopes · not added to any total"
+                : live
+                  ? `${recomputedRows} recomputed ${recomputedRows === 1 ? "line" : "lines"}${differing ? ` · ${differing} differ` : ""}`
+                  : `${reportedRows.length} reported ${reportedRows.length === 1 ? "line" : "lines"} · ${
+                      differing ? `${differing} differ` : "all agree"
+                    }`}
             </span>
           </span>
-          <ArrowRight className="s1-vw-ico s1-vw-fig__arrow" aria-hidden />
-          <span className="s1-vw-fig">
-            <span className="s1-vw-fig__label">Recomputed</span>
-            <span className="s1-vw-fig__value">
-              {live?.recomputed === null ? <span className="s1-muted">Not available</span> : formatTonnes(totals.recomputed)}
-            </span>
-          </span>
-          {compared ? (
-            <>
-              <Delta value={totals.difference} material={boxMaterial} />
-              <span className={`s1-vw-pill${pillTone}`}>
-                {!live
-                  ? `${formatPercent(totals.pctMaterial, true)} material`
-                  : pctShown
-                    ? livePillText(totals.pctMaterial, totals.difference, Boolean(boxMaterial))
-                    : differs(totals.difference)
-                      ? "Above materiality"
-                      : "Agrees"}
+          <span className={`s1-vw-box__figures${live ? " s1-vw-box__figures--live" : ""}`}>
+            <span className="s1-vw-fig">
+              <span className="s1-vw-fig__label">Reported</span>
+              <span className="s1-vw-fig__value">
+                {live?.reported === null ? <span className="s1-muted">Not entered</span> : formatTonnes(totals.reported)}
               </span>
-            </>
-          ) : (
-            // In the difference and pill columns. No ⓘ inside the header button: the reason sits under the table.
-            <span className="s1-vw-box__state">
-              {live?.state ? <span className={`s1-state s1-state--${live.state.tone}`}>{live.state.label}</span> : null}
             </span>
-          )}
-          <span className="s1-vw-box__meta">
-            <ClipboardCheck className="s1-vw-ico" aria-hidden />
-            {totals.examined}/{totals.facilities}
+            <ArrowRight className="s1-vw-ico s1-vw-fig__arrow" aria-hidden />
+            <span className="s1-vw-fig">
+              <span className="s1-vw-fig__label">Recomputed</span>
+              <span className="s1-vw-fig__value">
+                {live?.recomputed === null ? <span className="s1-muted">Not available</span> : formatTonnes(totals.recomputed)}
+              </span>
+            </span>
+            {compared ? (
+              <>
+                <Delta value={totals.difference} material={boxMaterial} />
+                <span className={`s1-vw-pill${pillTone}`}>
+                  {!live
+                    ? `${formatPercent(totals.pctMaterial, true)} material`
+                    : pctShown
+                      ? livePillText(totals.pctMaterial, totals.difference, Boolean(boxMaterial))
+                      : differs(totals.difference)
+                        ? "Above materiality"
+                        : "Agrees"}
+                </span>
+              </>
+            ) : (
+              // In the difference and pill columns. No ⓘ inside the header button: the reason sits under the table.
+              <span className="s1-vw-box__state">
+                {live?.state ? <span className={`s1-state s1-state--${live.state.tone}`}>{live.state.label}</span> : null}
+              </span>
+            )}
+            {live?.locked ? null : (
+              <span className="s1-vw-box__meta">
+                <ClipboardCheck className="s1-vw-ico" aria-hidden />
+                {totals.examined}/{totals.facilities}
+              </span>
+            )}
           </span>
-        </span>
-      </button>
+        </button>
+        {box.key !== "biogenic" ? <SignOffControl target={{ type: "verification_block", key: box.key }} name={box.title} compact /> : null}
+        <NoteButton target={{ type: "verification_block", key: box.key }} name={box.title} />
+      </div>
       {open ? (
         <div className="s1-vw-box__body" id={bodyId}>
           <BoxTable box={box} compared={compared} selectedId={selectedId} onSelect={onSelect} materiality={materiality} />
@@ -379,6 +393,7 @@ function BoxPanel({
             {live ? (
               <>
                 {live.state ? <StateChip state={live.state} /> : null}
+                <ExcludesLockedNote names={live.excludesLocked} />
                 {live.notes?.map((note) => <span key={note}>{note}</span>)}
               </>
             ) : (
@@ -562,14 +577,16 @@ function ReportedRow({
   );
   const allExamined = row.facilities > 0 && row.examined === row.facilities;
   // Live results: the state sits beside the name, so the number columns stay numbers.
-  const named = row.state ? (
-    <span className="s1-vw-named">
-      {name}
-      <StateChip state={row.state} />
-    </span>
-  ) : (
-    name
-  );
+  const named =
+    row.state || row.line?.excludesLocked?.length ? (
+      <span className="s1-vw-named">
+        {name}
+        {row.state ? <StateChip state={row.state} /> : null}
+        <ExcludesLockedNote names={row.line?.excludesLocked} />
+      </span>
+    ) : (
+      name
+    );
   return (
     <tr className={`s1-vw-row${selected ? " is-selected" : ""}${differs(row.difference) ? " is-different" : ""}`} onClick={select}>
       {scope1 ? (
@@ -614,7 +631,7 @@ function ReportedRow({
           ""
         ) : (
           <span className="s1-vw-share">
-            <span className="s1-vw-share__value">{formatPercent(row.share)}</span>
+            <span>{formatPercent(row.share)}</span>
             <span className="s1-vw-share__bar" style={{ width: `${Math.min(100, row.share * 100)}%` }} aria-hidden />
           </span>
         )}
@@ -671,28 +688,31 @@ function GasPanel({ rows }: { rows: GasResultRow[] }) {
   const groups = [...GAS_GROUPS, ...rows.map((r) => r.group).filter((g) => !GAS_GROUPS.includes(g))];
   return (
     <div className={`s1-vw-box s1-vw-gases${open ? " is-open" : ""}`}>
-      <button
-        className="s1-vw-box__head s1-vw-box__head--live"
-        type="button"
-        aria-expanded={open}
-        aria-controls="s1-vw-box-gases"
-        onClick={() => setOpen(!open)}
-      >
-        <ChevronRight className="s1-vw-ico s1-vw-box__chev" aria-hidden />
-        <span className="s1-vw-box__icon">
-          <FlaskConical className="s1-vw-ico" aria-hidden />
-        </span>
-        <span className="s1-vw-box__name">
-          <span className="s1-vw-box__title">By gas</span>
-          <span className="s1-vw-box__sub">Required data points, in tonnes of each gas</span>
-        </span>
-        <span className="s1-vw-box__figures">
-          <span className="s1-vw-box__meta s1-vw-box__count">
-            {entered} of {rows.length} reported values entered
-            {differing ? <span className="s1-state s1-state--blocking">{differing} exceed</span> : null}
+      <div className="s1-vw-box__headrow">
+        <button
+          className="s1-vw-box__head s1-vw-box__head--live"
+          type="button"
+          aria-expanded={open}
+          aria-controls="s1-vw-box-gases"
+          onClick={() => setOpen(!open)}
+        >
+          <ChevronRight className="s1-vw-ico s1-vw-box__chev" aria-hidden />
+          <span className="s1-vw-box__icon">
+            <FlaskConical className="s1-vw-ico" aria-hidden />
           </span>
-        </span>
-      </button>
+          <span className="s1-vw-box__name">
+            <span className="s1-vw-box__title">By gas</span>
+            <span className="s1-vw-box__sub">Required data points, in tonnes of each gas</span>
+          </span>
+          <span className="s1-vw-box__figures">
+            <span className="s1-vw-box__meta s1-vw-box__count">
+              {entered} of {rows.length} reported values entered
+              {differing ? <span className="s1-state s1-state--blocking">{differing} exceed</span> : null}
+            </span>
+          </span>
+        </button>
+        <NoteButton target={{ type: "verification_block", key: "gases" }} name="By gas" />
+      </div>
       {open ? (
         <div className="s1-vw-box__body" id="s1-vw-box-gases">
           <div className="s1-vw-scroll">
@@ -727,7 +747,10 @@ function GasPanel({ rows }: { rows: GasResultRow[] }) {
                           <td className="s1-vw-num">{row.recomputed === null ? "" : formatGasTonnes(row.recomputed)}</td>
                           <td className="s1-vw-num">{row.difference === null ? "" : formatSignedGasTonnes(row.difference)}</td>
                           <td className="s1-vw-num">{row.pctDifference === null ? "" : formatPercent(row.pctDifference, true)}</td>
-                          <td>{row.state ? <StateChip state={row.state} /> : null}</td>
+                          <td>
+                            {row.state ? <StateChip state={row.state} /> : null}
+                            <ExcludesLockedNote names={row.excludesLocked} />
+                          </td>
                         </tr>
                       ))}
                     </Fragment>
@@ -773,7 +796,9 @@ function CalculationPane({
   onClose,
   onRegisterFinding,
   material,
+  detail,
 }: {
+  detail?: (line: ResultLine) => ReactNode | null;
   line: ResultLine;
   store: VerificationStore;
   team: TeamMember[];
@@ -787,6 +812,7 @@ function CalculationPane({
   material?: boolean;
 }) {
   const facilities = line.facilities ?? [];
+  const custom = detail?.(line) ?? null;
   // The facility that explains the difference opens first; with none, the first one.
   const [openId, setOpenId] = useState<string | null>(
     () => (facilities.find((f) => differs(facilityDifference(line, f))) ?? facilities[0])?.facilityId ?? null
@@ -845,10 +871,23 @@ function CalculationPane({
             )}
           </p>
         </div>
-        <button className="s1-vw-close" type="button" aria-label="Close calculation" onClick={onClose}>
+        <button className="s1-button s1-button--icon" type="button" aria-label="Close calculation" onClick={onClose}>
           <X className="s1-vw-ico" aria-hidden />
         </button>
       </header>
+      {custom ? (
+        <>
+          {custom}
+          {registerFinding ? (
+            <div className="s1-vw-actions">
+              <button className="s1-button s1-vw-action" type="button" onClick={registerFinding}>
+                <Flag className="s1-vw-ico" aria-hidden />
+                Register finding
+              </button>
+            </div>
+          ) : null}
+        </>
+      ) : (
       <div className="s1-vw-scroll">
         <table className="s1-vw-table s1-vw-facilities">
           <thead>
@@ -939,6 +978,7 @@ function CalculationPane({
           </tbody>
         </table>
       </div>
+      )}
     </div>
   );
 }
@@ -1114,10 +1154,7 @@ function CalculationCard({
           <span>
             {facility.causeBy === "system" ? (
               <>
-                <span className="s1-vw-by">
-                  <Cpu className="s1-vw-ico" aria-hidden />
-                  Checked by system
-                </span>{" "}
+                <ProvenanceLabel source="system" />{" "}
               </>
             ) : null}
             {facility.cause}
@@ -1151,8 +1188,7 @@ function CalculationCard({
         ) : null}
         {examined && examination?.examinedBy ? (
           <span className="s1-vw-examined-by">
-            <Check className="s1-vw-ico" aria-hidden />
-            Examined by {examination.examinedBy}
+            <ProvenanceLabel source="human" action="examined" by={examination.examinedBy} at={examination.examinedAt} />
           </span>
         ) : null}
       </div>
@@ -1220,7 +1256,7 @@ function initials(name: string): string {
     .toUpperCase();
 }
 
-function RecordExamination({
+export function RecordExamination({
   title,
   examination,
   team,
@@ -1250,38 +1286,36 @@ function RecordExamination({
       <div className="s1-vw-label">Record examination · {title}</div>
       {examination?.examinedBy ? (
         <p className="s1-vw-stored">
-          <CircleCheck className="s1-vw-ico" aria-hidden />
-          Examined by {examination.examinedBy}
-          {examination.examinedAt ? `, ${formatWhen(examination.examinedAt)}` : ""}.
+          <ProvenanceLabel source="human" action="examined" by={examination.examinedBy} at={examination.examinedAt} />
         </p>
       ) : null}
       <div className="s1-vw-field">
         <span>
           Examined by <span className="s1-muted">(required)</span>
         </span>
-        <div className="s1-vw-chips">
+        <div className="s1-ws-factabs">
           {team.map((member) => (
             <button
               key={member.login}
-              className={`s1-vw-chip${member.login === login ? " is-on" : ""}`}
+              className={`s1-ws-factab${member.login === login ? " is-on" : ""}`}
               type="button"
               aria-pressed={member.login === login}
               onClick={() => setLogin(member.login)}
             >
-              <span className="s1-vw-avatar" aria-hidden>
+              <span className={`s1-team-avatar s1-team-avatar--sm s1-team-avatar--${avatarTone(member.name)}`} aria-hidden>
                 {initials(member.name)}
               </span>
               {member.name}
             </button>
           ))}
         </div>
-        {team.length === 0 ? <p className="s1-muted">Add the engagement team in Setup to record who examined this.</p> : null}
+        {team.length === 0 ? <p className="s1-muted">Add the engagement team in Engagement setup to record who examined this.</p> : null}
       </div>
       <label className="s1-vw-field">
         <span>
           Note <span className="s1-muted">(optional)</span>
         </span>
-        <textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} />
+        <textarea className="s1-textarea" rows={2} value={note} onChange={(e) => setNote(e.target.value)} />
       </label>
       <div className="s1-vw-form-actions">
         {examination?.examinedBy ? (
@@ -1306,7 +1340,7 @@ function RecordExamination({
   );
 }
 
-function AddNote({ title, onCancel, onSave }: { title: string; onCancel: () => void; onSave: (text: string) => void }) {
+export function AddNote({ title, onCancel, onSave }: { title: string; onCancel: () => void; onSave: (text: string) => void }) {
   const [text, setText] = useState("");
   return (
     <div className="s1-vw-box-form" role="group" aria-label={`Add notes · ${title}`}>
@@ -1315,7 +1349,7 @@ function AddNote({ title, onCancel, onSave }: { title: string; onCancel: () => v
         <span>
           Note <span className="s1-muted">(required)</span>
         </span>
-        <textarea rows={2} value={text} onChange={(e) => setText(e.target.value)} />
+        <textarea className="s1-textarea" rows={2} value={text} onChange={(e) => setText(e.target.value)} />
       </label>
       <div className="s1-vw-form-actions">
         <button className="s1-button" type="button" onClick={onCancel}>
@@ -1330,7 +1364,7 @@ function AddNote({ title, onCancel, onSave }: { title: string; onCancel: () => v
   );
 }
 
-function formatWhen(iso: string): string {
+export function formatWhen(iso: string): string {
   const date = new Date(iso);
   return Number.isNaN(date.getTime())
     ? iso

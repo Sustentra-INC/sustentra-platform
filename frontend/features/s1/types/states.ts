@@ -26,13 +26,19 @@ export type ReviewStatus =
   | "unreviewed"
   | "accepted"
   | "corrected"
-  | "keyed_by_reviewer";
+  | "keyed_by_reviewer"
+  // A reviewer rejected the value (with a reason): it is never used in the calculation.
+  | "rejected";
 
 export type ValueProperty =
   | "estimated_read"
   | "unit_missing"
   | "unit_ambiguous"
-  | "format_mismatch";
+  | "format_mismatch"
+  // Claude reading (backend services/ai_extraction.py): never pre-accepted, always to review.
+  | "ai_suggested"
+  | "ai_disagrees"
+  | "ai_conflict";
 
 export type ContainerState =
   | "populated"

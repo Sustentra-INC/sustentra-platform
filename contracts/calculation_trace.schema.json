@@ -1,0 +1,1112 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sustentra.local/contracts/calculation_trace.schema.json",
+  "title": "CalculationLineTrace",
+  "description": "The step-level working of one calculation line, carried as `trace` on each item of the recalculation response's calculation_lines. It restates what the calculators produced; it never feeds a number back into any total. Python: backend/app/services/calc_trace/model.py. TypeScript: frontend/features/s1/api/calcTrace.ts.",
+  "$ref": "#/$defs/LineTrace",
+  "$defs": {
+    "panel": {
+      "enum": [
+        "stationary",
+        "mobile",
+        "fugitive",
+        "purchased_gases",
+        "electricity",
+        "steam",
+        "heat",
+        "cooling"
+      ]
+    },
+    "tag": {
+      "enum": [
+        "detected_from_evidence",
+        "not_used_for_this_line"
+      ]
+    },
+    "number_or_text": {
+      "type": [
+        "number",
+        "string",
+        "null"
+      ]
+    },
+    "LineTrace": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "trace_version",
+        "line_key",
+        "panel",
+        "state",
+        "blocking",
+        "choices",
+        "inputs",
+        "steps",
+        "result",
+        "method_mismatch",
+        "flags"
+      ],
+      "properties": {
+        "trace_version": {
+          "const": 1
+        },
+        "line_key": {
+          "type": "string",
+          "minLength": 1
+        },
+        "panel": {
+          "$ref": "#/$defs/panel"
+        },
+        "state": {
+          "enum": [
+            "complete",
+            "blocked",
+            "partial"
+          ]
+        },
+        "blocking": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Blocking"
+          }
+        },
+        "choices": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Choice"
+          }
+        },
+        "inputs": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/TraceInput"
+          }
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TraceStep"
+          }
+        },
+        "result": {
+          "$ref": "#/$defs/TraceResult"
+        },
+        "method_mismatch": {
+          "type": "boolean"
+        },
+        "flags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "Blocking": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "input_id",
+        "message"
+      ],
+      "properties": {
+        "input_id": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      }
+    },
+    "TraceResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unit",
+        "company",
+        "recomputed",
+        "difference"
+      ],
+      "properties": {
+        "unit": {
+          "const": "t CO2e"
+        },
+        "company": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "recomputed": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "difference": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "display_unit": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "\"mtCO₂e\" on the stationary panel; `unit` stays \"t CO2e\"."
+        }
+      }
+    },
+    "Choice": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "label",
+        "options",
+        "chosen",
+        "chosen_by"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ChoiceOption"
+          }
+        },
+        "chosen": {
+          "type": "string"
+        },
+        "chosen_by": {
+          "enum": [
+            "default",
+            "company",
+            "reviewer"
+          ]
+        },
+        "company": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "suggestion": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Suggestion"
+            }
+          ]
+        },
+        "decision": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Decision"
+            }
+          ]
+        },
+        "depends_on": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "enum": [
+              "method",
+              "ef_source",
+              "gwp_set",
+              "share"
+            ]
+          },
+          "description": "The Methodology Review decisions this value follows (calculation method, emission factor source, GWP set, consolidated share), or the emission factor or GWP they select: the panel draws it purple. Stationary panel only; left out elsewhere."
+        }
+      }
+    },
+    "ChoiceOption": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "label",
+        "available",
+        "required_inputs"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "available": {
+          "type": "boolean"
+        },
+        "equation": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "why_unavailable": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "detection": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/tag"
+            }
+          ]
+        },
+        "required_inputs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "citation": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/SourceRef"
+            }
+          ]
+        },
+        "basis": {
+          "enum": [
+            null,
+            "physical",
+            "contractual"
+          ],
+          "description": "Steam and heat emission factor options: physical counts in location- and market-based; contractual (a certificate, a green tariff) in market-based only."
+        },
+        "code": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why an option is unavailable, as a code: no_factor_in_source (an emission factor source has no factor for the line's fuel, gas or unit). Left out where null."
+        }
+      }
+    },
+    "TraceInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "label",
+        "kind",
+        "required_for"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "symbol": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "enum": [
+            "evidence_sum",
+            "reference",
+            "reviewer_entered",
+            "company_input",
+            "methodology",
+            "constant"
+          ]
+        },
+        "required_for": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "decidable": {
+          "type": "boolean",
+          "description": "Whether a reviewer can accept or edit this input's recomputed value for this line (POST answers 409 otherwise)."
+        },
+        "why_not": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why the recomputed value cannot be decided for this line, when decidable is false."
+        },
+        "assumption": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "A default the line uses where nothing is stated yet, shown until a reviewer decides the input: \"Default: <value> (<source>) · not confirmed\"."
+        },
+        "source_hint": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Where a reviewer finds the value (\"inventory count\"): the entry form asks for its source with it."
+        },
+        "company": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Side"
+            }
+          ]
+        },
+        "recomputed": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Side"
+            }
+          ]
+        },
+        "differs": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "difference": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "rows": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/InputRow"
+              }
+            }
+          ]
+        },
+        "depends_on": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "enum": [
+              "method",
+              "ef_source",
+              "gwp_set",
+              "share"
+            ]
+          },
+          "description": "The Methodology Review decisions this value follows (calculation method, emission factor source, GWP set, consolidated share), or the emission factor or GWP they select: the panel draws it purple. Stationary panel only; left out elsewhere."
+        }
+      }
+    },
+    "InputRow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "label"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "company": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Side"
+            }
+          ]
+        },
+        "recomputed": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Side"
+            }
+          ]
+        },
+        "difference": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "operator": {
+          "enum": [
+            "−"
+          ],
+          "description": "Step 1 record only, left out when +: the accepted value is negative (a credit, a correction, a stock change), so it is subtracted at its size."
+        },
+        "date_missing": {
+          "enum": [
+            true
+          ],
+          "description": "Step 1 record only, left out when false: the record has no date. It counts because the user accepted it; the screen shows a red dot."
+        },
+        "crosses_period": {
+          "enum": [
+            true
+          ],
+          "description": "Step 1 record only, left out when false: the bill's service period crosses the reporting-period boundary. It is counted in full; the Evidence screen flags it and the user decides."
+        },
+        "outside_period": {
+          "enum": [
+            true
+          ],
+          "description": "Step 1 record only, left out when false: the bill's service period lies wholly outside the reporting period. It is still counted (the user accepted it); the Evidence screen flags it."
+        },
+        "period_boundary": {
+          "type": "object",
+          "description": "With crosses_period or outside_period: service_start, service_end, reporting_start, reporting_end (ISO dates), days_inside and days_total."
+        }
+      }
+    },
+    "Side": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "value",
+        "status"
+      ],
+      "properties": {
+        "value": {
+          "$ref": "#/$defs/number_or_text"
+        },
+        "unit": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "enum": [
+            "not_reported",
+            "suggested",
+            "accepted",
+            "edited",
+            "rejected",
+            "reference",
+            "derived",
+            "awaiting_review"
+          ]
+        },
+        "source": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/SourceRef"
+            }
+          ]
+        },
+        "suggestion": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Suggestion"
+            }
+          ]
+        },
+        "decision": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Decision"
+            }
+          ]
+        }
+      }
+    },
+    "SourceRef": {
+      "type": "object",
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "document",
+            "workbook_cell",
+            "reference",
+            "methodology",
+            "entered",
+            "derived"
+          ]
+        },
+        "document_id": {
+          "type": "string"
+        },
+        "candidate_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "file_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "page": {
+          "type": "integer"
+        },
+        "quote": {
+          "type": "string"
+        },
+        "sheet": {
+          "type": "string"
+        },
+        "cell": {
+          "type": "string"
+        },
+        "dataset": {
+          "type": "string"
+        },
+        "table": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "row": {
+          "type": "integer"
+        },
+        "edition": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "citation": {
+          "type": "string"
+        },
+        "field": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "by": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "from": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "document"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "document_id"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "workbook_cell"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "document_id",
+              "sheet",
+              "cell"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "reference"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "dataset"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "methodology"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "field"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "entered"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "by",
+              "at",
+              "reason"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "derived"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "from"
+            ]
+          }
+        }
+      ],
+      "additionalProperties": false
+    },
+    "Suggestion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "origin",
+        "value",
+        "reason",
+        "quote",
+        "source",
+        "model",
+        "request_id",
+        "suggested_at"
+      ],
+      "properties": {
+        "origin": {
+          "const": "ai"
+        },
+        "value": {
+          "type": [
+            "string",
+            "number"
+          ]
+        },
+        "unit": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        },
+        "quote": {
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/SourceRef"
+        },
+        "model": {
+          "type": "string"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "suggested_at": {
+          "type": "string"
+        }
+      }
+    },
+    "Decision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "by",
+        "at"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "pending",
+            "accepted",
+            "edited",
+            "rejected"
+          ]
+        },
+        "value": {
+          "type": [
+            "string",
+            "number",
+            "null"
+          ]
+        },
+        "unit": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "document_id": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "reviewer_entered",
+            "company_input"
+          ]
+        },
+        "by": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string"
+        }
+      }
+    },
+    "TraceStep": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "n",
+        "title",
+        "blocks"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "n": {
+          "enum": [
+            1,
+            2,
+            3,
+            4,
+            null
+          ]
+        },
+        "title": {
+          "type": "string"
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "blocks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TraceBlock"
+          }
+        }
+      }
+    },
+    "TraceBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "label",
+        "columns"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "tag": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/tag"
+            }
+          ]
+        },
+        "choice_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "assumption": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "warning": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "columns": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Column"
+          }
+        },
+        "company": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Operation"
+            }
+          ]
+        },
+        "recomputed": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Operation"
+            }
+          ]
+        },
+        "display_name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The block's name as the panel shows it, where it is generated from the line (\"Total mtCO₂e of <facility or vehicle> / <fuel> / <scope>\"). Stationary panel only."
+        },
+        "notes_key": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "BE-11j: the target_key to post a note on this box (comment target_type calc_box), exactly as given. Added by the trace endpoint only; null when the key would not fit."
+        },
+        "notes_count": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "BE-11j: live (not deleted) notes on this box. Added by the trace endpoint only, a number and never a note's text."
+        }
+      }
+    },
+    "Column": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "label",
+        "is_result"
+      ],
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "unit": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "is_result": {
+          "type": "boolean"
+        },
+        "display": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "dp": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "sig": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        },
+        "display_unit": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The unit as the panel writes it (\"mt\", \"mtCO₂e\") where `unit` (the data's own label, \"t\", \"t CO2e\") differs. Stationary panel only."
+        }
+      }
+    },
+    "Operation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "terms",
+        "result"
+      ],
+      "properties": {
+        "terms": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/Term"
+          }
+        },
+        "result": {
+          "$ref": "#/$defs/Operand"
+        }
+      }
+    },
+    "Term": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "operand"
+      ],
+      "properties": {
+        "op": {
+          "enum": [
+            null,
+            "×",
+            "÷",
+            "+",
+            "−"
+          ]
+        },
+        "operand": {
+          "$ref": "#/$defs/Operand"
+        }
+      }
+    },
+    "Operand": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "column",
+        "value"
+      ],
+      "properties": {
+        "column": {
+          "type": "string"
+        },
+        "value": {
+          "$ref": "#/$defs/number_or_text"
+        },
+        "unit": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "input_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "step_ref": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "difference": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "differs": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      }
+    }
+  }
+}

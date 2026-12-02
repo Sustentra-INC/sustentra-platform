@@ -9,6 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend.app.api import documents as documents_api
+from backend.app.api.engagement_access import engagement_guard
 from backend.app.api.engagements import require_open_engagement
 from backend.app.core.auth import get_current_user
 from backend.app.core.config import Settings
@@ -27,6 +28,7 @@ def client(tmp_path: Path) -> Iterator[TestClient]:
     app = create_app(Settings(max_upload_mb=1))
     app.dependency_overrides[get_current_user] = lambda: make_user()
     app.dependency_overrides[require_open_engagement] = lambda: {"status": "active"}
+    app.dependency_overrides[engagement_guard] = lambda: None  # BE-9: membership needs the database
     original = (documents_api._upload_service, documents_api._pipeline_service, documents_api._storage_service)
     documents_api.configure_services(upload_service=owned_upload_service(tmp_path))
     try:

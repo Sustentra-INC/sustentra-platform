@@ -1,3 +1,4 @@
+import { withClaudeType } from "../ai/claudeReadings";
 import type { Actor } from "../../types/engagement";
 import type { EvidenceItem, EvidenceFormat } from "../../types/evidence";
 
@@ -209,6 +210,24 @@ const slug = (name: string) => name.split(" ")[0].toLowerCase();
       fieldsExpected: 2,
       fieldsExpectedDisplay: 2,
       fieldsExtracted: 2,
+    })
+  );
+});
+
+// --- Purchased steam statements (Scope 2): Kent Cannery's direct line from a neighbouring CHP plant. ---
+MONTHS.forEach((m, i) => {
+  docs.push(
+    base({
+      documentId: `DOC-STEAM-KENT-${String(i + 1).padStart(2, "0")}`,
+      filename: `kent_chp_steam_${m.toLowerCase()}_2025.pdf`,
+      detectedType: "Purchased steam statement",
+      ...facilityFields(FAC.kent),
+      periodState: "resolved",
+      periodStart: `2025-${String(i + 1).padStart(2, "0")}-01`,
+      periodEnd: `2025-${String(i + 1).padStart(2, "0")}-${MONTH_DAYS[i]}`,
+      fieldsExpected: 1,
+      fieldsExpectedDisplay: 1,
+      fieldsExtracted: 1,
     })
   );
 });
@@ -488,6 +507,24 @@ docs.push(
   })
 );
 
+// A gas bill whose facility name and address match nothing in Setup: only its account number places it
+// (Kent Cannery lists GRG-77120 in Setup; the step is provisional, see utils/facilityNumbers.ts).
+docs.push(
+  base({
+    documentId: "DOC-ACCOUNT-ONLY",
+    filename: "gas_bill_account_only_oct_2025.pdf",
+    detectedType: "Natural gas bill",
+    facilityState: "unresolved",
+    accountNumber: "grg 77120",
+    periodState: "resolved",
+    periodStart: "2025-10-01",
+    periodEnd: "2025-10-31",
+    fieldsExpected: 2,
+    fieldsExpectedDisplay: 2,
+    fieldsExtracted: 2,
+  })
+);
+
 // Conflicting pair: a meter photo whose read conflicts with the bill.
 docs.push(
   base({
@@ -606,7 +643,32 @@ docs.push(
 const GENERATED = /^DOC-(tualatin|kent|modesto)-(elec|gas)-[a-z]{3}$/;
 const storyFiles = new Set(docs.filter((d) => !GENERATED.test(d.documentId)).map((d) => d.filename));
 
-export const manufacturerEvidence: EvidenceItem[] = docs.filter((d) => !(GENERATED.test(d.documentId) && storyFiles.has(d.filename)));
+/** Kent's gas bills whose billing cycle crosses the reporting year: the bill's own service period. */
+const CROSS_YEAR: Record<string, [string, string]> = {
+  "DOC-kent-gas-jan": ["2024-12-17", "2025-01-16"],
+  "DOC-kent-gas-dec": ["2025-12-16", "2026-01-15"],
+};
+const JUNE_WITHDRAWN = "the client is re-issuing the June bill after a billing dispute.";
+
+/** The facts the demo adds to a generated bill: a cycle across the year, a bill set aside. */
+function withDemoFacts(item: EvidenceItem): EvidenceItem {
+  const cycle = CROSS_YEAR[item.documentId];
+  if (cycle) return { ...item, periodStart: cycle[0], periodEnd: cycle[1] };
+  if (item.documentId === "DOC-kent-gas-jun") {
+    return {
+      ...item,
+      disposition: "withdrawn",
+      note: JUNE_WITHDRAWN,
+      notes: [{ id: "n-kent-jun-1", author: "T. Brandt", at: "2025-09-12T14:20:00Z", text: JUNE_WITHDRAWN }],
+    };
+  }
+  return item;
+}
+
+export const manufacturerEvidence: EvidenceItem[] = docs
+  .filter((d) => !(GENERATED.test(d.documentId) && storyFiles.has(d.filename)))
+  .map(withClaudeType)
+  .map(withDemoFacts);
 
 /** A couple of supportive documents (enter the workpaper, never extracted). */
 export const manufacturerSupportive: EvidenceItem[] = [

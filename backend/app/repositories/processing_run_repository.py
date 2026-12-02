@@ -3,7 +3,10 @@
 A run is one request to read a document. It is ``queued`` when asked for, ``in_progress``
 once something claims it (with a worker id and a lease that the reader renews), and then
 ``completed`` (with the pipeline run it produced) or ``failed`` (with a message for the user).
-A document has at most one active (queued or in_progress) run.
+A large PDF is read in page chunks (migration 0018, ``document_chunk_repository``): its run is
+parked in ``waiting_on_chunks`` (no worker, no lease) until the chunks are done, then queued
+again to be assembled. A document has at most one active (queued, in_progress or
+waiting_on_chunks) run.
 
 Two implementations with the same interface:
 
@@ -42,7 +45,7 @@ from sqlalchemy.engine import Engine
 from backend.app.core.db import get_sync_engine, tenant_transaction
 from backend.app.core.s1_scope import S1Scope, current_scope
 
-ACTIVE_STATUSES = ("queued", "in_progress")
+ACTIVE_STATUSES = ("queued", "in_progress", "waiting_on_chunks")
 DEFAULT_MAX_ATTEMPTS = 3
 # A run whose lease ran out while it was being read (the reader was killed, or hung) and that
 # is not read again: the user's message.
@@ -107,7 +110,7 @@ def _run(row: Any) -> ProcessingRun:
 
 _LEASE = "now() + make_interval(secs => :lease_seconds)"
 _FENCE = "run_id = :run_id AND worker_id = :worker_id AND status = 'in_progress'"
-_ACTIVE = "status IN ('queued', 'in_progress')"
+_ACTIVE = "status IN ('queued', 'in_progress', 'waiting_on_chunks')"
 
 _EXPIRE_STALE = text(
     "UPDATE s1_processing_runs SET status = 'failed', error_code = :code, error = :message, "
@@ -152,6 +155,12 @@ _FAILED = text(
 )
 _RETRY_LATER = text(
     "UPDATE s1_processing_runs SET status = 'queued', error_code = :error_code, worker_id = NULL, "
+    "lease_expires_at = NULL, run_after = now() + make_interval(secs => :delay_seconds), updated_at = now() "
+    f"WHERE {_FENCE} RETURNING *"
+)
+_CONTINUE = text(
+    "UPDATE s1_processing_runs SET status = 'queued', attempts = greatest(attempts - 1, 0), "
+    "pipeline_run_id = coalesce(:pipeline_run_id, pipeline_run_id), error_code = NULL, worker_id = NULL, "
     "lease_expires_at = NULL, run_after = now() + make_interval(secs => :delay_seconds), updated_at = now() "
     f"WHERE {_FENCE} RETURNING *"
 )
@@ -267,6 +276,16 @@ class ProcessingRunRepository:
         """Back to queued, due again after ``delay_seconds``; the attempt still counts."""
 
         return self._one(run, _RETRY_LATER, worker_id=worker_id, delay_seconds=delay_seconds, error_code=error_code)
+
+    def continue_reading(
+        self, run: ProcessingRun, worker_id: str, delay_seconds: float, pipeline_run_id: str | None = None
+    ) -> ProcessingRun | None:
+        """Back to queued, due after ``delay_seconds``, without counting the attempt: this pass read what its time
+        allowed of a long document and its AI reads kept their progress (``s1_ai_reads``); the next pass goes on
+        (RD-1). ``pipeline_run_id``: the pipeline run this pass recorded (the suggestions read so far)."""
+
+        return self._one(run, _CONTINUE, worker_id=worker_id, delay_seconds=delay_seconds,
+                         pipeline_run_id=pipeline_run_id)
 
     def release(self, run: ProcessingRun, worker_id: str) -> ProcessingRun | None:
         """Back to queued and due now, without counting the attempt (the reader is stopping)."""
@@ -412,12 +431,44 @@ class InMemoryProcessingRunRepository:
         return self._update(run, worker_id, status="queued", error_code=error_code, worker_id=None,
                             lease_expires_at=None, run_after=self._now() + timedelta(seconds=delay_seconds))
 
+    def continue_reading(
+        self, run: ProcessingRun, worker_id: str, delay_seconds: float, pipeline_run_id: str | None = None
+    ) -> ProcessingRun | None:
+        with self._lock:
+            current = self._runs.get(run.run_id)
+            attempts = max((current.run.attempts if current else run.attempts) - 1, 0)
+            recorded = pipeline_run_id or (current.run.pipeline_run_id if current else None)
+            return self._update(run, worker_id, status="queued", attempts=attempts, pipeline_run_id=recorded,
+                                error_code=None, worker_id=None, lease_expires_at=None,
+                                run_after=self._now() + timedelta(seconds=delay_seconds))
+
     def release(self, run: ProcessingRun, worker_id: str) -> ProcessingRun | None:
         with self._lock:
             current = self._runs.get(run.run_id)
             attempts = max((current.run.attempts if current else run.attempts) - 1, 0)
             return self._update(run, worker_id, status="queued", attempts=attempts, worker_id=None,
                                 lease_expires_at=None, run_after=self._now())
+
+    def _park(self, run: ProcessingRun, worker_id: str) -> bool:
+        """Park the run until its chunks are done (used by the in-memory chunk repository)."""
+
+        with self._lock:
+            current = self._runs.get(run.run_id)
+            parked = self._update(run, worker_id, status="waiting_on_chunks",
+                                  attempts=max((current.run.attempts if current else run.attempts) - 1, 0),
+                                  worker_id=None, lease_expires_at=None)
+            return parked is not None
+
+    def _wake(self, run_id: str) -> bool:
+        """Queue a parked run again (its chunks are done). ``False`` when it is not parked."""
+
+        with self._lock:
+            current = self._runs.get(run_id)
+            if current is None or current.run.status != "waiting_on_chunks":
+                return False
+            now = self._now()
+            self._save(replace(current.run, status="queued", run_after=now, updated_at=now))
+            return True
 
     def requeue_expired(self) -> list[ExpiredRun]:
         with self._lock:

@@ -28,9 +28,22 @@ STATE_CHANGING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 BODY_METHODS = frozenset({"POST", "PUT", "PATCH"})
 
 # The only endpoints allowed to take multipart/form-data (file uploads).
-MULTIPART_PATHS = (re.compile(r"^/api/v1/engagements/[^/]+/documents/upload$"),)
+MULTIPART_PATHS = (
+    re.compile(r"^/api/v1/engagements/[^/]+/documents/upload$"),
+    re.compile(r"^/api/v1/engagements/[^/]+/requests/[^/]+/replies$"),  # BE-6: a reply with files
+    re.compile(r"^/api/v1/portal/engagements/[^/]+/requests/[^/]+/replies$"),  # BE-8: the client's reply
+    re.compile(r"^/api/v1/portal/engagements/[^/]+/uploads$"),  # BE-8: the client's general upload
+)
 # Upload routes whose body size is capped (the legacy dev-only /v1 mount included).
-UPLOAD_PATHS = re.compile(r"^(?:/api)?/v1/engagements/[^/]+/documents/upload$")
+UPLOAD_PATHS = re.compile(
+    r"^(?:/api)?/v1/engagements/[^/]+/(?:documents/upload|requests/[^/]+/replies)$"
+    r"|^(?:/api)?/v1/portal/engagements/[^/]+/(?:requests/[^/]+/replies|uploads)$"
+)
+# The reply-with-files route answers an over-size body in its own code (``file_too_large``), like its per-file check.
+REPLY_UPLOAD_PATHS = re.compile(
+    r"^(?:/api)?/v1/engagements/[^/]+/requests/[^/]+/replies$"
+    r"|^(?:/api)?/v1/portal/engagements/[^/]+/(?:requests/[^/]+/replies|uploads)$"  # BE-8: the portal's, same code
+)
 # Room for the multipart envelope (boundaries, part headers, small form fields).
 MULTIPART_OVERHEAD_BYTES = 1024 * 1024
 
@@ -110,7 +123,7 @@ class UploadSizeLimitMiddleware:
 
         declared = dict(scope["headers"]).get(b"content-length")
         if declared is not None and declared.isdigit() and int(declared) > self.limit:
-            await self._reject(send)
+            await self._reject(send, scope["path"])
             return
 
         received = 0
@@ -133,7 +146,7 @@ class UploadSizeLimitMiddleware:
             if too_large:
                 if message["type"] == "http.response.start" and not started:
                     started = True
-                    await self._reject(send)
+                    await self._reject(send, scope["path"])
                 return
             if message["type"] == "http.response.start":
                 started = True
@@ -143,13 +156,46 @@ class UploadSizeLimitMiddleware:
             await self.app(scope, counting_receive, guarded_send)
         except _BodyTooLarge:
             if not started:
-                await self._reject(send)
+                await self._reject(send, scope["path"])
 
-    async def _reject(self, send: Send) -> None:
-        response = JSONResponse({"detail": upload_too_large_detail(self.max_bytes)}, status_code=413,
+    async def _reject(self, send: Send, path: str) -> None:
+        detail = "file_too_large" if REPLY_UPLOAD_PATHS.match(path) else upload_too_large_detail(self.max_bytes)
+        response = JSONResponse({"detail": detail}, status_code=413,
                                 headers={"Connection": "close"})
         await response({"type": "http"}, _empty_receive, send)
 
 
 async def _empty_receive() -> Message:  # pragma: no cover - JSONResponse never reads the body
     return {"type": "http.disconnect"}
+
+
+class ExactRetryAfterMiddleware:
+    """Make ``Retry-After`` equal the wait a route computed.
+
+    slowapi (``headers_enabled``) rewrites ``Retry-After`` on every response of a rate-limited route to the larger
+    of the route's value and the limiter's own window reset, so a 1-minute sign-in wait was reported as 5 minutes.
+    A route that knows the exact wait sets ``X-Exact-Retry-After`` as well; this puts that value back into
+    ``Retry-After`` and removes the marker before the response leaves.
+    """
+
+    MARKER = b"x-exact-retry-after"
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def patched(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = list(message.get("headers") or [])
+                exact = next((v for k, v in headers if k.lower() == self.MARKER), None)
+                if exact is not None:
+                    headers = [(k, v) for k, v in headers if k.lower() not in (self.MARKER, b"retry-after")]
+                    headers.append((b"retry-after", exact))
+                    message = {**message, "headers": headers}
+            await send(message)
+
+        await self.app(scope, receive, patched)

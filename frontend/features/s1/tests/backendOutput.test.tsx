@@ -2,15 +2,15 @@
 import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-const response = vi.hoisted(() => ({ body: {} as unknown }));
+const response = vi.hoisted(() => ({ body: {} as unknown, copies: { items: [], total: 0, limit: 20, offset: 0 } as unknown }));
 vi.mock("../../../lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../lib/api")>()),
-  api: vi.fn(() => Promise.resolve(response.body)),
+  api: vi.fn((path: string) => Promise.resolve(path.includes("/workpaper-copies") ? response.copies : response.body)),
 }));
 
 import { liveResultsFromRecalculation } from "../adapters/recalculationResultsAdapter";
 import type { Recalculation } from "../api/recalculation";
-import { BackendOutputScreen } from "../components/BackendOutputScreen";
+import { BackendOutputScreen, liveOutputFrom } from "../components/BackendOutputScreen";
 import { OutputScreen, type LiveOutput } from "../components/OutputScreen";
 import { engagementConfig } from "../fixtures/engagementConfig";
 import type { EngagementConfig, EvidenceItem } from "../types";
@@ -50,6 +50,10 @@ async function basisLines(result: Recalculation): Promise<string[]> {
   const heading = await screen.findByRole("heading", { name: "Basis of evidence" });
   return within(heading.parentElement as HTMLElement).getAllByRole("listitem").map((li) => li.textContent ?? "");
 }
+
+// These render the real app or a whole screen: about 1-2 s alone, but over the 5 s default when the
+// full suite runs on a loaded machine. A longer limit for this file only; a hang still fails.
+vi.setConfig({ testTimeout: 30_000 });
 
 describe("basis of evidence on Output", () => {
   it("counts fully reviewed documents, then the ones with values awaiting review", async () => {
@@ -162,6 +166,13 @@ describe("the live statement", () => {
     expect(tile.textContent).not.toContain("Open items remain");
   });
 
+  it("says 'Not set' for the boundary approach, without pointing to Setup (it has no such field)", async () => {
+    renderOutput(LIVE, { boundaryApproach: "" });
+    const item = (await screen.findByText("Boundary approach")).parentElement as HTMLElement;
+    expect(item.textContent).toContain("Not set");
+    expect(item.textContent).not.toContain("Engagement setup");
+  });
+
   it("renders as the demo's document: draft band, real Excel download, recalculated figures, honest sign-off", async () => {
     const finding: Finding = {
       id: "F-1", dataPointId: "vr:s1-stationary:natural-gas", dataPointLabel: "Natural gas", sentence: "April bill missing.",
@@ -179,8 +190,8 @@ describe("the live statement", () => {
       [finding]
     );
     await screen.findByText("Draft working paper · not an assurance opinion");
-    const download = screen.getByRole("link", { name: /Download workpaper \(Excel\)/ });
-    expect(download.getAttribute("href")).toBe("/api/v1/engagements/ENG-1/export");
+    // A button that fetches the file (so a refusal shows its words), not a plain link.
+    expect(screen.getByRole("button", { name: /Download workpaper \(Excel\)/ })).toBeTruthy();
     // The demo's toast-only exports are not offered here.
     expect(screen.queryByRole("button", { name: /Corrections register|Evidence index|Download statement/ })).toBeNull();
     expect(screen.getByText("Operational control")).toBeTruthy();
@@ -209,5 +220,17 @@ describe("the live statement", () => {
     expect(screen.getByRole("heading", { name: "Acme Foods" })).toBeTruthy();
     expect(screen.getByText("Dana Reyes")).toBeTruthy(); // the engagement team, in place of the demo's verifier firm
     expect(screen.queryByText(/Meridian|M\. Osei|Cascade Provisions/)).toBeNull();
+  });
+});
+
+describe("saved copies need a real backend", () => {
+  it("lists them for the engagement on staging, and not at all on the demo site", () => {
+    expect(liveOutputFrom(LIVE, [], []).live.savedCopiesFor).toBe(LIVE.engagement_id);
+    vi.stubEnv("NEXT_PUBLIC_S1_DATA_MODE", "fixture");
+    try {
+      expect(liveOutputFrom(LIVE, [], []).live.savedCopiesFor).toBeUndefined();
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

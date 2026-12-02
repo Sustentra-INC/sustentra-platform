@@ -1,49 +1,377 @@
 "use client";
 
-import { ArrowRight, ListChecks, Send } from "lucide-react";
-import { Fragment, useMemo, useState } from "react";
+import { IconActivity, IconChevronDown, IconChevronRight, IconClose, IconCloudUpload, IconDownload, IconEvidence, IconGrip, IconLock, IconPlus, IconSearch, IconSend, IconSparkle, IconSwitch, IconTrash } from "./icons";
+import {
+  deleteReply,
+  getPlacementSuggestions,
+  getReplyFilePreview,
+  getThread,
+  newIdempotencyKey,
+  postReply,
+  replaceWithReplyFile,
+  replyFileDownloadPath,
+  replyFileMessage,
+  saveReplyFile,
+  threadMessage,
+  type FiledAnswer,
+  type PlacementSuggestions,
+  type Reply,
+  type ReplaceChoice,
+  type SuggestedFolder,
+  type ThreadResponse,
+} from "../api/requestThreads";
+import { requestRead } from "../api/processingRuns";
+import { isCode as isTreeCode } from "../api/requestTree";
+import {
+  createRequestCategory,
+  deleteRequestCategory,
+  getRequestTree,
+  isCode,
+  moveRequest,
+  renameRequestCategory,
+  requestTreeMessage,
+  requestTreeView,
+  SERVER_STATUS,
+  STATUS_FROM_SERVER,
+  type DeletedCategory,
+  type RequestTreeResponse,
+  type RequestTreeView,
+} from "../api/requestTree";
+import { NOT_IN_SCOPE_FOR_ENGAGEMENT } from "../utils/lockedCategories";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { andThen, NOT_SAVED_TITLE, problemText, settle, useStillOpen, type MaybePromise } from "../requests/maybePromise";
+import {
+  askStatus,
+  canHoldCategories,
+  folderChoices,
+  REQUEST_TABS,
+  rootKey,
+  STATUS_LABEL,
+  type AskStatus,
+  type GroupNode,
+  type RequestTab,
+} from "../requests/requestTree";
 import type { AskDraft } from "../requests/requestsStore";
+import { downloadFile, keepFile } from "../requests/threadFiles";
+import {
+  attachProblem,
+  ATTACH_TYPES,
+  EMPTY_THREAD,
+  fileMeta,
+  replyCounts,
+  type FileAction,
+  type RequestThread,
+  type RequestThreads,
+  type ThreadAuthor,
+  type ThreadFile,
+  type ThreadMessage,
+} from "../requests/threads";
+import { avatarTone, initials } from "../utils/personAvatar";
 import { whoActed } from "../requests/whoActed";
 import type { EngagementConfig } from "../types";
 import type { Ask, AskState, RequestType } from "../types/requests";
 import { REQUEST_TYPES } from "../types/requests";
 import { readablePeriod } from "../utils/formatPeriod";
 import type { CoverageRule } from "../types/verification";
+import { AnchoredPopover } from "./AnchoredPopover";
 import { ActionMenu, type ActionMenuEntry } from "./ActionMenu";
 import { AddToRequestsModal, type AddToRequestsTarget } from "./AddToRequestsModal";
+import { SHOW_COVERAGE } from "../constants/features";
+import { CountBadge } from "./CountBadge";
 import { CoveragePanel, type CoverageState } from "./CoveragePanel";
-import { InfoTip } from "./InfoTip";
+import { Dialog } from "./Dialog";
+import { Dropdown } from "./Dropdown";
 
 /**
- * Coverage & requests: what the evidence held lets the verifier check, and what to ask
- * the client for, on one page (the 20 Oct review merged Check coverage and Requests).
+ * Requests: every request and reply for the engagement, for the team and the client, in one place
+ * (Claire's Requests mockup, artboard 1; W-04). Three sub-tabs group the requests the way their
+ * screens are laid out (see requests/requestTree.ts), with folders the team can add.
  * The holds, load-bearing:
  *   1. Nothing sends from the product yet: Send assembles one message to copy or open in
  *      mail; "mark as sent" is a click; no internal id appears in the message.
- *   2. Nothing resolves on its own: resolve is a click with an optional link; a problem
- *      that comes back is a new ask linked to the old, which stays resolved.
- *   3. Row tints never carry meaning alone: the state label is always present.
- * Asks are raised on Evidence, Extraction review, or here from a check missing its
- * inputs. Every write routes through the store.
+ *   2. Nothing resolves on its own: closing is a click with an optional link; a problem
+ *      that comes back is a new ask linked to the old, which stays closed.
+ *   3. Row tints never carry meaning alone: the status label is always present.
+ * Asks are raised on Supporting documents and Extraction review, or here. Every write routes
+ * through the store.
  */
 
 const STATE_ORDER: Record<AskState, number> = { not_yet_sent: 0, requested: 1, resolved: 2, withdrawn: 3 };
-const STATE_LABEL: Record<AskState, string> = {
-  not_yet_sent: "Not yet sent",
-  requested: "Requested",
-  resolved: "Resolved",
-  withdrawn: "Withdrawn",
-};
 const DOCUMENT_TYPES: RequestType[] = ["missing_document", "replace_document"];
+/** Shared state pill per status: today's pills for today's states; "to review" is amber. */
+const STATUS_CHIP: Record<AskStatus, string> = {
+  not_yet_sent: "open",
+  awaiting_client: "active",
+  awaiting_review: "open",
+  closed: "resolved",
+};
+const FILTERS: AskStatus[] = ["awaiting_client", "awaiting_review", "closed"];
+const FILTER_WORDS: Record<string, string> = {
+  awaiting_client: "awaiting client",
+  awaiting_review: "awaiting your review",
+  closed: "closed",
+};
 
+/** A reply's file the server saved into a folder or used to replace a document (requests.md, save / replace). */
+export interface ReplyFileFiled {
+  askId: string;
+  file: ThreadFile;
+  answer: FiledAnswer;
+}
+
+
+/** How the Requests screen reads and changes the tree: the server's routes in the app (the demo backend answers them
+ *  in the demo), the demo backend's routes in a test. */
+export interface RequestTreeApi {
+  load: (tab: RequestTab) => Promise<RequestTreeResponse>;
+  createCategory: (tab: RequestTab, parentKey: string | null, label: string) => Promise<unknown>;
+  renameCategory: (key: string, label: string) => Promise<unknown>;
+  deleteCategory: (key: string) => Promise<DeletedCategory>;
+  move: (askId: string, category: string) => Promise<unknown>;
+  /** The demo's backend can answer at once: the screen then draws the tree with the requests, never empty first. */
+  loadNow?: (tab: RequestTab) => RequestTreeResponse;
+}
+
+/** The routes of requests.md for one engagement. */
+export function apiRequestTree(engagementId: string): RequestTreeApi {
+  return {
+    load: (tab) => getRequestTree(engagementId, tab),
+    createCategory: (tab, parentKey, label) => createRequestCategory(engagementId, tab, parentKey, label),
+    renameCategory: (key, label) => renameRequestCategory(engagementId, key, label),
+    deleteCategory: (key) => deleteRequestCategory(engagementId, key),
+    move: (askId, category) => moveRequest(engagementId, askId, category),
+  };
+}
+
+/** How the Requests screen reads and writes a request's thread (requests.md, "Threads and replies"). */
+export interface RequestThreadApi {
+  load: (askId: string) => Promise<ThreadResponse>;
+  reply: (askId: string, body: string, files: File[], idempotencyKey: string) => Promise<Reply>;
+  deleteReply: (askId: string, replyId: string) => Promise<Reply>;
+  /** Where a reply's file is downloaded from (the contract's download route; the demo's own copy). Null: kept in this
+   *  browser by its id (the demo). */
+  fileUrl: (askId: string, replyId: string, fileId: string) => string | null;
+  /** The demo answers at once. */
+  loadNow?: (askId: string) => ThreadResponse;
+  /** The file inline (PDF, PNG, JPEG); 415 preview_not_available otherwise. */
+  preview: (askId: string, replyId: string, fileId: string) => Promise<Blob>;
+  suggestions: (askId: string, replyId: string, fileId: string) => Promise<PlacementSuggestions>;
+  save: (askId: string, replyId: string, fileId: string, folderKey: string, newFolderLabel: string | null) => Promise<FiledAnswer>;
+  replace: (askId: string, replyId: string, fileId: string, documentId: string) => Promise<FiledAnswer>;
+  /** Ask for the new document's first read when the server didn't queue it (POST /documents/{id}/processing-runs). */
+  startRead?: (documentId: string) => Promise<unknown>;
+}
+
+/** The thread routes of requests.md for one engagement. */
+export function apiRequestThreads(engagementId: string): RequestThreadApi {
+  return {
+    load: (askId) => getThread(engagementId, askId),
+    reply: (askId, body, files, key) => postReply(engagementId, askId, body, files, key),
+    deleteReply: (askId, replyId) => deleteReply(engagementId, askId, replyId),
+    fileUrl: (askId, replyId, fileId) => replyFileDownloadPath(engagementId, askId, replyId, fileId),
+    preview: (askId, replyId, fileId) => getReplyFilePreview(engagementId, askId, replyId, fileId),
+    suggestions: (askId, replyId, fileId) => getPlacementSuggestions(engagementId, askId, replyId, fileId),
+    save: (askId, replyId, fileId, folderKey, label) => saveReplyFile(engagementId, askId, replyId, fileId, folderKey, label),
+    replace: (askId, replyId, fileId, documentId) => replaceWithReplyFile(engagementId, askId, replyId, fileId, documentId),
+    startRead: (documentId) => requestRead(documentId),
+  };
+}
+
+type ViewProps = Parameters<typeof RequestsView>[0];
+type TreeProps =
+  | "requestTree"
+  | "onOpenTab"
+  | "onCreateCategory"
+  | "onRenameCategory"
+  | "onDeleteCategory"
+  | "onMoveRequest"
+  | "serverThread"
+  | "onOpenThread"
+  | "onPostReply"
+  | "onDeleteReply"
+  | "replyFileUrl"
+  | "fileApi";
+
+/**
+ * Requests on the server's tree (S-05): reads the open sub-tab first and the other two in the background, reads them
+ * again whenever the requests or their threads change, and after every category change or move.
+ */
 export function EvidenceRequests({
+  treeApi,
+  threadApi,
+  onTreeChanged,
+  ...props
+}: Omit<ViewProps, TreeProps> & {
+  treeApi: RequestTreeApi;
+  /** A request's thread, its replies and their files. Without it a thread shows only what the page keeps. */
+  threadApi?: RequestThreadApi;
+  /** A category, move or reply was saved (the demo saves them with the rest of its state). */
+  onTreeChanged?: () => void;
+}) {
+  // Each opened thread as the server last answered it.
+  const [threadsRead, setThreadsRead] = useState<Record<string, ThreadResponse>>({});
+  const threadRef = useRef(threadApi);
+  useEffect(() => {
+    threadRef.current = threadApi;
+  });
+  const readThread = useCallback(async (askId: string) => {
+    const api = threadRef.current;
+    if (!api) return;
+    const now = api.loadNow?.(askId);
+    const thread = now ?? (await api.load(askId));
+    setThreadsRead((cur) => ({ ...cur, [askId]: thread }));
+  }, []);
+  const [fetched, setTrees] = useState<Partial<Record<RequestTab, RequestTreeResponse>>>({});
+  // A category change or move saved: the trees are read again.
+  const [version, setVersion] = useState(0);
+  const [loadProblem, setLoadProblem] = useState<string | null>(null);
+  const latest = useRef(0);
+  // The routes as given now (a caller may hand a new object each render); the engagement decides when to read again.
+  const apiRef = useRef(treeApi);
+  useEffect(() => {
+    apiRef.current = treeApi;
+  });
+  const engagementId = props.engagement.engagementId;
+  const read = useCallback(
+    async (tabs: RequestTab[]) => {
+      const call = ++latest.current;
+      try {
+        for (const tab of tabs) {
+          const tree = await apiRef.current.load(tab);
+          if (call !== latest.current) return;
+          setTrees((cur) => ({ ...cur, [tab]: tree }));
+        }
+        setLoadProblem(null);
+      } catch (error) {
+        if (call === latest.current) setLoadProblem(requestTreeMessage(error));
+      }
+    },
+    // A new engagement reads its own trees.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [engagementId]
+  );
+  // The open sub-tab first, then the others; again when the requests or their replies change.
+  const first = useRef<RequestTab>("documents");
+  const now = Boolean(treeApi.loadNow);
+  useEffect(() => {
+    if (now) return;
+    const timer = window.setTimeout(() => void read([first.current, ...REQUEST_TABS.map((t) => t.tab).filter((t) => t !== first.current)]), 0);
+    return () => window.clearTimeout(timer);
+  }, [now, read, props.asks, props.threads, version]);
+  // Answered at once (the demo): the trees follow the requests and threads as they are on this render.
+  const loadNow = treeApi.loadNow;
+  const instant = useMemo(
+    () => (loadNow ? (Object.fromEntries(REQUEST_TABS.map((t) => [t.tab, loadNow(t.tab)])) as Record<RequestTab, RequestTreeResponse>) : null),
+    // Read again whenever the requests, their threads or a category change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [loadNow, props.asks, props.threads, version, engagementId]
+  );
+  const trees = instant ?? fetched;
+  const view = useMemo(() => requestTreeView(trees), [trees]);
+  const after = <T,>(run: () => Promise<T>) => async (): Promise<T> => {
+    const answer = await run();
+    onTreeChanged?.();
+    setVersion((v) => v + 1);
+    return answer;
+  };
+  return (
+    <>
+      {loadProblem ? (
+        <div className="s1-system-banner" role="alert">
+          <strong>Couldn&rsquo;t load Requests</strong>
+          <span>{loadProblem}</span>
+        </div>
+      ) : null}
+      <RequestsView
+        {...props}
+        requestTree={view}
+        onOpenTab={(tab) => {
+          first.current = tab;
+          if (!trees[tab]) void read([tab]);
+        }}
+        onCreateCategory={(tab, parentKey, label) => after(() => apiRef.current.createCategory(tab, parentKey, label))()}
+        onRenameCategory={(key, label) => after(() => apiRef.current.renameCategory(key, label))()}
+        onDeleteCategory={(key) =>
+          after(async () => {
+            try {
+              return await apiRef.current.deleteCategory(key);
+            } catch (error) {
+              // Already deleted: done.
+              if (isCode(error, "category_not_found")) return { deleted: [key], movedRequests: 0, movedTo: "", message: "" };
+              throw error;
+            }
+          })()
+        }
+        onMoveRequest={(askId, category) => after(() => apiRef.current.move(askId, category))()}
+        serverThread={(askId) => threadsRead[askId]}
+        onOpenThread={(askId) => void readThread(askId).catch(() => undefined)}
+        onPostReply={(askId, body, files, key) =>
+          after(async () => {
+            const reply = await threadRef.current!.reply(askId, body, files, key);
+            await readThread(askId);
+            return reply;
+          })()
+        }
+        onDeleteReply={(askId, replyId) =>
+          after(async () => {
+            const tombstone = await threadRef.current!.deleteReply(askId, replyId);
+            await readThread(askId);
+            return tombstone;
+          })()
+        }
+        replyFileUrl={(askId, replyId, fileId) => threadRef.current?.fileUrl(askId, replyId, fileId) ?? null}
+        fileApi={
+          threadApi
+            ? {
+                preview: (askId, replyId, fileId) => threadRef.current!.preview(askId, replyId, fileId),
+                suggestions: (askId, replyId, fileId) => threadRef.current!.suggestions(askId, replyId, fileId),
+                // Save or replace; then the first read if the server didn't queue it; then the thread (the server's
+                // system line) and the tree are read again.
+                file: (askId, replyId, fileId, choice) =>
+                  after(async () => {
+                    const api = threadRef.current!;
+                    const answer =
+                      choice.kind === "save"
+                        ? await api.save(askId, replyId, fileId, choice.folderKey, choice.newFolderLabel)
+                        : await api.replace(askId, replyId, fileId, choice.documentId);
+                    if (!answer.document?.processing_run && !answer.already_saved && api.startRead) await api.startRead(answer.document_id);
+                    await readThread(askId);
+                    return answer;
+                  })(),
+                reread: (askId) => void readThread(askId).catch(() => undefined),
+              }
+            : null
+        }
+      />
+    </>
+  );
+}
+
+function RequestsView({
   engagement,
   asks,
   coverage,
-  valuesToReview = 0,
-  onReview,
+  onReviewRule,
+  requestTree,
+  onOpenTab,
+  onCreateCategory,
+  onRenameCategory,
+  onDeleteCategory,
+  onMoveRequest,
+  serverThread,
+  onOpenThread,
+  onPostReply,
+  onDeleteReply,
+  replyFileUrl,
+  myUserId,
+  allowInternalNotes = false,
+  allowNewRequestFiles = false,
+  threads: threadsProp,
+  onThreadsChange,
+  keepFilesInBrowser = false,
+  onReplyFileFiled,
+  fileApi,
   onSaveAsk,
   onSend,
   onResolve,
@@ -55,35 +383,151 @@ export function EvidenceRequests({
 }: {
   engagement: EngagementConfig;
   asks: Ask[];
-  /** What can and cannot be checked; the page leads with it. */
+  /** What can and cannot be checked (shown only while SHOW_COVERAGE is on). */
   coverage: CoverageState;
-  /** Values read but not yet accepted or corrected: coverage counts only reviewed ones. */
+  /** Values read but not yet accepted or corrected. Not shown since W-04 (the Requests page has no review banner). */
   valuesToReview?: number;
   onReview?: () => void;
-  /** Raise a request from a check that is missing its inputs. The changes below may answer at
-   *  once (the demo) or after the server has: the screen waits, and says so if one fails. */
+  /** Opens the first value waiting on one check (a card that awaits review offers Review, not Request). */
+  onReviewRule?: (rule: CoverageRule) => void;
+  /** The three sub-tabs' trees from the server (requests.md): every node, key, placement, status and count. */
+  requestTree: RequestTreeView;
+  /** A sub-tab was opened: its tree is read if it hasn't been. */
+  onOpenTab?: (tab: RequestTab) => void;
+  /** User categories (POST, PATCH, DELETE /request-categories) and moves (POST /requests/{id}/category). Each may
+   *  answer after the server has; a refusal goes to the banner, and the tree is read again after a change. */
+  onCreateCategory: (tab: RequestTab, parentKey: string | null, label: string) => MaybePromise<unknown>;
+  onRenameCategory: (key: string, label: string) => MaybePromise<unknown>;
+  onDeleteCategory: (key: string) => MaybePromise<{ message: string }>;
+  onMoveRequest: (askId: string, category: string) => MaybePromise<unknown>;
+  /** A request's thread as the server last answered it (GET .../thread), once opened. */
+  serverThread: (askId: string) => ThreadResponse | undefined;
+  /** A thread was opened: it is read. */
+  onOpenThread: (askId: string) => void;
+  /** POST .../replies (multipart) with an Idempotency-Key, then the thread and the tree are read again. */
+  onPostReply: (askId: string, body: string, files: File[], idempotencyKey: string) => Promise<Reply>;
+  /** DELETE .../replies/{id}: my own reply only. */
+  onDeleteReply: (askId: string, replyId: string) => Promise<Reply>;
+  replyFileUrl: (askId: string, replyId: string, fileId: string) => string | null;
+  /** The signed-in person's user id: their own replies can be deleted. */
+  myUserId?: string | null;
+  /** The demo only: team notes the client can't see, kept in the page. Live has no route that keeps a note on a
+   *  request team-only (replies are client-visible, comments have no request target), so it doesn't offer them.
+   *  TODO(backend): a `request` target type on the comments API (target_key = the ask id) for team-only notes. */
+  allowInternalNotes?: boolean;
+  /** The demo only: a New request can carry a file (kept in the page). Live has no route for it: a draft takes no
+   *  replies, and creating a request takes no file.
+   *  TODO(backend): accept files on create (POST .../requests), so a new request can carry its attachment. */
+  allowNewRequestFiles?: boolean;
+  /** Replies, notes and their files, per request (W-05). Without onThreadsChange the page keeps its own. */
+  threads?: RequestThreads;
+  onThreadsChange?: (next: RequestThreads) => void;
+  /** The demo: attached files are kept in the browser so they survive a refresh. */
+  keepFilesInBrowser?: boolean;
+  /** A reply file was saved to Supporting documents or replaced a document there: the app reads them again. */
+  onReplyFileFiled?: (filed: ReplyFileFiled) => MaybePromise<void>;
+  /** A reply file's preview, placement suggestions, and Save to / Replace (requests.md); null without a thread API. */
+  fileApi: {
+    preview: (askId: string, replyId: string, fileId: string) => Promise<Blob>;
+    suggestions: (askId: string, replyId: string, fileId: string) => Promise<PlacementSuggestions>;
+    file: (
+      askId: string,
+      replyId: string,
+      fileId: string,
+      choice: { kind: "save"; folderKey: string; newFolderLabel: string | null } | { kind: "replace"; documentId: string }
+    ) => Promise<FiledAnswer>;
+    reread: (askId: string) => void;
+  } | null;
+  /** Raise a request. The changes below may answer at once (the demo) or after the server
+   *  has: the screen waits, and says so if one fails. */
   onSaveAsk: (draft: AskDraft) => MaybePromise<unknown>;
   onSend: (askIds: string[], lineNumbers: Record<string, number>) => MaybePromise<number>;
   onResolve: (askId: string, resolution: { link?: string | null; note?: string | null }) => MaybePromise<void>;
   onWithdraw: (askId: string, reason: string) => MaybePromise<void>;
   onEdit: (askId: string, whatIsNeeded: string) => MaybePromise<void>;
-  onRaiseFollowUp: (fromAsk: Ask) => MaybePromise<unknown>;
+  /** Raises a new request linked to a closed one (linkedFromAskId), in the given node. Resolves to the new request. */
+  onRaiseFollowUp: (fromAsk: Ask, category: string | null) => MaybePromise<unknown>;
   onOpenSource: (ask: Ask) => void;
   /** The server records who raised, sent, resolved or withdrew a request: the window does not ask,
    *  and each row says who took its latest step. */
   serverRecordsActor?: boolean;
 }) {
-  const [selected, setSelected] = useState<string[]>([]);
-  const [stateFilter, setStateFilter] = useState<AskState | null>(null);
+  const [ownThreads, setOwnThreads] = useState<RequestThreads>({});
+  const threads = threadsProp ?? ownThreads;
+  /**
+   * A request's thread as shown: the server's replies (team, client, system lines, tombstones), with what the page
+   * still keeps itself merged in by time (Save to / Replace lines until S-07, and the demo's team-only notes).
+   */
+  const threadOf = (id: string): RequestThread | undefined => {
+    const local = threads[id];
+    const read = serverThread(id);
+    if (!read) return local;
+    const raiser = (team: string | null) => (engagement.engagementTeam ?? []).find((m) => m.name === team);
+    const fromServer: ThreadMessage[] = read.replies.map((r) => ({
+      id: r.id,
+      author: {
+        name: r.authorName ?? "",
+        initials: (r.authorKind === "team" ? raiser(r.authorName)?.initials : null) || initials(r.authorName ?? ""),
+        role: r.authorKind === "client" ? "client" : "team",
+        ...(r.authorKind === "client" ? { company: engagement.clientContact?.company } : { title: raiser(r.authorName)?.title || "Verifier" }),
+      },
+      at: r.createdAt,
+      text: r.body ?? "",
+      internal: false,
+      files: r.files.map((f) => ({ id: f.id, name: f.name, type: f.type, size: f.size, url: replyFileUrl(id, r.id, f.id), replyId: r.id, pageCount: f.pageCount ?? null })),
+      ...(r.authorKind === "system" ? { system: true } : {}),
+      ...(r.deleted ? { deleted: true } : {}),
+      ...(myUserId && r.authorUserId === myUserId && r.authorKind === "team" ? { mine: true } : {}),
+    }));
+    const kept = (local?.messages ?? []).filter((m) => m.internal || m.system);
+    return { ...(local ?? EMPTY_THREAD), messages: [...fromServer, ...kept].sort((a, b) => a.at.localeCompare(b.at)) };
+  };
+  const patchThread = (id: string, patch: (t: RequestThread) => RequestThread) => {
+    const next = { ...threads, [id]: patch(threads[id] ?? EMPTY_THREAD) };
+    if (onThreadsChange) onThreadsChange(next);
+    else setOwnThreads(next);
+  };
+  const [openThread, setOpenThread] = useState<string | null>(null);
+  // W-07: the reply file being previewed, the Save to / Replace popover open on a file, and a file on its way.
+  const [preview, setPreview] = useState<{ askId: string; fileId: string } | null>(null);
+  const [filePop, setFilePop] = useState<{ askId: string; fileId: string; kind: "save" | "replace"; anchor: HTMLElement } | null>(null);
+  const [filePending, setFilePending] = useState<string | null>(null);
+  // The folder last opened or closed in the tree: New request's default category.
+  const [lastFolder, setLastFolder] = useState<string | null>(null);
+  const newRequestButton = useRef<HTMLButtonElement>(null);
+  // After New request: the request to open, scroll to and give focus to.
+  const added = useRef<string | null>(null);
+  const revealing = useRef<string | null>(null);
+  useEffect(() => {
+    const id = revealing.current;
+    if (!id) return;
+    const title = document.querySelector<HTMLElement>(`[data-thread-for="${CSS.escape(id)}"]`);
+    if (!title) return;
+    revealing.current = null;
+    title.scrollIntoView?.({ block: "center" });
+  });
+
+  const [tab, setTab] = useState<RequestTab>("documents");
+  const [filter, setFilter] = useState<AskStatus | null>(null);
   const [search, setSearch] = useState("");
+  /** Folders opened or closed by hand; the rest follow their default. */
+  const [openOverride, setOpenOverride] = useState<Record<string, boolean>>({});
   const [expanded, setExpanded] = useState<string[]>([]);
   // The send window, as one opening of it: a new object each time it opens.
-  const [sendWindow, setSendWindow] = useState<object | null>(null);
-  const [resolveFor, setResolveFor] = useState<string | null>(null);
+  const [sendWindow, setSendWindow] = useState<{ ids: string[] } | null>(null);
   const [withdrawFor, setWithdrawFor] = useState<string | null>(null);
-  // One row menu open at a time.
+  const [resolveFor, setResolveFor] = useState<string | null>(null);
+  const [editFor, setEditFor] = useState<string | null>(null);
+  const [renameFor, setRenameFor] = useState<string | null>(null);
+  // One menu open at a time, a request's or a folder's.
   const [menuFor, setMenuFor] = useState<string | null>(null);
+  const [newCategory, setNewCategory] = useState<{ tab: RequestTab; parent: string | null } | null>(null);
+  const [moveFor, setMoveFor] = useState<Ask | null>(null);
+  const [deleteFor, setDeleteFor] = useState<GroupNode | null>(null);
+  const [newRequest, setNewRequest] = useState<{ tab: RequestTab } | null>(null);
   const [requestRule, setRequestRule] = useState<CoverageRule | null>(null);
+  const [dragging, setDragging] = useState<string | null>(null);
+  const [dropOn, setDropOn] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   // A change that did not go through, and the requests with a change on its way.
   const [problem, setProblem] = useState<string | null>(null);
@@ -97,11 +541,13 @@ export function EvidenceRequests({
     window.setTimeout(() => setToast(null), 2400);
   };
   const showProblem = (error: unknown) => setProblem(problemText(error));
+  const showTreeProblem = (error: unknown) => setProblem(requestTreeMessage(error));
   const requestRuleOpen = useStillOpen(requestRule);
+  const newRequestOpen = useStillOpen(newRequest);
   const sendWindowOpen = useStillOpen(sendWindow);
 
   /** Runs a change on one request: it is pending until the server answers, and a failure goes to the banner. */
-  function changeRequest<T>(id: string, run: () => MaybePromise<T>, onDone: (value: T) => void) {
+  function changeRequest<T>(id: string, run: () => MaybePromise<T>, onDone: (value: T) => void, onFail: (error: unknown) => void = showProblem) {
     const release = () => setPendingIds((cur) => cur.filter((x) => x !== id));
     setProblem(null);
     setPendingIds((cur) => [...cur, id]);
@@ -113,49 +559,584 @@ export function EvidenceRequests({
       },
       (error) => {
         release();
-        showProblem(error);
+        onFail(error);
       }
     );
   }
 
-  const counts = useMemo(() => {
-    const c = { not_yet_sent: 0, requested: 0, resolved: 0, withdrawn: 0 };
-    asks.forEach((a) => (c[a.state] += 1));
-    return c;
-  }, [asks]);
+  // Every node, key and placement is the server's (requests.md): nothing here builds one.
+  const { roots, index, placement } = requestTree;
+  const serverRow = (a: Ask) => requestTree.requests.get(a.id);
+  /** A request's pill, from the server's status. */
+  const statusOf = (a: Ask): AskStatus => {
+    const row = serverRow(a);
+    return row ? STATUS_FROM_SERVER[row.status] : askStatus(a);
+  };
 
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return asks
-      .filter((a) => (stateFilter ? a.state === stateFilter : a.state !== "withdrawn"))
-      .filter((a) => (q ? a.whatIsNeeded.toLowerCase().includes(q) || a.source.itemLabel.toLowerCase().includes(q) : true))
-      .sort((a, b) => STATE_ORDER[a.state] - STATE_ORDER[b.state] || a.raisedAt.localeCompare(b.raisedAt));
-  }, [asks, stateFilter, search]);
+  const listed = useMemo(() => asks.filter((a) => placement.has(a.id)), [asks, placement]);
+  const tabOf = (a: Ask): RequestTab => serverRow(a)?.tab ?? "documents";
+  const inTab = listed.filter((a) => tabOf(a) === tab);
+  const q = search.trim().toLowerCase();
+  const fileOf = (a: Ask) => serverRow(a)?.fileName ?? (a.source.documentId ? a.source.itemLabel : null);
+  const matches = (a: Ask) =>
+    !q ||
+    a.whatIsNeeded.toLowerCase().includes(q) ||
+    a.source.itemLabel.toLowerCase().includes(q) ||
+    (fileOf(a) ?? "").toLowerCase().includes(q) ||
+    [...(threadOf(a.id)?.requestFiles ?? []), ...(threadOf(a.id)?.messages ?? []).flatMap((m) => m.files)].some((f) =>
+      f.name.toLowerCase().includes(q)
+    );
+  const visible = inTab.filter((a) => (filter ? statusOf(a) === filter : true) && matches(a));
+  const narrowed = filter !== null || q !== "";
 
-  const selectableIds = filtered.filter((a) => a.state === "not_yet_sent").map((a) => a.id);
-  const selectedSendable = selected.filter((id) => selectableIds.includes(id));
-  const allSelectableChecked = selectableIds.length > 0 && selectableIds.every((id) => selected.includes(id));
+  const sortAsks = (list: Ask[]) => [...list].sort((a, b) => STATE_ORDER[a.state] - STATE_ORDER[b.state] || a.raisedAt.localeCompare(b.raisedAt));
+  const inFolder = (list: Ask[]) => {
+    const m = new Map<string, Ask[]>();
+    for (const a of list) {
+      const key = placement.get(a.id) ?? "";
+      m.set(key, [...(m.get(key) ?? []), a]);
+    }
+    return m;
+  };
+  const visibleByFolder = inFolder(visible);
+  const allByFolder = inFolder(inTab);
+  const subtree = (n: GroupNode, by: Map<string, Ask[]>): Ask[] => [...(by.get(n.key) ?? []), ...n.children.flatMap((c) => subtree(c, by))];
 
-  function toggle(id: string) {
-    setSelected((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
+  /** The filter chips' counts: the sub-tab's statusCounts from the server. */
+  const tabStatusCount = (s: AskStatus) => requestTree.tabs[tab]?.statusCounts?.[SERVER_STATUS[s]] ?? inTab.filter((a) => statusOf(a) === s).length;
+  const notYetSent = sortAsks(inTab.filter((a) => a.state === "not_yet_sent"));
+
+  const isOpen = (n: GroupNode) =>
+    openOverride[n.key] ?? (narrowed ? true : n.kind === "user" ? false : subtree(n, allByFolder).length > 0);
+  const toggle = (n: GroupNode) => {
+    setOpenOverride((cur) => ({ ...cur, [n.key]: !isOpen(n) }));
+    setLastFolder(n.key);
+  };
+
+  /** Moves a request to a node (POST /requests/{id}/category). Refused: it stays where it was, and the banner says why. */
+  function moveAsk(ask: Ask, to: string) {
+    if (placement.get(ask.id) === to || index.get(to)?.locked) return;
+    changeRequest(
+      ask.id,
+      () => onMoveRequest(ask.id, to),
+      () => {
+        setOpenOverride((cur) => ({ ...cur, [to]: true }));
+        flash(`Moved to ${index.get(to)?.label ?? "the folder"}`);
+      },
+      showTreeProblem
+    );
   }
 
-  const selectedAsks = selectedSendable
-    .map((id) => asks.find((a) => a.id === id))
-    .filter((a): a is Ask => Boolean(a));
+  function addCategory(name: string, inTabOf: RequestTab, parent: string | null) {
+    setProblem(null);
+    settle(
+      () => onCreateCategory(inTabOf, parent, name),
+      () => {
+        if (parent) setOpenOverride((cur) => ({ ...cur, [parent]: true }));
+        setTab(inTabOf);
+        flash(`Category added: ${name}`);
+      },
+      showTreeProblem
+    );
+  }
 
+  function renameCategory(key: string, name: string) {
+    setProblem(null);
+    settle(() => onRenameCategory(key, name), () => flash(`Renamed to ${name}`), showTreeProblem);
+  }
+
+  /** A follow-up to a closed request (there is no reopen): a new request linked to it, in the same node, opened. */
+  function raiseFollowUp(ask: Ask) {
+    setProblem(null);
+    settle(
+      () => onRaiseFollowUp(ask, placement.get(ask.id) ?? null),
+      (made) => {
+        const id = (made as Ask | undefined)?.id;
+        if (!id) return;
+        setOpenThread(id);
+        onOpenThread(id);
+        revealing.current = id;
+        flash("Follow-up added, not sent yet");
+      },
+      showProblem
+    );
+  }
+
+  const openSend = (ids: string[]) => {
+    setSendProblem(null);
+    setSendWindow({ ids });
+  };
+
+  /* ------------------------------------------------------------------ rows */
+
+  function groupRows(n: GroupNode, depth: number): ReactNode[] {
+    const shownHere = subtree(n, visibleByFolder).length;
+    if (narrowed && shownHere === 0) return [];
+    if (n.kind === "heading") {
+      return [
+        <tr key={n.key} className="s1-reqtree-heading">
+          <td />
+          <td colSpan={5}>
+            <span className="s1-reqtree-label" style={{ "--reqtree-depth": depth } as React.CSSProperties}>
+              {n.label}
+            </span>
+          </td>
+        </tr>,
+        ...n.children.flatMap((c) => groupRows(c, depth)),
+      ];
+    }
+    const open = isOpen(n);
+    // A user category is the only kind that can be renamed or deleted; the built-in folders mirror the other screens.
+    const user = n.kind === "user" ? n : null;
+    // The server's counts, for the node and everything under it. A category not in scope shows none.
+    const countText = n.locked
+      ? null
+      : n.kind === "user"
+        ? `${n.openCount ?? 0} open · ${n.closedCount ?? 0} closed`
+        : n.kind === "fuel" || n.kind === "line" || n.kind === "general"
+          ? null
+          : `${n.openCount ?? 0} open`;
+    const menu: ActionMenuEntry[] = [
+      ...(user ? [{ label: "Rename", action: () => setRenameFor(n.key) }] : []),
+      ...(canHoldCategories(n) && !n.locked && (n.kind !== "user" || (n.depth ?? 1) < 2)
+        ? [{ label: "Add sub-category", action: () => setNewCategory({ tab: n.tab, parent: n.key }), icon: <IconPlus size={16} /> }]
+        : []),
+      ...(user ? [{ label: "Delete", action: () => setDeleteFor(user), icon: <IconTrash size={16} />, danger: true, separator: true }] : []),
+    ];
+    const rows: ReactNode[] = [
+      <tr
+        key={n.key}
+        className={`s1-reqtree-group${dropOn === n.key ? " is-drop" : ""}`}
+        onDragOver={(e) => {
+          // A category not in scope is not a place to move to.
+          if (!dragging || n.locked) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "move";
+          if (dropOn !== n.key) setDropOn(n.key);
+        }}
+        onDragLeave={() => setDropOn((cur) => (cur === n.key ? null : cur))}
+        onDrop={(e) => {
+          e.preventDefault();
+          const ask = asks.find((a) => a.id === (e.dataTransfer.getData("text/plain") || dragging));
+          setDropOn(null);
+          setDragging(null);
+          if (ask) moveAsk(ask, n.key);
+        }}
+      >
+        <td />
+        <td colSpan={4}>
+          <span className="s1-reqtree-label" style={{ "--reqtree-depth": depth } as React.CSSProperties}>
+            {renameFor === n.key && user ? (
+              <RenameField
+                initial={user.label}
+                label="Category name"
+                onCancel={() => setRenameFor(null)}
+                onSave={(name) => {
+                  if (name !== user.label) renameCategory(user.key, name);
+                  setRenameFor(null);
+                }}
+              />
+            ) : (
+              <>
+                <button className="s1-reqtree-toggle" type="button" aria-expanded={open} onClick={() => toggle(n)}>
+                  <IconChevronRight size={14} className="s1-et-caret" aria-hidden />
+                  <span className={n.kind === "fuel" || n.kind === "general" || n.kind === "line" ? "s1-reqtree-name" : "s1-reqtree-name s1-reqtree-name--strong"}>
+                    {n.label}
+                  </span>
+                </button>
+                {user ? <span className="s1-chip">Your category</span> : null}
+                {n.locked && !(n.parent && index.get(n.parent)?.locked) ? (
+                  <span className="s1-muted s1-reqtree-count">
+                    <IconLock size={14} aria-hidden /> {NOT_IN_SCOPE_FOR_ENGAGEMENT}
+                  </span>
+                ) : null}
+                {countText ? <span className="s1-muted s1-reqtree-count">· {countText}</span> : null}
+              </>
+            )}
+          </span>
+        </td>
+        <td className="s1-reqtree-actions">
+          {menu.length ? (
+            <ActionMenu
+              label={`Actions for ${n.label}`}
+              entries={menu}
+              isOpen={menuFor === n.key}
+              onOpenChange={(o) => setMenuFor(o ? n.key : null)}
+            />
+          ) : null}
+        </td>
+      </tr>,
+    ];
+    if (open) {
+      for (const ask of sortAsks(visibleByFolder.get(n.key) ?? [])) rows.push(...requestRows(ask, depth + 1));
+      for (const c of n.children) rows.push(...groupRows(c, depth + 1));
+    }
+    return rows;
+  }
+
+  function requestRows(ask: Ask, depth: number): ReactNode[] {
+    const thread = threadOf(ask.id);
+    const status = statusOf(ask);
+    const file = fileOf(ask);
+    const open = openThread === ask.id;
+    // Replies, files and "New reply with file" are the server's.
+    const row = serverRow(ask);
+    // Claire's Replies count includes the request itself: the server's replyCount + 1 (a fresh request shows 1).
+    const counts = row ? { replies: row.replyCount + 1, files: row.fileCount } : replyCounts(thread);
+    const replies = `${counts.replies}${counts.files ? ` · ${counts.files} ${counts.files === 1 ? "file" : "files"}` : ""}`;
+    // "New reply with file": the server's hasNewClientFile; "New reply": the client wrote last.
+    const fresh = row ? (row.hasNewClientFile ? { files: true } : row.status === "awaiting_review" ? { files: false } : null) : null;
+    const toggleThread = () => {
+      if (open) {
+        setOpenThread(null);
+        return;
+      }
+      setOpenThread(ask.id);
+      onOpenThread(ask.id);
+    };
+    const menu: ActionMenuEntry[] = [
+      ...(ask.state === "not_yet_sent"
+        ? [
+            { label: "Send to client", action: () => openSend([ask.id]), icon: <IconSend size={16} /> },
+            { label: "Edit what is needed", action: () => setEditFor(ask.id) },
+          ]
+        : []),
+      { label: "Move to…", action: () => setMoveFor(ask) },
+      ...(ask.state === "not_yet_sent" || ask.state === "requested"
+        ? [
+            {
+              label: "Withdraw",
+              action: () => setWithdrawFor(ask.id),
+              icon: <IconTrash size={16} />,
+              danger: true,
+            },
+          ]
+        : []),
+      ...(status === "closed"
+        ? [
+            {
+              label: "Raise follow-up",
+              action: () => {
+                setProblem(null);
+                raiseFollowUp(ask);
+              },
+              icon: <IconSend size={16} />,
+            },
+          ]
+        : []),
+      {
+        label: expanded.includes(ask.id) ? "Hide history" : "History",
+        action: () => setExpanded((cur) => (cur.includes(ask.id) ? cur.filter((x) => x !== ask.id) : [...cur, ask.id])),
+        icon: <IconActivity size={16} />,
+        separator: true,
+      },
+    ];
+    // The server's latest activity on the request.
+    const last = row?.lastActivityAt ?? ask.raisedAt;
+    const rows: ReactNode[] = [
+      <tr
+        key={ask.id}
+        className={`s1-req-row s1-req-row--${status === "closed" ? "resolved" : ask.state === "resolved" ? "requested" : ask.state}${dragging === ask.id ? " is-dragging" : ""}${open ? " is-open" : ""}`}
+        onClick={(e) => {
+          // The row opens its thread; its buttons, links, fields and handle do their own thing.
+          if ((e.target as HTMLElement).closest("button, a, input, textarea, [draggable], [role='menu']")) return;
+          toggleThread();
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Escape" && open) {
+            e.stopPropagation();
+            setOpenThread(null);
+          }
+        }}
+      >
+        <td className="s1-reqtree-handle">
+          <span
+            draggable
+            title="Drag to move"
+            aria-hidden="true"
+            onDragStart={(e) => {
+              e.dataTransfer.setData("text/plain", ask.id);
+              e.dataTransfer.effectAllowed = "move";
+              setDragging(ask.id);
+            }}
+            onDragEnd={() => {
+              setDragging(null);
+              setDropOn(null);
+            }}
+          >
+            <IconGrip size={16} />
+          </span>
+        </td>
+        <td>
+          <div className="s1-reqtree-label" style={{ "--reqtree-depth": depth } as React.CSSProperties}>
+            <div className="s1-reqtree-request">
+              {editFor === ask.id ? (
+                <RenameField
+                  initial={ask.whatIsNeeded}
+                  label="What is needed"
+                  wide
+                  onCancel={() => setEditFor(null)}
+                  onSave={(text) => {
+                    setEditFor(null);
+                    if (text === ask.whatIsNeeded) return;
+                    setProblem(null);
+                    settle(() => onEdit(ask.id, text), () => {}, showProblem);
+                  }}
+                />
+              ) : (
+                <button
+                  className="s1-reqtree-title"
+                  type="button"
+                  aria-expanded={open}
+                  data-thread-for={ask.id}
+                  onClick={toggleThread}
+                >
+                  {ask.whatIsNeeded}
+                </button>
+              )}
+              {open ? (
+                <span className="s1-req-meta">
+                  {[breadcrumb(placement.get(ask.id) ?? "", index), ask.source.facilityName].filter(Boolean).join(" · ")}
+                </span>
+              ) : (
+              <span className="s1-req-meta">
+                {file ? (
+                  <>
+                    Raised on{" "}
+                    <button className="s1-doc-link s1-req-item" type="button" onClick={() => onOpenSource(ask)} title={file}>
+                      {file}
+                    </button>
+                  </>
+                ) : ask.source.origin === "data_point" ? (
+                  <>Raised on {ask.source.itemLabel}</>
+                ) : (
+                  <>Added from Requests</>
+                )}
+                {` · ${ask.raisedByName} · ${shortDate(ask.raisedAt)}`}
+                {ask.linkedFromAskId ? " · Follow-up" : ""}
+                {ask.state === "withdrawn" ? " · Withdrawn" : ""}
+                {fresh ? (
+                  <>
+                    {" · "}
+                    <span className="s1-reqtree-new">
+                      <span className="s1-cr-checkfilter__dot s1-cr-checkfilter__dot--progress" aria-hidden />
+                      {fresh.files ? "New reply with file" : "New reply"}
+                    </span>
+                  </>
+                ) : null}
+                <span className="s1-reqtree-inline">{` · Replies ${replies} · ${shortDate(last)}`}</span>
+              </span>
+              )}
+            </div>
+          </div>
+        </td>
+        <td>
+          <StateCell ask={ask} status={status} serverRecordsActor={serverRecordsActor} />
+        </td>
+        <td className="s1-num s1-reqtree-c-replies">
+          <span>{replies}</span>
+        </td>
+        <td className="s1-num s1-reqtree-c-last">
+          <span>{shortDate(last)}</span>
+        </td>
+        <td className="s1-reqtree-actions">
+          <ActionMenu
+            label={`Actions for ${ask.source.itemLabel}`}
+            entries={menu}
+            isOpen={menuFor === ask.id}
+            onOpenChange={(o) => setMenuFor(o ? ask.id : null)}
+          />
+        </td>
+      </tr>,
+    ];
+    if (open) {
+      rows.push(
+        <tr key={`${ask.id}-thread`} className="s1-reqthread-row">
+          <td colSpan={6}>
+            <RequestThreadPanel
+              ask={ask}
+              thread={thread}
+              status={status}
+              engagement={engagement}
+              file={file}
+              pending={pendingIds.includes(ask.id)}
+              onOpenSource={() => onOpenSource(ask)}
+              renderFile={(message, f) => fileRowFor(ask, thread, message, f)}
+              onCollapse={() => {
+                setOpenThread(null);
+                requestAnimationFrame(() =>
+                  document.querySelector<HTMLButtonElement>(`[data-thread-for="${CSS.escape(ask.id)}"]`)?.focus()
+                );
+              }}
+              allowInternalNotes={allowInternalNotes}
+              onSend={(draft, key) => {
+                // The demo's team-only note stays in the page; a reply goes to the server.
+                if (draft.internal) {
+                  const note: ThreadMessage = { id: newMessageId(), author: teamAuthor(engagement), at: new Date().toISOString(), text: draft.text, internal: true, files: storeFiles(draft.files, keepFilesInBrowser) };
+                  patchThread(ask.id, (t) => ({ ...t, messages: [...t.messages, note] }));
+                  return undefined;
+                }
+                return onPostReply(ask.id, draft.text, draft.files, key).then(() => undefined);
+              }}
+              onDeleteReply={(replyId) => onDeleteReply(ask.id, replyId).then(() => undefined)}
+              onClose={() => setResolveFor(ask.id)}
+              onFollowUp={() => raiseFollowUp(ask)}
+            />
+          </td>
+        </tr>
+      );
+    }
+    if (withdrawFor === ask.id) {
+      rows.push(
+        <tr key={`${ask.id}-withdraw`} className="s1-req-subrow">
+          <td colSpan={6}>
+            <WithdrawBox
+              pending={pendingIds.includes(ask.id)}
+              onCancel={() => setWithdrawFor(null)}
+              onWithdraw={(reason) =>
+                changeRequest(
+                  ask.id,
+                  () => onWithdraw(ask.id, reason),
+                  () => {
+                    setWithdrawFor((cur) => (cur === ask.id ? null : cur));
+                    flash("Withdrawn");
+                  }
+                )
+              }
+            />
+          </td>
+        </tr>
+      );
+    }
+    if (expanded.includes(ask.id)) {
+      rows.push(
+        <tr key={`${ask.id}-history`} className="s1-history-row">
+          <td colSpan={6}>
+            <AskRecord ask={ask} />
+          </td>
+        </tr>
+      );
+    }
+    return rows;
+  }
+
+  /* ------------------------------------------------------------ reply files (W-07) */
+
+
+  /** A file in a request's thread, with the message it came on. */
+  const findFile = (askId: string, fileId: string) => {
+    const ask = asks.find((a) => a.id === askId);
+    const thread = threadOf(askId);
+    if (!ask) return null;
+    const own = (thread?.requestFiles ?? []).find((f) => f.id === fileId);
+    if (own) return { ask, thread, file: own, from: ask.raisedByName, at: ask.raisedAt };
+    for (const m of thread?.messages ?? []) {
+      const f = m.files.find((x) => x.id === fileId);
+      if (f) return { ask, thread, file: f, from: m.author.name, at: m.at };
+    }
+    return null;
+  };
+
+  /**
+   * Save to or Replace on the server (requests.md): the file becomes a document; the server adds the thread's line. The
+   * row keeps what the answer said (where it went, what it replaced), and the file answers the request when it closes.
+   */
+  function fileTo(ask: Ask, file: ThreadFile, choice: { kind: "save"; folderKey: string; newFolderLabel: string | null } | { kind: "replace"; documentId: string; fileName: string }) {
+    if (!fileApi || !file.replyId) return;
+    const me = teamAuthor(engagement);
+    setFilePending(file.id);
+    setProblem(null);
+    fileApi
+      .file(ask.id, file.replyId, file.id, choice.kind === "save" ? choice : { kind: "replace", documentId: choice.documentId })
+      .then(async (answer) => {
+        setFilePending(null);
+        setFilePop(null);
+        const path = answer.folder_path.join(" › ");
+        const action: FileAction =
+          answer.action === "saved"
+            ? { kind: "saved", filed: true, documentId: answer.document_id, fileName: file.name, path, at: new Date().toISOString(), by: me.name }
+            : {
+                kind: "replaced",
+                filed: true,
+                documentId: answer.document_id,
+                fileName: file.name,
+                oldFile: choice.kind === "replace" ? choice.fileName : undefined,
+                oldDocumentId: answer.replaced_document_id,
+                setAside: answer.old_accepted_values_set_aside,
+                path,
+                at: new Date().toISOString(),
+                by: me.name,
+              };
+        patchThread(ask.id, (t) => ({
+          ...t,
+          fileActions: { ...(t.fileActions ?? {}), [file.id]: action },
+          answer: { fileName: file.name, documentId: answer.document_id },
+        }));
+        flash(answer.action === "saved" ? `Saved to ${answer.folder_path.at(-1) ?? "Supporting documents"}` : `Replaced ${action.oldFile ?? "the document"}`);
+        await onReplyFileFiled?.({ askId: ask.id, file, answer });
+      })
+      .catch((error: unknown) => {
+        setFilePending(null);
+        setProblem(replyFileMessage(error));
+        // Already placed elsewhere: the thread and the tree say where.
+        if (isTreeCode(error, "already_placed")) fileApi.reread(ask.id);
+      });
+  }
+
+  function fileRowFor(ask: Ask, thread: RequestThread | undefined, message: ThreadMessage, file: ThreadFile): ReactNode {
+    // Internal-note files stay in the thread; every other reply file can go to Supporting documents.
+    if (message.internal) return <FileRow file={file} />;
+    return (
+      <FileRow
+        file={file}
+        actions={{
+          selected: preview?.fileId === file.id,
+          done: thread?.fileActions?.[file.id] ?? null,
+          busy: filePending === file.id,
+          canFile: Boolean(fileApi && file.replyId),
+          onPreview: () => setPreview({ askId: ask.id, fileId: file.id }),
+          onSave: (anchor) => setFilePop({ askId: ask.id, fileId: file.id, kind: "save", anchor }),
+          onReplace: (anchor) => setFilePop({ askId: ask.id, fileId: file.id, kind: "replace", anchor }),
+        }}
+      />
+    );
+  }
+
+  const popFile = filePop ? findFile(filePop.askId, filePop.fileId) : null;
+  const previewFile = preview ? findFile(preview.askId, preview.fileId) : null;
+
+  const rows = roots[tab].flatMap((n) => groupRows(n, 0));
+  const tabLabel = (t: RequestTab) => REQUEST_TABS.find((x) => x.tab === t)!.label;
   const isRequested = (rule: CoverageRule) =>
     asks.some((a) => a.source.origin === "data_point" && a.source.fieldKey === rule.ruleId && a.state !== "withdrawn");
 
+  const requestOf = (rule: CoverageRule) => {
+    const a = asks.find((x) => x.source.origin === "data_point" && x.source.fieldKey === rule.ruleId && x.state !== "withdrawn");
+    return a ? { by: a.raisedByName, at: a.raisedAt } : null;
+  };
+
   return (
     <section className="s1-content s1-req s1-cr">
-      <header className="s1-ws-header">
-        <div className="s1-ws-header__id">
-          <h1>Coverage &amp; requests</h1>
-          <InfoTip label="Coverage and requests">
-            What the evidence held lets you check, and what to ask the client for. A check is ready once its values are
-            reviewed; anything missing becomes a request.
-          </InfoTip>
+      <header className="s1-ws-header s1-cr-head">
+        <div className="s1-reqtree-titles">
+          <h1>Requests</h1>
+          <p className="s1-muted">Every request and reply for this engagement, for your team and the client, in one place.</p>
+        </div>
+        <div className="s1-reqtree-head-actions">
+          <button className="s1-button" type="button" onClick={() => setNewCategory({ tab, parent: null })}>
+            <IconPlus size={15} aria-hidden /> New category
+          </button>
+          <button
+            ref={newRequestButton}
+            className="s1-button s1-button--pri"
+            type="button"
+            onClick={() => {
+              added.current = null;
+              setNewRequest({ tab });
+            }}
+          >
+            <IconPlus size={15} aria-hidden /> New request
+          </button>
         </div>
       </header>
 
@@ -166,225 +1147,248 @@ export function EvidenceRequests({
         </div>
       ) : null}
 
-      {valuesToReview > 0 ? (
-        <button className="s1-cr-review" type="button" onClick={onReview}>
-          <span className="s1-cr-review__icon" aria-hidden>
-            <ListChecks />
-          </span>
-          <span className="s1-cr-review__text">
-            <strong>
-              {valuesToReview} {valuesToReview === 1 ? "value" : "values"} waiting for review
-            </strong>
-            <span>Checks count a value once it is accepted or corrected.</span>
-          </span>
-          <span className="s1-cr-review__go">
-            Review now <ArrowRight aria-hidden />
-          </span>
-        </button>
-      ) : null}
+      {SHOW_COVERAGE ? <CoveragePanel coverage={coverage} isRequested={isRequested} requestOf={requestOf} onRequest={setRequestRule} onReview={onReviewRule} /> : null}
 
-      <CoveragePanel coverage={coverage} isRequested={isRequested} onRequest={setRequestRule} />
-
-      <section className="s1-cr-reqs" aria-labelledby="s1-cr-reqs-title">
-        <div className="s1-cr-sectionhead">
-          <h2 id="s1-cr-reqs-title">Requests</h2>
-          <div className="s1-cr-filters" role="group" aria-label="Show requests">
-            {(["not_yet_sent", "requested", "resolved"] as AskState[]).map((state) => (
-              <button
-                key={state}
-                className={`s1-cr-filter s1-cr-filter--${state}${stateFilter === state ? " is-on" : ""}`}
-                type="button"
-                aria-pressed={stateFilter === state}
-                onClick={() => setStateFilter((cur) => (cur === state ? null : state))}
-              >
-                <span className="s1-cr-filter__n">{counts[state]}</span>
-                {STATE_LABEL[state]}
-              </button>
-            ))}
+      <section className="s1-cr-reqs" aria-label="Requests">
+        <div className="s1-reqtree-top">
+          <div role="tablist" aria-label="Request areas" className="s1-ws-factabs s1-ws-factabs--page">
+            {REQUEST_TABS.map((t) => {
+              const on = t.tab === tab;
+              const n = requestTree.tabs[t.tab]?.openCount ?? 0;
+              return (
+                <button
+                  key={t.tab}
+                  type="button"
+                  role="tab"
+                  aria-selected={on}
+                  className={`s1-ws-factab${on ? " is-on" : ""}`}
+                  onClick={() => {
+                    setTab(t.tab);
+                    setMenuFor(null);
+                    onOpenTab?.(t.tab);
+                  }}
+                >
+                  {t.label}
+                  <CountBadge variant={on ? "indigo" : "neutral"}>{n} open</CountBadge>
+                </button>
+              );
+            })}
           </div>
-          <input
-            className="s1-cr-search"
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search requests"
-            aria-label="Search requests"
-          />
-          <button
-            className="s1-button s1-button--pri s1-cr-send"
-            type="button"
-            disabled={selectedSendable.length === 0}
-            onClick={() => {
-              setSendProblem(null);
-              setSendWindow({});
-            }}
-          >
-            <Send aria-hidden />
-            Send{selectedSendable.length ? ` (${selectedSendable.length})` : ""}
-          </button>
+          <div className="s1-cr-sectionhead">
+            <div className="s1-ws-factabs s1-ws-factabs--seg s1-cr-checkfilter" role="group" aria-label="Show requests">
+              <button className={`s1-ws-factab${filter === null ? " is-on" : ""}`} type="button" aria-pressed={filter === null} onClick={() => setFilter(null)}>
+                All
+              </button>
+              {FILTERS.map((s) => (
+                <button
+                  key={s}
+                  className={`s1-ws-factab${filter === s ? " is-on" : ""}`}
+                  type="button"
+                  aria-pressed={filter === s}
+                  onClick={() => setFilter((cur) => (cur === s ? null : s))}
+                >
+                  {s !== "closed" ? <span className={`s1-cr-checkfilter__dot s1-cr-checkfilter__dot--${s === "awaiting_client" ? "progress" : "warning"}`} aria-hidden /> : null}
+                  <span className="s1-cr-checkfilter__n">{tabStatusCount(s)}</span>
+                  {FILTER_WORDS[s]}
+                </button>
+              ))}
+            </div>
+            <div className="s1-cr-reqs__tools">
+              <label className="s1-search s1-cr-search">
+                <IconSearch size={15} aria-hidden />
+                <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search requests" aria-label="Search requests" />
+              </label>
+              <button className="s1-button s1-button--pri s1-cr-send" type="button" disabled={notYetSent.length === 0} onClick={() => openSend(notYetSent.map((a) => a.id))}>
+                <IconSend size={14} aria-hidden />
+                Send {notYetSent.length} not yet sent
+              </button>
+            </div>
+          </div>
         </div>
 
-        {asks.length === 0 ? (
-          <p className="s1-cr-note">No requests yet. Raise one from a missing check above, or from a document on Evidence.</p>
-        ) : filtered.length === 0 ? (
-          <p className="s1-cr-note">No requests match.</p>
-        ) : (
-          <div className="s1-table-wrap">
-            <table className="s1-table s1-req-table">
-              <colgroup>
-                <col style={{ width: "3rem" }} />
-                <col style={{ width: "30%" }} />
-                <col />
-                <col style={{ width: "22%" }} />
-              </colgroup>
-              <thead>
+        <div className="s1-cr-reqs__scroll">
+          <table className="s1-table s1-req-table s1-reqtree">
+            <thead>
+              <tr>
+                <th className="s1-reqtree-col--handle">
+                  <span className="s1-sr-only">Move</span>
+                </th>
+                <th>Request</th>
+                <th className="s1-reqtree-col--status">Status</th>
+                <th className="s1-reqtree-col--replies s1-reqtree-c-replies">
+                  <span>Replies</span>
+                </th>
+                <th className="s1-reqtree-col--last s1-reqtree-c-last">
+                  <span>Last activity</span>
+                </th>
+                <th className="s1-reqtree-col--actions">
+                  <span className="s1-sr-only">Actions</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.length ? (
+                rows
+              ) : (
                 <tr>
-                  <th>
-                    <input
-                      type="checkbox"
-                      checked={allSelectableChecked}
-                      disabled={selectableIds.length === 0}
-                      aria-label="Select all not yet sent"
-                      onChange={() => setSelected(allSelectableChecked ? [] : selectableIds)}
-                    />
-                  </th>
-                  <th>Item</th>
-                  <th>What is needed</th>
-                  <th>State</th>
+                  <td />
+                  <td colSpan={5} className="s1-muted">
+                    No requests match.
+                  </td>
                 </tr>
-              </thead>
-              <tbody>
-                {filtered.map((ask) => (
-                  <Fragment key={ask.id}>
-                    <tr className={`s1-req-row s1-req-row--${ask.state}`}>
-                      <td>
-                        <input
-                          type="checkbox"
-                          checked={selected.includes(ask.id)}
-                          disabled={ask.state !== "not_yet_sent"}
-                          aria-label={`Select ${ask.source.itemLabel}`}
-                          onChange={() => toggle(ask.id)}
-                        />
-                      </td>
-                      <td>
-                        <button className="s1-doc-link" type="button" onClick={() => onOpenSource(ask)}>
-                          {ask.source.itemLabel}
-                        </button>
-                        <div className="s1-ws-docmeta">
-                          <span>{REQUEST_TYPES.find((t) => t.value === ask.type)?.label}</span>
-                          <span>
-                            {ask.source.facilityName ?? (ask.source.documentId ? "Facility not yet known" : "Entity-level")}
-                            {ask.source.period ? ` · ${readablePeriod(ask.source.period)}` : ""}
-                          </span>
-                          {ask.linkedFromAskId ? <span>Follow-up</span> : null}
-                        </div>
-                      </td>
-                      <td>
-                        {ask.state === "not_yet_sent" ? (
-                          <input
-                            className="s1-inline-input"
-                            defaultValue={ask.whatIsNeeded}
-                            onBlur={(e) => {
-                              const input = e.currentTarget;
-                              if (input.value === ask.whatIsNeeded) return;
-                              setProblem(null);
-                              settle(
-                                () => onEdit(ask.id, input.value),
-                                () => {},
-                                (error) => {
-                                  input.value = ask.whatIsNeeded;
-                                  showProblem(error);
-                                }
-                              );
-                            }}
-                            aria-label="What is needed"
-                          />
-                        ) : (
-                          <span>{ask.whatIsNeeded}</span>
-                        )}
-                      </td>
-                      <td>
-                        <StateCell
-                          ask={ask}
-                          menuOpen={menuFor === ask.id}
-                          onMenuChange={(open) => setMenuFor(open ? ask.id : null)}
-                          recordOpen={expanded.includes(ask.id)}
-                          serverRecordsActor={serverRecordsActor}
-                          onResolveOpen={() => {
-                            setResolveFor(ask.id);
-                            setWithdrawFor(null);
-                          }}
-                          onWithdrawOpen={() => {
-                            setWithdrawFor(ask.id);
-                            setResolveFor(null);
-                          }}
-                          onFollowUp={() => {
-                            setProblem(null);
-                            settle(() => onRaiseFollowUp(ask), () => {}, showProblem);
-                          }}
-                          onExpand={() =>
-                            setExpanded((cur) => (cur.includes(ask.id) ? cur.filter((x) => x !== ask.id) : [...cur, ask.id]))
-                          }
-                        />
-                      </td>
-                    </tr>
-
-                    {resolveFor === ask.id ? (
-                      <tr className="s1-req-subrow">
-                        <td colSpan={4}>
-                          <ResolveBox
-                            pending={pendingIds.includes(ask.id)}
-                            onCancel={() => setResolveFor(null)}
-                            onResolve={(link, note) =>
-                              changeRequest(
-                                ask.id,
-                                () => onResolve(ask.id, { link, note }),
-                                () => {
-                                  setResolveFor((cur) => (cur === ask.id ? null : cur));
-                                  flash(`Resolved: ${ask.source.itemLabel}`);
-                                }
-                              )
-                            }
-                          />
-                        </td>
-                      </tr>
-                    ) : null}
-
-                    {withdrawFor === ask.id ? (
-                      <tr className="s1-req-subrow">
-                        <td colSpan={4}>
-                          <WithdrawBox
-                            pending={pendingIds.includes(ask.id)}
-                            onCancel={() => setWithdrawFor(null)}
-                            onWithdraw={(reason) =>
-                              changeRequest(
-                                ask.id,
-                                () => onWithdraw(ask.id, reason),
-                                () => {
-                                  setWithdrawFor((cur) => (cur === ask.id ? null : cur));
-                                  flash("Withdrawn");
-                                }
-                              )
-                            }
-                          />
-                        </td>
-                      </tr>
-                    ) : null}
-
-                    {expanded.includes(ask.id) ? (
-                      <tr className="s1-history-row">
-                        <td colSpan={4}>
-                          <AskRecord ask={ask} />
-                        </td>
-                      </tr>
-                    ) : null}
-                  </Fragment>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+              )}
+            </tbody>
+          </table>
+        </div>
+        <p className="s1-cr-note">Drag a request by its handle to move it. Use ⋯ on a category to rename, add a sub-category or delete it.</p>
       </section>
+
+      {newCategory ? (
+        <NewCategoryDialog
+          initial={newCategory}
+          roots={roots}
+          index={index}
+          onCancel={() => setNewCategory(null)}
+          onCreate={(name, t, parent) => {
+            addCategory(name, t, parent);
+            setNewCategory(null);
+          }}
+        />
+      ) : null}
+
+      {moveFor ? (
+        <MoveDialog
+          ask={moveFor}
+          current={placement.get(moveFor.id) ?? ""}
+          choices={folderChoices(roots, index).map((c) => ({ value: c.value, label: `${tabLabel(c.tab)} › ${c.label}` }))}
+          onCancel={() => setMoveFor(null)}
+          onMove={(to) => {
+            moveAsk(moveFor, to);
+            setMoveFor(null);
+          }}
+        />
+      ) : null}
+
+      {deleteFor ? (
+        <Dialog title={`Delete ${deleteFor.label}?`} onClose={() => setDeleteFor(null)}>
+          <p className="s1-modal__note">
+            {(() => {
+              const n = (deleteFor.openCount ?? 0) + (deleteFor.closedCount ?? 0);
+              const root = roots[deleteFor.tab].find((r) => r.kind === "unassigned")?.label ?? "the sub-tab's top";
+              return n
+                ? `${n === 1 ? "Its request moves" : `Its ${n} requests move`} to ${root}. Its sub-categories are deleted too.`
+                : "It has no requests. Its sub-categories are deleted too.";
+            })()}
+          </p>
+          <div className="s1-modal__actions">
+            <button
+              className="s1-button s1-button--pri"
+              type="button"
+              onClick={() => {
+                const gone = deleteFor;
+                setDeleteFor(null);
+                setProblem(null);
+                settle(
+                  () => onDeleteCategory(gone.key),
+                  // The server says where its requests went.
+                  (answer) => flash(answer.message || `Deleted ${gone.label}`),
+                  showTreeProblem
+                );
+              }}
+            >
+              Delete category
+            </button>
+            <button className="s1-button" type="button" onClick={() => setDeleteFor(null)}>
+              Cancel
+            </button>
+          </div>
+        </Dialog>
+      ) : null}
+
+      {(() => {
+        const closing = resolveFor ? asks.find((a) => a.id === resolveFor) : null;
+        if (!closing) return null;
+        return (
+          <CloseRequestDialog
+            pending={pendingIds.includes(closing.id)}
+            initialLink={threadOf(closing.id)?.answer?.fileName ?? ""}
+            onCancel={() => setResolveFor(null)}
+            onClose={(link, note) =>
+              changeRequest(
+                closing.id,
+                () => onResolve(closing.id, { link, note }),
+                () => {
+                  // An answer that comes late closes only its own dialog.
+                  setResolveFor((cur) => (cur === closing.id ? null : cur));
+                  flash(`Closed: ${closing.source.itemLabel}`);
+                },
+                (error) => {
+                  // Not sent, or already closed: say so, and read the thread again.
+                  setResolveFor((cur) => (cur === closing.id ? null : cur));
+                  showProblem(error);
+                  onOpenThread(closing.id);
+                }
+              )
+            }
+          />
+        );
+      })()}
+
+      {newRequest ? (
+        <NewRequestDialog
+          initialTab={newRequest.tab}
+          allowFiles={allowNewRequestFiles}
+          categoryFor={(t) => {
+            const last = lastFolder ? index.get(lastFolder) : undefined;
+            return last && last.tab === t && last.kind !== "heading" && !last.locked ? last.key : rootKey(roots, t);
+          }}
+          roots={roots}
+          index={index}
+          engagement={engagement}
+          serverRecordsActor={serverRecordsActor}
+          returnFocusTo={{
+            // After an add, focus goes to the new request's title; otherwise back to "+ New request".
+            get current() {
+              const id = added.current;
+              const title = id ? document.querySelector<HTMLElement>(`[data-thread-for="${CSS.escape(id)}"]`) : null;
+              return title ?? newRequestButton.current;
+            },
+          }}
+          onCancel={() => setNewRequest(null)}
+          onAdd={(draft, category, files) => {
+            const mine = newRequest;
+            setProblem(null);
+            added.current = null;
+            // Filed under the node picked: its key goes with the request (POST /requests `category`). Picked before the
+            // sub-tab's tree arrived: its Uncategorised, or (still unknown) the server's default node.
+            const picked = category || rootKey(roots, mine.tab) || null;
+            return andThen(onSaveAsk({ ...draft, category: picked }), (saved) => {
+              const id = (saved as Ask | undefined)?.id;
+              if (id) {
+                // The request carries its category (the node picked); the tree is read again and lists it there.
+                if (files.length) {
+                  const kept = storeFiles(files, keepFilesInBrowser);
+                  patchThread(id, (t) => ({ ...t, requestFiles: kept }));
+                }
+                // Show it: its sub-tab, every folder above it open, nothing filtered out, its thread open.
+                const node = index.get(category);
+                const above: Record<string, boolean> = {};
+                for (let cur = node; cur; cur = cur.parent ? index.get(cur.parent) : undefined) above[cur.key] = true;
+                setTab(node?.tab ?? mine.tab);
+                setFilter(null);
+                setSearch("");
+                setOpenOverride((cur) => ({ ...cur, ...above }));
+                setOpenThread(id);
+                added.current = id;
+                revealing.current = id;
+              }
+              if (!newRequestOpen(mine)) return;
+              setNewRequest(null);
+              flash("Added to requests, not sent yet");
+            });
+          }}
+        />
+      ) : null}
 
       {requestRule ? (
         <AddToRequestsModal
@@ -408,7 +1412,7 @@ export function EvidenceRequests({
       {sendWindow ? (
         <SendPanel
           engagement={engagement}
-          asks={selectedAsks}
+          asks={sendWindow.ids.map((id) => asks.find((a) => a.id === id)).filter((a): a is Ask => Boolean(a && a.state === "not_yet_sent"))}
           problem={sendProblem}
           pending={sending}
           onClose={() => {
@@ -423,14 +1427,7 @@ export function EvidenceRequests({
               () => onSend(orderedIds, lineNumbers),
               (n) => {
                 setSending(false);
-                if (sendWindowOpen(mine)) {
-                  setSelected([]);
-                  setSendWindow(null);
-                } else {
-                  // Closed since (or opened again): what was chosen for another window is not this
-                  // send's and stays, but what was sent is no longer selected.
-                  setSelected((cur) => cur.filter((id) => !orderedIds.includes(id)));
-                }
+                if (sendWindowOpen(mine)) setSendWindow(null);
                 flash(`Sent as request ${n}`);
               },
               (error) => {
@@ -441,6 +1438,61 @@ export function EvidenceRequests({
           }}
           onCopied={() => flash("Message copied")}
         />
+      ) : null}
+
+      {previewFile ? (
+        <PreviewPanel
+          file={previewFile.file}
+          from={`From ${previewFile.from} · ${longDate(previewFile.at)}`}
+          status={(() => {
+            const done = previewFile.thread?.fileActions?.[previewFile.file.id];
+            return done ? actionLine(done) : "Not saved to Supporting documents yet";
+          })()}
+          canFile={Boolean(fileApi && previewFile.file.replyId) && !previewFile.thread?.fileActions?.[previewFile.file.id]}
+          load={fileApi && previewFile.file.replyId ? () => fileApi.preview(previewFile.ask.id, previewFile.file.replyId!, previewFile.file.id) : null}
+          busy={filePending === previewFile.file.id}
+          onClose={() => {
+            const id = previewFile.file.id;
+            setPreview(null);
+            setFilePop(null);
+            requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-preview-for="${CSS.escape(id)}"]`)?.focus());
+          }}
+          onSave={(anchor) => setFilePop({ askId: previewFile.ask.id, fileId: previewFile.file.id, kind: "save", anchor })}
+          onReplace={(anchor) => setFilePop({ askId: previewFile.ask.id, fileId: previewFile.file.id, kind: "replace", anchor })}
+        />
+      ) : null}
+
+      {filePop && popFile ? (
+        <FilePopover
+          key={`${filePop.fileId}-${filePop.kind}`}
+          anchor={filePop.anchor}
+          label={filePop.kind === "save" ? "Save to Supporting documents" : "Replace an existing document"}
+          onClose={() => setFilePop(null)}
+        >
+          <Suggestions load={fileApi && popFile.file.replyId ? () => fileApi.suggestions(popFile.ask.id, popFile.file.replyId!, popFile.file.id) : null}>
+            {(data, state) =>
+              filePop.kind === "save" ? (
+                <SaveChoices
+                  fileName={popFile.file.name}
+                  data={data}
+                  pending={state}
+                  busy={filePending === popFile.file.id}
+                  onCancel={() => setFilePop(null)}
+                  onSave={(folderKey, newFolderLabel) => fileTo(popFile.ask, popFile.file, { kind: "save", folderKey, newFolderLabel })}
+                />
+              ) : (
+                <ReplaceChoices
+                  fileName={popFile.file.name}
+                  data={data}
+                  pending={state}
+                  busy={filePending === popFile.file.id}
+                  onCancel={() => setFilePop(null)}
+                  onReplace={(doc) => fileTo(popFile.ask, popFile.file, { kind: "replace", documentId: doc.document_id, fileName: doc.file_name })}
+                />
+              )
+            }
+          </Suggestions>
+        </FilePopover>
       ) : null}
 
       {toast ? <div className="s1-ws-toast">{toast}</div> : null}
@@ -464,55 +1516,375 @@ function coverageTarget(rule: CoverageRule, engagement: EngagementConfig): AddTo
   };
 }
 
-/* =============================== state cell =============================== */
+/* ============================== folders and moves ============================== */
 
-/**
- * A request's state: a chip that fits its words, the one next step (Resolve) when there
- * is one, and the rest in the row's menu, all on one line.
- */
-function StateCell({
-  ask,
-  menuOpen,
-  onMenuChange,
-  recordOpen,
+/** One-line text edit in a row: Enter or Save keeps it, Escape or Cancel puts it back. */
+function RenameField({
+  initial,
+  label,
+  wide = false,
+  onSave,
+  onCancel,
+}: {
+  initial: string;
+  label: string;
+  wide?: boolean;
+  onSave: (value: string) => void;
+  onCancel: () => void;
+}) {
+  const [value, setValue] = useState(initial);
+  const save = () => {
+    if (value.trim()) onSave(value.trim());
+  };
+  return (
+    <span className={`s1-reqtree-edit${wide ? " s1-reqtree-edit--wide" : ""}`}>
+      <input
+        className="s1-input"
+        aria-label={label}
+        value={value}
+        autoFocus
+        onChange={(e) => setValue(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") save();
+          if (e.key === "Escape") {
+            e.stopPropagation();
+            onCancel();
+          }
+        }}
+      />
+      <button className="s1-button s1-button--pri s1-button--compact" type="button" disabled={!value.trim()} onClick={save}>
+        Save
+      </button>
+      <button className="s1-button s1-button--compact" type="button" onClick={onCancel}>
+        Cancel
+      </button>
+    </span>
+  );
+}
+
+function NewCategoryDialog({
+  initial,
+  roots,
+  index,
+  onCancel,
+  onCreate,
+}: {
+  initial: { tab: RequestTab; parent: string | null };
+  roots: Record<RequestTab, GroupNode[]>;
+  index: Map<string, GroupNode>;
+  onCancel: () => void;
+  onCreate: (name: string, tab: RequestTab, parent: string | null) => void;
+}) {
+  const [name, setName] = useState("");
+  const [tab, setTab] = useState<RequestTab>(initial.tab);
+  const [parent, setParent] = useState<string>(initial.parent ?? "");
+  const parents = folderChoices(roots, index, tab).filter((c) => {
+    const n = index.get(c.value);
+    return n ? canHoldCategories(n) : false;
+  });
+  const pick = (t: RequestTab) => {
+    setTab(t);
+    setParent("");
+  };
+  return (
+    <Dialog title="New category" context="A folder of your own for requests." onClose={onCancel} size="md">
+      <form
+        className="s1-req-add__form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (name.trim()) onCreate(name.trim(), tab, parent || null);
+        }}
+      >
+        <label className="s1-modal__field">
+          <span>Name</span>
+          <input className="s1-input" value={name} autoFocus onChange={(e) => setName(e.target.value)} />
+        </label>
+        <div className="s1-modal__field">
+          <span id="newcat-tab">Sub-tab</span>
+          <AreaPicker value={tab} onChange={pick} labelId="newcat-tab" />
+        </div>
+        <div className="s1-modal__field">
+          <span id="newcat-parent">Place under</span>
+          <Dropdown
+            value={parent}
+            onChange={setParent}
+            options={[{ value: "", label: "Top level" }, ...parents.map((c) => ({ value: c.value, label: c.label }))]}
+            labelId="newcat-parent"
+            searchable
+          />
+        </div>
+        <div className="s1-modal__actions">
+          <button className="s1-button" type="button" onClick={onCancel}>
+            Cancel
+          </button>
+          <button className="s1-button s1-button--pri" type="submit" disabled={!name.trim()}>
+            Create category
+          </button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+/** The three sub-tabs as a segmented control (arrow keys move the choice). */
+function AreaPicker({ value, onChange, labelId }: { value: RequestTab; onChange: (tab: RequestTab) => void; labelId: string }) {
+  const refs = useRef<(HTMLButtonElement | null)[]>([]);
+  return (
+    <div
+      className="s1-ws-factabs s1-ws-factabs--seg"
+      role="radiogroup"
+      aria-labelledby={labelId}
+      onKeyDown={(e) => {
+        const i = REQUEST_TABS.findIndex((t) => t.tab === value);
+        const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
+        if (!step) return;
+        e.preventDefault();
+        const next = (i + step + REQUEST_TABS.length) % REQUEST_TABS.length;
+        onChange(REQUEST_TABS[next].tab);
+        refs.current[next]?.focus();
+      }}
+    >
+      {REQUEST_TABS.map((t, i) => (
+        <button
+          key={t.tab}
+          ref={(el) => {
+            refs.current[i] = el;
+          }}
+          type="button"
+          role="radio"
+          aria-checked={t.tab === value}
+          tabIndex={t.tab === value ? 0 : -1}
+          className={`s1-ws-factab${t.tab === value ? " is-on" : ""}`}
+          onClick={() => onChange(t.tab)}
+        >
+          {t.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** "+ New request" (W-06): today's request fields, plus where the request goes. */
+function NewRequestDialog({
+  initialTab,
+  allowFiles,
+  categoryFor,
+  roots,
+  index,
+  engagement,
   serverRecordsActor,
-  onResolveOpen,
-  onWithdrawOpen,
-  onFollowUp,
-  onExpand,
+  returnFocusTo,
+  onCancel,
+  onAdd,
+}: {
+  initialTab: RequestTab;
+  /** The demo only: an attachment on the new request. */
+  allowFiles: boolean;
+  /** The default category in an area. */
+  categoryFor: (tab: RequestTab) => string;
+  roots: Record<RequestTab, GroupNode[]>;
+  index: Map<string, GroupNode>;
+  engagement: EngagementConfig;
+  serverRecordsActor: boolean;
+  returnFocusTo: { readonly current: HTMLElement | null };
+  onCancel: () => void;
+  /** May answer after the server has: the window waits, and keeps what was typed if the save fails. */
+  onAdd: (draft: AskDraft, category: string, files: File[]) => MaybePromise<unknown>;
+}) {
+  const [tab, setTab] = useState<RequestTab>(initialTab);
+  const [picked, setCategory] = useState(() => categoryFor(initialTab));
+  // Nothing picked yet because the sub-tab's tree was still on its way: its Uncategorised, once it is here.
+  const category = picked || rootKey(roots, tab);
+  const [whatIsNeeded, setWhatIsNeeded] = useState("");
+  const [type, setType] = useState<RequestType>("clarify");
+  // Raised by: as on Add to requests, the signed-in person by default; the Setup team adds choices.
+  const team = engagement.engagementTeam ?? [];
+  const me = engagement.signedInLogin ? { name: engagement.signedInName ?? engagement.signedInLogin, login: engagement.signedInLogin } : null;
+  const signed = team.find((m) => m.login === engagement.signedInLogin) ?? me ?? team[0] ?? { name: "You", login: "you" };
+  const [raisedBy, setRaisedBy] = useState(signed.login);
+  const attach = useAttach();
+  const [pending, setPending] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const close = () => {
+    if (!pending) onCancel();
+  };
+  const add = () => {
+    const text = whatIsNeeded.trim();
+    if (pending || !text) return;
+    const chosen = serverRecordsActor ? signed : ((team.length ? team : [signed]).find((m) => m.login === raisedBy) ?? signed);
+    const draft: AskDraft = {
+      origin: "requests_tab",
+      documentId: null,
+      fieldKey: null,
+      itemLabel: text,
+      facilityName: null,
+      period: null,
+      type,
+      whatIsNeeded: text,
+      raisedByName: chosen.name,
+      raisedByLogin: chosen.login,
+    };
+    setPending(true);
+    setProblem(null);
+    settle(
+      () => onAdd(draft, category, attach.files),
+      () => setPending(false),
+      (e) => {
+        setPending(false);
+        setProblem(problemText(e));
+      }
+    );
+  };
+  return (
+    <Dialog
+      size="md"
+      closeOnScrim
+      closeDisabled={pending}
+      icon={<IconSend size={18} />}
+      title="New request"
+      context="Adds a request to the category you pick. Nothing is emailed from here."
+      returnFocusTo={returnFocusTo}
+      onClose={close}
+    >
+      <form
+        className="s1-req-add__form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          add();
+        }}
+      >
+        <div className="s1-modal__field">
+          <span id="newreq-area">Area</span>
+          <AreaPicker
+            value={tab}
+            labelId="newreq-area"
+            onChange={(t) => {
+              setTab(t);
+              setCategory(rootKey(roots, t));
+            }}
+          />
+        </div>
+        <div className="s1-modal__field">
+          <span id="newreq-category">Category</span>
+          <Dropdown
+            value={category}
+            onChange={setCategory}
+            options={folderChoices(roots, index, tab).map((c) => ({ value: c.value, label: c.label }))}
+            labelId="newreq-category"
+            searchable
+          />
+        </div>
+        <label className="s1-req-add__field">
+          <span className="s1-field-label">What is needed</span>
+          <textarea
+            className="s1-textarea s1-req-add__need"
+            rows={3}
+            placeholder="e.g. Kent Cannery, Sep 2025: service period end date not found"
+            value={whatIsNeeded}
+            onChange={(e) => setWhatIsNeeded(e.target.value)}
+          />
+        </label>
+        <div className="s1-req-add__row">
+          <div className="s1-req-add__field">
+            <span id="newreq-type" className="s1-field-label">
+              Request type
+            </span>
+            <Dropdown
+              value={type}
+              onChange={(v) => setType(v as RequestType)}
+              options={REQUEST_TYPES.map((t) => ({ value: t.value, label: t.label }))}
+              labelId="newreq-type"
+            />
+          </div>
+          {serverRecordsActor ? null : (
+            <div className="s1-req-add__field">
+              <span id="newreq-raisedby" className="s1-field-label">
+                Raised by
+              </span>
+              <Dropdown
+                value={raisedBy}
+                onChange={setRaisedBy}
+                options={(team.length ? team : [signed]).map((m) => ({ value: m.login, label: m.name }))}
+                labelId="newreq-raisedby"
+              />
+            </div>
+          )}
+        </div>
+        {allowFiles ? (
+          <div className="s1-req-add__field">
+            <span className="s1-field-label">
+              Attachment <span className="s1-optional">(optional)</span>
+            </span>
+            {attach.input}
+            {attach.list}
+            {attach.error}
+            <span>{attach.button}</span>
+          </div>
+        ) : null}
+        {problem ? (
+          <p className="s1-system-banner" role="alert">
+            {problem}
+          </p>
+        ) : null}
+        <div className="s1-modal__actions">
+          <button className="s1-button" type="button" disabled={pending} onClick={close}>
+            Cancel
+          </button>
+          <button className="s1-button s1-button--pri" type="submit" disabled={!whatIsNeeded.trim() || pending}>
+            Add request
+          </button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+/** "Move to…": the keyboard alternative to dragging a request by its handle. */
+function MoveDialog({
+  ask,
+  current,
+  choices,
+  onCancel,
+  onMove,
 }: {
   ask: Ask;
-  menuOpen: boolean;
-  onMenuChange: (open: boolean) => void;
-  recordOpen: boolean;
-  serverRecordsActor: boolean;
-  onResolveOpen: () => void;
-  onWithdrawOpen: () => void;
-  onFollowUp: () => void;
-  onExpand: () => void;
+  current: string;
+  choices: { value: string; label: string }[];
+  onCancel: () => void;
+  onMove: (to: string) => void;
 }) {
-  const entries: ActionMenuEntry[] = [
-    ...(ask.state === "not_yet_sent" || ask.state === "requested" ? [{ label: "Withdraw", action: onWithdrawOpen }] : []),
-    ...(ask.state === "resolved" ? [{ label: "Raise follow-up", action: onFollowUp }] : []),
-    { label: recordOpen ? "Hide history" : "History", action: onExpand },
-  ];
+  const [to, setTo] = useState(current);
+  return (
+    <Dialog title="Move request" context={ask.whatIsNeeded} onClose={onCancel}>
+      <div className="s1-modal__field">
+        <span id="move-to-label">Move to</span>
+        <Dropdown value={to} onChange={setTo} options={choices} labelId="move-to-label" searchable />
+      </div>
+      <div className="s1-modal__actions">
+        <button className="s1-button" type="button" onClick={onCancel}>
+          Cancel
+        </button>
+        <button className="s1-button s1-button--pri" type="button" disabled={to === current} onClick={() => onMove(to)}>
+          Move
+        </button>
+      </div>
+    </Dialog>
+  );
+}
+
+/* =============================== state cell =============================== */
+
+/** The request's status as one pill, with who acted and how it closed underneath. */
+function StateCell({ ask, status, serverRecordsActor }: { ask: Ask; status: AskStatus; serverRecordsActor: boolean }) {
   const acted = serverRecordsActor ? whoActed(ask) : null;
   return (
     <div className="s1-req-state">
-      <div className="s1-req-state__row">
-        <span className="s1-req-state__label" title={ask.requestNumber ? `Request ${ask.requestNumber}` : undefined}>
-          {STATE_LABEL[ask.state]}
-          {ask.state === "requested" && ask.requestNumber ? ` · #${ask.requestNumber}` : ""}
-        </span>
-        <span className="s1-req-state__actions">
-          {ask.state === "requested" ? (
-            <button className="s1-req-state__go" type="button" onClick={onResolveOpen}>
-              Resolve
-            </button>
-          ) : null}
-          <ActionMenu label={`Actions for ${ask.source.itemLabel}`} entries={entries} isOpen={menuOpen} onOpenChange={onMenuChange} />
-        </span>
-      </div>
+      <span
+        className={`s1-state s1-state--${STATUS_CHIP[status]} s1-req-state__label`}
+        title={ask.requestNumber ? `Request ${ask.requestNumber}` : undefined}
+      >
+        {STATUS_LABEL[status]}
+      </span>
       {acted ? (
         <div className="s1-muted s1-req-state__note">
           {acted.label}
@@ -522,42 +1894,56 @@ function StateCell({
       {ask.state === "resolved" && ask.resolution?.link ? (
         <div className="s1-muted s1-req-state__note">answered by {ask.resolution.link}</div>
       ) : null}
-      {ask.state === "withdrawn" && ask.withdrawReason ? <div className="s1-muted s1-req-state__note">{ask.withdrawReason}</div> : null}
     </div>
   );
 }
 
-function ResolveBox({
+/** "Close request" (one dialog for demo and live): what answered it (prefilled with the file saved or replaced from the
+ *  thread) and a note, both optional, sent with the resolve. */
+function CloseRequestDialog({
   pending,
+  initialLink,
   onCancel,
-  onResolve,
+  onClose,
 }: {
   pending: boolean;
+  initialLink: string;
   onCancel: () => void;
-  onResolve: (link: string | null, note: string | null) => void;
+  onClose: (link: string | null, note: string | null) => void;
 }) {
-  const [link, setLink] = useState("");
+  const [link, setLink] = useState(initialLink);
   const [note, setNote] = useState("");
   return (
-    <div className="s1-req-box">
-      <strong>Resolve</strong>
-      <label className="s1-setup-field">
-        <span>Link to the document or value that answered it (optional)</span>
-        <input value={link} onChange={(e) => setLink(e.target.value)} placeholder="e.g. the re-sent file, or the client's reply" />
-      </label>
-      <label className="s1-setup-field">
-        <span>Note (optional)</span>
-        <input value={note} onChange={(e) => setNote(e.target.value)} />
-      </label>
-      <div className="s1-modal__actions">
-        <button className="s1-button" type="button" disabled={pending} onClick={() => onResolve(link.trim() || null, note.trim() || null)}>
-          Resolve
-        </button>
-        <button className="s1-button" type="button" onClick={onCancel}>
-          Cancel
-        </button>
-      </div>
-    </div>
+    <Dialog title="Close request" onClose={onCancel} size="md">
+      <form
+        className="s1-req-add__form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          onClose(link.trim() || null, note.trim() || null);
+        }}
+      >
+        <label className="s1-modal__field">
+          <span>
+            What answered it <span className="s1-optional">(optional)</span>
+          </span>
+          <input className="s1-input" value={link} maxLength={2000} autoFocus onChange={(e) => setLink(e.target.value)} placeholder="e.g. the re-sent file, or the client's reply" />
+        </label>
+        <label className="s1-modal__field">
+          <span>
+            Note <span className="s1-optional">(optional)</span>
+          </span>
+          <input className="s1-input" value={note} maxLength={2000} onChange={(e) => setNote(e.target.value)} />
+        </label>
+        <div className="s1-modal__actions">
+          <button className="s1-button" type="button" onClick={onCancel}>
+            Cancel
+          </button>
+          <button className="s1-button s1-button--pri" type="submit" disabled={pending}>
+            Close request
+          </button>
+        </div>
+      </form>
+    </Dialog>
   );
 }
 
@@ -576,7 +1962,7 @@ function WithdrawBox({
       <strong>Withdraw</strong>
       <label className="s1-setup-field">
         <span>Reason (required)</span>
-        <input value={reason} onChange={(e) => setReason(e.target.value)} />
+        <input className="s1-input" value={reason} onChange={(e) => setReason(e.target.value)} />
       </label>
       <div className="s1-modal__actions">
         <button className="s1-button" type="button" disabled={!reason.trim() || pending} onClick={() => onWithdraw(reason.trim())}>
@@ -665,15 +2051,15 @@ function SendPanel({
         </div>
         <label className="s1-setup-field">
           <span>To</span>
-          <input value={recipient} readOnly />
+          <input className="s1-input" value={recipient} readOnly />
         </label>
         <label className="s1-setup-field">
           <span>Subject</span>
-          <input value={subject} onChange={(e) => setSubject(e.target.value)} />
+          <input className="s1-input" value={subject} onChange={(e) => setSubject(e.target.value)} />
         </label>
         <label className="s1-setup-field">
           <span>Message</span>
-          <textarea className="s1-req-message" rows={12} value={body} onChange={(e) => setBody(e.target.value)} />
+          <textarea className="s1-textarea s1-num" rows={12} value={body} onChange={(e) => setBody(e.target.value)} />
         </label>
         {problem ? (
           <div className="s1-system-banner" role="alert">
@@ -817,4 +2203,964 @@ function formatDate(iso: string): string {
   return Number.isNaN(d.getTime())
     ? iso
     : d.toLocaleString(undefined, { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+}
+/** A request's date on its row: "Today 11:02", "Yesterday", "Sep 14", with the year when it is not this one. */
+function shortDate(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const now = new Date();
+  const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((day(now) - day(d)) / 86_400_000);
+  if (diff === 0) return `Today ${d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`;
+  if (diff === 1) return "Yesterday";
+  return d.toLocaleDateString(undefined, { month: "short", day: "numeric", ...(d.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }) });
+}
+
+/** A folder's path for the open request's sub-line, from its emission category down
+ *  ("Purchased energy › Electricity"): the scope headings are left out. */
+function breadcrumb(key: string, index: Map<string, GroupNode>): string {
+  const parts: string[] = [];
+  let cur = index.get(key) ?? null;
+  while (cur) {
+    if (cur.kind !== "heading") parts.unshift(cur.label);
+    cur = cur.parent ? index.get(cur.parent) ?? null : null;
+  }
+  return parts.join(" › ");
+}
+
+/* ================================ the thread ================================ */
+
+let messageSeq = 0;
+const newMessageId = () => `MSG-${Date.now().toString(36)}-${(messageSeq += 1)}`;
+const fileExt = (name: string) => {
+  const ext = (name.split(".").pop() ?? "file").toLowerCase();
+  return ext === "jpeg" ? "jpg" : ext === "xls" ? "xlsx" : ext;
+};
+
+/** The signed-in team member, as a thread author. */
+function teamAuthor(engagement: EngagementConfig): ThreadAuthor {
+  const me = (engagement.engagementTeam ?? []).find((m) => m.login === engagement.signedInLogin);
+  const name = me?.name ?? engagement.signedInName ?? "You";
+  return { name, initials: me?.initials || initials(name), role: "team", title: me?.title || "Verifier" };
+}
+
+/** The open request (Claire's artboard 2): the request, every reply and note, then the composer. */
+function RequestThreadPanel({
+  ask,
+  thread,
+  status,
+  engagement,
+  file,
+  pending,
+  onOpenSource,
+  renderFile,
+  onCollapse,
+  allowInternalNotes,
+  onSend,
+  onDeleteReply,
+  onClose,
+  onFollowUp,
+}: {
+  ask: Ask;
+  thread: RequestThread | undefined;
+  status: AskStatus;
+  engagement: EngagementConfig;
+  /** The document the request was raised on. */
+  file: string | null;
+  pending: boolean;
+  onOpenSource: () => void;
+  /** A message's file row, with its actions. */
+  renderFile: (message: ThreadMessage, file: ThreadFile) => ReactNode;
+  onCollapse: () => void;
+  allowInternalNotes: boolean;
+  onSend: (draft: { text: string; files: File[]; internal: boolean }, idempotencyKey: string) => Promise<void> | undefined;
+  onDeleteReply: (replyId: string) => Promise<void>;
+  onClose: () => void;
+  onFollowUp: () => void;
+}) {
+  const raiser = (engagement.engagementTeam ?? []).find((m) => m.login === ask.raisedByLogin);
+  const original: ThreadMessage = {
+    id: `${ask.id}-request`,
+    author: {
+      name: ask.raisedByName,
+      initials: raiser?.initials || initials(ask.raisedByName),
+      role: "team",
+      title: raiser?.title || "Verifier",
+    },
+    at: ask.raisedAt,
+    text: ask.whatIsNeeded,
+    internal: false,
+    files: thread?.requestFiles ?? [],
+  };
+  const notSent = ask.state === "not_yet_sent";
+  const firstName = (engagement.clientContact?.name || "the client").split(" ")[0];
+
+  return (
+    <div
+      className="s1-reqthread"
+      role="region"
+      aria-label={`Thread: ${ask.source.itemLabel}`}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          e.stopPropagation();
+          onCollapse();
+        }
+      }}
+    >
+      <ol className="s1-reqthread__messages">
+        <Message message={original} renderFile={renderFile}>
+          {file ? (
+            <span className="s1-reqthread__raised">
+              <span aria-hidden className={`s1-et-doc-tag s1-batch__tag--${fileExt(file)}`}>{fileExt(file).toUpperCase()}</span>
+              <button className="s1-doc-link" type="button" onClick={onOpenSource}>
+                {file}
+              </button>
+              <span className="s1-muted">· Raised on this document</span>
+            </span>
+          ) : null}
+        </Message>
+        {(thread?.messages ?? []).map((m) => (
+          <Message key={m.id} message={m} renderFile={renderFile} onDelete={m.mine && !m.deleted && !m.system ? () => onDeleteReply(m.id) : undefined} />
+        ))}
+      </ol>
+      {status === "closed" ? (
+        // A closed request is final (no reopen route): a follow-up is a new request linked to it.
+        <div className="s1-reqthread__closed">
+          <span className="s1-muted">
+            {ask.state === "withdrawn"
+              ? `Withdrawn${ask.withdrawReason ? ` · ${ask.withdrawReason}` : ""}`
+              : ask.resolution
+                ? `Closed by ${ask.resolution.by} · ${longDate(ask.resolution.at)}`
+                : "Closed"}
+          </span>
+          {ask.state === "resolved" ? (
+            <button className="s1-button" type="button" onClick={onFollowUp}>
+              Raise follow-up
+            </button>
+          ) : null}
+        </div>
+      ) : notSent && !allowInternalNotes ? (
+        // Not sent yet: no reply can go to the client, and live has no team-only notes.
+        <p className="s1-muted s1-reqthread__hint">Send the request to the client first to reply to them.</p>
+      ) : (
+        <Composer
+          key={ask.id}
+          firstName={firstName}
+          notesOnly={notSent}
+          allowInternalNotes={allowInternalNotes}
+          pending={pending}
+          onSend={onSend}
+          onClose={notSent ? null : onClose}
+        />
+      )}
+    </div>
+  );
+}
+
+function Message({
+  message,
+  renderFile,
+  onDelete,
+  children,
+}: {
+  message: ThreadMessage;
+  renderFile: (message: ThreadMessage, file: ThreadFile) => ReactNode;
+  /** My own reply: it can be deleted (it stays on record as a tombstone). */
+  onDelete?: () => Promise<void>;
+  children?: ReactNode;
+}) {
+  const { author } = message;
+  const [confirming, setConfirming] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  if (message.deleted) {
+    return (
+      <li className="s1-reqthread__system">
+        <span className="s1-muted">Reply deleted.</span>
+      </li>
+    );
+  }
+  if (message.system) {
+    // "modesto_electricity_aug_2025.pdf saved to … by M. Osei": a line, not a message.
+    return (
+      <li className="s1-reqthread__system">
+        <span className="s1-muted">
+          {message.text} · {longDate(message.at)}
+        </span>
+      </li>
+    );
+  }
+  return (
+    <li className={`s1-reqthread__msg${message.internal ? " is-internal" : ""}`}>
+      <span className={`s1-team-avatar s1-team-avatar--md s1-team-avatar--${avatarTone(author.name)}`} aria-hidden="true">
+        {author.initials}
+      </span>
+      <div className="s1-reqthread__body">
+        <div className="s1-reqthread__who">
+          <strong>{author.name}</strong>
+          {message.internal ? (
+            <span className="s1-chip">Internal note · client can&rsquo;t see</span>
+          ) : author.role === "client" ? (
+            <>
+              <span className="s1-chip">Client</span>
+              {author.company ? <span className="s1-muted">{author.company}</span> : null}
+            </>
+          ) : (
+            <span className="s1-muted">{author.title}</span>
+          )}
+          <span className="s1-muted">{longDate(message.at)}</span>
+          {onDelete ? (
+            confirming ? (
+              <span role="group" aria-label="Delete this reply?">
+                <span className="s1-muted">Delete this reply?</span>
+                <button
+                  className="s1-button s1-button--compact"
+                  type="button"
+                  disabled={deleting}
+                  onClick={() => {
+                    setDeleting(true);
+                    setProblem(null);
+                    onDelete()
+                      .catch((error: unknown) => setProblem(threadMessage(error)))
+                      .finally(() => {
+                        setDeleting(false);
+                        setConfirming(false);
+                      });
+                  }}
+                >
+                  Delete
+                </button>
+                <button className="s1-button s1-button--compact" type="button" autoFocus onClick={() => setConfirming(false)}>
+                  Keep
+                </button>
+              </span>
+            ) : (
+              <button className="s1-linklike" type="button" onClick={() => setConfirming(true)}>
+                Delete
+              </button>
+            )
+          ) : null}
+        </div>
+        {problem ? <p className="s1-field-error" role="alert">{problem}</p> : null}
+        {message.text ? <p className="s1-reqthread__text">{message.text}</p> : null}
+        {children}
+        {message.files.map((f) => (
+          <Fragment key={f.id}>{renderFile(message, f)}</Fragment>
+        ))}
+      </div>
+    </li>
+  );
+}
+
+/** What a reply file's Save to / Replace did, as its row says it. */
+function actionLine(action: FileAction): string {
+  if (action.kind === "replaced") {
+    const aside = action.setAside ? ` · ${action.setAside} accepted ${action.setAside === 1 ? "value" : "values"} set aside` : "";
+    return `Replaced ${action.oldFile ?? "a document"}${aside}`;
+  }
+  return `Saved to ${action.path ?? "Supporting documents"}`;
+}
+
+/** A file on a message: type, name, "PDF · 284 KB", then Preview, Download, Save to… and Replace…
+ *  (W-07; not on internal-note files). Once saved or replaced, the row says where and the two are off. */
+function FileRow({
+  file,
+  actions,
+}: {
+  file: ThreadFile;
+  actions?: {
+    selected: boolean;
+    done: FileAction | null;
+    busy: boolean;
+    /** False while Supporting documents hasn't loaded, or nothing can take the file. */
+    canFile: boolean;
+    onPreview: () => void;
+    onSave: (anchor: HTMLElement) => void;
+    onReplace: (anchor: HTMLElement) => void;
+  } | null;
+}) {
+  const [gone, setGone] = useState(false);
+  const ext = fileExt(file.name);
+  const off = !actions || Boolean(actions.done) || actions.busy || !actions.canFile;
+  return (
+    <div className={`s1-reqthread__file${actions?.selected ? " is-selected" : ""}`}>
+      <span aria-hidden className={`s1-et-doc-tag s1-batch__tag--${ext}`}>{ext.toUpperCase()}</span>
+      <span className="s1-reqthread__file-name">
+        <strong>{file.name}</strong>
+        <span className="s1-muted">{gone ? "No longer available in this browser" : fileMeta(file)}</span>
+      </span>
+      <span className="s1-reqthread__file-actions">
+        {actions ? (
+          <button
+            className="s1-button s1-button--compact"
+            type="button"
+            disabled={gone}
+            data-preview-for={file.id}
+            aria-label={`Preview ${file.name}`}
+            onClick={actions.onPreview}
+          >
+            <IconEvidence size={15} aria-hidden /> Preview
+          </button>
+        ) : null}
+        <button
+          className="s1-button s1-button--compact"
+          type="button"
+          disabled={gone}
+          aria-label={`Download ${file.name}`}
+          onClick={() => void downloadFile(file).then((ok) => setGone(!ok))}
+        >
+          <IconDownload size={15} aria-hidden /> Download
+        </button>
+        {actions ? (
+          <>
+            <button
+              className="s1-button s1-button--compact"
+              type="button"
+              aria-haspopup="dialog"
+              aria-label={`Save ${file.name} to Supporting documents`}
+              disabled={off || gone}
+              onClick={(e) => actions.onSave(e.currentTarget)}
+            >
+              Save to… <IconChevronDown size={14} aria-hidden />
+            </button>
+            <button
+              className="s1-button s1-button--compact"
+              type="button"
+              aria-haspopup="dialog"
+              aria-label={`Replace a document with ${file.name}`}
+              disabled={off || gone}
+              onClick={(e) => actions.onReplace(e.currentTarget)}
+            >
+              Replace… <IconChevronDown size={14} aria-hidden />
+            </button>
+          </>
+        ) : null}
+      </span>
+      {actions?.done ? <span className="s1-reqthread__file-status s1-muted">{actionLine(actions.done)}</span> : null}
+    </div>
+  );
+}
+
+/* ============================ Save to / Replace (W-07) ============================ */
+
+/** A popover anchored to its button, styled as the Dropdown's panel. Escape or a click outside
+ *  closes it and gives focus back to the button. */
+function FilePopover({ anchor, label, onClose, children }: { anchor: HTMLElement; label: string; onClose: () => void; children: ReactNode }) {
+  return (
+    <AnchoredPopover anchor={anchor} label={label} onClose={onClose} className="s1-filepop">
+      {children}
+    </AnchoredPopover>
+  );
+}
+
+/** "Scope 1 › Stationary combustion › Natural gas › **Modesto Bottling**". */
+function PathText({ parts }: { parts: string[] }) {
+  return (
+    <span className="s1-filepop__path">
+      {parts.slice(0, -1).map((p) => `${p} › `).join("")}
+      <strong>{parts[parts.length - 1]}</strong>
+    </span>
+  );
+}
+
+/** One choice in a popover's list, picked like a radio button. */
+function Choice({ on, onPick, children }: { on: boolean; onPick: () => void; children: ReactNode }) {
+  return (
+    <button type="button" role="radio" aria-checked={on} className={`s1-dd__opt s1-filepop__opt${on ? " is-on" : ""}`} onClick={onPick}>
+      {children}
+    </button>
+  );
+}
+
+/** Where the suggestions stand: loading, still being read by Sustentra's AI, ready, or not loaded. */
+type SuggestState = "loading" | "pending" | "ready" | "failed";
+
+const SUGGEST_POLL_MS = 3000;
+const SUGGEST_POLL_TRIES = 5;
+
+/**
+ * Loads a file's placement suggestions when its popover opens (requests.md). While the file is still being read
+ * (`ai_pending`) it shows the lists it has and asks again every few seconds, a few times, then stops.
+ */
+function Suggestions({
+  load,
+  children,
+}: {
+  load: (() => Promise<PlacementSuggestions>) | null;
+  children: (data: PlacementSuggestions | null, state: SuggestState) => ReactNode;
+}) {
+  const [data, setData] = useState<PlacementSuggestions | null>(null);
+  const [state, setState] = useState<SuggestState>(load ? "loading" : "failed");
+  const loadRef = useRef(load);
+  useEffect(() => {
+    const read = loadRef.current;
+    if (!read) return;
+    let live = true;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const ask = (tries: number) => {
+      read()
+        .then((answer) => {
+          if (!live) return;
+          setData(answer);
+          const again = answer.ai_pending && tries < SUGGEST_POLL_TRIES;
+          setState(again ? "pending" : "ready");
+          if (again) timer = setTimeout(() => ask(tries + 1), SUGGEST_POLL_MS);
+        })
+        .catch(() => {
+          if (live) setState((cur) => (cur === "loading" ? "failed" : "ready"));
+        });
+    };
+    ask(1);
+    return () => {
+      live = false;
+      if (timer) clearTimeout(timer);
+    };
+  }, []);
+  return <>{children(data, state)}</>;
+}
+
+/** Loading, the AI's reading note, or the load failure, above a popover's lists. */
+function SuggestNote({ state, what }: { state: SuggestState; what: string }) {
+  if (state === "loading") return <span className="s1-muted">Loading {what}.</span>;
+  if (state === "pending") return <span className="s1-muted" role="status">Sustentra&rsquo;s AI is still reading this file. The suggestion will appear in a moment.</span>;
+  if (state === "failed") return <span className="s1-muted" role="alert">The {what} couldn&rsquo;t be loaded. Close this and try again.</span>;
+  return null;
+}
+
+/** The suggested choice. Labelled as AI work when Sustentra's AI read the file (`ai_used`), else plain. */
+function Suggestion({ on, label, ai, onPick, reason, children }: { on: boolean; label: string; ai: boolean; onPick: () => void; reason?: string; children: ReactNode }) {
+  return (
+    <button type="button" role="radio" aria-checked={on} className={`s1-filepop__suggest${on ? " is-on" : ""}`} onClick={onPick}>
+      <span className="s1-filepop__suggest-label">
+        {ai ? (
+          <>
+            <IconSparkle size={14} aria-hidden /> Suggested by Sustentra&rsquo;s AI
+          </>
+        ) : (
+          label
+        )}
+      </span>
+      {children}
+      {reason ? <span className="s1-muted">{reason}</span> : null}
+    </button>
+  );
+}
+
+/** The one folder a new folder can be made in (requests.md: new_folder_label only with block:summary). */
+const NEW_FOLDER_PARENT = "block:summary";
+
+function SaveChoices({
+  fileName,
+  data,
+  pending,
+  busy,
+  onCancel,
+  onSave,
+}: {
+  fileName: string;
+  data: PlacementSuggestions | null;
+  pending: SuggestState;
+  busy: boolean;
+  onCancel: () => void;
+  onSave: (folderKey: string, newFolderLabel: string | null) => void;
+}) {
+  const folders: SuggestedFolder[] = data?.folders ?? [];
+  const suggestion = data?.folder ?? null;
+  const [picked, setPicked] = useState<string | null>(null);
+  const [q, setQ] = useState("");
+  const [newFolder, setNewFolder] = useState<string | null>(null);
+  // Until a folder is picked, the suggestion is the choice (a later, AI suggestion replaces the first one).
+  const chosen = picked ?? suggestion?.key ?? folders[0]?.key ?? "";
+  const others = folders.filter((f) => f.key !== suggestion?.key && f.path.join(" ").toLowerCase().includes(q.trim().toLowerCase()));
+  const target = folders.find((f) => f.key === chosen) ?? (suggestion?.key === chosen ? suggestion : undefined);
+  const canMakeFolder = chosen === NEW_FOLDER_PARENT;
+  const label = canMakeFolder && newFolder !== null ? newFolder.trim() : "";
+  const pick = (key: string) => {
+    setPicked(key);
+    if (key !== NEW_FOLDER_PARENT) setNewFolder(null);
+  };
+  return (
+    <>
+      <div className="s1-filepop__head">
+        <strong className="s1-filepop__title">Save to Supporting documents</strong>
+        <span className="s1-muted">{fileName} will be added as a new document.</span>
+      </div>
+      <div className="s1-filepop__body" role="radiogroup" aria-label="Folder">
+        <SuggestNote state={pending} what="folders" />
+        {suggestion ? (
+          <Suggestion on={chosen === suggestion.key} label="Suggested folder" ai={Boolean(data?.ai_used)} reason={suggestion.reason} onPick={() => pick(suggestion.key)}>
+            <PathText parts={suggestion.path} />
+          </Suggestion>
+        ) : null}
+        {folders.length ? (
+          <>
+            <span className="s1-filepop__label">Choose another folder</span>
+            {folders.length > 8 ? (
+              <label className="s1-search">
+                <IconSearch size={15} aria-hidden />
+                <input type="search" placeholder="Search folders" aria-label="Search folders" value={q} onChange={(e) => setQ(e.target.value)} />
+              </label>
+            ) : null}
+            <div className="s1-filepop__list">
+              {others.map((f) => (
+                <Choice key={f.key} on={chosen === f.key} onPick={() => pick(f.key)}>
+                  <PathText parts={f.path} />
+                </Choice>
+              ))}
+              {others.length === 0 ? <span className="s1-muted">No folders match.</span> : null}
+            </div>
+          </>
+        ) : null}
+      </div>
+      {/* Outside the scrolling list, so it stays in view under the chosen folder. */}
+      {canMakeFolder ? (
+        <div className="s1-filepop__newfolder">
+          {newFolder === null ? (
+            <button className="s1-button s1-button--compact" type="button" onClick={() => setNewFolder("")}>
+              <IconPlus size={14} aria-hidden /> New folder here
+            </button>
+          ) : (
+            <label className="s1-filepop__newfolder">
+              <span className="s1-field-label">New folder name</span>
+              <input className="s1-input" type="text" maxLength={80} autoFocus value={newFolder} onChange={(e) => setNewFolder(e.target.value)} />
+            </label>
+          )}
+        </div>
+      ) : null}
+      <div className="s1-filepop__foot">
+        <span className="s1-muted">Values in this file wait for acceptance on Supporting documents.</span>
+        <span className="s1-filepop__buttons">
+          <button className="s1-button s1-button--compact" type="button" onClick={onCancel}>
+            Cancel
+          </button>
+          <button
+            className="s1-button s1-button--pri s1-button--compact"
+            type="button"
+            disabled={!target || busy || (newFolder !== null && canMakeFolder && !label)}
+            onClick={() => target && onSave(target.key, label || null)}
+          >
+            Save
+          </button>
+        </span>
+      </div>
+    </>
+  );
+}
+
+/** "scan_0417.pdf · Kent Cannery · Jan 2025". */
+const docLine = (d: ReplaceChoice) => [d.file_name, d.facility, d.period].filter(Boolean).join(" · ");
+
+function ReplaceChoices({
+  fileName,
+  data,
+  pending,
+  busy,
+  onCancel,
+  onReplace,
+}: {
+  fileName: string;
+  data: PlacementSuggestions | null;
+  pending: SuggestState;
+  busy: boolean;
+  onCancel: () => void;
+  onReplace: (doc: ReplaceChoice) => void;
+}) {
+  const documents = data?.documents ?? [];
+  const suggestion = data?.replace ?? null;
+  const [picked, setPicked] = useState<string | null>(null);
+  const [q, setQ] = useState("");
+  const query = q.trim().toLowerCase();
+  const chosen = picked ?? suggestion?.document_id ?? "";
+  // The server sends the closest documents first.
+  const others = documents.filter((d) => d.document_id !== suggestion?.document_id && [d.file_name, d.facility, d.period].join(" ").toLowerCase().includes(query));
+  const doc = suggestion?.document_id === chosen ? suggestion : documents.find((d) => d.document_id === chosen);
+  // Only the suggested document says how many values it has accepted.
+  const accepted = doc && doc.document_id === suggestion?.document_id ? suggestion.accepted_values : undefined;
+  return (
+    <>
+      <div className="s1-filepop__head">
+        <strong className="s1-filepop__title">Replace an existing document</strong>
+        <span className="s1-muted">{fileName} takes the place of the document you pick.</span>
+      </div>
+      <div className="s1-filepop__body" role="radiogroup" aria-label="Document">
+        <SuggestNote state={pending} what="documents" />
+        {suggestion ? (
+          <Suggestion on={chosen === suggestion.document_id} label="Suggested document" ai={Boolean(data?.ai_used)} reason={suggestion.reason} onPick={() => setPicked(suggestion.document_id)}>
+            <span className="s1-filepop__doc">
+              <span aria-hidden className={`s1-et-doc-tag s1-batch__tag--${fileExt(suggestion.file_name)}`}>{fileExt(suggestion.file_name).toUpperCase()}</span>
+              <span className="s1-filepop__doc-text">
+                <strong>{suggestion.file_name}</strong>
+                <span className="s1-muted">
+                  {[
+                    [suggestion.folder?.filter((p) => p !== suggestion.facility).at(-1), suggestion.facility].filter(Boolean).join(" › "),
+                    suggestion.period,
+                    suggestion.accepted_values !== undefined ? `${suggestion.accepted_values} ${suggestion.accepted_values === 1 ? "value" : "values"} accepted` : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </span>
+              </span>
+            </span>
+          </Suggestion>
+        ) : null}
+        {documents.length ? (
+          <>
+            <span className="s1-filepop__label">Choose another document</span>
+            <div className="s1-filepop__list">
+              {others.slice(0, query ? undefined : 6).map((d) => (
+                <Choice key={d.document_id} on={chosen === d.document_id} onPick={() => setPicked(d.document_id)}>
+                  <span className="s1-filepop__path">{docLine(d)}</span>
+                </Choice>
+              ))}
+              {others.length === 0 ? <span className="s1-muted">No documents match.</span> : null}
+            </div>
+            <label className="s1-search">
+              <IconSearch size={15} aria-hidden />
+              <input type="search" placeholder="Search all documents" aria-label="Search all documents" value={q} onChange={(e) => setQ(e.target.value)} />
+            </label>
+          </>
+        ) : pending === "ready" ? (
+          <span className="s1-muted">There are no documents to replace yet.</span>
+        ) : null}
+        {doc ? (
+          <p className="s1-filepop__info">
+            {doc.file_name} stays on record as a superseded version.{" "}
+            {accepted === undefined
+              ? "Any values accepted from it stop counting in the recalculation until you accept values from the new file."
+              : accepted
+                ? `Its ${accepted} accepted ${accepted === 1 ? "value stops" : "values stop"} counting in the recalculation until you accept values from the new file.`
+                : "It has no accepted values, so nothing in the recalculation changes until you accept values from the new file."}
+          </p>
+        ) : null}
+      </div>
+      <div className="s1-filepop__foot">
+        <span className="s1-filepop__buttons">
+          <button className="s1-button s1-button--compact" type="button" onClick={onCancel}>
+            Cancel
+          </button>
+          <button className="s1-button s1-button--pri s1-button--compact" type="button" disabled={!doc || busy} onClick={() => doc && onReplace(doc)}>
+            Replace
+          </button>
+        </span>
+      </div>
+    </>
+  );
+}
+
+/* ================================ Preview (W-07) ================================ */
+
+/** Preview of a reply file in a side panel (Claire's artboard 3): the open request stays on the left. The file comes
+ *  from the server's preview route; its page count is the server's (`pageCount`). */
+function PreviewPanel({
+  file,
+  from,
+  status,
+  canFile,
+  load,
+  busy,
+  onClose,
+  onSave,
+  onReplace,
+}: {
+  file: ThreadFile;
+  /** "From Dana Whitfield · Sep 16, 2025, 9:40 AM". */
+  from: string;
+  status: string;
+  canFile: boolean;
+  /** The preview route; null when the server has no preview of this file. */
+  load: (() => Promise<Blob>) | null;
+  busy: boolean;
+  onClose: () => void;
+  onSave: (anchor: HTMLElement) => void;
+  onReplace: (anchor: HTMLElement) => void;
+}) {
+  const ext = fileExt(file.name);
+  const [view, setView] = useState<{ url: string | null; pdf: boolean; problem: "unsupported" | "failed" | null }>({ url: null, pdf: false, problem: load ? null : "unsupported" });
+  const loadRef = useRef(load);
+  useEffect(() => {
+    const read = loadRef.current;
+    if (!read) return;
+    let live = true;
+    let made: string | null = null;
+    read()
+      .then((blob) => {
+        if (!live) return;
+        const pdf = blob.type === "application/pdf" || (!blob.type && ext === "pdf");
+        made = URL.createObjectURL(pdf && !blob.type ? new Blob([blob], { type: "application/pdf" }) : blob);
+        setView({ url: made, pdf, problem: null });
+      })
+      .catch((error: unknown) => {
+        if (!live) return;
+        const unsupported = (error as { status?: number } | null)?.status === 415 || isTreeCode(error, "preview_not_available");
+        setView({ url: null, pdf: false, problem: unsupported ? "unsupported" : "failed" });
+      });
+    return () => {
+      live = false;
+      if (made) URL.revokeObjectURL(made);
+    };
+  }, [ext]);
+  const pages = file.pageCount ?? null;
+  const pagesText = pages ? ` · ${pages} ${pages === 1 ? "page" : "pages"}` : "";
+  return (
+    <div className="s1-modal-scrim" role="presentation" onClick={onClose}>
+      <aside
+        className="s1-req-panel s1-reqpreview"
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Preview ${file.name}`}
+        onClick={(e) => e.stopPropagation()}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            e.stopPropagation();
+            onClose();
+          }
+        }}
+      >
+        <div className="s1-reqpreview__head">
+          <span aria-hidden className={`s1-et-doc-tag s1-batch__tag--${ext}`}>{ext.toUpperCase()}</span>
+          <span className="s1-reqthread__file-name">
+            <strong>{file.name}</strong>
+            <span className="s1-muted">
+              {from}
+              {pagesText}
+            </span>
+          </span>
+          <button className="s1-button s1-button--compact" type="button" onClick={() => void downloadFile(file)}>
+            <IconDownload size={15} aria-hidden /> Download
+          </button>
+          <button className="s1-button s1-button--icon" type="button" aria-label="Close preview" autoFocus onClick={onClose}>
+            <IconClose size={15} aria-hidden />
+          </button>
+        </div>
+        <div className="s1-reqpreview__body">
+          {view.problem === "unsupported" ? (
+            <p className="s1-muted">Preview isn&rsquo;t available for this file type. Download it to open it.</p>
+          ) : view.problem === "failed" ? (
+            <p className="s1-muted" role="alert">The preview couldn&rsquo;t be loaded. Download the file to open it.</p>
+          ) : view.url ? (
+            view.pdf ? (
+              <iframe className="s1-reqpreview__frame" title={file.name} src={view.url} />
+            ) : (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img className="s1-reqpreview__image" src={view.url} alt={file.name} />
+            )
+          ) : (
+            <p className="s1-muted">Loading the file.</p>
+          )}
+        </div>
+        <div className="s1-reqpreview__foot">
+          <span className="s1-muted">{status}</span>
+          <span className="s1-filepop__buttons">
+            <button className="s1-button s1-button--compact" type="button" aria-haspopup="dialog" disabled={!canFile || busy} onClick={(e) => onReplace(e.currentTarget)}>
+              <IconSwitch size={14} aria-hidden /> Replace… <IconChevronDown size={14} aria-hidden />
+            </button>
+            <button className="s1-button s1-button--pri s1-button--compact" type="button" aria-haspopup="dialog" disabled={!canFile || busy} onClick={(e) => onSave(e.currentTarget)}>
+              Save to… <IconChevronDown size={14} aria-hidden />
+            </button>
+          </span>
+        </div>
+      </aside>
+    </div>
+  );
+}
+
+/** Files picked for a message or a new request: the W-05 Attach file control (PDF, Excel, CSV,
+ *  PNG or JPG, 25 MB at most). Returns its parts so each place can lay them out. */
+function useAttach() {
+  const [files, setFiles] = useState<File[]>([]);
+  const [problem, setProblem] = useState<string | null>(null);
+  const picker = useRef<HTMLInputElement>(null);
+  const input = (
+    <input
+      ref={picker}
+      className="s1-file-input"
+      type="file"
+      multiple
+      tabIndex={-1}
+      aria-hidden="true"
+      accept=".pdf,.xlsx,.xls,.csv,.png,.jpg,.jpeg"
+      onChange={(e) => {
+        const picked = [...(e.target.files ?? [])];
+        e.target.value = "";
+        setProblem(picked.map(attachProblem).find(Boolean) ?? null);
+        setFiles((cur) => [...cur, ...picked.filter((f) => !attachProblem(f))]);
+      }}
+    />
+  );
+  const button = (
+    <button className="s1-button s1-button--soft s1-button--compact" type="button" onClick={() => picker.current?.click()}>
+      <IconCloudUpload size={15} aria-hidden /> Attach file
+    </button>
+  );
+  const list = files.length ? (
+    <ul className="s1-reqthread__pending" aria-label="Files to send">
+      {files.map((f, i) => (
+        <li key={`${f.name}-${i}`} className="s1-reqthread__file">
+          <span aria-hidden className={`s1-et-doc-tag s1-batch__tag--${fileExt(f.name)}`}>{fileExt(f.name).toUpperCase()}</span>
+          <span className="s1-reqthread__file-name">
+            <strong>{f.name}</strong>
+            <span className="s1-muted">{fileMeta(f)}</span>
+          </span>
+          <span className="s1-reqthread__file-actions">
+            <button
+              className="s1-button s1-button--icon"
+              type="button"
+              aria-label={`Remove ${f.name}`}
+              onClick={() => setFiles((cur) => cur.filter((_, j) => j !== i))}
+            >
+              <IconClose size={14} aria-hidden />
+            </button>
+          </span>
+        </li>
+      ))}
+    </ul>
+  ) : null;
+  const error = problem ? (
+    <p className="s1-field-error" role="alert">
+      {problem}
+    </p>
+  ) : null;
+  const clear = () => {
+    setFiles([]);
+    setProblem(null);
+  };
+  return { files, input, button, list, error, clear };
+}
+
+/** Keeps picked files (in the browser for the demo) and describes them for the thread. */
+function storeFiles(files: File[], keepFilesInBrowser: boolean): ThreadFile[] {
+  return files.map((f) => {
+    const kept: ThreadFile = {
+      id: `FILE-${Date.now().toString(36)}-${(messageSeq += 1)}`,
+      name: f.name,
+      type: f.type || ATTACH_TYPES[f.name.split(".").pop()?.toLowerCase() ?? ""] || "application/octet-stream",
+      size: f.size,
+      url: null,
+    };
+    void keepFile(kept.id, f, keepFilesInBrowser);
+    return kept;
+  });
+}
+
+function Composer({
+  firstName,
+  notesOnly,
+  allowInternalNotes,
+  pending,
+  onSend,
+  onClose,
+}: {
+  firstName: string;
+  /** Not yet sent: only internal notes (the demo). */
+  notesOnly: boolean;
+  /** The demo only: an "Internal note" the client can't see. */
+  allowInternalNotes: boolean;
+  pending: boolean;
+  /** A reply goes to the server (the promise); a demo note is kept at once (undefined). */
+  onSend: (draft: { text: string; files: File[]; internal: boolean }, idempotencyKey: string) => Promise<void> | undefined;
+  onClose: (() => void) | null;
+}) {
+  const [text, setText] = useState("");
+  const [internal, setInternal] = useState(notesOnly);
+  const [sending, setSending] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  // One key per submit, reused when that same submit is tried again after a failure.
+  const key = useRef<string | null>(null);
+  const attach = useAttach();
+  const isNote = allowInternalNotes && (notesOnly || internal);
+
+  const send = () => {
+    if (sending || (!text.trim() && attach.files.length === 0)) return;
+    key.current ??= newIdempotencyKey();
+    const done = () => {
+      key.current = null;
+      setText("");
+      attach.clear();
+      if (!notesOnly) setInternal(false);
+    };
+    const sent = onSend({ text: text.trim(), files: attach.files, internal: isNote }, key.current);
+    if (!sent) {
+      done();
+      return;
+    }
+    setSending(true);
+    setProblem(null);
+    sent
+      .then(done)
+      // The text and the files stay, to send again.
+      .catch((error: unknown) => setProblem(threadMessage(error)))
+      .finally(() => setSending(false));
+  };
+
+  return (
+    <div className="s1-reqthread__composer">
+      <textarea
+        className="s1-textarea"
+        rows={3}
+        aria-label="Reply"
+        placeholder={allowInternalNotes ? `Reply to ${firstName}, or write an internal note` : `Reply to ${firstName}`}
+        value={text}
+        onChange={(e) => {
+          key.current = null;
+          setText(e.target.value);
+        }}
+      />
+      {attach.list}
+      {attach.error}
+      {problem ? <p className="s1-field-error" role="alert">{problem}</p> : null}
+      {notesOnly ? <p className="s1-muted s1-reqthread__hint">Send the request to the client first to reply to them.</p> : null}
+      <div className="s1-reqthread__bar">
+        <div className="s1-reqthread__bar-left">
+          {attach.input}
+          {attach.button}
+          {allowInternalNotes ? (
+            <label className="s1-reqthread__note">
+              <input
+                className="s1-checkbox"
+                type="checkbox"
+                checked={isNote}
+                disabled={notesOnly}
+                onChange={(e) => setInternal(e.target.checked)}
+              />
+              Internal note
+            </label>
+          ) : null}
+        </div>
+        <div className="s1-reqthread__bar-right">
+          {onClose ? (
+            <button className="s1-button" type="button" disabled={pending} onClick={onClose}>
+              Close request
+            </button>
+          ) : null}
+          <button
+            className="s1-button s1-button--pri"
+            type="button"
+            disabled={sending || (!text.trim() && attach.files.length === 0)}
+            onClick={send}
+          >
+            {isNote ? (
+              "Add note"
+            ) : (
+              <>
+                <IconSend size={14} aria-hidden /> {sending ? "Sending…" : "Send reply"}
+              </>
+            )}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** A message's date and time: "Sep 16, 2025, 3:40 PM", the year only when it is not this one. */
+function longDate(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString(undefined, {
+    ...(d.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }),
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
 }

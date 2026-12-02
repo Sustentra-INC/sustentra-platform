@@ -23,6 +23,8 @@ export interface ExtractedField {
   value: string | null;
   unit: string | null;
   valueProperties: ValueProperty[];
+  /** Flag ai_disagrees: what Claude read where the rules read the value above (the value is unchanged). */
+  aiAlternative?: { value: string | null; unit: string | null; quote: string | null; page: number | null };
   fieldState: FieldState;
   snippet: string | null;
   snippetContext: string | null;
@@ -31,10 +33,24 @@ export interface ExtractedField {
   correctedValue: string | null;
   /** The unit the reviewer set when correcting, if they changed it. */
   correctedUnit?: string | null;
+  /** Every validation flag the backend set on this value, as sent (valueProperties keeps only the known ones). */
+  validationFlags?: string[];
+  /** Why the reviewer rejected the value (the decision's note). */
+  rejectionReason?: string | null;
   /** Who made the latest review decision, and when (from the API). */
   reviewedBy?: string | null;
   reviewedAt?: string | null;
+  /** When the system read this value off the document (the read's own time, not the upload's). */
+  readAt?: string | null;
   valueOrigin: "extracted" | "computed" | "verifier_determined" | "assigned";
+  /** Which record of the document this value belongs to (a bill can hold several); null for a single record. */
+  recordIndex?: number | null;
+  /** A reviewer rejected this value or asked for more evidence: it must not decide which facility a bill is on. */
+  placementBlocked?: boolean;
+  /** The document was re-read and an earlier decision on this value no longer applies: it needs review again. */
+  rereadChanged?: boolean;
+  /** A correction or rejection carried over a re-read, but the extracted value changed since it was made. */
+  valueChangedSinceReview?: boolean;
 }
 
 export interface ReviewQueueItem {

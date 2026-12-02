@@ -1,9 +1,13 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from typing import Any
 
-from backend.app.api.documents import current_upload_service
+import anyio.from_thread
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, Field
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from backend.app.api.documents import current_pipeline_service, current_upload_service
 from backend.app.api.s1_access import (
     can_see,
     org_of,
@@ -14,15 +18,23 @@ from backend.app.api.s1_access import (
     visible,
 )
 from backend.app.core.auth import CurrentUser
+from backend.app.core.db import get_db_session
+
+from sqlalchemy.exc import DBAPIError
 
 from backend.app.repositories import s1_stores
-from backend.app.services.review_decision_service import ReviewDecisionService
+from backend.app.repositories.s1_postgres import is_lock_timeout
+from backend.app.services import category_lock, engagement_service, workpaper_item_service
+from backend.app.services.audit_log import write_audit_event_in_own_transaction
+from backend.app.services.review_decision_service import AuditContext, ReviewDecisionService
+from backend.app.services.reviewed_evidence import mark_review_targets, reviews_for_latest_type
 
 router = APIRouter(prefix="/v1", tags=["reviews"])
 
 # Module-level service backed by local JSONL persistence (ignored by git).
 _service = ReviewDecisionService(
-    repository=s1_stores.review_decisions()
+    repository=s1_stores.review_decisions(),
+    audit_writer=write_audit_event_in_own_transaction,
 )
 
 
@@ -37,6 +49,9 @@ def configure_service(service: ReviewDecisionService) -> None:
     _service = service
 
 
+MAX_NOTE = 500
+
+
 class ReviewDecisionRequest(BaseModel):
     candidate: dict
     decision: str
@@ -44,11 +59,75 @@ class ReviewDecisionRequest(BaseModel):
     reviewer_id: str | None = None
     reviewed_value: str | float | int | bool | None = None
     reviewed_unit: str | None = None
-    reviewer_note: str | None = None
+    # Why a value was rejected (required then), or any note; kept with who and when.
+    reviewer_note: str | None = Field(default=None, max_length=MAX_NOTE)
     # Backward-compatible aliases (output always uses the reviewed_* names).
     reviewed_by: str | None = None
     approved_value: str | float | int | bool | None = None
     approved_unit: str | None = None
+
+
+def _latest_run_id(evidence_id: str, document_id: str) -> str | None:
+    """The document's latest pipeline run, for the audit event. Best effort: a decision is never
+    refused because the run could not be looked up."""
+
+    try:
+        from backend.app.api import pipeline as pipeline_api
+
+        runs = [
+            r for r in pipeline_api.current_service().list_runs_by_evidence(evidence_id)
+            if r.get("document_id") == document_id and r.get("pipeline_run_id")
+        ]
+        return str(runs[-1]["pipeline_run_id"]) if runs else None
+    except Exception:
+        return None
+
+
+async def _locked_engagement(db: AsyncSession, document: dict, decision: str, user: CurrentUser) -> Any:
+    """The engagement, only when a lock could matter for this decision (else None). Errors are not caught."""
+
+    engagement_id = document.get("engagement_id")
+    if decision not in ("accepted", "edited") or not engagement_id:
+        return None
+    engagement = await engagement_service.get_engagement(db, str(engagement_id))
+    if engagement is None or (not user.is_provider and str(engagement["org_id"]) != str(user.org_id)):
+        return None  # the engagement guard and the lookups above answer for these
+    return engagement if category_lock.locked_set(engagement.get("settings")) else None
+
+
+async def _saved_decision(db: AsyncSession, engagement: dict, document: dict) -> Any:
+    items = await workpaper_item_service.get_items(db, engagement["id"], "document", [str(document["document_id"])])
+    return items[0]["payload"] if items else None
+
+
+def _refuse_if_locked(db: AsyncSession, document: dict, decision: str, user: CurrentUser) -> None:
+    """BE-14: accepting or editing a value creates a number, so it is refused (409 ``category_locked``) while the
+    document is placed in a locked emission category. Rejecting and asking for more evidence stay allowed.
+    Without a lock nothing is checked and nothing is caught. With one, this document's own placement is read (not the
+    engagement's whole tree); a failure of that read is refused as 409 ``category_check_failed`` (never a 500, never
+    let through), except a lock timeout (``busy_try_again``)."""
+
+    engagement = anyio.from_thread.run(_locked_engagement, db, document, decision, user)  # a worker's thread
+    if engagement is None:
+        return
+    try:
+        saved = anyio.from_thread.run(_saved_decision, db, engagement, document)
+        from backend.app.api import evidence_tree as tree_api  # imports the engagement routes: not at the top
+
+        document_id = str(document["document_id"])
+        targets = tree_api._service().document_targets(
+            engagement, document,
+            visible(current_pipeline_service().list_extraction_results_by_document(document_id), user),
+            visible(_service.list_by_document(document_id), user), saved)
+    except HTTPException:
+        raise
+    except DBAPIError as exc:
+        if is_lock_timeout(exc):
+            raise HTTPException(status_code=409, detail="busy_try_again") from None
+        raise HTTPException(status_code=409, detail="category_check_failed") from None
+    except Exception:  # noqa: BLE001 - a lock that cannot be read refuses; it is not a 500
+        raise HTTPException(status_code=409, detail="category_check_failed") from None
+    category_lock.require_targets_unlocked(engagement.get("settings"), targets)
 
 
 @router.put("/evidence/{evidence_id}/fields/{field_name}/review")
@@ -56,7 +135,9 @@ def review_field(
     evidence_id: str,
     field_name: str,
     payload: ReviewDecisionRequest,
+    request: Request,
     user: CurrentUser = Depends(s1_writer),
+    db: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> dict:
     candidate = payload.candidate
     if not isinstance(candidate, dict):
@@ -77,12 +158,18 @@ def review_field(
     candidate_id = str(candidate.get("candidate_id") or "")
     if candidate_id != expected_prefix and not candidate_id.startswith(expected_prefix + "::"):
         raise HTTPException(status_code=400, detail="candidate_id does not match the evidence, document and field.")
-    if not any(
-        doc.get("document_id") == document_id and can_see(doc, user)
-        for doc in current_upload_service().list_documents_by_evidence(evidence_id)
-    ):
+    document = next(
+        (
+            doc
+            for doc in current_upload_service().list_documents_by_evidence(evidence_id)
+            if doc.get("document_id") == document_id and can_see(doc, user)
+        ),
+        None,
+    )
+    if document is None:
         raise HTTPException(status_code=404, detail="Document not found.")
     reviewer_id = user.email
+    _refuse_if_locked(db, document, payload.decision, user)
 
     reviewed_value = (
         payload.reviewed_value if payload.reviewed_value is not None else payload.approved_value
@@ -91,6 +178,10 @@ def review_field(
         payload.reviewed_unit if payload.reviewed_unit is not None else payload.approved_unit
     )
 
+    note = payload.reviewer_note.strip() if payload.reviewer_note else None
+    if payload.decision == "rejected" and not note:
+        raise HTTPException(status_code=400, detail="Say why the value is rejected: a reason is required.")
+
     try:
         return _service.submit_decision(
             candidate=candidate,
@@ -98,11 +189,25 @@ def review_field(
             reviewer_id=reviewer_id,
             reviewed_value=reviewed_value,
             reviewed_unit=reviewed_unit,
-            reviewer_note=payload.reviewer_note,
+            reviewer_note=note or None,
             org_id=org_of(user),
+            audit=AuditContext(
+                org_id=org_of(user),
+                actor_user_id=user.id,
+                actor_role=user.role,
+                engagement_id=str(document["engagement_id"]) if document.get("engagement_id") else None,
+                pipeline_run_id=_latest_run_id(evidence_id, document_id),
+                request_id=getattr(request.state, "request_id", None),
+                ip_address=request.client.host if request.client else None,
+                user_agent=request.headers.get("user-agent"),
+            ),
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except DBAPIError as exc:
+        if is_lock_timeout(exc):  # another save of this document held its lock for 20 s: nothing was saved
+            raise HTTPException(status_code=409, detail="busy_try_again") from None
+        raise
 
 
 @router.get("/evidence/{evidence_id}/reviews")
@@ -112,7 +217,21 @@ def list_evidence_reviews(evidence_id: str, user: CurrentUser = Depends(s1_reade
 
 @router.get("/documents/{document_id}/reviews")
 def list_document_reviews(document_id: str, user: CurrentUser = Depends(s1_reader)) -> list[dict]:
-    return visible(_service.list_by_document(document_id), user)
+    """Every decision on the document, none removed. After a re-read, a decision that applies to a value
+    under another candidate id says which (``applies_to_candidate_id``), and one that no longer applies to
+    any value says None: the review screen leaves those values unreviewed."""
+
+    reviews = visible(_service.list_by_document(document_id), user)
+    from backend.app.api.documents import current_pipeline_service as pipeline_service
+
+    results = visible(pipeline_service().list_extraction_results_by_document(document_id), user)
+    if not results:
+        return reviews
+    # A decision made before a read as another document type was stored applies to none of its values: still listed.
+    applying = reviews_for_latest_type(results, reviews)
+    marked = iter(mark_review_targets(results[-1].get("items") or [], applying))
+    kept = {id(d) for d in applying}
+    return [next(marked) if id(d) in kept else {**d, "applies_to_candidate_id": None} for d in reviews]
 
 
 @router.get("/candidates/{candidate_id}/reviews/latest")

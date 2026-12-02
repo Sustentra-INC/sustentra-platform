@@ -1,0 +1,327 @@
+import { api } from "../../../lib/api";
+import { NO_REASON, type AiExplanation } from "./aiExplanation";
+
+/**
+ * Methodology review in the backend (docs/api_contract.md, "Methodology review"). One record
+ * per decision field; the catalog, with the allowed values and the editors of each value,
+ * comes from the API, so nothing here lists a field or a vocabulary. Who decided and when
+ * is recorded by the server: no body below carries a name, a login or a time.
+ */
+
+export type MethodologyValue = string | number | boolean | null | string[] | MethodologyValue[] | { [key: string]: MethodologyValue };
+
+export interface FieldPart {
+  key: string;
+  label: string;
+  kind: "text" | "list" | "percent" | "enum" | string;
+  allowed?: string[];
+  /** An enum or number the document may not give: the editor offers "Not stated" and sends null. */
+  optional?: boolean;
+  /** Shown in the editor only when the value already has it (kept apart from the editable fields). */
+  show_if_present?: boolean;
+}
+
+export interface CatalogField {
+  fieldId: string;
+  group: string;
+  groupLabel: string;
+  label: string;
+  kind: "text" | "enum" | "entity" | "factor" | "gwp" | string;
+  /** An enum's values; for gwp `{set, horizon}`; for an entity `{operational_control}`. */
+  allowed?: string[] | Record<string, string[]>;
+  /** Display names of allowed values, e.g. `{set: {AR5: "..."}}` for gwp. */
+  allowedLabels?: Record<string, Record<string, string>>;
+  /** The value's editors (entity, factor, gwp), so a blank row can be drawn. */
+  parts?: FieldPart[];
+  userAdded: boolean;
+  /** "Must appear" (true or missing) rows are always on the page; false rows show only once they have a value or were added. */
+  required?: boolean;
+  /** A multi-select that also takes options of the reviewer's own. */
+  free?: boolean;
+  /** A short note shown beside the value ("Boundary sentence only"). */
+  value_note?: string;
+}
+
+export interface MethodologySourceReference {
+  page_number?: number | null;
+  sheet_name?: string | null;
+  cell_or_range?: string | null;
+  text_snippet?: string | null;
+  [key: string]: unknown;
+}
+
+/** The plain location shown after the file name: "page 4", "Sheet1, B12", or "" when unknown. */
+export function sourceLocation(ref: MethodologySuggestion["source_reference"] | undefined): string {
+  if (typeof ref === "string") return ref.trim();
+  if (!ref || typeof ref !== "object") return "";
+  const sheet = typeof ref.sheet_name === "string" ? ref.sheet_name.trim() : "";
+  const cell = typeof ref.cell_or_range === "string" ? ref.cell_or_range.trim() : "";
+  if (sheet || cell) return [sheet, cell].filter(Boolean).join(", ");
+  const page = ref.page_number;
+  return typeof page === "number" && Number.isInteger(page) && page > 0 ? `page ${page}` : "";
+}
+
+/**
+ * The explanation to show for a suggestion: the server's, or (a demo, an older server) one made from the stored
+ * suggestion alone: its reason when it has one, its quote and place, and no checks (none are claimed).
+ */
+export function explanationOf(record: Pick<MethodologyRecord, "suggestion" | "explanation">): AiExplanation | null {
+  if (record.explanation) return record.explanation;
+  const s = record.suggestion;
+  if (!s) return null;
+  const sources = s.evidence?.length ? s.evidence : [{ label: "", ...s }];
+  const items = sources.map((e) => ({
+    label: e.label || null,
+    reason: e.reason || null,
+    quote: e.quote,
+    document_id: e.document_id,
+    file_name: e.file_name,
+    page: typeof e.source_reference === "object" && e.source_reference ? (e.source_reference.page_number ?? null) : null,
+    location: sourceLocation(e.source_reference),
+    checks: [],
+    implied: [],
+  }));
+  const reason = items.find((i) => i.reason)?.reason ?? null;
+  return { reason, reason_note: reason ? null : NO_REASON, read_at: s.suggested_at, model: s.model, items };
+}
+
+/** The quote behind one entry or option of a list suggestion. */
+export interface MethodologyEvidence {
+  label: string;
+  quote: string;
+  document_id: string;
+  file_name: string;
+  source_reference?: MethodologySourceReference | string | null;
+  /** True when this quote was cut at 1,000 characters. */
+  quote_truncated?: boolean;
+  /** The AI's reason for this entry (at most 240 characters); missing on a suggestion saved before reasons were kept. */
+  reason?: string;
+}
+
+export interface MethodologySuggestion {
+  value: MethodologyValue;
+  quote: string;
+  document_id: string;
+  file_name: string;
+  /** An object from the backend; an older record may hold a plain string. */
+  source_reference: MethodologySourceReference | string | null;
+  /** A list suggestion (entries, options): one quote per entry, in the value's order. */
+  evidence?: MethodologyEvidence[];
+  /** Entries left out because their quotes did not fit the record (the first ones are kept). */
+  entries_omitted?: number;
+  /** True when the stored quote was cut at 1,000 characters (it was verified whole). */
+  quote_truncated?: boolean;
+  origin: string;
+  model: string;
+  request_id: string;
+  suggested_at: string;
+  /** The AI's reason (at most 240 characters); missing on a suggestion saved before reasons were kept. */
+  reason?: string;
+  /** Parts of the documents state different answers (MVP-237): the reviewer chooses. */
+  conflicting?: boolean;
+  /** "Part 2 says Yes (p. 4); part 7 says No (p. 31)". */
+  conflict_note?: string;
+  conflicts?: { value: string; quote: string; document_id: string; file_name: string; page: number | null; part: number | null }[];
+}
+
+export interface MethodologyDecision {
+  status: "pending" | "accepted" | "edited" | "rejected" | string;
+  /** null when rejected. */
+  value: MethodologyValue;
+  reason?: string | null;
+  by: { name: string; login: string };
+  at: string;
+}
+
+export interface MethodologyRecord {
+  fieldId: string;
+  /** Only rows the reviewer added can be removed. */
+  userAdded: boolean;
+  /** What an empty row reads: not checked yet (no Claude run), not detected (a run found nothing), or it has a value. */
+  displayState?: "not_checked" | "not_detected" | "has_value" | string;
+  /** Why a conditional row is on the page although its condition is not met (a sentence from the server). */
+  shownNote?: string | null;
+  /** False for an optional row that is hidden until it has a value or the reviewer adds it. */
+  shown?: boolean;
+  suggestion: MethodologySuggestion | null;
+  /** Why the AI suggested it, built by the server from the stored suggestion (null with no suggestion). */
+  explanation?: AiExplanation | null;
+  decision: MethodologyDecision | null;
+  history: {
+    at: string;
+    by: { name: string; login: string };
+    action: "accept" | "edit" | "reject" | "revert" | "add_row" | "remove_row" | string;
+    to?: unknown;
+  }[];
+}
+
+export type AiReasonCode = "off" | "not_configured" | "cap_reached" | "no_documents";
+
+export interface AiStatus {
+  enabled: boolean;
+  /** null when Claude can be asked; a code this screen does not know still shows `reason`. */
+  reason_code: AiReasonCode | string | null;
+  /** The sentence to show. */
+  reason: string | null;
+  provider?: string | null;
+  model?: string | null;
+  /** What Sustentra's AI cost this month. */
+  month_spend_usd?: number | null;
+  /** What Textract scans cost this month, and how many pages. Both count toward the one limit. */
+  scan_spend_usd?: number | null;
+  scan_pages?: number | null;
+  cap_usd?: number | null;
+}
+
+/** Sustentra's AI reading the engagement's summary documents by itself, after an upload (`waiting`: until the batch
+ *  is complete; `reading`: the call is made; `skipped`: it did not start, `failed`: it started and did not finish, including a stopped read ("Reading was interrupted"); `reason` says why). */
+export interface AutoRead {
+  state: "waiting" | "reading" | "skipped" | "failed" | "done";
+  file_names: string[];
+  reason: string | null;
+  /** A finished read (`done`): each document it did not read to the end, with its sentence. */
+  not_read?: DocumentRead[];
+}
+
+/** One document of a read. `note` ("Read in part: pages 8–12 not read because ...") when the read stopped in it. */
+export interface DocumentRead {
+  document_id: string;
+  file_name: string;
+  truncated: boolean;
+  not_read?: string;
+  note?: string;
+}
+
+/** Whether a read is waiting or running now. */
+export const autoReadActive = (a: AutoRead | null | undefined): boolean => a?.state === "waiting" || a?.state === "reading";
+
+export interface MethodologyReviewData {
+  /** The automatic read of summary documents, when one is waiting, running or was skipped just now. */
+  autoRead?: AutoRead | null;
+  fields: MethodologyRecord[];
+  catalog: CatalogField[];
+  groups: { group: string; label: string }[];
+  rowGroups: string[];
+  ai: AiStatus;
+}
+
+export interface PrefillResult {
+  suggested: number;
+  dropped: Record<string, number>;
+  kept_reviewer_decision: number;
+  documents_read: DocumentRead[];
+  cost_usd: number;
+  model: string | null;
+  /** True when nothing changed since the last successful read, so the AI was not asked again. */
+  reused?: boolean;
+  /** When that last read ran (set with `reused`). */
+  read_at?: string;
+  /** The read runs on the background reader: `started`, or `joined` (one was already running). The page polls the
+   *  marker (`auto_read`) to its end. */
+  state?: "started" | "joined";
+  auto_read?: AutoRead | null;
+}
+
+const base = (engagementId: string) => `/engagements/${encodeURIComponent(engagementId)}/methodology-review`;
+const field = (engagementId: string, fieldId: string) => `${base(engagementId)}/${encodeURIComponent(fieldId)}`;
+
+type WireRecord = { field_id: string; user_added?: boolean; display_state?: string; shown_note?: string | null } & Omit<
+  MethodologyRecord,
+  "fieldId" | "userAdded" | "displayState" | "shownNote"
+>;
+type WireDef = { field_id: string; group_label: string; allowed_labels?: CatalogField["allowedLabels"]; user_added?: boolean } & Omit<
+  CatalogField,
+  "fieldId" | "groupLabel" | "allowedLabels" | "userAdded"
+>;
+
+function readRecord({ field_id, user_added, display_state, shown_note, ...rest }: WireRecord): MethodologyRecord {
+  return { ...rest, fieldId: field_id, userAdded: Boolean(user_added), displayState: display_state, shownNote: shown_note ?? null };
+}
+
+function readDef({ field_id, group_label, allowed_labels, user_added, ...rest }: WireDef): CatalogField {
+  return { ...rest, fieldId: field_id, groupLabel: group_label, allowedLabels: allowed_labels, userAdded: Boolean(user_added) };
+}
+
+/** The server names a field `field_id`; the screen reads it as `fieldId`, the methodology review's own id (not an extraction field). */
+export async function getMethodologyReview(engagementId: string): Promise<MethodologyReviewData> {
+  const wire = await api<{
+    fields: WireRecord[];
+    catalog: WireDef[];
+    groups: { group: string; label: string }[];
+    row_groups: string[];
+    ai: AiStatus;
+    auto_read?: AutoRead | null;
+  }>(base(engagementId));
+  return { autoRead: wire.auto_read ?? null, ai: wire.ai, groups: wire.groups, rowGroups: wire.row_groups, catalog: wire.catalog.map(readDef), fields: wire.fields.map(readRecord) };
+}
+
+/** The small status the Evidence page polls: is Sustentra's AI reading summary documents by itself? */
+export async function getAutoRead(engagementId: string): Promise<AutoRead | null> {
+  const wire = await api<{ auto_read?: AutoRead | null }>(`${base(engagementId)}/auto-read`);
+  return wire.auto_read ?? null;
+}
+
+export const acceptField = (engagementId: string, fieldId: string) =>
+  api<unknown>(`${field(engagementId, fieldId)}/accept`, { method: "POST", body: {} });
+
+export const editField = (engagementId: string, fieldId: string, value: MethodologyValue) =>
+  api<unknown>(`${field(engagementId, fieldId)}/edit`, { method: "POST", body: { value } });
+
+export const rejectField = (engagementId: string, fieldId: string, reason: string) =>
+  api<unknown>(`${field(engagementId, fieldId)}/reject`, { method: "POST", body: { reason } });
+
+export const revertField = (engagementId: string, fieldId: string) =>
+  api<unknown>(`${field(engagementId, fieldId)}/revert`, { method: "POST", body: {} });
+
+/** `group` is one of the GET's `row_groups`. */
+export const addRow = (engagementId: string, group: string) =>
+  api<unknown>(`${base(engagementId)}/rows`, { method: "POST", body: { group } });
+
+export const removeRow = (engagementId: string, fieldId: string) =>
+  api<unknown>(field(engagementId, fieldId), { method: "DELETE" });
+
+/** "Add an item": show a hidden optional row, ready for a value. The server remembers it. */
+export const revealField = (engagementId: string, fieldId: string) =>
+  api<unknown>(`${field(engagementId, fieldId)}/reveal`, { method: "POST", body: {} });
+
+export const prefillMethodology = (engagementId: string) =>
+  api<PrefillResult>(`${base(engagementId)}/prefill`, { method: "POST", body: {} });
+
+/** Where a methodology source was clicked from: which field, which of its list entries, and the page it cites. */
+export interface SourceAt {
+  fieldId: string;
+  /** The index of the list entry the quote belongs to; null for the suggestion's own quote. */
+  entry: number | null;
+  page: number | null;
+}
+
+/** The cited page of a source reference, or null when it names none. */
+export function pageOf(ref: MethodologySuggestion["source_reference"] | undefined): number | null {
+  if (!ref || typeof ref !== "object") return null;
+  const page = ref.page_number;
+  return typeof page === "number" && Number.isInteger(page) && page > 0 ? page : null;
+}
+
+export interface PageRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** One quote read from a document, and where the document's own text puts it (nothing when it is not printed there). */
+export interface QuoteLocation {
+  fieldId: string;
+  entry: number | null;
+  page: number | null;
+  located: boolean;
+  rects: PageRect[];
+}
+
+/** The methodology suggestions read from one document, each located on its PDF page. */
+export async function getDocumentLocations(engagementId: string, documentId: string): Promise<QuoteLocation[]> {
+  const wire = await api<{ items: { field_id: string; entry: number | null; page: number | null; located: boolean; rects: PageRect[] }[] }>(
+    `${base(engagementId)}/documents/${encodeURIComponent(documentId)}/locations`
+  );
+  return wire.items.map(({ field_id, ...rest }) => ({ ...rest, fieldId: field_id }));
+}

@@ -96,6 +96,7 @@ def _app(engine: Any) -> Any:
             yield session
 
     app.dependency_overrides[db.get_db_session] = session_dep
+    app.dependency_overrides[db.get_sessionmaker_dependency] = lambda: sessionmaker  # endpoints with own transactions
     return app
 
 
@@ -172,7 +173,7 @@ def test_create_and_update_are_audited_without_values() -> None:
     call("PATCH", f"{BASE}/{created['id']}", body={"status": "archived"})
     rows = asyncio.run(_admin(
         "SELECT event_type, org_id, actor_user_id, target_id, metadata FROM audit_logs "
-        "WHERE target_type = 'engagement' ORDER BY created_at"))
+        "WHERE target_type = 'engagement' AND event_type <> 'engagement_member_added' ORDER BY created_at"))
     assert [r["event_type"] for r in rows] == ["engagement_created", "engagement_updated", "engagement_archived"]
     assert all(r["org_id"] == ORG_A and r["actor_user_id"] == A_MEMBER for r in rows)
     assert all(r["target_id"] == created["id"] for r in rows)
@@ -228,6 +229,9 @@ def test_other_org_cannot_see_or_change_it() -> None:
 
 def test_org_admin_and_member_share_their_orgs_engagements() -> None:
     created = create("a_admin")
+    # BE-9: an org member sees only the engagements they are on; the admin adds them first
+    assert call("PATCH", f"{BASE}/{created['id']}", "a_member", {"name": "Edited"}).status_code == 404
+    assert call("POST", f"{BASE}/{created['id']}/members", "a_admin", {"user_id": str(A_MEMBER)}).status_code == 201
     assert call("PATCH", f"{BASE}/{created['id']}", "a_member", {"name": "Edited"}).status_code == 200
 
 
@@ -337,3 +341,64 @@ def test_upload_to_an_archived_engagement_is_409(temp_uploads: None) -> None:
 
 def test_provider_admin_cannot_upload(temp_uploads: None) -> None:
     assert upload(create()["id"], "provider").status_code == 403
+
+
+# --- who created a line, and when (D2) ----------------------------------------------------
+
+LINE = {"category": "stationary", "level2_label": "Propane", "anchor_kind": "facility", "anchor_id": "F1",
+        "label": "Propane at the cannery"}
+
+
+def _lines(engagement_id: str) -> list[dict]:
+    return call("GET", f"{BASE}/{engagement_id}").json()["settings"]["evidenceLines"]
+
+
+def _add_line(engagement_id: str, token: str = "a_member", **changes: Any) -> Any:
+    return call("POST", f"{BASE}/{engagement_id}/evidence-lines", token, {**LINE, **changes})
+
+
+def test_the_server_stamps_who_added_a_line_and_when_once() -> None:
+    created = create()
+    added = _add_line(created["id"])
+    assert added.status_code == 201, added.text
+    stamped = _lines(created["id"])[0]
+    assert stamped["created_by"] == str(A_MEMBER) and stamped["created_at"].endswith("+00:00")
+
+    # a rename by somebody else keeps both
+    renamed = call("PATCH", f"{BASE}/{created['id']}/evidence-lines/{stamped['key']}", "a_admin", {"label": "Propane, Kent"})
+    assert renamed.status_code == 200, renamed.text
+    after = _lines(created["id"])[0]
+    assert after["label"] == "Propane, Kent"
+    assert (after["created_by"], after["created_at"]) == (stamped["created_by"], stamped["created_at"])
+
+
+def test_a_client_cannot_choose_the_creator() -> None:
+    created = create()
+    forged = {"created_by": str(A_ADMIN), "created_at": "2001-01-01T00:00:00+00:00"}
+    assert _add_line(created["id"], **forged).status_code == 422  # not a field a client may send
+    assert _add_line(created["id"]).status_code == 201
+    line = _lines(created["id"])[0]
+    assert line["created_by"] == str(A_MEMBER)
+    # a settings save that carries a forged copy of the line changes nothing: the lines are the server's
+    saved = call("PATCH", f"{BASE}/{created['id']}", "a_admin",
+                 {"settings": {**SETUP, "evidenceLines": [{**line, **forged}]}})
+    assert saved.status_code == 200 and _lines(created["id"])[0] == line
+
+
+def test_the_tree_names_the_creator_even_for_a_deleted_user_and_a_non_ascii_name() -> None:
+    created = create()
+    assert _add_line(created["id"]).status_code == 201
+    assert _add_line(created["id"], "a_admin", level2_label="Diesel", label="Diesel").status_code == 201
+    asyncio.run(_admin("UPDATE users SET full_name = 'Müller Käserei – Zürich' WHERE id = $1", A_MEMBER))
+
+    def named() -> dict[str, str | None]:
+        tree = call("GET", f"{BASE}/{created['id']}/evidence-tree", "a_admin")
+        assert tree.status_code == 200, tree.text
+        return {ln["label"]: ln.get("created_by_name") for ln in tree.json()["lines"]}
+
+    assert named() == {"Propane at the cannery": "Müller Käserei – Zürich",
+                       "Diesel": "admin@acme.test"}  # no name on file: the login
+    asyncio.run(_admin("UPDATE users SET status = 'deleted' WHERE id = $1", A_MEMBER))
+    assert named()["Propane at the cannery"] == "Müller Käserei – Zürich"  # a deleted user is still named
+    asyncio.run(_admin("UPDATE users SET full_name = NULL WHERE id = $1", A_MEMBER))
+    assert named()["Propane at the cannery"] == "member@acme.test"

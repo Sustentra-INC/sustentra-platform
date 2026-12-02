@@ -1,7 +1,10 @@
 import type { ReviewValue, ScopePlacement, SourceKind, ValueRecordEntry } from "../../types/review";
 import type { SourceRef } from "../../types/verificationResults";
+import { claudeReadings } from "../ai/claudeReadings";
 import { manufacturerEvidence } from "../evidence/manufacturerEvidence";
-import { verificationLines } from "../verification/resultsDataset";
+import { WORKBOOK_SCOPE2_TOTAL_ROW, reportedTotal, verificationLines } from "../verification/resultsDataset";
+import { PROPANE_BY_DOC, STEAM_MLB_BY_MONTH, fleetQuarter } from "./demoQuantities";
+import { applyReviewDecisions } from "./reviewDecisions";
 
 /**
  * Extracted values for Cascade Provisions, keyed to the workspace documents.
@@ -136,7 +139,7 @@ const MONTH_NAME = (m: string) => m.charAt(0).toUpperCase() + m.slice(1);
 for (const doc of manufacturerEvidence) {
   const bill = /^(tualatin|kent|modesto)_(electric|gas)_([a-z]{3})_2025\.pdf$/.exec(doc.filename);
   const read = BILL_READS.get(doc.filename);
-  if (!bill || read === undefined || !doc.facilityId || doc.disposition === "withdrawn") continue;
+  if (!bill || read === undefined || !doc.facilityId) continue;
   if (bill[2] === "electric") electricity(doc.facilityId, MONTH_NAME(bill[3]), Math.round(read * 1000), doc.documentId);
   else gas(doc.facilityId, MONTH_NAME(bill[3]), Math.round(read), { documentId: doc.documentId });
 }
@@ -209,7 +212,7 @@ gas(FAC.tualatin, "AprCorr", APRIL_GAS, {
   originalValue: APRIL_MISREAD,
   record: [
     { kind: "machine", actor: "System", at: "2025-09-10T08:00:00Z", action: "read", reason: `${APRIL_MISREAD} therms · from page` },
-    { kind: "human", actor: "M. Osei", at: "2025-09-15T10:24:00Z", action: "corrected value", reason: `OCR dropped a digit · ${APRIL_GAS.toLocaleString()} on the page` },
+    { kind: "human", code: "corrected", actor: "M. Osei", at: "2025-09-15T10:24:00Z", action: "corrected value", reason: `OCR dropped a digit · ${APRIL_GAS.toLocaleString()} on the page` },
   ],
 });
 
@@ -228,7 +231,7 @@ values.push(
     reviewState: "accepted",
     record: [
       { kind: "machine", actor: "System", at: "2025-09-10T08:00:00Z", action: "read", reason: "1,240 kW · from page" },
-      { kind: "human", actor: "M. Osei", at: "2025-09-15T10:05:00Z", action: "accepted as read" },
+      { kind: "human", code: "accepted", actor: "M. Osei", at: "2025-09-15T10:05:00Z", action: "accepted as read" },
     ],
     span: { page: 1, x: 0.6, y: 0.62, w: 0.2, h: 0.04 },
   })
@@ -250,7 +253,7 @@ values.push(
     requestPreselect: "clarify",
     record: [
       { kind: "machine", actor: "System", at: "2025-09-10T08:00:00Z", action: "read", reason: "no value · illegible" },
-      { kind: "human", actor: "M. Osei", at: "2025-09-15T09:58:00Z", action: "requested from client", reason: "service log illegible · asked for the invoice" },
+      { kind: "human", code: "requested", actor: "M. Osei", at: "2025-09-15T09:58:00Z", action: "requested from client", reason: "service log illegible · asked for the invoice" },
     ],
     span: null,
     snippet: "Recovered to cylinder: (illegible)",
@@ -269,6 +272,8 @@ values.push(
     scope: "not_placed",
     value: "not found",
     unit: "",
+    // Not printed on the bill: the reviewer enters it or asks for it, never accepts it as read (W-13).
+    missing: true,
     requestPreselect: "missing_data",
     span: null,
     snippet: "Service period: 2025-09-01 to (not printed)",
@@ -281,8 +286,8 @@ values.push(
   rv({ documentId: "DOC-WORKBOOK", filename: "cascade_inventory_workbook_2025.xlsx", documentType: "Inventory workbook", entityLevel: true, section: "general", period: "FY2025", whatItIs: "Organizational boundary approach", scope: "general", value: "Operational control", unit: "", ...wbSpread("B3") }),
   rv({ documentId: "DOC-WORKBOOK", filename: "cascade_inventory_workbook_2025.xlsx", documentType: "Inventory workbook", entityLevel: true, section: "scope1", period: "FY2025", whatItIs: "Total Scope 1 (client calc)", scope: "scope1", value: "18,240", unit: "tCO₂e", ...wbSpread("D12") }),
   rv({ documentId: "DOC-WORKBOOK", filename: "cascade_inventory_workbook_2025.xlsx", documentType: "Inventory workbook", entityLevel: true, section: "scope1", period: "FY2025", whatItIs: "Stationary combustion subtotal", scope: "scope1", value: "12,110", unit: "tCO₂e", ...wbSpread("D14") }),
-  rv({ documentId: "DOC-WORKBOOK", filename: "cascade_inventory_workbook_2025.xlsx", documentType: "Inventory workbook", entityLevel: true, section: "scope2", period: "FY2025", whatItIs: "Total Scope 2, location-based (client calc)", scope: "scope2_location", value: "9,880", unit: "tCO₂e", ...wbSpread("D20") }),
-  rv({ documentId: "DOC-WORKBOOK", filename: "cascade_inventory_workbook_2025.xlsx", documentType: "Inventory workbook", entityLevel: true, section: "scope2", period: "FY2025", whatItIs: "Total Scope 2, market-based (client calc)", scope: "scope2_market", value: "7,410", unit: "tCO₂e", ...wbSpread("D21") })
+  rv({ documentId: "DOC-WORKBOOK", filename: "cascade_inventory_workbook_2025.xlsx", documentType: "Inventory workbook", entityLevel: true, section: "scope2", period: "FY2025", whatItIs: "Total Scope 2, location-based (client calc)", scope: "scope2_location", value: Math.round(reportedTotal("scope2_location")).toLocaleString("en-US"), unit: "tCO₂e", ...wbSpread(`D${WORKBOOK_SCOPE2_TOTAL_ROW}`) }),
+  rv({ documentId: "DOC-WORKBOOK", filename: "cascade_inventory_workbook_2025.xlsx", documentType: "Inventory workbook", entityLevel: true, section: "scope2", period: "FY2025", whatItIs: "Total Scope 2, market-based (client calc)", scope: "scope2_market", value: Math.round(reportedTotal("scope2_market")).toLocaleString("en-US"), unit: "tCO₂e", ...wbSpread(`D${WORKBOOK_SCOPE2_TOTAL_ROW + 1}`) })
 );
 
 // entity-level: boundary statement (text) and factor list.
@@ -338,6 +343,9 @@ for (let i = 1; i <= 218; i += 1) {
   );
 }
 
+// What Claude read where the rules found nothing, or read differently (fixtures/ai/claudeReadings.ts).
+values.push(...claudeReadings(values).map((r) => rv(r)));
+
 // Each value belongs to the Evidence row for its file: where a value was keyed to another id
 // (refrigerant logs, meter photos, reference documents), it takes the row's.
 const evidenceIds = new Set(manufacturerEvidence.map((e) => e.documentId));
@@ -347,6 +355,52 @@ for (const v of values) {
   const row = evidenceIds.has(v.documentId) ? null : rowForFile.get(v.filename);
   if (row) v.documentId = row;
 }
+
+// Fleet statements and propane invoices the rules read nothing else from: the quantity the
+// schedule counts, so a reviewer's decision on the document has a value to sit on.
+const CODE_OF: Record<string, string> = { "facility-tualatin": "tualatin", "facility-kent": "kent", "facility-modesto": "modesto" };
+const MONTH_LABEL = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+for (const doc of manufacturerEvidence) {
+  const own = values.filter((v) => v.documentId === doc.documentId);
+  const code = doc.facilityId ? CODE_OF[doc.facilityId] : undefined;
+  const common = { documentId: doc.documentId, filename: doc.filename, documentType: doc.detectedType ?? "", facilityId: doc.facilityId };
+  if (doc.detectedType === "Fleet fuel statement" && code) {
+    const q = Number(/_q(\d)_/.exec(doc.filename)?.[1] ?? 1);
+    const period = `Q${q} 2025`;
+    const gal = fleetQuarter(code, q).gal.toLocaleString();
+    if (!own.length) {
+      values.push(rv({ ...common, period, whatItIs: "Fuel purchased", scope: "scope1", value: gal, unit: "gal", docAnchor: "fuel-purchased", snippet: `Fuel purchased (statement summary) ${gal} gal` }));
+    } else if (!own.some((v) => !v.ai)) {
+      // Every value on this statement is Claude's note: the statement's own period is what the rules read.
+      values.push(rv({ ...common, period, whatItIs: "Statement period", scope: "not_placed", value: `Q${q} 2025`, unit: "", snippet: `Statement period Q${q} 2025` }));
+    }
+  }
+  if (doc.detectedType === "Other fuel invoice" && code && PROPANE_BY_DOC[doc.filename] !== undefined) {
+    const period = `${MONTH_LABEL[Number((doc.periodStart ?? "2025-01").slice(5, 7)) - 1]} 2025`;
+    const gal = PROPANE_BY_DOC[doc.filename].toLocaleString();
+    values.push(rv({ ...common, period, whatItIs: "Fuel delivered", scope: "scope1", value: gal, unit: "gal", snippet: `Propane delivered ${gal} gal` }));
+    // The August invoice does not print the fuel type: the reviewer still has to fill it in.
+    if (doc.filename === "modesto_propane_aug.pdf") values.push(rv({ ...common, period, whatItIs: "Fuel type", scope: "not_placed", value: "not found", unit: "", missing: true, requestPreselect: "missing_data", snippet: "Fuel type (not printed)" }));
+  }
+  if (doc.detectedType === "Purchased steam statement" && code) {
+    const month = Number((doc.periodStart ?? "2025-01").slice(5, 7));
+    const mlb = STEAM_MLB_BY_MONTH[month - 1].toLocaleString();
+    values.push(rv({ ...common, period: `${MONTH_LABEL[month - 1]} 2025`, whatItIs: "Steam consumed", scope: "scope2_location", value: mlb, unit: "Mlb", snippet: `Steam delivered ${mlb} Mlb` }));
+  }
+  // A December 2024 bill that is in the folder by mistake: the quantity it reads is still a reading.
+  if (doc.documentId === "DOC-WRONGYEAR" && !own.length) {
+    values.push(rv({ ...common, period: "Dec 2024", whatItIs: "Electricity consumed", scope: "scope2_location", value: (590_000).toLocaleString(), unit: "kWh", span: { page: 1, x: 0.58, y: 0.42, w: 0.3, h: 0.05 } }));
+  }
+}
+
+// A withdrawn document's values stay on it, greyed (the reason is the Evidence row's note).
+for (const doc of manufacturerEvidence) {
+  if (doc.disposition !== "withdrawn") continue;
+  for (const v of values) if (v.documentId === doc.documentId) { v.withdrawn = true; v.withdrawnReason = `Document withdrawn · ${doc.note ?? "set aside by the reviewer."}`; }
+}
+
+// The review decisions: who accepted what, once, for every screen.
+applyReviewDecisions(values, manufacturerEvidence);
 
 export const manufacturerValues: ReviewValue[] = values;
 export const FACILITY_NAMES = FAC_NAME;

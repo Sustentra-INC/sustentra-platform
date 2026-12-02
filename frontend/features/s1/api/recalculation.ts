@@ -1,4 +1,6 @@
 import { api } from "../../../lib/api";
+import { count } from "../utils/count";
+import type { DecisionEntry, LineDecisions } from "./calcTrace";
 import type {
   CheckOutcome,
   CoverageRule,
@@ -87,8 +89,43 @@ export type ComparisonStatus =
   /** Setup says the engagement does not cover it: shown, never judged. */
   | "not_in_scope";
 
+/** A figure the company reported in a summary document and a reviewer accepted, in tonnes. */
+export interface ReportedDocumentFigure {
+  value: number;
+  /** How a per-gas figure was reported: tonnes of the gas, or of CO2e. */
+  unit: "t" | "t CO2e";
+  document_id: string;
+  file_name: string;
+  page: number | null;
+  /** The figure as the reviewer accepted it ("1.2 MtCO2e"), before it was normalised to tonnes. */
+  printed: string;
+  label: string;
+  /** The year its table (or the accepted reporting year) names; null when none is stated. */
+  year?: number | null;
+}
+
+/** Where a Reported value came from. A typed figure always wins; the document's is shown beside it. */
+export interface ReportedSource {
+  document: ReportedDocumentFigure | null;
+  manual: number | null;
+  used: "manual" | "document" | null;
+  /** Both exist and differ. */
+  differs: boolean;
+  /** Two accepted documents disagree: nothing from documents is used. */
+  conflict?: ReportedDocumentFigure[];
+  /** Why the document's figure is not compared: "Different year (2023) \u2014 not compared", "Year not stated". */
+  excluded?: string | null;
+}
+
+/** "From <file>, page N": where a reported figure was read. */
+export function reportedSourceWords(figure: ReportedDocumentFigure): string {
+  return `From ${figure.file_name || "the document"}${figure.page ? `, page ${figure.page}` : ""}`;
+}
+
 export interface RecalcComparison {
   key: string;
+  /** Present when an accepted summary-document figure is, or could have been, the Reported value. */
+  reported_source?: ReportedSource;
   data_point: string;
   workbook_row: number;
   unit: string;
@@ -112,9 +149,12 @@ export interface RecalcNeedsInput {
     | "vehicle_group"
     | "refrigerant_record"
     | "steam_heat_content"
-    | "thermal_type";
-  key: string;
-  message: string;
+    | "thermal_type"
+    | "company_activity"
+    | "calculation_lines";
+  /** Absent on a calculation_lines item (the lines could not be built at all). */
+  key?: string;
+  message?: string;
   options?: string[];
   /** The roll-up source the question holds open (absent from older results). */
   category?: RollupSourceKey;
@@ -136,7 +176,8 @@ export type ExcludedReason =
   | "duplicate"
   | "superseded"
   | "montreal_protocol_gas"
-  | "purchased_cooling_not_calculated";
+  | "purchased_cooling_not_calculated"
+  | "not_on_a_calculation_line";
 
 const EXCLUDED_LABEL: Record<ExcludedReason, string> = {
   outside_reporting_period: "outside the reporting period",
@@ -145,6 +186,7 @@ const EXCLUDED_LABEL: Record<ExcludedReason, string> = {
   superseded: "superseded by a newer document",
   montreal_protocol_gas: "a CFC or HCFC, which Scope 1 leaves out",
   purchased_cooling_not_calculated: "purchased cooling, which is not calculated yet",
+  not_on_a_calculation_line: "not on a calculation line",
 };
 
 export interface ExcludedRecord {
@@ -202,15 +244,290 @@ type LaterCategory =
   | "purchased_heating_location_based"
   | "purchased_heating_market_based";
 
+/**
+ * Calculation lines (backend/app/services/recalculation_lines.py; docs/api_contract.md, "calculation
+ * lines"). Every number and status is the backend's: the frontend only formats and lays them out.
+ */
+export type CalcGas = "CO2" | "CH4" | "N2O";
+
+export interface CalcQuantity {
+  quantity: number;
+  unit: string;
+}
+
+export interface CalcLineStep2 {
+  from_unit: string;
+  to_unit: string;
+  /** 1 when the unit needs no conversion. */
+  factor: number;
+  /** Cites the unit conversion; null when the factor is 1. */
+  source: string | null;
+  result: CalcQuantity;
+  /** On-road mobile: the distance the vehicle group states (an input, not a conversion). */
+  distance: { quantity: number; unit: string; source: string } | null;
+  /** That distance over the fuel on the line: a reasonableness check only; null when it can't be judged. */
+  implied_fuel_economy: { value: number; unit: string; role: "reasonableness_check" } | null;
+}
+
+/** The backend's verdict on a line's difference against the tolerance. */
+export type CalcLineStatus = "within" | "above" | "not_reported";
+
+export interface CalcLineGas {
+  gas: CalcGas;
+  activity: { value: number; unit: string };
+  ef: { value: number; unit: string; source: string };
+  unit_conversion: number;
+  mass_t: number;
+  gwp: { value: number; source: string };
+  co2e_t: number;
+  /** Biomass fuel CO2: mass_t is biogenic CO2 and co2e_t is 0. */
+  biogenic: boolean;
+  /** Only when the line has a company side. */
+  company_co2e_t?: number | null;
+  difference_to_company_t?: number | null;
+}
+
+export interface CalcLineResults {
+  mass_t: Record<CalcGas, number>;
+  gas_co2e_t: Record<CalcGas, number>;
+  sum_co2e_t: number;
+  /** Sum times the consolidated share. */
+  total_co2e_t: number;
+  biogenic_co2_t: number;
+  company_total_co2e_t?: number | null;
+  company_gas_co2e_t?: Record<CalcGas, number> | null;
+  difference_to_company_t?: number | null;
+}
+
+export interface CalcLineStep1Row {
+  period_start: string | null;
+  period_end: string | null;
+  document_id: string;
+  /** Always null for now: the app has no evidence codes for documents. */
+  evidence_code: string | null;
+  file_name: string | null;
+  candidate_id: string | null;
+  review: "accepted" | "edited";
+  /** Null for a month with no numeric quantity. */
+  quantity: number | null;
+  unit: string;
+  share_in_period: number;
+  counted_quantity: number;
+  /** counted_quantity in the line's total unit; null when the record's unit can't be converted. */
+  counted_in_base: number | null;
+}
+
+/** The company's side of a line: its annual activity run through the same steps and factors. */
+export interface CalcLineCompany {
+  activity: CalcQuantity;
+  step2: CalcLineStep2;
+  step3: { gases: CalcLineGas[] };
+  results: CalcLineResults;
+}
+
+export type CalcCountsToward = "stationary" | "mobile" | "purchased_energy" | "fugitive" | "steam";
+
+/** One calculation line: a facility's (or vehicle group's) fuel, substance or energy. */
+export interface CalculationLine {
+  key: string;
+  scope: "s1" | "s2" | "biogenic";
+  category: CalcCountsToward | "biogenic";
+  /** The category total this line rolls into (a biogenic line counts toward stationary or mobile). */
+  counts_toward: CalcCountsToward;
+  level2: string;
+  level2_key: string;
+  /** The facility or vehicle group. */
+  label: string;
+  facility_id: string | null;
+  consolidated_share_pct: number;
+  method: { route: string; equations: Partial<Record<CalcGas, string>> };
+  step1: { rows: CalcLineStep1Row[]; total: CalcQuantity };
+  step2: CalcLineStep2;
+  step3: { gases: CalcLineGas[] };
+  results: CalcLineResults;
+  company: CalcLineCompany | null;
+  reported_total_co2e_t: number | null;
+  difference_t: number | null;
+  /** The backend's verdict on `difference_t`; the frontend applies no tolerance of its own. */
+  status: CalcLineStatus;
+  /** The difference as a percentage of the reported base (for example 4.6). */
+  difference_pct_of_base: number | null;
+  /** The line's category still has open needs_input or awaiting_review items. */
+  inputs_incomplete: boolean;
+  flags: string[];
+  /** Reviewer decisions on this line's working that were applied or not (only when it has decisions). */
+  decisions?: LineDecisions;
+  /**
+   * A fugitive line only: its simplified material balance (backend calc_trace/fugitive.py). `results.mass_t` is then
+   * keyed by the refrigerant ("R-404A"), not by CO₂, CH₄ and N₂O; `gwp` is null when nothing counts yet.
+   */
+  smb?: CalcLineSmb;
+  /** A steam line only (backend calc_trace/steam.py): its MMBtu, net enthalpy and emission factor option. */
+  steam?: CalcLineSteam;
+  /** Every line says whether its category is locked. A locked line is a stub: status "locked", `results` null, no
+   *  steps, and `records` (how many records it holds). Use `isLockedLine` before reading anything else. */
+  locked?: boolean;
+  records?: number;
+}
+
+/** A calculation line whose category is not in scope for this engagement: a stub with no numbers to read. */
+export function isLockedLine(line: Pick<CalculationLine, "locked"> & { status?: unknown }): boolean {
+  return line.locked === true || line.status === "locked";
+}
+
+export interface CalcLineSteam {
+  facility: string;
+  mass_mlb: number;
+  energy_mmbtu: number;
+  mmbtu: number;
+  /** Btu/lb; null while steam billed by weight awaits its enthalpy. */
+  enthalpy: { value: number; source: string | null } | null;
+  option: "supplier_specific" | "chp_allocated" | "fuel_and_efficiency" | "epa_table7";
+  factors: Record<"CO2" | "CH4" | "N2O", number>;
+  gwp_set: string;
+  awaiting?: string;
+}
+
+export interface CalcLineSmb {
+  gas: string;
+  unit: string;
+  terms: Record<"P_N" | "C_N" | "P_S" | "C_D" | "R_D", number>;
+  emitted: number;
+  factor: number;
+  emitted_t: number;
+  gwp: { value: number; source: string | null } | null;
+  gwp_set: string;
+  /** Set once the line counts from its decided component GWPs (`gwp` stays null: the reference has none). */
+  decided_gwp?: { value: number; source: string | null };
+  /** What a line with no GWP waits for: "component GWPs" or "a GWP". */
+  awaiting?: string;
+  /** The line holds records of more than one refrigerant (`gases`): it is blocked and has no total of its own. */
+  mixed?: boolean;
+  gases?: string[];
+}
+
+export type CalcUnplacedReason =
+  | "unknown_line"
+  | "moved_to_another_place"
+  | "fuel_shared_by_vehicle_groups"
+  | "no_vehicle_group"
+  | "no_facility_match"
+  | "identifier_on_two_facilities"
+  | "no_calculation_line";
+
+/** Records on no calculation line: reported on their own, never dropped. */
+export type CalcUnplaced = Omit<CalculationLine, "key" | "company"> & {
+  key: null;
+  company: null;
+  reason: CalcUnplacedReason;
+  target: string | null;
+};
+
+/** Company figures and shares that match nothing, to warn about. */
+export interface CalcLineInputs {
+  consolidated_shares: Record<string, number>;
+  unknown_line_keys: { setting: string; key: string }[];
+  unknown_facility_ids: string[];
+}
+
+export type UncountedReason =
+  | "not_on_a_line"
+  | "awaiting_reread"
+  | "no_vehicle_group"
+  | "fuel_shared_by_vehicle_groups"
+  | "facility_not_in_setup"
+  | "identifier_on_several_facilities"
+  | "facility_ambiguous"
+  | "facility_suggested_not_confirmed"
+  | "no_calculation_line";
+
+export interface UncountedValues {
+  /** Records with an accepted value whose document is on no calculation line (records outside the period excluded). */
+  accepted_records: number;
+  /** One entry per document and reason. */
+  documents: { document_id: string; file_name: string; reason: UncountedReason; accepted_records: number }[];
+}
+
+export const UNCOUNTED_REASON: Record<UncountedReason, string> = {
+  not_on_a_line: "not on a calculation line yet",
+  awaiting_reread: "moved onto a line of another type and not read as that type yet",
+  no_vehicle_group: "no vehicle group set up",
+  fuel_shared_by_vehicle_groups: "more than one vehicle group uses the fuel, so none was chosen",
+  facility_not_in_setup: "facility not in Engagement setup",
+  identifier_on_several_facilities: "the account or meter number is listed on more than one Setup facility",
+  facility_ambiguous: "more than one Setup facility matches the name or address",
+  facility_suggested_not_confirmed: "Sustentra's AI suggested a facility and nobody has confirmed it",
+  no_calculation_line: "no calculation line for it yet",
+};
+
+/** What to do about it (the backend's NOT_ON_A_LINE_HINT), worded for one record or several. */
+export function uncountedHint(reason: UncountedReason, records: number): string {
+  const one = records === 1;
+  const it = one ? "it" : "them";
+  const hints: Record<UncountedReason, string> = {
+    not_on_a_line: `Place ${it} in Supporting documents.`,
+    awaiting_reread: "Re-read in Supporting documents.",
+    no_calculation_line: "Answer the fuel or energy type question in Supporting documents.",
+    no_vehicle_group: `Add ${it} in Engagement setup.`,
+    fuel_shared_by_vehicle_groups: "Choose the vehicle group in Supporting documents.",
+    facility_not_in_setup: `Add ${it} in Engagement setup.`,
+    identifier_on_several_facilities: `Choose the facility in Supporting documents (${one ? "its" : "their"} account or meter number is on more than one facility in Engagement setup).`,
+    facility_ambiguous: "Choose the facility in Supporting documents.",
+    facility_suggested_not_confirmed: "Confirm the suggested facility in Supporting documents.",
+  };
+  return hints[reason];
+}
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/** The Results notice for accepted records the totals leave out; null when there are none. */
+export function uncountedMessage(uncounted: UncountedValues | undefined): string | null {
+  const records = uncounted?.accepted_records ?? 0;
+  if (!uncounted || records <= 0) return null;
+  const documents = new Set(uncounted.documents.map((d) => d.document_id)).size;
+  return `${plural(records, "accepted record", "accepted records")} in ${plural(documents, "document", "documents")} not counted in the totals.`;
+}
+
+/** The left-out documents grouped by why, in a stable order. */
+export function uncountedGroups(uncounted: UncountedValues | undefined) {
+  const groups = new Map<UncountedReason, { reason: UncountedReason; records: number; documents: UncountedValues["documents"] }>();
+  for (const d of uncounted?.documents ?? []) {
+    const group = groups.get(d.reason) ?? { reason: d.reason, records: 0, documents: [] };
+    group.records += d.accepted_records;
+    group.documents.push(d);
+    groups.set(d.reason, group);
+  }
+  return [...groups.values()].sort((a, b) => a.reason.localeCompare(b.reason));
+}
+
+export { plural as pluralCount };
+
 export interface Recalculation {
   engagement_id: string;
-  gwp_set: string;
+  /** The set the numbers use: the one chosen in Methodology review (AR5 when none is confirmed). */
+  gwp_set: string | null;
+  /** The Methodology review row that drove the choice (null: the default). */
+  gwp_row?: string | null;
+  /** The set the refrigerant GWPs use: another one when a use note limits a set to refrigerants. */
+  gwp_refrigerant_set?: string | null;
+  gwp_refrigerant_row?: string | null;
+  /** Confirmed sets that drive nothing (embedded in third-party factors), as sentences. */
+  gwp_info?: string[];
+  gwp_horizon?: string;
+  /** What Results and the workpaper print: the set, and where it came from. */
+  gwp_label?: string;
+  gwp_source?: "methodology" | "default" | "settings";
+  /** Set when the Methodology choice cannot be calculated (e.g. a 500-year horizon); nothing is calculated then. */
+  gwp_blocked?: string | null;
   reporting_period: { start: string | null; end: string | null };
   tolerance_pct: number;
   /** Later categories (refrigerants, steam, heating) are missing from results computed before them. */
   categories: Record<Exclude<CategoryKey, LaterCategory>, RecalcCategory | null> &
     Partial<Record<LaterCategory, RecalcCategory | null>>;
-  scope_totals: Record<"scope1" | "scope2_location" | "scope2_market", { total_co2e: number } | null>;
+  /** Null when everything in the scope is locked; `excludes_locked` when it leaves some category out. */
+  scope_totals: Record<"scope1" | "scope2_location" | "scope2_market", { total_co2e: number; excludes_locked?: string[] } | null>;
+  /** The categories not in scope for this engagement (sorted); only when something is locked. */
+  locked_categories?: string[];
   comparisons: RecalcComparison[];
   needs_input: RecalcNeedsInput[];
   awaiting_review: RecalcAwaitingReview[];
@@ -229,6 +546,20 @@ export interface Recalculation {
   /** Category results to Scope 1, Scope 2 and inventory totals, then the final outputs.
    *  Absent from results computed before the roll-up; fall back to `comparisons`. */
   rollup?: Rollup;
+  /** Reported figures from accepted summary documents, by data point key (Verification results' Reported side). */
+  reported_sources?: Record<string, ReportedSource>;
+  /** Reported, never compared (Scope 3: it is not recalculated). */
+  reported_only?: (ReportedDocumentFigure & { key: string; excluded?: string | null })[];
+  /** Accepted values whose documents are not on a calculation line (Unassigned supporting evidence, or
+   *  moved off their line): counted nowhere until the document is placed. Absent from older results. */
+  uncounted_values?: UncountedValues;
+  /** Per-line calculations behind stationary, mobile and electricity. Absent from older results. */
+  calculation_lines?: CalculationLine[];
+  /** Decisions across lines: how many lines have them, those not applied (each with its line key), and orphaned ones. */
+  calculation_line_decisions?: { lines_with_decisions: number; not_applied: (DecisionEntry & { line_key: string })[]; orphaned: unknown[] };
+  /** Records on no calculation line, with why. */
+  calculation_unplaced?: CalcUnplaced[];
+  calculation_line_inputs?: CalcLineInputs;
 }
 
 /** A data quality signal for the reviewer (backend/app/services/data_quality_checks.py):
@@ -276,9 +607,12 @@ export type SourceStatus =
   | "awaiting_inputs"
   | "confirmed_absent"
   | "no_evidence"
-  | "not_built";
+  | "not_built"
+  /** The category is not enabled for this engagement (locked-categories.md): no numbers. */
+  | "locked";
 
-export type NodeStatus = "complete" | "partial" | "not_available";
+/** `locked`: made only of categories not in scope for this engagement (figures null). */
+export type NodeStatus = "complete" | "partial" | "not_available" | "locked";
 
 export type MissingReason =
   | "not_built"
@@ -290,7 +624,7 @@ export type MissingReason =
 
 /** The comparison statuses plus incomplete (a partial total: never within tolerance) and
  *  needs_unit (a per-gas row whose unit, t or t CO2e, is not set). */
-export type OutputStatus = ComparisonStatus | "incomplete" | "needs_unit";
+export type OutputStatus = ComparisonStatus | "incomplete" | "needs_unit" | "locked";
 
 export interface GasAmount {
   mass_t: number;
@@ -310,6 +644,8 @@ export interface RollupCategory {
   gaps: { gap: MissingReason; gases: GasGroup[]; affects_total: boolean }[];
   absent_reason: string | null;
   flags: string[];
+  /** Not in scope for this engagement (status "locked"). */
+  locked?: boolean;
   /** Fugitive refrigerants: each line split into the 7 gases, and what falls outside them. */
   gas_split?: Record<string, { groups: Partial<Record<GasGroup, GasAmount>>; flags: string[]; excluded: GasAmount }>;
   /** Fugitive refrigerants: gases outside the 7 (HFOs, ammonia, a blend's HCFC share), in no total. */
@@ -322,6 +658,8 @@ export interface RollupTerm {
   co2e_t: number | null;
   mass_t?: number | null;
   status: SourceStatus | NodeStatus;
+  /** Partial: the category keys this term leaves out because they are not in scope. */
+  excludes_locked?: string[];
 }
 
 export interface RollupMissing {
@@ -352,6 +690,10 @@ export interface RollupNode {
   basis?: "structural_zero";
   /** Not built, or no evidence: not available, added as 0 (every node but the biogenic memo). */
   counted_as_zero?: RollupMissing[];
+  /** Made only of categories not in scope: status "locked", co2e_t and gases null. */
+  locked?: boolean;
+  /** Partial: the category keys left out because they are not in scope (the figure is kept). */
+  excludes_locked?: string[];
 }
 
 export interface RollupFinalOutput {
@@ -364,6 +706,7 @@ export interface RollupFinalOutput {
   unit: "t CO2e" | "t" | null;
   reported: number | null;
   reported_unit: "t" | "t CO2e" | null;
+  reported_source?: ReportedSource;
   recalculated: number | null;
   difference: number | null;
   difference_pct: number | null;
@@ -379,6 +722,11 @@ export interface RollupFinalOutput {
   /** Per-gas rows: both measures, until the reported unit is known. */
   candidates?: { mass_t: number | null; co2e_t: number | null };
   unit_hint?: "t" | "t CO2e" | null;
+  /** Not in scope for this engagement: status and completeness "locked", the figures null. */
+  locked?: boolean;
+  /** Partial (completeness "partial"): the category keys left out; a judged status becomes incomplete with reason
+   *  "locked_categories_excluded". */
+  excludes_locked?: string[];
 }
 
 /** Steps 1a and 1b run side by side; Step 2 runs after both. The final outputs are a list,
@@ -390,6 +738,11 @@ export interface RollupStep {
   /** Steps that must finish first. */
   after: RollupStep["key"][];
   node_keys: string[];
+}
+
+/** The GWP set as Results and the workpaper name it (the server's wording, else the set alone). */
+export function gwpLabel(result: Pick<Recalculation, "gwp_set" | "gwp_label">): string {
+  return result.gwp_label ?? result.gwp_set ?? "not set";
 }
 
 export interface Rollup {
@@ -624,7 +977,7 @@ const DATA_POINT_TYPE: Record<string, string> = {
 function outcomeOf(c: RecalcComparison, result?: Recalculation): { outcome: CheckOutcome; reason: string } {
   const tolerance = c.tolerance_pct ?? 5;
   if (c.status === "not_in_scope") {
-    return { outcome: "out_of_scope", reason: "Not in scope for this engagement (set in Setup)." };
+    return { outcome: "out_of_scope", reason: "Not in scope for this engagement (set in Engagement setup)." };
   }
   if (c.status === "not_recalculated") {
     return {
@@ -854,7 +1207,7 @@ export function recalculationMateriality(result: Recalculation): MaterialityFigu
     uncorrected,
     note:
       `Misstatement is the difference between reported and recalculated Scope 1 and Scope 2 (location-based) ` +
-      `totals, from ${documentsBasis(result)}, at ${result.gwp_set} GWPs. ` +
+      `totals, from ${documentsBasis(result)}, GWP set ${gwpLabel(result)}. ` +
       (open
         ? `${open} item(s) still need an input or a review, so the conclusion stays provisional.`
         : allReported
@@ -875,6 +1228,11 @@ const TYPE_LABEL: Record<string, string> = {
 
 function awaitingFor(result: Recalculation, typeId: string): string[] {
   return result.awaiting_review.filter((a) => a.canonical_type_id === typeId).map((a) => a.record);
+}
+
+/** The documents with records of this type awaiting review, once each. */
+function awaitingDocuments(result: Recalculation, typeId: string): string[] {
+  return [...new Set(result.awaiting_review.filter((a) => a.canonical_type_id === typeId).map((a) => a.document_id))];
 }
 
 function listed(items: string[], max = 3): string {
@@ -916,6 +1274,48 @@ export const METHOD_CHECK_RULE_IDS: readonly string[] = [
   "COV-DECISIONS",
 ];
 
+interface ScopeKey {
+  /** The data point's key in Setup's in-scope list. */
+  dataPoint: string;
+  /** The roll-up source, where the reviewer can confirm the company has none. */
+  source: RollupSourceKey;
+}
+const STATIONARY_SCOPE: ScopeKey = { dataPoint: "stationary_combustion_total", source: "stationary_combustion" };
+const MOBILE_SCOPE: ScopeKey = { dataPoint: "mobile_combustion_total", source: "mobile_combustion" };
+const ELECTRICITY_SCOPE: ScopeKey = { dataPoint: "purchased_electricity_total", source: "purchased_electricity" };
+const REFRIGERANT_SCOPE: ScopeKey = { dataPoint: "fugitive_total", source: "fugitive_refrigerants" };
+
+/**
+ * A rule with nothing counted for it (no reviewed record, none awaiting review, no choice open).
+ * It is not applicable only when Setup takes the data point out of scope or the reviewer
+ * confirmed the company has none. Otherwise the evidence is missing: either no documents at all,
+ * or every record was left out of the numbers (and the reason is said).
+ */
+function nothingCounted(
+  result: Recalculation,
+  scope: ScopeKey,
+  noun: string,
+  leftOut: { reason?: ExcludedReason }[]
+): Pick<CoverageRule, "status" | "reason" | "missingBecause"> {
+  if (result.comparisons.some((c) => c.key === scope.dataPoint && c.status === "not_in_scope")) {
+    return { status: "not_applicable", reason: "Engagement setup marks this data point as not in scope for the engagement." };
+  }
+  const absent = result.rollup?.categories?.[scope.source];
+  if (absent?.status === "confirmed_absent") {
+    return {
+      status: "not_applicable",
+      reason: `The reviewer confirmed the company has none${absent.absent_reason ? `: ${absent.absent_reason}` : "."}`,
+    };
+  }
+  return {
+    status: "inputs_missing",
+    missingBecause: "no_evidence",
+    reason: leftOut.length
+      ? `Every ${noun} record is left out (${describeLeftOut(leftOut)}), so none are counted.`
+      : `No documents for ${noun} yet.`,
+  };
+}
+
 /**
  * What the recalculation could and could not check, from its own result: which inputs
  * are present, which are missing and why. Nothing here is a guess about rules that did
@@ -934,15 +1334,23 @@ export function coverageFromRecalculation(result: Recalculation): CoverageRule[]
   ) => {
     const waiting = awaitingFor(result, typeId);
     const choices = result.needs_input.filter(
-      (n) => n.key.startsWith(`${kind}:`) || (kind === "mobile" && (n.kind === "mobile" || n.kind === "vehicle_group"))
+      (n) => (n.key ?? "").startsWith(`${kind}:`) || (kind === "mobile" && (n.kind === "mobile" || n.kind === "vehicle_group"))
     );
     if (waiting.length || choices.length) {
       const parts = [
         category ? `Recalculated so far: ${category.lines.map((l) => l.key).join(", ")}` : "",
-        waiting.length ? `${waiting.length} record(s) awaiting review (${listed(waiting)})` : "",
+        waiting.length ? `${count(waiting.length, "record")} awaiting review (${listed(waiting)})` : "",
         choices.length ? choices.map((c) => c.message).join(" ") : "",
       ].filter(Boolean);
-      rules.push({ ruleId, assertion, appliesTo, status: "inputs_missing", reason: parts.join(". ") });
+      rules.push({
+        ruleId,
+        assertion,
+        appliesTo,
+        status: "inputs_missing",
+        reason: parts.join(". "),
+        missingBecause: waiting.length ? "awaiting_review" : "needs_input",
+        awaitingDocumentIds: awaitingDocuments(result, typeId),
+      });
     } else if (category) {
       const docs = (category.details.inputs ?? []).reduce((n, i) => n + i.documents.length, 0);
       const vehicles = category.flags.includes("ch4_n2o_need_vehicle_groups")
@@ -953,7 +1361,7 @@ export function coverageFromRecalculation(result: Recalculation): CoverageRule[]
         assertion,
         appliesTo,
         status: "inputs_present",
-        reason: `${category.lines.map((l) => l.key).join(", ")} from ${docs} reviewed record(s).${vehicles}`,
+        reason: `${category.lines.map((l) => l.key).join(", ")} from ${count(docs, "reviewed record")}.${vehicles}`,
       });
     } else {
       const leftOut = (result.excluded ?? []).filter((e) => e.canonical_type_id === typeId);
@@ -961,10 +1369,7 @@ export function coverageFromRecalculation(result: Recalculation): CoverageRule[]
         ruleId,
         assertion,
         appliesTo,
-        status: "not_applicable",
-        reason: leftOut.length
-          ? `Every reviewed ${TYPE_LABEL[typeId]} record is left out (${describeLeftOut(leftOut)}), so none are counted.`
-          : `No reviewed ${TYPE_LABEL[typeId]} documents in this engagement.`,
+        ...nothingCounted(result, kind === "stationary" ? STATIONARY_SCOPE : MOBILE_SCOPE, TYPE_LABEL[typeId], leftOut),
       });
     }
   };
@@ -996,9 +1401,11 @@ export function coverageFromRecalculation(result: Recalculation): CoverageRule[]
       assertion: "Purchased electricity is recalculated with each facility's eGRID subregion factor (EPA Hub Table 6)",
       appliesTo: elecAppliesTo,
       status: "inputs_missing",
+      missingBecause: elecWaiting.length ? "awaiting_review" : "needs_input",
+      awaitingDocumentIds: awaitingDocuments(result, "CT-S2-ELEC"),
       reason: [
-        regions.length ? `Grid region not chosen for ${listed(regions.map((r) => r.key))}` : "",
-        elecWaiting.length ? `${elecWaiting.length} bill(s) awaiting review (${listed(elecWaiting)})` : "",
+        regions.length ? `Grid region not chosen for ${listed(regions.map((r) => r.key ?? ""))}` : "",
+        elecWaiting.length ? `${count(elecWaiting.length, "bill")} awaiting review (${listed(elecWaiting)})` : "",
       ].filter(Boolean).join(". "),
     });
   } else if (location) {
@@ -1014,8 +1421,12 @@ export function coverageFromRecalculation(result: Recalculation): CoverageRule[]
       ruleId: "COV-S2-LOCATION",
       assertion: "Purchased electricity is recalculated with each facility's eGRID subregion factor (EPA Hub Table 6)",
       appliesTo: elecAppliesTo,
-      status: "not_applicable",
-      reason: "No reviewed electricity bills in this engagement.",
+      ...nothingCounted(
+        result,
+        ELECTRICITY_SCOPE,
+        TYPE_LABEL["CT-S2-ELEC"],
+        (result.excluded ?? []).filter((e) => e.canonical_type_id === "CT-S2-ELEC")
+      ),
     });
   }
 
@@ -1069,9 +1480,9 @@ export function coverageFromRecalculation(result: Recalculation): CoverageRule[]
       result.reporting_period.start && result.reporting_period.end
         ? `${result.reporting_period.start} to ${result.reporting_period.end}.` +
           (excluded.length
-            ? ` ${excluded.length} record(s) fall entirely outside it and are not counted: ${listed(excluded.map((e) => `${e.record} (${e.period})`))}.`
+            ? ` ${count(excluded.length, "record")} ${excluded.length === 1 ? "falls" : "fall"} entirely outside it and ${excluded.length === 1 ? "is" : "are"} not counted: ${listed(excluded.map((e) => `${e.record} (${e.period})`))}.`
             : "")
-        : "Set the reporting period in Setup; until then bills are counted in full.",
+        : "Set the reporting period in Engagement setup; until then bills are counted in full.",
   });
 
   rules.push({
@@ -1079,7 +1490,7 @@ export function coverageFromRecalculation(result: Recalculation): CoverageRule[]
     assertion: "CH4, N2O and other gases are converted to CO2e on one documented GWP basis",
     appliesTo: ["All CO2e data points"],
     status: "inputs_present",
-    reason: `${result.gwp_set} (${result.gwp_set === "AR5" ? "EPA Hub Table 11" : "IPCC AR6"}).`,
+    reason: `${gwpLabel(result)}.`,
   });
 
   rules.push(refrigerantRule(result));
@@ -1087,7 +1498,7 @@ export function coverageFromRecalculation(result: Recalculation): CoverageRule[]
   for (const item of result.not_recalculated) {
     rules.push({
       ruleId: `COV-NOT-${item.replace(/\W+/g, "-").toUpperCase()}`,
-      assertion: `${item} are recalculated`,
+      assertion: `Recalculating ${item}`,
       appliesTo: [item],
       status: "out_of_scope",
       reason: "Not built yet.",
@@ -1107,7 +1518,7 @@ function refrigerantRule(result: Recalculation): CoverageRule {
   const category = result.categories.fugitive_refrigerants ?? null;
   const waiting = awaitingFor(result, "CT-S1-REFRSVC");
   const gwps = result.needs_input.filter((n) => n.kind === "refrigerant_gwp");
-  const amounts = result.needs_input.filter((n) => n.kind === "quantity" && /refrigerant|equipment_capacity/.test(n.key));
+  const amounts = result.needs_input.filter((n) => n.kind === "quantity" && /refrigerant|equipment_capacity/.test(n.key ?? ""));
   const hcfcs = (result.excluded ?? []).filter((e) => reasonOf(e) === "montreal_protocol_gas");
   const hcfcNote = hcfcs.length
     ? ` ${hcfcs.length} record(s) of CFCs or HCFCs (${listed(hcfcs.map((e) => e.gas ?? e.record))}) are listed but not counted in Scope 1.`
@@ -1116,10 +1527,12 @@ function refrigerantRule(result: Recalculation): CoverageRule {
     return {
       ...base,
       status: "inputs_missing",
+      missingBecause: waiting.length ? "awaiting_review" : "needs_input",
+      awaitingDocumentIds: awaitingDocuments(result, "CT-S1-REFRSVC"),
       reason: [
         category ? `Recalculated so far: ${category.lines.map((l) => l.key).join(", ")}` : "",
-        waiting.length ? `${waiting.length} record(s) awaiting review (${listed(waiting)})` : "",
-        gwps.length ? `GWP needed for ${listed(gwps.map((g) => g.key))} (not in the EPA Hub)` : "",
+        waiting.length ? `${count(waiting.length, "record")} awaiting review (${listed(waiting)})` : "",
+        gwps.length ? `GWP needed for ${listed(gwps.map((g) => g.key ?? ""))} (not in the EPA Hub)` : "",
         amounts.length ? amounts.map((a) => a.message).join(" ") : "",
       ].filter(Boolean).join(". ") + "." + hcfcNote,
     };
@@ -1135,11 +1548,6 @@ function refrigerantRule(result: Recalculation): CoverageRule {
   const leftOut = (result.excluded ?? []).filter(
     (e) => e.canonical_type_id === "CT-S1-REFRSVC" && reasonOf(e) !== "montreal_protocol_gas"
   );
-  return {
-    ...base,
-    status: "not_applicable",
-    reason: leftOut.length
-      ? `Every reviewed refrigerant record is left out (${describeLeftOut(leftOut)}), so none are counted.${hcfcNote}`
-      : `No reviewed refrigerant service records in this engagement.${hcfcNote}`,
-  };
+  const nothing = nothingCounted(result, REFRIGERANT_SCOPE, "refrigerant", leftOut);
+  return { ...base, ...nothing, reason: `${nothing.reason}${hcfcNote}` };
 }

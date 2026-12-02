@@ -18,3 +18,12 @@ class Document(BaseModel):
     # Owning organization (SEC-001). None = recorded before org scoping; only a
     # provider_admin can see such records until they are claimed (cli claim-s1-data).
     org_id: str | None = None
+    # The batch it was uploaded in (migration 0019), when it was uploaded as one of several files.
+    batch_id: str | None = None
+    # A random id the browser makes once per file and sends on every attempt to upload it, so a retry
+    # after a dropped connection finds this document instead of storing a second copy. None = an
+    # older client (or a document made some other way).
+    client_upload_id: str | None = None
+    # BE-8: the file came through the client portal (a client user uploaded it), not from the audit team.
+    # Set by the server from the signed-in user's role, never from a request field.
+    uploaded_by_client: bool = False

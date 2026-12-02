@@ -1,7 +1,9 @@
 """MVP-86 (DB-010): evidence requests change only through these actions, which check the
 request's state, number sent requests and record who acted.
 
-* POST  /v1/engagements/{id}/requests                    raise a request (201)
+* POST  /v1/engagements/{id}/requests                    raise a request (201), optionally under a ``category`` (BE-5); a Methodology row ("Mark for client
+                                                         follow-up") has at most one open request: asking again answers
+                                                         the open one (200), never a second
 * PATCH /v1/engagements/{id}/requests/{ask_id}           change its text while not yet sent
 * POST  /v1/engagements/{id}/requests/send               send asks together as one numbered request
 * POST  /v1/engagements/{id}/requests/{ask_id}/resolve
@@ -22,21 +24,25 @@ state, the numbers, the history or who raised a request.
 No ``from __future__ import annotations``: FastAPI resolves these at runtime.
 """
 
+import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, Request, Response
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StrictInt, StringConstraints, field_validator
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from backend.app.api.engagements import require_open_engagement
+from backend.app.api.request_categories import valid_category
 from backend.app.api.s1_access import s1_writer
 from backend.app.core.auth import CurrentUser
-from backend.app.core.db import get_db_session
-from backend.app.services import request_service, workpaper_item_service
+from backend.app.core.db import get_db_session, get_sessionmaker_dependency
+from backend.app.services import methodology_review, request_service, workpaper_item_service
+from backend.app.services import request_notification_service as notifications
 from backend.app.services.audit_log import write_audit_event
+from backend.app.services.otp_delivery import TaskEmailSender, get_task_email_sender
 from backend.app.services.request_service import RequestConflict, RequestInvalid
 from backend.app.services.workpaper_item_service import ITEM_KEY, MAX_PAYLOAD_BYTES
 
@@ -54,7 +60,9 @@ def _item_key(value: str) -> str:
 
 AskId = Annotated[str, AfterValidator(_item_key)]
 RequestType = Literal["missing_document", "replace_document", "missing_data", "clarify", "confirm_or_restate"]
-AskOrigin = Literal["workspace_document", "review_value", "expected_item", "data_point"]
+# ``requests_tab``: a free-text request raised from the Requests tab itself, with no document or value behind it.
+AskOrigin = Literal["workspace_document", "review_value", "expected_item", "data_point", "methodology_row",
+                    "requests_tab"]
 # Text a person writes: surrounding spaces removed; the required ones must not be blank.
 WhatIsNeeded = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
 ItemLabel = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
@@ -85,6 +93,11 @@ class RequestCreate(_Body):
     whatIsNeeded: WhatIsNeeded
     source: AskSourceIn
     linkedFromAskId: AskId | None = None
+    # The node of the Requests tree to file it under (validated against the tree); none: its default, worked out when read.
+    category: str | None = None  # checked by ``valid_category`` (422 ``invalid_category``), not by the schema
+    # BE-10: team users the request is assigned to, and Setup client contacts it is tagged to (both optional).
+    assignees: list[Annotated[str, StringConstraints(max_length=64)]] | None = Field(default=None, max_length=200)
+    client_contacts: list[Annotated[str, StringConstraints(max_length=200)]] | None = Field(default=None, max_length=200)
 
 
 class RequestEdit(_Body):
@@ -187,14 +200,109 @@ async def _audit(
     )
 
 
+_METHODOLOGY_OPEN = (request_service.NOT_YET_SENT, request_service.REQUESTED)
+_ASK_METH_PREFIX = "ASK-METH-"  # request ids the server makes for a Methodology follow-up; a client may not send one
+_UNSAFE_KEY = re.compile(r"[^A-Za-z0-9:._-]")
+
+
+async def _methodology_follow_up(
+    db: AsyncSession, request: Request, response: Response, user: CurrentUser, engagement: dict[str, Any],
+    body: RequestCreate,
+) -> dict[str, Any]:
+    """"Mark for client follow-up" on a Methodology row: one open request per row. The request's id is made from
+    the row's id (the one in the body is not used), so two clicks, two tabs or a retry meet on the same key and the
+    second gets the first's request back (200) instead of a second one. A request that was resolved or withdrawn
+    is closed: asking again starts a new one under the next key. A key held by another row's request (``foo``'s
+    second is ``ASK-METH-foo-2``, the same as the first of a row called ``foo-2``) is skipped, never shared."""
+
+    field_id = (body.source.fieldKey or "").strip()
+    if not ITEM_KEY.match(field_id):
+        raise HTTPException(status_code=422, detail="Choose a Methodology row to follow up on.")
+    if methodology_review.catalog_field(field_id) is None:
+        # Not one of the fixed rows: it must be a row stored on THIS engagement and not removed (an entity, a factor
+        # source or a GWP set that was added by the reviewer or found by Claude).
+        stored = (await workpaper_item_service.get_items(db, engagement["id"], methodology_review.KIND, [field_id])
+                  if methodology_review.row_field(field_id) is not None else [])
+        if not stored or stored[0]["payload"].get("removed"):
+            raise HTTPException(status_code=404, detail="That Methodology row is not on this engagement.")
+    base = _ASK_METH_PREFIX + _UNSAFE_KEY.sub("_", field_id)[:150]
+    for number in range(1, 200):
+        key = base if number == 1 else f"{base}-{number}"
+        for _ in range(2):  # the second pass reads a row another request put under this key a moment ago
+            rows = await workpaper_item_service.get_items(db, engagement["id"], KIND, [key])
+            if rows:
+                held_by = rows[0]["payload"].get("source") or {}
+                if held_by.get("origin") != "methodology_row" or (held_by.get("fieldKey") or "").strip() != field_id:
+                    break  # another row's request holds this key (row "foo-2"'s first is "foo"'s second): next key
+                if rows[0]["payload"].get("state") in _METHODOLOGY_OPEN:
+                    response.status_code = 200
+                    return await _honour_category(db, request, user, engagement, key, body.category)
+                break  # closed: the next key
+            ask = request_service.new_ask(key, body.model_dump(), request_service.actor_of(user), _now())
+            row = await workpaper_item_service.insert_item(
+                db, org_id=engagement["org_id"], engagement_id=engagement["id"], kind=KIND, item_key=key,
+                payload=ask, user_id=user.id)
+            if row is not None:
+                await _audit(db, request, user, engagement, "request_created", {
+                    "ask_id": key, "type": body.type, "origin": body.source.origin, "follow_up_of": None,
+                    **({"category": body.category} if body.category else {})})
+                return row["payload"]
+    raise HTTPException(status_code=409, detail="This row has too many earlier requests to start another.")
+
+
+async def _honour_category(db: AsyncSession, request: Request, user: CurrentUser, engagement: dict[str, Any],
+                           key: str, category: str | None) -> dict[str, Any]:
+    """The open request a repeated follow-up answers with. A ``category`` in the repeat is honoured: the request is filed
+    there (audited as a move), never silently ignored."""
+
+    rows = await workpaper_item_service.get_items(db, engagement["id"], KIND, [key], for_update=True)
+    ask = rows[0]["payload"]
+    if category is None or ask.get("category") == category:
+        return ask
+    moved = {**ask, "category": category}
+    if workpaper_item_service.payload_size(moved) > MAX_PAYLOAD_BYTES:
+        raise HTTPException(status_code=422, detail="request_too_large")
+    row = await workpaper_item_service.update_payload(db, engagement["id"], KIND, key, moved, user.id)
+    await _audit(db, request, user, engagement, "request_moved", {
+        "ask_id": key, "from": ask.get("category"), "to": category, "request_number": request_service.request_number(ask)})
+    return row["payload"]
+
+
+async def _tell_assignees(db: AsyncSession, engagement: dict[str, Any], ask: dict[str, Any], user: CurrentUser,
+                          background: BackgroundTasks, sessions: async_sessionmaker[AsyncSession],
+                          send_email: TaskEmailSender) -> None:
+    """BE-10: a request created with assignees tells each of them (never the person who made it)."""
+
+    emails = await notifications.notify_assigned(db, engagement, ask, notifications.assignees_of(ask), user)
+    notifications.schedule_emails(background, sessions, send_email, engagement["org_id"], emails)
+
+
 @router.post("/engagements/{engagement_id}/requests", status_code=201, response_model=dict[str, Any])
 async def create_request(
     body: RequestCreate,
     request: Request,
+    response: Response,
+    background: BackgroundTasks,
     user: CurrentUser = Depends(s1_writer),
     engagement: dict[str, Any] = Depends(require_open_engagement),
     db: AsyncSession = Depends(get_db_session, scope="function"),
+    sessions: async_sessionmaker[AsyncSession] = Depends(get_sessionmaker_dependency),
+    send_email: TaskEmailSender = Depends(get_task_email_sender),
 ) -> dict[str, Any]:
+    if body.category is not None:
+        valid_category(engagement, body.category)
+    try:
+        people = await notifications.validate_people(db, engagement, body.assignees, body.client_contacts)
+    except notifications.NotificationError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.code) from exc
+    body = body.model_copy(update={"assignees": people[0], "client_contacts": people[1]})
+    if body.source.origin == "methodology_row":
+        made = await _methodology_follow_up(db, request, response, user, engagement, body)
+        if response.status_code != 200:  # a new request (200: the open one, whose people are not touched)
+            await _tell_assignees(db, engagement, made, user, background, sessions, send_email)
+        return made
+    if body.id.startswith(_ASK_METH_PREFIX):  # the server's own keys: a client id here could take a row's key
+        raise HTTPException(status_code=422, detail="reserved_request_id")
     if body.linkedFromAskId is not None:
         rows = await workpaper_item_service.get_items(db, engagement["id"], KIND, [body.linkedFromAskId])
         with _rules():
@@ -216,7 +324,9 @@ async def create_request(
         "type": body.type,
         "origin": body.source.origin,
         "follow_up_of": body.linkedFromAskId,
+        **({"category": body.category} if body.category else {}),  # the node it was filed under, when one was given
     })
+    await _tell_assignees(db, engagement, row["payload"], user, background, sessions, send_email)
     return row["payload"]
 
 
@@ -224,9 +334,12 @@ async def create_request(
 async def send_requests(
     body: RequestSend,
     request: Request,
+    background: BackgroundTasks,
     user: CurrentUser = Depends(s1_writer),
     engagement: dict[str, Any] = Depends(require_open_engagement),
     db: AsyncSession = Depends(get_db_session, scope="function"),
+    sessions: async_sessionmaker[AsyncSession] = Depends(get_sessionmaker_dependency),
+    send_email: TaskEmailSender = Depends(get_task_email_sender),
 ) -> SentRequest:
     # The numbering lock first, then the rows in key order: see lock_request_numbers.
     await workpaper_item_service.lock_request_numbers(db, engagement["id"])
@@ -255,6 +368,9 @@ async def send_requests(
         "ask_ids": body.askIds,
         "count": len(body.askIds),
     })
+    # BE-10: each tagged contact with portal access is told, one email however many requests.
+    emails = await notifications.notify_sent(db, engagement, asks)
+    notifications.schedule_emails(background, sessions, send_email, engagement["org_id"], emails)
     return SentRequest(requestNumber=number, sentAt=request_service.stamp(now), askIds=body.askIds, asks=asks)
 
 

@@ -51,15 +51,19 @@ function renderReview(documentId: string, valueId?: string) {
   return { live, card, chip, lines, filters, addToRequests };
 }
 
+// These render the real app or a whole screen: about 1-2 s alone, but over the 5 s default when the
+// full suite runs on a loaded machine. A longer limit for this file only; a hang still fails.
+vi.setConfig({ testTimeout: 30_000 });
+
 describe("extraction review: a value added to requests", () => {
   it("says the request is not sent until it is, then that the client was asked", () => {
-    const view = renderReview("DOC-tualatin-elec-jan");
+    const view = renderReview("DOC-modesto-elec-nov");
     view.addToRequests();
 
     // Only the label changes: the value is in the "requested" state, its ask not yet sent.
     const ask = view.live.store!.asks[0];
     expect(ask.state).toBe("not_yet_sent");
-    const reading = view.live.values.filter((v) => v.documentId === "DOC-tualatin-elec-jan");
+    const reading = view.live.values.filter((v) => v.documentId === "DOC-modesto-elec-nov");
     expect(reading.map((v) => v.reviewState)).toEqual(["requested", "requested"]);
     expect(reading[0].record.at(-1)).toMatchObject({ actor: "Thanishque", action: "added to requests", askId: ask.id });
 
@@ -67,7 +71,7 @@ describe("extraction review: a value added to requests", () => {
     expect(view.chip()).toBe("Request not sent");
     expect(view.lines()).toContain("Thanishque · added to requests");
     expect(view.card().textContent).not.toMatch(/requested from client|Requested/);
-    expect(view.filters().at(-1)).toMatch(/^1Requests$/);
+    expect(view.filters().at(-2)).toMatch(/^1Requests$/);
 
     act(() => {
       view.live.store!.sendAsks([ask.id]);
@@ -87,12 +91,12 @@ describe("extraction review: a value added to requests", () => {
       "Thanishque · requested from client",
       "M. Osei · Request 1 resolved", // who the requests store records as resolving it
     ]);
-    expect(within(view.card()).getAllByRole("button").map((b) => b.textContent)).toEqual(["Accept", "Correct", "Request"]);
-    expect(view.filters().at(-1)).toMatch(/^0Requests$/);
+    expect(within(view.card()).getAllByRole("button").map((b) => b.textContent)).toEqual(["Accept", "Correct", "Request", "Reject"]);
+    expect(view.filters().at(-2)).toMatch(/^0Requests$/);
   });
 
   it("says a request withdrawn before it was sent never reached the client", () => {
-    const view = renderReview("DOC-tualatin-elec-jan");
+    const view = renderReview("DOC-modesto-elec-nov");
     view.addToRequests();
     const ask = view.live.store!.asks[0];
 
@@ -108,11 +112,11 @@ describe("extraction review: a value added to requests", () => {
     ]);
     expect(view.card().textContent).toContain("found on the next bill");
     expect(view.card().textContent).not.toContain("requested from client");
-    expect(within(view.card()).getAllByRole("button").map((b) => b.textContent)).toEqual(["Accept", "Correct", "Request"]);
+    expect(within(view.card()).getAllByRole("button").map((b) => b.textContent)).toEqual(["Accept", "Correct", "Request", "Reject"]);
   });
 
   it("follows the latest request raised from the card", () => {
-    const view = renderReview("DOC-tualatin-elec-jan");
+    const view = renderReview("DOC-modesto-elec-nov");
     view.addToRequests();
     const first = view.live.store!.asks[0];
     act(() => {

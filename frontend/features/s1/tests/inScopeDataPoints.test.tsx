@@ -2,6 +2,12 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
+// The card ships behind SHOW_SETUP_DATA_POINTS; this test covers it, so it forces the card on.
+vi.mock("../constants/features", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../constants/features")>()),
+  SHOW_SETUP_DATA_POINTS: true,
+}));
+
 import {
   coverageFromRecalculation,
   inScopeFieldsFrom,
@@ -43,7 +49,7 @@ describe("in-scope data points", () => {
     expect(screen.getByRole("columnheader", { name: "Workbook row" })).toBeTruthy();
     const row = screen.getByText("Indirect emissions from purchased steam").closest("tr")!;
     expect(within(row).getByText("Not recalculated yet")).toBeTruthy();
-    fireEvent.click(within(row).getByRole("checkbox"));
+    fireEvent.click(within(row).getByRole("switch"));
     expect(onInScopeChange.mock.calls[0][0].filter((f: { inScope: boolean }) => !f.inScope)
       .map((f: { methodologyFieldId: string }) => f.methodologyFieldId)).toEqual(["purchased_steam_total"]);
   });
@@ -56,7 +62,7 @@ describe("in-scope data points", () => {
     };
     const row = recalculationRows(scoped).find((r) => r.methodologyFieldId === "scope2_location_total")!;
     expect(row.checkOutcome).toBe("out_of_scope");
-    expect(row.checkReason).toBe("Not in scope for this engagement (set in Setup).");
+    expect(row.checkReason).toBe("Not in scope for this engagement (set in Engagement setup).");
     const scope1 = base.comparisons.find((c) => c.key === "scope1_total")!;
     expect(recalculationMateriality(scoped).total).toBeCloseTo(scope1.reported ?? 0, 4);
     const reported = coverageFromRecalculation(scoped).find((r) => r.ruleId === "COV-REPORTED")!;

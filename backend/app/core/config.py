@@ -16,7 +16,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 Environment = Literal["local", "test", "staging", "prod"]
 # Who serves Claude: the Anthropic API (ANTHROPIC_API_KEY) or Amazon Bedrock (the
-# instance role, no key). See backend/app/adapters/llm/claude.py.
+# instance role, no key). See backend/app/adapters/llm/.
 AiProvider = Literal["anthropic", "bedrock"]
 AiEffort = Literal["low", "medium", "high"]
 
@@ -70,14 +70,33 @@ class Settings(BaseSettings):
     s1_reader_max_run_seconds: int = Field(default=900, ge=60, le=7200)
     s1_reader_shutdown_grace_seconds: int = Field(default=45, ge=0, le=300)
 
+    # Page chunks (queued mode only). A PDF with more than S1_CHUNK_THRESHOLD_PAGES pages is read
+    # in chunks of S1_CHUNK_PAGES pages, each its own job on the queue; a chunk that fails is
+    # retried up to S1_CHUNK_MAX_ATTEMPTS times. A document longer than S1_MAX_DOCUMENT_PAGES
+    # is not read (the run is partial, halt document_too_long). The 50-page OCR cap applies per chunk.
+    s1_chunk_threshold_pages: int = Field(default=20, ge=1, le=1000)
+    s1_chunk_pages: int = Field(default=10, ge=1, le=100)
+    s1_chunk_max_attempts: int = Field(default=3, ge=1, le=10)
+    s1_max_document_pages: int = Field(default=500, ge=1, le=5000)
+
     # Largest S1 document upload, in MB (INFRA-007). deploy/Caddyfile allows the same
     # size on the upload route only (+1 MB for the multipart envelope); the frontend
     # mirrors it in features/s1/constants/uploads.ts.
     max_upload_mb: int = Field(default=25, ge=1, le=200)
+    # The most one kept copy of an engagement's Excel workpaper may hold (workpaper_copies). A workpaper
+    # over it is not downloaded, because every download keeps the exact file; a 1,000-document one is a few MB.
+    workpaper_copy_max_mb: int = Field(default=50, ge=1, le=200)
 
     # Per-session limit for GET /api/v1/auth/me (AUTH-007): called on every page
     # render, so it is kept out of the brute-force bucket below.
     session_rate_limit: str = "600/minute"
+
+    # Task limits, counted from the database in the last hour (so every process shares them):
+    # tasks one person may create; task emails one person may send to one assignee; task completions
+    # and cancellations one person may make.
+    task_create_per_hour: int = Field(default=60, ge=1)
+    task_per_assignee_per_hour: int = Field(default=20, ge=1)
+    task_action_per_hour: int = Field(default=120, ge=1)
 
     # Per-IP limit shared by all /api/v1/auth/* endpoints except /me.
     auth_rate_limit: str = "100/5 minutes"
@@ -90,17 +109,54 @@ class Settings(BaseSettings):
     # Only for AI_PROVIDER=anthropic. Bedrock signs with the instance role instead.
     anthropic_api_key: SecretStr | None = None
     # Claude API model id. On Bedrock the adapter adds the "anthropic." prefix. A model the
-    # adapter has no price for is refused (claude.py PRICES), so a switch forces a price check.
+    # adapter has no price for is refused (adapters/llm/pricing.py), so a switch forces a price check.
     ai_model: str = "claude-sonnet-5-5"
+    # Only for AI_PROVIDER=bedrock: the full Bedrock model id, sent as given. Unset, the
+    # adapter sends "anthropic." + AI_MODEL. Prices still come from AI_MODEL.
+    ai_bedrock_model_id: str | None = None
     ai_effort: AiEffort = "low"
-    # Per-organization monthly spend cap in USD, checked by the usage ledger (later PR).
+    # Automatic methodology read (services/auto_read.py): seconds with no new summary document of an
+    # engagement before Sustentra's AI reads them (one read for a batch of uploads).
+    ai_auto_read_debounce_seconds: float = Field(default=30.0, ge=0, le=600)
+    # Per-organization monthly spend cap in USD, checked against the usage ledger (ai_usage) before each call.
     # The Anthropic Console spend limit is the hard ceiling across all organizations.
     ai_monthly_cap_usd: float = Field(default=25.0, ge=0)
+    # Claude routing (services/ai_routing.py): a document the rule classifier places confidently
+    # is also shown to Claude, which may only add the warning ai_type_disagrees, never change the
+    # type. Off by default; it costs a call per part read (one for most documents). Needs AI_SUGGESTIONS_ENABLED.
+    s1_ai_routing_shadow: bool = False
+    # Whole-document reads (services/document_parts.py, MVP-237): every AI read (type, values, facility,
+    # methodology) cuts the whole document into parts of at most AI_PART_TOKENS input tokens (the prompt and the
+    # reply included) and reads every part; the monthly limit is checked before each one. The values read also
+    # keeps a part to at most AI_WINDOW_PAGES pages, so each call looks at a few pages closely. A queued read
+    # stops at 80% of S1_READER_MAX_RUN_SECONDS and says which pages it did not read. Needs AI_SUGGESTIONS_ENABLED.
+    ai_part_tokens: int = Field(default=40_000, ge=4_000, le=150_000)
+    ai_window_pages: int = Field(default=5, ge=1, le=20)
+    # Inline mode (S1_PROCESSING=inline) reads inside the upload request: no part starts after this many seconds.
+    ai_inline_budget_seconds: int = Field(default=60, ge=10, le=600)
 
     @field_validator("allowed_origins_csv", "ai_model")
     @classmethod
     def _strip(cls, value: str) -> str:
         return value.strip()
+
+    @field_validator("s1_ai_routing_shadow", mode="before")
+    @classmethod
+    def _unreadable_shadow_switch_is_off(cls, value: object) -> object:
+        """A blank or unreadable S1_AI_ROUTING_SHADOW leaves the double-check off; it must not stop the app."""
+
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, str) and value.strip().lower() in {"1", "true", "yes", "on", "t", "y"}:
+            return True
+        return False
+
+    @field_validator("ai_bedrock_model_id", mode="before")
+    @classmethod
+    def _blank_bedrock_id_is_unset(cls, value: object) -> object:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value.strip() if isinstance(value, str) else value
 
     @field_validator("anthropic_api_key", mode="before")
     @classmethod
@@ -124,6 +180,10 @@ class Settings(BaseSettings):
         if self.s1_reader_heartbeat_seconds * 3 > self.s1_reader_lease_seconds:
             raise ValueError("S1_READER_HEARTBEAT_SECONDS must be at most a third of S1_READER_LEASE_SECONDS.")
         return self
+
+    @property
+    def workpaper_copy_max_bytes(self) -> int:
+        return self.workpaper_copy_max_mb * 1024 * 1024
 
     @property
     def max_upload_bytes(self) -> int:

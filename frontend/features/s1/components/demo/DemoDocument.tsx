@@ -3,8 +3,11 @@
 import { Highlighter, X } from "lucide-react";
 import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
 
+import { GAS_METERS } from "../../fixtures/ai/claudeReadings";
+import { reportedTotal, scope2LocationWorkbookRows } from "../../fixtures/verification/resultsDataset";
 import type { EngagementConfig } from "../../types";
 import type { ReviewValue, ScopePlacement } from "../../types/review";
+import { Dropdown } from "../Dropdown";
 
 /** A figure the reviewer highlighted on the page, to add (or fill in) as a value. */
 export interface HighlightEntry {
@@ -129,14 +132,16 @@ export function DemoDocument({
               setTarget(null);
             }}
           >
-            <Highlighter aria-hidden /> {picking ? "Done highlighting" : "Highlight a figure"}
+            <Highlighter aria-hidden /> {picking ? "Done extracting" : "Extract"}
           </button>
         ) : null}
       </div>
       )}
       {ctx.picking && !target ? (
         <div className="s1-dd-pickhint" role="status">
-          Click any figure the reading missed to add it as a value. Press Esc when you are done.
+          <Highlighter aria-hidden size={16} />
+          <span>Click any figure the reading missed to add it as a value.</span>
+          <span className="s1-dd-pickhint__esc">Esc to finish</span>
         </div>
       ) : null}
       {target && onAddValue ? (
@@ -151,10 +156,14 @@ export function DemoDocument({
           }}
         />
       ) : null}
-      {first.documentType === "Electricity bill" ? (
+      {first.filename === REPLY_BILL ? (
+        <ReplyBill ctx={ctx} />
+      ) : first.documentType === "Electricity bill" ? (
         <UtilityBill ctx={ctx} kind="electricity" />
       ) : first.documentType === "Natural gas bill" ? (
         <UtilityBill ctx={ctx} kind="gas" />
+      ) : first.documentType === "Fleet fuel statement" ? (
+        <FleetCard ctx={ctx} />
       ) : /refrigerant/i.test(first.documentType) ? (
         <ServiceTicket ctx={ctx} />
       ) : first.sourceKind === "image" ? (
@@ -169,6 +178,69 @@ export function DemoDocument({
         <Statement ctx={ctx} />
       )}
     </div>
+  );
+}
+
+/* ============================ the seeded reply bill ============================ */
+
+/** The client's file seeded on Requests (W-05), saved to Supporting documents (W-07). */
+const REPLY_BILL = "modesto_electricity_aug_2025.pdf";
+
+/** That bill exactly as public/demo/requests/modesto_electricity_aug_2025.pdf prints it, its read values highlighted. */
+function ReplyBill({ ctx }: { ctx: Ctx }) {
+  const kwh = pick(ctx, /consumed/i);
+  const due = pick(ctx, /amount due/i);
+  return (
+    <>
+      <Page n={1} of={2}>
+        <header className="s1-dd-band s1-dd-band--electricity">
+          <div>
+            <strong>Valley Electric Utility</strong>
+            <span>Commercial electricity statement</span>
+          </div>
+          <div className="s1-dd-band__meta">
+            <span>Account 4471-0928-3</span>
+            <span>Statement date Sep 5, 2025</span>
+          </div>
+        </header>
+        <div>
+          <div className="s1-dd-big">Cascade Provisions Co. - Modesto Bottling</div>
+          <div className="s1-dd-dim">88 Orchard Park Dr, Modesto, CA 95354</div>
+        </div>
+        <h4 className="s1-dd-h">Service summary: Aug 1, 2025 - Aug 31, 2025 (31 days)</h4>
+        <Row label="Meter">E-7730214</Row>
+        <Row label="Rate schedule">Medium general service</Row>
+        <Row label="Previous read (Aug 1)">1,284,610</Row>
+        <Row label="Current read (Aug 31)">1,433,410</Row>
+        <Row label="Total usage" strong>
+          {kwh.length ? <Hl ctx={ctx} vs={kwh}>148,800 kWh</Hl> : "148,800 kWh"}
+        </Row>
+        <Row label="Peak demand">412 kW</Row>
+        <h4 className="s1-dd-h">Charges</h4>
+        <Row label="Energy charges">$17,856.00</Row>
+        <Row label="Demand charges">$5,356.00</Row>
+        <Row label="Taxes and fees">$1,021.42</Row>
+        <Row label="Total amount due" strong>
+          {due.length ? <Hl ctx={ctx} vs={due}>$24,233.42</Hl> : "$24,233.42"}
+        </Row>
+        <p className="s1-dd-dim">Portal copy. Valley Electric Utility is a sample utility used for demonstration.</p>
+      </Page>
+      <Page n={2} of={2}>
+        <h4 className="s1-dd-h">Usage history</h4>
+        {[
+          ["Mar 2025", "139,200 kWh"],
+          ["Apr 2025", "141,050 kWh"],
+          ["May 2025", "144,900 kWh"],
+          ["Jun 2025", "152,300 kWh"],
+          ["Jul 2025", "155,700 kWh"],
+          ["Aug 2025", "148,800 kWh"],
+        ].map(([m, v]) => (
+          <Row key={m} label={m}>
+            {v}
+          </Row>
+        ))}
+      </Page>
+    </>
   );
 }
 
@@ -219,7 +291,7 @@ function isMissing(v: ReviewValue): boolean {
   return Boolean(v.missing) || v.value === "not found";
 }
 
-const STATE_ORDER = ["missing", "to_review", "requested", "corrected", "accepted"] as const;
+const STATE_ORDER = ["missing", "to_review", "requested", "corrected", "accepted", "rejected"] as const;
 
 function stateOf(vs: ReviewValue[]): (typeof STATE_ORDER)[number] {
   const states = vs.map((v) => (isMissing(v) ? "missing" : v.reviewState));
@@ -333,7 +405,8 @@ function UtilityBill({ ctx, kind }: { ctx: Ctx; kind: "electricity" | "gas" }) {
   const billingPeriod = pick(ctx, /billing period/i);
   const factor = kind === "electricity" ? pick(ctx, /emission factor/i) : [];
   const emissions = kind === "electricity" ? pick(ctx, /emissions$/i) : [];
-  const others = rest(ctx, [...consumption, ...peak, ...periodEnd, ...billingPeriod, ...factor, ...emissions]);
+  // A value keyed to a figure on the page is highlighted there, not listed again.
+  const others = rest(ctx, [...consumption, ...peak, ...periodEnd, ...billingPeriod, ...factor, ...emissions]).filter((v) => !v.docAnchor);
   // eGRID subregion by facility: the Pacific Northwest sites are NWPP, Modesto is CAMX.
   const subregion = first.facilityId === "facility-modesto" ? "CAMX" : "NWPP";
   const unit = kind === "electricity" ? "kWh" : "therms";
@@ -391,7 +464,7 @@ function UtilityBill({ ctx, kind }: { ctx: Ctx; kind: "electricity" | "gas" }) {
           </div>
         </div>
 
-        <h4 className="s1-dd-h">Meter readings · Meter {kind === "electricity" ? "E" : "G"}{String(s % 9000).padStart(4, "0")}</h4>
+        <h4 className="s1-dd-h">Meter readings · Meter {kind === "electricity" || !GAS_METERS[first.facilityId ?? ""] ? `${kind === "electricity" ? "E" : "G"}${String(s % 9000).padStart(4, "0")}` : GAS_METERS[first.facilityId ?? ""]}</h4>
         <Row label={<>Previous read (<Fig ctx={ctx} anchor="previous-read-date" label="Service period start date">{period.start}</Fig>)</>}>
           <Fig ctx={ctx} anchor="previous-read" label="Previous meter read">{fmt(previous)} {kind === "electricity" ? "kWh" : "ccf"}</Fig>
         </Row>
@@ -483,6 +556,68 @@ function UtilityBill({ ctx, kind }: { ctx: Ctx; kind: "electricity" | "gas" }) {
             <div className="s1-dd-big">${fmt(total, 2)}</div>
           </div>
         </div>
+      </Page>
+    </>
+  );
+}
+
+/* ============================ fleet fuel card ============================ */
+
+function FleetCard({ ctx }: { ctx: Ctx }) {
+  const first = ctx.values[0];
+  const s = seed(first.documentId);
+  const facility = facilityOf(ctx);
+  const figure = (anchor: string, fallback: string) => ctx.values.find((v) => v.docAnchor === anchor) ?? { value: fallback, unit: "" };
+  const text = (anchor: string, label: string, fallback: string) => {
+    const v = figure(anchor, fallback);
+    return <Fig ctx={ctx} anchor={anchor} label={label}>{`${v.value}${v.unit ? ` ${v.unit}` : ""}`}</Fig>;
+  };
+  const known = new Set(["fuel-purchased", "vehicle-type", "model-year", "distance", "odometer-change"]);
+  const others = ctx.values.filter((v) => !known.has(v.docAnchor ?? ""));
+  const fuel = num(figure("fuel-purchased", "1,800").value) ?? 1800;
+  const detail = ctx.values.some((v) => v.ai?.disagrees) ? ctx.values.find((v) => v.ai?.disagrees)!.ai!.disagrees!.value : fmt(fuel);
+  return (
+    <>
+      <Page n={1} of={2}>
+        <header className="s1-dd-band s1-dd-band--service">
+          <div>
+            <strong>Northwest Fleet Fuel Card</strong>
+            <span>Fleet fuel card · quarterly statement</span>
+          </div>
+          <div className="s1-dd-band__meta">
+            <span>Statement FC-{String(s % 90000).padStart(5, "0")}</span>
+            <span>{first.period}</span>
+          </div>
+        </header>
+        <div className="s1-dd-two">
+          <div>
+            <div className="s1-dd-label">Card holder</div>
+            <div className="s1-dd-big">Cascade Provisions Co.</div>
+            <div>{facility.name}</div>
+            <div className="s1-dd-dim">{facility.address}</div>
+          </div>
+          <div className="s1-dd-right">
+            <div className="s1-dd-label">Card</div>
+            <div className="s1-dd-big">•••• {String(1000 + (s % 9000))}</div>
+          </div>
+        </div>
+        <h4 className="s1-dd-h">Vehicle on this card</h4>
+        <Row label="Vehicle">{text("vehicle-type", "Vehicle type", "Ford Transit 250 cargo van")}</Row>
+        <Row label="Model year">{text("model-year", "Model year", "2021")}</Row>
+        <h4 className="s1-dd-h">Activity this quarter</h4>
+        <Row label="Distance driven this quarter">{text("distance", "Distance driven", "14,500 mi")}</Row>
+        <Row label="Fuel purchased (statement summary)" strong>{text("fuel-purchased", "Fuel purchased", fmt(fuel) + " gal")}</Row>
+        {others.map((v) => (
+          <Row key={v.id} label={v.whatItIs}>
+            <Hl ctx={ctx} vs={[v]} />
+          </Row>
+        ))}
+      </Page>
+      <Page n={2} of={2}>
+        <h4 className="s1-dd-h">Transactions</h4>
+        <p className="s1-dd-p">Card transactions for the quarter are listed by date, station and gallons. Pending pre-authorisations are included in the summary on page 1 and not listed here.</p>
+        <Row label="Total of transactions listed"><Fig ctx={ctx} anchor="transactions-total" label="Transactions total">{`${detail} gal`}</Fig></Row>
+        <Row label="Odometer change, start to end">{text("odometer-change", "Odometer change", "14,500 mi")}</Row>
       </Page>
     </>
   );
@@ -633,11 +768,13 @@ function sheetLayout(ctx: Ctx): SheetLayout {
       ["Stationary combustion subtotal", "", "", "", ""],
       ["", "", "", "", ""],
       ["Scope 2", "Activity", "Quantity", "tCO₂e", "Source"],
-      ["Electricity · Tualatin", "Grid (NWPP)", "5,140,000 kWh", "1,830", "Monthly bills"],
-      ["Electricity · Kent", "Grid (NWPP)", "6,220,000 kWh", "2,213", "Monthly bills"],
-      ["Electricity · Modesto", "Grid (CAMX)", "7,310,000 kWh", "2,132", "Monthly bills"],
-      ["Total Scope 2, location-based", "", "", "", "Client calculation"],
-      ["Total Scope 2, market-based", "", "", "", "With RECs retired"],
+      // Scope 2: the workbook's own rows (fixtures/verification/resultsDataset.ts), so every screen shows one figure.
+      ...scope2LocationWorkbookRows().map(([facility, , activity, quantity, unit, second, tco2e]) => [
+        `${activity} · ${facility.split(" ")[0]}`, second, `${quantity} ${unit}`, tco2e,
+        activity === "Steam" ? "CHP steam statements" : "Monthly bills",
+      ]),
+      ["Total Scope 2, location-based", "", "", Math.round(reportedTotal("scope2_location")).toLocaleString("en-US"), "Client calculation"],
+      ["Total Scope 2, market-based", "", "", Math.round(reportedTotal("scope2_market")).toLocaleString("en-US"), "With RECs retired"],
       ["", "", "", "", ""],
       ["Prepared by", "Dana Whitfield", "", "", "Feb 2026"],
     ];
@@ -883,8 +1020,8 @@ function HighlightForm({
       }}
     >
       <div className="s1-dd-hlform__head">
-        <strong>{fills ? "Fill in a value the reading missed" : "Add this figure as a value"}</strong>
-        <button type="button" className="s1-dd-hlform__x" aria-label="Cancel" onClick={onCancel}>
+        <strong className="s1-dd-hlform__title">{fills ? "Fill in a value the reading missed" : "Add this figure as a value"}</strong>
+        <button type="button" className="s1-button s1-button--icon s1-button--compact" aria-label="Cancel" onClick={onCancel}>
           <X aria-hidden />
         </button>
       </div>
@@ -892,8 +1029,8 @@ function HighlightForm({
         “{target.text.trim()}” · page {target.page}
       </div>
       <label>
-        <span>What it is</span>
-        <input list={listId} value={whatItIs} autoFocus onChange={(e) => setWhatItIs(e.target.value)} />
+        <span className="s1-field-label">What it is</span>
+        <input className="s1-input" list={listId} value={whatItIs} autoFocus onChange={(e) => setWhatItIs(e.target.value)} />
         <datalist id={listId}>
           {suggestions.map((s) => (
             <option key={s} value={s} />
@@ -902,23 +1039,17 @@ function HighlightForm({
       </label>
       <div className="s1-dd-hlform__pair">
         <label>
-          <span>Value</span>
-          <input value={value} onChange={(e) => setValue(e.target.value)} />
+          <span className="s1-field-label">Value</span>
+          <input className="s1-input" value={value} onChange={(e) => setValue(e.target.value)} />
         </label>
         <label>
-          <span>Unit</span>
-          <input value={unit} onChange={(e) => setUnit(e.target.value)} />
+          <span className="s1-field-label">Unit</span>
+          <input className="s1-input" value={unit} onChange={(e) => setUnit(e.target.value)} />
         </label>
       </div>
       <label>
-        <span>Scope</span>
-        <select value={scope} onChange={(e) => setScope(e.target.value as ScopePlacement)}>
-          {SCOPES.map((s) => (
-            <option key={s.value} value={s.value}>
-              {s.label}
-            </option>
-          ))}
-        </select>
+        <span className="s1-field-label">Scope</span>
+        <Dropdown ariaLabel="Scope" value={scope} onChange={(next) => setScope(next as ScopePlacement)} options={SCOPES} />
       </label>
       <div className="s1-dd-hlform__actions">
         <button className="s1-button s1-button--pri s1-button--compact" type="submit" disabled={!whatItIs.trim() || !value.trim()}>

@@ -1,4 +1,5 @@
 /* @vitest-environment jsdom */
+import { liveOutputFrom } from "../components/BackendOutputScreen";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
@@ -14,6 +15,7 @@ import {
 } from "../api/recalculation";
 import { RecalculationInputs } from "../components/RecalculationInputs";
 import workbookExample from "./fixtures/recalculationWorkbookExample.json";
+import { choose, valueOf } from "./dropdown";
 
 /*
  * The fixture is the backend's own response for Claire's GHG Required Data workbook
@@ -126,7 +128,7 @@ describe("recalculation → verification rows", () => {
 
     it("counts fully reviewed documents and says how many more have values awaiting review", () => {
       const note = recalculationMateriality(staging).note;
-      expect(note).toContain("from 1 fully reviewed document (3 more with values awaiting review), at AR5 GWPs.");
+      expect(note).toContain("from 1 fully reviewed document (3 more with values awaiting review), GWP set AR5.");
       expect(note).not.toContain("4 document");
     });
 
@@ -143,7 +145,7 @@ describe("recalculation → verification rows", () => {
 
     it("keeps the old wording for results without documents_reviewed", () => {
       expect(RESULT.documents_reviewed).toBeUndefined();
-      expect(recalculationMateriality(RESULT).note).toContain("from 4 document(s) with reviewed values, at AR5 GWPs.");
+      expect(recalculationMateriality(RESULT).note).toContain("from 4 document(s) with reviewed values, GWP set AR5.");
     });
   });
 });
@@ -170,7 +172,7 @@ describe("recalculation inputs panel", () => {
     );
     expect(screen.getByText("1 needed")).toBeTruthy();
     const facilityC = screen.getByText("Facility C").closest("label")!;
-    fireEvent.change(within(facilityC).getByRole("combobox"), { target: { value: "NYUP" } });
+    choose(within(facilityC).getByRole("button", { name: "Grid region: Facility C" }), "NYUP");
     fireEvent.change(screen.getByDisplayValue("1400"), { target: { value: "1450.5" } });
     fireEvent.click(screen.getByRole("button", { name: "Save and recalculate" }));
     expect(onSave).toHaveBeenCalledWith({
@@ -181,6 +183,19 @@ describe("recalculation inputs panel", () => {
       steam_heat_content: {},
       vehicle_groups: [],
     });
+  });
+
+  it("never says Complete beside values awaiting review: the badge only reports the entered inputs", () => {
+    const result: Recalculation = {
+      ...RESULT,
+      needs_input: [],
+      awaiting_review: [{ document_id: "D1", record: "d1.csv (record 1)", canonical_type_id: "CT-S1-FUELQTY", fields: ["fuel_type"] }],
+    } as unknown as Recalculation;
+    render(<RecalculationInputs result={result} reference={REFERENCE} settings={{}} saving={false} error={null} onSave={vi.fn()} />);
+    const head = screen.getByRole("button", { name: /Recalculation inputs/ });
+    expect(head.textContent).toContain("Inputs entered");
+    expect(head.textContent).toContain("1 awaiting review");
+    expect(head.textContent).not.toContain("Complete");
   });
 
   it("will not save a reported value that is not a number", () => {
@@ -216,8 +231,9 @@ describe("materiality and coverage when inputs are partial", () => {
     expect(rules["COV-S2-MARKET"].reason).toBe("600.00 of 2,000.00 MWh covered by certificates.".replace(/\.00/g, ""));
     expect(rules["COV-REPORTED"].status).toBe("inputs_missing");
     expect(rules["COV-REPORTED"].reason).toContain("Scope 1 (Total)");
-    expect(rules["COV-S1-FUGITIVE"].status).toBe("not_applicable");
-    expect(rules["COV-S1-MOBILE"].status).toBe("not_applicable");
+    // In scope with no documents: the evidence is missing, not "not applicable".
+    expect(rules["COV-S1-FUGITIVE"]).toMatchObject({ status: "inputs_missing", missingBecause: "no_evidence" });
+    expect(rules["COV-S1-MOBILE"]).toMatchObject({ status: "inputs_missing", missingBecause: "no_evidence" });
   });
 
   it("says when records were left out for being outside the reporting period", () => {
@@ -230,6 +246,41 @@ describe("materiality and coverage when inputs are partial", () => {
     expect(rules["COV-S1-MOBILE"].reason).toContain("1 outside the reporting period");
     const mobileRow = byKey(recalculationRows(outside)).mobile_combustion_total;
     expect(mobileRow.recomputeReason).toBe("its records are left out (see why)");
+  });
+
+  describe("copy: counts agree with their nouns", () => {
+    const wait = (record: string, type: string) => ({ document_id: record, record, canonical_type_id: type, fields: ["fuel_type"] });
+    const rulesFor = (over: Partial<Recalculation>) =>
+      Object.fromEntries(coverageFromRecalculation({ ...RESULT, ...over }).map((r) => [r.ruleId, r]));
+
+    it("says '1 record awaiting review' and '4 records awaiting review'", () => {
+      const one = rulesFor({ awaiting_review: [wait("a.csv (record 1)", "CT-S1-FUELQTY")] });
+      expect(one["COV-S1-STATIONARY"].reason).toContain("1 record awaiting review");
+      const four = rulesFor({ awaiting_review: ["1", "2", "3", "4"].map((n) => wait(`a.csv (record ${n})`, "CT-S1-FUELQTY")) });
+      expect(four["COV-S1-STATIONARY"].reason).toContain("4 records awaiting review");
+      expect(four["COV-S1-STATIONARY"].reason).not.toContain("(s)");
+    });
+
+    it("says '1 bill awaiting review' and '2 bills awaiting review'", () => {
+      const one = rulesFor({ awaiting_review: [wait("jan.pdf", "CT-S2-ELEC")] });
+      expect(one["COV-S2-LOCATION"].reason).toContain("1 bill awaiting review");
+      const two = rulesFor({ awaiting_review: [wait("jan.pdf", "CT-S2-ELEC"), wait("feb.pdf", "CT-S2-ELEC")] });
+      expect(two["COV-S2-LOCATION"].reason).toContain("2 bills awaiting review");
+      expect(two["COV-S2-LOCATION"].reason).not.toContain("(s)");
+    });
+
+    it("agrees the verb for records outside the reporting period", () => {
+      const out = (n: number) =>
+        rulesFor({ excluded: Array.from({ length: n }, (_, i) => ({ document_id: `d${i}`, record: `d${i}.pdf`, canonical_type_id: "CT-S1-MOBFUEL", period: "2024-03-02" })) });
+      expect(out(1)["COV-PERIOD"].reason).toContain("1 record falls entirely outside it and is not counted");
+      expect(out(2)["COV-PERIOD"].reason).toContain("2 records fall entirely outside it and are not counted");
+    });
+
+    it("words an item that is not recalculated without a verb that must agree", () => {
+      const rules = coverageFromRecalculation({ ...RESULT, not_recalculated: ["Scope 2 cooling", "Scope 1 process sources"] });
+      const assertions = rules.filter((r) => r.ruleId.startsWith("COV-NOT-")).map((r) => r.assertion);
+      expect(assertions).toEqual(["Recalculating Scope 2 cooling", "Recalculating Scope 1 process sources"]);
+    });
   });
 
   it("says which documents the reviewer left out and why", () => {
@@ -324,19 +375,19 @@ describe("refrigerants (simplified material balance)", () => {
     expect(rules["COV-DECISIONS"]).toBeUndefined();
   });
 
-  it("asks for a GWP the EPA Hub does not have and saves it", () => {
+  it("asks for a GWP the reference data does not have and saves it under the set in use", () => {
     const onSave = vi.fn();
     const result: Recalculation = {
       ...RESULT,
       needs_input: [{ kind: "refrigerant_gwp", key: "R-454B",
-        message: "No AR5 GWP for R-454B in the EPA GHG Emission Factors Hub (Tables 11-12)." }],
+        message: "No AR5 GWP for R-454B in Sustentra's reference data." }],
     };
     render(<RecalculationInputs result={result} reference={REFERENCE} settings={{}} saving={false} error={null}
       onSave={onSave} />);
     const field = screen.getByText("R-454B").closest("label")!;
     fireEvent.change(within(field).getByRole("textbox"), { target: { value: "466" } });
     fireEvent.click(screen.getByRole("button", { name: "Save and recalculate" }));
-    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ refrigerant_gwps: { "R-454B": 466 } }));
+    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ refrigerant_gwps: { "R-454B": { value: 466, gwp_set: "AR5" } } }));
   });
 });
 
@@ -367,9 +418,8 @@ describe("vehicle groups (mobile CH4 and N2O)", () => {
     fireEvent.click(screen.getByRole("button", { name: /Recalculation inputs/ }));
     fireEvent.click(screen.getByRole("button", { name: "Add vehicle group" }));
     const group = screen.getByRole("group", { name: "Vehicle group 1" });
-    fireEvent.change(within(group).getByLabelText("Vehicle type (EPA)"), {
-      target: { value: "Medium- and Heavy-Duty Vehicles" } });
-    expect((within(group).getByLabelText("EPA fuel for CH₄ and N₂O") as HTMLSelectElement).value).toBe("Diesel");
+    choose(within(group).getByLabelText("Vehicle type (EPA)"), "Medium- and Heavy-Duty Vehicles");
+    expect(valueOf(within(group).getByLabelText("EPA fuel for CH₄ and N₂O"))).toBe("Diesel");
     const save = screen.getByRole("button", { name: "Save and recalculate" }) as HTMLButtonElement;
     expect(save.disabled).toBe(true); // no distance yet
     fireEvent.change(within(group).getByLabelText("Model year"), { target: { value: "2018" } });
@@ -393,13 +443,12 @@ describe("vehicle groups (mobile CH4 and N2O)", () => {
     fireEvent.click(screen.getByRole("button", { name: /Recalculation inputs/ }));
     fireEvent.click(screen.getByRole("button", { name: "Add vehicle group" }));
     const group = screen.getByRole("group", { name: "Vehicle group 1" });
-    fireEvent.change(within(group).getByLabelText("Vehicle type (EPA)"), {
-      target: { value: "Medium- and Heavy-Duty Vehicles" } });
+    choose(within(group).getByLabelText("Vehicle type (EPA)"), "Medium- and Heavy-Duty Vehicles");
     fireEvent.change(within(group).getByLabelText("Model year"), { target: { value: "201" } });
     fireEvent.change(within(group).getByLabelText("Distance driven"), { target: { value: "100" } });
     const save = screen.getByRole("button", { name: "Save and recalculate" }) as HTMLButtonElement;
     expect(save.disabled).toBe(true); // "201" is not a year
-    fireEvent.change(within(group).getByLabelText("Vehicle type (EPA)"), { target: { value: "Buses" } });
+    choose(within(group).getByLabelText("Vehicle type (EPA)"), "Buses");
     expect(save.disabled).toBe(false);
     fireEvent.click(save);
     expect(onSave.mock.calls[0][0].vehicle_groups[0]).not.toHaveProperty("model_year");
@@ -442,5 +491,32 @@ describe("purchased steam billed by weight", () => {
     const message = leftOutMessage({ record: "COOL-JUL.pdf", period: "2025-07-01 to 2025-07-31",
       reason: "purchased_cooling_not_calculated" });
     expect(message).toMatch(/^COOL-JUL\.pdf: purchased cooling \(chilled water\) is not calculated yet/);
+  });
+});
+
+describe("the GWP set is Methodology review's", () => {
+  it("keeps a GWP entered under another set, or without one, as it was, and shows only the active set's", () => {
+    const onSave = vi.fn();
+    const result: Recalculation = { ...RESULT, gwp_set: "AR6", gwp_label: "AR6 · 100-year (Methodology review)",
+      needs_input: [{ kind: "refrigerant_gwp", key: "R-454B", message: "No AR6 GWP for R-454B in Sustentra's reference data." }] };
+    const settings = { refrigerant_gwps: { "R-454B": { value: 466, gwp_set: "AR5" }, "R-32": 2088 } };
+    render(<RecalculationInputs result={result} reference={REFERENCE} settings={settings} saving={false} error={null} onSave={onSave} />);
+    const field = screen.getByText("R-454B").closest("label")!;
+    expect((within(field).getByRole("textbox") as HTMLInputElement).value).toBe("");
+    fireEvent.change(within(field).getByRole("textbox"), { target: { value: "467" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save and recalculate" }));
+    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({
+      refrigerant_gwps: { "R-454B": { value: 467, gwp_set: "AR6" }, "R-32": 2088 },
+    }));
+  });
+
+  it("names the set on Output and, when blocked, says so instead of offering the workpaper", () => {
+    const named = liveOutputFrom({ ...RESULT, gwp_label: "AR6 · 100-year (Methodology review)" }, [], []).live;
+    expect(named.gwpBasis).toBe("AR6 · 100-year (Methodology review)");
+    expect(named.blocked).toBeNull();
+    const message = "The 500-year horizon chosen in Methodology review is not supported for calculation.";
+    const blocked = liveOutputFrom({ ...RESULT, gwp_set: null, gwp_label: "AR5 500-year — not supported for calculation", gwp_blocked: message }, [], []).live;
+    expect(blocked.blocked).toBe(message);
+    expect(blocked.gwpBasis).toBe("AR5 500-year — not supported for calculation");
   });
 });

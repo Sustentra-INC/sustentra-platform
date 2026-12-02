@@ -5,6 +5,7 @@ import Link from "next/link";
 
 import { listOrgs, type Org, type OrgStatus } from "./providerApi";
 import { StatusBadge } from "./StatusBadge";
+import { Dropdown } from "../s1/components/Dropdown";
 import styles from "./admin.module.css";
 
 /** Provider-admin organisations list (FE-004): search + status filter, paginated. */
@@ -54,7 +55,7 @@ export function OrgsList() {
           <h1 className={styles.title}>Organizations</h1>
           <p className={styles.subtitle}>All client organizations on Sustentra.</p>
         </div>
-        <Link className={styles.button} href="/provider-admin/orgs/new">
+        <Link className="s1-button s1-button--pri" href="/provider-admin/orgs/new">
           + New organization
         </Link>
       </div>
@@ -67,7 +68,7 @@ export function OrgsList() {
         }}
       >
         <input
-          className={`${styles.input} ${styles.grow}`}
+          className={`s1-input ${styles.grow}`}
           placeholder="Search name or slug"
           value={search}
           onChange={(e) => {
@@ -76,20 +77,20 @@ export function OrgsList() {
           }}
           aria-label="Search organizations"
         />
-        <select
-          className={styles.select}
+        <Dropdown
           value={status}
-          onChange={(e) => {
-            setStatus(e.target.value as OrgStatus | "");
+          onChange={(v) => {
+            setStatus(v as OrgStatus | "");
             setPage(1);
           }}
-          aria-label="Filter by status"
-        >
-          <option value="">All statuses</option>
-          <option value="active">Active</option>
-          <option value="suspended">Suspended</option>
-        </select>
-        <button type="submit" className={`${styles.button} ${styles.ghost}`}>
+          ariaLabel="Filter by status"
+          options={[
+            { value: "", label: "All statuses" },
+            { value: "active", label: "Active" },
+            { value: "suspended", label: "Suspended" },
+          ]}
+        />
+        <button type="submit" className="s1-button">
           Search
         </button>
       </form>
@@ -149,7 +150,7 @@ export function OrgsList() {
         <nav className={styles.toolbar} aria-label="Pages">
           <button
             type="button"
-            className={`${styles.button} ${styles.ghost}`}
+            className="s1-button"
             onClick={() => setPage((p) => p - 1)}
             disabled={page <= 1 || loading}
           >
@@ -160,7 +161,7 @@ export function OrgsList() {
           </span>
           <button
             type="button"
-            className={`${styles.button} ${styles.ghost}`}
+            className="s1-button"
             onClick={() => setPage((p) => p + 1)}
             disabled={page >= pages || loading}
           >

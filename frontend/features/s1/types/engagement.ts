@@ -1,3 +1,5 @@
+import type { EvidenceFolderSetting, EvidenceLineSetting } from "../api/evidenceTree";
+
 export interface Actor {
   id: string;
   name: string;
@@ -11,21 +13,41 @@ export interface FacilityOption {
   address?: string;
   /** eGRID subregion for purchased electricity (Scope 2 location-based). */
   gridRegion?: string;
+  /** Optional account numbers on the client's bills for this facility (provisional, see utils/facilityNumbers.ts). */
+  accountNumbers?: string[];
+  /** Optional meter numbers, same pattern. */
+  meterNumbers?: string[];
 }
 
-/** The client's point of contact — one recipient for all Evidence requests. */
+/** A client contact (the API's `clientContacts` entry). The first one is the recipient of every request. */
 export interface ClientContact {
+  /** The server's id (32 hex). Sent back unchanged; left out for a new contact. */
+  id?: string;
   name: string;
   email: string;
   company: string;
+  title?: string;
+  phone?: string;
 }
 
 /** A member of the engagement team, selectable as "raised by" on a request. */
 export interface TeamMember {
   /** The chosen display name. */
   name: string;
-  /** The login that saved the action; stored alongside the chosen name. */
+  /** The login that saved the action; stored alongside the chosen name. The member's key. */
   login: string;
+  /** Short initials, 1-4 letters, e.g. "MO" (the API's `initials`). When missing the server derives them from the name. */
+  initials?: string;
+  /** Set by the server: true while the initials are the ones it derived from the name. Sent back unchanged. */
+  initialsDerived?: boolean;
+  /** The server's id for this entry (32 hex). Sent back unchanged; left out for a new member. */
+  id?: string;
+  /** Role on the engagement, e.g. "Senior Associate". */
+  title?: string;
+  /** The person's email, from the company directory. */
+  email?: string;
+  /** The company user this member is (an active user of the org), from the directory. */
+  userId?: string;
 }
 
 export interface EngagementConfig {
@@ -48,8 +70,10 @@ export interface EngagementConfig {
   /** Regulation shown by full name + jurisdiction; drives the in-scope list. */
   regulationJurisdiction?: string;
   methodology?: string;
-  /** Screen-4 precondition: one recipient for the whole engagement. */
+  /** Screen-4 precondition: one recipient for the whole engagement. Always the first of clientContacts. */
   clientContact?: ClientContact;
+  /** Every client contact (up to 25), the first being clientContact. */
+  clientContacts?: ClientContact[];
   /** Screen-4 precondition: the "raised by" options, typically up to four. */
   engagementTeam?: TeamMember[];
   /** The signed-in user's login, pre-selected as "raised by". */
@@ -71,6 +95,12 @@ export interface EngagementConfig {
   recalculation?: RecalculationSettings;
   /** Workbook data point keys the engagement does not cover (set in Setup's in-scope list). */
   outOfScopeDataPoints?: string[];
+  /** Calculation lines a reviewer added in Evidence (the system's own lines are not stored). */
+  evidenceLines?: EvidenceLineSetting[];
+  /** Folders a reviewer made in Evidence Block 1 (summary documents). Changed only through the Evidence actions. */
+  evidenceFolders?: EvidenceFolderSetting[];
+  /** Fuels (Level 2) a reviewer renamed in Evidence, by `<category>:<level2>`. Changed only through the Evidence actions. */
+  evidenceLevel2Names?: Record<string, { label: string; renamed_by?: string; renamed_at?: string }>;
 }
 
 /** A renewable energy certificate applied to the market-based Scope 2 total. */
@@ -81,8 +111,6 @@ export interface RecalculationCertificate {
 
 /** Stored by the API under settings.recalculation; the backend validates every value. */
 export interface RecalculationSettings {
-  /** "AR5" (default) or "AR6". */
-  gwp_set?: string;
   /** Facility name (as on the bill) to eGRID subregion, e.g. { "Facility A": "NYUP" }. */
   grid_regions?: Record<string, string>;
   /** "stationary:<fuel code>" or "mobile:<fuel code>" to the EPA fuel name chosen for it. */
@@ -91,7 +119,8 @@ export interface RecalculationSettings {
   /** Reported data point key to the client's reported value. */
   reported?: Record<string, number>;
   /** Refrigerant to the GWP entered from its safety data sheet, for gases the EPA Hub does not list. */
-  refrigerant_gwps?: Record<string, number>;
+  /** Each entered under a GWP set (Methodology review's); a bare number is an AR5 value saved before sets were recorded. */
+  refrigerant_gwps?: Record<string, number | { value: number; gwp_set: string }>;
   /** Which vehicles used each mobile fuel, for CH4 and N2O (workbook Eq 4 / Eq 5). */
   vehicle_groups?: VehicleGroupSetting[];
   /** Emission source (roll-up key) to the reviewer's reason the company has none: a true 0. */
@@ -100,6 +129,12 @@ export interface RecalculationSettings {
   reported_units?: Record<string, "t" | "t CO2e">;
   /** Facility to the heat content (Btu per lb) of the steam it buys, for steam billed by weight. */
   steam_heat_content?: Record<string, number>;
+  /** Calculation line key to the company's reported total for it (t CO2e). */
+  reported_lines?: Record<string, number>;
+  /** Calculation line key to the company's annual activity, which the company side is computed from. */
+  reported_activity?: Record<string, { quantity: number; unit: string }>;
+  /** Facility id to its consolidated share, 0 to 100 (default 100). */
+  consolidated_shares?: Record<string, number>;
 }
 
 /** One vehicle group: on-road by distance (and model year where the factor needs it),
@@ -117,4 +152,7 @@ export interface VehicleGroupSetting {
   fuel_quantity?: number;
   fuel_unit?: "gal" | "L";
   label?: string;
+  /** Set by the server when the group is created and kept through renames, reordering and removal of other
+   *  groups. A mobile line is anchored on it. Send it back unchanged; a new group has none. */
+  group_id?: string;
 }

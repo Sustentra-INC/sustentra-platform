@@ -23,6 +23,13 @@ How an attempt ends (``Outcome``):
 | the pipeline refused the input          | failed: invalid_request               | no         |
 | the document or its file is gone        | failed: document_missing/file_missing | no         |
 | anything else raised (store, database)  | queued again after 30s, then 120s     | yes        |
+| a large PDF was split into page chunks  | waiting_on_chunks, until they end     | -          |
+| Sustentra's AI read what the time of    | queued again after 5s, no attempt     | yes        |
+| this pass allowed of a long document    | used; its AI progress is kept         |            |
+
+A large PDF (queued mode only, see ``document_chunk_service``) is not read in one attempt: its
+run is parked while the chunks are read as jobs of their own, and the run is claimed again once
+they are done, to assemble and carry on. That second attempt is the one recorded above.
 
 A run that keeps failing that way fails with ``worker_error`` after its last attempt; inline,
 there is no second attempt.
@@ -37,6 +44,8 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from backend.app.repositories.processing_run_repository import ProcessingRun
+from backend.app.services import ai_read_progress, auto_read
+from backend.app.services.document_parts import READING
 
 logger = logging.getLogger("sustentra.processing")
 
@@ -44,12 +53,29 @@ logger = logging.getLogger("sustentra.processing")
 # API stops mid-read, after which the next request for the document takes the run over.
 INLINE_LEASE_SECONDS = 900
 RETRY_DELAYS_SECONDS = (30, 120)
+# Between the passes that read a long document (RD-1): a pass that ran out of time is followed at once; one that
+# found the next part held by another reader waits longer, so a claim that has not run out is not asked again in a loop.
+CONTINUE_DELAY_SECONDS = 5
+CONTINUE_BUSY_DELAY_SECONDS = 30
 
 PIPELINE_FAILED_MESSAGE = "Reading failed on our side. Try again; if it happens again, tell us."
 WORKER_ERROR_MESSAGE = "Reading stopped because of a problem on our side. Try again; if it happens again, tell us."
 FILE_MISSING_MESSAGE = "The stored file is missing. Upload it again."
 DOCUMENT_MISSING_MESSAGE = "This document no longer exists. Upload it again."
 STILL_READING_MESSAGE = "This document is still being read. Choose its type again once reading finishes."
+
+
+def stored_file(storage: Any, document: dict[str, Any], org_id: str) -> Any:
+    """The document's stored file when it exists and the organization owns it, else ``None``."""
+
+    storage_uri = str(document.get("storage_uri") or "")
+    if not storage.is_owned_by(storage_uri, org_id):
+        return None
+    try:
+        path = storage.resolve_storage_uri(storage_uri)
+    except ValueError:
+        return None
+    return path if path.is_file() else None
 
 
 def inline_worker_id() -> str:
@@ -88,7 +114,7 @@ class RunParams:
 class Outcome:
     """How one attempt at a run ended."""
 
-    status: Literal["completed", "failed", "retry"]
+    status: Literal["completed", "failed", "retry", "waiting", "continue"]
     pipeline_run_id: str | None = None
     error_code: str | None = None
     error: str | None = None  # the message the user sees
@@ -119,7 +145,9 @@ class DocumentProcessingService:
         storage_service: Any,
         *,
         worker_id: str | None = None,
+        chunking: Any | None = None,
     ) -> None:
+        self._chunking = chunking  # a DocumentChunkService, in the reader only
         self._runs = runs
         self._uploads = upload_service
         self._pipeline = pipeline_service
@@ -164,13 +192,14 @@ class DocumentProcessingService:
         started = self._runs.start(run, self._worker_id, INLINE_LEASE_SECONDS)
         if started is None:
             return self._runs.get(run.run_id) or run, None
-        outcome = self.execute(started)
+        outcome = self.execute(started, resume=False)  # nothing reads on after a request: no saved progress
         return self.finish(started, outcome, retry=False), outcome
 
     # --- reading ------------------------------------------------------------------------------
 
-    def execute(self, run: ProcessingRun) -> Outcome:
-        """Read the run's document (one attempt). Never raises: every ending is an ``Outcome``."""
+    def execute(self, run: ProcessingRun, resume: bool = True) -> Outcome:
+        """Read the run's document (one attempt). Never raises: every ending is an ``Outcome``. ``resume``: the
+        background reader's pass (AI read progress is kept and a later pass goes on); ``run_inline`` passes ``False``."""
 
         document = self._uploads.get_document(run.document_id)
         if document is None:
@@ -188,6 +217,15 @@ class DocumentProcessingService:
 
         params = RunParams.of(run)
         try:
+            chunked: dict[str, Any] = {}
+            if self._chunking is not None:
+                step = self._chunking.step(run, self._worker_id, document, path)
+                if step.kind == "waiting":
+                    return Outcome("waiting")
+                if step.kind == "too_long":
+                    chunked = {"halt_override": step.halt}
+                elif step.kind == "assembled":
+                    chunked = {"prebuilt_parser_output": step.parser_output, "unread_pages": step.unread_pages}
             result = self._pipeline.process_local_document(
                 local_file_path=str(path),
                 engagement_id=str(document["engagement_id"]),
@@ -201,6 +239,8 @@ class DocumentProcessingService:
                 include_deprecated=params.include_deprecated,
                 persist_run=params.persist_run,
                 org_id=run.org_id,
+                resume=resume,
+                **chunked,
             )
         except ValueError as exc:
             return Outcome("failed", error_code="invalid_request", error=str(exc), detail=str(exc))
@@ -212,14 +252,7 @@ class DocumentProcessingService:
         return _from_pipeline_result(result)
 
     def _stored_file(self, document: dict[str, Any], org_id: str) -> Any:
-        storage_uri = str(document.get("storage_uri") or "")
-        if not self._storage.is_owned_by(storage_uri, org_id):
-            return None
-        try:
-            path = self._storage.resolve_storage_uri(storage_uri)
-        except ValueError:
-            return None
-        return path if path.is_file() else None
+        return stored_file(self._storage, document, org_id)
 
     def _earlier_result(self, run: ProcessingRun, document: dict[str, Any]) -> Outcome | None:
         evidence_id = document.get("evidence_id")
@@ -227,7 +260,9 @@ class DocumentProcessingService:
             return None
         recorded = [r for r in self._pipeline.list_runs_by_evidence(evidence_id)
                     if r.get("processing_run_id") == run.run_id]
-        return _from_pipeline_result({"pipeline_run": recorded[-1]}) if recorded else None
+        if not recorded or reading_on(recorded[-1]):  # a pass that left the AI reading is not an ending
+            return None
+        return _from_pipeline_result({"pipeline_run": recorded[-1]})
 
     # --- recording how it ended -------------------------------------------------------------
 
@@ -241,6 +276,8 @@ class DocumentProcessingService:
 
         worker = self._worker_id
         finished: ProcessingRun | None
+        if outcome.status == "waiting":  # parked on its chunks: already recorded, the document keeps reading
+            return self._runs.get(run.run_id) or run
         if outcome.status == "completed":
             finished = self._runs.finalize_completed(run, worker, str(outcome.pipeline_run_id))
             status = "completed"
@@ -248,6 +285,14 @@ class DocumentProcessingService:
             finished = self._runs.finalize_failed(run, worker, str(outcome.error_code), str(outcome.error),
                                                   outcome.pipeline_run_id)
             status = "failed"
+        elif outcome.status == "continue" and retry:
+            # A long document read in passes: this pass kept its AI progress, the next one goes on (no attempt used).
+            finished = self._runs.continue_reading(run, worker, self._continue_delay(run, outcome),
+                                                   outcome.pipeline_run_id)
+            status = "in_progress"
+        elif outcome.status == "continue":  # inline: there is no later pass, so this is the ending
+            finished = self._runs.finalize_completed(run, worker, str(outcome.pipeline_run_id))
+            status = "completed"
         elif retry and run.attempts < run.max_attempts:
             delay = RETRY_DELAYS_SECONDS[min(run.attempts, len(RETRY_DELAYS_SECONDS)) - 1]
             finished = self._runs.retry_later(run, worker, delay, outcome.error_code)
@@ -258,7 +303,39 @@ class DocumentProcessingService:
         if finished is None:
             return self._runs.get(run.run_id) or run
         self._set_status(run.document_id, status)
+        if status in ("completed", "failed", "queued"):
+            self._end_reads(run, outcome, status)
+        if status == "completed":
+            self._after_completed(finished, outcome)
         return finished
+
+    @staticmethod
+    def _continue_delay(run: ProcessingRun, outcome: Outcome) -> float:
+        return CONTINUE_BUSY_DELAY_SECONDS if outcome.result.get("ai_busy") else CONTINUE_DELAY_SECONDS
+
+    def _end_reads(self, run: ProcessingRun, outcome: Outcome, status: str) -> None:
+        """The run ended for good (completed or failed): an AI read of it that was still ``reading`` is over, so it
+        is closed as stopped and the API does not say "reading" for a document nothing reads any more. A run queued
+        for a retry keeps its reads (the retry resumes them)."""
+
+        if status == "queued":
+            return
+        try:
+            store = getattr(self._pipeline, "progress_store", None)
+            if store is not None:
+                ai_read_progress.end_reading(store, run.org_id, run.run_id)
+        except Exception as exc:  # the run's own ending is already recorded
+            logger.error("ai_reads_not_closed", extra={"error_type": type(exc).__name__})
+
+    def _after_completed(self, run: ProcessingRun, outcome: Outcome) -> None:
+        """A summary document finished reading: Sustentra's AI reads it in the background (auto_read)."""
+
+        try:
+            document = self._uploads.get_document(run.document_id) or {}
+            auto_read.notify_completed(run.org_id, run.engagement_id, str(document.get("file_name") or ""),
+                                       outcome.pipeline_run)
+        except Exception as exc:  # never fails the read that already completed
+            logger.error("auto_read_not_requested", extra={"error_type": type(exc).__name__})
 
     def _set_status(self, document_id: str, status: str) -> bool:
         try:
@@ -266,6 +343,13 @@ class DocumentProcessingService:
         except KeyError:
             return False
         return True
+
+
+def reading_on(pipeline_run: dict[str, Any]) -> bool:
+    """Whether a recorded pipeline run left an AI read going (its warnings say ``ai_reading``) with nothing halted."""
+
+    return not pipeline_run.get("halt_reason") and pipeline_run.get("status") != "failed" and any(
+        str(w).startswith(READING) for w in pipeline_run.get("warnings") or [])
 
 
 def _from_pipeline_result(result: dict[str, Any]) -> Outcome:
@@ -277,4 +361,6 @@ def _from_pipeline_result(result: dict[str, Any]) -> Outcome:
         halt = pipeline_run.get("halt_reason") or {}
         return Outcome("failed", pipeline_run_id=pipeline_run_id, error_code=halt.get("code") or "pipeline_failed",
                        error=halt.get("message") or PIPELINE_FAILED_MESSAGE, result=result)
+    if result.get("ai_reading"):  # a long document, still being read by Sustentra's AI: another pass reads on
+        return Outcome("continue", pipeline_run_id=str(pipeline_run_id), result=result)
     return Outcome("completed", pipeline_run_id=str(pipeline_run_id), result=result)

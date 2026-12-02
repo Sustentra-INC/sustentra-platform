@@ -7,16 +7,35 @@ from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 
 from . import observability
+from .services import auto_read
 from .api import (
     assistant,
+    calculation_line_review,
+    quality_findings,
+    client_contacts,
+    document_batches,
     documents,
+    engagement_activity,
+    engagement_comments,
+    engagement_members,
+    engagement_signoffs,
     engagements,
     evidence,
+    evidence_actions,
+    evidence_tree,
     methodology,
+    methodology_assistant,
+    methodology_review,
     pipeline,
+    portal,
     processing_runs,
     recalculation,
+    request_categories,
+    request_file_placement,
+    request_people,
+    request_replies,
     requests,
+    review_bulk,
     workpaper_items,
     reviews,
 )
@@ -24,8 +43,9 @@ from .api import v1 as api_v1
 from .core.config import Settings, get_settings
 from .core.db import dispose_engine
 from .core.rate_limit import limiter
+from .api.engagement_access import engagement_guard
 from .core.s1_scope import bind_s1_scope
-from .core.security import JSONContentTypeMiddleware, OriginCheckMiddleware, UploadSizeLimitMiddleware
+from .core.security import ExactRetryAfterMiddleware, JSONContentTypeMiddleware, OriginCheckMiddleware, UploadSizeLimitMiddleware
 
 APP_TITLE = "Sustentra Evidence Extraction API"
 
@@ -34,15 +54,33 @@ APP_TITLE = "Sustentra Evidence Extraction API"
 # /api/v1/* (prod via Caddy, NEXT_PUBLIC_BACKEND_API_URL=https://app.sustentra.com/api).
 S1_ROUTERS = (
     engagements.router,
+    engagement_members.router,  # BE-9
+    client_contacts.router,  # BE-8: invite / resend / revoke a client contact's portal access
+    portal.router,  # BE-8: the client portal (the only routes a client user may call)
     documents.router,
+    document_batches.router,
     processing_runs.router,
     pipeline.router,
     evidence.router,
     methodology.router,
     reviews.router,
+    review_bulk.router,
     recalculation.router,
+    calculation_line_review.router,
+    quality_findings.router,  # BE-15c: resolve a possible duplicate or overlap
+    engagement_comments.router,
+    engagement_signoffs.router,
+    engagement_activity.router,
+    evidence_tree.router,
+    evidence_actions.router,
     workpaper_items.router,
     requests.router,
+    request_replies.router,
+    request_people.router,  # BE-10: assignees, tagged clients, follow-up, request notifications
+    request_file_placement.router,
+    request_categories.router,
+    methodology_assistant.router,
+    methodology_review.router,
     assistant.router,
 )
 # The S1 routes are also mounted at root /v1/* for local development and existing
@@ -50,12 +88,16 @@ S1_ROUTERS = (
 # /v1/users, /v1/clients, /v1/audit-events) were removed in CLEANUP-001; /api/v1/auth
 # (AUTH-004..006) is the only auth.
 LEGACY_ROUTERS = S1_ROUTERS
+# Every S1 route: a signed-in user bound as the S1 scope, and (BE-9) access to the engagement the path names.
+# A route in any S1 router inherits both; a router that is not in S1_ROUTERS must declare engagement_guard.
+S1_DEPENDENCIES = (bind_s1_scope, engagement_guard)
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     # The DB engine is created lazily on first use; close its pool on shutdown.
     yield
+    auto_read.shutdown()  # the automatic read's own loop and pool
     await dispose_engine()
 
 
@@ -81,6 +123,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     #   -> upload size limit
     app.state.max_upload_bytes = settings.max_upload_bytes  # the upload route checks the exact file size
     app.add_middleware(UploadSizeLimitMiddleware, max_bytes=settings.max_upload_bytes)
+    app.add_middleware(ExactRetryAfterMiddleware)  # sign-in waits: Retry-After is the real wait, not slowapi's reset
     app.add_middleware(JSONContentTypeMiddleware)
     app.add_middleware(OriginCheckMiddleware, allowed_origins=settings.allowed_origins)
     if not settings.is_production_like:
@@ -106,13 +149,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # SEC-001: every S1 route requires a session and is scoped to the caller's org
     # (api/s1_access.py).
     for router in S1_ROUTERS:
-        app.include_router(router, prefix="/api", dependencies=[Depends(bind_s1_scope)])
+        app.include_router(router, prefix="/api", dependencies=[Depends(d) for d in S1_DEPENDENCIES])
 
     # S1 routes at root /v1/*, for local development and existing tests only -
     # never mounted on staging/prod (Caddy does not route them there either).
     if not settings.is_production_like:
         for router in LEGACY_ROUTERS:
-            app.include_router(router, dependencies=[Depends(bind_s1_scope)])
+            app.include_router(router, dependencies=[Depends(d) for d in S1_DEPENDENCIES])
 
     return app
 

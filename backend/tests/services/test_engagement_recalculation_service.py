@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import pytest
@@ -38,7 +39,11 @@ class FakeStore:
                               "unit": unit, "record_index": index if multi else None,
                               "source_reference": {"document_id": document_id, "page_number": 1}})
                 if decision:
+                    # A real decision always carries the snapshot of the candidate it was made on.
+                    snapshot = {k: v for k, v in items[-1].items() if k != "record_index"}
                     reviews.append({"candidate_id": candidate_id, "decision": decision, "org_id": org_id,
+                                    "document_id": document_id, "field_name": field_name,
+                                    "candidate_snapshot": snapshot,
                                     "reviewed_value": value if decision == "accepted" else None,
                                     "reviewed_unit": unit if decision == "accepted" else None})
         self.results[document_id] = [{"document_id": document_id, "org_id": org_id,
@@ -56,8 +61,88 @@ class FakeStore:
         return self.reviews.get(document_id, [])
 
 
+class SetupFromStoreService(EngagementRecalculationService):
+    """The service with every document placed on a calculation line, for tests of the arithmetic.
+
+    A value counts only when its document is on a calculation line (Claire, Evidence Screen tab I8),
+    and these tests are about the numbers, not placement. When the engagement lists no Setup
+    ``facilities``, each facility the store's documents name is put in Setup, a document naming none goes
+    to a "Test Site" facility, and a mobile fuel record no vehicle group takes is filed on a line the test
+    adds (its first vehicle group using the fuel, else ``vg-none``). An engagement that lists its own
+    facilities is left exactly as written: such a test is about placement.
+    """
+
+    TEST_SITE = {"facilityId": "fac-test-site", "name": "Test Site"}
+
+    def __init__(self, store: "FakeStore") -> None:
+        super().__init__(store, store, store)
+        self._store = store
+
+    def _named_facilities(self) -> tuple[list[dict], set[str]]:
+        names: dict[str, str | None] = {}
+        nameless: set[str] = set()
+        for document_id, results in self._store.results.items():
+            items = results[-1]["items"]
+            named = False
+            for item in items:
+                if item["field_name"] == "facility_name" and item["normalized_value"]:
+                    names.setdefault(str(item["normalized_value"]), None)
+                    named = True
+            for item in items:
+                if item["field_name"] == "service_address" and item["normalized_value"]:
+                    facility = next((i["normalized_value"] for i in items if i["field_name"] == "facility_name"
+                                     and i["record_index"] == item["record_index"]), None)
+                    if facility:
+                        names[str(facility)] = str(item["normalized_value"])
+            if not named:
+                nameless.add(document_id)
+        facilities = [{"facilityId": "fac-" + re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-"), "name": name,
+                       **({"address": address} if address else {})} for name, address in names.items()]
+        return facilities, nameless
+
+    def recalculate(self, engagement: dict, can_see: Any, decisions: dict | None = None, **options: Any) -> dict:
+        from backend.app.services import calculation_lines as cl
+        from backend.app.services import recalculation_lines as lines
+        from backend.app.services.engagement_recalculation_service import parse_inputs, setup_facilities
+
+        settings = dict(engagement.get("settings") or {})
+        if "facilities" in settings:
+            return super().recalculate(engagement, can_see, decisions, **options)
+        facilities, nameless = self._named_facilities()
+        decisions = {key: dict(value) for key, value in (decisions or {}).items()}
+        if nameless:
+            facilities.append(self.TEST_SITE)
+            for document_id in nameless:
+                decisions.setdefault(document_id, {}).setdefault("facilityId", self.TEST_SITE["facilityId"])
+        settings["facilities"] = facilities
+        engagement = {**engagement, "settings": settings}
+        # Mobile records: a line for the ones no vehicle group takes.
+        inputs = parse_inputs(settings)
+        records = self._apply_decisions(self.reviewed_records(str(engagement.get("id")), can_see), decisions)[0]
+        filing = lines.file_records(self.reference, records, inputs, settings, decisions, setup_facilities(settings),
+                                    engagement.get("client_name"))
+        added: list[dict] = []
+        for record in records:
+            place = filing.placements[id(record)]
+            if filing.on_a_line(record) or place.category not in ("mobile", "biogenic") or not place.level2:
+                continue
+            if place.anchor_kind != "vehicle_group" or "placements" in decisions.get(record.document_id, {}):
+                continue
+            anchors = [a for a, g in cl.vehicle_group_anchors(inputs.vehicle_groups)
+                       if str(g.get("fuel", "")).strip().lower() == str(place.level2_label).lower()]
+            anchor = anchors[0] if anchors else "vg-none"
+            if not anchors:
+                added.append({"category": place.category, "level2_label": place.level2_label,
+                              "anchor_kind": "vehicle_group", "anchor_id": anchor, "label": "Test vehicles"})
+            key = cl.line_key(cl.CATEGORY_SCOPE[place.category], place.category, place.level2, "vehicle_group", anchor)
+            decisions.setdefault(record.document_id, {})["placements"] = [{"from": cl.SUPPORTING_UNASSIGNED, "to": key}]
+        if added:
+            settings["evidenceLines"] = cl.normalize_evidence_lines(added)
+        return super().recalculate(engagement, can_see, decisions, **options)
+
+
 def _service(store: FakeStore) -> EngagementRecalculationService:
-    return EngagementRecalculationService(store, store, store)
+    return SetupFromStoreService(store)
 
 
 def _engagement(**settings: Any) -> dict:
@@ -217,14 +302,17 @@ def test_one_total_per_fuel_type_across_bills_and_units() -> None:
     assert lines[0]["mass_t"]["CO2"] == pytest.approx(1500 * 53.06 / 1000)
 
 
-def test_bills_spanning_the_reporting_period_are_prorated() -> None:
+def test_bills_spanning_the_reporting_period_are_counted_as_accepted() -> None:
+    """BE-11k. Before: 3100 x 18/31 = 1800 MMBtu x 53.06 / 1000 = 95.508 t CO2, flag prorated_to_reporting_period.
+    After: the accepted 3,100 MMBtu x 53.06 / 1000 = 164.486 t CO2, flag crosses_reporting_period."""
+
     store = FakeStore()
     # 31-day bill (Dec 19 - Jan 18), 18 days of it in the reporting year
     store.add_document("DEC-JAN", "CT-S1-FUELQTY", [_gas(3100, start="2024-12-19", end="2025-01-18")])
     result = _service(store).recalculate(_engagement(), _own)
     line = result["categories"]["stationary_combustion"]["lines"][0]
-    assert line["mass_t"]["CO2"] == pytest.approx(3100 * 18 / 31 * 53.06 / 1000)
-    assert "prorated_to_reporting_period" in line["flags"]
+    assert line["mass_t"]["CO2"] == pytest.approx(164.486, rel=1e-12)
+    assert "crosses_reporting_period" in line["flags"] and "prorated_to_reporting_period" not in line["flags"]
 
 
 # --- fuel matching -------------------------------------------------------------------------
@@ -262,10 +350,11 @@ def test_mobile_fuel_receipts_sum_per_fuel_and_skip_other_years() -> None:
     store = FakeStore()
     store.add_document("CARD-STMT", "CT-S1-MOBFUEL", [_fill(40, "2025-03-02"), _fill(60, "2025-03-09"),
                                                       _fill(15, "2025-03-04", "gasoline"),
-                                                      _fill(500, "2024-12-30")])  # last year: excluded
+                                                      _fill(500, "2024-12-30")])  # last year: still counted (BE-11k)
     result = _service(store).recalculate(_engagement(), _own)
     lines = {line["key"]: line for line in result["categories"]["mobile_combustion"]["lines"]}
-    assert lines["Diesel Fuel"]["mass_t"]["CO2"] == pytest.approx(100 * 10.21 / 1000)  # Table 2
+    # BE-11k. Before: 40 + 60 = 100 gal (the 500 gal of 2024-12-30 left out), 1.021 t. After: all accepted, 600 gal.
+    assert lines["Diesel Fuel"]["mass_t"]["CO2"] == pytest.approx(600 * 10.21 / 1000, rel=1e-12)  # Table 2: 6.126 t
     assert lines["Motor Gasoline"]["mass_t"]["CO2"] == pytest.approx(15 * 8.78 / 1000)
     # receipts carry no vehicle type / model year / distance: CH4 and N2O need vehicle groups
     assert "ch4_n2o_need_vehicle_groups" in result["categories"]["mobile_combustion"]["flags"]
@@ -298,25 +387,29 @@ def test_comparison_uses_the_engagement_materiality_threshold() -> None:
 
 
 def test_settings_validation() -> None:
-    validate_recalculation_settings({"gwp_set": "AR6", "reported": {"scope1_total": 1.0}})
-    for bad in ({"gwp_set": "AR4"}, {"surprise": 1}, {"reported": {"not_a_point": 1}},
+    validate_recalculation_settings({"reported": {"scope1_total": 1.0},
+                                     "refrigerant_gwps": {"R-410A": {"value": 2088, "gwp_set": "AR4"}, "R-32": 677}})
+    for bad in ({"gwp_set": "AR5"}, {"refrigerant_gwps": {"R-32": {"value": 1}}}, {"surprise": 1}, {"reported": {"not_a_point": 1}},
                 {"certificates": [{"mwh": -1}]}, {"grid_regions": {"A": 1}}):
         with pytest.raises(ValueError):
             validate_recalculation_settings(bad)
 
 
-def test_records_outside_the_reporting_period_are_listed_not_silently_dropped() -> None:
+def test_records_outside_the_reporting_period_count_as_accepted_and_say_so() -> None:
+    """BE-11k. Before: the 2024 bills were listed under ``excluded`` and counted nothing (CO2 = 1000 x 53.06 / 1000 =
+    53.06 t). After: the system flags, the user decides: all 1,500 MMBtu count, 79.59 t."""
+
     store = FakeStore()
     store.add_document("GAS-2024", "CT-S1-FUELQTY", [_gas(500, start="2024-01-01", end="2024-01-31")])
     store.add_document("BILL-2024", "CT-S2-ELEC", [_elec(90, "Facility Z", "Albany, NY", "2024-03-01", "2024-03-31")])
     store.add_document("GAS-2025", "CT-S1-FUELQTY", [_gas(1000)])
     result = _service(store).recalculate(_engagement(), _own)
-    excluded = {item["document_id"]: item for item in result["excluded"]}
-    assert set(excluded) == {"GAS-2024", "BILL-2024"}
-    assert excluded["GAS-2024"]["period"] == "2024-01-01 to 2024-01-31"
-    # The out-of-period bill neither counts nor asks for a grid region.
-    assert not any(item["kind"] == "grid_region" for item in result["needs_input"])
-    assert result["categories"]["stationary_combustion"]["lines"][0]["mass_t"]["CO2"] == pytest.approx(1000 * 53.06 / 1000)
+    assert result["excluded"] == []
+    line = result["categories"]["stationary_combustion"]["lines"][0]
+    assert line["mass_t"]["CO2"] == pytest.approx(1500 * 53.06 / 1000, rel=1e-12)
+    assert "counted_outside_reporting_period" in line["flags"]
+    # the electricity bill counts too, so it asks for its grid region
+    assert any(item["kind"] == "grid_region" for item in result["needs_input"])
 
 
 # --- the reviewer's document decisions and Setup facilities ----------------------------------
@@ -354,7 +447,7 @@ def test_bills_take_their_setup_facility_and_its_grid_region() -> None:
 
 
 def test_match_facility_needs_a_clear_name_or_address() -> None:
-    from backend.app.services.engagement_recalculation_service import match_facility
+    from backend.app.services.reviewed_evidence import match_facility
 
     facilities = [{"facilityId": "F1", "name": "Kent Cannery", "address": "88 Mill Road, Kent, WA"}]
     assert match_facility("KENT CANNERY", None, facilities)["facilityId"] == "F1"
@@ -423,7 +516,12 @@ def test_hcfcs_are_listed_not_counted_and_unknown_gases_ask_for_a_gwp() -> None:
     asks = [n for n in result["needs_input"] if n["kind"] == "refrigerant_gwp"]
     assert [a["key"] for a in asks] == ["R-454B"] and "safety data sheet" in asks[0]["message"]
 
-    entered = {"recalculation": {"refrigerant_gwps": {"R-454B": 466}}}
+    plain = {"recalculation": {"refrigerant_gwps": {"R-454B": 466}}}  # no set recorded: none is assumed
+    unsure = _service(store).recalculate(_engagement(**plain), _own)
+    ask = next(n for n in unsure["needs_input"] if n["kind"] == "refrigerant_gwp")
+    assert ask["message"].startswith("Confirm which GWP set this refrigerant value uses")
+    assert unsure["categories"]["fugitive_refrigerants"] is None
+    entered = {"recalculation": {"refrigerant_gwps": {"R-454B": {"value": 466, "gwp_set": "AR5"}}}}
     result = _service(store).recalculate(_engagement(**entered), _own)
     fugitive = result["categories"]["fugitive_refrigerants"]
     assert fugitive["total_co2e"] == pytest.approx(8 * LB * 466)
@@ -439,9 +537,10 @@ def test_refrigerant_records_need_the_reviewed_amounts_their_service_type_uses()
     result = _service(store).recalculate(_engagement(), _own)
     waiting = {a["document_id"]: a["fields"] for a in result["awaiting_review"]}
     assert waiting == {"RETIRE": ["equipment_capacity"]}
-    assert [e["document_id"] for e in result["excluded"]] == ["OLD"]  # outside the reporting period
+    assert result["excluded"] == []  # BE-11k: before, OLD (2024-11-01) was left out as outside the reporting period
     fugitive = result["categories"]["fugitive_refrigerants"]
-    assert fugitive["lines"][0]["steps"][0]["result"] == pytest.approx(4.5)  # 72 oz
+    # before: 72 oz = 4.5 lb; after: OLD's 3 lb counts too (BE-11k), 7.5 lb
+    assert fugitive["lines"][0]["steps"][0]["result"] == pytest.approx(7.5, rel=1e-12)
 
 
 def test_refrigerant_gwps_are_validated() -> None:
@@ -699,3 +798,31 @@ def test_quality_checks_name_the_documents_a_reviewer_should_look_at() -> None:
     # Marking the copy as a duplicate takes it out of the numbers and out of the checks.
     decided = _service(store).recalculate(_engagement(), _own, decisions={"GAS-JAN-COPY": {"relationships": [{"kind": "duplicate", "otherDocumentId": "GAS-JAN"}]}})
     assert not any(c["check"] == "Q-003" for c in decided["quality_checks"])
+
+
+def test_reviewed_count_agrees_with_its_noun():
+    from backend.app.services.engagement_recalculation_service import _reviewed_count
+
+    assert _reviewed_count(1, "bill") == "1 reviewed bill"
+    assert _reviewed_count(2, "bill") == "2 reviewed bills"
+    assert _reviewed_count(1, "record") == "1 reviewed record"
+    assert _reviewed_count(3, "record") == "3 reviewed records"
+
+
+def test_refrigerant_amounts_in_kilograms_and_pounds_add_up_exactly() -> None:
+    """A log in lb and an invoice or log in kg for the same gas are one balance: the amounts are converted with
+    the exact factor (1 lb = 0.45359237 kg), never rounded first."""
+
+    def co2e(records: list[dict]) -> float:
+        store = FakeStore()
+        for i, record in enumerate(records):
+            store.add_document(f"R{i}", "CT-S1-REFRSVC", [record])
+        fugitive = _service(store).recalculate(_engagement(), _own)["categories"]["fugitive_refrigerants"]
+        return fugitive["total_co2e"]
+
+    kg_as_lb = 10 / 0.45359237
+    all_lb = co2e([_refrigerant("R-410A", "2025-04-09", added=12.5), _refrigerant("R-410A", "2025-05-09", added=kg_as_lb)])
+    mixed = co2e([_refrigerant("R-410A", "2025-04-09", added=12.5),
+                  _refrigerant("R-410A", "2025-05-09", added=10, unit="kg")])
+    assert mixed == pytest.approx(all_lb, rel=1e-12)
+    assert mixed == pytest.approx((12.5 * LB + 10 / 1000) * 1924)

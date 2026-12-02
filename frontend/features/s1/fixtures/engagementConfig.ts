@@ -16,7 +16,7 @@ export const engagementConfig: EngagementConfig = {
   },
   facilities: [
     { facilityId: "facility-tualatin", name: "Tualatin Plant", address: "1200 Industrial Way, Tualatin, OR 97062" },
-    { facilityId: "facility-kent", name: "Kent Cannery", address: "450 Valley Freight Rd, Kent, WA 98032" },
+    { facilityId: "facility-kent", name: "Kent Cannery", address: "450 Valley Freight Rd, Kent, WA 98032", accountNumbers: ["GRG-77120"] },
     { facilityId: "facility-modesto", name: "Modesto Bottling", address: "88 Orchard Park Dr, Modesto, CA 95354" },
   ],
   regulation: "California Senate Bill 253",
@@ -37,10 +37,10 @@ export const engagementConfig: EngagementConfig = {
     company: "Cascade Provisions Co.",
   },
   engagementTeam: [
-    { name: "M. Osei", login: "mosei" },
-    { name: "R. Iqbal", login: "riqbal" },
-    { name: "T. Brandt", login: "tbrandt" },
-    { name: "L. Chen", login: "lchen" },
+    { name: "M. Osei", login: "mosei", initials: "MO", title: "Engagement Manager" },
+    { name: "R. Iqbal", login: "riqbal", initials: "RI", title: "Senior Associate" },
+    { name: "T. Brandt", login: "tbrandt", initials: "TB", title: "Associate" },
+    { name: "L. Chen", login: "lchen", initials: "LC" },
   ],
   signedInLogin: "mosei",
   verifierEmail: "m.osei@verifier.example",

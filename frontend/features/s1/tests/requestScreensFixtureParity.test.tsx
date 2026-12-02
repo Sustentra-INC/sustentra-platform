@@ -9,6 +9,13 @@ import { engagementConfig } from "../fixtures/engagementConfig";
 import { seedAsks } from "../fixtures/requests/seedAsks";
 import { coverageRules } from "../fixtures/verification/coverageRules";
 import { useRequestsStore } from "../requests/requestsStore";
+import { demoTreeApi } from "./demoRequestTree";
+
+// These tests cover the coverage checks themselves: run them with coverage shown (constants/features.ts).
+vi.mock("../constants/features", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../constants/features")>()),
+  SHOW_COVERAGE: true,
+}));
 
 /**
  * Fixture/demo parity gate for the request screens. These snapshots were taken before the
@@ -21,11 +28,10 @@ function RequestsPage() {
   const store = useRequestsStore(seedAsks);
   return (
     <EvidenceRequests
+        treeApi={demoTreeApi(() => ({ asks: store.asks })).api}
       engagement={engagementConfig}
       asks={store.asks}
       coverage={{ rules: coverageRules }}
-      valuesToReview={0}
-      onReview={vi.fn()}
       onSaveAsk={store.saveAsk}
       onSend={(ids, lineNumbers) => store.sendAsks(ids, lineNumbers).requestNumber}
       onResolve={store.resolveAsk}
@@ -50,7 +56,7 @@ const workspaceTarget: AddToRequestsTarget = {
 };
 
 describe("request screens: fixture parity", () => {
-  it("draws Coverage & requests as it always has, rows collapsed", () => {
+  it("draws Requests: sub-tabs, filters and the grouped rows", () => {
     const { container } = render(<RequestsPage />);
     expect(container).toMatchSnapshot();
   });

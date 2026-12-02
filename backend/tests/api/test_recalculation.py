@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 from backend.app.api import recalculation as recalculation_api
 from backend.app.api.engagements import EngagementUpdate
 from backend.app.main import app
+from backend.app.services.workpaper_copy_store import InMemoryWorkpaperCopyStore
 from backend.tests.api.conftest import ORG_A, ORG_B
 from backend.tests.services.test_engagement_recalculation_service import (
     FakeStore,
@@ -41,10 +42,28 @@ def wired(monkeypatch: pytest.MonkeyPatch) -> FakeStore:
 
     monkeypatch.setattr(recalculation_api.workpaper_item_service, "list_items", no_decisions)
 
+    async def no_line_decisions(db, engagement_id, line_key=None):  # noqa: ANN001, ANN202
+        return []
+
+    monkeypatch.setattr(recalculation_api.calc_line_review, "current", no_line_decisions)
+
+    async def no_notes(db, engagement_id, line_key):  # noqa: ANN001, ANN202 - BE-11j: no database here
+        return {}
+
+    monkeypatch.setattr(recalculation_api.comment_service, "box_note_counts", no_notes)
+
     async def no_audit(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
         return None
 
     monkeypatch.setattr(recalculation_api, "write_audit_event", no_audit)
+    memory = InMemoryWorkpaperCopyStore()  # no database here: the kept copies live in memory
+    store.copies = memory  # type: ignore[attr-defined]
+    monkeypatch.setattr(recalculation_api, "copy_store", lambda db: memory)
+
+    async def no_methodology_choice(db, engagement_id):  # noqa: ANN001, ANN202
+        return getattr(store, "gwp_choice", None) or recalculation_api.methodology_gwp.default_choice()
+
+    monkeypatch.setattr(recalculation_api.methodology_gwp, "load_choice", no_methodology_choice)
     app.dependency_overrides[get_db_session] = no_db
     yield store
     app.dependency_overrides.pop(get_db_session, None)
@@ -62,6 +81,34 @@ def test_recalculation_for_my_engagement(act_as, wired: FakeStore) -> None:
     assert body["gwp_set"] == "AR5" and body["tolerance_pct"] == 5.0
     electricity = body["rollup"]["nodes"]["purchased_electricity_total"]
     assert electricity["co2e_t"] == location["total_co2e"] and electricity["status"] == "complete"
+
+
+def test_line_trace_is_fetched_per_line_and_the_recalculation_carries_none(act_as, wired: FakeStore) -> None:
+    act_as("org_member", ORG_A)
+    key = "s2:purchased_energy:electricity:name-facility-a"
+    with TestClient(app) as client:
+        body = client.get("/v1/engagements/ENG-1/recalculation").json()
+        assert all("trace" not in line for line in body["calculation_lines"] + body["calculation_unplaced"])
+        keys = [line["key"] for line in body["calculation_lines"]]
+        fetched = client.get(f"/v1/engagements/ENG-1/recalculation/lines/{keys[0]}/trace")
+        missing = client.get("/v1/engagements/ENG-1/recalculation/lines/s1:stationary:nope:none/trace")
+    assert keys, key
+    assert fetched.status_code == 200 and fetched.json()["line_key"] == keys[0]
+    trace = fetched.json()["trace"]
+    assert trace["panel"] == "electricity" and trace["state"] == "complete"
+    line = body["calculation_lines"][0]
+    assert trace["result"]["recomputed"] == line["results"]["total_co2e_t"]
+    assert missing.status_code == 404
+
+
+def test_line_trace_respects_org_and_session(act_as, wired: FakeStore) -> None:
+    path = "/v1/engagements/ENG-1/recalculation/lines/x/trace"
+    act_as("org_member", ORG_B)
+    with TestClient(app) as client:
+        assert client.get(path).status_code == 404
+    act_as(None)
+    with TestClient(app) as client:
+        assert client.get(path).status_code == 401
 
 
 def test_other_org_and_signed_out_cannot_read(act_as, wired: FakeStore) -> None:
@@ -89,8 +136,12 @@ def test_reference_lists_the_input_choices(act_as) -> None:
     act_as("org_member", ORG_A)
     with TestClient(app) as client:
         body = client.get("/v1/reference/recalculation").json()
-    assert body["gwp_sets"] == ["AR5", "AR6"] and body["default_gwp_set"] == "AR5"
+    assert body["gwp_sets"] == ["AR4", "AR5", "AR6"] and body["default_gwp_set"] == "AR5"
     assert len(body["egrid_subregions"]) == 28 and len(body["stationary_fuels"]) == 63
+    assert body["dataset"] == "EPA GHG Emission Factors Hub 2025"  # the default stays Hub 2025
+    assert [(s["id"], s["default"], s["stationary_fuel_count"]) for s in body["ef_sources"]] == [
+        ("epa_ghg_hub_2025", True, 63), ("epa_ghg_hub_2024", False, 63), ("epa_40cfr98_subpart_c", False, 58)]
+    assert all(len(s["source_sha256"]) == 64 and s["edition"] and s["source_file"] for s in body["ef_sources"])
     assert {"key": "scope1_total", "label": "Scope 1 (Total)", "workbook_row": 22, "unit": "t CO2e"} in \
         body["reported_data_points"]
     assert {"key": "fugitive_total", "label": "Direct emissions from fugitive sources", "workbook_row": 46,
@@ -112,9 +163,10 @@ def test_reference_lists_the_input_choices(act_as) -> None:
 
 
 def test_engagement_settings_validate_recalculation_inputs() -> None:
-    EngagementUpdate(settings={"recalculation": {"gwp_set": "AR6", "grid_regions": {"Facility A": "NYUP"}}})
-    with pytest.raises(ValueError):
-        EngagementUpdate(settings={"recalculation": {"gwp_set": "AR4"}})
+    EngagementUpdate(settings={"recalculation": {"grid_regions": {"Facility A": "NYUP"}}})
+    for retired in ("AR6", "AR3"):  # the GWP set is chosen in Methodology review: PATCH no longer takes it
+        with pytest.raises(ValueError, match="Methodology review"):
+            EngagementUpdate(settings={"recalculation": {"gwp_set": retired}})
     EngagementUpdate(settings={"outOfScopeDataPoints": ["process_total"]})
     with pytest.raises(ValueError):
         EngagementUpdate(settings={"outOfScopeDataPoints": ["not_a_data_point"]})
@@ -133,8 +185,8 @@ def test_export_is_an_excel_workpaper_of_the_same_numbers(act_as, wired: FakeSto
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
     assert response.headers["content-disposition"].startswith("attachment;")
     book = load_workbook(io.BytesIO(response.content))
-    assert book.sheetnames == ["Summary", "Final outputs", "Roll-up", "Categories", "Data points", "Working",
-                               "Evidence", "Reviewed values", "Requests", "Findings", "Left out"]
+    assert book.sheetnames == ["Summary", "Final outputs", "Roll-up", "Categories", "Data points", "Warnings",
+                               "Method", "Working", "Sources", "Evidence", "Reviewed values", "Requests", "Findings", "Left out"]
     outputs = {row[1]: row for row in book["Final outputs"].iter_rows(min_row=2, values_only=True)}
     assert len(outputs) == 34  # Scope 2 rows 30-37 twice: location- and market-based
     electricity = outputs["Indirect emissions from purchased electricity (location-based)"]
@@ -177,3 +229,49 @@ def test_export_separates_documents_read_from_documents_fully_reviewed(act_as, w
     summary = dict(load_workbook(io.BytesIO(response.content))["Summary"].iter_rows(min_row=2, values_only=True))
     assert summary["Documents read"] == 2
     assert summary["Documents fully reviewed"] == 1
+
+
+def _choose(store: FakeStore, gwp_set: str, horizon: str) -> None:
+    from backend.app.services.methodology_gwp import choice_from_record
+
+    store.gwp_choice = choice_from_record(  # type: ignore[attr-defined]
+        {"decision": {"status": "accepted", "value": {"set": gwp_set, "horizon": horizon}}})
+
+
+def _workpaper_basis(content: bytes) -> str:
+    import io
+
+    from openpyxl import load_workbook
+
+    summary = dict(load_workbook(io.BytesIO(content))["Summary"].iter_rows(min_row=2, values_only=True))
+    return str(summary["GWP basis"])
+
+
+def test_results_and_workpaper_state_the_methodology_gwp_set(act_as, wired: FakeStore) -> None:
+    act_as("org_member", ORG_A)
+    with TestClient(app) as client:
+        default = client.get("/v1/engagements/ENG-1/recalculation").json()
+        assert default["gwp_set"] == "AR5"
+        assert default["gwp_label"] == "AR5 (default — not set in Methodology review)"
+        assert _workpaper_basis(client.get("/v1/engagements/ENG-1/export").content) == default["gwp_label"]
+
+        _choose(wired, "AR6", "100-year")  # the reviewer accepts AR6 in Methodology: the next read follows it
+        chosen = client.get("/v1/engagements/ENG-1/recalculation").json()
+        assert chosen["gwp_set"] == "AR6" and chosen["gwp_label"] == "AR6 · 100-year (Methodology review)"
+        assert chosen["gwp_blocked"] is None
+        assert chosen["rollup"]["gwp_set"] == "AR6"
+        assert _workpaper_basis(client.get("/v1/engagements/ENG-1/export").content) == chosen["gwp_label"]
+        location = chosen["categories"]["purchased_electricity_location_based"]["gwp"]
+        assert location["CH4"]["value"] == 27.0 and location["N2O"]["value"] == 273
+
+
+def test_an_unsupported_horizon_blocks_results_and_the_workpaper(act_as, wired: FakeStore) -> None:
+    _choose(wired, "AR5", "500-year")
+    act_as("org_member", ORG_A)
+    with TestClient(app) as client:
+        body = client.get("/v1/engagements/ENG-1/recalculation").json()
+        assert body["gwp_label"] == "AR5 500-year — not supported for calculation"
+        assert "not supported for calculation" in body["gwp_blocked"]
+        assert body["categories"]["purchased_electricity_location_based"] is None  # nothing calculated
+        export = client.get("/v1/engagements/ENG-1/export")
+    assert export.status_code == 409 and "not supported for calculation" in export.json()["detail"]
