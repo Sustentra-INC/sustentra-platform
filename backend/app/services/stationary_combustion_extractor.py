@@ -25,12 +25,12 @@ from __future__ import annotations
 import copy
 import re
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from typing import Any, Callable, Sequence
 
 from backend.app.domain import fuel_units
-from backend.app.services.facility_identifiers import clean_account
+from backend.app.services.facility_identifiers import clean_account, same_number
 from backend.app.services import bill_notes
 from backend.app.services.extraction_target_service import DISPLAY_ONLY_FIELDS
 
@@ -49,6 +49,10 @@ STATEMENT_TOTAL_LABEL = "Statement of account total differs from its invoices"
 DOCUMENT_FIELDS = ("facility_name", "service_address", "supplier_name", "account_number", "meter_number",
                    "statement_date")
 KNOWN_FIELDS = RECORD_FIELDS + DOCUMENT_FIELDS
+# Why a value is empty (``empty_reason`` on a candidate), and the flag on a record whose own value is not the header's.
+NOT_PRINTED = "not_printed"
+NOT_READ = "not_read"
+DIFFERS_FROM_HEADER = "differs_from_header"
 
 # Confidence by how a value was located (then capped by the parser's own confidence).
 CONF_SAME_CELL = 0.92
@@ -488,6 +492,7 @@ class Row:
     cells: list[Cell]
     page: int | None
     index: int = 0
+    sheet: str | None = None  # the worksheet a spreadsheet row is on (None for every other source)
 
     @property
     def text(self) -> str:
@@ -1225,8 +1230,11 @@ class StationaryCombustionExtractor:
 
         if not inherited:
             return
-        own_values = (("service_address", self._address(rows) or self._facility(rows)[1]),
-                      ("account_number", self._account(rows)), ("meter_number", self._bill_meter(rows)))
+        own_values = [("service_address", self._address(rows) or self._facility(rows)[1]),
+                      ("account_number", self._account(rows)), ("meter_number", self._bill_meter(rows))]
+        if any(row.sheet is not None for row in rows):  # a sheet that names its own site is another place
+            own = self._facility(rows)[0]
+            own_values.append(("facility_name", None if own is None or own.last_resort else own))
         for name, own in own_values:
             theirs = inherited.get(name)
             if own is not None and (theirs is None or _name_key(own.raw) != _name_key(theirs.raw)):
@@ -1283,6 +1291,9 @@ class StationaryCombustionExtractor:
 
         from backend.app.services.statement_segments import SPLIT_NOTE, split_statements  # it imports this module
 
+        sheets = self._sheet_parts(rows, unit_hint)
+        if sheets is not None:
+            return sheets, None
         split = split_statements(rows)
         if split.parts is None:
             return None, split.note
@@ -1303,6 +1314,25 @@ class StationaryCombustionExtractor:
         if len(found) < 2:
             return None, SPLIT_NOTE
         return found, split.note
+
+    def _sheet_parts(self, rows: Sequence[Row], unit_hint: Located | None,
+                     ) -> list[tuple[list[Row], Located | None, list[UsageRecord], list[str]]] | None:
+        """A workbook whose sheets each hold usage lines (a sheet per site, per fuel or per month): each sheet is
+        read on its own rows, so its title rows (facility, address, supplier, account, meter) belong to its own
+        lines and to no other sheet's. None when fewer than two sheets hold a reading: the workbook is read whole,
+        as before."""
+
+        names = list(dict.fromkeys(r.sheet for r in rows if r.sheet is not None))
+        if len(names) < 2:
+            return None
+        found: list[tuple[list[Row], Located | None, list[UsageRecord], list[str]]] = []
+        for name in names:
+            part = [replace(row, index=n) for n, row in enumerate(r for r in rows if r.sheet == name)]
+            part_hint = self._document_unit(part) or unit_hint
+            records, more = self._part_records(part, part_hint)
+            if records:
+                found.append((part, part_hint, records, more))
+        return found if len(found) >= 2 else None
 
     def _amount(self, record: UsageRecord, hint: Located | None) -> tuple[float, str | None] | None:
         number = parse_number(record.quantity.raw)
@@ -1394,6 +1424,7 @@ class StationaryCombustionExtractor:
         heat = self._heat_content(rows)
 
         candidates: list[dict] = []
+        reasons: dict[str, str | None] = {}
         multi = len(record_list) > 1 if multi is None else multi
         for index, record in enumerate(record_list, start=first_index):
             record_values = self._record_values(record, self._record_period(rows, record, period), doc_fuel, unit_hint)
@@ -1403,25 +1434,23 @@ class StationaryCombustionExtractor:
             for target in targets:
                 field_id = str(target.get("field_id") or "")
                 if field_id in DOCUMENT_FIELDS:
-                    located = document_values.get(field_id)
-                    if (field_id == "facility_name" and record is not None and record.extra.get("site") is not None
-                            and _is_a_site_name(record.extra["site"].raw)):
-                        located = record.extra["site"]
-                    if (field_id == "facility_name" and located is not None and located.last_resort and record is not None
-                            and record.extra.get("address") is not None):
-                        located = None  # the customer is not a site: a record with its own address is placed by it
-                    if field_id == "account_number" and located is None and record is not None:
-                        located = record.extra.get("account")
-                    if field_id == "meter_number" and record is not None and record.extra.get("meter") is not None:
-                        located = record.extra["meter"]  # a meter's own row: each meter keeps its number
-                    if field_id == "service_address" and record is not None and record.extra.get("address") is not None:
-                        located = record.extra["address"]
-                    record_candidates.append(self._candidate_for_text(
-                        target, located, document_id, evidence_id, record_key,
-                        record_index, parser_output, field_id))
+                    header = document_values.get(field_id)
+                    own = self._record_own_value(field_id, record)
+                    if field_id == "facility_name" and header is not None and header.last_resort and record is not None \
+                            and record.extra.get("address") is not None:
+                        header = None  # the customer is not a site: a record with its own address is placed by it
+                    candidate = self._candidate_for_text(
+                        target, own or header, document_id, evidence_id, record_key,
+                        record_index, parser_output, field_id)
+                    self._annotate_document_value(candidate, field_id, header, own, record, multi, rows, reasons, parser_output)
+                    record_candidates.append(candidate)
                 elif field_id in RECORD_FIELDS:
-                    record_candidates.append(self._record_candidate(
-                        target, record_values, document_id, evidence_id, record_key, record_index, parser_output))
+                    candidate = self._record_candidate(
+                        target, record_values, document_id, evidence_id, record_key, record_index, parser_output)
+                    if (field_id == "fuel_type" and multi and record is not None and record.fuel is None
+                            and doc_fuel.cells and candidate.get("raw_value") is not None):
+                        self._mark_carried(candidate, doc_fuel, record)  # one fuel named once for the whole log
+                    record_candidates.append(candidate)
                 else:
                     record_candidates.append(self._missing(target, document_id, evidence_id, record_key,
                                                            record_index, ["unsupported_extraction_method"]))
@@ -1515,9 +1544,9 @@ class StationaryCombustionExtractor:
                             part=i) for i, p in parts] or [cell],
                 page=cell.page,
             ))
-        for sheet_cells in sheet_rows.values():
+        for (sheet_name, _row_number), sheet_cells in sheet_rows.items():
             sheet_cells.sort(key=lambda c: c.column or 0)
-            rows.append(Row(cells=sheet_cells, page=sheet_cells[0].page))
+            rows.append(Row(cells=sheet_cells, page=sheet_cells[0].page, sheet=sheet_name or ""))
         rows.extend(self._table_rows(parser_output, order))
         rows.sort(key=lambda r: (r.page or 0, r.top if r.cells[0].box else 0, r.cells[0].order))
         for index, row in enumerate(rows):
@@ -3072,6 +3101,105 @@ class StationaryCombustionExtractor:
             value = hit[0]
         return self._candidate(target, located, located.raw, value, None, document_id, evidence_id, record_key,
                                record_index, parser_output, [])
+
+    # --- values read once, at the top of a document or a sheet --------------------------------------------------------
+    CARRIED_LABELS = {"document": "From the document header", "sheet": "From the sheet header"}
+    # The fields whose "not printed" can be told from "not read": a label or a column header names each one.
+    # (A supplier or a date can be printed with no label, in a letterhead, so those are not judged.)
+    _EMPTY_REASON_LABELS: dict[str, tuple[tuple[str, ...], ...]] = {
+        "facility_name": FACILITY_LABELS + SITE_LOCATION_LABELS + BILL_TO_LABELS + (SERVICE_BLOCK_HEADINGS,),
+        "service_address": ADDRESS_LABELS + (SERVICE_BLOCK_HEADINGS,),
+        "account_number": ACCOUNT_LABELS,
+        "meter_number": METER_NUMBER_LABELS + (("meter",),),
+    }
+    _EMPTY_REASON_COLUMNS = {"facility_name": "site", "service_address": "address", "account_number": "account"}
+
+    @staticmethod
+    def _record_own_value(field_id: str, record: UsageRecord | None) -> Located | None:
+        """What a record prints for itself, in its own row: its site, address, account or meter. It is never replaced
+        by the document's value."""
+
+        if record is None:
+            return None
+        if field_id == "facility_name":
+            site = record.extra.get("site")
+            return site if site is not None and _is_a_site_name(site.raw) else None
+        key = {"service_address": "address", "account_number": "account", "meter_number": "meter"}.get(field_id)
+        return record.extra.get(key) if key else None
+
+    @staticmethod
+    def _same_header_value(field_id: str, record_value: str, header_value: str) -> bool:
+        """Whether a record's own value and the header's say the same thing: the same name, address or number, or one
+        containing the other ("North Plant" and "North Plant, Tacoma")."""
+
+        if field_id in ("account_number", "meter_number") and same_number(record_value, header_value):
+            return True
+        a, b = _name_key(record_value), _name_key(header_value)
+        return not a or not b or a == b or a in b or b in a
+
+    def _mark_carried(self, candidate: dict, header: Located, record: UsageRecord) -> None:
+        """Say that a record's value is the one read once in the header. ``source_reference`` already points at the
+        header's own page, cell or box, which is where the reviewer is taken."""
+
+        record_sheet = record.quantity.row.sheet if record.quantity.row is not None else None
+        scope = "sheet" if header.row is not None and header.row.sheet is not None \
+            and header.row.sheet == record_sheet else "document"
+        reference = candidate.get("source_reference") or {}
+        candidate["carried_from"] = {
+            "scope": scope, "label": self.CARRIED_LABELS[scope], "page_number": reference.get("page_number"),
+            "sheet_name": reference.get("sheet_name"), "cell_or_range": reference.get("cell_or_range"),
+        }
+
+    def _annotate_document_value(self, candidate: dict, field_id: str, header: Located | None, own: Located | None,
+                                 record: UsageRecord | None, multi: bool, rows: Sequence[Row],
+                                 reasons: dict[str, str | None], parser_output: dict) -> None:
+        """What a reviewer needs to know about a document-level value on a record.
+
+        * Nothing found: ``empty_reason`` says ``not_printed`` (no label or column for it anywhere in the document) or
+          ``not_read`` (a label for it is printed, and no value was read).
+        * Read once in the header, and the record prints none of its own: ``carried_from`` (only on a file of several
+          records).
+        * The record prints its own and the header says something else: the record's value stays, flagged
+          ``differs_from_header``, with the header's value in ``header_alternative``.
+        None of this accepts anything: a carried value waits for a person like any other."""
+
+        if own is None and header is None:
+            if field_id in self._EMPTY_REASON_LABELS:
+                if field_id not in reasons:
+                    reasons[field_id] = self._empty_reason(rows, field_id)
+                candidate["empty_reason"] = reasons[field_id]
+            return
+        if not multi or record is None:
+            return
+        if own is None and header is not None:
+            self._mark_carried(candidate, header, record)
+        elif own is not None and header is not None and not header.last_resort \
+                and not self._same_header_value(field_id, own.raw, header.raw):
+            candidate["validation_flags"] = [*candidate["validation_flags"], DIFFERS_FROM_HEADER]
+            candidate["header_alternative"] = {
+                "value": " ".join(header.raw.split()), "unit": None,
+                "source_reference": self._source_reference(parser_output, header, str(candidate["document_id"])),
+            }
+
+    def _empty_reason(self, rows: Sequence[Row], field_id: str) -> str:
+        """``not_printed`` when no cell of the document carries a label (or column header) for the field, else
+        ``not_read``: the label is there and no value was read from it."""
+
+        labels = [label for group in self._EMPTY_REASON_LABELS[field_id] for label in group]
+        column = self._EMPTY_REASON_COLUMNS.get(field_id)
+        names = self.EXTRA_COLUMNS.get(column, ()) if column else ()
+        for row in rows:
+            for cell in row.cells:
+                low = _norm(cell.text).strip(" :#")
+                if low in names or self._label_prefix(cell.text, labels) is not None:
+                    return NOT_READ
+        if field_id in ("facility_name", "service_address"):
+            for row in rows:  # a title above the table ("North Plant - Diesel Log") may name the place, unlabelled
+                if len(row.cells) >= 3:
+                    break
+                if len(row.cells) == 1 and _has_letters(row.cells[0].text):
+                    return NOT_READ
+        return NOT_PRINTED
 
     @staticmethod
     def _clean_number(value: float) -> int | float:
