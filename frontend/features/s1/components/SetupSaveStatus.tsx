@@ -5,7 +5,9 @@
  * each section. Setup saves by itself shortly after typing stops; the button saves at once.
  */
 
-export type SetupSection = "company" | "facilities" | "vehicles" | "team";
+import type { SetupSaveError } from "../api/engagements";
+
+export type SetupSection = "company" | "contacts" | "facilities" | "vehicles" | "team";
 
 export interface SetupSaveInfo {
   state: "idle" | "saving" | "saved" | "error";
@@ -16,6 +18,10 @@ export interface SetupSaveInfo {
   message: string | null;
   /** Saves what is waiting now; also the retry after a failure. */
   onSaveNow: () => void;
+  /** The server refused the save (422): its message, shown under the field it is about. */
+  error?: SetupSaveError | null;
+  /** False when sending the same again would be refused again (a 422): no Retry, the user edits instead. */
+  canRetry?: boolean;
 }
 
 /** "2:41 PM": the time a save finished. */
@@ -48,7 +54,7 @@ export function SaveStatus({ info, section }: { info: SetupSaveInfo | undefined;
       aria-label={section ? undefined : "Setup save state"}
       role={line.kind === "error" ? "alert" : "status"}>
       {line.text}
-      {line.kind === "error" ? (
+      {line.kind === "error" && info.canRetry !== false ? (
         <>
           {" "}
           <button className="s1-linklike" type="button" onClick={info.onSaveNow}>

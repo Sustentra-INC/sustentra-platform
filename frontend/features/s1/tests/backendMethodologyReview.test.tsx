@@ -21,6 +21,7 @@ import type { Ask } from "../types/requests";
 import type { AskDraft } from "../requests/requestsStore";
 import { menuItems, rowAction } from "./methodologyMenu";
 import { BackendMethodologyReview, aiStatusWords, dropReasonWords, spendWords, statusWord } from "../components/BackendMethodologyReview";
+import { choose, optionsOf, shownIn, valueOf } from "./dropdown";
 
 const BASE = "/engagements/e1/methodology-review";
 const by = { name: "M. Osei", login: "mosei" };
@@ -237,9 +238,9 @@ describe("Methodology review on real data", () => {
     await waitFor(() => expect(calls()).toContainEqual([`${BASE}/consolidation_approach/reject`, expect.objectContaining({ body: { reason: "Report says equity share" } })]));
 
     rowAction(row("Consolidation approach"), "Edit", "Consolidation approach");
-    const select = screen.getByLabelText("Value: Consolidation approach") as HTMLSelectElement;
-    expect(Array.from(select.options).map((o) => o.value)).toEqual(["", "Equity Share", "Financial Control", "Operational Control"]);
-    fireEvent.change(select, { target: { value: "Financial Control" } });
+    const select = screen.getByLabelText("Value: Consolidation approach");
+    expect(optionsOf(select).map((o) => o.value)).toEqual(["", "Equity Share", "Financial Control", "Operational Control"]);
+    choose(select, "Financial Control");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(calls()).toContainEqual([`${BASE}/consolidation_approach/edit`, expect.objectContaining({ body: { value: "Financial Control" } })]));
 
@@ -250,10 +251,10 @@ describe("Methodology review on real data", () => {
   it("builds a multi-part editor from the catalog's parts, with display names for allowed values", async () => {
     await open();
     rowAction(row("GWP"), "Edit", "GWP");
-    const set = screen.getByLabelText("GWP: Set") as HTMLSelectElement;
-    expect(Array.from(set.options).map((o) => o.textContent)).toEqual(["Choose", "AR4", "AR5 (IPCC Fifth Assessment)", "AR6"]);
-    fireEvent.change(set, { target: { value: "AR6" } });
-    fireEvent.change(screen.getByLabelText("GWP: Horizon"), { target: { value: "100-year" } });
+    const set = screen.getByLabelText("GWP: Set");
+    expect(optionsOf(set).map((o) => o.label)).toEqual(["Choose", "AR4", "AR5 (IPCC Fifth Assessment)", "AR6"]);
+    choose(set, "AR6");
+    choose(screen.getByLabelText("GWP: Horizon"), "100-year");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(calls()).toContainEqual([`${BASE}/gwp/edit`, expect.objectContaining({ body: { value: { set: "AR6", horizon: "100-year" } } })]));
   });
@@ -538,23 +539,23 @@ describe("Methodology review on real data", () => {
     it("keeps an optional row off the page and lists it under Add an item, in any script", async () => {
       await open(vi.fn(), withStates({}, { shown: false, state: "not_checked" }));
       expect(screen.queryByText(LABEL, { selector: "span" })).toBeNull();
-      const add = screen.getByRole("combobox", { name: "Add an item" });
-      expect(within(add).getByRole("option", { name: LABEL })).toBeTruthy();
+      const add = screen.getByRole("button", { name: "Add an item" });
+      expect(optionsOf(add).map((o) => o.label)).toContain(LABEL);
     });
 
     it("asks the server to reveal the row when it is picked, and shows it as Not detected after the reload", async () => {
       await open(vi.fn(), withStates({}, { shown: false, state: "not_detected" }));
       mock.data = withStates({}, { shown: true, state: "not_detected" });
-      fireEvent.change(screen.getByRole("combobox", { name: "Add an item" }), { target: { value: OPTIONAL } });
+      choose(screen.getByRole("button", { name: "Add an item" }), OPTIONAL);
       await waitFor(() => expect(within(row(LABEL)).getByText("Not detected")).toBeTruthy());
       expect(calls().map(([path, o]) => `${(o as { method: string }).method} ${path}`)).toContain(`POST ${BASE}/${encodeURIComponent(OPTIONAL)}/reveal`);
-      expect(screen.queryByRole("combobox", { name: "Add an item" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Add an item" })).toBeNull();
     });
 
     it("shows an optional row once a suggestion has arrived", async () => {
       await open(vi.fn(), withStates({}, { shown: true, state: "has_value", suggestion: true }));
       expect(within(row(LABEL)).getByText("Suggested by Sustentra's AI")).toBeTruthy();
-      expect(screen.queryByRole("combobox", { name: "Add an item" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Add an item" })).toBeNull();
     });
 
     it("offers Accept only where there is a suggestion; an empty row shows Add value and no Reject", async () => {
@@ -773,9 +774,9 @@ describe("a GWP set with no stated horizon and a use note", () => {
   it("offers Not stated as a horizon and sends the use note with the edit", async () => {
     await open(vi.fn(), gwpFixture());
     rowAction(row("GWP"), "Edit", "GWP");
-    const horizon = screen.getByLabelText("GWP: Horizon") as HTMLSelectElement;
-    expect(Array.from(horizon.options).map((o) => o.textContent)).toEqual(["Choose", "100-year", "20-year", "500-year", "Not stated"]);
-    expect(horizon.value).toBe("Not stated");
+    const horizon = screen.getByLabelText("GWP: Horizon");
+    expect(optionsOf(horizon).map((o) => o.label)).toEqual(["Choose", "100-year", "20-year", "500-year", "Not stated"]);
+    expect(valueOf(horizon)).toBe("Not stated");
     fireEvent.change(screen.getByLabelText("GWP: Applies to"), { target: { value: "Zürich 排放 factors" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() =>
@@ -934,9 +935,9 @@ describe("entities and the boundary sentence", () => {
     expect(within(r).getByDisplayValue("Zürich Büro AG")).toBeTruthy();
     expect(within(r).getByText("51%")).toBeTruthy();
     rowAction(r, "Edit", "Entity row");
-    const control = screen.getByLabelText("Entity row: Included") as HTMLSelectElement;
-    expect(Array.from(control.options).map((o) => o.textContent)).toEqual(["Not stated", "Yes", "No"]);
-    expect(control.value).toBe("");
+    const control = screen.getByLabelText("Entity row: Included");
+    expect(optionsOf(control).map((o) => o.label)).toEqual(["Not stated", "Yes", "No"]);
+    expect(valueOf(control)).toBe("");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() =>
       expect(calls()).toContainEqual([
@@ -947,7 +948,7 @@ describe("entities and the boundary sentence", () => {
     cleanup();
     await open(vi.fn(), withBoundary(null, entity));
     rowAction(row("Entity row"), "Edit", "Entity row");
-    fireEvent.change(screen.getByLabelText("Entity row: Included"), { target: { value: "No" } });
+    choose(screen.getByLabelText("Entity row: Included"), "No");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(calls().some(([, o]) => JSON.stringify(o).includes('"included":"No"'))).toBe(true));
   });
@@ -961,8 +962,8 @@ describe("entities and the boundary sentence", () => {
     expect(r.textContent).toContain("operational control (as quoted): No");
     rowAction(r, "Edit", "Entity row");
     expect(screen.queryByLabelText("Entity row: Operational control")).toBeNull(); // the old label is gone
-    const asQuoted = screen.getByLabelText("Entity row: Operational control (as quoted)") as HTMLSelectElement;
-    expect(asQuoted.value).toBe("No");
+    const asQuoted = screen.getByLabelText("Entity row: Operational control (as quoted)");
+    expect(valueOf(asQuoted)).toBe("No");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() =>
       expect(calls()).toContainEqual([
@@ -1446,15 +1447,15 @@ describe("inline selects: the answer is chosen in the row, no free text", () => 
       rec("category:scope1:mobile", { display_state: "not_detected" }),
     ],
   });
-  const select = (label: string) => screen.getByRole("combobox", { name: `Choose: ${label}` }) as HTMLSelectElement;
+  const select = (label: string) => screen.getByRole("button", { name: `Choose: ${label}` });
 
   it("shows the suggestion as the selected value with its marker; Accept records it, picking another value is an Edit", async () => {
     await open(vi.fn(), data());
     const approach = select("Consolidation approach");
-    expect(approach.value).toBe("Operational Control");
+    expect(valueOf(approach)).toBe("Operational Control");
     expect(within(row("Consolidation approach")).getByText("Suggested by Sustentra's AI")).toBeTruthy();
-    expect(Array.from(approach.options).map((o) => o.textContent)).toEqual(["Equity Share", "Financial Control", "Operational Control"]);
-    fireEvent.change(approach, { target: { value: "Equity Share" } });
+    expect(optionsOf(approach).map((o) => o.label)).toEqual(["Equity Share", "Financial Control", "Operational Control"]);
+    choose(approach, "Equity Share");
     await waitFor(() => expect(calls()).toContainEqual([`${BASE}/consolidation_approach/edit`, expect.objectContaining({ body: { value: "Equity Share" } })]));
     cleanup();
     vi.mocked(api).mockClear();
@@ -1466,38 +1467,38 @@ describe("inline selects: the answer is chosen in the row, no free text", () => 
   it("leaves a Not detected row undecided until a value is picked, and records the pick as an edit", async () => {
     await open(vi.fn(), data());
     const mobile = select("Scope 1 Mobile Combustion");
-    expect(mobile.value).toBe("");
-    expect(mobile.selectedOptions[0].textContent).toBe("Not detected");
+    expect(valueOf(mobile)).toBe("");
+    expect(shownIn(mobile)).toBe("Not detected");
     expect(calls()).toHaveLength(0);
-    fireEvent.change(mobile, { target: { value: "Yes" } });
+    choose(mobile, "Yes");
     await waitFor(() => expect(calls()).toContainEqual([`${BASE}/category%3Ascope1%3Amobile/edit`, expect.objectContaining({ body: { value: "Yes" } })]));
   });
 
   it("reads a gas nobody mentions as Not mentioned, and chooses Included / Declared absent / Not mentioned", async () => {
     await open(vi.fn(), data());
     const n2o = select("Gas: N2O");
-    expect(n2o.selectedOptions[0].textContent).toBe("Not mentioned");
-    expect(Array.from(n2o.options).map((o) => o.textContent)).toEqual(["Not mentioned", "Included", "Declared absent"]);
-    fireEvent.change(n2o, { target: { value: "Declared absent" } });
+    expect(shownIn(n2o)).toBe("Not mentioned");
+    expect(optionsOf(n2o).map((o) => o.label)).toEqual(["Not mentioned", "Included", "Declared absent"]);
+    choose(n2o, "Declared absent");
     await waitFor(() => expect(calls()).toContainEqual([`${BASE}/gas%3An2o/edit`, expect.objectContaining({ body: { value: "Declared absent" } })]));
-    expect(select("Gas: CO2").value).toBe("Included"); // the suggestion, awaiting Accept
+    expect(valueOf(select("Gas: CO2"))).toBe("Included"); // the suggestion, awaiting Accept
   });
 
-  it("is keyboard accessible: a native select with a name, reachable and not disabled, with the row's ⋯ menu beside it", async () => {
+  it("is keyboard accessible: a named field, reachable and not disabled, with the row's ⋯ menu beside it", async () => {
     await open(vi.fn(), data());
     const approach = select("Consolidation approach");
     approach.focus();
     expect(document.activeElement).toBe(approach);
-    expect(approach.disabled).toBe(false);
+    expect(approach).not.toBeDisabled();
     expect(within(row("Consolidation approach")).getByRole("button", { name: "More actions: Consolidation approach" })).toBeTruthy();
   });
 
   it("changes an entity's Included with a Yes / No / blank select and its name inline, sending the whole entity", async () => {
     await open(vi.fn(), data());
     const r = row("Entity");
-    const included = within(r).getByLabelText("Included: Entity") as HTMLSelectElement;
-    expect(Array.from(included.options).map((o) => o.textContent)).toEqual(["Not stated", "Yes", "No"]);
-    fireEvent.change(included, { target: { value: "No" } });
+    const included = within(r).getByLabelText("Included: Entity");
+    expect(optionsOf(included).map((o) => o.label)).toEqual(["Not stated", "Yes", "No"]);
+    choose(included, "No");
     const whole = { name: "Cascade Provisions Co.", facilities: ["Kent"], equity_share_pct: 100, financial_control: null, included: "No" };
     await waitFor(() => expect(calls()).toContainEqual([`${BASE}/entity%3Ae1/edit`, expect.objectContaining({ body: { value: whole } })]));
     vi.mocked(api).mockClear();

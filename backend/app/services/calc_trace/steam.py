@@ -38,7 +38,7 @@ from backend.app.domain import fuel_units
 from backend.app.reference.emission_factor_loader import EmissionFactorReference
 from backend.app.services.calc_trace import _thermal_ef as ef
 from backend.app.services.calc_trace import ops
-from backend.app.services.calc_trace._line import GAS_LABEL, GASES, _annotate, reference_source
+from backend.app.services.calc_trace._line import GAS_LABEL, GASES, _annotate, reference_source, row_facts
 from backend.app.services.calc_trace._share import share_input
 from backend.app.services.calc_trace.model import (
     Blocking, Choice, ChoiceOption, Column, InputRow, LineTrace, Operand, Operation, Side, SourceRef, Term, TraceBlock,
@@ -178,7 +178,8 @@ def line_parts(contribs: list[Any], *, facility: str, heat_content: float | None
             "candidate_id": getattr(main, "candidate_id", None), "review": getattr(main, "status", None),
             "quantity": c.quantity, "unit": c.unit, "share_in_period": c.share, "counted_quantity": c.counted,
             "counted_in_base": fuel_units.convert_exact(c.counted, c.unit, "klb" if mass else "MMBtu"),
-            "kind": MASS if mass else ENERGY})
+            "kind": MASS if mass else ENERGY, "operator": "−" if c.counted < 0 else "+",
+            "date_missing": c.date_missing, "crosses_period": c.crosses_period, "outside_period": c.outside_period, "period_boundary": c.period_boundary})
     mass_rows = [r for r in rows if r["kind"] == MASS]
     energy_rows = [r for r in rows if r["kind"] == ENERGY]
     mass_mlb = sum(r["counted_in_base"] for r in mass_rows)
@@ -320,8 +321,7 @@ def _open(terms: list[Term], column: str, unit: str | None) -> Operation:
 
 
 def _sum(values: list[float], column: str, unit: str, input_id: str) -> Operation:
-    return ops.make_operation([Term(None if i == 0 else "+", Operand(column, v, unit, input_id=input_id))
-                               for i, v in enumerate(values)], column, unit, input_id=input_id)
+    return ops.make_operation(ops.signed_terms(values, column, unit, input_id), column, unit, input_id=input_id)
 
 
 def _num(op: Operation | None) -> float | None:
@@ -426,7 +426,7 @@ def _rows(line: dict[str, Any], kind: str, unit: str, decided: Decided, input_id
         if f"{input_id}/{row_id}" in decided:
             value, side = decided[f"{input_id}/{row_id}"]
         label = " · ".join(str(x) for x in (r.get("file_name") or r["document_id"], r.get("period_start")) if x)
-        rows.append(InputRow(row_id, label, recomputed=side))
+        rows.append(InputRow(row_id, label, recomputed=side, **row_facts(r, value)))
         values.append(value)
     return rows, values
 

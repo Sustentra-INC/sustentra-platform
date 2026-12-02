@@ -70,6 +70,7 @@ EVENT_LABELS: dict[str, str] = {
     "methodology_prefill_reused": "Methodology suggestions reused",
     "calc_line_decision": "Calculation line decision",
     "consolidation_mapping_decision": "Consolidation mapping",
+    "quality_finding_resolved": "Possible duplicate resolved",  # BE-15c
     # comments (never their text)
     "comment_added": "Comment added",
     "comment_edited": "Comment edited",
@@ -567,6 +568,12 @@ def _summary(event: str, a: str, meta: Mapping[str, Any], ctx: Context, *, autom
         case "calc_line_decision":
             verb = _VERBS.get(str(meta.get("action")), "changed")
             return f"{a} {verb} {_line(ctx, meta.get('line_key'))}"
+        case "quality_finding_resolved":
+            what = {"not_duplicate": "marked a possible duplicate as not a duplicate",
+                    "separate_meters": "marked a possible duplicate as separate meters",
+                    "reopen": "reopened a possible duplicate"}.get(str(meta.get("resolution")),
+                                                                    "resolved a possible duplicate")
+            return f"{a} {what}"
         case "comment_added" | "comment_edited" | "comment_deleted":
             verb = {"comment_added": "added a comment on", "comment_edited": "edited a comment on",
                     "comment_deleted": "deleted a comment on"}[event]

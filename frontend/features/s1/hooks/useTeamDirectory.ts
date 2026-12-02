@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { ApiError } from "../../../lib/api";
 import { bulkInvite, listMembers, type OrgMember } from "../../admin/orgApi";
@@ -12,34 +12,52 @@ const FAILED: Record<string, string> = {
   invalid: "That is not a valid email address.",
 };
 
-/** The org's people for the Setup team picker. Null (plain inputs) when there is no org to read. */
+/** How long typing in the search waits before asking the server again. */
+const SEARCH_DELAY_MS = 250;
+
+/**
+ * The org's people for the Setup team picker (GET /orgs/{org_id}/members, searched with `q`). Undefined when there
+ * is no org to read. When the directory can't be read, `error` says so and Setup falls back to typing a member in.
+ */
 export function useTeamDirectory(
   orgId: string | null | undefined,
   role: "provider_admin" | "org_admin" | "org_member" | undefined,
 ): TeamDirectory | undefined {
   const [state, setState] = useState<{ orgName: string; members: OrgMember[] } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const latest = useRef(0);
 
   useEffect(() => {
     if (!orgId) return;
-    let active = true;
-    listMembers(orgId)
-      .then((res) => {
-        if (active) setState({ orgName: res.org_name, members: res.items });
-      })
-      .catch(() => {
-        // No directory: Setup keeps its plain inputs rather than failing the page.
-      });
-    return () => {
-      active = false;
-    };
-  }, [orgId]);
+    const call = ++latest.current;
+    const timer = window.setTimeout(
+      () => {
+        listMembers(orgId, query)
+          .then((res) => {
+            if (call !== latest.current) return;
+            setState({ orgName: res.org_name, members: res.items });
+            setError(null);
+          })
+          .catch(() => {
+            if (call !== latest.current) return;
+            // Only a failed first read falls back to typing members in; a failed search keeps the list it had.
+            setError((e) => e ?? "Couldn't load your company's people. Add members by name for now.");
+          });
+      },
+      query ? SEARCH_DELAY_MS : 0,
+    );
+    return () => window.clearTimeout(timer);
+  }, [orgId, query]);
 
   const canInvite = role === "org_admin";
   return useMemo(() => {
-    if (!orgId || !state) return undefined;
+    if (!orgId) return undefined;
     return {
-      orgName: state.orgName,
-      members: state.members,
+      orgName: state?.orgName ?? "",
+      members: state?.members ?? [],
+      error: state ? null : error,
+      search: setQuery,
       canInvite,
       invite: async (email: string) => {
         try {
@@ -55,5 +73,5 @@ export function useTeamDirectory(
         );
       },
     };
-  }, [orgId, state, canInvite]);
+  }, [orgId, state, error, canInvite]);
 }

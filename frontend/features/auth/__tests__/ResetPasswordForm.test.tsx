@@ -1,7 +1,7 @@
 /* @vitest-environment jsdom */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import "@testing-library/jest-dom/vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 
 const hoisted = vi.hoisted(() => ({ search: "token=reset-abc" }));
 
@@ -13,7 +13,7 @@ vi.mock("../api", async () => {
   return { ...actual, resetPassword: vi.fn() };
 });
 
-import { resetPassword } from "../api";
+import { ApiError, resetPassword } from "../api";
 import { ResetPasswordForm } from "../ResetPasswordForm";
 
 const resetMock = resetPassword as unknown as ReturnType<typeof vi.fn>;
@@ -48,5 +48,17 @@ describe("ResetPasswordForm", () => {
     hoisted.search = "";
     render(<ResetPasswordForm realm={{ kind: "provider" }} />);
     expect(screen.getByText(/invalid reset link/i)).toBeInTheDocument();
+  });
+});
+
+describe("ResetPasswordForm sign-in throttle (S-13)", () => {
+  it("on a 429 shows the wait and keeps Update password off", async () => {
+    resetMock.mockRejectedValueOnce(new ApiError(429, "Request failed (429)", { error: "Rate limit exceeded" }, 30));
+    render(<ResetPasswordForm realm={{ kind: "provider" }} />);
+    fireEvent.change(screen.getByLabelText("New password"), { target: { value: "a-long-enough-password" } });
+    fireEvent.change(screen.getByLabelText("Confirm password"), { target: { value: "a-long-enough-password" } });
+    fireEvent.click(screen.getByRole("button", { name: /update password/i }));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Too many attempts. Try again in under a minute."));
+    expect(screen.getByRole("button", { name: /update password/i })).toBeDisabled();
   });
 });

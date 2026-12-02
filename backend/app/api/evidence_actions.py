@@ -534,7 +534,12 @@ async def move_document(
         raise HTTPException(status_code=404, detail="That document isn't on the Evidence page for this engagement.")
     source, target = body.from_, body.to
     if source not in {s.target for s in doc.slots}:
-        raise HTTPException(status_code=409, detail=STALE_MOVE)
+        # BE-15h: a caller that still names "supporting:unassigned" for a document the system now files in its
+        # category's General (placed_by_category) means that place: the move is saved from the General.
+        by_category = [s.target for s in doc.slots if cl.PLACED_BY_CATEGORY in s.flags]
+        if source != cl.SUPPORTING_UNASSIGNED or len(by_category) != 1:
+            raise HTTPException(status_code=409, detail=STALE_MOVE)
+        source = by_category[0]
     known = {line.key for line in loaded.lines}
     if target not in known and target not in cl.FIXED_TARGETS:
         raise HTTPException(status_code=422, detail="That line no longer exists. Reload Evidence and pick another place.")
@@ -814,7 +819,7 @@ async def set_document_facility(
         raise HTTPException(status_code=409, detail="Another reviewer already chose a facility for this document. "
                                                      "Reload Evidence to see it.")
     if existing.get("placements"):
-        raise HTTPException(status_code=409, detail="This document was moved by hand. Move it back to Unassigned first, "
+        raise HTTPException(status_code=409, detail="This document was moved by hand. Move it back to where it was filed first, "
                                                      "or place it from the Evidence tree.")
     payload = {**existing, "documentId": document_id, "facilityId": body.facility_id}
     if workpaper_item_service.payload_size(payload) > workpaper_item_service.MAX_PAYLOAD_BYTES:

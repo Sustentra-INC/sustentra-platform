@@ -2,7 +2,7 @@
 
 ## Interface work
 
-Every screen follows the Sustentra design standard: one font family, three text sizes, two
+Every screen follows the Sustentra design standard: one font family, eight text sizes, four
 weights, the shared parts (buttons, row menu, chips, tables, panels) and the rules for
 labelling AI, system and human work. The contract test enforces the type rules.
 

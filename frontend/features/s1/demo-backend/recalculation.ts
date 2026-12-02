@@ -4,7 +4,7 @@
  * from the demo line model, so they agree with the Evidence tree and the supporting schedules.
  */
 import type { DataPointOption, RecalculationReference } from "../api/recalculation";
-import { demoError } from "./index";
+import { demoError } from "./errors";
 import { ZIP_SUBREGION, EGRID } from "./recalcDataCalc";
 import { LAYOUT_NODES, LAYOUT_OUTPUTS, LAYOUT_CATEGORIES, LAYOUT_STEPS } from "./recalcDataLayout";
 import { buildRecalculation } from "./recalcDataRollup";

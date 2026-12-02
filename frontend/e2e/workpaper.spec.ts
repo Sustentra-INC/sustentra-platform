@@ -100,13 +100,13 @@ test("create an engagement -> upload a bill -> accept a value -> see the recalcu
   });
 
   await test.step("accept the rest of the bill's values: the calculation needs the fuel and the period", async () => {
-    // W-11: "Accept all (N)" asks first ("Accept N values?"), then saves the values one at a time.
+    // S-02: "Accept all (N)" counts from the accept-all preview, asks first ("Accept N values?"), then sends one POST
+    // with that count. Once saved, the preview says 0 and the button goes.
     await page.getByRole("button", { name: /^Accept all \(\d+\)$/ }).click();
     const confirm = page.getByRole("dialog", { name: /^Accept \d+ values?\?$/ });
     await confirm.getByRole("button", { name: /^Accept \d+ values?$/ }).click();
     await expect(confirm).toBeHidden();
-    await expect(page.getByRole("button", { name: /^Accepting / })).toHaveCount(0, { timeout: 30_000 });
-    await expect(page.getByRole("button", { name: /^Accept all/ })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /^Accept all/ })).toHaveCount(0, { timeout: 30_000 });
     await expect(page.getByRole("button", { name: /^Select Fuel type: natural_gas, accepted/ })).toBeVisible();
   });
 

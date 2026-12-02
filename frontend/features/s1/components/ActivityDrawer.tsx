@@ -1,70 +1,64 @@
 "use client";
 
-import { ProvenanceLabel } from "./ProvenanceLabel";
 import { createPortal } from "react-dom";
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
-import type { ActivityEntry } from "../utils/engagementActivity";
+import { ACTIVITY_TABS, activityCode, activityMessage, tabOf, type ActivityFilters, type ActivityItem, type ActivityPage, type EngagementMember } from "../api/activity";
 import { avatarTone, initials } from "../utils/personAvatar";
-import { CountBadge } from "./CountBadge";
-import { IconActivity, IconAlert, IconCheck, IconChecklist, IconClose, IconCompose, IconSearch, IconSend, IconUpload } from "./icons";
+import { Dropdown, type DropdownOption } from "./Dropdown";
+import { IconActivity, IconAlert, IconCheck, IconChecklist, IconClose, IconCompose, IconDownload, IconNote, IconSearch, IconSend, IconUpload } from "./icons";
 
-type KindKey = ActivityEntry["kind"] | "all";
+/**
+ * The engagement's activity log (activity-log.md): the server's feed, newest first, in day groups. The kind tabs and
+ * the people filter are the server's filters (`types`, `user_id`); the search box only narrows the rows already
+ * loaded, because the feed has no text search. "Load older activity" asks for the next page with the same filters.
+ */
 
-const KINDS: { key: KindKey; label: string }[] = [
-  { key: "all", label: "All" },
-  { key: "upload", label: "Uploads" },
-  { key: "review", label: "Reviews" },
-  { key: "document", label: "Document changes" },
-  { key: "request", label: "Requests" },
-  { key: "finding", label: "Findings" },
-  { key: "methodology", label: "Methodology" },
-];
+/** The routes the drawer uses, for one engagement. */
+export interface ActivityApi {
+  load: (filters: ActivityFilters, cursor: string | null) => Promise<ActivityPage>;
+  /** The engagement's members, for the people filter. */
+  members: () => Promise<EngagementMember[]>;
+  /** Starts the CSV download with these filters: a normal browser download, not a fetch into memory. */
+  exportCsv: (filters: ActivityFilters) => void;
+}
 
-const BADGE_ICON: Record<ActivityEntry["kind"], ReactNode> = {
+const BADGE_ICON: Record<string, ReactNode> = {
   upload: <IconUpload size={11} />,
   review: <IconCheck size={11} />,
   document: <IconCompose size={11} />,
   request: <IconSend size={11} />,
   finding: <IconAlert size={11} />,
   methodology: <IconChecklist size={11} />,
+  note: <IconNote size={11} />,
+  signoff: <IconCheck size={11} />,
+  other: <IconActivity size={11} />,
 };
 
-/** A label is drawn only when the producer said who did it; a person's entry also needs what they did. Nothing is inferred from the words. */
-export function hasLabel(entry: ActivityEntry): boolean {
-  if (entry.source === "ai" || entry.source === "system") return true;
-  return entry.source === "human" && Boolean(entry.action);
-}
+const EVERYONE = "";
 
-/** The newest entries shown; older ones are not listed. */
-const CAP = 300;
+/** Codes that mean the page asked for is not this list's: drop the cursor and load the list again. */
+const RELOAD = new Set(["invalid_cursor", "cursor_mismatch"]);
 
-/** The engagement's activity log: who did what, and when, newest first. */
-export function ActivityDrawer({
-  entries,
-  onClose,
-  hasOlder = false,
-  onShowOlder,
-  you,
-}: {
-  entries: ActivityEntry[];
-  onClose: () => void;
-  /** More Evidence changes are on the server than the newest page shown. */
-  hasOlder?: boolean;
-  onShowOlder?: () => void;
-  /** The signed-in person's name, for the initial on entries recorded as "You". */
-  you?: string | null;
-}) {
-  const [kind, setKind] = useState<KindKey>("all");
+export function ActivityDrawer({ api, onClose, onEngagementGone }: { api: ActivityApi; onClose: () => void; onEngagementGone?: () => void }) {
+  const [kind, setKind] = useState("all");
+  const [userId, setUserId] = useState(EVERYONE);
   const [query, setQuery] = useState("");
+  // The list on screen, with the filters it was read for: while another list loads, nothing of this one shows.
+  const [page, setPage] = useState<{ key: string; items: ActivityItem[]; next: string | null } | null>(null);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [members, setMembers] = useState<EngagementMember[]>([]);
   const id = useId();
   const search = useRef<HTMLInputElement>(null);
   const kindsRow = useRef<HTMLDivElement>(null);
-  const tabs = useRef(new Map<KindKey, HTMLButtonElement>());
+  const tabs = useRef(new Map<string, HTMLButtonElement>());
   const [cut, setCut] = useState({ start: false, end: false });
   // Taken at first render: the button that opened the log gets focus back when it closes.
   const opener = useRef(typeof document === "undefined" ? null : document.activeElement);
   const restoreTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // The list on screen: an answer for an older list (filters changed meanwhile) is dropped.
+  const list = useRef(0);
 
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
@@ -90,25 +84,88 @@ export function ActivityDrawer({
     };
   }, []);
 
-  const counts = useMemo(() => {
-    const map = new Map<string, number>([["all", entries.length]]);
-    for (const entry of entries) map.set(entry.kind, (map.get(entry.kind) ?? 0) + 1);
-    return map;
-  }, [entries]);
-  const visibleKinds = KINDS.filter((k) => k.key === "all" || counts.get(k.key));
+  const filters = useMemo<ActivityFilters>(
+    () => ({ types: ACTIVITY_TABS.find((t) => t.key === kind)?.types ?? [], userId: userId || null }),
+    [kind, userId]
+  );
 
+  /** What a refused read does: say it inside the drawer (it stays open) and undo what the server refused. */
+  const refused = useCallback(
+    (error: unknown) => {
+      const code = activityCode(error);
+      if (code === "engagement_not_found") {
+        onEngagementGone?.();
+        return;
+      }
+      setProblem(activityMessage(error));
+      if (code === "invalid_types") setKind("all");
+      if (code === "invalid_user_id") setUserId(EVERYONE);
+    },
+    [onEngagementGone]
+  );
+
+  // A new list: the first page with these filters, no cursor (a changed filter never reuses one).
+  const [reload, setReload] = useState(0);
+  const listKey = `${kind}|${userId}|${reload}`;
+  useEffect(() => {
+    const mine = (list.current += 1);
+    api
+      .load(filters, null)
+      .then((answer) => {
+        if (list.current === mine) setPage({ key: listKey, items: answer.items, next: answer.next_cursor });
+      })
+      .catch((error: unknown) => {
+        if (list.current !== mine) return;
+        setPage({ key: listKey, items: [], next: null });
+        refused(error);
+      });
+  }, [api, filters, listKey, refused]);
+  const items = page?.key === listKey ? page.items : null;
+  const nextCursor = page?.key === listKey ? page.next : null;
+
+  useEffect(() => {
+    let live = true;
+    api
+      .members()
+      .then((found) => {
+        if (live) setMembers(found);
+      })
+      // Without the members the filter still offers Everyone.
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [api]);
+
+  const loadOlder = () => {
+    if (!nextCursor || loadingOlder) return;
+    const mine = list.current;
+    setLoadingOlder(true);
+    setProblem(null);
+    api
+      .load(filters, nextCursor)
+      .then((answer) => {
+        if (list.current !== mine) return;
+        setPage((cur) => (cur ? { ...cur, items: [...cur.items, ...answer.items], next: answer.next_cursor } : cur));
+      })
+      .catch((error: unknown) => {
+        if (list.current !== mine) return;
+        refused(error);
+        // The cursor is not this list's any more: start the list again.
+        if (RELOAD.has(activityCode(error) ?? "")) setReload((n) => n + 1);
+      })
+      .finally(() => setLoadingOlder(false));
+  };
+
+  // The search narrows the loaded rows only: the feed has no text search.
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return entries.filter(
-      (entry) =>
-        (kind === "all" || entry.kind === kind) &&
-        (!q || entry.what.toLowerCase().includes(q) || entry.who.toLowerCase().includes(q))
-    );
-  }, [entries, kind, query]);
+    return (items ?? []).filter((e) => !q || e.summary.toLowerCase().includes(q) || e.actor.name.toLowerCase().includes(q) || (e.target?.name ?? "").toLowerCase().includes(q));
+  }, [items, query]);
 
   const days = useMemo(() => {
-    const groups: { day: string; entries: ActivityEntry[] }[] = [];
-    for (const entry of shown.slice(0, CAP)) {
+    const groups: { day: string; entries: ActivityItem[] }[] = [];
+    for (const entry of shown) {
       const day = dayLabel(entry.at);
       const last = groups[groups.length - 1];
       if (last && last.day === day) last.entries.push(entry);
@@ -116,6 +173,15 @@ export function ActivityDrawer({
     }
     return groups;
   }, [shown]);
+
+  const people: DropdownOption[] = [
+    { value: EVERYONE, label: "Everyone" },
+    ...members.map((m) => ({
+      value: m.user_id,
+      label: m.name,
+      leading: <span className={`s1-team-avatar s1-team-avatar--sm s1-team-avatar--${avatarTone(m.name)}`}>{initials(m.name)}</span>,
+    })),
+  ];
 
   // The kind row scrolls sideways when it does not fit; a soft fade marks each cut edge.
   const measure = () => {
@@ -136,8 +202,12 @@ export function ActivityDrawer({
     tabs.current.get(kind)?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   }, [kind]);
 
+  const pickKind = (next: string) => {
+    setProblem(null);
+    setKind(next);
+  };
   const onTabKey = (e: KeyboardEvent<HTMLButtonElement>) => {
-    const keys = visibleKinds.map((k) => k.key);
+    const keys = ACTIVITY_TABS.map((k) => k.key);
     const at = keys.indexOf(kind);
     const next =
       e.key === "ArrowRight" ? keys[(at + 1) % keys.length]
@@ -147,7 +217,7 @@ export function ActivityDrawer({
       : null;
     if (!next) return;
     e.preventDefault();
-    setKind(next);
+    pickKind(next);
     tabs.current.get(next)?.focus();
   };
 
@@ -160,20 +230,33 @@ export function ActivityDrawer({
               <IconActivity size={20} />
             </span>
             <h2 id="s1-actlog-title">Activity log</h2>
+            <button className="s1-button s1-button--icon" type="button" aria-label="Export as CSV" title="Export as CSV" onClick={() => api.exportCsv(filters)}>
+              <IconDownload size={16} aria-hidden />
+            </button>
             <button className="s1-button s1-button--icon" type="button" aria-label="Close" onClick={onClose}>
               <IconClose size={15} aria-hidden />
             </button>
           </div>
-          <label className="s1-search s1-actlog__search">
-            <IconSearch size={15} aria-hidden />
-            <input
-              ref={search}
-              type="search"
-              placeholder="Search by person or document"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
-          </label>
+          <div className="s1-actlog__filters">
+            <label className="s1-search s1-actlog__search">
+              <IconSearch size={15} aria-hidden />
+              <input ref={search} type="search" aria-label="Search loaded activity" placeholder="Search loaded activity" value={query} onChange={(e) => setQuery(e.target.value)} />
+            </label>
+            <span className="s1-actlog__people">
+              <span id={`${id}-people`} className="s1-sr-only">
+                Show activity by
+              </span>
+              <Dropdown
+                value={userId}
+                onChange={(next) => {
+                  setProblem(null);
+                  setUserId(next);
+                }}
+                options={people}
+                labelId={`${id}-people`}
+              />
+            </span>
+          </div>
           <div
             ref={kindsRow}
             className={`s1-ws-factabs s1-ws-factabs--seg s1-actlog__kinds${cut.start ? " is-cut-start" : ""}${cut.end ? " is-cut-end" : ""}`}
@@ -181,7 +264,7 @@ export function ActivityDrawer({
             aria-label="Filter by change"
             onScroll={measure}
           >
-            {visibleKinds.map((k) => {
+            {ACTIVITY_TABS.map((k) => {
               const on = kind === k.key;
               return (
                 <button
@@ -197,18 +280,31 @@ export function ActivityDrawer({
                   aria-selected={on}
                   aria-controls={`${id}-panel`}
                   tabIndex={on ? 0 : -1}
-                  onClick={() => setKind(k.key)}
+                  onClick={() => pickKind(k.key)}
                   onKeyDown={onTabKey}
                 >
-                  {k.label} <CountBadge variant={on ? "indigo" : "neutral"}>{counts.get(k.key) ?? 0}</CountBadge>
+                  {k.label}
                 </button>
               );
             })}
           </div>
         </div>
         <div className="s1-actlog__body" id={`${id}-panel`} role="tabpanel" aria-labelledby={`${id}-tab-${kind}`}>
-          {days.length === 0 ? (
-            <p className="s1-actlog__empty">Nothing recorded{query ? " matches that search" : " yet"}.</p>
+          {problem ? (
+            <p className="s1-actlog__problem" role="alert">
+              {problem}
+            </p>
+          ) : null}
+          {items === null ? (
+            <p className="s1-actlog__empty">Loading activity.</p>
+          ) : days.length === 0 ? (
+            <p className="s1-actlog__empty">
+              {query.trim()
+                ? nextCursor
+                  ? "Nothing in the loaded activity. Load older to search further."
+                  : "Nothing recorded matches that search."
+                : "Nothing recorded yet."}
+            </p>
           ) : (
             days.map((group) => (
               <section key={group.day} className="s1-actlog__day">
@@ -217,37 +313,32 @@ export function ActivityDrawer({
                   <span className="s1-actlog__daycount">{group.entries.length}</span>
                 </h3>
                 <ul>
-                  {group.entries.map((entry, i) => (
-                    <li key={`${entry.at}|${i}`} className={`s1-actlog__row s1-actlog__row--${entry.kind}`}>
-                      <Avatar who={entry.who} kind={entry.kind} you={you} />
-                      <span className="s1-actlog__what">
-                        {hasLabel(entry) ? (
-                          // The label names who; the time stays in the column on the right.
-                          <>
-                            <ProvenanceLabel source={entry.source!} action={entry.action} by={entry.who} read={entry.source === "system"} />
-                            {" · "}
-                          </>
-                        ) : (
-                          <>
-                            <strong>{entry.who}</strong>{" "}
-                          </>
-                        )}
-                        {entry.what}
-                      </span>
-                      <time className="s1-actlog__when" dateTime={entry.at}>
-                        {timeLabel(entry.at)}
-                      </time>
-                    </li>
-                  ))}
+                  {group.entries.map((entry) => {
+                    const tab = tabOf(entry.event_type);
+                    return (
+                      <li key={entry.id} className={`s1-actlog__row s1-actlog__row--${tab}`}>
+                        <Avatar entry={entry} kind={tab} />
+                        <span className="s1-actlog__what">
+                          {/* The server's sentence; it starts with who did it. */}
+                          <Summary entry={entry} />
+                          {entry.actor.kind === "client" ? <> <span className="s1-chip">Client</span></> : null}
+                        </span>
+                        <time className="s1-actlog__when" dateTime={entry.at}>
+                          {timeLabel(entry.at)}
+                        </time>
+                      </li>
+                    );
+                  })}
                 </ul>
               </section>
             ))
           )}
-          {shown.length > CAP ? <p className="s1-actlog__cap">Showing the latest {CAP}.</p> : null}
-          {hasOlder && onShowOlder ? (
-            <button className="s1-button" type="button" onClick={onShowOlder}>
-              Show older changes
-            </button>
+          {nextCursor ? (
+            <div className="s1-actlog__older">
+              <button className="s1-button" type="button" disabled={loadingOlder} onClick={loadOlder}>
+                Load older activity
+              </button>
+            </div>
           ) : null}
         </div>
       </aside>
@@ -256,14 +347,30 @@ export function ActivityDrawer({
   );
 }
 
-/** The person's initials on their usual tone, with a small badge for the kind of change. */
-function Avatar({ who, kind, you }: { who: string; kind: ActivityEntry["kind"]; you?: string | null }) {
-  const isYou = who === "You";
-  const text = isYou ? (you?.trim()[0]?.toUpperCase() ?? "Y") : initials(who);
+/** The server's summary, with the actor's name in the strong weight when the sentence starts with it. */
+function Summary({ entry }: { entry: ActivityItem }) {
+  const name = entry.actor.name;
+  if (name && entry.summary.startsWith(`${name} `)) {
+    return (
+      <>
+        <strong>{name}</strong>
+        {entry.summary.slice(name.length)}
+      </>
+    );
+  }
+  return <>{entry.summary}</>;
+}
+
+/** The actor's initials on their usual tone (the server's initials; an automatic event has none), with a small badge
+ *  for the kind of change. */
+function Avatar({ entry, kind }: { entry: ActivityItem; kind: string }) {
+  const { actor } = entry;
+  const text = actor.initials || initials(actor.name);
+  const tone = avatarTone(actor.name);
   return (
     <span className="s1-actlog__avatar" aria-hidden>
-      <span className={`s1-team-avatar s1-team-avatar--md ${isYou ? "s1-team-avatar--you" : `s1-team-avatar--${avatarTone(who)}`}`}>{text}</span>
-      <span className={`s1-actlog__badge s1-actlog__badge--${kind}`}>{BADGE_ICON[kind]}</span>
+      <span className={`s1-team-avatar s1-team-avatar--md s1-team-avatar--${tone}`}>{text}</span>
+      <span className={`s1-actlog__badge s1-actlog__badge--${kind}`}>{BADGE_ICON[kind] ?? BADGE_ICON.other}</span>
     </span>
   );
 }

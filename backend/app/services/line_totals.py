@@ -35,7 +35,9 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
-from backend.app.reference.emission_factor_loader import EmissionFactorNotFoundError, EmissionFactorReference
+from backend.app.reference.emission_factor_loader import (
+    DEFAULT_SOURCE_ID, EmissionFactorNotFoundError, EmissionFactorReference,
+)
 from backend.app.services import emissions_calculator as calc
 from backend.app.services.recalculation_lines import DecidedLine
 from backend.app.services.share_totals import scaled
@@ -85,14 +87,17 @@ def adds_up(sums: Mapping[str, float], category: calc.CategoryResult | Mapping[s
                                                                                          float(biogenic or 0.0))
 
 
-def _position(category: calc.CategoryResult, family: str, sub: tuple[str, ...]) -> int | None:
-    """The index of the category line that holds the calculator run ``sub``."""
+def _position(category: calc.CategoryResult, family: str, sub: tuple[str, ...],
+              source: str | None = None) -> int | None:
+    """The index of the category line that holds the calculator run ``sub`` (a stationary run also by the emission
+    factor source it is calculated on: the same fuel on two sources is two category lines)."""
 
     if family == "electricity":
         found = [i for i, line in enumerate(category.lines) if line.key == sub[0]]
     else:
         inputs = category.details.get("inputs") or []
-        found = [i for i, item in enumerate(inputs) if (item.get("fuel"), item.get("unit")) == tuple(sub)]
+        found = [i for i, item in enumerate(inputs) if (item.get("fuel"), item.get("unit")) == tuple(sub)
+                 and (family != "stationary" or item.get("ef_source", DEFAULT_SOURCE_ID) == (source or DEFAULT_SOURCE_ID))]
         if len(inputs) != len(category.lines):
             return None
     return found[0] if len(found) == 1 else None
@@ -145,7 +150,8 @@ def apply(categories: dict[str, calc.CategoryResult | None], decided: list[Decid
                 _refuse(item, "category_does_not_add_up", "Not applied: this category's lines do not add up to its "
                         "total, so a change on one line cannot be counted. Check the lines marked as not calculated.")
             continue
-        placed = [(item, _position(category, family, item.sub)) for item in mine]
+        placed = [(item, _position(category, family, item.sub, (item.line.get("ef_source") or {}).get("id")))
+                  for item in mine]
         for item, position in placed:
             if position is None:
                 _refuse(item, "no_category_line", "Not applied: the category has no single entry for this line's "

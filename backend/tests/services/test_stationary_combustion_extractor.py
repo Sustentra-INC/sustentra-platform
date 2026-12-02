@@ -1550,3 +1550,55 @@ def test_a_remit_to_that_starts_like_the_customers_name_is_not_the_supplier(targ
              "REMIT TO: NORTHGATE ENERGY PARTNERS FRESNO CO"]
 
     assert _value(_fields(lines, targets), "supplier_name") is None
+
+
+# --- the heat content a bill prints (BE-15f) -----------------------------------------------------------------------
+@pytest.mark.parametrize(
+    ("printed", "number", "mmbtu_per_unit", "unit"),
+    [
+        ("THERM FACTOR 1.030", "1.030", 0.00103, "MMBtu/scf"),  # 1.030 therm per ccf = 0.103 MMBtu per ccf = 0.00103 per scf
+        ("x 1.0371 therm factor", "1.0371", 0.0010371, "MMBtu/scf"),
+        ("1.05 therms per CCF", "1.05", 0.00105, "MMBtu/scf"),
+        ("Btu factor 1,030", "1,030", 0.00103, "MMBtu/scf"),  # Btu per cubic foot
+        ("Heat content 0.138 MMBtu per gal", "0.138", 0.138, "MMBtu/gal"),
+    ],
+)
+def test_a_printed_heat_content_is_read_as_mmbtu_per_unit(printed: str, number: str, mmbtu_per_unit: float,
+                                                           unit: str) -> None:
+    from backend.app.services.stationary_combustion_extractor import heat_content_value
+
+    found = heat_content_value(printed)
+    assert found is not None and found[0] == number and found[2] == unit
+    assert found[1] == pytest.approx(mmbtu_per_unit, rel=1e-12)
+
+
+@pytest.mark.parametrize("printed", ["Therm Factor 12.5", "Btu factor 90", "Account 5551230 therms per month",
+                                     "Amount due 1,030.00", "price per therm 1.2", "THERM FACTOR"])
+def test_a_figure_that_is_not_a_heat_content_is_not_read(printed: str) -> None:
+    from backend.app.services.stationary_combustion_extractor import heat_content_value
+
+    assert heat_content_value(printed) is None
+
+
+def test_a_bill_that_prints_its_heat_content_has_it_as_a_candidate_with_where_it_was_read(targets: list[dict]) -> None:
+    text = ("Riverside Gas Utilities Inc. - Monthly Statement\nFuel: Natural Gas\nService Period\t03/01/2024 to 03/31/2024\n"
+            "Meter ID\tUsage\tUnit\nM-1\t312\tCCF\nTHERM FACTOR 1.030\n")
+    candidates = StationaryCombustionExtractor().extract(_text_output(text), targets, "EV-1").candidates
+    heat = _by_field(candidates)["heat_content"]
+    assert heat["raw_value"] == "1.030" and heat["unit"] == "MMBtu/scf"
+    assert heat["normalized_value"] == pytest.approx(0.00103, rel=1e-12)
+    assert heat["validation_flags"] == ["unit_converted"] and "THERM FACTOR" in heat["source_reference"]["text_snippet"]
+    assert heat["record_index"] is None and heat["field_name"] == "heat_content"
+
+
+def test_a_bill_with_no_printed_heat_content_has_no_candidate_for_it(targets: list[dict]) -> None:
+    text = "Fuel: Natural Gas\nService Period\t03/01/2024 to 03/31/2024\nMeter ID\tUsage\tUnit\nM-1\t312\tCCF\n"
+    candidates = StationaryCombustionExtractor().extract(_text_output(text), targets, "EV-1").candidates
+    assert "heat_content" not in _by_field(candidates)
+
+
+def test_two_different_heat_contents_on_one_bill_are_not_guessed(targets: list[dict]) -> None:
+    text = ("Fuel: Natural Gas\nService Period\t03/01/2024 to 03/31/2024\nMeter ID\tUsage\tUnit\nM-1\t312\tCCF\n"
+            "THERM FACTOR 1.030\nTHERM FACTOR 1.051\n")
+    candidates = StationaryCombustionExtractor().extract(_text_output(text), targets, "EV-1").candidates
+    assert "heat_content" not in _by_field(candidates)

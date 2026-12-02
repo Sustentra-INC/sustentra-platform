@@ -637,3 +637,33 @@ def test_an_old_record_with_no_value_history_still_reverts_and_the_api_lists_an_
     assert record(eid, "category:scope1:process")["value_history"] == []
     back = act(eid, "category:scope1:process", "revert").json()
     assert back["decision"]["status"] == "pending" and back["decision"]["value"] is None
+
+
+def test_an_emission_factor_row_names_the_source_each_scope_calculates_with() -> None:
+    """BE-11e: the company's words stay readable; the row may also hold a structured ``source_id``; the scope's
+    source reaches the Methodology GET and the recalculation, and with no confirmed row it is Hub 2025."""
+
+    eid = create()["id"]
+    assert review(eid).json()["ef_sources"]["s1"]["flag"] == "no_decision"
+    factor = next(c for c in review(eid).json()["catalog"] if c["field_id"] == "gwp")  # a catalog is always listed
+    assert factor
+    row = add_row(eid, "factor:scope1").json()["field"]["field_id"]
+    parts = next(c for c in review(eid).json()["catalog"] if c["field_id"] == row)["parts"]
+    assert [p["key"] for p in parts] == ["database", "edition", "source_id"] and parts[2]["optional"] is True
+    assert parts[2]["allowed"] == list(__import__("backend.app.services.ef_source", fromlist=["x"]).SOURCE_IDS)
+    words = {"database": "U.S. EPA GHG Emission Factors Hub", "edition": "2024"}
+    assert act(eid, row, "edit", {"value": words}).status_code == 200
+    found = review(eid).json()["ef_sources"]["s1"]
+    assert found["source_id"] == "epa_ghg_hub_2024" and found["origin"] == "methodology" and found["text"]
+    assert record(eid, row)["decision"]["value"] == words  # the free text is exactly as the reviewer left it
+    structured = {**words, "source_id": "epa_40cfr98_subpart_c"}
+    assert act(eid, row, "edit", {"value": structured}).status_code == 200
+    assert review(eid).json()["ef_sources"]["s1"]["source_id"] == "epa_40cfr98_subpart_c"
+    assert record(eid, row)["decision"]["value"] == structured
+    refused = act(eid, row, "edit", {"value": {**words, "source_id": "ipcc_2006"}})
+    assert refused.status_code == 422 and "source" in refused.json()["detail"]
+    assert act(eid, row, "edit", {"value": {**words, "source_id": None}}).status_code == 200  # blank: the words map
+    assert review(eid).json()["ef_sources"]["s1"]["source_id"] == "epa_ghg_hub_2024"
+    recalculation = call("GET", f"{BASE}/{eid}/recalculation", "a_member").json()
+    assert recalculation["ef_sources"]["scopes"]["s1"]["source_id"] == "epa_ghg_hub_2024"
+    assert recalculation["ef_sources"]["scopes"]["s2"]["flag"] == "no_decision"
