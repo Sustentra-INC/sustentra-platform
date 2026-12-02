@@ -931,7 +931,7 @@ class EngagementRecalculationService:
         if failed:
             needs_input.extend(failed)
             built.needs_input = [n for n in built.needs_input if n.get("kind") != "calculation_line"]
-            open_items = Counter(str(item.get("category")) for item in needs_input + awaiting)
+            open_items = count_open()  # keeps the period-blocked counts (BE-15a)
         if period_blocked:  # BE-15a: nothing from the evidence is totalled; the lines above keep their records
             categories = {k: None for k in categories}
             for ln in [*built.lines, *built.unplaced]:
