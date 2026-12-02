@@ -18,7 +18,7 @@ from collections.abc import Sequence
 from alembic import op
 
 revision: str = "0052_comment_request"
-down_revision: str | None = "0043_comment_calc_box"
+down_revision: str | None = "0042_consolidation_map_kind"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
