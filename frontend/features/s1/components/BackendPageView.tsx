@@ -105,6 +105,7 @@ export function BackendPageView({
           <label className="s1-pv__goto">
             Go to page
             <input
+              className="s1-input"
               type="number"
               min={1}
               max={pages}
@@ -133,7 +134,7 @@ export function BackendPageView({
           {valuePages(marks).map((n) => (
             <button
               key={n}
-              className={`s1-pv__pagechip${n === page ? " is-on" : ""}`}
+              className={`s1-ws-factab${n === page ? " is-on" : ""}`}
               type="button"
               aria-pressed={n === page}
               onClick={() => setPage(n)}

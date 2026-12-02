@@ -2,7 +2,7 @@
 
 import type { MethodologyLogEntry } from "../utils/engagementActivity";
 import { ProvenanceLabel, type ProvenanceAction } from "./ProvenanceLabel";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { ChevronDown, ChevronRight, SquareDashed, TextAlignJustify } from "lucide-react";
 
@@ -42,8 +42,9 @@ import { ActionMenu, type ActionMenuEntry } from "./ActionMenu";
 import { AddToRequestsModal, type AddToRequestsTarget } from "./AddToRequestsModal";
 import { AiExplainPopover } from "./AiExplainPopover";
 import { InfoTip } from "./InfoTip";
+import { Dropdown } from "./Dropdown";
 import { NoteButton } from "./Notes";
-import { SignOffControl } from "./SignOff";
+import { SignOffContext, SignOffControl } from "./SignOff";
 
 /**
  * Methodology review in backend mode: what the client's reports state about the inventory
@@ -335,16 +336,14 @@ function ValueEditor({
 
   const control = (label: string, value: string, set: (v: string) => void, options: string[] | undefined, key: string | null, optional = false) =>
     options ? (
-      <select className="s1-mr-select" aria-label={label} value={value} onChange={(e) => set(e.target.value)}>
-        <option value="">{optional ? "Not stated" : "Choose"}</option>
-        {options.map((o) => (
-          <option key={o} value={o}>
-            {optionLabel(def, key, o)}
-          </option>
-        ))}
-      </select>
+      <Dropdown
+        ariaLabel={label}
+        value={value}
+        onChange={set}
+        options={[{ value: "", label: optional ? "Not stated" : "Choose" }, ...options.map((o) => ({ value: o, label: optionLabel(def, key, o) }))]}
+      />
     ) : (
-      <input className="s1-mr-input" aria-label={label} maxLength={TEXT_MAX} value={value} onChange={(e) => set(e.target.value)} />
+      <input className="s1-input" aria-label={label} maxLength={TEXT_MAX} value={value} onChange={(e) => set(e.target.value)} />
     );
 
   return (
@@ -357,12 +356,12 @@ function ValueEditor({
               <span key={option} className="s1-mr-actions">
                 <label className="s1-mb-part">
                   <span className="s1-mr-value">
-                    <input type="checkbox" aria-label={`${option}: ${def.label}`} checked={Boolean(pick)} onChange={() => toggle(option)} /> {option}
+                    <input className="s1-checkbox" type="checkbox" aria-label={`${option}: ${def.label}`} checked={Boolean(pick)} onChange={() => toggle(option)} /> {option}
                   </span>
                 </label>
                 {pick && !isStandalone(option) ? (
                   <input
-                    className="s1-mr-input"
+                    className="s1-input"
                     aria-label={`Company's wording for ${option}: ${def.label}`}
                     maxLength={OPTION_WORDING_MAX}
                     value={pick.wording}
@@ -374,7 +373,7 @@ function ValueEditor({
           })}
           {def.free ? (
             <span className="s1-mr-actions">
-              <input className="s1-mr-input" aria-label={`Add another option: ${def.label}`} maxLength={OPTION_MAX} value={ownOption} onChange={(e) => setOwnOption(e.target.value)} />
+              <input className="s1-input" aria-label={`Add another option: ${def.label}`} maxLength={OPTION_MAX} value={ownOption} onChange={(e) => setOwnOption(e.target.value)} />
               <button type="button" className="s1-button s1-button--compact" onClick={addOwn}>
                 Add option
               </button>
@@ -386,20 +385,20 @@ function ValueEditor({
           {entries.map((entry, index) => (
             <span key={index} className="s1-mr-actions">
               <input
-                className="s1-mr-input"
+                className="s1-input"
                 aria-label={`Source type ${index + 1}: ${def.label}`}
                 maxLength={ENTRY_SOURCE_MAX}
                 value={entry.source_type}
                 onChange={(e) => setEntries((all) => all.map((x, i) => (i === index ? { ...x, source_type: e.target.value } : x)))}
               />
               <input
-                className="s1-mr-input"
+                className="s1-input"
                 aria-label={`Method ${index + 1}: ${def.label}`}
                 maxLength={ENTRY_METHOD_MAX}
                 value={entry.method}
                 onChange={(e) => setEntries((all) => all.map((x, i) => (i === index ? { ...x, method: e.target.value } : x)))}
               />
-              <button type="button" className="s1-mr-link" aria-label={`Remove entry ${index + 1}: ${def.label}`} onClick={() => setEntries((all) => all.filter((_, i) => i !== index))}>
+              <button type="button" className="s1-linklike" aria-label={`Remove entry ${index + 1}: ${def.label}`} onClick={() => setEntries((all) => all.filter((_, i) => i !== index))}>
                 Remove
               </button>
             </span>
@@ -414,11 +413,11 @@ function ValueEditor({
         <>
           <label className="s1-mb-part">
             <span className="s1-mr-muted">Start date</span>
-            <input className="s1-mr-input" type="date" aria-label={`Start date: ${def.label}`} value={dates.start} onChange={(e) => setDates((d) => ({ ...d, start: e.target.value }))} />
+            <input className="s1-input" type="date" aria-label={`Start date: ${def.label}`} value={dates.start} onChange={(e) => setDates((d) => ({ ...d, start: e.target.value }))} />
           </label>
           <label className="s1-mb-part">
             <span className="s1-mr-muted">End date</span>
-            <input className="s1-mr-input" type="date" aria-label={`End date: ${def.label}`} value={dates.end} onChange={(e) => setDates((d) => ({ ...d, end: e.target.value }))} />
+            <input className="s1-input" type="date" aria-label={`End date: ${def.label}`} value={dates.end} onChange={(e) => setDates((d) => ({ ...d, end: e.target.value }))} />
           </label>
         </>
       ) : parts
@@ -463,7 +462,7 @@ export function acceptable(def: CatalogField, record: MethodologyRecord): boolea
 function SourceLink({ fileName, reference, documentId, at, onOpen }: { fileName: string; reference: MethodologySuggestion["source_reference"] | undefined; documentId: string; at: SourceAt; onOpen: (documentId: string, at?: SourceAt) => void }) {
   const place = sourceLocation(reference);
   return (
-    <button type="button" className="s1-mr-link s1-mb-source" aria-label={place ? `${fileName}, ${place}` : fileName} title={place ? `${fileName}, ${place}` : fileName} onClick={() => onOpen(documentId, at)}>
+    <button type="button" className="s1-linklike s1-mb-source" aria-label={place ? `${fileName}, ${place}` : fileName} title={place ? `${fileName}, ${place}` : fileName} onClick={() => onOpen(documentId, at)}>
       {sourceShort(reference) || fileName}
     </button>
   );
@@ -702,7 +701,7 @@ export function FieldRow({
             <>
               <span className="s1-chip s1-mb-chip">Requested · {requestedOn(asked.raisedAt)}</span>
               {followUp?.onOpenRequests ? (
-                <button type="button" className="s1-mr-link" aria-label={`View in requests: ${def.label}`} onClick={followUp.onOpenRequests}>
+                <button type="button" className="s1-linklike" aria-label={`View in requests: ${def.label}`} onClick={followUp.onOpenRequests}>
                   View in requests
                 </button>
               ) : null}
@@ -710,7 +709,7 @@ export function FieldRow({
           ) : null}
           {entries.length ? <ActionMenu label={`More actions: ${def.label}`} entries={entries} isOpen={menuOpen} onOpenChange={setMenuOpen} /> : null}
           <span className="s1-mb-notes">
-            <NoteButton target={{ screen: "methodology", key: `field:${def.fieldId}` }} name={groupLabel ? `${groupLabel} › ${def.label}` : def.label} />
+            <NoteButton target={{ type: "methodology_field", key: def.fieldId }} name={groupLabel ? `${groupLabel} › ${def.label}` : def.label} />
           </span>
         </span>
       ) : null;
@@ -729,7 +728,7 @@ export function FieldRow({
       ) : mode === "reject" ? (
         <div className="s1-mb-edit s1-mb-wide">
           <input
-            className="s1-mr-input"
+            className="s1-input"
             aria-label={`Reason: ${def.label}`}
             maxLength={500}
             value={reason}
@@ -765,14 +764,16 @@ export function FieldRow({
     else finish(() => editField(engagementId, def.fieldId, value));
   };
   const selectNode = choices ? (
-    <select className="s1-mr-select s1-mb-select" aria-label={`Choose: ${def.label}`} disabled={busy} value={chosen} onChange={(e) => pick(e.target.value)}>
-      {chosen ? null : <option value="">{blankLabel}</option>}
-      {choices.filter((o) => chosen || o !== blankLabel).map((o) => (
-        <option key={o} value={o}>
-          {o}
-        </option>
-      ))}
-    </select>
+    <span className="s1-mb-select">
+      <Dropdown
+        ariaLabel={`Choose: ${def.label}`}
+        disabled={busy}
+        value={chosen}
+        onChange={pick}
+        // Nothing chosen yet: the blank label is the first, selected option (picking it changes nothing).
+        options={[...(chosen ? [] : [{ value: "", label: blankLabel }]), ...choices.filter((o) => chosen || o !== blankLabel).map((o) => ({ value: o, label: o }))]}
+      />
+    </span>
   ) : null;
   const shown = decided ? decision?.value : suggestion?.value;
   const parts = isObjectValue(shown) ? shown : {};
@@ -817,7 +818,7 @@ export function FieldRow({
             <span className="s1-sr-only">{def.label}</span>
             <input
               key={name}
-              className="s1-mr-input s1-mb-nameinput"
+              className="s1-input s1-mb-nameinput"
               aria-label={`Name: ${def.label}`}
               placeholder={oldText ? `Recorded as: ${oldText}` : "New entity"}
               maxLength={200}
@@ -836,11 +837,19 @@ export function FieldRow({
             {statusBlock}
           </th>
           <td className="s1-mb-valuecell">
-            <select className="s1-mr-select s1-mb-select" aria-label={`Included: ${def.label}`} disabled={busy || !name} value={str(parts.included)} onChange={(e) => saveEntity({ included: e.target.value === "" ? null : e.target.value })}>
-              <option value="">Not stated</option>
-              <option value="Yes">Yes</option>
-              <option value="No">No</option>
-            </select>
+            <span className="s1-mb-select">
+              <Dropdown
+                ariaLabel={`Included: ${def.label}`}
+                disabled={busy || !name}
+                value={str(parts.included)}
+                onChange={(next) => saveEntity({ included: next === "" ? null : next })}
+                options={[
+                  { value: "", label: "Not stated" },
+                  { value: "Yes", label: "Yes" },
+                  { value: "No", label: "No" },
+                ]}
+              />
+            </span>
             {controlQuoted ? <div className="s1-mr-muted">operational control (as quoted): {controlQuoted}</div> : null}
           </td>
           <td className="s1-mb-valuecell">{equity || <span className="s1-mr-muted">—</span>}</td>
@@ -981,6 +990,8 @@ export function BackendMethodologyReview({
   /** Present on pages that can raise client requests: adds "Mark for client follow-up" to every row. */
   followUp?: FollowUpSupport;
 }) {
+  // The sign-offs on this page: read again after a decision that can make one stale.
+  const signOffs = useContext(SignOffContext);
   const [requestFor, setRequestFor] = useState<CatalogField | null>(null);
   const [added, setAdded] = useState<string | null>(null);
   const [data, setData] = useState<MethodologyReviewData | null>(null);
@@ -1047,6 +1058,8 @@ export function BackendMethodologyReview({
       }
     } finally {
       setBusy(false);
+      // Any decision (accept, edit, reject, revert, a row added or removed) can make the page sign-off stale.
+      signOffs?.refresh();
     }
   }
 
@@ -1285,21 +1298,26 @@ export function BackendMethodologyReview({
           </InfoTip>
         </h2>
         <span className="s1-mr-muted">{pending} suggested, waiting for review</span>
-        <div className="s1-actlog__kinds" role="group" aria-label="Show">
-          <span className="s1-mr-muted">Show:</span>
-          {(["all", "review"] as const).map((key) => (
-            <button key={key} type="button" className={`s1-actlog__kind${show === key ? " is-on" : ""}`} aria-pressed={show === key} onClick={() => setShow(key)}>
-              {key === "all" ? "All" : "Needs review"}
-            </button>
-          ))}
-        </div>
+        <span className="s1-mr-show">
+          <span className="s1-mr-muted" aria-hidden>
+            Show:
+          </span>
+          {/* The shared segmented control (the Activity drawer's filter). */}
+          <span className="s1-ws-factabs s1-ws-factabs--seg" role="group" aria-label="Show">
+            {(["all", "review"] as const).map((key) => (
+              <button key={key} type="button" className={`s1-ws-factab${show === key ? " is-on" : ""}`} aria-pressed={show === key} onClick={() => setShow(key)}>
+                {key === "all" ? "All" : "Needs review"}
+              </button>
+            ))}
+          </span>
+        </span>
         <span className="s1-mr-actions">
           <button type="button" className="s1-button s1-button--pri" disabled={busy || prefilling || data.autoRead?.state === "reading" || aiOff !== null} onClick={() => setConfirming(true)}>
             {prefilling ? "Reading the reports…" : "Read the client's reports with Sustentra's AI"}
           </button>
           {aiOff ? <span className="s1-mb-ai">{aiOff}</span> : null}
           {spendLine ? <span className="s1-mr-muted">{spendLine}</span> : null}
-          <SignOffControl target="methodology:page" name="Methodology review" />
+          <SignOffControl target={{ type: "page", key: "methodology_review" }} name="Methodology review" />
         </span>
       </header>
 
@@ -1370,23 +1388,16 @@ export function BackendMethodologyReview({
       ) : null}
 
       {hiddenOptional.length ? (
-        <select
-          className="s1-mr-input"
-          aria-label="Add an item"
+        <Dropdown
+          ariaLabel="Add an item"
           disabled={busy}
           value=""
-          onChange={(event) => {
-            const fieldId = event.target.value;
+          placeholder="Add an item"
+          onChange={(fieldId) => {
             if (fieldId) void act(() => revealField(engagementId, fieldId));
           }}
-        >
-          <option value="">Add an item</option>
-          {hiddenOptional.map((d) => (
-            <option key={d.fieldId} value={d.fieldId}>
-              {d.label}
-            </option>
-          ))}
-        </select>
+          options={hiddenOptional.map((d) => ({ value: d.fieldId, label: d.label }))}
+        />
       ) : null}
 
       {show === "review" && groups.length === 0 ? <p className="s1-mr-muted">Nothing is waiting for review.</p> : null}
@@ -1421,7 +1432,7 @@ export function BackendMethodologyReview({
                         </button>
                       ) : null}
                       <span className="s1-mr-card__notes">
-                        <NoteButton target={{ screen: "methodology", key: `group:${group}` }} name={label} />
+                        <NoteButton target={{ type: "methodology_section", key: group }} name={label} />
                       </span>
                     </div>
                     {acceptingAll === group && toAccept.length ? (

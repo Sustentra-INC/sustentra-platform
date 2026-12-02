@@ -9,6 +9,7 @@ import { SetupScreen } from "../components/SetupScreen";
 import { forgetKeptVehicleDrafts } from "../components/SetupVehicleGroups";
 import { engagementConfig } from "../fixtures/engagementConfig";
 import type { EngagementConfig, VehicleGroupSetting } from "../types";
+import { choose, optionsOf } from "./dropdown";
 
 /** Engagement setup is one page since W-03 (no tabs): every section renders at once. */
 function renderSetup(ui: Parameters<typeof render>[0]) {
@@ -67,8 +68,8 @@ const lastGroups = (onChange: ReturnType<typeof vi.fn>) =>
 function fillFirstGroup(label: string) {
   const g = screen.getByRole("group", { name: "Vehicle group 1" });
   fireEvent.change(within(g).getByLabelText("Group"), { target: { value: label } });
-  fireEvent.change(within(g).getByLabelText("Fuel (from the evidence)"), { target: { value: "Diesel Fuel" } });
-  fireEvent.change(within(g).getByLabelText("Vehicle type (EPA)"), { target: { value: "Medium- and Heavy-Duty Vehicles" } });
+  choose(within(g).getByLabelText("Fuel (from the evidence)"), "Diesel Fuel");
+  choose(within(g).getByLabelText("Vehicle type (EPA)"), "Medium- and Heavy-Duty Vehicles");
   return g;
 }
 
@@ -177,7 +178,7 @@ describe("Setup: vehicle groups", () => {
 
   it("offers only the fuels the recalculation accepts", () => {
     renderSetup(<Harness groups={[group("Delivery trucks")]} />);
-    const select = within(screen.getByRole("group", { name: "Vehicle group 1" })).getByLabelText("Fuel (from the evidence)") as HTMLSelectElement;
-    expect(Array.from(select.options).map((o) => o.value)).toEqual(["", "Diesel Fuel", "Motor Gasoline"]);
+    const select = within(screen.getByRole("group", { name: "Vehicle group 1" })).getByLabelText("Fuel (from the evidence)");
+    expect(optionsOf(select).map((o) => o.value)).toEqual(["", "Diesel Fuel", "Motor Gasoline"]);
   });
 });

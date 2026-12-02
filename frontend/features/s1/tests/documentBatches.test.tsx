@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError } from "../../../lib/api";
 import { BATCH_POLL_MS, type BatchDocument, type BatchView } from "../api/documentBatches";
-import { BATCH_STATUS, BatchProgress } from "../components/BatchProgress";
+import { BATCH_STATUS, BatchProgress, batchStatusForItem } from "../components/BatchProgress";
 import { UploadDialog } from "../components/UploadDialog";
 import { BATCH_LOAD_FAILED, BATCH_MAX_FAILURES, BATCH_NOT_CREATED, useBatchProgress } from "../hooks/useBatchProgress";
 import { findBlockedUiTerms } from "../utils/copyCompliance";
@@ -119,6 +119,37 @@ describe("batch progress table", () => {
     rerender(<UploadDialog {...props} batchNote={BATCH_LOAD_FAILED} />);
     expect(screen.getByText("Progress couldn't be loaded. Refresh to try again.")).toBeInTheDocument();
     expect(findBlockedUiTerms(`${BATCH_NOT_CREATED} ${BATCH_LOAD_FAILED}`)).toEqual([]);
+  });
+
+  it("counts the finished files in the Uploads header with the list's own words (S-15)", () => {
+    const props = { onClose: vi.fn(), onUploadFiles: vi.fn(), batch: [], tasks: [], onOpenWorkspace: vi.fn() };
+    const withEmpty = batch([...mixed.items, doc({ document_id: "DOC-6", file_name: "blank.pdf", status: "partial", records_found: 0 })]);
+    render(<UploadDialog {...props} batchProgress={withEmpty} onOpenDocument={vi.fn()} />);
+    const header = document.querySelector(".s1-updlg__right-head") as HTMLElement;
+    expect([...header.querySelectorAll(".s1-state")].map((el) => el.textContent)).toEqual(["1 done", "1 partly read", "1 couldn't read", "1 not read"]);
+    expect(header).not.toHaveTextContent(/recognized|need attention|can't be read/);
+    expect(screen.getByText("1 waiting · 1 reading · 1 done · 1 partly read · 1 couldn't read · 1 not read")).toBeInTheDocument();
+  });
+
+  it("uses the batch words in the per-file list too: one mapping for all three places (S-16)", () => {
+    expect(batchStatusForItem({ processingState: "not_ingested" }).label).toBe("Waiting");
+    expect(batchStatusForItem({ processingState: "ingested" }).label).toBe("Reading");
+    expect(batchStatusForItem({ processingState: "typed" }).label).toBe("Reading");
+    expect(batchStatusForItem({ processingState: "extracted" }).label).toBe("Done");
+    expect(batchStatusForItem({ processingState: "blocked" }).label).toBe("Couldn't read");
+    const labels = new Set(Object.values(BATCH_STATUS).map((s) => s.label));
+    for (const state of ["not_ingested", "ingested", "typed", "extracted", "blocked"] as const)
+      expect(labels.has(batchStatusForItem({ processingState: state }).label)).toBe(true);
+  });
+
+  it("keeps a long file name on one line with the full name as its tooltip (S-16)", () => {
+    const long = "tualatin_plant_natural_gas_invoice_september_2025_final.pdf";
+    render(<BatchProgress batch={batch([doc({ file_name: long, status: "reading", chunks: { total: 4, completed: 1, failed: 0, failed_pages: [] } })])} onOpenDocument={vi.fn()} />);
+    const name = screen.getByTitle(long);
+    expect(name).toHaveClass("s1-batch__name");
+    expect(name.querySelector("wbr")).toBeNull();
+    // The progress bar sits under the name, inside the name's column.
+    expect(name.parentElement?.querySelector(".s1-batch__mini")).not.toBeNull();
   });
 
   it("appears in the upload dialog only for a batch with files", () => {

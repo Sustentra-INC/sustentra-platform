@@ -11,71 +11,102 @@ vi.mock("../../../lib/api", async (importOriginal) => ({
 
 // The demo backend registers its routes from its index; load it before one of its modules.
 import "../demo-backend";
+import { demoArrivals, arrivalRoutes } from "../demo-backend/arrivals";
 import { buildTree } from "../demo-backend/evidenceTree";
-import { setDemoAddedDocuments } from "../demo-backend/state";
+import { setDemoAddedDocuments, setDemoArrivalsDismissedAt, setDemoFromRequests } from "../demo-backend/state";
 import { EvidenceTree } from "../components/EvidenceTree";
+import { requestRowsOf, type EvidenceTree as TreeData } from "../api/evidenceTree";
+import type { ArrivalsResponse } from "../api/arrivals";
 import { EvidenceWorkspace } from "../components/EvidenceWorkspace";
 import { engagementConfig } from "../fixtures/engagementConfig";
 import { manufacturerEvidence } from "../fixtures/evidence/manufacturerEvidence";
 import { REPLY_FILE_DOCUMENTS } from "../fixtures/requests/replyFileDocuments";
-import { bannerArrivals, markReplaced, requestArrivals, type RequestArrival } from "../requests/arrivals";
 import { saveTargets, suggestFolder } from "../requests/fileTargets";
-import { SEED_THREADS, type RequestThreads } from "../requests/threads";
 import type { EvidenceItem } from "../types/evidence";
 import type { ReviewValue } from "../types/review";
 
 const SEED_FILE = "modesto_electricity_aug_2025.pdf";
 const NEW_ID = "DOC-REQ-1";
 const OLD_ID = "DOC-BLOCKED";
-const MODESTO_ELECTRIC = "Scope 2 › Purchased energy › Electricity › Modesto Bottling";
+const MODESTO_ELECTRIC = ["Scope 2", "Purchased energy", "Electricity", "Modesto Bottling"];
 const fixture = REPLY_FILE_DOCUMENTS[SEED_FILE];
-
-/** The seeded client reply, its file replacing scan_0417.pdf (live mode: not filed yet). */
-function replacedThreads(filed = true): RequestThreads {
-  const seed = SEED_THREADS["ASK-SEED-1"];
-  const fileId = seed.messages.flatMap((m) => m.files)[0].id;
-  return {
-    "ASK-SEED-1": {
-      ...seed,
-      fileActions: {
-        [fileId]: { kind: "replaced", filed, documentId: NEW_ID, oldFile: "scan_0417.pdf", oldDocumentId: OLD_ID, path: MODESTO_ELECTRIC, at: "2025-09-17T10:20:00Z", by: "M. Osei" },
-      },
-    },
-  };
-}
+const AT = "2025-09-17T10:20:00.000Z";
 
 const values = (state: ReviewValue["reviewState"] = "to_review") => fixture.values(NEW_ID, SEED_FILE).map((v) => ({ ...v, reviewState: state }));
 
-afterEach(() => setDemoAddedDocuments([], []));
+/** The seeded reply's file replaced scan_0417.pdf (the demo backend's record of it: the tree's `fromRequest`). */
+function replaced(state: ReviewValue["reviewState"] = "to_review") {
+  const added = { ...manufacturerEvidence[0], relationships: [{ kind: "supersedes" as const, otherDocumentId: OLD_ID }], documentId: NEW_ID, filename: SEED_FILE, ...fixture.item, fromRequestId: "ASK-SEED-1" } as EvidenceItem;
+  setDemoAddedDocuments([added], values(state));
+  setDemoFromRequests(
+    new Map([
+      [NEW_ID, { by: "M. Osei", at: AT, action: "replaced" as const, askId: "ASK-SEED-1", replyId: "MSG-SEED-1", fileId: "FILE-SEED-1", replacedDocumentId: OLD_ID, fileName: SEED_FILE, folderPath: MODESTO_ELECTRIC, byUserId: "demo-user-mosei" }],
+    ])
+  );
+  return buildTree(null);
+}
 
-describe("documents that arrived from requests", () => {
-  it("are worked out from the threads' file actions, with the values still waiting", () => {
-    const [a] = requestArrivals(replacedThreads(), values());
-    expect(a).toMatchObject({ documentId: NEW_ID, fileName: SEED_FILE, kind: "replaced", oldFile: "scan_0417.pdf", oldDocumentId: OLD_ID, path: MODESTO_ELECTRIC, values: 2, waiting: 2, by: "M. Osei" });
-    // Counted as the document view's cards: the kWh feeding both Scope 2 figures is one card.
-    // Accepted or corrected values no longer wait.
-    const some = values().map((v, i) => (i === 0 ? { ...v, reviewState: "accepted" as const } : i === 1 ? { ...v, reviewState: "corrected" as const } : v));
-    expect(requestArrivals(replacedThreads(), some)[0].waiting).toBe(1);
-    // Live mode doesn't send the folder yet: the path doesn't claim one.
-    expect(requestArrivals(replacedThreads(false), values())[0].path).toBe("Supporting documents");
+afterEach(() => {
+  setDemoAddedDocuments([], []);
+  setDemoFromRequests(new Map());
+  setDemoArrivalsDismissedAt(null);
+});
+
+const electricLine = (tree: TreeData) =>
+  tree.blocks.supporting.scopes.flatMap((s) => s.categories).flatMap((c) => c.level2s).flatMap((l) => l.lines).find((n) => n.line.category === "purchased_energy" && n.line.facility_id === "facility-modesto" && n.line.level2 === "electricity")!;
+
+describe("the demo tree's fields for documents from requests (requests.md, evidence-tree additions)", () => {
+  it("gives the row fromRequest and valuesToAccept, and rolls pendingFromRequests up every level", () => {
+    const tree = replaced();
+    const line = electricLine(tree);
+    expect(line.documents.find((d) => d.document_id === NEW_ID)).toMatchObject({ valuesToAccept: 2, fromRequest: { by: "M. Osei", at: AT, action: "replaced", askId: "ASK-SEED-1", replacedDocumentId: OLD_ID } });
+    const s2 = tree.blocks.supporting.scopes.find((s) => s.scope === "s2")!;
+    const purchased = s2.categories.find((c) => c.category === "purchased_energy")!;
+    const electricity = purchased.level2s.find((l) => l.level2 === "electricity")!;
+    expect([line.pendingFromRequests, electricity.pendingFromRequests, purchased.pendingFromRequests, s2.pendingFromRequests, tree.blocks.supporting.pendingFromRequests]).toEqual([2, 2, 2, 2, 2]);
+    expect(tree.facilities.find((f) => f.facility_id === "facility-modesto")!.pendingFromRequests).toBe(2);
+    expect(tree.blocks.summary_pendingFromRequests).toBe(0);
+    expect(tree.blocks.supporting.scopes.find((s) => s.scope === "s1")!.pendingFromRequests).toBe(0);
   });
 
-  it("show the banner until dismissed, and again only when a new document arrives", () => {
-    const one = requestArrivals(replacedThreads(), values());
-    expect(bannerArrivals(one, [])).toHaveLength(1);
-    expect(bannerArrivals(one, [NEW_ID])).toEqual([]);
-    const another: RequestArrival = { ...one[0], documentId: "DOC-REQ-2", kind: "saved", oldDocumentId: null, oldFile: null };
-    // A new arrival brings the banner back, with every document still waiting.
-    expect(bannerArrivals([another, ...one], [NEW_ID]).map((a) => a.documentId)).toEqual(["DOC-REQ-2", NEW_ID]);
-    // Nothing waiting: no banner, dismissed or not.
-    expect(bannerArrivals(requestArrivals(replacedThreads(), values("accepted")), [])).toEqual([]);
+  it("keeps the replaced document on record where it sat, and names what replaced it", () => {
+    const tree = replaced();
+    expect(electricLine(tree).supersededDocuments).toEqual([expect.objectContaining({ document_id: OLD_ID, file_name: "scan_0417.pdf", superseded: true, supersededBy: { document_id: NEW_ID, file_name: SEED_FILE } })]);
+    expect(tree.set_aside.find((d) => d.document_id === OLD_ID)).toMatchObject({ superseded_by: { document_id: NEW_ID, file_name: SEED_FILE } });
   });
 
-  it("leave the replaced document read-only, kept on record", () => {
-    const old: ReviewValue = { ...values()[0], id: "old-1", documentId: OLD_ID };
-    const [kept, other] = markReplaced([old, values()[0]], replacedThreads());
-    expect(kept).toMatchObject({ withdrawn: true, withdrawnReason: `Superseded by ${SEED_FILE}. Kept on record.` });
-    expect(other.withdrawn).toBeFalsy();
+  it("clears once every value is accepted or corrected", () => {
+    const tree = replaced("accepted");
+    const line = electricLine(tree);
+    expect(line.documents.find((d) => d.document_id === NEW_ID)!.valuesToAccept).toBe(0);
+    expect(line.pendingFromRequests).toBe(0);
+  });
+});
+
+describe("the demo's arrivals and dismiss routes (requests.md)", () => {
+  it("lists a document from a request while values wait, newest first", () => {
+    replaced();
+    const answer = demoArrivals(null);
+    expect(answer).toMatchObject({ count: 1, dismissed_at: null });
+    expect(answer.arrivals[0]).toMatchObject({ document_id: NEW_ID, file_name: SEED_FILE, action: "replaced", folder_path: MODESTO_ELECTRIC, by: "M. Osei", at: AT, values_to_accept: 2, reading: false, ask_id: "ASK-SEED-1" });
+    // After `since`: nothing older.
+    expect(demoArrivals("2025-09-18T00:00:00.000Z").count).toBe(0);
+  });
+
+  it("hides the banner after Dismiss, not the dots; and lists nothing once the values are accepted", () => {
+    replaced();
+    const dismiss = arrivalRoutes.find((r) => r.method === "POST")!;
+    const { dismissed_at } = dismiss.handle({ params: { id: "ENG" }, query: new URLSearchParams(), body: null, headers: new Headers() }) as { dismissed_at: string };
+    expect(demoArrivals(null)).toEqual({ arrivals: [], count: 0, dismissed_at });
+    expect(electricLine(buildTree(null)).pendingFromRequests).toBe(2);
+    setDemoArrivalsDismissedAt(null);
+    replaced("accepted");
+    expect(demoArrivals(null).count).toBe(0);
+  });
+
+  it("refuses a since it can't read (422 invalid_since)", () => {
+    const get = arrivalRoutes.find((r) => r.method === "GET")!;
+    expect(() => get.handle({ params: { id: "ENG" }, query: new URLSearchParams("since=nope"), body: null, headers: new Headers() })).toThrow("invalid_since");
   });
 });
 
@@ -83,9 +114,11 @@ describe("General folders on Supporting documents", () => {
   it("sit under every emission category of the demo tree, and hold what is placed there", () => {
     const tree = buildTree(null);
     const categories = tree.blocks.supporting.scopes.flatMap((s) => s.categories.map((c) => ({ s, c })));
-    expect(categories.every(({ s, c }) => c.general?.key === `general:${s.scope}:${c.category}`)).toBe(true);
+    // The contract's shape (S-03): "<category>:general", the server's label, and whether it feeds the calculation.
+    expect(categories.every(({ c }) => c.general?.key === `${c.category}:general`)).toBe(true);
+    expect(categories[0].c.general).toMatchObject({ label: "General", kind: "general", feedsCalculation: false });
 
-    const doc = { ...manufacturerEvidence[0], relationships: [], documentId: NEW_ID, filename: SEED_FILE, ...fixture.item, fromRequestId: "ASK-SEED-1", requestPlacement: "general:s2:purchased_energy" } as EvidenceItem;
+    const doc = { ...manufacturerEvidence[0], relationships: [], documentId: NEW_ID, filename: SEED_FILE, ...fixture.item, fromRequestId: "ASK-SEED-1", requestPlacement: "purchased_energy:general" } as EvidenceItem;
     setDemoAddedDocuments([doc], values());
     const purchased = buildTree(null).blocks.supporting.scopes.find((s) => s.scope === "s2")!.categories.find((c) => c.category === "purchased_energy")!;
     expect(purchased.general!.documents.map((d) => d.file_name)).toEqual([SEED_FILE]);
@@ -97,27 +130,40 @@ describe("General folders on Supporting documents", () => {
   it("are folders a reply file can be saved to, and the suggestion for a category with no lines", () => {
     const targets = saveTargets(buildTree(null));
     expect(targets.map((t) => t.path.join(" › "))).toContain("Scope 1 › Process emissions › General");
-    expect(targets.find((t) => t.path.join(" › ") === "Scope 2 › Purchased energy › General")!.key).toBe("general:s2:purchased_energy");
-    expect(suggestFolder(targets, "doc:cat:s1:process", "Process emissions", "", "permit.pdf")!.target.key).toBe("general:s1:process");
+    expect(targets.find((t) => t.path.join(" › ") === "Scope 2 › Purchased energy › General")!.key).toBe("purchased_energy:general");
+    expect(suggestFolder(targets, { path: ["Scope 1", "Process emissions"] }, "Process emissions", "", "permit.pdf")!.target.key).toBe("process:general");
+  });
+
+  it("take a move by the folder's key on the demo's placements route", async () => {
+    const { demoApi } = await import("../demo-backend");
+    const before = buildTree(null);
+    const row = before.blocks.unassigned[0];
+    await demoApi(`/engagements/${engagementConfig.engagementId}/documents/${row.document_id}/placements`, { method: "POST", body: { from: row.placement_from ?? "block:unassigned", to: "process:general" } });
+    const process = buildTree(null).blocks.supporting.scopes.flatMap((s) => s.categories).find((c) => c.category === "process")!;
+    expect(process.general!.documents.map((d) => d.document_id)).toEqual([row.document_id]);
+    // Back where it was, for the other tests.
+    const { saveDemoDecision } = await import("../demo-backend/state");
+    saveDemoDecision({ documentId: row.document_id } as Parameters<typeof saveDemoDecision>[0]);
+  });
+
+  it("a demo saved before S-03 still finds its General folder documents (older key read as the server's)", () => {
+    const doc = { ...manufacturerEvidence[0], relationships: [], documentId: NEW_ID, filename: SEED_FILE, ...fixture.item, fromRequestId: "ASK-SEED-1", requestPlacement: "general:s2:purchased_energy" } as EvidenceItem;
+    setDemoAddedDocuments([doc], values());
+    const purchased = buildTree(null).blocks.supporting.scopes.find((s) => s.scope === "s2")!.categories.find((c) => c.category === "purchased_energy")!;
+    expect(purchased.general!.documents.map((d) => d.file_name)).toEqual([SEED_FILE]);
   });
 });
 
 /* ------------------------------- the screen ------------------------------- */
 
-function demoTree() {
-  const added = { ...manufacturerEvidence[0], relationships: [{ kind: "supersedes" as const, otherDocumentId: OLD_ID }], documentId: NEW_ID, filename: SEED_FILE, ...fixture.item, fromRequestId: "ASK-SEED-1" } as EvidenceItem;
-  setDemoAddedDocuments([added], values());
-  return buildTree(null);
-}
-
-function renderTree(arrivals: RequestArrival[], onOpenExtraction = vi.fn()) {
+function renderTree(openIds: string[] | null, onOpenExtraction = vi.fn()) {
   render(
     <EvidenceTree
       engagement={engagementConfig}
       reloadKey="a"
       facilityId={null}
       onFacilityChange={vi.fn()}
-      openIds={null}
+      openIds={openIds}
       onOpenIdsChange={vi.fn()}
       onOpenExtraction={onOpenExtraction}
       onOpenSchedule={vi.fn()}
@@ -126,38 +172,20 @@ function renderTree(arrivals: RequestArrival[], onOpenExtraction = vi.fn()) {
       onRenameLine={vi.fn().mockResolvedValue(undefined)}
       onDeleteLine={vi.fn().mockResolvedValue(0)}
       writesEnabled
-      arrivals={arrivals}
     />
   );
 }
 
-describe("Supporting documents after a save or replace (artboard 6)", () => {
+describe("Supporting documents after a save or replace (artboard 6), from the tree's fields", () => {
   beforeEach(() => {
-    mocks.tree = demoTree();
+    mocks.tree = replaced();
   });
 
-  it("puts a red dot after every folder above the new document, and marks its row", async () => {
-    const tree = mocks.tree as ReturnType<typeof buildTree>;
-    const lineKey = tree.lines.find((l) => l.category === "purchased_energy" && l.facility_id === "facility-modesto")!.key;
+  it("puts a red dot on every node the server says has values waiting, and marks the row from its fields", async () => {
+    const tree = mocks.tree as TreeData;
+    const lineKey = electricLine(tree).line.key;
     const open = vi.fn();
-    render(
-      <EvidenceTree
-        engagement={engagementConfig}
-        reloadKey="a"
-        facilityId={null}
-        onFacilityChange={vi.fn()}
-        openIds={["b:supporting", "scope:s2", "cat:s2:purchased_energy", "l2:purchased_energy:electricity", `line:${lineKey}`, "general:s2:purchased_energy"]}
-        onOpenIdsChange={vi.fn()}
-        onOpenExtraction={open}
-        onOpenSchedule={vi.fn()}
-        onMovePlacement={vi.fn().mockResolvedValue(undefined)}
-        onCreateLine={vi.fn().mockResolvedValue(undefined)}
-        onRenameLine={vi.fn().mockResolvedValue(undefined)}
-        onDeleteLine={vi.fn().mockResolvedValue(0)}
-        writesEnabled
-        arrivals={requestArrivals(replacedThreads(), values())}
-      />
-    );
+    renderTree(["b:supporting", "scope:s2", "cat:s2:purchased_energy", "l2:purchased_energy:electricity", `line:${lineKey}`, "general:s2:purchased_energy"], open);
     await screen.findByText(SEED_FILE);
     const dotted = screen.getAllByRole("img", { name: /values waiting/ }).map((d) => d.parentElement!.textContent!.trim());
     // Staging's Evidence tabs (PR 1) have no visible "Supporting evidence" header, so the dots start at the scope.
@@ -171,53 +199,85 @@ describe("Supporting documents after a save or replace (artboard 6)", () => {
     fireEvent.click(within(row as HTMLElement).getByRole("button", { name: "Review values" }));
     expect(open).toHaveBeenCalledWith(NEW_ID);
 
-    // The replaced document right under it: struck through, read-only, kept on record.
+    // The tree's superseded row, right under the document that replaced it: struck through, read-only.
     const old = row.nextElementSibling as HTMLElement;
     expect(old).toHaveClass("s1-et-doc--superseded");
     expect(within(old).getByText("scan_0417.pdf")).toHaveClass("s1-arrival__old");
     expect(within(old).getByText("Superseded")).toBeInTheDocument();
     expect(within(old).getByText("kept on record")).toBeInTheDocument();
-    expect(within(old).getByText("0 values")).toBeInTheDocument();
-    // An empty General folder shows like any empty folder.
     expect(screen.getByText("No documents in this folder yet.")).toBeInTheDocument();
   });
 
-  it("returns the row to normal and clears the dots once every value is accepted or corrected", async () => {
-    renderTree(requestArrivals(replacedThreads(), values("accepted")));
+  it("draws a dot only where pendingFromRequests says so (nothing is worked out from the rows)", async () => {
+    const tree = structuredClone(mocks.tree as TreeData);
+    for (const s of tree.blocks.supporting.scopes) {
+      s.pendingFromRequests = 0;
+      for (const c of s.categories) {
+        c.pendingFromRequests = 0;
+        for (const l2 of c.level2s) {
+          l2.pendingFromRequests = 0;
+          for (const n of l2.lines) n.pendingFromRequests = 0;
+        }
+      }
+    }
+    mocks.tree = tree;
+    renderTree(["b:supporting", "scope:s2"]);
+    expect(await screen.findByText("Scope 2")).toBeInTheDocument();
+    expect(screen.queryAllByRole("img", { name: /values waiting/ })).toHaveLength(0);
+  });
+
+  it("returns the row to normal and clears the dots once the server says nothing waits", async () => {
+    mocks.tree = replaced("accepted");
+    renderTree(null);
     expect(await screen.findByText("Supporting evidence")).toBeInTheDocument();
     expect(screen.queryAllByRole("img", { name: /values waiting/ })).toHaveLength(0);
     expect(screen.queryByText("New from request")).toBeNull();
   });
+});
 
-  it("shows the banner under the header in both views; Dismiss reports the documents it was dismissed for", async () => {
+describe("the banner and the By document type rows", () => {
+  const arrivals = (over: Partial<ArrivalsResponse["arrivals"][number]> = {}): ArrivalsResponse => ({
+    arrivals: [
+      { document_id: NEW_ID, file_name: SEED_FILE, action: "replaced", replaced_document: null, folder_path: MODESTO_ELECTRIC, by: "M. Osei", by_user_id: "u", at: AT, values_to_accept: 2, reading: false, ask_id: "ASK-SEED-1", reply_id: "r", file_id: "f", ...over },
+    ],
+    count: 1,
+    dismissed_at: null,
+  });
+  const evidence = () => {
+    const old = manufacturerEvidence.map((d) => (d.documentId === OLD_ID ? { ...d, relationships: [{ kind: "superseded_by" as const, otherDocumentId: NEW_ID }] } : d));
+    const added = { ...manufacturerEvidence[0], relationships: [], documentId: NEW_ID, filename: SEED_FILE, ...fixture.item, fromRequestId: "ASK-SEED-1" } as EvidenceItem;
+    return [added, ...old];
+  };
+
+  it("draws the server's arrivals: Review opens the document, Dismiss asks the server", async () => {
     const dismiss = vi.fn();
     const open = vi.fn();
-    const evidence = manufacturerEvidence.map((d) => (d.documentId === OLD_ID ? { ...d, relationships: [{ kind: "superseded_by" as const, otherDocumentId: NEW_ID }] } : d));
-    const added = { ...manufacturerEvidence[0], relationships: [], documentId: NEW_ID, filename: SEED_FILE, ...fixture.item, fromRequestId: "ASK-SEED-1" } as EvidenceItem;
     render(
       <EvidenceWorkspace
         engagement={engagementConfig}
-        evidence={[added, ...evidence]}
+        evidence={evidence()}
         asks={[]}
         onSaveAsk={vi.fn()}
         onEvidenceChange={vi.fn()}
         onOpenExtraction={open}
-        arrivals={requestArrivals(replacedThreads(), values())}
+        arrivals={arrivals()}
+        requestRows={requestRowsOf(replaced())}
         onDismissArrivals={dismiss}
       />
     );
     const banner = screen.getByRole("region", { name: "Documents from requests" });
     expect(banner).toHaveTextContent("1 document arrived from requests. Its values are waiting for you to accept.");
+    // The replaced file's name comes from the tree's superseded row.
     expect(banner).toHaveTextContent(`${SEED_FILE} replaced scan_0417.pdf in Electricity › Modesto Bottling · Review`);
     fireEvent.click(within(banner).getByRole("button", { name: "Review" }));
     expect(open).toHaveBeenCalledWith(NEW_ID);
     fireEvent.click(within(banner).getByRole("button", { name: "Dismiss" }));
-    expect(dismiss).toHaveBeenCalledWith([NEW_ID]);
+    expect(dismiss).toHaveBeenCalledTimes(1);
 
     // The replaced document no longer counts in the total.
     expect(screen.getByText(`${manufacturerEvidence.filter((d) => d.disposition === "active").length} documents`)).toBeInTheDocument();
 
-    // By document type: the group carries the dot; the new row and the replaced one under it.
+    // By document type: the group carries the dot; the new row and the tree's superseded row under it.
     fireEvent.click(screen.getByRole("button", { name: "Expand Electricity bill" }));
     const row = screen.getAllByText(SEED_FILE).map((el) => el.closest("tr")).find(Boolean)!;
     expect(row).toHaveClass("s1-ws-row--new");
@@ -225,11 +285,28 @@ describe("Supporting documents after a save or replace (artboard 6)", () => {
     const old = row.nextElementSibling as HTMLElement;
     expect(old).toHaveClass("s1-ws-row--superseded");
     expect(within(old).getByText("Superseded")).toBeInTheDocument();
-    // It shows once, under the new document, not in its own row as well.
     expect(screen.getAllByText("scan_0417.pdf").filter((el) => el.closest("tr"))).toHaveLength(1);
   });
 
-  it("keeps the banner hidden once dismissed for these documents", () => {
+  it("says a document still being read is being read, with no Review until its read is done", () => {
+    render(
+      <EvidenceWorkspace
+        engagement={engagementConfig}
+        evidence={evidence()}
+        asks={[]}
+        onSaveAsk={vi.fn()}
+        onEvidenceChange={vi.fn()}
+        onOpenExtraction={vi.fn()}
+        arrivals={arrivals({ reading: true, values_to_accept: null })}
+        requestRows={requestRowsOf(replaced())}
+      />
+    );
+    const banner = screen.getByRole("region", { name: "Documents from requests" });
+    expect(banner).toHaveTextContent(`${SEED_FILE} is being read`);
+    expect(within(banner).queryByRole("button", { name: "Review" })).toBeNull();
+  });
+
+  it("shows no banner when the server lists no arrivals (dismissed, or nothing waits)", () => {
     render(
       <EvidenceWorkspace
         engagement={engagementConfig}
@@ -238,8 +315,7 @@ describe("Supporting documents after a save or replace (artboard 6)", () => {
         onSaveAsk={vi.fn()}
         onEvidenceChange={vi.fn()}
         onOpenExtraction={vi.fn()}
-        arrivals={requestArrivals(replacedThreads(), values())}
-        arrivalsDismissed={[NEW_ID]}
+        arrivals={{ arrivals: [], count: 0, dismissed_at: AT }}
       />
     );
     expect(screen.queryByRole("region", { name: "Documents from requests" })).toBeNull();
