@@ -92,6 +92,17 @@ async def test_login_runs_bcrypt_in_a_worker_thread_and_the_loop_keeps_turning(m
 
     monkeypatch.setattr(login_service, "set_provider", noop)
     monkeypatch.setattr(login_service, "_audit", noop)
+    # The throttle (staging) talks to login_throttle rows; this test is about bcrypt only, so it counts nothing.
+    async def not_under_pressure(*_args, **_kwargs) -> bool:
+        return False
+
+    async def charge(*_args, **_kwargs) -> login_service.throttle.Charge:
+        return login_service.throttle.Charge()
+
+    monkeypatch.setattr(login_service.throttle, "under_pressure", not_under_pressure)
+    monkeypatch.setattr(login_service.throttle, "charge", charge)
+    monkeypatch.setattr(login_service.throttle, "count_miss", noop)
+    monkeypatch.setattr(login_service, "_audit_wait", noop)
     meta = login_service.RequestMeta(ip=None, user_agent=None, request_id=None)
 
     gaps: list[float] = []
