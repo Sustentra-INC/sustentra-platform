@@ -1,5 +1,9 @@
 # Changelog
 
+## DA-11: `excludes_locked_names`
+
+No route is new or renamed, and no migration. Additive. On the recalculation response, every object that carries `excludes_locked` (rollup nodes, rollup final outputs, comparisons, node terms, `scope_totals.<scope>`) also carries `excludes_locked_names`: the display labels of those categories, same order and length (`Mobile combustion`, `Purchased energy`, `Contractual instruments`, ...). `excludes_locked` is unchanged. Absent when `excludes_locked` is. See [locked-categories.md](locked-categories.md).
+
 ## Methodology follow-up request ids no longer collide across rows
 
 No route is new or renamed, and no migration. `POST /v1/engagements/{id}/requests` with `source.origin: "methodology_row"`: the server-made id is `ASK-METH-<field id>` for a row's first request and `-<n>` after it. Row `foo`'s second (`ASK-METH-foo-2`) was also row `foo-2`'s first, so `foo-2` was handed `foo`'s request back. Now a key held by another row's request is skipped (`foo-2` gets `ASK-METH-foo-2-2`). Ids already issued are unchanged. New: the generic request route answers `422 reserved_request_id` for a client `id` starting `ASK-METH-` (before, it could take a row's key). No numbers change.
