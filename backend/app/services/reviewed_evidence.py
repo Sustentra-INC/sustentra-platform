@@ -34,6 +34,9 @@ VALUE_CHANGED = "extracted_value_changed_since_review"
 # The review screen's words for a decision that no longer applies to the re-read value.
 REREAD_NOTE = "The document was re-read and this value changed. Review it again."
 PERIOD_FIELDS = ("service_period_start", "service_period_end")
+# The document types whose records carry a date (a service period, transaction date or service date): only they
+# can be ``date_missing`` (BE-15d). A document of any other type has no date to miss.
+DATED_TYPES = frozenset({STATIONARY, MOBILE, ELECTRICITY, REFRIGERANT, THERMAL})
 # Identifier fields never feed a number (spec A13), so the schedule's Source identifiers counts what Claude read
 # in them before a reviewer has decided. Nothing else reads these values: best() and reviewed() stay blank.
 AI_IDENTIFIER_FIELDS = ("meter_number", "account_number", "service_address", "statement_date")
@@ -370,6 +373,8 @@ class ReviewedField:
     # What Claude read here, not yet decided by a reviewer (identifier fields only; see AI_IDENTIFIER_FIELDS).
     # Never an input to a calculation: best(), reviewed() and unit_of() do not see it.
     ai_reads: list[Any] = field(default_factory=list)
+    # Sustentra's AI read a value here that nobody has decided yet (hidden from ``best()``, awaiting acceptance).
+    ai_pending: bool = False
 
 
 @dataclass
@@ -396,6 +401,43 @@ class ReviewedRecord:
         if item is None:
             return None
         return item.value if item.status in REVIEWED else item.extracted
+
+    def date_present(self, name: str) -> bool:
+        """Whether this date field has a date: an accepted or edited one, or one the rules read that nobody
+        rejected (BE-15d). A rejected date is no date, even though the rules read one. An AI reading awaiting
+        acceptance is not missing (it is awaiting, BE-15b), so it counts as present until it is decided."""
+
+        item = self.fields.get(name)
+        if item is None:
+            return False
+        if item.status in REVIEWED:
+            return to_date(item.value) is not None
+        if item.status == "rejected":
+            return False
+        return item.ai_pending or to_date(item.extracted) is not None
+
+    def missing_dates(self) -> list[str]:
+        """The sides of this record's date with no date, ``"start"`` / ``"end"`` (BE-15d). A one-sided service
+        period lists the other side only; it is not ``date_missing``."""
+
+        names: tuple[str, ...]
+        if self.canonical_type_id == MOBILE:
+            names = ("transaction_date",)
+        elif self.canonical_type_id == REFRIGERANT:
+            names = ("service_date",)
+        else:
+            names = PERIOD_FIELDS
+        absent = [n for n in names if not self.date_present(n)]
+        if len(names) == 1:
+            return ["start", "end"] if absent else []
+        return [side for side, n in zip(("start", "end"), names) if n in absent]
+
+    @property
+    def date_missing(self) -> bool:
+        """The red-dot state of Data Point Review (BE-15d): no accepted or present service period. It is not a
+        warning and never changes what the recalculation counts (that is BE-11k's)."""
+
+        return len(self.missing_dates()) == 2
 
     def for_placement(self, name: str) -> Any:
         """The value that may decide which facility a bill belongs to: reviewed, or read by the rules
@@ -867,6 +909,7 @@ def group_reviewed_records(document: dict[str, Any], canonical_type_id: str, ite
         status = str(review.get("decision")) if review else "unreviewed"
         value = None
         ai_reads: list[Any] = []
+        ai_pending = False
         extracted = item.get("normalized_value")
         unit = item.get("unit")
         if review and status in REVIEWED:
@@ -877,6 +920,7 @@ def group_reviewed_records(document: dict[str, Any], canonical_type_id: str, ite
             # downstream (best(), unit_of(), the calculation) may read it before then.
             if status == "unreviewed" and str(item.get("field_name")) in AI_IDENTIFIER_FIELDS:
                 ai_reads = [extracted]  # shown under Source identifiers only, labelled as Claude's reading
+            ai_pending = status == "unreviewed" and not _blank(extracted)
             extracted, unit = None, None
         candidates.setdefault(item.get("record_index"), {}).setdefault(str(item.get("field_name")), []).append(ReviewedField(
             name=str(item.get("field_name")), extracted=extracted, unit=unit,
@@ -886,7 +930,8 @@ def group_reviewed_records(document: dict[str, Any], canonical_type_id: str, ite
             reviewed_at=review.get("reviewed_at") if review else None,
             history=list(resolved.history) if with_history else [],
             reread_changed=resolved.reread_changed,
-            flags=[VALUE_CHANGED] if resolved.value_changed else [], ai_reads=ai_reads))
+            flags=[VALUE_CHANGED] if resolved.value_changed else [], ai_reads=ai_reads,
+            ai_pending=ai_pending))
     grouped = {record: {name: _one_field(same) for name, same in fields.items()}
                for record, fields in candidates.items()}
     return [ReviewedRecord(document_id, document.get("file_name"), canonical_type_id, record_index, fields)

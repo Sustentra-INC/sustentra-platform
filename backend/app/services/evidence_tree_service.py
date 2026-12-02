@@ -624,6 +624,7 @@ class EvidenceTreeService:
                     "file_name": doc.document.get("file_name"), "page": page, "candidate_id": item.candidate_id,
                     "decided_by": who, "decided_at": _iso(item.reviewed_at), "decision": decision,
                     "waiting_on": waiting, "rejected_fields": rejected,
+                    "date_missing": record.date_missing,  # BE-15d: a red dot, not a warning
                 })
                 history.extend(self._decision_entries(doc, record, name_of))
         values.sort(key=lambda v: (v["service_period_start"] or "9999", str(v["file_name"] or "")))
@@ -678,6 +679,9 @@ class EvidenceTreeService:
         return {
             "record_key": f"{doc.document_id}:{0 if index is None else index}", "record_index": index,
             "accepted": accepted,
+            # BE-15d: no accepted or present date. A red dot, never a warning; it holds nothing back from counting
+            # (TODO(BE-11k): the calculation-line records carry the same name).
+            "date_missing": record.date_missing,
             "decision": ("awaiting_other_fields" if waiting or rejected else
                          "not_reviewed" if item is None or item.status == "unreviewed" else item.status),
             "waiting_on": waiting, "rejected_fields": rejected,

@@ -145,6 +145,15 @@ def _plan(state: Any, results: list[dict[str, Any]], decisions: list[dict[str, A
         locked=locked)
 
 
+def _held(skipped: list[dict[str, Any]]) -> dict[str, int]:
+    """The values left, counted by reason (BE-15d): what the "N held back" line says."""
+
+    out: dict[str, int] = {}
+    for entry in skipped:
+        out[entry["reason"]] = out.get(entry["reason"], 0) + 1
+    return out
+
+
 @router.get("/engagements/{engagement_id}/documents/{document_id}/accept-all/preview")
 async def accept_all_preview(
     engagement_id: str,
@@ -166,7 +175,7 @@ async def accept_all_preview(
     records, unbuildable = service.prepare_accepts(plan.accept, user.email or "preview", None)
     skipped = [*plan.skipped, *({"field": str(c.get("candidate_id") or ""), "reason": "invalid"} for c, _ in unbuildable)]
     return {"would_accept": len(records), "fields": [r["candidate_id"] for r in records], "skipped": skipped,
-            "document_id": document_id}
+            "held": _held(skipped), "document_id": document_id}
 
 
 @router.post("/engagements/{engagement_id}/documents/{document_id}/accept-all")
@@ -230,5 +239,6 @@ async def accept_all(
         "accepted": len(records),
         "accepted_fields": [r["candidate_id"] for r in records],
         "skipped": skipped,
+        "held": _held(skipped),
         "document_id": document_id,
     }
