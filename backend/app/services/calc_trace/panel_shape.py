@@ -10,7 +10,7 @@ nothing is rounded:
 * which values follow a Methodology Review decision (``depends_on``), so the panel can draw them purple;
 * a difference only on the result of each new block (outputs only).
 
-How totals roll up into categories and scopes is not touched here (BE-11b).
+How totals roll up into categories and scopes is not touched here (``share_totals``, BE-11b).
 
 ``complete`` is idempotent: it takes away what an earlier call added and works it again from the trace as it stands,
 so it can run after a reviewer's decisions were worked in.
@@ -82,6 +82,9 @@ def complete(trace: LineTrace, line: dict[str, Any]) -> None:
             and item.recomputed.source.kind == "entered"
         if entered:  # a reviewer's own value no longer follows the Methodology decision
             item.depends_on = None
+        if item_id == "share" and not (item.recomputed is not None and item.recomputed.source is not None
+                                       and item.recomputed.source.kind == "methodology"):
+            item.depends_on = None  # BE-11b: a share from Setup (no approach confirmed) follows no Methodology decision
     for step in trace.steps:
         for block in step.blocks:
             for column in block.columns:

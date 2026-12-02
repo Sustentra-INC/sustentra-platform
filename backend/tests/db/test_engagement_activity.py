@@ -154,6 +154,28 @@ def test_requests_fields_lines_comments_and_setup_are_named(documents: dict[str,
     assert got["workpaper_exported"]["target"] == {"type": "workpaper", "id": "copy-1"}
 
 
+def test_a_note_on_a_request_is_named_by_the_request_and_found_by_the_request_filter() -> None:
+    eng = create()["id"]
+    asyncio.run(_admin(
+        "INSERT INTO workpaper_items (org_id, engagement_id, kind, item_key, payload, created_by, updated_by) "
+        "VALUES ($1, $2::uuid, 'ask', 'ask-1', $3::jsonb, $4, $4)", ORG_A, eng,
+        json.dumps({"id": "ask-1", "source": {"itemLabel": "Kent Cannery electricity Aug 2025"}}), A_MEMBER))
+    for key, minutes in (("ask-1", 0), ("ask-gone", 1)):
+        ev(eng, "comment_added", {"engagement_id": eng, "comment_id": "c" + key, "target_type": "request",
+                                  "target_key": key}, target_type="engagement_comment", target="c" + key,
+           at=T0 - timedelta(minutes=minutes))
+    ev(eng, "comment_added", {"engagement_id": eng, "comment_id": "cx", "target_type": "calc_line",
+                              "target_key": "s1:stationary:natural-gas:fac-kc01"},
+       target_type="engagement_comment", target="cx", at=T0 - timedelta(minutes=2))
+    found = items(eng, "?target_type=request")
+    assert [i["summary"] for i in found] == [
+        "Claire Q. added a comment on the request for 'Kent Cannery electricity Aug 2025'",
+        "Claire Q. added a comment on (deleted)"]
+    assert found[0]["target"] == {"type": "request", "id": "ask-1", "name": "Kent Cannery electricity Aug 2025"}
+    one = items(eng, "?target_type=request&target_id=ask-1")
+    assert [i["target"]["id"] for i in one] == ["ask-1"]
+
+
 def test_automatic_events_name_sustentras_ai_never_a_model() -> None:
     eng = create()["id"]
     ev(eng, "methodology_prefill", {"outcome": "ok", "suggested": 7, "documents": 3, "cost_usd": 0.4,
