@@ -2257,7 +2257,6 @@ html, body { margin: 0; padding: 0; }
 .s1-vw-field { display: flex; flex-direction: column; gap: var(--sp-1); font-size: var(--text-sm); color: var(--ink); }
 .s1-vw-stored { display: flex; align-items: center; gap: var(--sp-1); margin: 0; font-size: var(--text-sm); color: var(--state-resolved-fg); }
 .s1-vw-help { margin: 0; font-size: var(--text-sm); }
-.s1-vw-notes ul { margin: var(--sp-1) 0 0; padding-left: var(--sp-4); font-size: var(--text-sm); color: var(--ink); }
 
 /* Source */
 .s1-vw-src__head { flex-direction: row; align-items: center; gap: var(--sp-2); }

@@ -4,6 +4,8 @@
  * admin; a tombstone) and versions. The demo keeps them here and saves them with the rest of its state.
  */
 import type { Comment, CommentSummaryItem, CommentTargetType, CommentVersions } from "../api/comments";
+import { engagementConfig } from "../fixtures/engagementConfig";
+import { examinationKey } from "../utils/verificationTable";
 import { demoError } from "./errors";
 import { DEMO_ACTOR } from "./methodologyData";
 import { DEMO_USER_ID } from "./requestThreads";
@@ -18,7 +20,25 @@ interface Stored {
   versions: { version: number; body: string; created_at: string; created_by: string | null }[];
 }
 
-let comments: Stored[] = [];
+/**
+ * The demo's one note from before Notes: R. Iqbal's examination note on Tualatin's natural gas, moved to a data_point
+ * note on that facility row (the examination's own key). The body comes as it was; the contract has no "moved" mark.
+ */
+const MOVED_AT = "2026-02-03T15:20:00.000Z";
+const MOVED_BODY = "Agreed the twelve monthly bills to the workbook.";
+export const DEMO_MOVED_NOTE_KEY = examinationKey("s1-stationary-natural-gas", "facility-tualatin");
+const seed = (): Stored[] => [
+  {
+    comment: {
+      id: "cmt-moved-exam-1", engagement_id: engagementConfig.engagementId, target_type: "data_point", target_key: DEMO_MOVED_NOTE_KEY,
+      body: MOVED_BODY, author_user_id: "demo-user-riqbal", author_name: "R. Iqbal", created_at: MOVED_AT,
+      edited: false, edited_at: null, deleted: false, deleted_at: null, deleted_by: null,
+    },
+    versions: [{ version: 1, body: MOVED_BODY, created_at: MOVED_AT, created_by: "demo-user-riqbal" }],
+  },
+];
+
+let comments: Stored[] = seed();
 let seq = 0;
 
 /** The demo's notes, for its saved state; a saved copy is read back once on start. */
@@ -27,7 +47,7 @@ export function demoCommentsSnapshot(): Stored[] {
 }
 
 export function setDemoComments(saved: unknown): void {
-  comments = Array.isArray(saved) ? (saved as Stored[]).filter((s) => s && typeof s === "object" && s.comment && Array.isArray(s.versions)) : [];
+  comments = Array.isArray(saved) ? (saved as Stored[]).filter((s) => s && typeof s === "object" && s.comment && Array.isArray(s.versions)) : seed();
 }
 
 const newId = () => `cmt-${Date.now().toString(36)}-${(seq++).toString(36)}`;

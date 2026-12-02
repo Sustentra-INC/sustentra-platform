@@ -21,7 +21,9 @@ import { demoApi } from "../demo-backend";
 import { demoCommentsSnapshot, setDemoComments } from "../demo-backend/comments";
 import { DEMO_USER_ID } from "../demo-backend/requestThreads";
 import { engagementConfig } from "../fixtures/engagementConfig";
+import { seedExaminations } from "../fixtures/verification/resultsDataset";
 import type { EngagementConfig } from "../types";
+import { examinationKey } from "../utils/verificationTable";
 import { useVerificationStore } from "../verification/verificationStore";
 import calcLines from "./fixtures/calculationLines.json";
 import liveExample from "./fixtures/recalculationLive.json";
@@ -90,6 +92,26 @@ describe("the comment routes (demo backend, comments-and-signoff.md)", () => {
     expect(list).toMatchObject({ total: 0 });
     expect(list.items).toHaveLength(1);
     expect((await demoApi<{ items: unknown[] }>(`/engagements/${E}/comments/summary`)).items).toEqual([]);
+  });
+
+  it("starts the demo with its one examination note moved to a data_point note on that facility row (S-17b)", async () => {
+    setDemoComments(null);
+    const id = engagementConfig.engagementId;
+    const key = examinationKey("s1-stationary-natural-gas", "facility-tualatin");
+    expect((await demoApi<{ items: unknown[] }>(`/engagements/${id}/comments/summary`)).items).toEqual([
+      { target_type: "data_point", target_key: key, count: 1, latest_created_at: "2026-02-03T15:20:00.000Z" },
+    ]);
+    const { items } = await demoNotesApi(id).list({ type: "data_point", key });
+    // Same author and date, the body as it was: the contract has no "moved" mark, so none is added.
+    expect(items).toEqual([
+      expect.objectContaining({ author_name: "R. Iqbal", created_at: "2026-02-03T15:20:00.000Z", body: "Agreed the twelve monthly bills to the workbook.", edited: false }),
+    ]);
+    expect(Object.keys(items[0]).sort()).toEqual(
+      ["author_name", "author_user_id", "body", "created_at", "deleted", "deleted_at", "deleted_by", "edited", "edited_at", "engagement_id", "id", "target_key", "target_type"]
+    );
+    // The demo's seeded examination keeps its examiner but no longer carries the note.
+    expect(seedExaminations[key]).toMatchObject({ examinedBy: "R. Iqbal" });
+    expect(seedExaminations[key]).not.toHaveProperty("note");
   });
 
   it("answers the contract's codes", async () => {

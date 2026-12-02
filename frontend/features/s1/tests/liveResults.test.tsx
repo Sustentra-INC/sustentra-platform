@@ -847,6 +847,45 @@ describe("Verification results in backend mode", () => {
     );
   });
 
+  it("keeps a stored examination note through every save: the PUT replaces the item, and nothing writes the note (S-17b)", async () => {
+    const key = examinationKey("s1-stationary", "fac-a");
+    const legacy = { note: "Agreed the bills.", notes: [{ text: "Ask for the meter photos.", by: "R. Iqbal", at: "2026-02-03T15:20:00.000Z" }] };
+    responses.byPath["/engagements/ENG-2/workpaper-items"] = {
+      items: [{ kind: "examination", item_key: key, payload: { dataPointId: key, examinationState: "not_examined", nextActionWith: "none", ...legacy } }],
+    };
+    vi.mocked(api).mockClear();
+    const { result } = renderHook(() => {
+      const store = useVerificationStore({}, [], "M. Osei");
+      const sync = useWorkpaperSync({
+        enabled: true, engagementId: "ENG-2", findings: store.findings, examinations: store.examinations, documents: {},
+        replaceAsks: NOOP, replaceVerification: store.replaceAll, replaceDocuments: NOOP, onError: NOOP,
+      });
+      return { store, sync };
+    });
+    await waitFor(() => expect(result.current.sync.loaded).toBe(true));
+    const puts = () =>
+      vi.mocked(api).mock.calls.filter(([path, init]) => path.includes("/workpaper-items/examination/") && (init as { method?: string } | undefined)?.method === "PUT");
+    const lastPayload = () => (puts().at(-1)![1] as { body: { payload: Record<string, unknown> } }).body.payload;
+
+    act(() => result.current.store.setExaminationState(key, "examined_no_exceptions"));
+    await waitFor(() => expect(puts()).toHaveLength(1));
+    expect(lastPayload()).toMatchObject({ examinationState: "examined_no_exceptions", ...legacy });
+
+    act(() => result.current.store.recordExamination(key, { name: "M. Osei", login: "mosei" }));
+    await waitFor(() => expect(puts()).toHaveLength(2));
+    expect(lastPayload()).toMatchObject({ examinedBy: "M. Osei", ...legacy });
+
+    act(() => result.current.store.clearExamination(key));
+    await waitFor(() => expect(puts()).toHaveLength(3));
+    expect(lastPayload()).toMatchObject({ examinationState: "not_examined", ...legacy });
+
+    // A new item gains no note keys.
+    act(() => result.current.store.setExaminationState("vr:new:row", "examined_no_exceptions"));
+    await waitFor(() => expect(puts()).toHaveLength(4));
+    expect(lastPayload()).not.toHaveProperty("note");
+    expect(lastPayload()).not.toHaveProperty("notes");
+  });
+
   it("says in the page's ⓘ that a difference is material above the tolerance, as the backend judges it", () => {
     expect(resultsBasis(LIVE)).toContain("A difference is material above ±5% of the reported total.");
   });

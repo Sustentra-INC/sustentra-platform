@@ -90,8 +90,11 @@ export interface Examination {
   examinedBy?: string;
   examinedByLogin?: string;
   examinedAt?: string;
+  /**
+   * Notes written before Notes moved to the comments API (data_point). Kept only so a save passes them through
+   * unchanged (the PUT replaces the item): never shown or edited.
+   */
   note?: string;
-  /** Verifier notes on the row: not an examination, not evidence. */
   notes?: VerifierNote[];
 }
 
