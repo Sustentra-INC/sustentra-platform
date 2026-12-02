@@ -62,7 +62,15 @@ def test_a_withdrawal_taken_back_or_a_note_alone_leaves_the_document_counted(sto
     assert (found["D1"]["withdrawn"], found["D1"]["set_aside"]) == (False, None)
 
 
-def test_hostile_decisions_do_not_fail_the_list(store: FakeStore) -> None:  # noqa: F811
+def test_hostile_decisions_do_not_fail_the_list(store: FakeStore, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    # Stored data from before DA-8's check on save (or written another way): the save check is switched off here so the
+    # hostile shapes reach the store, and the list must still answer.
+    from backend.app.api import workpaper_items
+
+    async def anything_goes(*_: Any) -> None:
+        return None
+
+    monkeypatch.setattr(workpaper_items, "_require_known_replacements", anything_goes)
     engagement_id = make_engagement(store, docs=1)
     save(engagement_id, "ghost.D-1", {"disposition": "withdrawn"})  # a decision for a document that is not here
     save(engagement_id, "D0", {"relationships": [None, 7, {"kind": "supersedes"}, {"otherDocumentId": "x"}]})
