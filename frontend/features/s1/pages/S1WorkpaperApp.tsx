@@ -71,7 +71,6 @@ import { SummaryDocumentReview, WithMethodologyFacts, type MethodologyFacts } fr
 import type { SourceAt } from "../api/methodologyReview";
 import { BackendOutputScreen } from "../components/BackendOutputScreen";
 import { BackendDashboard } from "../components/BackendDashboard";
-import { OutputScreen } from "../components/OutputScreen";
 import { coverageRules } from "../fixtures/verification/coverageRules";
 import { verificationRows } from "../fixtures/verification/verificationResults";
 import { seedExaminations, verificationLines } from "../fixtures/verification/resultsDataset";
@@ -2280,30 +2279,14 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             />
           )
         ) : activeView.name === "output" ? (
-          STAGING_SCREENS ? (
-            <BackendOutputScreen
-              engagement={engagement}
-              evidence={evidenceView}
-              values={reviewValuesView}
-              asks={requests.asks}
-              findings={verification.findings}
-              onError={handleSessionEnded}
-            />
-          ) : (
-            <OutputScreen
-              engagement={engagement}
-              lines={verificationLines}
-              figures={dashboardFigures({
-                evidence: evidenceView,
-                values: reviewValuesView,
-                asks: requests.asks,
-                findings: verification.findings,
-                examinations: verification.examinations,
-                coverage: coverageRules,
-                calculatedIds: testedExaminationKeys(verificationLines),
-              })}
-            />
-          )
+          <BackendOutputScreen
+            engagement={engagement}
+            evidence={evidenceView}
+            values={reviewValuesView}
+            asks={requests.asks}
+            findings={verification.findings}
+            onError={handleSessionEnded}
+          />
         ) : activeView.name === "evidence" ? (
           <EvidenceWorkspace
             engagement={engagementForUser}
