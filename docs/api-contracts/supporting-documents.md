@@ -287,6 +287,13 @@ Item fields are defined in `contracts/extraction_candidate.schema.json`. Optiona
 - `CT-S1-ELECSF6` Electrical equipment SF6 record: `equipment_id`, `equipment_type`, `location`, `sf6_nameplate_capacity`, `operating_status`, `event_date`, `sf6_added`, `sf6_removed`, `sf6_recovered`
 - `CT-S1-EQUIPLEAK` Equipment leak inspection or repair record: `component_id`, `equipment_id`, `gas_stream` (AI), `inspection_date`, `leak_detection_method` (AI), `measured_leak_rate`, `repair_date`, `repair_status` (AI)
 - `CT-S1-GASFUG` Gas transport, storage or processing fugitives record: `equipment_id`, `equipment_type` (AI), `location` (AI), `gas_stream` (AI), `operating_status` (AI)
+- `CT-GHG-FACSRCLIST` Facility and site inventory: `equipment_id`, `facility_name` (AI), `equipment_type` (AI), `source_name` (AI), `fuel_type` (AI), `rated_capacity`, `location` (AI), `operating_status` (AI)
+- `CT-S1-EFREF` Emission factor selection record: `emission_factor_co2`, `emission_factor_ch4`, `emission_factor_n2o`, `ef_source`, `ef_vintage`, `factor_vehicle_type`, `factor_model_year`, `factor_equipment_type`, `factor_fuel_type`, `assembly_loss_factor`, `annual_leak_rate`, `disposal_remaining_pct`, `recovery_efficiency`, `fixed_system_emission_factor`, `portable_system_emission_factor`
+- `CT-S1-FUELPROP` Fuel property or analysis record: `hhv_value`, `hhv_source`, `carbon_content_value`, `carbon_content_source`, `sampling_frequency` (AI), `fuel_biogenic_fraction`, `fuel_fossil_fraction`, `biofuel_blend_pct`, `blend_source` (AI), `gas_component` (AI), `mole_fraction` (AI), `molecular_weight` (AI), `carbon_fraction` (AI), `molar_conversion_factor` (AI), `gas_temperature` (AI), `gas_pressure` (AI)
+- `CT-S1-DIRMON` Direct emissions monitoring (CEMS) record: `monitor_id`, `equipment_id`, `measurement_timestamp` (AI), `co2_concentration`, `o2_concentration`, `flue_gas_flow_rate`, `operating_time`
+- `CT-S1-ONSGEN` On-site generation operations record: `operating_hours`, `hourly_fuel_consumption_rate`
+- `CT-S1-MEASCAL` Measurement calibration record: `instrument_id`, `equipment_id`, `certificate_id`, `instrument_type`, `calibration_date`, `calibration_result`, `calibration_status`
+- `CT-S1-PROCACT` Process production or activity record: `process_source_id`, `facility_name`, `equipment_id`, `process_type`, `product_or_material`, `expected_gases` (AI), `location`, `operating_status`
 <!-- field-lists:end -->
 
 ---

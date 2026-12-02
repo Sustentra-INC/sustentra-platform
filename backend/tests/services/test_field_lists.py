@@ -55,6 +55,23 @@ FIELDS: dict[str, set[str]] = {
     "CT-S1-EQUIPLEAK": {"component_id", "equipment_id", "gas_stream", "inspection_date", "leak_detection_method",
                         "measured_leak_rate", "repair_date", "repair_status"},
     "CT-S1-GASFUG": {"equipment_id", "equipment_type", "location", "gas_stream", "operating_status"},
+    "CT-GHG-FACSRCLIST": {"equipment_id", "facility_name", "equipment_type", "source_name", "fuel_type",
+                          "rated_capacity", "location", "operating_status"},
+    "CT-S1-EFREF": {"emission_factor_co2", "emission_factor_ch4", "emission_factor_n2o", "ef_source", "ef_vintage",
+                    "factor_vehicle_type", "factor_model_year", "factor_equipment_type", "factor_fuel_type",
+                    "assembly_loss_factor", "annual_leak_rate", "disposal_remaining_pct", "recovery_efficiency",
+                    "fixed_system_emission_factor", "portable_system_emission_factor"},
+    "CT-S1-FUELPROP": {"hhv_value", "hhv_source", "carbon_content_value", "carbon_content_source",
+                       "sampling_frequency", "fuel_biogenic_fraction", "fuel_fossil_fraction", "biofuel_blend_pct",
+                       "blend_source", "gas_component", "mole_fraction", "molecular_weight", "carbon_fraction",
+                       "molar_conversion_factor", "gas_temperature", "gas_pressure"},
+    "CT-S1-DIRMON": {"monitor_id", "equipment_id", "measurement_timestamp", "co2_concentration", "o2_concentration",
+                     "flue_gas_flow_rate", "operating_time"},
+    "CT-S1-ONSGEN": {"operating_hours", "hourly_fuel_consumption_rate"},
+    "CT-S1-MEASCAL": {"instrument_id", "equipment_id", "certificate_id", "instrument_type", "calibration_date",
+                      "calibration_result", "calibration_status"},
+    "CT-S1-PROCACT": {"process_source_id", "facility_name", "equipment_id", "process_type", "product_or_material",
+                      "expected_gases", "location", "operating_status"},
 }
 # Fields the rules never read (Sustentra's AI only).
 AI_ONLY: dict[str, set[str]] = {
@@ -73,6 +90,15 @@ AI_ONLY: dict[str, set[str]] = {
     "CT-S1-ELECSF6": set(),
     "CT-S1-EQUIPLEAK": {"gas_stream", "leak_detection_method", "repair_status"},
     "CT-S1-GASFUG": {"equipment_type", "location", "gas_stream", "operating_status"},
+    "CT-GHG-FACSRCLIST": {"facility_name", "equipment_type", "source_name", "fuel_type", "location",
+                          "operating_status"},
+    "CT-S1-EFREF": set(),
+    "CT-S1-FUELPROP": {"sampling_frequency", "blend_source", "gas_component", "mole_fraction", "molecular_weight",
+                       "carbon_fraction", "molar_conversion_factor", "gas_temperature", "gas_pressure"},
+    "CT-S1-DIRMON": {"measurement_timestamp"},
+    "CT-S1-ONSGEN": set(),
+    "CT-S1-MEASCAL": set(),
+    "CT-S1-PROCACT": {"expected_gases"},
 }
 # Our field name -> the name in Claire's Data_Schema_Field(s) column (where one of her fields is split in two or renamed).
 CLAIRE_NAME: dict[str, tuple[str, ...]] = {
@@ -179,6 +205,69 @@ Location: Station 4
 Gas Stream: Pipeline natural gas
 Status: Operating
 """, {"equipment_id": ("CS-12", None)}),
+    "CT-GHG-FACSRCLIST": ("""Facility and Source List
+Equipment ID: BLR-1
+Facility Name: Dayton Plant
+Equipment Type: Boiler
+Source Name: Main boiler
+Fuel Type: Natural gas
+Rated Capacity: 25 MMBtu/hr
+Location: Building 2
+Operating Status: Operating
+""", {"equipment_id": ("BLR-1", None), "rated_capacity": (25, "MMBtu/hr")}),
+    "CT-S1-EFREF": ("""Emission Factor Selection
+CO2 Factor: 53.06 kg/MMBtu
+CH4 Factor: 1.0 g/MMBtu
+N2O Factor: 0.10 g/MMBtu
+Emission Factor Source: EPA GHG Emission Factors Hub
+Edition: 2025
+""", {"emission_factor_co2": (53.06, "kg/MMBtu"), "emission_factor_ch4": (1.0, "g/MMBtu"),
+      "emission_factor_n2o": (0.1, "g/MMBtu"), "ef_source": ("EPA GHG Emission Factors Hub", None),
+      "ef_vintage": ("2025", None)}),
+    "CT-S1-FUELPROP": ("""Fuel Analysis Certificate
+Higher Heating Value: 1,028 Btu/scf
+HHV Source: ASTM D1945 laboratory analysis
+Carbon Content: 0.86 kg C/kg
+Carbon Content Source: ASTM D5291
+Biogenic Fraction: 12%
+""", {"hhv_value": (1028, "Btu/scf"), "hhv_source": ("ASTM D1945 laboratory analysis", None),
+      "carbon_content_value": (0.86, "kg C/kg"), "carbon_content_source": ("ASTM D5291", None),
+      "fuel_biogenic_fraction": (12, "%")}),
+    "CT-S1-DIRMON": ("""CEMS Hourly Report
+Monitor ID: CEMS-A2
+Equipment ID: BLR-1
+CO2 Concentration: 9.8 %
+Oxygen Concentration: 4.1 %
+Flue Gas Flow: 52,000 scfh
+Operating Time: 1 hr
+""", {"monitor_id": ("CEMS-A2", None), "equipment_id": ("BLR-1", None), "co2_concentration": (9.8, "%"),
+      "o2_concentration": (4.1, "%"), "flue_gas_flow_rate": (52000, "scfh"), "operating_time": (1, "hr")}),
+    "CT-S1-ONSGEN": ("""Generator Run Log
+Operating Hours: 142 hr
+Fuel Consumption Rate: 18.5 gal/hr
+""", {"operating_hours": (142, "hr"), "hourly_fuel_consumption_rate": (18.5, "gal/hr")}),
+    "CT-S1-MEASCAL": ("""Meter Calibration Certificate
+Instrument ID: FM-0091
+Certificate Number: CAL-2024-5521
+Instrument Type: Gas flow meter
+Calibration Date: 2024-11-18
+Calibration Result: Pass
+Calibration Status: Valid
+""", {"instrument_id": ("FM-0091", None), "certificate_id": ("CAL-2024-5521", None),
+      "instrument_type": ("Gas flow meter", None), "calibration_date": ("2024-11-18", None),
+      "calibration_result": ("Pass", None), "calibration_status": ("Valid", None)}),
+    "CT-S1-PROCACT": ("""Process Source Register
+Process Source ID: PRC-2
+Facility Name: Dayton Plant
+Equipment ID: KILN-1
+Process Type: Lime calcination
+Product or Material: Quicklime
+Location: Kiln hall
+Operating Status: Operating
+""", {"process_source_id": ("PRC-2", None), "facility_name": ("Dayton Plant", None),
+      "equipment_id": ("KILN-1", None), "process_type": ("Lime calcination", None),
+      "product_or_material": ("Quicklime", None), "location": ("Kiln hall", None),
+      "operating_status": ("Operating", None)}),
 }
 
 REGISTERS: dict[str, str] = {
@@ -193,6 +282,14 @@ RTU-07 Rooftop unit R-410A 42 lb 2016-05-12
     "CT-S1-GASFUG": """Gas Equipment List
 Equipment ID Equipment Type Location Status
 CS-12 Reciprocating compressor Station 4 Operating
+""",
+    "CT-GHG-FACSRCLIST": """Facility and Source List
+Equipment ID Facility Equipment Type Fuel Rated Capacity
+BLR-1 Dayton Boiler Gas 25 MMBtu/hr
+""",
+    "CT-S1-DIRMON": """CEMS Interval Data
+Timestamp CO2 Concentration Oxygen Concentration Flue Gas Flow
+2025-01-01 13:00 9.8 4.1 52000
 """,
 }
 

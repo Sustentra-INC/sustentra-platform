@@ -1,5 +1,15 @@
 # Changelog
 
+## Field lists: facility list, factors, fuel properties, monitoring and process
+
+No route is new or renamed, no response shape changes, and no migration. Stacked on "Field lists: Scope 1 fleet and fugitive". The last seven document types that Claire's Scope 1 schema names fields for now have a field list, so `GET /documents/{id}/extraction-result/latest` returns values for them (`items[].field_name`, listed in [supporting-documents.md](supporting-documents.md)) instead of the halt `no_targets`.
+
+- **Types.** `CT-GHG-FACSRCLIST` facility and site inventory (D4 `1_Schema` rows 11, 36), `CT-S1-EFREF` emission factor selection record (rows 4, 16, 50, 53, 55, 64, 90, 94), `CT-S1-FUELPROP` fuel property or analysis record (rows 3, 20, 24, 26, 49, 66, 73), `CT-S1-DIRMON` direct emissions monitoring record (rows 6, 34), `CT-S1-ONSGEN` on-site generation operations record (row 18), `CT-S1-MEASCAL` measurement calibration record (rows 13, 38), `CT-S1-PROCACT` process production or activity record (rows 136, 137). Each field's `regulatory_field_id` is Claire's Field_ID and its `notes` name the row. Table: `docs/document-type-fields.md`.
+- **Block 1 documents.** `CT-GHG-FACSRCLIST` and `CT-S1-EFREF` are Block 1 (company-prepared) types: they are still filed in Block 1 and read for Methodology Review exactly as before; their values are now also reviewable. Nothing from them feeds a calculation or the company column yet.
+- **Registers and tables.** A facility list and a CEMS interval table are registers (a header row, then one row per item): Sustentra's AI reads their text fields and the rules read ids, numbers and dates that follow a label with the expected shape, never a header row. A document with many rows is read as one record (the first value per field).
+- **Labels that hold a digit.** A label with a digit in it (`CO2`, `O2`) can hide inside another label (`CO2 Concentration` holds `O2 Concentration`): the oxygen field is read by its spelled-out labels, and Sustentra's AI reads the rest.
+- **Left out on purpose.** `CT-S1-ONSGEN`: only operating hours and the fuel consumption rate (D4 S1-STC-220); fuel in and energy out have no source in Claire's documents (G-14). `CT-S1-FUELPROP`: the fuel a property applies to is not a field of hers, so it is not read (`TODO`). `S1-STC-260` (deprecated) and the system keys (`*_set_id`, `mth_020_ref`, `inventory_id`, `reporting_period_ref`, `source_document_id`) are not read.
+
 ## Field lists: Scope 1 fleet and fugitive
 
 No route is new or renamed, no response shape changes, and no migration. Stacked on "Field lists: Scope 2 market-based instruments". Six more document types that were recognised but not read now have a field list, so `GET /documents/{id}/extraction-result/latest` returns values for them (`items[].field_name`, listed in [supporting-documents.md](supporting-documents.md)) instead of the halt `no_targets`.
