@@ -45,7 +45,7 @@ STORE_FOLDER = "request-replies"  # the "evidence" folder of the byte store's pa
 
 _REPLY_COLUMNS = (
     "id, engagement_id, ask_id, author_user_id, author_name, author_kind, body, created_at, edited_at, deleted_at, "
-    "deleted_by, idempotency_key"
+    "deleted_by, idempotency_key, opening"
 )
 
 
@@ -143,6 +143,7 @@ def _reply_shape(row: Mapping[str, Any], files: Sequence[Mapping[str, Any]]) -> 
         "body": None if deleted else row["body"],  # a tombstone keeps who and when, never what
         "createdAt": rs.stamp(row["created_at"]),
         "editedAt": rs.stamp(row["edited_at"]) if row["edited_at"] else None,
+        "opening": bool(row.get("opening")),  # DA-2: the files the request was created with (never a reply)
         "deleted": deleted,
         "deletedAt": rs.stamp(row["deleted_at"]) if deleted else None,
         "files": [] if deleted else [_file_shape(f) for f in files],
@@ -182,7 +183,8 @@ async def activity(db: AsyncSession, engagement_id: Any, ask_ids: Sequence[str] 
     rows = await db.execute(
         text("SELECT r.ask_id, r.author_kind, r.created_at, "
              "(SELECT count(*) FROM request_reply_files f WHERE f.reply_id = r.id) AS file_count "
-             "FROM request_replies r WHERE r.engagement_id = :eid AND r.deleted_at IS NULL AND r.author_kind <> :system"),
+             "FROM request_replies r WHERE r.engagement_id = :eid AND r.deleted_at IS NULL AND r.author_kind <> :system "
+             "AND NOT r.opening"),  # DA-2: the opening files are not a reply
         {"eid": engagement_id, "system": SYSTEM},
     )
     grouped: dict[str, list[dict[str, Any]]] = {}
@@ -238,6 +240,26 @@ async def existing_reply(db: AsyncSession, engagement: Mapping[str, Any], user: 
     return _reply_shape(dict(row), files[row["id"]])
 
 
+async def existing_opening(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUser, key: str | None
+                           ) -> dict[str, Any] | None:
+    """DA-2: the opening message this author already made under ``key`` (a double submit of a create with files), else
+    None. A key already used for a reply is a mistake of the client (409 ``idempotency_key_reused``)."""
+
+    if key is None:
+        return None
+    row = (await db.execute(
+        text(f"SELECT {_REPLY_COLUMNS} FROM request_replies WHERE engagement_id = :eid AND author_user_id = :uid "
+             "AND idempotency_key = :key"),
+        {"eid": engagement["id"], "uid": user.id, "key": key},
+    )).mappings().first()
+    if row is None:
+        return None
+    if not row["opening"]:
+        raise ReplyError(409, "idempotency_key_reused")
+    files = await _files_of(db, engagement["id"], [row["id"]])
+    return _reply_shape(dict(row), files[row["id"]])
+
+
 @dataclass(frozen=True)
 class StoredFile:
     """A checked file whose bytes are already in the byte store."""
@@ -259,13 +281,17 @@ def digest(content: bytes) -> str:
 
 async def add_reply(
     db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUser, author: Author, ask_id: str, *,
-    body: str, files: Sequence[StoredFile], key: str | None, meta: Mapping[str, Any],
+    body: str, files: Sequence[StoredFile], key: str | None, meta: Mapping[str, Any], opening: bool = False,
 ) -> dict[str, Any]:
+    """A reply with its files. ``opening`` (DA-2) writes the request's opening message instead: the files a request was
+    created with. It is not a reply: no ``request_reply_added`` event (the create's own audit event carries the count)."""
+
     reply = (await db.execute(
         text("INSERT INTO request_replies (org_id, engagement_id, ask_id, author_user_id, author_name, author_kind, "
-             f"body, idempotency_key) VALUES (:org, :eid, :ask, :uid, :name, :kind, :body, :key) RETURNING {_REPLY_COLUMNS}"),
+             "body, idempotency_key, opening) "
+             f"VALUES (:org, :eid, :ask, :uid, :name, :kind, :body, :key, :opening) RETURNING {_REPLY_COLUMNS}"),
         {"org": engagement["org_id"], "eid": engagement["id"], "ask": ask_id, "uid": author.user_id,
-         "name": author.name, "kind": author.kind, "body": body, "key": key},
+         "name": author.name, "kind": author.kind, "body": body, "key": key, "opening": opening},
     )).mappings().one()
     stored: list[dict[str, Any]] = []
     for position, item in enumerate(files, start=1):
@@ -279,8 +305,9 @@ async def add_reply(
              "sha": item.sha256, "key": item.storage_key, "pages": item.page_count},
         )).mappings().one()
         stored.append(dict(row))
-    await _audit(db, "request_reply_added", engagement, user, meta, {
-        "ask_id": ask_id, "reply_id": str(reply["id"]), "author_kind": author.kind, "file_count": len(files)})
+    if not opening:
+        await _audit(db, "request_reply_added", engagement, user, meta, {
+            "ask_id": ask_id, "reply_id": str(reply["id"]), "author_kind": author.kind, "file_count": len(files)})
     return _reply_shape(dict(reply), stored)
 
 
@@ -313,6 +340,8 @@ async def delete_reply(db: AsyncSession, engagement: Mapping[str, Any], user: Cu
         raise ReplyError(404, "reply_not_found")
     if row["author_user_id"] is None or str(row["author_user_id"]) != str(user.id):
         raise ReplyError(403, "not_author")
+    if row["opening"]:
+        raise ReplyError(409, "opening_files_locked")  # the request's own attachment: withdraw the request instead
     if row["deleted_at"] is None:
         row = (await db.execute(
             text("UPDATE request_replies SET deleted_at = now(), deleted_by = :uid WHERE id = :id "
