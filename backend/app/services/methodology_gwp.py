@@ -23,7 +23,7 @@ from typing import Any, NotRequired, TypedDict
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.reference.emission_factor_loader import DEFAULT_GWP_SET, GWP_SETS
-from backend.app.services import workpaper_item_service
+from backend.app.services import ef_source, workpaper_item_service
 
 KIND = "methodology"
 FIELD_ID = "gwp"
@@ -183,6 +183,8 @@ async def load_choice(db: AsyncSession, engagement_id: uuid.UUID) -> GwpChoice:
 
 
 async def attach_choice(db: AsyncSession, engagement: dict[str, Any]) -> dict[str, Any]:
-    """The engagement with the Methodology GWP choice the recalculation reads."""
+    """The engagement with the Methodology GWP choice the recalculation reads, and (BE-11e) the emission factor source
+    of each scope."""
 
-    return {**engagement, "methodology_gwp": await load_choice(db, engagement["id"])}
+    return {**engagement, "methodology_gwp": await load_choice(db, engagement["id"]),
+            "methodology_ef_sources": await ef_source.load_choice(db, engagement["id"])}

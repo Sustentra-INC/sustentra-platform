@@ -15,6 +15,7 @@ import {
 } from "./orgApi";
 import { ConfirmByTyping } from "./ConfirmByTyping";
 import { StatusBadge } from "./StatusBadge";
+import { Dropdown } from "../s1/components/Dropdown";
 import styles from "./admin.module.css";
 
 /** User detail (FE-005): change role, suspend/reactivate, delete, resend invite.
@@ -133,25 +134,25 @@ export function UserDetail({
 
       <div className={styles.card}>
         <div className={styles.field}>
-          <label className={styles.label} htmlFor="role">
+          <span className={styles.label} id="role-label">
             Role
-          </label>
-          <select
-            id="role"
-            className={styles.select}
+          </span>
+          <Dropdown
+            labelId="role-label"
             value={user.role}
-            onChange={(e) => void onRoleChange(e.target.value as UserRole)}
-          >
-            <option value="org_member">Member</option>
-            <option value="org_admin">Admin</option>
-          </select>
+            onChange={(v) => void onRoleChange(v as UserRole)}
+            options={[
+              { value: "org_member", label: "Member" },
+              { value: "org_admin", label: "Admin" },
+            ]}
+          />
         </div>
 
         <div className={styles.actions}>
           {user.status === "suspended" ? (
             <button
               type="button"
-              className={`${styles.button} ${styles.ghost}`}
+              className="s1-button"
               onClick={runAction(() => reactivateUser(orgId, userId), "User reactivated.")}
             >
               Reactivate
@@ -159,7 +160,7 @@ export function UserDetail({
           ) : (
             <button
               type="button"
-              className={`${styles.button} ${styles.danger}`}
+              className="s1-button s1-button--danger"
               onClick={() => setConfirm("suspend")}
             >
               Suspend
@@ -168,7 +169,7 @@ export function UserDetail({
           {user.status === "invited" ? (
             <button
               type="button"
-              className={`${styles.button} ${styles.ghost}`}
+              className="s1-button"
               onClick={runAction(() => resendInvite(orgId, userId), "Invite resent.")}
             >
               Resend invite
@@ -176,7 +177,7 @@ export function UserDetail({
           ) : null}
           <button
             type="button"
-            className={`${styles.button} ${styles.danger}`}
+            className="s1-button s1-button--danger"
             onClick={() => setConfirm("delete")}
           >
             Delete

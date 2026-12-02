@@ -271,7 +271,8 @@ _CHECK_NAMES = {
     "revised_bill_replaces_earlier": "Revised bill",
     "overlap_same_source_different_document_id": "Overlapping bills",
     "overlapping_period": "Overlapping bills",
-    "cross_year_without_allocation_support": "Bill runs across the reporting period",
+    "cross_year_counted_in_full": "Bill runs across the reporting period (counted in full)",
+    "outside_period_counted": "Bill is outside the reporting period (counted)",
     "date_missing": "No service period on the bill",
 }
 _SEVERITY = {"warning": "Warning", "review": "Needs review", "info": "For information"}
@@ -692,8 +693,8 @@ def build_workbook_with_fingerprint(
         ["Category", "Line", "Document", "Record", "Quantity", "Unit", "Share counted in the period",
          "Quantity counted", "Page"],
         _source_rows(recalculation, register), [30, 40, 44, 12, 16, 10, 16, 16, 7],
-        note="From each calculation line to the documents behind it. The share is the part of the bill's service "
-             "period inside the reporting period. Where a category has no calculation lines, or a document is not "
+        note="From each calculation line to the documents behind it. Each record is counted exactly as accepted, "
+             "so the share is always 100%; a bill across or outside the reporting period is flagged under Findings. Where a category has no calculation lines, or a document is not "
              "on a line, only the amount counted is known.",
         formats={"Share counted in the period": _fraction},
     )

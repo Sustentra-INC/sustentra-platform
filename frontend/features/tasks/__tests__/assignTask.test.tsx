@@ -1,4 +1,5 @@
 /* @vitest-environment jsdom */
+import { choose, optionsOf, shownIn } from "../../s1/tests/dropdown";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -79,14 +80,14 @@ describe("Assign to… window", () => {
     const dialog = await openDialog();
     expect(dialog).toHaveTextContent("Rechnung März 電気.pdf");
     expect(screen.getByLabelText("Task")).toHaveValue("Review Rechnung März 電気.pdf");
-    expect(await screen.findByRole("option", { name: /Vivian Reyes/ })).toBeInTheDocument();
+    await waitFor(() => expect(optionsOf(screen.getByLabelText("Assign to")).some((o) => /Vivian Reyes/.test(o.label))).toBe(true));
   });
 
   it("cannot be submitted without choosing a person", async () => {
     await openDialog();
-    await screen.findByRole("option", { name: /Vivian Reyes/ });
+    await waitFor(() => expect(optionsOf(screen.getByLabelText("Assign to")).some((o) => /Vivian Reyes/.test(o.label))).toBe(true));
     expect(screen.getByRole("button", { name: "Assign" })).toBeDisabled();
-    fireEvent.change(screen.getByLabelText("Assign to"), { target: { value: "u-viv" } });
+    choose(screen.getByLabelText("Assign to"), "u-viv");
     expect(screen.getByRole("button", { name: "Assign" })).toBeEnabled();
     fireEvent.change(screen.getByLabelText("Task"), { target: { value: "   " } });
     expect(screen.getByRole("button", { name: "Assign" })).toBeDisabled();
@@ -94,8 +95,8 @@ describe("Assign to… window", () => {
 
   it("sends the person, note, due date, target and engagement, then confirms", async () => {
     await openDialog();
-    await screen.findByRole("option", { name: /Vivian Reyes/ });
-    fireEvent.change(screen.getByLabelText("Assign to"), { target: { value: "u-viv" } });
+    await waitFor(() => expect(optionsOf(screen.getByLabelText("Assign to")).some((o) => /Vivian Reyes/.test(o.label))).toBe(true));
+    choose(screen.getByLabelText("Assign to"), "u-viv");
     fireEvent.change(screen.getByLabelText("Note (optional)"), { target: { value: "  Check the totals  " } });
     fireEvent.change(screen.getByLabelText("Due date (optional)"), { target: { value: "2999-12-01" } });
     fireEvent.click(screen.getByRole("button", { name: "Assign" }));
@@ -116,8 +117,8 @@ describe("Assign to… window", () => {
 
   it("sends no note or due date when they are left empty", async () => {
     await openDialog();
-    await screen.findByRole("option", { name: /Debo Okafor/ });
-    fireEvent.change(screen.getByLabelText("Assign to"), { target: { value: "u-debo" } });
+    await waitFor(() => expect(optionsOf(screen.getByLabelText("Assign to")).some((o) => /Debo Okafor/.test(o.label))).toBe(true));
+    choose(screen.getByLabelText("Assign to"), "u-debo");
     fireEvent.click(screen.getByRole("button", { name: "Assign" }));
     await screen.findByRole("status");
     const body = mock.calls.find((c) => c.method === "POST")?.body as Record<string, unknown>;
@@ -128,8 +129,8 @@ describe("Assign to… window", () => {
 
   it("says what to do when the rate limit or the server refuses, and keeps the window open", async () => {
     await openDialog();
-    await screen.findByRole("option", { name: /Vivian Reyes/ });
-    fireEvent.change(screen.getByLabelText("Assign to"), { target: { value: "u-viv" } });
+    await waitFor(() => expect(optionsOf(screen.getByLabelText("Assign to")).some((o) => /Vivian Reyes/.test(o.label))).toBe(true));
+    choose(screen.getByLabelText("Assign to"), "u-viv");
 
     mock.createError = new ApiError(429, "Too many", null, null);
     fireEvent.click(screen.getByRole("button", { name: "Assign" }));
@@ -148,7 +149,7 @@ describe("Assign to… window", () => {
   it("says when the people could not be loaded", async () => {
     mock.failAssignees = true;
     await openDialog();
-    expect(await screen.findByRole("option", { name: "Could not load people" })).toBeInTheDocument();
+    await waitFor(() => expect(shownIn(screen.getByLabelText("Assign to"))).toBe("Could not load people"));
     expect(screen.getByRole("button", { name: "Assign" })).toBeDisabled();
   });
 

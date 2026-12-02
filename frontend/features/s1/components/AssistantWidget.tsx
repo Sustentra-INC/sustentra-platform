@@ -590,13 +590,14 @@ export function AssistantWidget({
             }}
           >
             <input
+              className="s1-input s1-input--bare"
               value={input}
               onChange={(e) => setInput(e.target.value)}
               placeholder={assistant ? "Ask about this engagement…" : "Ask about this page…"}
               aria-label="Ask the assistant"
               maxLength={2000}
             />
-            <button className="s1-ai__send" type="submit" aria-label="Send" disabled={busy}>
+            <button className="s1-button s1-button--icon-pri" type="submit" aria-label="Send" disabled={busy}>
               <IconSend aria-hidden />
             </button>
           </form>

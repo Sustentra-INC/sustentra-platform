@@ -6,7 +6,6 @@ from __future__ import annotations
 import io
 from typing import Any
 
-import pytest
 from openpyxl import Workbook, load_workbook
 
 from backend.app.services.workpaper_export_service import build_workbook
@@ -393,7 +392,7 @@ def test_sources_cover_every_category_of_a_real_recalculation_with_no_record_twi
 
     store = FakeStore()
     store.add_document("GAS-1", "CT-S1-FUELQTY", [_gas_record(100, "2025-01-01", "2025-01-31")])
-    store.add_document("GAS-2", "CT-S1-FUELQTY", [_gas_record(3100, "2024-12-19", "2025-01-18")])  # prorated
+    store.add_document("GAS-2", "CT-S1-FUELQTY", [_gas_record(3100, "2024-12-19", "2025-01-18")])  # crosses the period: counted in full (BE-11k)
     store.add_document("GAS-X", "CT-S1-FUELQTY", [_gas_record(50, "2025-02-01", "2025-02-28", plant="Nowhere")])
     store.add_document("ELEC-1", "CT-S2-ELEC", [_elec_record(10)])
     store.add_document("FLEET", "CT-S1-MOBFUEL", [_diesel_purchase(600), _diesel_purchase(400, "2025-09-01")])
@@ -421,10 +420,9 @@ def test_sources_cover_every_category_of_a_real_recalculation_with_no_record_twi
     found = [(r["Document"], r["Record"]) for r in rows]
     assert len(found) == len(set(found)) and set(found) == set(expected) and len(found) == len(expected) == 8
     by_document = {r["Document"]: r for r in rows}
-    assert by_document["GAS-2.pdf"]["Share counted in the period"] < 1  # prorated: share and counted amount apart
-    assert by_document["GAS-2.pdf"]["Quantity"] == 3100
-    assert by_document["GAS-2.pdf"]["Quantity counted"] == pytest.approx(
-        by_document["GAS-2.pdf"]["Quantity"] * by_document["GAS-2.pdf"]["Share counted in the period"])
+    # BE-11k. Before: share 18/31 and 1,800 counted of the 3,100. After: the accepted 3,100 in full.
+    assert by_document["GAS-2.pdf"]["Share counted in the period"] == 1
+    assert by_document["GAS-2.pdf"]["Quantity"] == 3100 and by_document["GAS-2.pdf"]["Quantity counted"] == 3100
     assert "Not on a line" not in {r["Line"] for r in rows}  # records on no line are not counted by the categories
 
 

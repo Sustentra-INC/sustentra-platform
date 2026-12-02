@@ -111,7 +111,7 @@ export function ChoicePills({
           {editable ? (
             <>
               {" · "}
-              <button type="button" className="s1-mr-link" aria-label={`Revert: ${choice.label}`} disabled={actions?.busy} onClick={() => void post({ action: "revert" })}>
+              <button type="button" className="s1-linklike" aria-label={`Revert: ${choice.label}`} disabled={actions?.busy} onClick={() => void post({ action: "revert" })}>
                 Revert
               </button>
             </>

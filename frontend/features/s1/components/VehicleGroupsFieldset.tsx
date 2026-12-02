@@ -4,6 +4,7 @@ import { useState, type ReactNode } from "react";
 
 import type { RecalcNeedsInput, VehicleTypeOption } from "../api/recalculation";
 import type { VehicleGroupSetting } from "../types";
+import { Dropdown } from "./Dropdown";
 
 /**
  * Vehicle groups for mobile CH₄ and N₂O (workbook Eq 4 / Eq 5). The evidence gives fuel
@@ -210,6 +211,7 @@ export function VehicleGroupsFieldset({
             <label className="s1-rc__field">
               <span>Group</span>
               <input
+                className="s1-input"
                 placeholder="e.g. 4 delivery trucks"
                 value={draft.label}
                 onChange={(e) => update(index, { label: e.target.value })}
@@ -217,52 +219,45 @@ export function VehicleGroupsFieldset({
             </label>
             <label className="s1-rc__field">
               <span>Fuel (from the evidence)</span>
-              <select value={draft.fuel} onChange={(e) => update(index, { fuel: e.target.value })}>
-                <option value="">Choose the fuel</option>
-                {Array.from(new Set([...fuels, draft.fuel].filter(Boolean))).map((f) => (
-                  <option key={f} value={f}>
-                    {f}
-                  </option>
-                ))}
-              </select>
+              <Dropdown
+                ariaLabel="Fuel (from the evidence)"
+                value={draft.fuel}
+                onChange={(next) => update(index, { fuel: next })}
+                options={[{ value: "", label: "Choose the fuel" }, ...Array.from(new Set([...fuels, draft.fuel].filter(Boolean))).map((f) => ({ value: f, label: f }))]}
+              />
             </label>
             <label className="s1-rc__field">
               <span>Road</span>
-              <select
+              <Dropdown
+                ariaLabel="Road"
                 value={draft.onRoad ? "on" : "off"}
-                onChange={(e) => update(index, { onRoad: e.target.value === "on", vehicleType: "", factorFuel: "", modelYear: "" })}
-              >
-                <option value="on">On-road (by distance)</option>
-                <option value="off">Non-road (by fuel used)</option>
-              </select>
+                onChange={(next) => update(index, { onRoad: next === "on", vehicleType: "", factorFuel: "", modelYear: "" })}
+                options={[
+                  { value: "on", label: "On-road (by distance)" },
+                  { value: "off", label: "Non-road (by fuel used)" },
+                ]}
+              />
             </label>
             <label className="s1-rc__field">
               <span>Vehicle type (EPA)</span>
-              <select
+              <Dropdown
+                ariaLabel="Vehicle type (EPA)"
                 value={draft.vehicleType}
-                onChange={(e) => {
-                  const choices = factorFuels(draft.onRoad, e.target.value);
-                  update(index, { vehicleType: e.target.value, factorFuel: choices.length === 1 ? choices[0] : "", modelYear: "" });
+                onChange={(next) => {
+                  const choices = factorFuels(draft.onRoad, next);
+                  update(index, { vehicleType: next, factorFuel: choices.length === 1 ? choices[0] : "", modelYear: "" });
                 }}
-              >
-                <option value="">Choose a vehicle type</option>
-                {vehicleTypes(draft.onRoad).map((v) => (
-                  <option key={v} value={v}>
-                    {v}
-                  </option>
-                ))}
-              </select>
+                options={[{ value: "", label: "Choose a vehicle type" }, ...vehicleTypes(draft.onRoad).map((v) => ({ value: v, label: v }))]}
+              />
             </label>
             <label className="s1-rc__field">
               <span>EPA fuel for CH₄ and N₂O</span>
-              <select value={draft.factorFuel} onChange={(e) => update(index, { factorFuel: e.target.value })}>
-                <option value="">Choose</option>
-                {fuelChoices.map((f) => (
-                  <option key={f} value={f}>
-                    {f}
-                  </option>
-                ))}
-              </select>
+              <Dropdown
+                ariaLabel="EPA fuel for CH₄ and N₂O"
+                value={draft.factorFuel}
+                onChange={(next) => update(index, { factorFuel: next })}
+                options={[{ value: "", label: "Choose" }, ...fuelChoices.map((f) => ({ value: f, label: f }))]}
+              />
             </label>
             {draft.onRoad ? (
               <>
@@ -270,6 +265,7 @@ export function VehicleGroupsFieldset({
                   <label className="s1-rc__field">
                     <span>Model year</span>
                     <input
+                      className="s1-input"
                       inputMode="numeric"
                       placeholder={option.first_model_year ? `${option.first_model_year} to ${option.last_model_year ?? "now"}`
                         : `up to ${option.last_model_year ?? "now"}`}
@@ -282,18 +278,20 @@ export function VehicleGroupsFieldset({
                   <span>Distance driven</span>
                   <span className="s1-rc__num">
                     <input
+                      className="s1-input"
                       inputMode="decimal"
                       value={draft.distance}
                       onChange={(e) => update(index, { distance: e.target.value })}
                     />
-                    <select
-                      aria-label="Distance unit"
+                    <Dropdown
+                      ariaLabel="Distance unit"
                       value={draft.distanceUnit}
-                      onChange={(e) => update(index, { distanceUnit: e.target.value === "km" ? "km" : "mi" })}
-                    >
-                      <option value="mi">miles</option>
-                      <option value="km">km</option>
-                    </select>
+                      onChange={(next) => update(index, { distanceUnit: next === "km" ? "km" : "mi" })}
+                      options={[
+                        { value: "mi", label: "miles" },
+                        { value: "km", label: "km" },
+                      ]}
+                    />
                   </span>
                 </label>
               </>
@@ -302,18 +300,20 @@ export function VehicleGroupsFieldset({
                 <span>Fuel used (blank: all of this fuel, if it is the only group)</span>
                 <span className="s1-rc__num">
                   <input
+                    className="s1-input"
                     inputMode="decimal"
                     value={draft.fuelQuantity}
                     onChange={(e) => update(index, { fuelQuantity: e.target.value })}
                   />
-                  <select
-                    aria-label="Fuel unit"
+                  <Dropdown
+                    ariaLabel="Fuel unit"
                     value={draft.fuelUnit}
-                    onChange={(e) => update(index, { fuelUnit: e.target.value === "L" ? "L" : "gal" })}
-                  >
-                    <option value="gal">gal</option>
-                    <option value="L">L</option>
-                  </select>
+                    onChange={(next) => update(index, { fuelUnit: next === "L" ? "L" : "gal" })}
+                    options={[
+                      { value: "gal", label: "gal" },
+                      { value: "L", label: "L" },
+                    ]}
+                  />
                 </span>
               </label>
             )}

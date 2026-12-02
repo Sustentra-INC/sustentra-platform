@@ -110,13 +110,17 @@ async def run_recalculation(db: AsyncSession, engagement: dict, user: CurrentUse
         str(item["payload"].get("documentId") or item["item_key"]): item["payload"]
         for item in await workpaper_item_service.list_items(db, engagement["id"], "document")
     }
+    resolutions = {  # the user's resolutions of possible duplicates and overlaps, by finding id (BE-15c)
+        str(item["item_key"]): item["payload"]
+        for item in await workpaper_item_service.list_items(db, engagement["id"], "quality_resolution")
+    }
     engagement = await methodology_gwp.attach_choice(db, engagement)  # the Methodology review's GWP set
     engagement = await consolidation_basis.attach_basis(db, engagement)  # and its consolidation approach (BE-11b)
     events = await calc_line_review.current(db, engagement["id"]) if line_decisions == LOAD else line_decisions
     assert not isinstance(events, str)
     result = await run_in_threadpool(partial(
         service.recalculate, engagement, lambda record: can_see(record, user), decisions, with_traces=with_traces,
-        line_decisions=events, proposal=proposal))
+        line_decisions=events, proposal=proposal, quality_resolutions=resolutions))
     # Kept only when nothing changed while it was calculated: the stamp taken again must be the one taken before.
     if key is not None and stamp is not None and await service.cache_stamp(db, engagement, fresh=True) == stamp:
         evidence_cache.RECALCULATION.put(key, stamp, result, evidence_cache.size_of_response(result))

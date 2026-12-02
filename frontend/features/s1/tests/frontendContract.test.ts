@@ -123,10 +123,6 @@ describe("frontend contract checks", () => {
     expect(reset, "the app-wide control reset").toBeDefined();
     expect(explicit?.size).toBe("var(--text-md)");
     expect(explicit!.line).toBeGreaterThan(reset!.line);
-    // The methodology fields name the size themselves too.
-    for (const selector of [".s1-mr-input", ".s1-mr-select"]) {
-      expect(rules.find((r) => r.selector === selector)?.size, selector).toBe("var(--text-md)");
-    }
   });
 
   // docs/design_standard.md, section 2: bold is for structure. The last declaration wins, so read the cascade's end.

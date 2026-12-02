@@ -9,7 +9,7 @@ row of this kind exists (a reviewer's decision is never deleted by a migration);
 restores the narrower CHECK.
 
 Revision ID: 0042_consolidation_map_kind
-Revises: 0043_comment_calc_box
+Revises: 0049_quality_resolution_kind
 Create Date: 2026-11-30
 """
 
@@ -20,11 +20,11 @@ from collections.abc import Sequence
 from alembic import op
 
 revision: str = "0042_consolidation_map_kind"
-down_revision: str | None = "0043_comment_calc_box"
+down_revision: str | None = "0049_quality_resolution_kind"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
-OLD_KINDS = ("ask", "finding", "examination", "document", "methodology", "calc_line")
+OLD_KINDS = ("ask", "finding", "examination", "document", "methodology", "calc_line", "quality_resolution")  # 0049's set
 NEW_KINDS = (*OLD_KINDS, "consolidation_map")
 FUNCTION = "workpaper_items_consolidation_map_add_only"
 INDEX = "ix_workpaper_items_consolidation_map_facility"

@@ -17,3 +17,9 @@ export const COVERAGE_HIDDEN_ANSWER = "Coverage checks aren't available yet.";
  */
 export const SHOW_SETUP_FACILITIES: boolean = true;
 export const SHOW_SETUP_DATA_POINTS: boolean = true;
+
+/**
+ * SHOW_ACTIVITY_SIGNOFF_TAB: the Sign-offs tab of the Activity log. The feed doesn't write signoff_* events yet
+ * (activity-log.md), so the tab would always be empty. true shows it once the backend PR that writes them merges.
+ */
+export const SHOW_ACTIVITY_SIGNOFF_TAB: boolean = false;
