@@ -125,6 +125,8 @@ def _name(ask: Mapping[str, Any]) -> str:
 
 
 def display_name(ask: Mapping[str, Any]) -> str:
+    """"Request 3", or "The request for '<item>'" before it is sent: how a refusal names the request."""
+
     return _name(ask)
 
 
@@ -314,6 +316,29 @@ def derive_status(state: Any, last_reply_kind: str | None) -> str:
     if state == REQUESTED:
         return AWAITING_REVIEW if last_reply_kind == CLIENT else AWAITING_CLIENT
     return CLOSED
+
+
+def _reopened_at(ask: Mapping[str, Any]) -> str | None:
+    history = ask.get("history")
+    if not isinstance(history, list):
+        return None
+    for event in reversed(history):
+        if isinstance(event, Mapping) and event.get("kind") == "reopened" and isinstance(event.get("at"), str):
+            return str(event["at"])
+    return None
+
+
+def status_of(ask: Mapping[str, Any], activity: Activity | None) -> str:
+    """``derive_status`` for an ask: after a reopen only a reply written after the ``reopened`` event counts, so a client
+    reply the team had already resolved does not make a reopened request ``awaiting_review``. (``stamp`` strings sort
+    as times.)"""
+
+    act = activity or NO_ACTIVITY
+    kind = act.last_reply_kind
+    reopened = _reopened_at(ask)
+    if kind is not None and reopened is not None and (act.last_reply_at or "") <= reopened:
+        kind = None
+    return derive_status(ask.get("state"), kind)
 
 
 @dataclass(frozen=True)

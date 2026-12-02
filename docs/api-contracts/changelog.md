@@ -2,7 +2,7 @@
 
 ## Reopen a resolved request
 
-New route `POST /v1/engagements/{id}/requests/{ask_id}/reopen` (no body, no migration). Allowed from `resolved` only: it goes back to `requested`, `resolution` is cleared, history gains `reopened`, and the listed status follows the usual rule (`awaiting_review` if the client wrote last, else `awaiting_client`). `withdrawn` stays closed. New audit and activity event `request_reopened`. See [requests.md](requests.md).
+New route `POST /v1/engagements/{id}/requests/{ask_id}/reopen` (no body). Migration 0050 adds the notification kind `request_reopened`. Allowed from `resolved` only: it goes back to `requested`, `resolution` is cleared, history gains `reopened`, and the listed status follows the usual rule (`awaiting_review` if the client wrote last, else `awaiting_client`). `withdrawn` stays closed. New audit and activity event `request_reopened`. See [requests.md](requests.md).
 
 ## Methodology follow-up request ids no longer collide across rows
 

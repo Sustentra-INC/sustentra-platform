@@ -526,7 +526,8 @@ def test_reopen_follows_the_same_access_rules_as_resolve() -> None:
         hash_token("a_client"), now, now + timedelta(days=1)))
     assert act(engagement, "ASK-1", "reopen", token="b_member").status_code == 404  # another org
     assert act(engagement, "ASK-1", "reopen", token="provider").status_code == 403
-    assert act(engagement, "ASK-1", "reopen", token="a_client").status_code in (403, 404)  # a client is not a team writer
+    # a client on a team route is refused like a stranger: 404 (refuse_client), the platform rule for every team route
+    assert act(engagement, "ASK-1", "reopen", token="a_client").status_code == 404
     assert act(engagement, "ASK-1", "reopen", token=None).status_code == 401
     call("PATCH", f"{BASE}/{engagement}", body={"status": "archived"})
     assert act(engagement, "ASK-1", "reopen").status_code == 409
@@ -573,3 +574,70 @@ def test_a_methodology_request_cannot_be_reopened_beside_a_newer_open_one_for_th
     assert refused.status_code == 409 and "already has an open request" in refused.json()["detail"]
     assert act(engagement, second["id"], "withdraw", {"reason": "x"}).status_code == 200
     assert act(engagement, first["id"], "reopen").status_code == 200
+
+
+def test_after_a_reopen_only_a_reply_written_since_counts_for_the_status() -> None:
+    engagement = create()["id"]
+    raise_request(engagement, "ASK-1")
+    send(engagement, ["ASK-1"])
+    _client_reply(engagement, "ASK-1", seconds_from_now=-60)  # the client answered, then the team resolved it
+    assert _status(engagement, "ASK-1") == "awaiting_review"
+    act(engagement, "ASK-1", "resolve", {})
+    assert act(engagement, "ASK-1", "reopen").status_code == 200
+    assert _status(engagement, "ASK-1") == "awaiting_client"  # that old reply does not count again
+    _client_reply(engagement, "ASK-1", seconds_from_now=30)
+    assert _status(engagement, "ASK-1") == "awaiting_review"  # a new one does
+
+
+def test_reopening_a_request_of_a_removed_methodology_row_is_404() -> None:
+    engagement = create()["id"]
+    row = call("POST", f"{BASE}/{engagement}/methodology-review/rows", "a_member",
+               {"group": "factor:scope1"}).json()["field"]["field_id"]
+    made = mark(engagement, row).json()
+    send(engagement, [made["id"]])
+    assert act(engagement, made["id"], "resolve", {}).status_code == 200
+    assert call("DELETE", f"{BASE}/{engagement}/methodology-review/{row}").status_code == 200
+    gone = act(engagement, made["id"], "reopen")
+    assert (gone.status_code, gone.json()["detail"]) == (404, "That Methodology row is not on this engagement.")
+    assert asks(engagement)[0]["state"] == "resolved"
+
+
+def _open_count(engagement: str) -> int:
+    return len([a for a in asks(engagement) if a["state"] in ("not_yet_sent", "requested")])
+
+
+def test_two_reopens_for_one_methodology_row_at_once_leave_one_open_request() -> None:
+    engagement = create()["id"]
+    ids = []
+    for _ in range(2):  # a resolved request, then a newer one for the same row, also resolved
+        made = mark(engagement).json()
+        send(engagement, [made["id"]])
+        assert act(engagement, made["id"], "resolve", {}).status_code == 200
+        ids.append(made["id"])
+    assert ids[0] != ids[1]
+
+    async def together() -> list[Any]:
+        return list(await asyncio.gather(*[_call("POST", f"{BASE}/{engagement}/requests/{i}/reopen", "a_member")
+                                           for i in ids]))
+
+    assert sorted(r.status_code for r in asyncio.run(together())) == [200, 409]
+    assert _open_count(engagement) == 1
+
+
+def test_a_reopen_racing_mark_for_follow_up_leaves_one_open_request() -> None:
+    for _ in range(3):  # the race is timing: try a few times
+        engagement = create()["id"]
+        made = mark(engagement).json()
+        send(engagement, [made["id"]])
+        assert act(engagement, made["id"], "resolve", {}).status_code == 200
+
+        async def together() -> list[Any]:
+            body = {"id": "ASK-whatever", "type": "clarify", "whatIsNeeded": "Please confirm",
+                    "source": {"origin": "methodology_row", "fieldKey": "consolidation_approach",
+                               "itemLabel": "Consolidation approach", "facilityName": None, "period": "FY 2025"}}
+            return list(await asyncio.gather(
+                _call("POST", f"{BASE}/{engagement}/requests/{made['id']}/reopen", "a_member"),
+                _call("POST", f"{BASE}/{engagement}/requests", "a_member", body)))
+
+        asyncio.run(together())
+        assert _open_count(engagement) == 1
