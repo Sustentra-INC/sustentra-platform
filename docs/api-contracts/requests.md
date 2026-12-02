@@ -349,6 +349,7 @@ Documents saved or replaced from requests that still have values to accept: the 
 ```
 
   Newest first, after `since` and after this user's dismissal. A document still being read has `reading: true` and `values_to_accept: null`.
+- **`replaced_document` (documented, DA-7).** `null` when `action` is `"saved"`. When `action` is `"replaced"`: `{ "document_id": "<the old document's id>", "file_name": "<its file name, as uploaded>" }`: exactly these two keys. Show "Replaces <file_name>". `document_id` is always present for a replace. `file_name` is `null` only when the old document is no longer stored or no longer visible to the caller: show "Replaces a document" then. The old document is on record in the Evidence tree as superseded (`supersededDocuments`, `set_aside[]` with `reason: "superseded"`), so the name need not be taken from there. Same value as `fromRequest.replacedDocumentId` on the new document's tree row, which carries the id only.
 - Errors: `422 invalid_since`, `404`. No side effects.
 
 ### POST /api/v1/engagements/{engagement_id}/evidence/arrivals/dismiss  `[live on staging]`

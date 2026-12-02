@@ -1,5 +1,9 @@
 # Changelog
 
+## DA-7: `replaced_document` on arrivals is documented (2026-12-02)
+
+No route is new or renamed, no field is added or changed, no migration. `GET .../evidence/arrivals` entries: `replaced_document` is `null` for a save and `{document_id, file_name}` for a replace (`file_name` null only when the old document is gone). Tests now pin the shape, a unicode name and the gone-document case. See [requests.md](requests.md).
+
 ## Methodology follow-up request ids no longer collide across rows
 
 No route is new or renamed, and no migration. `POST /v1/engagements/{id}/requests` with `source.origin: "methodology_row"`: the server-made id is `ASK-METH-<field id>` for a row's first request and `-<n>` after it. Row `foo`'s second (`ASK-METH-foo-2`) was also row `foo-2`'s first, so `foo-2` was handed `foo`'s request back. Now a key held by another row's request is skipped (`foo-2` gets `ASK-METH-foo-2-2`). Ids already issued are unchanged. New: the generic request route answers `422 reserved_request_id` for a client `id` starting `ASK-METH-` (before, it could take a row's key). No numbers change.
