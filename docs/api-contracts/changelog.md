@@ -51,6 +51,9 @@ No route is new or renamed, and no migration. Additive. On the recalculation res
 ## DA-9: 422 codes name the entry
 
 No route is new or renamed, and no migration. Additive. `PATCH /v1/engagements/{id}` and `POST /v1/engagements`: a `422` for a Setup contact or team row keeps `{"detail": "<code>"}` and adds `"entry": {"list": "clientContacts" | "engagementTeam", "index": <0-based position in the list sent>, "id": <the id sent for that row, or null>}`, so the message lands on the right row. Covers `contact_name_invalid`, `contact_name_required`, `contact_email_invalid`, `contact_id_invalid`, `contact_field_invalid`, `contact_email_duplicate`, `team_name_invalid`, `team_name_required`, `team_initials_invalid`, `team_initials_required`, `team_id_invalid`, `team_title_invalid`, `team_email_invalid`, `team_login_invalid`, `team_user_not_in_org`. Whole-list codes (`contacts_invalid`, `too_many_contacts`, `team_invalid`, `too_many_team_members`) and every other setting's code carry no `entry`. See [engagement-setup.md](engagement-setup.md).
+## Reopen a resolved request
+
+New route `POST /v1/engagements/{id}/requests/{ask_id}/reopen` (no body). Migration 0050 adds the notification kind `request_reopened`. Allowed from `resolved` only: it goes back to `requested`, `resolution` is cleared, history gains `reopened`, and the listed status follows the usual rule (`awaiting_review` if the client wrote last, else `awaiting_client`). `withdrawn` stays closed. New audit and activity event `request_reopened`. See [requests.md](requests.md).
 
 ## Methodology follow-up request ids no longer collide across rows
 

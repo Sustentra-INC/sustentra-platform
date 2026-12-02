@@ -36,16 +36,16 @@ Returned by every action. Fields the client writes: `id`, `type`, `whatIsNeeded`
 | Field | Values |
 |---|---|
 | `type` | `missing_document`, `replace_document`, `missing_data`, `clarify`, `confirm_or_restate` |
-| `state` | `not_yet_sent` (draft) -> `requested` (sent) -> `resolved`; or `withdrawn` from `not_yet_sent` / `requested` |
+| `state` | `not_yet_sent` (draft) -> `requested` (sent) -> `resolved` -> (reopen) `requested`; or `withdrawn` from `not_yet_sent` / `requested` |
 | `source.origin` | `workspace_document`, `review_value`, `expected_item`, `data_point`, `methodology_row`; `requests_tab` `[live on staging]` |
 | `requestNumber`, `lineNumber` | `null` until sent. The number is shared by the requests sent together; the line number is their position in that request |
 | `resolution` | `null` or `{at, by, link, note}` |
 | `assignees`, `client_contacts` | BE-10: present once set (lists of ids; absent until the request was created with them or `PATCH .../people` ran). Never shown to a client |
-| `history[].kind` | `raised`, `edited`, `sent` (`detail: "request 3"`), `resolved`, `withdrawn` (`detail`: the reason) |
+| `history[].kind` | `raised`, `edited`, `sent` (`detail: "request 3"`), `resolved`, `reopened`, `withdrawn` (`detail`: the reason) |
 
 `category` is the Requests-tree node the request is filed under (see below); it is absent when none was given (it then shows under its default node, worked out when read). Times are `YYYY-MM-DDTHH:MM:SS.mmmZ`.
 
-Allowed moves (anything else is `409` with a sentence that names the request and why): edit: `not_yet_sent` only; send: `not_yet_sent` only; resolve: `requested` only; withdraw: `not_yet_sent` or `requested`.
+Allowed moves (anything else is `409` with a sentence that names the request and why): edit: `not_yet_sent` only; send: `not_yet_sent` only; resolve: `requested` only; reopen: `resolved` only; withdraw: `not_yet_sent` or `requested`.
 
 ## POST /api/v1/engagements/{engagement_id}/requests  `[live on staging]`
 
@@ -145,6 +145,14 @@ Send drafts together as one numbered request. All or nothing.
 - Who: writers. Body (optional): `{ "link": "…", "note": "…" }` (each max 2000; blank becomes `null`). Response `200`: the request (`state: "resolved"`, `resolution` set).
 - Errors: `404 Request not found.`, `409` sentence (not yet sent / already resolved / withdrawn).
 - Side effects: audit `request_resolved`. Idempotency: a repeat is `409`.
+
+## POST /api/v1/engagements/{engagement_id}/requests/{ask_id}/reopen  `[merging]`
+
+- Who: writers (org_admin, org_member on the engagement). Other org's engagement or request: `404`; provider_admin: `403 {"detail": "Forbidden"}`; client users: `404` (a client is refused on every team route like a stranger); archived engagement: `409`. No body.
+- Response `200`: the request (`state: "requested"`, `resolution: null`, `history` gains `{ "kind": "reopened", ... }`; the earlier `resolved` event stays). `requestNumber`, `lineNumber`, replies and files are unchanged.
+- Status rule: the status is not stored, it is worked out when listed (tree, thread, portal): `awaiting_review` when the latest non-deleted reply is from a client **and was written after the latest `reopened` event**, else `awaiting_client` (a reply the team had already resolved does not count again). Do not compute it from this response.
+- Errors (sentences, like the other request actions): `404 Request not found.`; `409` not resolved: `Request 3 is already open.` (requested), `... hasn't been sent yet, so there is nothing to reopen.` (draft), `... is withdrawn and can't be reopened. Add a new request instead.` (withdrawn stays closed); `409` a Methodology-row request whose row already has a newer open request: `... can't be reopened: this Methodology row already has an open request. Resolve or withdraw that one first.`; `404 That Methodology row is not on this engagement.` when the request's Methodology row was removed. Reopen and "mark for follow-up" on one row are serialised by a per-row lock, so a row never has two open requests
+- Side effects: audit `request_reopened` (`ask_id`, `request_number`); notifications of kind `request_reopened` (new, migration 0050; also a valid `kind` filter on `GET .../requests/activity`) after the commit: each tagged contact with portal access gets an in-app notification ("Request reopened: <title>", link to the portal request) and one email ("Your audit team has reopened a request.", no title), and each assignee gets an in-app notification and email ("<Name> reopened a request in Sustentra."); never the person who reopened it; an email failure never fails the call; the activity feed shows "<name> reopened the request for '<label>'". The row is locked, so two reopens at once: one `200`, one `409`. Idempotency: a repeat is `409` (already open). Resolve works again afterwards.
 
 ## POST /api/v1/engagements/{engagement_id}/requests/{ask_id}/withdraw  `[live on staging]`
 

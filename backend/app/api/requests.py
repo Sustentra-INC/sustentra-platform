@@ -49,6 +49,7 @@ from pydantic import (
     field_validator,
 )
 from starlette.datastructures import UploadFile as StarletteUploadFile
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from backend.app.api import request_replies as rr
@@ -229,6 +230,24 @@ def _methodology_base(field_id: str) -> str:
     return "ASK-METH-" + _UNSAFE_KEY.sub("_", field_id)[:150]
 
 
+async def _methodology_row_or_404(db: AsyncSession, engagement: dict[str, Any], field_id: str) -> None:
+    if methodology_review.catalog_field(field_id) is None:
+        # Not one of the fixed rows: it must be a row stored on THIS engagement and not removed (an entity, a factor
+        # source or a GWP set that was added by the reviewer or found by Claude).
+        stored = (await workpaper_item_service.get_items(db, engagement["id"], methodology_review.KIND, [field_id])
+                  if methodology_review.row_field(field_id) is not None else [])
+        if not stored or stored[0]["payload"].get("removed"):
+            raise HTTPException(status_code=404, detail="That Methodology row is not on this engagement.")
+
+
+async def _lock_methodology_row(db: AsyncSession, engagement: dict[str, Any], field_id: str) -> None:
+    """One open request per Methodology row, also under concurrency: "mark for follow-up" and "reopen" both take this
+    transaction-scoped lock before they look at the row's other requests, so they run one after the other."""
+
+    await db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:key))"),
+                     {"key": f"{engagement['id']}:ask-meth:{field_id}"})
+
+
 async def _methodology_follow_up(
     db: AsyncSession, request: Request, response: Response, user: CurrentUser, engagement: dict[str, Any],
     body: RequestCreate, has_files: bool = False,
@@ -242,13 +261,8 @@ async def _methodology_follow_up(
     field_id = (body.source.fieldKey or "").strip()
     if not ITEM_KEY.match(field_id):
         raise HTTPException(status_code=422, detail="Choose a Methodology row to follow up on.")
-    if methodology_review.catalog_field(field_id) is None:
-        # Not one of the fixed rows: it must be a row stored on THIS engagement and not removed (an entity, a factor
-        # source or a GWP set that was added by the reviewer or found by Claude).
-        stored = (await workpaper_item_service.get_items(db, engagement["id"], methodology_review.KIND, [field_id])
-                  if methodology_review.row_field(field_id) is not None else [])
-        if not stored or stored[0]["payload"].get("removed"):
-            raise HTTPException(status_code=404, detail="That Methodology row is not on this engagement.")
+    await _methodology_row_or_404(db, engagement, field_id)
+    await _lock_methodology_row(db, engagement, field_id)  # a reopen of this row's requests meets us here
     base = _methodology_base(field_id)
     for number in range(1, 200):
         key = base if number == 1 else f"{base}-{number}"
@@ -583,6 +597,52 @@ async def resolve_request(
         "ask_id": ask_id,
         "request_number": request_service.request_number(resolved),
     })
+    return saved
+
+
+@router.post("/engagements/{engagement_id}/requests/{ask_id}/reopen", response_model=dict[str, Any])
+async def reopen_request(
+    ask_id: str,
+    request: Request,
+    background: BackgroundTasks,
+    user: CurrentUser = Depends(s1_writer),
+    engagement: dict[str, Any] = Depends(require_open_engagement),
+    db: AsyncSession = Depends(get_db_session, scope="function"),
+    sessions: async_sessionmaker[AsyncSession] = Depends(get_sessionmaker_dependency),
+    send_email: TaskEmailSender = Depends(get_task_email_sender),
+) -> dict[str, Any]:
+    # Lock order is the same as "mark for follow-up": the row's lock first, then the request. A methodology request's
+    # row is read unlocked here only to know which lock to take; the locked read below is the one that decides.
+    peek = await workpaper_item_service.get_items(db, engagement["id"], KIND, [ask_id]) if ITEM_KEY.match(ask_id) else []
+    peek_source = peek[0]["payload"].get("source") if peek else None
+    if isinstance(peek_source, dict) and peek_source.get("origin") == "methodology_row":
+        peek_field = (peek_source.get("fieldKey") or "").strip()
+        if peek_field:
+            await _lock_methodology_row(db, engagement, peek_field)
+    ask = await _locked(db, engagement, ask_id)
+    with _rules():
+        reopened = request_service.reopen(ask, request_service.actor_of(user), _now())
+        source = ask.get("source")
+        field_id = (source.get("fieldKey") or "").strip() if isinstance(source, dict) else ""
+        if isinstance(source, dict) and source.get("origin") == "methodology_row" and field_id:
+            await _methodology_row_or_404(db, engagement, field_id)  # a removed row: 404, as when asking
+            # One open request per Methodology row: a newer one for the same row must be settled first.
+            for row in await workpaper_item_service.list_items(db, engagement["id"], KIND):
+                other = row["payload"]
+                other_source = other.get("source") or {}
+                if (row["item_key"] != ask_id and other_source.get("origin") == "methodology_row"
+                        and (other_source.get("fieldKey") or "").strip() == field_id
+                        and other.get("state") in _METHODOLOGY_OPEN):
+                    raise RequestConflict(
+                        f"{request_service.display_name(ask)} can't be reopened: this Methodology row already has an "
+                        "open request. Resolve or withdraw that one first.")
+    saved = await _save(db, engagement, ask_id, reopened, user)
+    await _audit(db, request, user, engagement, "request_reopened", {
+        "ask_id": ask_id,
+        "request_number": request_service.request_number(reopened),
+    })
+    emails = await notifications.notify_reopened(db, engagement, saved, user)
+    notifications.schedule_emails(background, sessions, send_email, engagement["org_id"], emails)
     return saved
 
 
