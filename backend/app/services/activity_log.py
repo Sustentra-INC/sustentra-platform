@@ -102,7 +102,7 @@ EVENT_LABELS: dict[str, str] = {
     "evidence_arrivals_dismissed": "New arrivals dismissed",
     # saves
     "workpaper_item_saved": "Saved",
-    "document_decision_saved": "Document decision",  # DA-6: withdraw, duplicate, supersede, note
+    "document_decision_saved": "Document decision",  # DA-6: withdraw, duplicate, replacing another document, note
     # evidence lines, folders and placement
     "evidence_line_created": "Evidence line added",
     "evidence_line_renamed": "Evidence line renamed",
@@ -631,7 +631,8 @@ def _summary(event: str, a: str, meta: Mapping[str, Any], ctx: Context, *, autom
             name_ = _document(ctx, {"document_id": meta.get("document_id") or meta.get("item_key")})
             return {"withdraw": f"{a} withdrew {name_}", "restore": f"{a} restored {name_}",
                     "duplicate": f"{a} marked {name_} as a duplicate",
-                    "supersede": f"{a} marked {name_} as superseded",
+                    "supersede": f"{a} marked {name_} as replacing another document",
+                    "unmark": f"{a} removed the duplicate/replacing mark from {name_}",
                     "note": f"{a} changed the note on {name_}",
                     "relationship": f"{a} changed how {name_} relates to other documents"
                     }.get(str(meta.get("decision")), f"{a} saved changes to {name_}")

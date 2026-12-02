@@ -133,7 +133,9 @@ def test_document_decisions_have_their_own_event_and_findings_keep_theirs() -> N
                                        {"kind": "supersedes", "otherDocumentId": "doc-9"}]},
                     {"documentId": doc, "note": "another secret",
                      "relationships": [{"kind": "duplicate", "otherDocumentId": "doc-8"},
-                                       {"kind": "supersedes", "otherDocumentId": "doc-9"}]}):
+                                       {"kind": "supersedes", "otherDocumentId": "doc-9"}]},
+                    {"documentId": doc, "note": "another secret",
+                     "relationships": [{"kind": "supersedes", "otherDocumentId": "doc-9"}]}):
         assert save(eng, "document", doc, payload).status_code == 200
     assert save(eng, "finding", "f-1", {"text": "A finding"}).status_code == 200
     rows = asyncio.run(_admin("SELECT event_type, metadata::text AS metadata FROM audit_logs "
@@ -142,18 +144,18 @@ def test_document_decisions_have_their_own_event_and_findings_keep_theirs() -> N
     import json
 
     decided = [json.loads(r["metadata"]) for r in rows if r["event_type"] == "document_decision_saved"]
-    assert [d["decision"] for d in decided] == ["withdraw", "restore", "duplicate", "supersede", "note"]
+    assert [d["decision"] for d in decided] == ["withdraw", "restore", "duplicate", "supersede", "note", "unmark"]
     assert all(d["kind"] == "document" and d["document_id"] == doc and d["item_key"] == doc for d in decided)
     assert "secret" not in " ".join(r["metadata"] for r in rows)
     assert [r["event_type"] for r in rows if r["event_type"] == "workpaper_item_saved"] == ["workpaper_item_saved"]
 
     got = call("GET", f"{BASE}/{eng}/activity", "a_member").json()["items"]
     docs = [i for i in got if i["event_type"] == "document_decision_saved"]
-    assert [i["label"] for i in docs] == ["Document decision"] * 5
-    assert docs[0]["summary"].endswith("changed the note on (deleted)") and docs[-1]["summary"].endswith("withdrew (deleted)")  # no such uploaded document in this test
+    assert [i["label"] for i in docs] == ["Document decision"] * 6
+    assert docs[0]["summary"].endswith("removed the duplicate/replacing mark from (deleted)") and docs[-1]["summary"].endswith("withdrew (deleted)")  # no such uploaded document in this test
     assert docs[0]["target"]["type"] == "document" and docs[0]["target"]["id"] == doc
     assert [i["event_type"] for i in got if i["event_type"] == "workpaper_item_saved"] == ["workpaper_item_saved"]
     only = call("GET", f"{BASE}/{eng}/activity?types=document_decision_saved", "a_member").json()["items"]
-    assert len(only) == 5
+    assert len(only) == 6
     assert call("GET", f"{BASE}/{eng}/activity", "b_member").status_code == 404
     assert save(eng, "document", doc, {"documentId": doc}, token="b_member").status_code == 404

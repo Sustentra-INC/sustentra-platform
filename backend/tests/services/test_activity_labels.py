@@ -140,6 +140,10 @@ def test_document_decision_sentences_and_kinds() -> None:
     assert kind({}, {"disposition": "withdrawn"}) == "withdraw"
     assert kind({"disposition": "withdrawn"}, {}) == "restore"
     assert kind({}, {"relationships": [{"kind": "supersedes", "otherDocumentId": "d2"}]}) == "supersede"
+    dup = {"relationships": [{"kind": "duplicate", "otherDocumentId": "d2"}]}
+    rep = {"relationships": [{"kind": "supersedes", "otherDocumentId": "d2"}]}
+    assert kind(dup, {}) == "unmark" and kind(rep, {"relationships": []}) == "unmark"
+    assert kind({"x_note_y": 1}, {"x_note_y": 2}) == "update"  # only the note keys count
     assert kind({}, {"relationships": "junk", "note": "x"}) == "note"  # hostile shapes never raise
     assert kind({"relationships": [None, 3]}, {"relationships": [{"kind": "x"}]}) == "relationship"
     assert kind({"a": 1}, {"a": 1}) == "update"
@@ -147,11 +151,13 @@ def test_document_decision_sentences_and_kinds() -> None:
     base = {"id": "1", "event_type": "document_decision_saved", "created_at": datetime(2030, 1, 1, tzinfo=UTC),
             "actor_user_id": "u", "actor_role": "org_member", "actor_name": "Claire Quinn", "actor_email": None}
     said = {}
-    for decision in ("withdraw", "restore", "duplicate", "supersede", "note", "relationship", "nonsense", None):
+    for decision in ("withdraw", "restore", "duplicate", "supersede", "unmark", "note", "relationship", "nonsense", None):
         row = {**base, "metadata": {"kind": "document", "item_key": "d1", "document_id": "d1", "decision": decision}}
         [item] = log.build_items([row], ctx, "e1")
         said[decision] = item["summary"]
         assert item["label"] == "Document decision" and item["target"] == {"type": "document", "id": "d1", "name": "bill.pdf"}
     assert said["withdraw"] == "Claire Q. withdrew bill.pdf"
     assert said["duplicate"] == "Claire Q. marked bill.pdf as a duplicate"
+    assert said["supersede"] == "Claire Q. marked bill.pdf as replacing another document"
+    assert said["unmark"] == "Claire Q. removed the duplicate/replacing mark from bill.pdf"
     assert said["nonsense"] == said[None] == "Claire Q. saved changes to bill.pdf"
