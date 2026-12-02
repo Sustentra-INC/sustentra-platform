@@ -21,6 +21,7 @@ Download the workpaper as an Excel file (`.xlsx`): the same numbers the screens 
 | Status | `detail` | When |
 |---|---|---|
 | 404 | `Engagement not found.` | |
+| 409 | `{"code": "reporting_period_required", "message": …}` | BE-15a: the engagement has no reporting period (`period_blocked`), so no total is calculated |
 | 409 | the `gwp_blocked` sentence from the recalculation | Methodology review chose a GWP set the data cannot calculate; the workpaper must not state numbers Results does not show |
 | 413 | `This workpaper is larger than the 50 MB Sustentra keeps for each saved copy, so it was not downloaded. Please contact support.` | |
 | 503 (`Retry-After: 5`) | `The workpaper could not be saved, so it was not downloaded. Please try again in a moment.` | the exact bytes could not be kept. **Nothing was sent**; retry |

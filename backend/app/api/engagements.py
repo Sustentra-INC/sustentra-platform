@@ -108,6 +108,14 @@ def _check_period(start: date | None, end: date | None) -> None:
         raise ValueError("reporting_period_end must not be before reporting_period_start")
 
 
+PERIOD_REQUIRED_MESSAGE = "A reporting period (start and end date) is required."
+
+
+def _period_required() -> HTTPException:
+    return HTTPException(status_code=422, detail={"code": "reporting_period_required",
+                                                  "message": PERIOD_REQUIRED_MESSAGE})
+
+
 class EngagementCreate(BaseModel):
     name: str = Field(max_length=200)
     client_name: str | None = Field(default=None, max_length=200)
@@ -158,7 +166,9 @@ def _out(row: dict[str, Any]) -> "EngagementResponse":
     """The engagement as the API answers: old settings shapes read as the new ones (BE-1)."""
 
     settings = present_settings(row.get("settings"), row["id"])
-    return EngagementResponse(**{**row, "settings": settings, "enabledCategories": category_lock.enabled_categories(settings),
+    missing = row.get("reporting_period_start") is None or row.get("reporting_period_end") is None
+    open_items = [{"code": "reporting_period_missing", "message": PERIOD_REQUIRED_MESSAGE}] if missing else []
+    return EngagementResponse(**{**row, "settings": settings, "setup_open_items": open_items, "enabledCategories": category_lock.enabled_categories(settings),
                                  "categories": category_lock.categories_view(settings)})
 
 
@@ -182,6 +192,8 @@ class EngagementResponse(BaseModel):
     # BE-14: the emission category lock (null = every category enabled) and the derived list the page draws
     enabledCategories: list[str] | None = None
     categories: list[dict[str, Any]] = Field(default_factory=list)
+    # BE-15a: what Setup still needs ("reporting_period_missing" while either date is empty)
+    setup_open_items: list[dict[str, str]] = Field(default_factory=list)
     created_by: uuid.UUID | None
     created_at: datetime
     updated_at: datetime
@@ -383,6 +395,11 @@ async def update_engagement(
                 changes["settings"][kept_key] = kept
     start = changes.get("reporting_period_start", current["reporting_period_start"])
     end = changes.get("reporting_period_end", current["reporting_period_end"])
+    # BE-15a: legacy-tolerant, as BE-1. An old engagement with no period stays editable (an unchanged null passes);
+    # only clearing a period that is set is refused.
+    for field in ("reporting_period_start", "reporting_period_end"):
+        if field in changes and changes[field] is None and current[field] is not None:
+            raise _period_required()
     try:
         _check_period(start, end)
     except ValueError as exc:
