@@ -583,3 +583,19 @@ def test_every_actor_carries_a_user_id_that_the_user_filter_accepts() -> None:
                        "WHERE id = $1", A_ADMIN))
     assert items(eng, "?types=evidence_folder_deleted")[0]["actor"]["user_id"] == str(A_ADMIN)
     assert feed(eng, token="b_member").status_code == 404  # another org still gets nothing
+
+
+def test_user_filter_agrees_with_actor_user_id_for_automatic_and_masked_actors() -> None:
+    """An automatic event with a stored actor shows user_id null, so ?user_id= must not return it either; a provider
+    admin with no stored name is masked as "Sustentra support" with no user id."""
+
+    eng = create()["id"]
+    ev(eng, "methodology_prefill", {"automatic": True}, actor=A_MEMBER, role="org_member", at=T0)
+    ev(eng, "evidence_folder_deleted", {"folder_name": "B"}, actor=A_MEMBER, role="org_member", at=T0 + timedelta(hours=1))
+    got = items(eng, f"?user_id={A_MEMBER}&types=methodology_prefill,evidence_folder_deleted")
+    assert [i["event_type"] for i in got] == ["evidence_folder_deleted"]
+    assert items(eng, "?types=methodology_prefill")[0]["actor"]["user_id"] is None
+    asyncio.run(_admin("UPDATE users SET full_name = NULL, first_name = NULL, last_name = NULL WHERE id = $1", PROVIDER))
+    ev(eng, "evidence_folder_deleted", {"folder_name": "C"}, actor=PROVIDER, role="provider_admin", at=T0 + timedelta(hours=2))
+    masked = items(eng, "?types=evidence_folder_deleted")[0]
+    assert masked["actor"]["name"] == "Sustentra support" and masked["actor"]["user_id"] is None
