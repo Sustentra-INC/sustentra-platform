@@ -1,5 +1,9 @@
 # Changelog
 
+## A flagged statement of account whose period was rejected is held like one with no period
+
+No route is new or renamed, and no migration. A statement of account flagged for double counting (`statement_total_differs`) that has no period counts nothing until a reviewer decides (the open item stays). That "no period" was read from the rule-read dates, so a statement whose period the reviewer rejected still counted in full, while the same statement with no dates counted nothing. It now reads `ReviewedRecord.date_missing` (no accepted period): a rejected period is held too. **Totals change** only for that case: such a statement's quantity (for example 299.95 MMBtu, 15.915 t CO2 for natural gas) is no longer in its line. Everything else is unchanged.
+
 ## BE-11i + BE-15f: the line's equation follows the company's method, and a bill's heat content feeds Eq. 2
 
 No route is new or renamed, and no migration. Stacked on BE-11e (#424). The numbers of every existing engagement are identical: no company method is read yet (`TODO(BE-11c)`), so every gas defaults to Eq. 1 as it always has, and a heat content read from a bill moves nothing until the company's method or a reviewer puts a gas on Eq. 2 (a test replays the output). What changes is availability, listed below.

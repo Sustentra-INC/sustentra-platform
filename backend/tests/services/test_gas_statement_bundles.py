@@ -400,6 +400,19 @@ def test_a_flagged_statement_of_account_with_no_period_counts_nothing_until_a_re
     assert "crosses_reporting_period" not in line["flags"]
 
 
+def test_a_flagged_statement_of_account_whose_period_was_rejected_counts_nothing_like_one_with_no_period() -> None:
+    store = RecalcStore()
+    month = {k: v for k, v in _flag_record(True).items() if k != "statement_total_check"}
+    store.add("PKG", [month, _flag_record(True)], canonical_type_id="CT-S1-FUELQTY", pages=[2, 5], keys=["r1:A", "r2:B"])
+    for review in store.reviews["PKG"]:  # the reviewer rejects the flagged statement's period (record 2)
+        if review["candidate_id"] in ("PKG:2:service_period_start", "PKG:2:service_period_end"):
+            review.update(decision="rejected", reviewed_value=None, reviewed_unit=None, reviewer_note="wrong dates")
+    result = recalculate(store, FACILITIES)
+    assert [n for n in result["needs_input"] if n["kind"] == "statement_total_differs"]  # still flagged
+    line = result["categories"]["stationary_combustion"]["lines"][0]
+    assert line["mass_t"]["CO2"] == pytest.approx(299.95 * 53.06 / 1000)  # the one month: held, not a second one
+
+
 def _quarter_summary(page: int, total: float | None = None) -> list[dict[str, Any]]:
     """A statement of account with ONE billing period line over the quarter and a usage table: no invoice listed."""
 
