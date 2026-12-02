@@ -1,5 +1,13 @@
 # Changelog
 
+## Field lists: Scope 1 fleet and fugitive
+
+No route is new or renamed, no response shape changes, and no migration. Stacked on "Field lists: Scope 2 market-based instruments". Six more document types that were recognised but not read now have a field list, so `GET /documents/{id}/extraction-result/latest` returns values for them (`items[].field_name`, listed in [supporting-documents.md](supporting-documents.md)) instead of the halt `no_targets`.
+
+- **Types.** `CT-S1-TRANSACT` mobile transport activity record (odometer logs, telematics), `CT-S1-MOBASSET` owned or controlled mobile asset register, `CT-S1-FGASINV` fluorinated gas equipment inventory, `CT-S1-ELECSF6` electrical equipment SF6 record, `CT-S1-EQUIPLEAK` equipment leak inspection or repair record, `CT-S1-GASFUG` gas transport, storage or processing fugitives record. Fields come from Claire's Scope 1 schema (D4, `1_Schema` rows 52, 57, 59, 68, 70, 72, 80 and 82 for the fleet types; 89, 93, 98, 101 to 103, 106, 107, 115, 121, 124 and 126 for the fugitive types); each field's `regulatory_field_id` is her Field_ID and its `notes` name the row. Table: `docs/document-type-fields.md`.
+- **Registers.** A register (a header row, then one row per vehicle, equipment item or inspection) is read by Sustentra's AI for its text fields, and by the rules only for numbers, dates and ids that follow a label with the expected shape (`pattern_required`). A header row is never read as a value. A register with many rows is read as one record (the first value per field); row-by-row records are the per-record AI read's job.
+- **Refrigerant paths unchanged.** A fluorinated gas, SF6 or leak document that names a refrigerant and an amount added or recovered is still read as a refrigerant service record (`CT-S1-REFRSVC`); only one that does not is read with its own list. Calculations are untouched: no category consumes these fields (`TODO`: fleet distance, fuel economy and the screening inputs feed no calculation yet).
+
 ## Field lists: Scope 2 market-based instruments
 
 No route is new or renamed, no response shape changes, and no migration. Five document types that were recognised but not read now have a field list, so a document of that type returns values from `GET /documents/{id}/extraction-result/latest` (`items[].field_name`, listed in [supporting-documents.md](supporting-documents.md)) instead of the halt "No values are read for this document type yet." (`no_targets`), and a type Sustentra's AI suggests for an unplaced document is no longer dropped for lack of a list.

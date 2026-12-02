@@ -38,6 +38,23 @@ FIELDS: dict[str, set[str]] = {
                   "assurance_reference"},
     "CT-S2-SELFGEN": {"selfgen_attributes_sold", "selfgen_consumed_quantity", "attributes_sold_quantity",
                       "attribute_sale_ref"},
+    "CT-S1-TRANSACT": {"vehicle_or_equipment_id", "distance_traveled", "odometer_start", "odometer_end",
+                       "operating_hours", "activity_period_start", "activity_period_end", "horsepower_hours",
+                       "ton_miles", "fuel_consumption_rate", "idling_duration", "idling_fuel_rate",
+                       "idling_fuel_quantity"},
+    "CT-S1-MOBASSET": {"vehicle_or_equipment_id", "facility_name", "vehicle_type", "model_year", "fuel_type",
+                       "location", "operating_status", "fleet_group", "mobile_source_class", "fuel_economy_value",
+                       "fuel_economy_source"},
+    "CT-S1-FGASINV": {"equipment_id", "facility_name", "equipment_type", "gas_type", "nameplate_capacity", "location",
+                      "installation_date", "retirement_date", "operating_status", "equipment_count",
+                      "total_charge_capacity", "fixed_or_portable", "new_equipment_charge", "time_in_service_years",
+                      "disposed_equipment_capacity", "new_equipment_capacity", "retrofit_to_gas_capacity",
+                      "retiring_equipment_capacity", "retrofit_away_capacity"},
+    "CT-S1-ELECSF6": {"equipment_id", "equipment_type", "location", "sf6_nameplate_capacity", "operating_status",
+                      "event_date", "sf6_added", "sf6_removed", "sf6_recovered"},
+    "CT-S1-EQUIPLEAK": {"component_id", "equipment_id", "gas_stream", "inspection_date", "leak_detection_method",
+                        "measured_leak_rate", "repair_date", "repair_status"},
+    "CT-S1-GASFUG": {"equipment_id", "equipment_type", "location", "gas_stream", "operating_status"},
 }
 # Fields the rules never read (Sustentra's AI only).
 AI_ONLY: dict[str, set[str]] = {
@@ -46,10 +63,22 @@ AI_ONLY: dict[str, set[str]] = {
     "CT-S2-SUPPFACTOR": {"supplier_factor_delivered_basis", "supplier_factor_offsets_excluded"},
     "CT-S2-COC": {"exclusive_claim_attested"},
     "CT-S2-SELFGEN": {"selfgen_attributes_sold"},
+    "CT-S1-TRANSACT": {"horsepower_hours", "ton_miles", "idling_fuel_rate", "idling_fuel_quantity"},
+    "CT-S1-MOBASSET": {"facility_name", "vehicle_type", "fuel_type", "location", "operating_status", "fleet_group",
+                       "mobile_source_class", "fuel_economy_source"},
+    "CT-S1-FGASINV": {"facility_name", "equipment_type", "gas_type", "location", "operating_status",
+                      "fixed_or_portable", "new_equipment_charge", "time_in_service_years",
+                      "disposed_equipment_capacity", "new_equipment_capacity", "retrofit_to_gas_capacity",
+                      "retiring_equipment_capacity", "retrofit_away_capacity"},
+    "CT-S1-ELECSF6": set(),
+    "CT-S1-EQUIPLEAK": {"gas_stream", "leak_detection_method", "repair_status"},
+    "CT-S1-GASFUG": {"equipment_type", "location", "gas_stream", "operating_status"},
 }
 # Our field name -> the name in Claire's Data_Schema_Field(s) column (where one of her fields is split in two or renamed).
-CLAIRE_NAME = {"generation_period_start": "generation_period", "generation_period_end": "generation_period",
-               "generating_facility": "generation_technology", "facility_name": "facility_id"}
+CLAIRE_NAME: dict[str, tuple[str, ...]] = {
+    "generation_period_start": ("generation_period",), "generation_period_end": ("generation_period",),
+    "generating_facility": ("generation_technology",), "facility_name": ("facility_id",),
+    "total_charge_capacity": ("total_charge_capacity", "total_capacity")}
 
 # A small fictional document per type, and what a reader must find in it: field -> (value, unit).
 READINGS: dict[str, tuple[str, dict[str, tuple[Any, Any]]]] = {
@@ -93,6 +122,78 @@ Attributes Sold: 4,800 MWh
 Sale Reference: SALE-2024-0412
 """, {"selfgen_consumed_quantity": (5200, "MWh"), "attributes_sold_quantity": (4800, "MWh"),
       "attribute_sale_ref": ("SALE-2024-0412", None)}),
+    "CT-S1-TRANSACT": ("""Vehicle Activity Log
+Vehicle ID: TRK-114
+Period Start: 2025-01-01
+Period End: 2025-01-31
+Odometer Start: 48,210 mi
+Odometer End: 49,030 mi
+Distance Traveled: 820 mi
+Operating Hours: 61 hr
+""", {"vehicle_or_equipment_id": ("TRK-114", None), "activity_period_start": ("2025-01-01", None),
+      "activity_period_end": ("2025-01-31", None), "odometer_start": (48210, "mi"), "odometer_end": (49030, "mi"),
+      "distance_traveled": (820, "mi"), "operating_hours": (61, "hr")}),
+    "CT-S1-MOBASSET": ("""Fleet Asset Sheet
+Vehicle ID: TRK-114
+Model Year: 2019
+Fuel Economy: 8.5 mpg
+""", {"vehicle_or_equipment_id": ("TRK-114", None), "model_year": (2019, None),
+      "fuel_economy_value": (8.5, "mpg")}),
+    "CT-S1-FGASINV": ("""Refrigerant Equipment Inventory
+Equipment ID: RTU-07
+Equipment Type: Rooftop unit
+Refrigerant: R-410A
+Nameplate Charge: 42 lb
+Location: Building B roof
+Installation Date: 2016-05-12
+Status: In service
+""", {"equipment_id": ("RTU-07", None), "nameplate_capacity": (42, "lb"),
+      "installation_date": ("2016-05-12", None)}),
+    "CT-S1-ELECSF6": ("""SF6 Equipment Service Record
+Equipment ID: GIS-3
+Equipment Type: Gas-insulated switchgear
+Location: North substation
+SF6 Nameplate Capacity: 120 lb
+Service Date: 2025-02-10
+SF6 Added: 4.5 lb
+SF6 Recovered: 1.2 lb
+""", {"equipment_id": ("GIS-3", None), "equipment_type": ("Gas-insulated switchgear", None),
+      "location": ("North substation", None), "sf6_nameplate_capacity": (120, "lb"),
+      "event_date": ("2025-02-10", None), "sf6_added": (4.5, "lb"), "sf6_recovered": (1.2, "lb")}),
+    "CT-S1-EQUIPLEAK": ("""Leak Detection and Repair Log
+Component ID: V-2231
+Equipment ID: COMP-4
+Gas Stream: Natural gas
+Inspection Date: 2025-03-04
+Detection Method: Optical gas imaging
+Leak Rate: 350 ppm
+Repair Date: 2025-03-06
+Repair Status: Repaired
+""", {"component_id": ("V-2231", None), "equipment_id": ("COMP-4", None),
+      "inspection_date": ("2025-03-04", None), "measured_leak_rate": (350, "ppm"),
+      "repair_date": ("2025-03-06", None)}),
+    "CT-S1-GASFUG": ("""Compressor Station Equipment
+Equipment ID: CS-12
+Equipment Type: Reciprocating compressor
+Location: Station 4
+Gas Stream: Pipeline natural gas
+Status: Operating
+""", {"equipment_id": ("CS-12", None)}),
+}
+
+REGISTERS: dict[str, str] = {
+    "CT-S1-MOBASSET": """Fleet Vehicle Register
+Vehicle ID Vehicle Type Model Year Fuel Type Location Status Fleet Group
+TRK-114 Box truck 2019 Diesel Dayton depot Active Delivery
+""",
+    "CT-S1-FGASINV": """Refrigerant Equipment Inventory
+Equipment ID Equipment Type Refrigerant Nameplate Charge Installation Date
+RTU-07 Rooftop unit R-410A 42 lb 2016-05-12
+""",
+    "CT-S1-GASFUG": """Gas Equipment List
+Equipment ID Equipment Type Location Status
+CS-12 Reciprocating compressor Station 4 Operating
+""",
 }
 
 # A bill of another type: nothing in it is any of these types' fields.
@@ -162,7 +263,7 @@ def test_every_field_names_a_row_of_claires_schema_that_points_at_the_type(type_
             assert row[0] == field_id, (type_id, config.field_id, row_number)
             assert type_id in str(row[15]), f"{field_id} does not point at {type_id}"  # Vocabulary_Reference
             names = [n.strip() for n in str(row[8]).split(";")]  # Data_Schema_Field(s)
-            assert CLAIRE_NAME.get(config.field_id, config.field_id) in names, (type_id, config.field_id, names)
+            assert set(CLAIRE_NAME.get(config.field_id, (config.field_id,))) & set(names), (type_id, config.field_id, names)
 
 
 @pytest.mark.parametrize("type_id", TYPES)
@@ -303,3 +404,10 @@ def test_pattern_required_must_be_a_boolean(tmp_path: Path) -> None:
     path.write_text(json.dumps([{**row, "pattern_required": "yes"}]))
     with pytest.raises(ExtractionConfigLoaderError, match="pattern_required"):
         load_extraction_configs(path)
+
+
+@pytest.mark.parametrize("type_id", sorted(REGISTERS))
+def test_a_register_header_row_is_never_read_as_a_value(tmp_path: Path, type_id: str) -> None:
+    # A register (header row, then one row per item) is read by Sustentra's AI, not by label: the rules read nothing
+    # from it, and above all do not take the header's neighbouring column names as an id or a value.
+    assert _values(_read(tmp_path, REGISTERS[type_id], type_id)) == {}

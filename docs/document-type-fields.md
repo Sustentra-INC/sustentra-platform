@@ -105,6 +105,115 @@ Claire's rows: D5 S2-MTR-047, S2-SGN-020/030.
 | `attributes_sold_quantity` | quantity (MWh, kWh, GWh) | core | D5 S2_Schema r74 S2-SGN-030 | Rules (Label: value), then Sustentra's AI if empty |
 | `attribute_sale_ref` | string | core | D5 S2_Schema r74 S2-SGN-030 | Rules (Label: value), then Sustentra's AI if empty |
 
+## Scope 1 fleet and fugitive
+
+### Mobile transport activity record (`CT-S1-TRANSACT`)
+
+Claire's rows: D4 S1-MOB-050/120/280/300/420.
+
+| Field | Value | Claire's level | Claire's source (sheet, row, Field_ID) | Read by |
+|---|---|---|---|---|
+| `vehicle_or_equipment_id` | string | core | D4 1_Schema r82 S1-MOB-420 | Rules (Label: value), then Sustentra's AI if empty |
+| `distance_traveled` | quantity (mi, km) | core | D4 1_Schema r52 S1-MOB-050; D4 1_Schema r59 S1-MOB-120 | Rules (Label: value), then Sustentra's AI if empty |
+| `odometer_start` | quantity (mi, km) | conditional | D4 1_Schema r59 S1-MOB-120 | Rules (Label: value), then Sustentra's AI if empty |
+| `odometer_end` | quantity (mi, km) | conditional | D4 1_Schema r59 S1-MOB-120 | Rules (Label: value), then Sustentra's AI if empty |
+| `operating_hours` | quantity (hr, h, hours, min) | conditional | D4 1_Schema r59 S1-MOB-120; D4 1_Schema r70 S1-MOB-280 | Rules (Label: value), then Sustentra's AI if empty |
+| `activity_period_start` | date | core | D4 1_Schema r59 S1-MOB-120 | Rules (Label: value), then Sustentra's AI if empty |
+| `activity_period_end` | date | core | D4 1_Schema r59 S1-MOB-120 | Rules (Label: value), then Sustentra's AI if empty |
+| `horsepower_hours` | quantity (hp-hr, hp-h, hphr) | conditional | D4 1_Schema r70 S1-MOB-280 | Sustentra's AI |
+| `ton_miles` | quantity (ton-mi, ton-miles, t-km, tonne-km) | conditional | D4 1_Schema r70 S1-MOB-280 | Sustentra's AI |
+| `fuel_consumption_rate` | quantity (gal/hr, L/hr, gal/h, L/h…) | conditional | D4 1_Schema r70 S1-MOB-280 | Rules (Label: value), then Sustentra's AI if empty |
+| `idling_duration` | quantity (hr, h, hours, min) | optional | D4 1_Schema r72 S1-MOB-300 | Rules (Label: value), then Sustentra's AI if empty |
+| `idling_fuel_rate` | quantity (gal/hr, L/hr, gal/h, L/h…) | optional | D4 1_Schema r72 S1-MOB-300 | Sustentra's AI |
+| `idling_fuel_quantity` | quantity (gal, L, kg) | optional | D4 1_Schema r72 S1-MOB-300 | Sustentra's AI |
+
+### Owned or controlled mobile asset register (`CT-S1-MOBASSET`)
+
+Claire's rows: D4 S1-MOB-100/260/400.
+
+| Field | Value | Claire's level | Claire's source (sheet, row, Field_ID) | Read by |
+|---|---|---|---|---|
+| `vehicle_or_equipment_id` | string | core | D4 1_Schema r57 S1-MOB-100 | Rules (Label: value), then Sustentra's AI if empty |
+| `facility_name` | string | optional | D4 1_Schema r57 S1-MOB-100 | Sustentra's AI (a register is read row by row by the AI, not by label) |
+| `vehicle_type` | string | core | D4 1_Schema r80 S1-MOB-400 | Sustentra's AI (a register is read row by row by the AI, not by label) |
+| `model_year` | integer | core | D4 1_Schema r80 S1-MOB-400 | Rules (Label: value), then Sustentra's AI if empty |
+| `fuel_type` | string | core | D4 1_Schema r80 S1-MOB-400 | Sustentra's AI (a register is read row by row by the AI, not by label) |
+| `location` | string | core | D4 1_Schema r80 S1-MOB-400 | Sustentra's AI (a register is read row by row by the AI, not by label) |
+| `operating_status` | string | core | D4 1_Schema r80 S1-MOB-400 | Sustentra's AI (a register is read row by row by the AI, not by label) |
+| `fleet_group` | string | core | D4 1_Schema r80 S1-MOB-400 | Sustentra's AI (a register is read row by row by the AI, not by label) |
+| `mobile_source_class` | string | core | D4 1_Schema r80 S1-MOB-400 | Sustentra's AI |
+| `fuel_economy_value` | quantity (mpg, km/L, L/100km, mi/gal) | conditional | D4 1_Schema r68 S1-MOB-260 | Rules (Label: value), then Sustentra's AI if empty |
+| `fuel_economy_source` | string | conditional | D4 1_Schema r68 S1-MOB-260 | Sustentra's AI |
+
+### Fluorinated gas equipment inventory (`CT-S1-FGASINV`)
+
+Claire's rows: D4 S1-FUG-010/050/100/270/400 (FUG-510/520 are system keys, not read).
+
+| Field | Value | Claire's level | Claire's source (sheet, row, Field_ID) | Read by |
+|---|---|---|---|---|
+| `equipment_id` | string | core | D4 1_Schema r98 S1-FUG-100 | Rules (Label: value), then Sustentra's AI if empty |
+| `facility_name` | string | optional | D4 1_Schema r98 S1-FUG-100 | Sustentra's AI (a register is read row by row by the AI, not by label) |
+| `equipment_type` | string | core | D4 1_Schema r121 S1-FUG-400; D4 1_Schema r89 S1-FUG-010; D4 1_Schema r93 S1-FUG-050 | Sustentra's AI (a register is read row by row by the AI, not by label) |
+| `gas_type` | string | core | D4 1_Schema r121 S1-FUG-400; D4 1_Schema r89 S1-FUG-010; D4 1_Schema r93 S1-FUG-050 | Sustentra's AI (a register is read row by row by the AI, not by label) |
+| `nameplate_capacity` | quantity (lb, kg, t) | core | D4 1_Schema r121 S1-FUG-400 | Rules (Label: value), then Sustentra's AI if empty |
+| `location` | string | core | D4 1_Schema r121 S1-FUG-400 | Sustentra's AI (a register is read row by row by the AI, not by label) |
+| `installation_date` | date | core | D4 1_Schema r121 S1-FUG-400 | Rules (Label: value), then Sustentra's AI if empty |
+| `retirement_date` | date | core | D4 1_Schema r121 S1-FUG-400 | Rules (Label: value), then Sustentra's AI if empty |
+| `operating_status` | string | core | D4 1_Schema r121 S1-FUG-400 | Sustentra's AI (a register is read row by row by the AI, not by label) |
+| `equipment_count` | integer | conditional | D4 1_Schema r89 S1-FUG-010; D4 1_Schema r93 S1-FUG-050 | Rules (Label: value), then Sustentra's AI if empty |
+| `total_charge_capacity` | quantity (lb, kg, t) | conditional | D4 1_Schema r89 S1-FUG-010; D4 1_Schema r93 S1-FUG-050 | Rules (Label: value), then Sustentra's AI if empty |
+| `fixed_or_portable` | string | conditional | D4 1_Schema r93 S1-FUG-050 | Sustentra's AI (a register is read row by row by the AI, not by label) |
+| `new_equipment_charge` | quantity (lb, kg, t) | conditional | D4 1_Schema r89 S1-FUG-010 | Sustentra's AI |
+| `time_in_service_years` | quantity (years, yr, yrs) | conditional | D4 1_Schema r89 S1-FUG-010 | Sustentra's AI |
+| `disposed_equipment_capacity` | quantity (lb, kg, t) | conditional | D4 1_Schema r89 S1-FUG-010 | Sustentra's AI |
+| `new_equipment_capacity` | quantity (lb, kg, t) | conditional | D4 1_Schema r115 S1-FUG-270 | Sustentra's AI |
+| `retrofit_to_gas_capacity` | quantity (lb, kg, t) | conditional | D4 1_Schema r115 S1-FUG-270 | Sustentra's AI |
+| `retiring_equipment_capacity` | quantity (lb, kg, t) | conditional | D4 1_Schema r115 S1-FUG-270 | Sustentra's AI |
+| `retrofit_away_capacity` | quantity (lb, kg, t) | conditional | D4 1_Schema r115 S1-FUG-270 | Sustentra's AI |
+
+### Electrical equipment SF6 record (`CT-S1-ELECSF6`)
+
+Claire's rows: D4 S1-FUG-130/140/430/440 (all Recommended; FUG-440 ids are system keys, not read).
+
+| Field | Value | Claire's level | Claire's source (sheet, row, Field_ID) | Read by |
+|---|---|---|---|---|
+| `equipment_id` | string | optional | D4 1_Schema r101 S1-FUG-130 | Rules (Label: value), then Sustentra's AI if empty |
+| `equipment_type` | string | optional | D4 1_Schema r124 S1-FUG-430 | Rules (Label: value), then Sustentra's AI if empty |
+| `location` | string | optional | D4 1_Schema r124 S1-FUG-430 | Rules (Label: value), then Sustentra's AI if empty |
+| `sf6_nameplate_capacity` | quantity (lb, kg, t) | optional | D4 1_Schema r124 S1-FUG-430 | Rules (Label: value), then Sustentra's AI if empty |
+| `operating_status` | string | optional | D4 1_Schema r124 S1-FUG-430 | Rules (Label: value), then Sustentra's AI if empty |
+| `event_date` | date | optional | D4 1_Schema r102 S1-FUG-140 | Rules (Label: value), then Sustentra's AI if empty |
+| `sf6_added` | quantity (lb, kg, t) | optional | D4 1_Schema r102 S1-FUG-140 | Rules (Label: value), then Sustentra's AI if empty |
+| `sf6_removed` | quantity (lb, kg, t) | optional | D4 1_Schema r102 S1-FUG-140 | Rules (Label: value), then Sustentra's AI if empty |
+| `sf6_recovered` | quantity (lb, kg, t) | optional | D4 1_Schema r102 S1-FUG-140 | Rules (Label: value), then Sustentra's AI if empty |
+
+### Equipment leak inspection or repair record (`CT-S1-EQUIPLEAK`)
+
+Claire's rows: D4 S1-FUG-150/450 (both Recommended; FUG-450 ids other than component and equipment are system keys).
+
+| Field | Value | Claire's level | Claire's source (sheet, row, Field_ID) | Read by |
+|---|---|---|---|---|
+| `component_id` | string | optional | D4 1_Schema r126 S1-FUG-450 | Rules (Label: value), then Sustentra's AI if empty |
+| `equipment_id` | string | optional | D4 1_Schema r126 S1-FUG-450 | Rules (Label: value), then Sustentra's AI if empty |
+| `gas_stream` | string | optional | D4 1_Schema r103 S1-FUG-150 | Sustentra's AI (a register is read row by row by the AI, not by label) |
+| `inspection_date` | date | optional | D4 1_Schema r103 S1-FUG-150 | Rules (Label: value), then Sustentra's AI if empty |
+| `leak_detection_method` | string | optional | D4 1_Schema r103 S1-FUG-150 | Sustentra's AI (a register is read row by row by the AI, not by label) |
+| `measured_leak_rate` | quantity (ppm, ppmv, scfh, kg/h…) | optional | D4 1_Schema r103 S1-FUG-150 | Rules (Label: value), then Sustentra's AI if empty |
+| `repair_date` | date | optional | D4 1_Schema r103 S1-FUG-150 | Rules (Label: value), then Sustentra's AI if empty |
+| `repair_status` | string | optional | D4 1_Schema r103 S1-FUG-150 | Sustentra's AI (a register is read row by row by the AI, not by label) |
+
+### Gas transport, storage or processing fugitives record (`CT-S1-GASFUG`)
+
+Claire's rows: D4 S1-FUG-180/190 (both Recommended).
+
+| Field | Value | Claire's level | Claire's source (sheet, row, Field_ID) | Read by |
+|---|---|---|---|---|
+| `equipment_id` | string | optional | D4 1_Schema r106 S1-FUG-180 | Rules (Label: value), then Sustentra's AI if empty |
+| `equipment_type` | string | optional | D4 1_Schema r107 S1-FUG-190 | Sustentra's AI (a register is read row by row by the AI, not by label) |
+| `location` | string | optional | D4 1_Schema r107 S1-FUG-190 | Sustentra's AI (a register is read row by row by the AI, not by label) |
+| `gas_stream` | string | optional | D4 1_Schema r107 S1-FUG-190 | Sustentra's AI (a register is read row by row by the AI, not by label) |
+| `operating_status` | string | optional | D4 1_Schema r107 S1-FUG-190 | Sustentra's AI (a register is read row by row by the AI, not by label) |
+
 ## Types with no field of Claire's anywhere (left unread, for her rules document)
 
 | Type | Source-map gap |
