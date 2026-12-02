@@ -17,7 +17,7 @@ from backend.app.domain import fuel_units
 from backend.app.reference.emission_factor_loader import EmissionFactorReference, default_emission_factor_reference
 from backend.app.services import ai_facility
 from backend.app.services import calculation_lines as cl
-from backend.app.services import category_lock, evidence_cache, request_origin
+from backend.app.services import category_lock, data_quality_checks, evidence_cache, request_origin
 from backend.app.services.document_reads import DocumentReads, gc_paused
 from backend.app.services.engagement_recalculation_service import (
     EngagementRecalculationService,
@@ -625,9 +625,20 @@ class EvidenceTreeService:
                     "file_name": doc.document.get("file_name"), "page": page, "candidate_id": item.candidate_id,
                     "decided_by": who, "decided_at": _iso(item.reviewed_at), "decision": decision,
                     "waiting_on": waiting, "rejected_fields": rejected,
+                    "_record_key": f"{doc.document_id}:{0 if record.record_index is None else record.record_index}",
                     "date_missing": record.date_missing,  # BE-15d: a red dot, not a warning
                 })
                 history.extend(self._decision_entries(doc, record, name_of))
+        # BE-15c: a record that may be counted twice (a possible duplicate, or overlapping days) says so, with the
+        # other record and why; the flag stays until the pair is resolved. Present only on a flagged record.
+        flags = data_quality_checks.flags_by_record(recalculation.get("quality_checks") or [])
+        for entry in values:  # a value has no key of its own: only a flagged one is given its record's
+            key = entry.pop("_record_key")
+            if key in flags:
+                entry["record_key"], entry["quality"] = key, flags[key]
+        for entry in rows:
+            if entry["record_key"] in flags:
+                entry["quality"] = flags[entry["record_key"]]
         values.sort(key=lambda v: (v["service_period_start"] or "9999", str(v["file_name"] or "")))
         rows.sort(key=lambda r: (r["date"]["start"] or "9999", str(r["file_name"] or ""), r["record_key"]))
         extracted = [d.extracted_at for d, _ in on_line if d.extracted_at]

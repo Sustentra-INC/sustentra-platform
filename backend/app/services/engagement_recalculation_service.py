@@ -49,6 +49,7 @@ from backend.app.services import reported_totals
 from backend.app.services.calc_trace import steam as steam_trace
 from backend.app.services.methodology_gwp import GwpChoice, default_choice
 from backend.app.services.recalculation_ledger import BASE_UNIT, Contribution, Ledger
+from backend.app.services import data_quality_checks as quality
 from backend.app.services.data_quality_checks import EvidenceRecord, run_checks
 from backend.app.services.calculation_lines import GROUP_ID, LINE_KEY
 from backend.app.services.reviewed_evidence import (  # noqa: F401 - re-exported: callers import them here
@@ -59,6 +60,7 @@ from backend.app.services.reviewed_evidence import (  # noqa: F401 - re-exported
     REFRIGERANT,
     THERMAL,
     REVIEWED,
+    NOT_FOR_PLACEMENT,
     STATIONARY_AUTO,
     MOBILE_AUTO,
     ReviewedField,
@@ -491,6 +493,12 @@ def _meter_and_page(record: ReviewedRecord) -> tuple[str | None, int | None]:
     return (meter or None), (int(page) if isinstance(page, int) else None)
 
 
+def record_key_of(record: ReviewedRecord) -> str:
+    """The record's key as the Evidence schedule gives it (``rows[].record_key``): document id and record index."""
+
+    return f"{record.document_id}:{0 if record.record_index is None else record.record_index}"
+
+
 class EngagementRecalculationService:
     def __init__(self, upload_service: Any, pipeline_service: Any, review_service: Any,
                  reference: EmissionFactorReference | None = None) -> None:
@@ -586,23 +594,27 @@ class EngagementRecalculationService:
                     decisions: dict[str, dict[str, Any]] | None = None, *,
                     with_traces: bool = False,
                     line_decisions: Iterable[Mapping[str, Any]] | None = None,
-                    proposal: recalculation_lines.Proposal | None = None) -> dict[str, Any]:
+                    proposal: recalculation_lines.Proposal | None = None,
+                    quality_resolutions: Mapping[str, Mapping[str, Any]] | None = None) -> dict[str, Any]:
         with gc_paused():  # tens of thousands of records are built: see ``document_reads.gc_paused``
             return self._recalculate(engagement, can_see, decisions, with_traces=with_traces,
-                                     line_decisions=line_decisions, proposal=proposal)
+                                     line_decisions=line_decisions, proposal=proposal,
+                                     quality_resolutions=quality_resolutions)
 
     def _recalculate(self, engagement: dict[str, Any], can_see: Callable[[dict], bool],
                      decisions: dict[str, dict[str, Any]] | None = None, *,
                      with_traces: bool = False,
                      line_decisions: Iterable[Mapping[str, Any]] | None = None,
-                     proposal: recalculation_lines.Proposal | None = None) -> dict[str, Any]:
+                     proposal: recalculation_lines.Proposal | None = None,
+                     quality_resolutions: Mapping[str, Mapping[str, Any]] | None = None) -> dict[str, Any]:
         """``decisions``: the reviewer's per-document decisions (facility, withdrawn,
         duplicate / supersedes), keyed by document id. ``with_traces`` adds each calculation line's ``trace``
         (``calc_trace``); off by default, so the response is exactly what it was before traces existed.
         ``line_decisions``: the current decision events on calculation lines (``calc_line_review.current``). A line
         with any is worked with them (its trace, and its ``decisions``); one on a line that does not exist is listed
         under ``calculation_line_decisions.orphaned``, never applied. None or empty leaves the response as it was.
-        ``proposal``: a decision POST's move (``calc_line_review.Proposal``), made and checked in this one run."""
+        ``proposal``: a decision POST's move (``calc_line_review.Proposal``), made and checked in this one run.
+        ``quality_resolutions``: the user's resolutions of possible duplicates and overlaps, by finding id (BE-15c)."""
 
         engagement_id = str(engagement.get("id") or engagement.get("engagement_id"))
         inputs = parse_inputs(engagement.get("settings"))
@@ -714,6 +726,13 @@ class EngagementRecalculationService:
                            + (f" ({', '.join(names[:5])}{f' and {len(names) - 5} more' if len(names) > 5 else ''})" if names else "")
                            + f". {not_on_a_line_hint(reason, count)}"})
 
+        # Possible duplicates and overlaps (formula library Q-003, Q-004), over every document that exists, placed or
+        # not (a bill not on a line yet is not a missing month). Each one still open is an open item, so its category
+        # is never shown as complete; nothing is set aside here, and totals still follow acceptance (BE-15c).
+        evidence_records = [e for r in placed if (e := self._evidence_record(r)) is not None]
+        findings = run_checks(evidence_records, period, {k: dict(v) for k, v in (quality_resolutions or {}).items()})
+        needs_input.extend(quality.open_items(findings))
+
         # A statement of account kept beside invoices it does not add up with may count the same usage twice:
         # an open item, so the category is never shown as complete.
         flagged: set[str] = set()
@@ -793,6 +812,7 @@ class EngagementRecalculationService:
                 built = recalculation_lines.Built(needs_input=[{
                     "kind": "calculation_lines", "key": "calculation_lines",
                     "message": "The calculation lines could not be built. Try again, and report it if it persists."}])
+        self._flag_line_records([*built.lines, *built.unplaced], placed, findings)
         if built.decided:
             self._count_line_decisions(categories, built, tolerance, electricity, certificates)
             # A refrigerant now counted from its lines' decided component GWPs no longer asks for a GWP, once no line
@@ -857,7 +877,7 @@ class EngagementRecalculationService:
             "documents_reviewed": self._documents_reviewed(records, needs_input, awaiting),
             # Missing months, duplicates, overlapping and cross-year bills (formula library Q-001..Q-005).
             # Over every document that exists, placed or not: a bill not on a line yet is not a missing month.
-            "quality_checks": run_checks([e for r in placed if (e := self._evidence_record(r)) is not None], period),
+            "quality_checks": findings,
             "rollup": rollup.build_rollup(categories, open_items=open_items, absent=inputs.absent_sources,
                                           reported=inputs.reported, reported_units=inputs.reported_units,
                                           out_of_scope=not_in_scope, tolerance=tolerance, gwp_set=inputs.gwp_set,
@@ -1735,6 +1755,40 @@ class EngagementRecalculationService:
         return bool(record.best("statement_total_check")
                     and not record.best("service_period_start") and not record.best("service_period_end"))
 
+    @staticmethod
+    def _flag_line_records(lines: list[dict[str, Any]], placed: list[ReviewedRecord],
+                           findings: list[dict[str, Any]]) -> None:
+        """``quality`` on each record of a calculation line (its ``step1.rows[]``, and the trace's activity rows):
+        the same flags as the schedule's rows (``possible_duplicate_of`` / ``overlaps_with``). A line whose records
+        carry none is left exactly as it was."""
+
+        flags = quality.flags_by_record(findings)
+        if not flags:
+            return
+        by_candidate: dict[tuple[str, Any], str] = {}
+        by_label: dict[tuple[str, str], str] = {}
+        for record in placed:
+            key = record_key_of(record)
+            by_label[(record.document_id, record.label)] = key
+            for name in ("activity_quantity", "refrigerant_added"):
+                field_ = record.fields.get(name)
+                if field_ is not None and field_.candidate_id is not None:
+                    by_candidate[(record.document_id, field_.candidate_id)] = key
+        for line in lines:
+            for row in (line.get("step1") or {}).get("rows") or []:
+                found = by_label.get((row.get("document_id"), row.get("record"))) or by_candidate.get(
+                    (row.get("document_id"), row.get("candidate_id")))
+                if found in flags:
+                    row["quality"] = flags[found]
+            trace = line.get("trace")
+            inputs = trace.get("inputs") if isinstance(trace, dict) else None
+            for item in inputs.values() if isinstance(inputs, dict) else []:
+                for row in (item.get("rows") or []) if isinstance(item, dict) else []:
+                    document_id, _, candidate = str(row.get("id", "")).partition("/")
+                    found = by_candidate.get((document_id, candidate))
+                    if found in flags:
+                        row["quality"] = flags[found]
+
     def _evidence_record(self, record: ReviewedRecord) -> EvidenceRecord | None:
         """A record as the data quality checks see it (extracted values count before review:
         the checks are about the documents, not the numbers)."""
@@ -1758,6 +1812,7 @@ class EngagementRecalculationService:
             amounts = tuple(_number(record.best(n)) for n in
                             ("refrigerant_added", "refrigerant_recovered", "equipment_capacity"))
             unit = record.unit_of("refrigerant_added")
+            counted_field = "refrigerant_added"
         else:
             if record.canonical_type_id == MOBILE:
                 start = end = _date(record.best("transaction_date"))
@@ -1766,6 +1821,7 @@ class EngagementRecalculationService:
             item = None if record.canonical_type_id == ELECTRICITY else (str(record.best("fuel_type") or "") or None)
             amounts = (_number(record.best("activity_quantity")),)
             unit = record.unit_of("activity_quantity")
+            counted_field = "activity_quantity"
         # A bill covers a service period; a delivery or purchase on one day is an event.
         periodic = record.canonical_type_id in (STATIONARY, ELECTRICITY, THERMAL) and not (start and end and start == end)
         account = record.best("account_number")
@@ -1778,7 +1834,10 @@ class EngagementRecalculationService:
                               revises_key=_source_value(record, "supersedes_reference", "reference_key"),
                               bill_ids=tuple(_source_value(record, "activity_quantity", "bill_ids") or ()),
                               meter=meter, page=page,
-                              total_check=str(record.best("statement_total_check") or "") or None)
+                              total_check=str(record.best("statement_total_check") or "") or None,
+                              record_key=record_key_of(record),
+                              rejected=(counted_field in record.fields
+                                        and record.fields[counted_field].status in NOT_FOR_PLACEMENT))
 
     def _setup_facility(self, record: ReviewedRecord) -> dict[str, Any] | None:
         """The reviewer's facility for the bill's document, else a clear name/address match."""
