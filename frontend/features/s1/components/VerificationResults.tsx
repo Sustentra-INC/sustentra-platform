@@ -6,6 +6,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import type { TeamMember } from "../types/engagement";
 import type { GasResultRow, ResultBoxKey, ResultBoxTotal, ResultLine } from "../types/verificationResults";
 import type { VerificationStore } from "../verification/verificationStore";
+import { useToast } from "./Toast";
 import { VerificationWorkspace, type FindingTarget } from "./VerificationWorkspace";
 
 /**
@@ -56,6 +57,7 @@ export function VerificationResults({
   lineDetail?: (line: ResultLine) => ReactNode | null;
 }) {
   const [findingFor, setFindingFor] = useState<FindingTarget | null>(null);
+  const { show: flash, toast } = useToast();
 
   return (
     <section className="s1-content s1-vr">
@@ -103,9 +105,11 @@ export function VerificationResults({
               withClientSince: null,
             });
             setFindingFor(null);
+            flash("Finding registered.");
           }}
         />
       ) : null}
+      {toast}
     </section>
   );
 }

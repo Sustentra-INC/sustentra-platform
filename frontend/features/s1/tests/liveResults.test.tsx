@@ -711,6 +711,21 @@ describe("live calculation cards, Source pane and dialog", () => {
     });
     expect(screen.queryByRole("complementary")).toBeNull();
   });
+
+  it("says \"Finding registered.\" once a finding is registered, and nothing when the dialog is cancelled", () => {
+    const { panel } = openElectricity();
+    fireEvent.click(within(panel).getByRole("button", { name: "Register finding" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByText("Finding registered.")).toBeNull();
+
+    fireEvent.click(within(panel).getByRole("button", { name: "Register finding" }));
+    const dialog = screen.getByRole("dialog", { name: "Register finding" });
+    fireEvent.change(within(dialog).getByPlaceholderText("What is wrong, in plain words"), { target: { value: "The meter read is missing." } });
+    fireEvent.change(within(dialog).getByPlaceholderText("e.g. Emission factor mismatch"), { target: { value: "Missing activity data" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Register finding" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByText("Finding registered.").closest("[aria-live]")?.getAttribute("aria-live")).toBe("polite");
+  });
 });
 
 describe("the demo's boxes", () => {
