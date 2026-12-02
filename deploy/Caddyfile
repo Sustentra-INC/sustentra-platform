@@ -14,9 +14,24 @@ http://{$APP_DOMAIN} {
 
 {$APP_DOMAIN} {
 	# JSON access log to stdout -> CloudWatch (Authorization/Cookie are redacted by Caddy).
+	# Invite and password-reset tokens travel in the query string (/invite/accept?token=...,
+	# /org/<slug>/reset-password?token=..., /api/v1/auth/invite/validate?token=...), and the
+	# browser repeats that URL in the Referer of the calls the page then makes. Both are
+	# filtered so no token reaches the logs. Keep this in step with the test
+	# backend/tests/test_deploy_caddyfile.py.
 	log {
 		output stdout
-		format json
+		format filter {
+			wrap json
+			fields {
+				request>uri query {
+					delete token
+				}
+				request>headers>Referer query {
+					delete token
+				}
+			}
+		}
 	}
 
 	encode zstd gzip
