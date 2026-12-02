@@ -1,5 +1,9 @@
 # Changelog
 
+## DA-3: the activity feed names the actor's user id
+
+No route is new or renamed, and no migration. Additive: each item of `GET /api/v1/engagements/{id}/activity` has `actor.user_id` (string, the id of the user who did it; `null` for an automatic event shown as "Sustentra" or "Sustentra's AI"). It stays set when the user's name is gone ("Deleted user"). The existing `?user_id=` filter takes this value, so "Everyone" can list every actor of the log, not only the engagement's members. `GET .../members` is unchanged. The CSV has the same columns as before.
+
 ## Methodology follow-up request ids no longer collide across rows
 
 No route is new or renamed, and no migration. `POST /v1/engagements/{id}/requests` with `source.origin: "methodology_row"`: the server-made id is `ASK-METH-<field id>` for a row's first request and `-<n>` after it. Row `foo`'s second (`ASK-METH-foo-2`) was also row `foo-2`'s first, so `foo-2` was handed `foo`'s request back. Now a key held by another row's request is skipped (`foo-2` gets `ASK-METH-foo-2-2`). Ids already issued are unchanged. New: the generic request route answers `422 reserved_request_id` for a client `id` starting `ASK-METH-` (before, it could take a row's key). No numbers change.

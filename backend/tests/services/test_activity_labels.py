@@ -124,11 +124,13 @@ def test_actor_kinds_and_initials() -> None:
     base = {"id": "1", "event_type": "request_sent", "created_at": datetime(2030, 1, 1, tzinfo=UTC), "metadata": {},
             "actor_email": "x@y.test"}
     client = log.build_items([{**base, "actor_user_id": "u", "actor_role": "client", "actor_name": "Dana Lee"}], ctx, "e")[0]
-    assert client["actor"] == {"name": "Dana Lee", "initials": "DL", "role": "client", "kind": "client"}
+    assert client["actor"] == {"name": "Dana Lee", "initials": "DL", "role": "client", "kind": "client",
+                               "user_id": "u"}
     system = log.build_items([{**base, "actor_user_id": None, "actor_role": None, "actor_name": None}], ctx, "e")[0]
-    assert system["actor"]["kind"] == "system"
+    assert system["actor"]["kind"] == "system" and system["actor"]["user_id"] is None
     erased = log.build_items([{**base, "actor_user_id": "u", "actor_role": "org_member", "actor_name": None,
                                "actor_email": None}], ctx, "e")[0]
     assert erased["actor"]["name"] == "Deleted user" and erased["actor"]["kind"] == "team"
+    assert erased["actor"]["user_id"] == "u"  # the id outlives the name, so "Everyone" can still list the actor
     assert log.initials("Madonna") == "MA" and log.initials("") == "?" and log.initials("a.b@c") == "AC"
     assert log.short_name("Claire Quinn") == "Claire Q." and log.short_name("Madonna") == "Madonna"

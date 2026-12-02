@@ -101,7 +101,8 @@ def test_the_feed_is_newest_first_with_plain_english_items(documents: dict[str, 
     bulk = got[1]
     assert bulk["summary"] == "Claire Q. accepted 14 values on modesto_gas_aug_2025.pdf"
     assert bulk["label"] == "Values accepted in bulk"
-    assert bulk["actor"] == {"name": "Claire Quinn", "initials": "CQ", "role": "org_member", "kind": "team"}
+    assert bulk["actor"] == {"name": "Claire Quinn", "initials": "CQ", "role": "org_member", "kind": "team",
+                              "user_id": str(A_MEMBER)}
     assert bulk["target"] == {"type": "document", "id": doc, "name": "modesto_gas_aug_2025.pdf"}
     assert set(bulk) == {"id", "at", "actor", "event_type", "label", "target", "summary"}
     assert bulk["at"].startswith("2030-08-20T12:00:00")
@@ -161,7 +162,8 @@ def test_automatic_events_name_sustentras_ai_never_a_model() -> None:
                                     "model": "claude-opus-4"})
     ev(eng, "methodology_prefill", {"outcome": "ok", "suggested": 2}, at=T0 - timedelta(minutes=1))
     got = [i for i in items(eng) if i["event_type"] == "methodology_prefill"]
-    assert got[0]["actor"] == {"name": "Sustentra's AI", "initials": "AI", "role": "system", "kind": "system"}
+    assert got[0]["actor"] == {"name": "Sustentra's AI", "initials": "AI", "role": "system", "kind": "system",
+                              "user_id": None}
     assert got[0]["summary"] == "Sustentra's AI suggested methodology answers automatically: 7 suggestions"
     assert got[1]["summary"] == "Claire Q. asked Sustentra's AI to suggest methodology answers: 2 suggestions"
     assert "claude" not in json.dumps(got).lower()
@@ -563,3 +565,21 @@ def test_events_from_signoffs_replies_members_and_request_files_resolve(document
     assert [i["event_type"] for i in items(eng, f"?target_type=user&target_id={A_MEMBER_2}")] == [
         "engagement_member_added", "engagement_member_removed"]
     assert [i["event_type"] for i in items(eng, "?target_type=verification_block&target_id=b1")] == ["signoff_signed"]
+
+
+def test_every_actor_carries_a_user_id_that_the_user_filter_accepts() -> None:
+    """DA-3: ``actor.user_id`` is the id ``?user_id=`` filters by; an automatic event has none; it outlives a name."""
+
+    eng = create()["id"]
+    ev(eng, "evidence_folder_deleted", {"folder_name": "B"}, at=T0, actor=A_ADMIN, role="org_admin")
+    ev(eng, "methodology_prefill", {"automatic": True}, actor=None, role=None, at=T0 + timedelta(hours=1))
+    got = items(eng)
+    by_type = {i["event_type"]: i for i in got}
+    assert by_type["evidence_folder_deleted"]["actor"]["user_id"] == str(A_ADMIN)
+    assert by_type["methodology_prefill"]["actor"]["user_id"] is None
+    only = items(eng, f"?user_id={by_type['evidence_folder_deleted']['actor']['user_id']}")
+    assert [i["event_type"] for i in only] == ["evidence_folder_deleted"]
+    asyncio.run(_admin("UPDATE users SET full_name = NULL, first_name = NULL, last_name = NULL, email = 'x@y.test' "
+                       "WHERE id = $1", A_ADMIN))
+    assert items(eng, "?types=evidence_folder_deleted")[0]["actor"]["user_id"] == str(A_ADMIN)
+    assert feed(eng, token="b_member").status_code == 404  # another org still gets nothing

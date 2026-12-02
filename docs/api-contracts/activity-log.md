@@ -39,7 +39,7 @@ Every audit event of one engagement as plain English, newest first, cursor-pagin
     {
       "id": "6b0f6c0e-5a0a-4d3a-9a3e-0c1d2e3f4a5b",
       "at": "2025-08-20T12:00:00+00:00",
-      "actor": { "name": "Claire Quinn", "initials": "CQ", "role": "org_member", "kind": "team" },
+      "actor": { "name": "Claire Quinn", "initials": "CQ", "role": "org_member", "kind": "team", "user_id": "5d1c0000-0000-4000-8000-000000000009" },
       "event_type": "review_values_bulk_accepted",
       "label": "Values accepted in bulk",
       "target": { "type": "document", "id": "document::…", "name": "modesto_gas_aug_2025.pdf" },
@@ -50,7 +50,7 @@ Every audit event of one engagement as plain English, newest first, cursor-pagin
 }
 ```
 
-  `next_cursor` is `null` on the last page. `target.name` is left out when unknown and is `"(deleted)"` when the thing is gone. `actor.kind` is `team`, `client` or `system` (automatic events: name "Sustentra's AI" or "Sustentra", role `system`). `actor.role` is the role stored on the event (`org_admin`, `org_member`, `provider_admin`, `client`, `system`). `label` comes from a fixed list; an event type not on it still shows (label from its name), never an error.
+  `next_cursor` is `null` on the last page. `target.name` is left out when unknown and is `"(deleted)"` when the thing is gone. `actor.user_id` is the actor's user id as a string (it is still there when the name is "Deleted user"), and `null` for an automatic (system) event. `actor.kind` is `team`, `client` or `system` (automatic events: name "Sustentra's AI" or "Sustentra", role `system`). `actor.role` is the role stored on the event (`org_admin`, `org_member`, `provider_admin`, `client`, `system`). `label` comes from a fixed list; an event type not on it still shows (label from its name), never an error.
 - Errors (codes): `401`; `404 engagement_not_found`; `400 invalid_cursor`; `400 cursor_mismatch` (the cursor came from other filters or another engagement); `422 invalid_limit`, `invalid_types`, `invalid_user_id`, `invalid_date` (including dates outside the calendar such as `9999-12-31` as `to`), `invalid_date_range`, `invalid_target_type`, `invalid_target_id`; `422` with a validation array when a parameter is longer than its cap.
 - Side effects: none. Read only.
 - UI notes: the Activity log screen: filters on the left, "Export CSV" top right, "Load more" with `next_cursor`.

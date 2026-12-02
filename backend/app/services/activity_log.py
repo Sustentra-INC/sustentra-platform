@@ -704,16 +704,19 @@ def build_items(rows: Iterable[Mapping[str, Any]], ctx: Context, engagement_id: 
         meta = _meta(r["metadata"])
         event = str(r["event_type"])
         automatic = r["actor_user_id"] is None or bool(meta.get("automatic"))
+        actor: dict[str, Any]
         if automatic:
             actor = {"name": AI if event.startswith("methodology_prefill") else "Sustentra", "initials": "AI"
-                     if event.startswith("methodology_prefill") else "S", "role": "system", "kind": "system"}
-            who = actor["name"]
+                     if event.startswith("methodology_prefill") else "S", "role": "system", "kind": "system",
+                     "user_id": None}
+            who = str(actor["name"])
         else:
             name = r["actor_name"] or r["actor_email"] or ("Deleted user" if r["actor_user_id"] else "Unknown")
             if r["actor_role"] == "provider_admin" and not r["actor_name"]:
                 name = "Sustentra support"
             kind = "client" if r["actor_role"] == "client" else "team"
-            actor = {"name": name, "initials": initials(name), "role": r["actor_role"] or kind, "kind": kind}
+            actor = {"name": name, "initials": initials(name), "role": r["actor_role"] or kind, "kind": kind,
+                     "user_id": str(r["actor_user_id"]) if r["actor_user_id"] else None}
             who = short_name(name)
         items.append({
             "id": str(r["id"]),
