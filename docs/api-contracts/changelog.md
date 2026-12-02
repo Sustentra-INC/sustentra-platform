@@ -1,5 +1,9 @@
 # Changelog
 
+## Methodology follow-up request ids no longer collide across rows
+
+No route is new or renamed, and no migration. `POST /v1/engagements/{id}/requests` with `source.origin: "methodology_row"`: the server-made id is `ASK-METH-<field id>` for a row's first request and `-<n>` after it. Row `foo`'s second (`ASK-METH-foo-2`) was also row `foo-2`'s first, so `foo-2` was handed `foo`'s request back. Now a key held by another row's request is skipped (`foo-2` gets `ASK-METH-foo-2-2`). Ids already issued are unchanged. New: the generic request route answers `422 reserved_request_id` for a client `id` starting `ASK-METH-` (before, it could take a row's key). No numbers change.
+
 ## BE-11i + BE-15f: the line's equation follows the company's method, and a bill's heat content feeds Eq. 2
 
 No route is new or renamed, and no migration. Stacked on BE-11e (#424). The numbers of every existing engagement are identical: no company method is read yet (`TODO(BE-11c)`), so every gas defaults to Eq. 1 as it always has, and a heat content read from a bill moves nothing until the company's method or a reviewer puts a gas on Eq. 2 (a test replays the output). What changes is availability, listed below.
