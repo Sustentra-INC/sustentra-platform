@@ -34,6 +34,7 @@ from backend.app.services.reviewed_evidence import (
     group_reviewed_records,
     reviews_for_latest_type,
     set_aside_reason,
+    supersede_edges,
     superseded_ids,
     to_date,
     to_number,
@@ -113,14 +114,10 @@ def _iso(value: Any) -> str | None:
 
 
 def superseded_by(decisions: dict[str, dict[str, Any]]) -> dict[str, str]:
-    """document id -> the document whose decision says it supersedes it (the first, in a stable order)."""
+    """document id -> the document that replaces it (the first, in a stable order), whichever side the reviewer
+    wrote it from (``reviewed_evidence.supersede_edges``)."""
 
-    found: dict[str, str] = {}
-    for new_id in sorted(decisions):
-        for rel in decisions[new_id].get("relationships") or []:
-            if isinstance(rel, dict) and rel.get("kind") == "supersedes" and rel.get("otherDocumentId"):
-                found.setdefault(str(rel["otherDocumentId"]), new_id)
-    return found
+    return supersede_edges(decisions)
 
 
 class EvidenceTreeService:

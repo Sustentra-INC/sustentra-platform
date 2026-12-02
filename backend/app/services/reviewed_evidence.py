@@ -959,22 +959,61 @@ def _one_field(same: list[ReviewedField]) -> ReviewedField:
                          source_reference=first.source_reference, candidate_id=first.candidate_id, conflict=True)
 
 
-def superseded_ids(decisions: dict[str, dict[str, Any]]) -> set[str]:
-    """Documents another document's decision says it supersedes."""
+def supersede_edges(decisions: dict[str, dict[str, Any]]) -> dict[str, str]:
+    """old document id -> the document that replaces it, from the reviewers' decisions.
 
-    return {
-        str(rel.get("otherDocumentId"))
-        for decision in decisions.values()
-        for rel in decision.get("relationships") or []
-        if isinstance(rel, dict) and rel.get("kind") == "supersedes"
-    }
+    A replacement is written from either side: the newer document's decision has ``supersedes`` the old one (what
+    save/replace from a request writes), or the old document's decision has ``superseded_by`` the newer one (a
+    reviewer marking it by hand). Both mean the same. A document naming itself, and a claim that would make two
+    documents replace each other (directly or round a longer loop), are ignored, so a bad save can never put
+    every document of a loop out of the totals. With two candidates the first newer id, in sorted order, is kept."""
+
+    pairs: set[tuple[str, str]] = set()  # (old, new)
+    for document_id, decision in decisions.items():
+        rels = decision.get("relationships") if isinstance(decision, dict) else None
+        for rel in rels if isinstance(rels, list) else []:
+            if not isinstance(rel, dict) or not rel.get("otherDocumentId"):
+                continue
+            other = str(rel["otherDocumentId"])
+            if rel.get("kind") == "supersedes":
+                pairs.add((other, str(document_id)))
+            elif rel.get("kind") == "superseded_by":
+                pairs.add((str(document_id), other))
+    pairs = {(old, new) for old, new in pairs if old != new}
+    successors: dict[str, set[str]] = {}
+    for old, new in pairs:
+        successors.setdefault(old, set()).add(new)
+
+    def reaches(start: str, goal: str) -> bool:
+        seen, stack = set(), [start]
+        while stack:
+            node = stack.pop()
+            if node == goal:
+                return True
+            if node not in seen:
+                seen.add(node)
+                stack.extend(successors.get(node, ()))
+        return False
+
+    found: dict[str, str] = {}
+    for old, new in sorted(pairs, key=lambda pair: (pair[0], pair[1])):
+        if not reaches(new, old):  # new, followed on, never comes back to old
+            found.setdefault(old, new)
+    return found
+
+
+def superseded_ids(decisions: dict[str, dict[str, Any]]) -> set[str]:
+    """Documents another document's decision says it supersedes, or whose own decision says it is superseded."""
+
+    return set(supersede_edges(decisions))
 
 
 def set_aside_reason(decisions: dict[str, dict[str, Any]], document_id: str, superseded: set[str]) -> str | None:
     """Why the reviewer's decisions leave a document out (withdrawn, duplicate, superseded), else None."""
 
     decision = decisions.get(document_id) or {}
-    relationships = [r for r in decision.get("relationships") or [] if isinstance(r, dict)]
+    rels = decision.get("relationships")
+    relationships = [r for r in (rels if isinstance(rels, list) else []) if isinstance(r, dict)]
     if decision.get("disposition") == "withdrawn":
         return "withdrawn"
     if any(r.get("kind") == "duplicate" for r in relationships):

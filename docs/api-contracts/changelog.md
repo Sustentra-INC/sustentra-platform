@@ -1,5 +1,9 @@
 # Changelog
 
+## DA-8: a document superseded by hand is kept on record too (2026-12-02)
+
+No route is new or renamed, no field is added, no migration. Before, only the newer document's `supersedes` relationship (what replace-from-request writes) set the old document aside; an old document a reviewer marked with `{kind: "superseded_by", otherDocumentId}` on its own decision stayed counted and was not in `supersededDocuments`. Now both are read (one rule for the Evidence tree, the recalculation, the schedule, Methodology and the request actions). A self-reference, two documents naming each other and a longer loop are ignored (nothing is set aside), and a non-list `relationships` no longer fails a read. Totals change only for an engagement that already has a hand-written `superseded_by`. See [requests.md](requests.md).
+
 ## Methodology follow-up request ids no longer collide across rows
 
 No route is new or renamed, and no migration. `POST /v1/engagements/{id}/requests` with `source.origin: "methodology_row"`: the server-made id is `ASK-METH-<field id>` for a row's first request and `-<n>` after it. Row `foo`'s second (`ASK-METH-foo-2`) was also row `foo-2`'s first, so `foo-2` was handed `foo`'s request back. Now a key held by another row's request is skipped (`foo-2` gets `ASK-METH-foo-2-2`). Ids already issued are unchanged. New: the generic request route answers `422 reserved_request_id` for a client `id` starting `ASK-METH-` (before, it could take a row's key). No numbers change.
