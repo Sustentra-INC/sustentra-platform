@@ -159,7 +159,7 @@ class EvidenceTreeService:
         placements = [cl.place_record(r, ref=self.reference, facilities=facilities, decisions=decisions,
                                       vehicle_groups=inputs.vehicle_groups, fuel_choices=inputs.fuel_choices,
                                       company=engagement.get("client_name")) for r in records]
-        default = cl.document_slots(canonical, placements)
+        default = cl.document_slots(canonical, placements, category_lock.locked_set(settings))
         moves = (decision or {}).get("placements")
         moves = moves if isinstance(moves, list) else []
         known = {s.target for s in default} | {
@@ -219,17 +219,18 @@ class EvidenceTreeService:
         system = cl.default_lines(placements.values(), facilities, inputs.vehicle_groups)
         lines = cl.merge_lines(system, cl.user_lines(settings), cl.stored_level2_names(settings))
         known = {line.key for line in lines}
+        locked = category_lock.locked_set(settings)
         filed = cl.file_documents(
             [(doc.document_id, doc.canonical_type_id, [placements[id(r)] for r in doc.records]) for doc in docs],
-            decisions, known)
+            decisions, known, locked)
         for doc in aside:  # never feeds the system lines: only where its records would go by default
             doc.default_slots = cl.document_slots(doc.canonical_type_id, [
                 cl.place_record(r, ref=self.reference, facilities=facilities, decisions=decisions,
                                 vehicle_groups=inputs.vehicle_groups, fuel_choices=inputs.fuel_choices)
-                for r in doc.records])
+                for r in doc.records], locked)
         for doc in docs:
             doc.slots = filed[doc.document_id]
-            doc.default_slots = cl.document_slots(doc.canonical_type_id, [placements[id(r)] for r in doc.records])
+            doc.default_slots = cl.document_slots(doc.canonical_type_id, [placements[id(r)] for r in doc.records], locked)
             doc.facility_ids = [cl.facility_anchor_id(f) if (f := placements[id(r)].facility) else None
                                 for r in doc.records]
             doc.facility_notes = [None if placements[id(r)].facility else
