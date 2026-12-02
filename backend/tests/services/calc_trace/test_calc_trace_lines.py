@@ -11,7 +11,7 @@ import jsonschema
 import pytest
 
 from backend.app.services.calc_trace import ops
-from backend.tests.services.calc_trace.panel_shape_snapshot import without_new
+from backend.tests.services.calc_trace.panel_shape_snapshot import be11k_usual, without_new
 from backend.tests.services.calc_trace.recalc_scenarios import GROUP_ROAD, REGIONS, run, scenarios
 from backend.tests.services.test_calculation_lines import ELEC_KC, GAS_KC
 from backend.tests.services.test_calculation_lines import _elec as _elec_record
@@ -41,12 +41,13 @@ def _settled(value: Any) -> Any:
         return float(format(value, ".12g"))
     if isinstance(value, dict):  # "locked": every calculation line says (BE-14, added since); the rest is as before
         # "share_adjusted": a stationary line's figures after the consolidated share (BE-11a, added since)
+        # the Step 1 row keys of BE-11k, at their usual value
         # "ef_source" / "ef_sources": the emission factor source of a stationary line and of the engagement (BE-11e)
         # "id", "record_refs": every data quality finding names itself and its records (BE-15c, added since)
         finding = "check" in value and "trigger" in value
         return {k: _settled(v) for k, v in value.items()
-                if not (k == "locked" and v is False) and not (k == "share_adjusted" and isinstance(v, dict)
-                                                               and "mass_t" in v)
+                if not (k == "locked" and v is False) and not be11k_usual(k, v)
+                and not (k == "share_adjusted" and isinstance(v, dict) and "mass_t" in v)
                 and not (k == "ef_source" and isinstance(v, dict) and "scope_default" in v)
                 and not (k == "ef_sources" and isinstance(v, dict) and "scopes" in v)
                 and not (finding and k in ("id", "record_refs"))}

@@ -396,8 +396,15 @@ def decide_input(record: Mapping[str, Any], item: Mapping[str, Any], row: Mappin
     # and steam at 0 psig (atmospheric pressure)
     zero_ok = fugitive.zero_allowed(str(item.get("id") or "")) or steam.zero_allowed(str(item.get("id") or ""))
 
+    # One record of Step 1 may be negative (a credit, a correction, a stock change: its operator is "−"), never 0
+    step1_record = operand and row is not None and str(item.get("id") or "") == "activity.total"
+
     def validate(given: Any) -> Any:
         value = _input_value(label, given, numeric)
+        if step1_record and not isinstance(value, str):
+            if value == 0:
+                raise ReviewInvalid(f"'{label}': enter a number, negative for a credit or a correction (not 0).")
+            return value
         if operand and not isinstance(value, str) and (value < 0 if zero_ok else value <= 0):
             raise ReviewInvalid(f"'{label}': enter a number of 0 or more." if zero_ok
                                 else f"'{label}': enter a number above 0.")
