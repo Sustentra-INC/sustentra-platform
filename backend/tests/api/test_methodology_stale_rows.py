@@ -24,19 +24,28 @@ def row(key: str, **payload: Any) -> dict[str, Any]:
     return {"item_key": key, "payload": {"field_id": key, "suggestion": None, "decision": None, "history": [], **payload}}
 
 
+def ask(field_key: str, state: str = "not_yet_sent", origin: str = "methodology_row") -> dict[str, Any]:
+    """A client follow-up request as requests.py stores it: kind "ask", the row it is about in ``source.fieldKey``."""
+
+    return {"item_key": f"ASK-METH-{field_key}", "kind": "ask",
+            "payload": {"state": state, "source": {"origin": origin, "fieldKey": field_key}}}
+
+
 class Store:
+    """Rows by (kind, key): a call for one kind sees only that kind, as the real store does."""
+
     def __init__(self, rows: list[dict[str, Any]]) -> None:
-        self.rows = {r["item_key"]: r for r in rows}
+        self.rows = {(r.get("kind", "methodology"), r["item_key"]): r for r in rows}
 
     async def list_items(self, db: Any, eid: Any, kind: Any = None) -> list[dict[str, Any]]:
-        return list(self.rows.values())
+        return [r for (k, _), r in self.rows.items() if kind is None or k == kind]
 
     async def get_items(self, db: Any, eid: Any, kind: Any, keys: list[str], for_update: bool = False) -> list[dict[str, Any]]:
-        return [self.rows[k] for k in keys if k in self.rows]
+        return [self.rows[(kind, k)] for k in keys if (kind, k) in self.rows]
 
     async def update_payload(self, db: Any, eid: Any, kind: Any, key: str, payload: dict[str, Any], user_id: Any) -> dict[str, Any]:
-        self.rows[key] = {"item_key": key, "payload": payload}
-        return self.rows[key]
+        self.rows[(kind, key)] = {"item_key": key, "kind": kind, "payload": payload}
+        return self.rows[(kind, key)]
 
 
 def run(monkeypatch: pytest.MonkeyPatch, rows: list[dict[str, Any]], wanted: list[tuple[str, Any]],
@@ -49,7 +58,7 @@ def run(monkeypatch: pytest.MonkeyPatch, rows: list[dict[str, Any]], wanted: lis
 
 
 def removed(store: Store) -> set[str]:
-    return {k for k, r in store.rows.items() if r["payload"].get("removed")}
+    return {key for (kind, key), r in store.rows.items() if kind == "methodology" and r["payload"].get("removed")}
 
 
 def test_a_source_the_read_did_not_mention_stays_and_the_same_source_with_other_wording_is_replaced(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -98,9 +107,21 @@ def test_a_row_a_reviewer_touched_in_any_way_stays(monkeypatch: pytest.MonkeyPat
         {"history": [{"action": "accept"}]}, {"value_history": [{}]}, {"user_added": True}, {"previous_lost": True}
     rows = [row(f"factor:scope1:t{i}", suggestion=fac("d", str(i)), **extra) for i, extra in enumerate(touched)]
     rows.append(row("factor:scope1:ask", suggestion=fac("d", "ask")))
-    rows.append({"item_key": "ASK-METH-factor:scope1:ask", "payload": {"state": "resolved"}})
+    rows.append(ask("factor:scope1:ask", "resolved"))
     store, gone = run(monkeypatch, rows, [])
     assert gone == set() and removed(store) == set()
+
+
+def test_a_row_with_a_client_follow_up_is_never_replaced_by_a_re_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    rows = [row("factor:scope1:aaaa", suggestion=fac("EPA", "2024")), row("factor:scope1:bbbb", suggestion=fac("EPA", "2024")),
+            row("factor:scope1:ab", suggestion=fac("EPA", "2024")), row("factor:scope1:cccc", suggestion=fac("EPA", "2024")),
+            ask("factor:scope1:aaaa"), ask("factor:scope1:ab", "withdrawn"),
+            ask("factor:scope1:bbbb", origin="expected_item")]  # a request raised elsewhere says nothing of the row
+    wanted = [("factor:scope1", fac("EPA", "2023")["value"])]
+    store, gone = run(monkeypatch, rows, wanted)
+    assert gone == {"factor:scope1:bbbb", "factor:scope1:cccc"} and removed(store) == gone
+    # the follow-up requests themselves are untouched
+    assert all("removed" not in r["payload"] for (kind, _), r in store.rows.items() if kind == "ask")
 
 
 def test_only_the_groups_whose_section_ran_are_judged(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -1,5 +1,8 @@
 # Changelog
 
+## A Methodology row with a client follow-up is no longer replaced by a re-read
+
+No route is new or renamed, and no migration. A re-read of the documents (`POST .../methodology-review/prefill`) replaces earlier suggested rows the new read supersedes, except rows a reviewer touched. A row with a client follow-up request counts as touched, but the check looked for the request under the wrong store kind (`methodology`; requests are kind `ask`), so it never found one and such a row could be marked `removed`. It now reads the requests (kind `ask`, `source.origin: "methodology_row"`, `source.fieldKey` = the row's field id, in any state) and leaves those rows alone. Response shapes are unchanged. No numbers change.
 ## Methodology follow-up request ids no longer collide across rows
 
 No route is new or renamed, and no migration. `POST /v1/engagements/{id}/requests` with `source.origin: "methodology_row"`: the server-made id is `ASK-METH-<field id>` for a row's first request and `-<n>` after it. Row `foo`'s second (`ASK-METH-foo-2`) was also row `foo-2`'s first, so `foo-2` was handed `foo`'s request back. Now a key held by another row's request is skipped (`foo-2` gets `ASK-METH-foo-2-2`). Ids already issued are unchanged. New: the generic request route answers `422 reserved_request_id` for a client `id` starting `ASK-METH-` (before, it could take a row's key). No numbers change.
