@@ -2,9 +2,9 @@
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
-import { EvidenceRequests, type ReplyFileSave } from "../components/EvidenceRequests";
+import { EvidenceRequests, type ReplyFileFiled, type RequestThreadApi } from "../components/EvidenceRequests";
 // The demo backend registers its routes from its index; load it before one of its modules.
 import "../demo-backend";
 import { buildTree } from "../demo-backend/evidenceTree";
@@ -14,14 +14,19 @@ import { manufacturerEvidence } from "../fixtures/evidence/manufacturerEvidence"
 import { seedAsks } from "../fixtures/requests/seedAsks";
 import { REPLY_FILE_DOCUMENTS } from "../fixtures/requests/replyFileDocuments";
 import { matchScore, replaceCandidates, saveTargets, suggestFolder, suggestReplacement } from "../requests/fileTargets";
-import { buildGroups, EMPTY_LAYOUT, indexGroups, placeAsks } from "../requests/requestTree";
-import { SEED_THREADS, type RequestThreads } from "../requests/threads";
+import { requestTreeView } from "../api/requestTree";
+import type { RequestThreads } from "../requests/threads";
 import type { EvidenceItem } from "../types/evidence";
+import { demoThreadApi, demoTreeApi, resetDemoReplies } from "./demoRequestTree";
 
 const SEED_FILE = "modesto_electricity_aug_2025.pdf";
-const ELECTRIC = "doc:fuel:s2:purchased_energy:electricity";
+/** The request's node on the Requests tree, by its labels. */
+const ELECTRIC = { path: ["Scope 2", "Purchased energy", "Electricity"] };
 
-afterEach(() => setDemoAddedDocuments([], []));
+afterEach(() => {
+  setDemoAddedDocuments([], []);
+  resetDemoReplies();
+});
 
 describe("where a reply file can go (the demo's Supporting documents tree)", () => {
   const tree = buildTree(null);
@@ -38,7 +43,7 @@ describe("where a reply file can go (the demo's Supporting documents tree)", () 
     expect(s.target.path).toEqual(["Scope 2", "Purchased energy", "Electricity", "Modesto Bottling"]);
     expect(s.reason).toBe("The request sits under Purchased energy › Electricity. The file name points to Modesto Bottling, Aug 2025.");
     // Without a category, the facility still picks a folder.
-    expect(suggestFolder(targets, "doc:unassigned", "", "", "kent_gas_oct_2025.pdf")!.reason).toBe(
+    expect(suggestFolder(targets, { path: [] }, "", "", "kent_gas_oct_2025.pdf")!.reason).toBe(
       "The request has no category yet. The file name points to Kent Cannery, Oct 2025."
     );
   });
@@ -79,33 +84,50 @@ describe("the demo adds a saved file as a document", () => {
 });
 
 describe("a request whose document was replaced follows its answer", () => {
-  it("sits where the replacing document is", () => {
-    const tree = buildTree(null);
-    const moved = { ...tree, set_aside: [...tree.set_aside, { document_id: "DOC-BLOCKED", file_name: "scan_0417.pdf", reason: "Superseded." }] };
-    const index = indexGroups(buildGroups({ tree: moved }, EMPTY_LAYOUT));
-    const placed = placeAsks([seedAsks[0]], { tree: moved }, EMPTY_LAYOUT, index, { "ASK-SEED-1": "DOC-kent-gas-jan" });
-    expect(placed.get("ASK-SEED-1")).toBe("doc:fuel:s1:stationary:natural-gas");
+  it("sits on the node of the document that replaced it (the demo backend's tree)", async () => {
+    const fixture = REPLY_FILE_DOCUMENTS[SEED_FILE];
+    const target = saveTargets(buildTree(null)).find((t) => t.path.join(" › ") === "Scope 1 › Stationary combustion › Natural gas › Kent Cannery")!;
+    setDemoAddedDocuments(
+      [
+        {
+          ...manufacturerEvidence[0],
+          documentId: "DOC-REQ-1",
+          filename: SEED_FILE,
+          ...fixture.item,
+          fromRequestId: "ASK-SEED-1",
+          requestPlacement: target.key,
+          relationships: [{ kind: "supersedes", otherDocumentId: "DOC-BLOCKED" }],
+        } as EvidenceItem,
+      ],
+      fixture.values("DOC-REQ-1", SEED_FILE)
+    );
+    const threads = { "ASK-SEED-1": { messages: [], answer: { fileName: SEED_FILE, documentId: "DOC-REQ-1" } } };
+    const docs = await demoTreeApi(() => ({ asks: [seedAsks[0]], threads })).api.load("documents");
+    expect(requestTreeView({ documents: docs }).placement.get("ASK-SEED-1")).toBe("stationary:natural-gas");
+    setDemoAddedDocuments([], []);
   });
 });
 
-/** Requests on the demo tree, with the seeded client reply. */
-function setup(answer: { documentId: string; filed: boolean } = { documentId: "DOC-REQ-1", filed: true }, threads: RequestThreads = SEED_THREADS) {
-  const saves: ReplyFileSave[] = [];
+/** Requests on the demo tree, with the seeded client reply; Save to and Replace go to the demo backend's routes. */
+function setup(threads: RequestThreads = {}, adjust?: (api: RequestThreadApi) => RequestThreadApi) {
+  const filed: ReplyFileFiled[] = [];
   const onResolve = vi.fn();
-  const sources = { tree: buildTree(null) };
+  const base = demoThreadApi();
+  const thread = { ...base, api: adjust ? adjust(base.api) : base.api };
   function Page() {
     const [t, setT] = useState<RequestThreads>(threads);
     return (
       <EvidenceRequests
+        treeApi={demoTreeApi(() => ({ asks: seedAsks, threads: t })).api}
+        threadApi={thread.api}
+        allowInternalNotes
         engagement={engagementConfig}
         asks={seedAsks}
         coverage={{ rules: [] }}
-        sources={sources}
         threads={t}
         onThreadsChange={setT}
-        onSaveReplyFile={(save) => {
-          saves.push(save);
-          return answer;
+        onReplyFileFiled={(f) => {
+          filed.push(f);
         }}
         onSaveAsk={vi.fn()}
         onSend={vi.fn(() => 1)}
@@ -119,20 +141,28 @@ function setup(answer: { documentId: string; filed: boolean } = { documentId: "D
   }
   render(<Page />);
   fireEvent.click(document.querySelector('[data-thread-for="ASK-SEED-1"]')!);
-  return { saves, onResolve };
+  return { filed, calls: thread.filed, onResolve };
 }
 
+const SOON = { timeout: 5000 };
 const thread = () => screen.getByRole("region", { name: /^Thread: scan_0417/ });
 const fileRow = (name: string) => within(thread()).getByRole("button", { name: `Download ${name}` }).closest(".s1-reqthread__file") as HTMLElement;
 const popover = (name: string) => screen.getByRole("dialog", { name });
+/** A popover once the suggestions have loaded (its first choice is the suggestion). */
+const loadedPopover = async (name: string) => {
+  await waitFor(() => expect(within(popover(name)).getAllByRole("radio").length).toBeGreaterThan(0), SOON);
+  return popover(name);
+};
+const openSave = async () => {
+  fireEvent.click(within(fileRow(SEED_FILE)).getByRole("button", { name: `Save ${SEED_FILE} to Supporting documents` }));
+  return loadedPopover("Save to Supporting documents");
+};
 
 describe("reply file actions", () => {
   it("offers Preview, Download, Save to and Replace on a reply file, and not on the raised-on chip or a note's file", () => {
-    setup(undefined, {
+    setup({
       "ASK-SEED-1": {
-        ...SEED_THREADS["ASK-SEED-1"],
         messages: [
-          ...SEED_THREADS["ASK-SEED-1"].messages,
           {
             id: "note",
             author: { name: "M. Osei", initials: "MO", role: "team", title: "Engagement Manager" },
@@ -149,61 +179,105 @@ describe("reply file actions", () => {
     expect(within(thread().querySelector(".s1-reqthread__raised") as HTMLElement).getAllByRole("button")).toHaveLength(1);
   });
 
-  it("saves to the suggested folder: the row and the thread say where, and closing records the answer", () => {
-    const { saves, onResolve } = setup();
-    fireEvent.click(within(fileRow(SEED_FILE)).getByRole("button", { name: `Save ${SEED_FILE} to Supporting documents` }));
-    const pop = popover("Save to Supporting documents");
+  it("saves to the server's suggested folder: the row says where, the server adds the thread's line, closing records the answer", async () => {
+    const { filed, calls, onResolve } = setup();
+    const pop = await openSave();
     expect(pop).toHaveTextContent(`${SEED_FILE} will be added as a new document.`);
     expect(pop).toHaveTextContent("Values in this file wait for acceptance on Supporting documents.");
     const suggested = within(pop).getAllByRole("radio")[0];
     expect(suggested).toHaveAttribute("aria-checked", "true");
+    // Rule-based in the demo (ai_used false): plain "Suggested folder", no AI label.
     expect(suggested).toHaveTextContent("Suggested folderScope 2 › Purchased energy › Electricity › Modesto Bottling");
+    expect(pop).not.toHaveTextContent("Sustentra's AI");
+    // No new folder except under Summary documents and workbook.
+    expect(within(pop).queryByRole("button", { name: "New folder here" })).toBeNull();
     fireEvent.click(within(pop).getByRole("button", { name: "Save" }));
-    expect(saves[0]).toMatchObject({ askId: "ASK-SEED-1", target: expect.stringContaining("electricity"), replaces: null });
-    expect(fileRow(SEED_FILE)).toHaveTextContent("Saved to Scope 2 › Purchased energy › Electricity › Modesto Bottling");
+    await waitFor(() => expect(fileRow(SEED_FILE)).toHaveTextContent("Saved to Scope 2 › Purchased energy › Electricity › Modesto Bottling"), SOON);
+    expect(calls[0]).toMatchObject({ path: expect.stringMatching(/\/files\/[^/]+\/save$/), body: { folder_key: expect.stringContaining("electricity"), new_folder_label: null } });
+    expect(filed[0]).toMatchObject({ askId: "ASK-SEED-1", answer: { action: "saved", already_saved: false } });
     expect(within(fileRow(SEED_FILE)).getByRole("button", { name: /^Save / })).toBeDisabled();
     expect(within(fileRow(SEED_FILE)).getByRole("button", { name: /^Replace / })).toBeDisabled();
-    expect(thread()).toHaveTextContent(`${SEED_FILE} saved to Scope 2 › Purchased energy › Electricity › Modesto Bottling by M. Osei`);
+    // The thread's line is the server's, once.
+    await waitFor(() => expect(thread()).toHaveTextContent("Saved to Scope 2 › Purchased energy › Electricity › Modesto Bottling by M. Osei"), SOON);
+    expect(thread().textContent!.match(/by M\. Osei/g)).toHaveLength(1);
     // Saving leaves the status alone; closing is a person's choice.
     expect(document.querySelector('[data-thread-for="ASK-SEED-1"]')!.closest("tr")!.querySelector(".s1-req-state__label")).toHaveTextContent("Awaiting your review");
     fireEvent.click(within(thread()).getByRole("button", { name: "Close request" }));
-    expect(onResolve).toHaveBeenCalledWith("ASK-SEED-1", { link: SEED_FILE, note: null });
-  });
+    const close = screen.getByRole("dialog", { name: "Close request" });
+    expect(within(close).getByRole("textbox", { name: /What answered it/ })).toHaveValue(SEED_FILE);
+    fireEvent.click(within(close).getByRole("button", { name: "Close request" }));
+    await waitFor(() => expect(onResolve).toHaveBeenCalledWith("ASK-SEED-1", { link: SEED_FILE, note: null }), SOON);
+  }, 20000);
 
-  it("replaces the document the request was raised on, set aside as superseded", () => {
-    const { saves } = setup();
+  it("makes a new folder only under Summary documents and workbook, and sends its name", async () => {
+    const { calls } = setup();
+    const pop = await openSave();
+    fireEvent.click(within(pop).getByRole("radio", { name: "Summary documents and workbook" }));
+    fireEvent.click(within(pop).getByRole("button", { name: "New folder here" }));
+    expect(within(pop).getByRole("button", { name: "Save" })).toBeDisabled();
+    fireEvent.change(within(pop).getByRole("textbox", { name: "New folder name" }), { target: { value: "Client letters" } });
+    fireEvent.click(within(pop).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(fileRow(SEED_FILE)).toHaveTextContent("Saved to Summary documents and workbook › Client letters"), SOON);
+    expect(calls[0].body).toEqual({ folder_key: "block:summary", new_folder_label: "Client letters" });
+  }, 20000);
+
+  it("replaces the document the request was raised on: the row says what was set aside", async () => {
+    const { calls } = setup();
     fireEvent.click(within(fileRow(SEED_FILE)).getByRole("button", { name: `Replace a document with ${SEED_FILE}` }));
-    const pop = popover("Replace an existing document");
-    expect(within(pop).getAllByRole("radio")[0]).toHaveTextContent("scan_0417.pdf");
+    const pop = await loadedPopover("Replace an existing document");
+    expect(within(pop).getAllByRole("radio")[0]).toHaveTextContent("Suggested documentPDFscan_0417.pdfElectricity › Modesto Bottling");
     expect(pop).toHaveTextContent("scan_0417.pdf stays on record as a superseded version.");
     fireEvent.click(within(pop).getByRole("button", { name: "Replace" }));
-    expect(saves[0]).toMatchObject({ replaces: { documentId: "DOC-BLOCKED", fileName: "scan_0417.pdf" } });
-    expect(fileRow(SEED_FILE)).toHaveTextContent("Replaced scan_0417.pdf");
-    expect(thread()).toHaveTextContent(`${SEED_FILE} replaced scan_0417.pdf by M. Osei`);
-  });
+    await waitFor(() => expect(fileRow(SEED_FILE)).toHaveTextContent(/^.*Replaced scan_0417\.pdf/), SOON);
+    expect(calls[0].body).toEqual({ document_id: "DOC-BLOCKED" });
+    await waitFor(() => expect(thread()).toHaveTextContent("Replaced scan_0417.pdf by M. Osei"), SOON);
+  }, 20000);
 
-  it("says a live upload is filed once it's read, not where it was saved", () => {
-    setup({ documentId: "DOC-LIVE", filed: false });
-    fireEvent.click(within(fileRow(SEED_FILE)).getByRole("button", { name: /^Save / }));
-    fireEvent.click(within(popover("Save to Supporting documents")).getByRole("button", { name: "Save" }));
-    expect(fileRow(SEED_FILE)).toHaveTextContent("Uploaded. It'll be filed once it's read.");
-    expect(fileRow(SEED_FILE)).not.toHaveTextContent("Saved to");
-  });
+  it("says a file already placed elsewhere can't be saved again (409 already_placed)", async () => {
+    setup();
+    const askId = "ASK-SEED-1";
+    const seeded = (await demoThreadApi().api.load(askId)).replies.find((r) => r.files.some((f) => f.name === SEED_FILE))!;
+    const f = seeded.files.find((x) => x.name === SEED_FILE)!;
+    const pop = await openSave();
+    // Placed in another way meanwhile (another tab, another person).
+    await demoThreadApi().api.replace(askId, seeded.id, f.id, "DOC-BLOCKED");
+    fireEvent.click(within(pop).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(/already/i), SOON);
+  }, 20000);
 
-  it("closes a popover on Escape without saving", () => {
-    const { saves } = setup();
-    fireEvent.click(within(fileRow(SEED_FILE)).getByRole("button", { name: /^Save / }));
-    fireEvent.keyDown(popover("Save to Supporting documents"), { key: "Escape" });
+  it("says Sustentra's AI is still reading, asks again, then labels its suggestion as AI work", async () => {
+    let asked = 0;
+    setup({}, (api) => ({
+      ...api,
+      suggestions: async (...args) => {
+        asked += 1;
+        const answer = await api.suggestions(...args);
+        return asked === 1 ? { ...answer, ai_pending: true } : { ...answer, ai_used: true, folder: answer.folder && { ...answer.folder, reason: "Sustentra's AI read the file as a Modesto electricity bill." } };
+      },
+    }));
+    const pop = await openSave();
+    expect(pop).toHaveTextContent("Sustentra’s AI is still reading this file. The suggestion will appear in a moment.");
+    expect(within(pop).getAllByRole("radio")[0]).toHaveTextContent(/^Suggested folder/);
+    await waitFor(() => expect(within(pop).getAllByRole("radio")[0]).toHaveTextContent(/^Suggested by Sustentra’s AI/), SOON);
+    expect(pop).not.toHaveTextContent("still reading");
+    expect(asked).toBe(2);
+  }, 20000);
+
+  it("closes a popover on Escape without saving", async () => {
+    const { calls } = setup();
+    const pop = await openSave();
+    fireEvent.keyDown(pop, { key: "Escape" });
     expect(screen.queryByRole("dialog", { name: "Save to Supporting documents" })).toBeNull();
-    expect(saves).toHaveLength(0);
+    expect(calls).toHaveLength(0);
   });
 
-  it("previews a file in a side panel, says who sent it, and gives focus back on Escape", async () => {
+  it("previews a file in a side panel with the server's page count, and gives focus back on Escape", async () => {
     setup();
     const preview = within(fileRow(SEED_FILE)).getByRole("button", { name: `Preview ${SEED_FILE}` });
     fireEvent.click(preview);
     const panel = screen.getByRole("dialog", { name: `Preview ${SEED_FILE}` });
     expect(panel).toHaveTextContent("From Dana Whitfield");
+    expect(panel).toHaveTextContent("· 2 pages");
     expect(panel).toHaveTextContent("Not saved to Supporting documents yet");
     expect(fileRow(SEED_FILE)).toHaveClass("is-selected");
     fireEvent.keyDown(panel, { key: "Escape" });

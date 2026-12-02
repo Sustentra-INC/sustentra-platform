@@ -8,7 +8,7 @@ import { memo, useEffect, useState } from "react";
 
 import type { BatchView } from "../api/documentBatches";
 import type { EvidenceItem } from "../types";
-import { BatchProgress } from "./BatchProgress";
+import { BatchProgress, FINISHED_LABELS, batchStatusForItem, batchTotals } from "./BatchProgress";
 import { BreakableName } from "./BreakableName";
 import {
   isReadableUpload,
@@ -168,7 +168,7 @@ export function UploadDialog({
           <div className="s1-updlg__title">
             <h2 id="s1-updlg-title">Upload evidence</h2>
           </div>
-          <button className="s1-updlg__close" type="button" aria-label="Close" onClick={onClose}>
+          <button className="s1-button s1-button--icon" type="button" aria-label="Close" onClick={onClose}>
             <X aria-hidden />
           </button>
         </div>
@@ -297,15 +297,14 @@ export function UploadDialog({
               </span>
               {batchProgress && batchProgress.items.length > 0 ? (
                 <span style={{ display: "flex", gap: "var(--sp-1-5)", flexWrap: "wrap" }}>
-                  {batchProgress.totals.done > 0 ? (
-                    <span className="s1-state s1-state--resolved">{batchProgress.totals.done} recognized</span>
-                  ) : null}
-                  {batchProgress.totals.partial > 0 ? (
-                    <span className="s1-state s1-state--open">{batchProgress.totals.partial} need attention</span>
-                  ) : null}
-                  {batchProgress.totals.failed > 0 ? (
-                    <span className="s1-state s1-state--blocking">{batchProgress.totals.failed} can&apos;t be read</span>
-                  ) : null}
+                  {/* The same words and counts as the batch list's rows (batchTotals). */}
+                  {batchTotals(batchProgress)
+                    .filter((t) => FINISHED_LABELS.includes(t.label))
+                    .map((t) => (
+                      <span key={t.label} className={`s1-state s1-state--${t.role}`}>
+                        {t.count} {t.label.toLowerCase()}
+                      </span>
+                    ))}
                 </span>
               ) : null}
             </div>
@@ -344,14 +343,14 @@ export function UploadDialog({
                   ) : null}
                   {batchProgress && batchProgress.items.length > 0 && onOpenDocument ? (
                     <>
-                      <p className="s1-batch__section-title">Reading this batch</p>
+                      <p>Reading this batch</p>
                       <BatchProgress batch={batchProgress} onOpenDocument={onOpenDocument} items={items} />
                     </>
                   ) : null}
                   {added.length > 0 && !script ? (
                     <ul className="s1-updlg__list" aria-live="polite">
                       {added.map((item) => {
-                        const stage = uploadStage(item);
+                        const stage = batchStatusForItem(item);
                         return (
                           <li key={item.documentId}>
                             <span className="s1-updlg__fn">{item.filename}</span>
@@ -564,10 +563,3 @@ function stageHeadline(stage: SampleScript["stage"]): string {
   }
 }
 
-function uploadStage(item: EvidenceItem): { role: string; label: string } {
-  if (item.processingState === "blocked") return { role: "blocking", label: "Blocked" };
-  if (item.processingState === "extracted") return { role: "resolved", label: "Extracted" };
-  if (item.processingState === "typed" || item.processingState === "ingested")
-    return { role: "active", label: "Extracting" };
-  return { role: "active", label: "Uploading" };
-}

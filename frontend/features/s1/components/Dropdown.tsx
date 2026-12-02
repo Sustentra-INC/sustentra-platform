@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
 import { IconCheck, IconChevronDown, IconSearch } from "./icons";
@@ -10,6 +10,10 @@ export interface DropdownOption {
   label: string;
   description?: string;
   disabled?: boolean;
+  /** A heading the menu shows above the first option of each group (options of a group sit together). */
+  group?: string;
+  /** Drawn before the label, in the menu and in the field (a person's avatar). Decorative: the label names it. */
+  leading?: ReactNode;
 }
 
 interface DropdownProps {
@@ -17,12 +21,17 @@ interface DropdownProps {
   onChange: (value: string) => void;
   options: DropdownOption[];
   labelId?: string;
+  /** The field's name when no visible label names it (a table cell, a toolbar). */
+  ariaLabel?: string;
   placeholder?: string;
   searchable?: boolean;
   disabled?: boolean;
   name?: string;
   /** false: the field shows only the chosen label; descriptions stay in the menu. */
   descriptionInTrigger?: boolean;
+  /** Searchable: told of every change to the search text (also "" when the menu opens or closes), so the
+   *  options can come from a server search. */
+  onSearch?: (query: string) => void;
 }
 
 export function Dropdown({
@@ -30,11 +39,13 @@ export function Dropdown({
   onChange,
   options,
   labelId,
+  ariaLabel,
   placeholder = "Choose…",
   searchable = false,
   disabled = false,
   name,
   descriptionInTrigger = true,
+  onSearch,
 }: DropdownProps) {
   const uid = useId();
   const panelId = `${uid}-panel`;
@@ -53,7 +64,7 @@ export function Dropdown({
 
   const filtered =
     searchable && search
-      ? options.filter((o) => o.label.toLowerCase().includes(search.toLowerCase()))
+      ? options.filter((o) => `${o.label} ${o.description ?? ""}`.toLowerCase().includes(search.toLowerCase()))
       : options;
 
   // Positioning — same pattern as ActionMenu
@@ -103,12 +114,14 @@ export function Dropdown({
   function openPanel(initialHighlight?: number) {
     setOpen(true);
     setSearch("");
+    onSearch?.("");
     setHighlighted(initialHighlight ?? -1);
   }
 
   function close() {
     setOpen(false);
     setSearch("");
+    onSearch?.("");
     setHighlighted(-1);
     triggerRef.current?.focus();
   }
@@ -191,10 +204,13 @@ export function Dropdown({
         aria-expanded={open}
         aria-controls={panelId}
         aria-labelledby={labelId}
+        aria-label={labelId ? undefined : ariaLabel}
+        data-value={value}
         disabled={disabled}
         onClick={() => (open ? close() : openPanel())}
         onKeyDown={handleTriggerKeyDown}
       >
+        {selected?.leading ? <span className="s1-dd__leading" aria-hidden>{selected.leading}</span> : null}
         <span className="s1-dd__label">
           {selected ? (
             <>
@@ -218,6 +234,7 @@ export function Dropdown({
               className="s1-dd__panel"
               role="listbox"
               aria-labelledby={labelId}
+              aria-label={labelId ? undefined : ariaLabel}
               style={{
                 top: place.top,
                 left: place.left,
@@ -234,15 +251,20 @@ export function Dropdown({
                     type="text"
                     placeholder="Search…"
                     value={search}
-                    onChange={(e) => { setSearch(e.target.value); setHighlighted(e.target.value ? 0 : -1); }}
+                    onChange={(e) => { setSearch(e.target.value); onSearch?.(e.target.value); setHighlighted(e.target.value ? 0 : -1); }}
                     onKeyDown={handleNav}
                   />
                 </div>
               ) : null}
               <div className="s1-dd__list">
                 {filtered.map((opt, i) => (
+                  <Fragment key={opt.value}>
+                  {opt.group && opt.group !== filtered[i - 1]?.group ? (
+                    <div className="s1-dd__group" role="presentation">
+                      {opt.group}
+                    </div>
+                  ) : null}
                   <div
-                    key={opt.value}
                     className={[
                       "s1-dd__option",
                       opt.value === value ? "is-selected" : "",
@@ -252,11 +274,13 @@ export function Dropdown({
                       .filter(Boolean)
                       .join(" ")}
                     role="option"
+                    data-value={opt.value}
                     aria-selected={opt.value === value}
                     aria-disabled={opt.disabled}
                     onClick={() => pick(opt)}
                     onMouseEnter={() => !opt.disabled && setHighlighted(i)}
                   >
+                    {opt.leading ? <span className="s1-dd__leading" aria-hidden>{opt.leading}</span> : null}
                     <span className="s1-dd__opt-body">
                       <span className="s1-dd__opt-primary">{opt.label}</span>
                       {opt.description ? (
@@ -267,6 +291,7 @@ export function Dropdown({
                       <IconCheck size={16} className="s1-dd__check" aria-hidden />
                     ) : null}
                   </div>
+                  </Fragment>
                 ))}
                 {filtered.length === 0 ? (
                   <div className="s1-dd__empty">No matches</div>

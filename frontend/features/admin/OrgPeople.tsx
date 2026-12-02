@@ -12,6 +12,7 @@ import {
   type UserRole,
 } from "./orgApi";
 import { StatusBadge } from "./StatusBadge";
+import { Dropdown } from "../s1/components/Dropdown";
 import styles from "./admin.module.css";
 
 /** "12 Nov 2026", the same on every machine. */
@@ -118,7 +119,7 @@ export function OrgPeople({ orgId, onChanged }: { orgId: string; onChanged?: () 
                             <span className={styles.rowLinks}>
                               <button
                                 type="button"
-                                className={styles.textButton}
+                                className="s1-linklike"
                                 aria-label={`Resend invite to ${p.email}`}
                                 onClick={() => void act(() => resendInvite(orgId, p.id), `Invite sent again to ${p.email}.`)}
                               >
@@ -126,7 +127,7 @@ export function OrgPeople({ orgId, onChanged }: { orgId: string; onChanged?: () 
                               </button>
                               <button
                                 type="button"
-                                className={`${styles.textButton} ${styles.textDanger}`}
+                                className="s1-linklike s1-linklike--danger"
                                 aria-label={`Cancel invite for ${p.email}`}
                                 onClick={() => {
                                   if (window.confirm(`Cancel the invitation for ${p.email}?`))
@@ -212,7 +213,7 @@ function InviteSomeone({ orgId, onInvited }: { orgId: string; onInvited: () => v
         </label>
         <input
           id="invite-email"
-          className={styles.input}
+          className="s1-input"
           type="email"
           value={email}
           onChange={(e) => setEmail(e.target.value)}
@@ -223,31 +224,31 @@ function InviteSomeone({ orgId, onInvited }: { orgId: string; onInvited: () => v
           <label className={styles.label} htmlFor="invite-first">
             First name
           </label>
-          <input id="invite-first" className={styles.input} value={first} onChange={(e) => setFirst(e.target.value)} />
+          <input id="invite-first" className="s1-input" value={first} onChange={(e) => setFirst(e.target.value)} />
         </div>
         <div className={styles.field} style={{ flex: 1 }}>
           <label className={styles.label} htmlFor="invite-last">
             Last name
           </label>
-          <input id="invite-last" className={styles.input} value={last} onChange={(e) => setLast(e.target.value)} />
+          <input id="invite-last" className="s1-input" value={last} onChange={(e) => setLast(e.target.value)} />
         </div>
       </div>
       <div className={styles.field}>
-        <label className={styles.label} htmlFor="invite-role">
+        <span className={styles.label} id="invite-role-label">
           Role
-        </label>
-        <select
-          id="invite-role"
-          className={styles.select}
-          value={role}
-          onChange={(e) => setRole(e.target.value as UserRole)}
-        >
-          <option value="org_member">Member</option>
-          <option value="org_admin">Org admin</option>
-        </select>
+        </span>
+        <Dropdown
+            labelId="invite-role-label"
+            value={role}
+            onChange={(v) => setRole(v as UserRole)}
+            options={[
+              { value: "org_member", label: "Member" },
+              { value: "org_admin", label: "Org admin" },
+            ]}
+          />
       </div>
       <div className={styles.actions}>
-        <button type="submit" className={styles.button} disabled={submitting}>
+        <button type="submit" className="s1-button s1-button--pri" disabled={submitting}>
           {submitting ? "Sending…" : "Send invite"}
         </button>
       </div>

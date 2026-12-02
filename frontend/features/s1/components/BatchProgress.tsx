@@ -1,7 +1,6 @@
 import type { BatchDocument, BatchDocumentStatus, BatchView } from "../api/documentBatches";
 import { plainBatchHalt, resolveCanonicalTypeDisplayName } from "../adapters/evidenceAdapter";
 import type { EvidenceItem } from "../types";
-import { BreakableName } from "./BreakableName";
 
 /** Words for each status, and the state colour that goes with the word (never colour alone). */
 export const BATCH_STATUS: Record<BatchDocumentStatus, { label: string; role: string }> = {
@@ -13,6 +12,15 @@ export const BATCH_STATUS: Record<BatchDocumentStatus, { label: string; role: st
   not_started: { label: "Not started", role: "open" },
 };
 
+/** A document as the app holds it (no batch row): the batch word for how its reading stands. One mapping, so the
+ *  upload dialog's file list says what the batch list and the Uploads header say. */
+export function batchStatusForItem(item: Pick<EvidenceItem, "processingState">): { label: string; role: string } {
+  if (item.processingState === "blocked") return BATCH_STATUS.failed;
+  if (item.processingState === "extracted") return BATCH_STATUS.done;
+  if (item.processingState === "typed" || item.processingState === "ingested") return BATCH_STATUS.reading;
+  return BATCH_STATUS.queued;
+}
+
 /** What the row says. A document read in part that gave no values at all was not read. */
 export function batchStatusFor(item: Pick<BatchDocument, "status" | "records_found">): { label: string; role: string } {
   if (item.status === "partial" && item.records_found === 0) return { label: "Not read", role: "open" };
@@ -20,6 +28,23 @@ export function batchStatusFor(item: Pick<BatchDocument, "status" | "records_fou
 }
 
 const ORDER: BatchDocumentStatus[] = ["queued", "reading", "done", "partial", "failed", "not_started"];
+
+/** How many rows show each word, in the list's order. One count for the list's total line and the Uploads header, so
+ *  both use the same words. "Partly read" counts only documents that gave some values; the rest say "Not read". */
+export function batchTotals(batch: Pick<BatchView, "items">): { label: string; role: string; count: number }[] {
+  const counts = new Map<string, { role: string; count: number }>();
+  for (const item of batch.items) {
+    const { label, role } = batchStatusFor(item);
+    counts.set(label, { role, count: (counts.get(label)?.count ?? 0) + 1 });
+  }
+  return [...ORDER.map((status) => BATCH_STATUS[status].label), "Not read"].flatMap((label) => {
+    const found = counts.get(label);
+    return found ? [{ label, ...found }] : [];
+  });
+}
+
+/** The words a finished document can show (what the Uploads header counts). */
+export const FINISHED_LABELS = [BATCH_STATUS.done.label, BATCH_STATUS.partial.label, "Not read", BATCH_STATUS.failed.label];
 
 /** What a large PDF's reading has got through; nothing for a document read whole. */
 function progressText(item: BatchDocument): string | null {
@@ -60,15 +85,7 @@ export function BatchProgress({
   items?: EvidenceItem[];
 }) {
   const halts = new Map(items.map((i) => [i.documentId, i.haltReason]));
-  // Totals follow the row labels, so "Partly read" counts only documents that gave some values.
-  const counts = new Map<string, number>();
-  for (const item of batch.items) {
-    const label = batchStatusFor(item).label;
-    counts.set(label, (counts.get(label) ?? 0) + 1);
-  }
-  const totals = [...ORDER.map((status) => BATCH_STATUS[status].label), "Not read"].filter(
-    (label) => (counts.get(label) ?? 0) > 0
-  );
+  const totals = batchTotals(batch);
   return (
     <div className="s1-batch" aria-live="polite" role="table">
       <div role="row" className="s1-sr-only">
@@ -100,13 +117,15 @@ export function BatchProgress({
                 <button
                   className="s1-linklike s1-batch__name"
                   type="button"
+                  title={item.file_name}
                   onClick={() => onOpenDocument(item.document_id)}
                 >
-                  <BreakableName name={item.file_name} />
+                  {item.file_name}
                 </button>
               ) : (
-                <span className="s1-batch__name">
-                  <BreakableName name={item.file_name} />
+                // One line, cut with an ellipsis; the full name is the tooltip (no break points, so it never wraps).
+                <span className="s1-batch__name" title={item.file_name}>
+                  {item.file_name}
                 </span>
               )}
               {type || progress ? (
@@ -121,22 +140,23 @@ export function BatchProgress({
                   {note}
                 </span>
               ) : null}
+              {/* Under the name, not beside it: the name keeps the flexible column while the file is read. */}
+              {item.status === "reading" ? (
+                <span className="s1-batch__mini" aria-hidden="true">
+                  <span className="s1-batch__mini-fill" style={{ width: `${pct ?? 0}%` }} />
+                </span>
+              ) : null}
             </span>
             <span className="s1-batch__records" aria-label={`${recordsDisplay} records`}>
               {recordsDisplay}
             </span>
-            {item.status === "reading" ? (
-              <span className="s1-batch__mini" aria-hidden="true">
-                <span className="s1-batch__mini-fill" style={{ width: `${pct ?? 0}%` }} />
-              </span>
-            ) : null}
             <span className={`s1-state s1-state--${status.role}`}>{status.label}</span>
           </div>
         );
       })}
       {totals.length > 0 ? (
-        <div className="s1-batch__totals">
-          {totals.map((label) => `${counts.get(label)} ${label.toLowerCase()}`).join(" · ")}
+        <div>
+          {totals.map((t) => `${t.count} ${t.label.toLowerCase()}`).join(" · ")}
         </div>
       ) : null}
     </div>

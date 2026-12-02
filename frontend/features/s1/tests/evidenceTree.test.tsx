@@ -27,6 +27,7 @@ import { resultsViewForLine, scheduleViewForLine } from "../pages/lineLinks";
 import { engagementConfig } from "../fixtures/engagementConfig";
 import { manufacturerEvidence } from "../fixtures/evidence/manufacturerEvidence";
 import type { EngagementConfig } from "../types";
+import { choose as pickOption, optionsOf } from "./dropdown";
 
 const ENG = "eng-1";
 const TREE_PATH = `/engagements/${ENG}/evidence-tree`;
@@ -267,12 +268,58 @@ describe("the Evidence tree", () => {
     fireEvent.click(within(row).getByRole("button", { name: "Actions for feb.pdf" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: "Move to…" }));
     const dialog = screen.getByRole("dialog", { name: "Move to…" });
-    fireEvent.change(within(dialog).getByLabelText("Move to"), { target: { value: PLANT.key } });
+    pickOption(within(dialog).getByLabelText("Move to"), PLANT.key);
     fireEvent.click(within(dialog).getByRole("button", { name: "Move" }));
     expect(screen.getByRole("alert")).toHaveTextContent("4 values move from Natural gas · Kent to Natural gas · Plant 2. Both lines' calculations change.");
     expect(onMovePlacement).not.toHaveBeenCalled();
     fireEvent.click(within(dialog).getByRole("button", { name: "Confirm move" }));
     await waitFor(() => expect(onMovePlacement).toHaveBeenCalledWith("feb", { from: KENT.key, to: PLANT.key }));
+  });
+
+  it("shows the server's General folders: their label, the no-calculation hint, and moves into one by its key (S-03)", async () => {
+    const withGeneral = structuredClone(TREE);
+    const [s1, s2] = withGeneral.blocks.supporting.scopes;
+    s1.categories[0].general = { key: "stationary:general", label: "Other stationary", kind: "general", feedsCalculation: false, counts: counts(0, 0, 0), documents: [] };
+    s2.categories[0].general = { key: "purchased_energy:general", label: "General", kind: "general", feedsCalculation: true, counts: counts(0, 0, 0), documents: [] };
+    mocks.byPath = { [TREE_PATH]: withGeneral };
+    const onMovePlacement = vi.fn().mockResolvedValue(undefined);
+    render(<Harness onMovePlacement={onMovePlacement} />);
+    await expandAll();
+    const stationary = screen.getByText("Other stationary").closest(".s1-et-head") as HTMLElement;
+    expect(within(stationary).getByText("Doesn't feed the calculation")).toBeInTheDocument();
+    const purchased = screen.getAllByText("General").map((el) => el.closest(".s1-et-head") as HTMLElement).find(Boolean)!;
+    expect(within(purchased).queryByText("Doesn't feed the calculation")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Actions for scan-001.pdf" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Move to…" }));
+    const dialog = screen.getByRole("dialog", { name: "Move to…" });
+    expect(optionsOf(within(dialog).getByLabelText("Move to"))).toContainEqual(expect.objectContaining({ value: "stationary:general", label: "Scope 1 › Stationary combustion › Other stationary" }));
+    pickOption(within(dialog).getByLabelText("Move to"), "stationary:general");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Move" }));
+    await waitFor(() => expect(onMovePlacement).toHaveBeenCalledWith("scan", { from: "block:unassigned", to: "stationary:general" }));
+  });
+
+  it("says a locked category is not in scope: no counts, no bar, no 0%, no review on its lines (S-04)", async () => {
+    const locked = structuredClone(TREE);
+    locked.blocks.supporting.scopes[0].categories[0].locked = true;
+    mocks.byPath = { [TREE_PATH]: locked };
+    render(<Harness />);
+    await expandAll();
+    const head = screen.getByText("Stationary combustion").closest(".s1-et-head") as HTMLElement;
+    expect(within(head).getByText("Not in scope for this engagement")).toBeInTheDocument();
+    expect(within(head).queryByText(/% accepted/)).toBeNull();
+    expect(within(head).queryByText(/documents?$/)).toBeNull();
+    // Under it, its fuel and lines show no count, bar or % (the category's row says it), and no review.
+    const fuel = screen.getByText("Natural gas").closest(".s1-et-head") as HTMLElement;
+    expect(within(fuel).queryByText(/% accepted/)).toBeNull();
+    expect(within(fuel).queryByText(/documents?$/)).toBeNull();
+    const kent = screen.getAllByText(KENT.label).map((el) => el.closest(".s1-et-head")).find(Boolean) as HTMLElement;
+    expect(within(kent).queryByText(/documents?$/)).toBeNull();
+    expect(kent.querySelector(".s1-et-bar-track")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Open data point review for Natural gas/ })).toBeNull();
+    // A category in scope is as before.
+    const purchased = screen.getByText("Purchased energy").closest(".s1-et-head") as HTMLElement;
+    expect(within(purchased).getByText(/% accepted/)).toBeInTheDocument();
   });
 
   it("moves between blocks without asking", async () => {
@@ -282,7 +329,7 @@ describe("the Evidence tree", () => {
     fireEvent.click(screen.getByRole("button", { name: "Actions for scan-001.pdf" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: "Move to…" }));
     const dialog = screen.getByRole("dialog", { name: "Move to…" });
-    fireEvent.change(within(dialog).getByLabelText("Move to"), { target: { value: "supporting:unassigned" } });
+    pickOption(within(dialog).getByLabelText("Move to"), "supporting:unassigned");
     fireEvent.click(within(dialog).getByRole("button", { name: "Move" }));
     await waitFor(() => expect(onMovePlacement).toHaveBeenCalledWith("scan", { from: "block:unassigned", to: "supporting:unassigned" }));
   });
@@ -293,7 +340,7 @@ describe("the Evidence tree", () => {
     await expandAll();
     fireEvent.click(screen.getByRole("button", { name: "New calculation line in Natural gas" }));
     const dialog = screen.getByRole("dialog", { name: "New calculation line in Natural gas" });
-    fireEvent.change(within(dialog).getByLabelText("Facility"), { target: { value: "FAC-NW03" } });
+    pickOption(within(dialog).getByLabelText("Facility"), "FAC-NW03");
     fireEvent.click(within(dialog).getByRole("button", { name: "Add line" }));
     await waitFor(() =>
       expect(onCreateLine).toHaveBeenCalledWith({
@@ -308,7 +355,7 @@ describe("the Evidence tree", () => {
     await expandAll();
     fireEvent.click(screen.getByRole("button", { name: "New calculation line in Natural gas" }));
     const dialog = screen.getByRole("dialog", { name: "New calculation line in Natural gas" });
-    fireEvent.change(within(dialog).getByLabelText("Facility"), { target: { value: "FAC-NW03" } });
+    pickOption(within(dialog).getByLabelText("Facility"), "FAC-NW03");
     fireEvent.click(within(dialog).getByRole("button", { name: "Add line" }));
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("The system already creates this line.");
   });
@@ -418,7 +465,7 @@ describe("the Evidence tree", () => {
     expect(dialog.textContent).not.toContain(DEAD);
     // Where it sits now is not offered as a destination.
     expect(within(dialog).queryByRole("option", { name: "Unassigned supporting evidence" })).toBeNull();
-    fireEvent.change(within(dialog).getByLabelText("Move to"), { target: { value: KENT.key } });
+    pickOption(within(dialog).getByLabelText("Move to"), KENT.key);
     fireEvent.click(within(dialog).getByRole("button", { name: "Move" }));
     expect(screen.getByRole("alert")).toHaveTextContent("4 values move to Natural gas · Kent. Its calculation changes.");
     fireEvent.click(within(dialog).getByRole("button", { name: "Confirm move" }));
@@ -439,7 +486,7 @@ describe("the Evidence tree", () => {
     fireEvent.click(screen.getByRole("button", { name: "New fuel" }));
     const dialog = screen.getByRole("dialog", { name: "New fuel" });
     fireEvent.change(within(dialog).getByLabelText("Fuel name"), { target: { value: "Biodiesel" } });
-    fireEvent.change(within(dialog).getByLabelText("Vehicle group"), { target: { value: "vg-fleet-a" } });
+    pickOption(within(dialog).getByLabelText("Vehicle group"), "vg-fleet-a");
     fireEvent.click(within(dialog).getByRole("button", { name: "Add fuel" }));
     await waitFor(() =>
       expect(onCreateLine).toHaveBeenCalledWith({
@@ -754,7 +801,7 @@ describe("the move confirm says what changes", () => {
     fireEvent.click(await screen.findByRole("menuitem", { name: "Move to…" }));
     return screen.getByRole("dialog", { name: "Move to…" });
   }
-  const choose = (dialog: HTMLElement, to: string) => fireEvent.change(within(dialog).getByLabelText("Move to"), { target: { value: to } });
+  const choose = (dialog: HTMLElement, to: string) => pickOption(within(dialog).getByLabelText("Move to"), to);
 
   it("counts one value in the singular and names the one line that changes", async () => {
     const one: TreeData = JSON.parse(JSON.stringify(TREE));
@@ -942,7 +989,7 @@ describe("the move confirm says what changes", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Move" }));
     expect(screen.getByRole("alert")).toHaveTextContent("4 values move from Natural gas · Kent to Natural gas · Plant 2.");
     // The line it is already on is not offered, so a document is never put twice on one line.
-    const options = Array.from((within(dialog).getByLabelText("Move to") as HTMLSelectElement).options).map((o) => o.value);
+    const options = optionsOf(within(dialog).getByLabelText("Move to")).map((o) => o.value);
     expect(options).not.toContain(KENT.key);
   });
 
@@ -1847,14 +1894,14 @@ describe("Block 1 folders", () => {
     fireEvent.click(screen.getByRole("button", { name: "Actions for Facility list.xlsx" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: "Move to folder…" }));
     let dialog = screen.getByRole("dialog");
-    fireEvent.change(within(dialog).getByLabelText("Folder"), { target: { value: "fld-2" } });
+    pickOption(within(dialog).getByLabelText("Folder"), "fld-2");
     fireEvent.click(within(dialog).getByRole("button", { name: "Move" }));
     await waitFor(() => expect(props.onSetDocumentFolder).toHaveBeenCalledWith("loose", "fld-2"));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     fireEvent.click(screen.getByRole("button", { name: "Actions for GHG workbook.xlsx" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: "Move to folder…" }));
     dialog = screen.getByRole("dialog");
-    fireEvent.change(within(dialog).getByLabelText("Folder"), { target: { value: "" } });
+    pickOption(within(dialog).getByLabelText("Folder"), "");
     fireEvent.click(within(dialog).getByRole("button", { name: "Move" }));
     await waitFor(() => expect(props.onSetDocumentFolder).toHaveBeenCalledWith("workbook", null));
   });

@@ -37,6 +37,7 @@ from backend.app.reference.emission_factor_loader import (
     DEFAULT_SOURCE_ID, EmissionFactorNotFoundError, EmissionFactorReference, emission_factor_source,
 )
 from backend.app.services import calculation_lines as cl
+from backend.app.services import category_lock
 from backend.app.services import ef_source
 from backend.app.services import emissions_calculator as calc
 from backend.app.services.calc_trace import (
@@ -928,7 +929,7 @@ def file_records(ref: EmissionFactorReference, records: list[ReviewedRecord], in
         by_document.setdefault(record.document_id, []).append(record)
     filed = cl.file_documents(
         ((doc, recs[0].canonical_type_id, [placements[id(r)] for r in recs]) for doc, recs in by_document.items()),
-        decisions, set(known))
+        decisions, set(known), category_lock.locked_set(settings))
     slot_of: dict[int, cl.Slot] = {}
     for doc, slots in filed.items():
         for slot in slots:
@@ -972,7 +973,8 @@ def build(ref: EmissionFactorReference, ledger: Ledger, records: list[ReviewedRe
     def reason_for(c: Contribution, slot: cl.Slot, line: cl.CalculationLine | None) -> str:
         if "unknown_line" in slot.flags:
             return "unknown_line"
-        if line is not None or slot.target in cl.FIXED_TARGETS and slot.target != cl.SUPPORTING_UNASSIGNED:
+        by_system = cl.PLACED_BY_CATEGORY in slot.flags  # BE-15h: in General because no line fits: say why, not "moved"
+        if line is not None or slot.target in cl.FIXED_TARGETS and slot.target != cl.SUPPORTING_UNASSIGNED and not by_system:
             return "moved_to_another_place"
         place = placements[id(c.record)]
         if c.family == "mobile" and place.level2_label:

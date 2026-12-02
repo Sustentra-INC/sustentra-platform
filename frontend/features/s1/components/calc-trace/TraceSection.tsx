@@ -70,7 +70,7 @@ export function TraceSection({
         {notice ? (
           <p className={notice.kind === "conflict" ? "s1-cp-note" : "s1-cp-error"} role={notice.kind === "conflict" ? "status" : "alert"}>
             {notice.text}{" "}
-            <button type="button" className="s1-mr-link" onClick={clearNotice}>
+            <button type="button" className="s1-linklike" onClick={clearNotice}>
               Dismiss
             </button>
           </p>

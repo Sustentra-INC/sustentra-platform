@@ -1,28 +1,42 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 
 import { isEmail } from "../../admin/emails";
 import type { OrgMember } from "../../admin/orgApi";
+import type { TeamMember } from "../types";
+import { Dropdown, type DropdownOption } from "./Dropdown";
 
-/** The company's people, for picking the engagement team (backend mode). */
+/** The company's people, for picking the engagement team (GET /orgs/{org_id}/members). */
 export interface TeamDirectory {
   orgName: string;
   members: OrgMember[];
+  /** Why the directory couldn't be read, or null. Setup then adds members by typing, as before. */
+  error?: string | null;
+  /** Asks the server again with `q` (name or email). */
+  search?: (query: string) => void;
   /** Only org admins can invite. Others are told to ask one. */
   canInvite: boolean;
   /** Sends the invitation email (the same one as Org admin › People). Rejects with a readable message. */
   invite: (email: string) => Promise<void>;
 }
 
-export interface PickedMember {
-  name: string;
-  login: string;
+const INVITE = "invite:";
+
+/** A directory entry as a new team row: the name and email from the directory; the server derives the initials. An
+ *  invited person has no active account yet, so no `userId` (the API takes only an active user's). */
+export function memberFromDirectory(member: OrgMember): TeamMember {
+  return {
+    name: member.name || member.email,
+    login: member.email,
+    email: member.email,
+    ...(member.status === "active" ? { userId: member.id } : {}),
+  };
 }
 
-/** Search the org's members; pick one to add to the team. An address that is not a member yet offers
- *  "Invite <email> to <Company>": it sends the invitation and adds them to the team, marked Invited until they accept.
- *  Nobody is created silently. */
+/** "Add member": the shared Dropdown, searching the company's people. An address that is not a member yet offers
+ *  "Invite <email> to <Company>": it sends the invitation and adds them to the team, marked Invited until they
+ *  accept. Nobody is created silently. */
 export function TeamMemberPicker({
   directory,
   taken,
@@ -31,36 +45,31 @@ export function TeamMemberPicker({
   directory: TeamDirectory;
   /** Logins already on the team. */
   taken: string[];
-  onPick: (member: PickedMember) => void;
+  onPick: (member: TeamMember) => void;
 }) {
+  const labelId = useId();
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const q = query.trim().toLowerCase();
   const onTeam = new Set(taken.map((t) => t.toLowerCase()));
-  const matches = q
-    ? directory.members
-        .filter((m) => !onTeam.has(m.email.toLowerCase()) && (m.email.toLowerCase().includes(q) || m.name.toLowerCase().includes(q)))
-        .slice(0, 8)
-    : [];
-  const looksLikeEmail = isEmail(q);
+  const people = directory.members.filter((m) => !onTeam.has(m.email.toLowerCase()));
   const isMember = directory.members.some((m) => m.email.toLowerCase() === q);
-  const offerInvite = looksLikeEmail && !isMember && !onTeam.has(q);
+  const offerInvite = isEmail(q) && !isMember && !onTeam.has(q);
+  const company = directory.orgName || "your company";
 
-  function pick(member: OrgMember) {
-    onPick({ name: member.name || member.email, login: member.email });
-    setQuery("");
-    setError(null);
-  }
+  const options: DropdownOption[] = [
+    ...people.map((m) => ({ value: m.id, label: m.name || m.email, description: `${m.email}${m.status === "invited" ? " · invited" : ""}` })),
+    ...(offerInvite && directory.canInvite ? [{ value: `${INVITE}${q}`, label: `Invite ${q} to ${company}` }] : []),
+  ];
 
-  async function invite() {
+  async function invite(email: string) {
     setBusy(true);
     setError(null);
     try {
-      await directory.invite(q);
-      onPick({ name: q, login: q });
-      setQuery("");
+      await directory.invite(email);
+      onPick({ name: email, login: email, email });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not send the invitation.");
     } finally {
@@ -70,37 +79,31 @@ export function TeamMemberPicker({
 
   return (
     <div className="s1-team-picker">
-      <input
-        aria-label="Add a team member"
-        placeholder={`Search ${directory.orgName || "your company"}'s people or type an email`}
-        value={query}
-        onChange={(e) => setQuery(e.target.value)}
+      <span id={labelId} className="s1-sr-only">Add a team member</span>
+      <Dropdown
+        value=""
+        options={options}
+        placeholder={`Add member from ${company}`}
+        labelId={labelId}
+        searchable
+        disabled={busy}
+        onSearch={(text) => {
+          setQuery(text);
+          directory.search?.(text);
+        }}
+        onChange={(value) => {
+          setError(null);
+          if (value.startsWith(INVITE)) {
+            void invite(value.slice(INVITE.length));
+            return;
+          }
+          const member = directory.members.find((m) => m.id === value);
+          if (member) onPick(memberFromDirectory(member));
+        }}
       />
-      {matches.length > 0 ? (
-        <ul className="s1-team-picker__list" aria-label="Matching people">
-          {matches.map((m) => (
-            <li key={m.id}>
-              <button type="button" className="s1-linklike" onClick={() => pick(m)}>
-                {m.name || m.email}
-                <span className="s1-muted">
-                  {" "}
-                  · {m.email}
-                  {m.status === "invited" ? " · invited" : ""}
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      ) : null}
-      {offerInvite && directory.canInvite ? (
-        <button type="button" className="s1-setup-add" disabled={busy} onClick={invite}>
-          Invite {q} to {directory.orgName || "your company"}
-        </button>
-      ) : null}
       {offerInvite && !directory.canInvite ? (
-        <p className="s1-muted">{q} is not in {directory.orgName || "your company"} yet. Ask an org admin to add them.</p>
+        <p className="s1-muted">{q} is not in {company} yet. Ask an org admin to add them.</p>
       ) : null}
-      {q && matches.length === 0 && !offerInvite ? <p className="s1-muted">No one matches. Type a full email to invite.</p> : null}
       {error ? <p role="alert" className="s1-muted">{error}</p> : null}
     </div>
   );

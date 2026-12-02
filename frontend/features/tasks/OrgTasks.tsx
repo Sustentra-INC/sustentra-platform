@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
+import { Dropdown } from "../s1/components/Dropdown";
 import styles from "../admin/admin.module.css";
 import { listOrgUsers, type OrgUser } from "../admin/orgApi";
 import { listEngagements, type BackendEngagement } from "../s1/api/engagements";
@@ -75,68 +76,64 @@ export function OrgTasks({ orgId, slug }: { orgId: string; slug: string }) {
       </div>
 
       <div className={styles.toolbar}>
-        <button
-          type="button"
-          className={`${styles.button} ${tab === "tasks" ? "" : styles.ghost}`}
-          aria-pressed={tab === "tasks"}
-          onClick={() => setTab("tasks")}
-        >
-          Tasks
-        </button>
-        <button
-          type="button"
-          className={`${styles.button} ${tab === "notifications" ? "" : styles.ghost}`}
-          aria-pressed={tab === "notifications"}
-          onClick={() => setTab("notifications")}
-        >
-          Notifications
-        </button>
+        <div className="s1-ws-factabs s1-ws-factabs--seg">
+          <button
+            type="button"
+            className={`s1-ws-factab${tab === "tasks" ? " is-on" : ""}`}
+            aria-pressed={tab === "tasks"}
+            onClick={() => setTab("tasks")}
+          >
+            Tasks
+          </button>
+          <button
+            type="button"
+            className={`s1-ws-factab${tab === "notifications" ? " is-on" : ""}`}
+            aria-pressed={tab === "notifications"}
+            onClick={() => setTab("notifications")}
+          >
+            Notifications
+          </button>
+        </div>
       </div>
 
       <div className={styles.toolbar}>
-        <select className={styles.select} value={person} onChange={(e) => setPerson(e.target.value)} aria-label="Person">
-          <option value="">Everyone</option>
-          {people.map((user) => (
-            <option key={user.id} value={user.id}>
-              {personName(user)}
-            </option>
-          ))}
-        </select>
+        <Dropdown
+          value={person}
+          onChange={setPerson}
+          ariaLabel="Person"
+          options={[{ value: "", label: "Everyone" }, ...people.map((user) => ({ value: user.id, label: personName(user) }))]}
+        />
         {tab === "tasks" ? (
           <>
-            <select
-              className={styles.select}
+            <Dropdown
               value={personRole}
-              onChange={(e) => setPersonRole(e.target.value as PersonRole)}
-              aria-label="Person is the"
-            >
-              <option value="assignee">Assigned to them</option>
-              <option value="requester">Requested by them</option>
-            </select>
-            <select
-              className={styles.select}
+              onChange={(v) => setPersonRole(v as PersonRole)}
+              ariaLabel="Person is the"
+              options={[
+                { value: "assignee", label: "Assigned to them" },
+                { value: "requester", label: "Requested by them" },
+              ]}
+            />
+            <Dropdown
               value={status}
-              onChange={(e) => setStatus(e.target.value as TaskStatus | "")}
-              aria-label="Status"
-            >
-              <option value="">Any status</option>
-              <option value="open">Open</option>
-              <option value="done">Done</option>
-              <option value="cancelled">Cancelled</option>
-            </select>
-            <select
-              className={styles.select}
+              onChange={(v) => setStatus(v as TaskStatus | "")}
+              ariaLabel="Status"
+              options={[
+                { value: "", label: "Any status" },
+                { value: "open", label: "Open" },
+                { value: "done", label: "Done" },
+                { value: "cancelled", label: "Cancelled" },
+              ]}
+            />
+            <Dropdown
               value={engagementId}
-              onChange={(e) => setEngagementId(e.target.value)}
-              aria-label="Engagement"
-            >
-              <option value="">All engagements</option>
-              {engagements.map((e) => (
-                <option key={e.id} value={e.id}>
-                  {e.client_name ? `${e.client_name} · ${e.name}` : e.name}
-                </option>
-              ))}
-            </select>
+              onChange={setEngagementId}
+              ariaLabel="Engagement"
+              options={[
+                { value: "", label: "All engagements" },
+                ...engagements.map((e) => ({ value: e.id, label: e.client_name ? `${e.client_name} · ${e.name}` : e.name })),
+              ]}
+            />
           </>
         ) : null}
       </div>
@@ -280,7 +277,7 @@ function TaskTable({
       </div>
       {!loading && tasks.length < total ? (
         <div className={styles.toolbar}>
-          <button type="button" className={styles.button} onClick={() => void loadMore()} disabled={loadingMore}>
+          <button type="button" className="s1-button s1-button--pri" onClick={() => void loadMore()} disabled={loadingMore}>
             {loadingMore ? "Loading…" : "Load more"}
           </button>
         </div>
@@ -378,7 +375,7 @@ function NotificationTable({ orgId, userId }: { orgId: string; userId: string })
       </div>
       {!loading && items.length < total ? (
         <div className={styles.toolbar}>
-          <button type="button" className={styles.button} onClick={() => void loadMore()} disabled={loadingMore}>
+          <button type="button" className="s1-button s1-button--pri" onClick={() => void loadMore()} disabled={loadingMore}>
             {loadingMore ? "Loading…" : "Load more"}
           </button>
         </div>

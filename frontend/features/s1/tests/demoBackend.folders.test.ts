@@ -4,7 +4,8 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { EvidenceActivityItem, EvidenceTree, FolderAnswer } from "../api/evidenceTree";
 import { ApiError } from "../../../lib/api";
 import { demoApi } from "../demo-backend";
-import { demoDecisions, setDemoEngagement } from "../demo-backend/state";
+import { demoDecisions, demoDecisionsSnapshot, setDemoDecisions, setDemoEngagement } from "../demo-backend/state";
+import { loadDemoState, saveDemoState, type DemoSnapshot } from "../utils/demoPersistence";
 import { engagementConfig } from "../fixtures/engagementConfig";
 
 const ID = engagementConfig.engagementId;
@@ -90,5 +91,31 @@ describe("demo backend: Block 1 folders", () => {
     await move(line, BLOCK_1);
     const back = (await tree()).blocks.summary.find((d) => d.document_id === doc);
     expect(back?.folder_id).toBeNull();
+  });
+});
+
+describe("demo backend: decisions survive a reload (S-15)", () => {
+  it("saves a folder move with the demo state and brings it back into a fresh backend; Reset leaves nothing", async () => {
+    const [doc] = (await tree()).blocks.summary.map((d) => d.document_id);
+    const { folder } = await demoApi<FolderAnswer>(folders, { method: "POST", body: { name: "Kept after reload" } });
+    await inFolder(ID, doc, folder!.id);
+
+    // What the app saves: the demo backend's decisions with the rest of its state.
+    saveDemoState({ documentDecisions: demoDecisionsSnapshot() } as unknown as Omit<DemoSnapshot, "version">);
+    // A reload: the backend starts empty, then takes the saved decisions back.
+    setDemoDecisions(null);
+    expect(demoDecisions().get(doc)).toBeUndefined();
+    setDemoDecisions(loadDemoState()?.documentDecisions);
+    expect(demoDecisions().get(doc)?.folderId).toBe(folder!.id);
+
+    // A folder made after the reload gets an id of its own, not one the saved folders already use.
+    const after = await demoApi<FolderAnswer>(folders, { method: "POST", body: { name: "Made after reload" } });
+    const ids = after.evidenceFolders.map((f) => f.id);
+    expect(new Set(ids).size).toBe(ids.length);
+
+    // Reset clears the saved state, so a reload starts with no decisions.
+    window.localStorage.clear();
+    setDemoDecisions(loadDemoState()?.documentDecisions);
+    expect(demoDecisions().size).toBe(0);
   });
 });

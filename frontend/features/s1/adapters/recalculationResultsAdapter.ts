@@ -14,6 +14,7 @@ import {
   type RollupMissing,
   type RollupSourceKey,
 } from "../api/recalculation";
+import { LOCKED_STATE, lockedCategoryNames } from "../utils/lockedCategories";
 import type {
   CalcCell,
   CalcStep,
@@ -72,6 +73,11 @@ interface Output {
   status: OutputStatus;
   unit: string | null;
   unitHint: string | null;
+  /** Not in scope for this engagement: no figures. */
+  locked: boolean;
+  /** The category names a partial figure leaves out because they are not in scope. */
+  excludesLocked: string[];
+  reason: string | null;
 }
 
 interface NodeValue {
@@ -79,6 +85,8 @@ interface NodeValue {
   status: NodeStatus;
   missing: RollupMissing[];
   countedAsZero: RollupMissing[];
+  locked: boolean;
+  excludesLocked: string[];
 }
 
 function outputOf(result: Recalculation, key: string): Output | null {
@@ -92,6 +100,9 @@ function outputOf(result: Recalculation, key: string): Output | null {
       status: final.status,
       unit: final.unit,
       unitHint: final.unit_hint ?? null,
+      locked: final.locked === true || final.status === "locked" || final.completeness === "locked",
+      excludesLocked: lockedCategoryNames(final.excludes_locked),
+      reason: final.reason,
     };
   }
   const c = result.comparisons.find((item) => item.key === key);
@@ -106,6 +117,9 @@ function outputOf(result: Recalculation, key: string): Output | null {
     status: c.inputs_incomplete && concluded ? "incomplete" : c.status,
     unit: c.unit,
     unitHint: null,
+    locked: false,
+    excludesLocked: [],
+    reason: null,
   };
 }
 
@@ -116,11 +130,19 @@ function categoryOf(result: Recalculation, key: CategoryKey): RecalcCategory | n
 function nodeOf(result: Recalculation, key: string, fallback: CategoryKey[]): NodeValue {
   const node = result.rollup?.nodes[key];
   if (node) {
-    return { co2e: node.co2e_t, status: node.status, missing: node.missing, countedAsZero: node.counted_as_zero ?? [] };
+    const locked = node.locked === true || node.status === "locked";
+    return {
+      co2e: locked ? null : node.co2e_t,
+      status: node.status,
+      missing: node.missing ?? [],
+      countedAsZero: node.counted_as_zero ?? [],
+      locked,
+      excludesLocked: lockedCategoryNames(node.excludes_locked),
+    };
   }
   const parts = fallback.map((k) => categoryOf(result, k)).filter((c): c is RecalcCategory => c !== null);
   const co2e = outputOf(result, key)?.recalculated ?? (parts.length ? parts.reduce((s, c) => s + c.total_co2e, 0) : null);
-  return { co2e, status: co2e === null ? "not_available" : "complete", missing: [], countedAsZero: [] };
+  return { co2e, status: co2e === null ? "not_available" : "complete", missing: [], countedAsZero: [], locked: false, excludesLocked: [] };
 }
 
 /* ------------------------------------- words -------------------------------------- */
@@ -198,6 +220,7 @@ function noEvidenceDetail(result: Recalculation, sources: RollupSourceKey[]): st
 
 /** A line's state from its node and sources; none when its numbers say it all. */
 function lineState(result: Recalculation, out: Output | null, node: NodeValue, sources: RollupSourceKey[]): ResultState | undefined {
+  if (out?.locked || node.locked) return LOCKED_STATE;
   if (out?.status === "not_in_scope") return NOT_IN_SCOPE;
   const words = listed(sources.map((s) => SOURCE_WORDS[s]));
   if (node.status === "not_available") {
@@ -217,6 +240,8 @@ function lineState(result: Recalculation, out: Output | null, node: NodeValue, s
   }
   if (node.status === "partial") {
     const open = openItems(result, sources);
+    // Partial only because a category is not in scope: the figure stands, with its note.
+    if (!open.length && !node.missing.length && node.excludesLocked.length) return undefined;
     return {
       tone: "open",
       label: open.length ? `Partial · ${open.length} open` : "Partial",
@@ -545,14 +570,16 @@ function lineOf(result: Recalculation, spec: LineSpec): ResultLine {
   const node = nodeOf(result, spec.node, spec.categories);
   const state = lineState(result, out, node, spec.sources);
   const [key] = spec.categories;
-  const facilities = key ? breakdown(result, key, spec.sources[0], spec.box === "scope1") : [];
+  const locked = Boolean(out?.locked || node.locked);
+  const facilities = key && !locked ? breakdown(result, key, spec.sources[0], spec.box === "scope1") : [];
   const reported = out ? out.reported : null;
   const activity =
     spec.box === "scope1"
       ? facilities.map((f) => f.activity).join(", ") || (NO_FUEL[spec.category as Scope1Category] ?? sentence(SOURCE_WORDS[spec.sources[0]]))
       : spec.activity;
   // Nothing reported and nothing recalculated: a greyed row with its state, nothing to open.
-  const empty = reported === null && node.co2e === null && facilities.length === 0;
+  const empty = locked || (reported === null && node.co2e === null && facilities.length === 0);
+  const excludes = out?.excludesLocked.length ? out.excludesLocked : node.excludesLocked;
   return {
     id: spec.id,
     box: spec.box,
@@ -561,11 +588,13 @@ function lineOf(result: Recalculation, spec: LineSpec): ResultLine {
     facilities: empty ? null : facilities,
     reported,
     ...(spec.output ? {} : { reportedNote: "Total only" }),
-    recomputed: node.co2e,
+    recomputed: locked ? null : node.co2e,
     ...(state ? { state } : {}),
-    // Still partial, or out of scope: shown, not compared. One rule for Results and Output; the
-    // backend never calls a partial value within tolerance, and never judges an out-of-scope one.
-    ...(out?.status === "incomplete" || out?.status === "not_in_scope" ? { inconclusive: true } : {}),
+    ...(locked ? { locked: true } : {}),
+    ...(!locked && excludes.length ? { excludesLocked: excludes } : {}),
+    // Still partial, out of scope, or a category not in this engagement: shown, not compared. One rule for Results
+    // and Output; the backend never calls a partial value within tolerance, and never judges an out-of-scope one.
+    ...(locked || out?.status === "incomplete" || out?.status === "not_in_scope" ? { inconclusive: true } : {}),
     // The backend applies no boundary share: no consolidation is shown, not an assumed 100%.
     noBoundaryShare: true,
   };
@@ -607,35 +636,46 @@ function boxTotal(result: Recalculation, spec: (typeof BOX_SPECS)[number]): Resu
   const notes = countedAsZero(node.countedAsZero);
   const reported = out?.reported ?? null;
   const open = node.missing.map((m) => m.source).filter((s): s is RollupSourceKey => s !== "biogenic_combustion");
+  const locked = Boolean(out?.locked || node.locked);
+  const excludes = out?.excludesLocked.length ? out.excludesLocked : node.excludesLocked;
   let state: ResultState | undefined;
-  if (out?.status === "not_in_scope") state = NOT_IN_SCOPE;
+  if (locked) state = LOCKED_STATE;
+  else if (out?.status === "not_in_scope") state = NOT_IN_SCOPE;
   else if (node.co2e === null || (node.co2e === 0 && spec.sources.every((s) => node.countedAsZero.some((z) => z.source === s)))) {
     state = { tone: "unverifiable", label: "No reviewed evidence", detail: "Nothing in this box is recalculated from reviewed evidence yet." };
   } else if (out?.status === "incomplete") {
     const items = openItems(result, open);
-    state = {
-      tone: "open",
-      label: "Incomplete",
-      detail:
-        `Open work on ${listed(open.map((s) => SOURCE_WORDS[s]))}, so the recalculated total is at least ` +
-        `${formatTonnes(node.co2e)} tCO₂e and is not compared yet${items.length ? `: ${items.join("; ")}` : ""}.`,
-    };
+    state = !open.length && excludes.length
+      ? {
+          tone: "open",
+          label: "Incomplete",
+          detail: "It leaves out categories not in scope for this engagement, so it is not compared.",
+        }
+      : {
+          tone: "open",
+          label: "Incomplete",
+          detail:
+            `Open work on ${listed(open.map((s) => SOURCE_WORDS[s]))}, so the recalculated total is at least ` +
+            `${formatTonnes(node.co2e)} tCO₂e and is not compared yet${items.length ? `: ${items.join("; ")}` : ""}.`,
+        };
   } else if (reported === null) {
     state = {
       tone: "unverifiable",
       label: "Reported total not entered",
       detail: "Enter the client's reported total under Recalculation inputs to compare it.",
     };
-  } else if (node.status === "partial") {
+  } else if (node.status === "partial" && open.length) {
     notes.unshift(`Partial: at least ${formatTonnes(node.co2e)} tCO₂e while ${listed(open.map((s) => SOURCE_WORDS[s]))} ${open.length === 1 ? "is" : "are"} open.`);
   }
   return {
     reported,
-    recomputed: node.co2e,
+    recomputed: locked ? null : node.co2e,
     // Red only where the backend finds the difference beyond tolerance (a reported 0 included).
     material: out?.status === "exceeds_tolerance",
     ...(state ? { state } : {}),
-    ...(notes.length ? { notes } : {}),
+    ...(!locked && notes.length ? { notes } : {}),
+    ...(!locked && excludes.length ? { excludesLocked: excludes } : {}),
+    ...(locked ? { locked: true } : {}),
   };
 }
 
@@ -651,20 +691,22 @@ function biogenic(result: Recalculation): { line: ResultLine; total: ResultBoxTo
   const out = outputOf(result, "biogenic_co2");
   const node = nodeOf(result, "biogenic_co2", []);
   const reported = out?.reported ?? null;
-  const state = out?.status === "not_in_scope" ? NOT_IN_SCOPE : node.co2e === null ? BIOGENIC_STATE : undefined;
+  const locked = Boolean(out?.locked || node.locked);
+  const state = locked ? LOCKED_STATE : out?.status === "not_in_scope" ? NOT_IN_SCOPE : node.co2e === null ? BIOGENIC_STATE : undefined;
   return {
     line: {
       id: "bio-direct",
       box: "biogenic",
       activity: "Direct",
-      facilities: reported === null && node.co2e === null ? null : [],
+      facilities: locked || (reported === null && node.co2e === null) ? null : [],
       reported,
-      recomputed: node.co2e,
+      recomputed: locked ? null : node.co2e,
       ...(state ? { state } : {}),
-      ...(out?.status === "incomplete" || out?.status === "not_in_scope" ? { inconclusive: true } : {}),
+      ...(locked ? { locked: true } : {}),
+      ...(locked || out?.status === "incomplete" || out?.status === "not_in_scope" ? { inconclusive: true } : {}),
       noBoundaryShare: true,
     },
-    total: { reported, recomputed: node.co2e, ...(state ? { state } : {}) },
+    total: { reported, recomputed: locked ? null : node.co2e, ...(state ? { state } : {}) },
   };
 }
 
@@ -681,6 +723,7 @@ const GAS_GROUP: Record<string, string> = {
 };
 
 function gasState(out: Output, tolerance: number): ResultState | undefined {
+  if (out.locked) return LOCKED_STATE;
   switch (out.status) {
     case "within_tolerance":
       return { tone: "resolved", label: `Within ±${tolerance}%` };
@@ -715,7 +758,9 @@ function gasRows(result: Recalculation): GasResultRow[] {
     const out = match ? outputOf(result, key) : null;
     if (!match || !out) return [];
     const node = result.rollup?.final_outputs.find((o) => o.key === key)?.node;
-    const partial = node !== undefined && result.rollup?.nodes[node]?.status === "partial";
+    // Partial only because a category is not in scope: no "Partial" word, the note says it.
+    const rolled = node !== undefined ? result.rollup?.nodes[node] : undefined;
+    const partial = rolled?.status === "partial" && !(rolled.excludes_locked?.length && !rolled.missing?.length);
     // A value with no reported figure to compare still says it is a lower bound while its sources are open.
     const state =
       gasState(out, result.tolerance_pct) ??
@@ -726,10 +771,11 @@ function gasRows(result: Recalculation): GasResultRow[] {
       gas: GAS_LABEL[match[2]],
       unit: out.unit === "t CO2e" ? "tCO₂e" : out.unit,
       reported: out.reported,
-      recomputed: out.recalculated,
-      difference: out.difference,
-      pctDifference: out.differencePct === null ? null : out.differencePct / 100,
+      recomputed: out.locked ? null : out.recalculated,
+      difference: out.locked ? null : out.difference,
+      pctDifference: out.locked || out.differencePct === null ? null : out.differencePct / 100,
       ...(state ? { state } : {}),
+      ...(!out.locked && out.excludesLocked.length ? { excludesLocked: out.excludesLocked } : {}),
     }];
   });
 }
@@ -744,7 +790,17 @@ function inventoryTotal(result: Recalculation, basis: "location" | "market"): In
     ? parts.reduce((sum, p) => sum + (p?.reported ?? 0), 0)
     : null;
   const node = result.rollup?.nodes[`inventory_${basis}_total`];
-  if (node) return { reported, recomputed: node.co2e_t, partial: node.status === "partial" };
+  if (node) {
+    const locked = node.locked === true || node.status === "locked";
+    const excludes = lockedCategoryNames(node.excludes_locked);
+    return {
+      reported,
+      recomputed: locked ? null : node.co2e_t,
+      // Open work makes it a lower bound; a category not in scope only leaves it out (the note says so).
+      partial: node.status === "partial" && !(excludes.length && !node.missing?.length),
+      ...(excludes.length ? { excludesLocked: excludes } : {}),
+    };
+  }
   const values = parts.map((p) => p?.recalculated ?? null);
   return {
     reported,
