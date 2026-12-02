@@ -79,3 +79,29 @@ def test_a_withdrawn_document_is_listed_as_withdrawn_not_superseded_and_another_
     assert next(e for e in body["set_aside"] if e["document_id"] == "D0")["reason"] == "withdrawn"
     assert line["supersededDocuments"] == []
     assert call("GET", path(engagement_id, "evidence-tree"), "b_member").status_code == 404
+
+
+def test_a_replacement_that_is_withdrawn_or_a_duplicate_leaves_the_old_document_counted(store: FakeStore) -> None:  # noqa: F811
+    engagement_id = make_engagement(store, docs=2)
+    save(engagement_id, "D0", {"relationships": [{"kind": "superseded_by", "otherDocumentId": "D1"}]})
+    save(engagement_id, "D1", {"disposition": "withdrawn"})
+    body, line = kent_line(engagement_id)
+    assert [d["document_id"] for d in line["documents"]] == ["D0"] and line["supersededDocuments"] == []
+    assert [(e["document_id"], e["reason"]) for e in body["set_aside"]] == [("D1", "withdrawn")]
+
+
+def test_a_supersede_naming_an_unknown_or_other_engagements_document_is_refused_and_stores_nothing(store: FakeStore) -> None:  # noqa: F811
+    engagement_id = make_engagement(store, docs=1)
+    other_id = make_engagement(store, docs=0)
+    store.add_document("OTHER", "CT-S1-FUELQTY", [], engagement_id=other_id, org_id=store.documents[0]["org_id"])
+    for kind in ("superseded_by", "supersedes"):
+        for target in ("NOPE", "OTHER", "", None, 7, "電気 ☃"):
+            response = call("PUT", path(engagement_id, "workpaper-items/document/D0"), "a_member",
+                            {"payload": {"documentId": "D0", "relationships": [{"kind": kind, "otherDocumentId": target}]}})
+            assert response.status_code == 422 and response.json()["detail"] == "unknown_document", (kind, target)
+    assert call("GET", path(engagement_id, "workpaper-items?kind=document"), "a_member").json()["items"] == []
+    _, line = kent_line(engagement_id)
+    assert [d["document_id"] for d in line["documents"]] == ["D0"]
+    other_org = call("PUT", path(engagement_id, "workpaper-items/document/D0"), "b_member",
+                     {"payload": {"documentId": "D0", "relationships": []}})
+    assert other_org.status_code == 404

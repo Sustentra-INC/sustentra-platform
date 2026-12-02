@@ -959,12 +959,26 @@ def _one_field(same: list[ReviewedField]) -> ReviewedField:
                          source_reference=first.source_reference, candidate_id=first.candidate_id, conflict=True)
 
 
+def _own_set_aside(decision: Any) -> str | None:
+    """``withdrawn`` or ``duplicate`` when this decision alone leaves its document out, else None."""
+
+    if not isinstance(decision, dict):
+        return None
+    rels = decision.get("relationships")
+    if decision.get("disposition") == "withdrawn":
+        return "withdrawn"
+    if any(isinstance(r, dict) and r.get("kind") == "duplicate" for r in (rels if isinstance(rels, list) else [])):
+        return "duplicate"
+    return None
+
+
 def supersede_edges(decisions: dict[str, dict[str, Any]]) -> dict[str, str]:
     """old document id -> the document that replaces it, from the reviewers' decisions.
 
     A replacement is written from either side: the newer document's decision has ``supersedes`` the old one (what
     save/replace from a request writes), or the old document's decision has ``superseded_by`` the newer one (a
-    reviewer marking it by hand). Both mean the same. A document naming itself, and a claim that would make two
+    reviewer marking it by hand). Both mean the same. A replacement that is itself withdrawn or marked a duplicate
+    replaces nothing (the old document counts again). A document naming itself, and a claim that would make two
     documents replace each other (directly or round a longer loop), are ignored, so a bad save can never put
     every document of a loop out of the totals. With two candidates the first newer id, in sorted order, is kept."""
 
@@ -979,7 +993,9 @@ def supersede_edges(decisions: dict[str, dict[str, Any]]) -> dict[str, str]:
                 pairs.add((other, str(document_id)))
             elif rel.get("kind") == "superseded_by":
                 pairs.add((str(document_id), other))
-    pairs = {(old, new) for old, new in pairs if old != new}
+    # A replacement that is itself withdrawn or marked a duplicate replaces nothing: the old document still counts.
+    pairs = {(old, new) for old, new in pairs
+             if old != new and _own_set_aside(decisions.get(new)) is None}
     successors: dict[str, set[str]] = {}
     for old, new in pairs:
         successors.setdefault(old, set()).add(new)

@@ -52,3 +52,15 @@ def test_hostile_relationships_are_ignored() -> None:
     }
     assert supersede_edges(hostile) == {"電気": "Müller ☃"}
     assert set_aside_reason(hostile, "C", superseded_ids(hostile)) is None
+
+
+def test_a_replacement_that_is_withdrawn_or_a_duplicate_replaces_nothing() -> None:
+    withdrawn = {"OLD": rel("superseded_by", "NEW"), "NEW": {"disposition": "withdrawn"}}
+    assert supersede_edges(withdrawn) == {} and superseded_ids(withdrawn) == set()
+    assert set_aside_reason(withdrawn, "OLD", superseded_ids(withdrawn)) is None  # OLD counts again
+    assert set_aside_reason(withdrawn, "NEW", superseded_ids(withdrawn)) == "withdrawn"
+    duplicate = {"NEW": {"relationships": [{"kind": "supersedes", "otherDocumentId": "OLD"},
+                                           {"kind": "duplicate", "otherDocumentId": "X"}]}}
+    assert supersede_edges(duplicate) == {}
+    live = {"NEW": rel("supersedes", "OLD"), "OLD": {"disposition": "withdrawn"}}  # the old one withdrawn: edge stays
+    assert supersede_edges(live) == {"OLD": "NEW"}
