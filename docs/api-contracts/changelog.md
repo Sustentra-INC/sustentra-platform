@@ -1,5 +1,9 @@
 # Changelog
 
+## DA-1: team-only note on a request
+
+No route is new. Additive: comment `target_type` `request` (`target_key` = the request's ask id), checked on create against this engagement's requests (`404 request_not_found`, any state; `422 invalid_target_key`). `GET …/comments/summary` includes request targets. Clients never see these notes and get `404` on every comment route (tested with a client user). Activity feed: "added a comment on a request". Migration `0052_comment_request` (the target-type CHECK; down_revision `0043_comment_calc_box`; its downgrade refuses while any `request` note exists and never deletes notes). Unblocks `EvidenceRequests.tsx:416`. See [comments-and-signoff.md](comments-and-signoff.md#comments).
+
 ## BE-15d: date missing red dot, accept-all holds undated records
 
 No route is new or renamed. Additive. `GET …/calculation-lines/{line_key}/schedule`: `rows[].date_missing` and `values[].date_missing` (bool): the record has no accepted or present service period (a rejected period counts as none; a period Sustentra's AI read and nobody has decided is awaiting, not missing). It is a red dot, not a warning: it is not in `waiting_on` or `rejected_fields`, and what counts is unchanged. `GET …/accept-all/preview` and `POST …/accept-all`: new `skipped[].reason` `date_missing` for the values of such a record (unless `include_flagged`), and a new `held` object (count by reason); `would_accept` excludes them. The user can still accept them one at a time. Nothing in the system accepts a value without a user action (regression test). See [supporting-documents.md](supporting-documents.md#get-apiv1engagementsengagement_iddocumentsdocument_idaccept-allpreview--live-on-staging). Calculation-line records get the same `date_missing` in BE-11k.

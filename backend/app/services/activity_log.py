@@ -491,7 +491,8 @@ def _comment_target(ctx: Context, meta: Mapping[str, Any]) -> str:
         return _line(ctx, key)
     if kind == "document":
         return ctx.documents.get(str(key)) or DELETED
-    return {"verification_block": "a verification block", "calc_box": "a box of a calculation line"}.get(
+    return {"verification_block": "a verification block", "calc_box": "a box of a calculation line",
+            "request": "a request"}.get(
         kind, "the engagement")
 
 
