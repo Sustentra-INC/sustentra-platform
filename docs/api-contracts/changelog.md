@@ -48,6 +48,9 @@ No route is new or renamed, and no migration. `PUT /api/v1/engagements/{id}/work
 ## DA-11: `excludes_locked_names`
 
 No route is new or renamed, and no migration. Additive. On the recalculation response, every object that carries `excludes_locked` (rollup nodes, rollup final outputs, comparisons, node terms, `scope_totals.<scope>`) also carries `excludes_locked_names`: the display labels of those categories, same order and length (`Mobile combustion`, `Purchased energy`, `Contractual instruments`, ...). `excludes_locked` is unchanged. Absent when `excludes_locked` is. See [locked-categories.md](locked-categories.md).
+## DA-9: 422 codes name the entry
+
+No route is new or renamed, and no migration. Additive. `PATCH /v1/engagements/{id}` and `POST /v1/engagements`: a `422` for a Setup contact or team row keeps `{"detail": "<code>"}` and adds `"entry": {"list": "clientContacts" | "engagementTeam", "index": <0-based position in the list sent>, "id": <the id sent for that row, or null>}`, so the message lands on the right row. Covers `contact_name_invalid`, `contact_name_required`, `contact_email_invalid`, `contact_id_invalid`, `contact_field_invalid`, `contact_email_duplicate`, `team_name_invalid`, `team_name_required`, `team_initials_invalid`, `team_initials_required`, `team_id_invalid`, `team_title_invalid`, `team_email_invalid`, `team_login_invalid`, `team_user_not_in_org`. Whole-list codes (`contacts_invalid`, `too_many_contacts`, `team_invalid`, `too_many_team_members`) and every other setting's code carry no `entry`. See [engagement-setup.md](engagement-setup.md).
 
 ## Methodology follow-up request ids no longer collide across rows
 

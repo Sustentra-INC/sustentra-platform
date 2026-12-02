@@ -17,6 +17,7 @@ from datetime import date, datetime
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -203,11 +204,28 @@ class EngagementListResponse(BaseModel):
     items: list[EngagementResponse]
 
 
+class SetupEntryHTTPException(HTTPException):
+    """A 422 whose ``detail`` is the code, with the list entry it is about beside it (DA-9): the body is
+    ``{"detail": code, "entry": {"list", "index", "id"}}`` (see ``setup_entry_error_handler``)."""
+
+    def __init__(self, code: str, entry: dict[str, Any]) -> None:
+        super().__init__(status_code=422, detail=code)
+        self.entry = entry
+
+
+async def setup_entry_error_handler(request: Request, exc: Exception) -> JSONResponse:
+    assert isinstance(exc, SetupEntryHTTPException)
+    return JSONResponse(status_code=422, content={"detail": exc.detail, "entry": exc.entry},
+                        headers=getattr(exc, "headers", None))
+
+
 async def _prepare_settings(db: AsyncSession, settings: dict[str, Any], org_id: Any,
                             stored: dict[str, Any] | None = None, engagement_id: Any = "") -> dict[str, Any]:
     try:
         out = await prepare_setup_settings(db, settings, org_id, stored, engagement_id)
     except SetupSettingsError as exc:
+        if exc.entry is not None:
+            raise SetupEntryHTTPException(exc.code, exc.entry) from exc
         raise HTTPException(status_code=422, detail=exc.code) from exc
     # The 64 KB cap is checked on what will be stored (ids, mirrors and flags included).
     if len(json.dumps({k: v for k, v in out.items() if k not in ACTION_OWNED_SETTINGS})) > MAX_SETTINGS_BYTES:
