@@ -920,11 +920,6 @@ select:focus-visible,
 }
 
 .s1-ws-table td { vertical-align: middle; }
-.s1-ws-group td {
-  background: var(--sf-sunken); color: var(--ink);
-  font-weight: var(--weight-strong); font-size: var(--text-sm);
-  border-top: var(--border-strong);
-}
 .s1-ws-issues { display: flex; flex-direction: column; gap: var(--sp-1); font-size: var(--text-sm); color: var(--state-blocking-fg); }
 /* The note field above its actions, so a narrow Notes column never squeezes "Save" to one letter per line. */
 .s1-ws-confirm { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1) var(--sp-2); }
@@ -1167,7 +1162,6 @@ select:focus-visible,
 
 /* ---- Check Coverage (5) & Verification results (6) ---- */
 .s1-vr { display: flex; flex-direction: column; gap: var(--sp-4); }
-.s1-vr-note { font-size: var(--text-sm); }
 
 /* ---- Output (7) stub ---- */
 .s1-output { display: flex; flex-direction: column; gap: var(--sp-4); }
@@ -1232,7 +1226,6 @@ select:focus-visible,
 /* Workspace table: taller, calmer rows */
 .s1-table th { padding: var(--sp-3); }
 .s1-table td { padding: var(--sp-3); }
-.s1-ws-group td { padding: var(--sp-3) var(--sp-3); }
 
 /* ---- Extraction Review: the hero. Give every pane real space. ---- */
 .s1-xr-grid { grid-template-columns: 17rem minmax(0, 1fr) 27rem; height: 80vh; min-height: 40rem; border-radius: 0.9rem; }
@@ -1371,10 +1364,6 @@ select:focus-visible,
   color: var(--ink-3); background: var(--sf-page);
 }
 .s1-table tbody tr:hover { background: var(--accent-softer); }
-.s1-ws-group td {
-  text-transform: uppercase; letter-spacing: 0.04em; font-size: var(--text-sm);
-  color: var(--ink-3); background: var(--sf-sunken);
-}
 .s1-doc-link { font-weight: var(--weight-strong); color: var(--accent); text-decoration: none; }
 .s1-doc-link:hover { color: var(--accent-strong); text-decoration: underline; }
 
