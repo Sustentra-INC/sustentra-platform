@@ -439,6 +439,14 @@ async def reopen_request(
     sessions: async_sessionmaker[AsyncSession] = Depends(get_sessionmaker_dependency),
     send_email: TaskEmailSender = Depends(get_task_email_sender),
 ) -> dict[str, Any]:
+    # Lock order is the same as "mark for follow-up": the row's lock first, then the request. A methodology request's
+    # row is read unlocked here only to know which lock to take; the locked read below is the one that decides.
+    peek = await workpaper_item_service.get_items(db, engagement["id"], KIND, [ask_id]) if ITEM_KEY.match(ask_id) else []
+    peek_source = peek[0]["payload"].get("source") if peek else None
+    if isinstance(peek_source, dict) and peek_source.get("origin") == "methodology_row":
+        peek_field = (peek_source.get("fieldKey") or "").strip()
+        if peek_field:
+            await _lock_methodology_row(db, engagement, peek_field)
     ask = await _locked(db, engagement, ask_id)
     with _rules():
         reopened = request_service.reopen(ask, request_service.actor_of(user), _now())
@@ -446,7 +454,6 @@ async def reopen_request(
         field_id = (source.get("fieldKey") or "").strip() if isinstance(source, dict) else ""
         if isinstance(source, dict) and source.get("origin") == "methodology_row" and field_id:
             await _methodology_row_or_404(db, engagement, field_id)  # a removed row: 404, as when asking
-            await _lock_methodology_row(db, engagement, field_id)
             # One open request per Methodology row: a newer one for the same row must be settled first.
             for row in await workpaper_item_service.list_items(db, engagement["id"], KIND):
                 other = row["payload"]
