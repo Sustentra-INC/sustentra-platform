@@ -65,7 +65,7 @@ def store(monkeypatch: pytest.MonkeyPatch) -> FakeStore:
 
 
 def make_engagement(store: FakeStore, facilities: list[dict] | None = None, docs: int = 0) -> str:
-    body = {"name": "FY2024", "settings": {"facilities": facilities if facilities is not None else [KENT]}}
+    body = {"name": "FY2024", "reporting_period_start": "2025-01-01", "reporting_period_end": "2025-12-31", "settings": {"facilities": facilities if facilities is not None else [KENT]}}
     response = call("POST", BASE, "a_member", body)
     assert response.status_code == 201, response.text
     engagement_id = response.json()["id"]
@@ -434,7 +434,7 @@ def test_a_settings_save_from_a_stale_tab_cannot_delete_rename_or_bring_back_a_l
     # a broken copy is dropped, never a reason for the autosave to fail
     assert call("PATCH", f"{BASE}/{plain}", "a_admin", {"settings": {"evidenceLines": "junk"}}).status_code == 200
     # and creating an engagement with lines in its settings stores none
-    made = call("POST", BASE, "a_member", {"name": "X", "settings": {"facilities": [KENT], "evidenceLines": before}})
+    made = call("POST", BASE, "a_member", {"name": "X", "reporting_period_start": "2025-01-01", "reporting_period_end": "2025-12-31", "settings": {"facilities": [KENT], "evidenceLines": before}})
     assert made.status_code == 201 and "evidenceLines" not in made.json()["settings"]
 
 
@@ -871,7 +871,7 @@ def test_a_settings_or_document_save_from_a_stale_tab_cannot_touch_folders(store
     first = call("PUT", path(engagement_id, "workpaper-items/document/NEW"), "a_member",
                  {"payload": {"documentId": "NEW", "folderId": folder}})
     assert "folderId" not in first.json()["payload"]
-    made = call("POST", BASE, "a_member", {"name": "X", "settings": {"facilities": [KENT], "evidenceFolders": [{"id": "x", "name": "y"}]}})
+    made = call("POST", BASE, "a_member", {"name": "X", "reporting_period_start": "2025-01-01", "reporting_period_end": "2025-12-31", "settings": {"facilities": [KENT], "evidenceFolders": [{"id": "x", "name": "y"}]}})
     assert made.status_code == 201 and "evidenceFolders" not in made.json()["settings"]
 
 
