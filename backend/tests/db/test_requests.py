@@ -383,6 +383,27 @@ def test_the_row_asked_first_keeps_the_key_it_has(monkeypatch: Any) -> None:
     assert last.status_code == 201 and last.json()["id"] == "ASK-METH-foo"
 
 
+def test_a_third_row_named_foo_2_2_skips_again_and_the_generic_route_cannot_take_a_row_key(monkeypatch: Any) -> None:
+    from backend.app.api import requests as requests_api
+
+    real = requests_api.methodology_review.catalog_field
+    monkeypatch.setattr(requests_api.methodology_review, "catalog_field",
+                        lambda field_id: {"id": field_id} if field_id in ("foo", "foo-2", "foo-2-2") else real(field_id))
+    eid = create()["id"]
+    foo = mark(eid, "foo").json()
+    assert act(eid, foo["id"], "withdraw", {"reason": "Asked by mistake"}).status_code == 200
+    assert mark(eid, "foo").json()["id"] == "ASK-METH-foo-2"
+    assert mark(eid, "foo-2").json()["id"] == "ASK-METH-foo-2-2"
+    third = mark(eid, "foo-2-2")
+    assert third.status_code == 201 and third.json()["id"] == "ASK-METH-foo-2-2-2"
+    assert third.json()["source"]["fieldKey"] == "foo-2-2"
+    # a client may not pick one of the server's keys on the generic route
+    refused = raise_request(eid, "ASK-METH-foo-3")
+    assert refused.status_code == 422 and refused.json()["detail"] == "reserved_request_id"
+    assert raise_request(eid, "ASK-METHOD-1").status_code == 201  # only the exact prefix is reserved
+    assert len(asks(eid)) == 5
+
+
 def test_existing_follow_up_ids_stay_exactly_as_they_are(monkeypatch: Any) -> None:
     _rows_foo(monkeypatch)
     eid = create()["id"]
