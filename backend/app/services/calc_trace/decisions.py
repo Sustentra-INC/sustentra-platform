@@ -37,6 +37,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 from backend.app.reference.emission_factor_loader import default_emission_factor_reference
+from backend.app.services import ef_source as sources
 from backend.app.services.calc_trace import _thermal_ef, electricity, fugitive, mobile, ops, stationary, steam
 from backend.app.services.calc_trace._line import _annotate, normalise_unit, reference_source
 from backend.app.services.calc_trace.model import (
@@ -155,8 +156,9 @@ def mark_decidable(trace: LineTrace) -> None:
         # A fugitive line blocked on a GWP still has its working: its terms and missing component GWPs can be decided.
         if why is None and trace.panel == "fugitive" and fugitive.MIXED_FLAG in trace.flags:
             why = MIXED_REFRIGERANTS
-        if why is None and (mixed or (trace.state == "blocked" and (trace.panel not in ("fugitive", "steam")
-                                                                    or not trace.steps))):
+        heat = input_id == "hhv" and any(b.input_id == sources.CHOICE_ID for b in trace.blocking)  # BE-11e
+        if why is None and not heat and (mixed or (trace.state == "blocked" and (
+                trace.panel not in ("fugitive", "steam") or not trace.steps))):
             why = MIXED_RUNS if mixed else "this line has no working to calculate from"
         item.decidable, item.why_not = why is None, why
 
@@ -217,10 +219,16 @@ def apply(trace: LineTrace, records: Mapping[str, Mapping[str, Any]], panel: str
             continue
         stale = _stale(out, found, decision)
         if stale is not None:
-            outcome.not_applied.append(_entry(target, target_id, side, status=status, reason="stale",
-                                              automatic_then=stale[0], automatic_now=stale[1],
-                                              message="Not applied: the evidence or reference data changed after this "
-                                                      "decision, so the new automatic value is used. Decide again."))
+            moved_source = (panel == "stationary" and target_id.startswith(("ef.", "ef2.")) and stale[0].get("source")
+                            != stale[1].get("source"))
+            outcome.not_applied.append(_entry(
+                target, target_id, side, status=status, reason="stale",
+                automatic_then=stale[0], automatic_now=stale[1],
+                message=("Not applied: the emission factor source changed after this factor was entered, so the "
+                         "source's own factor is used. The entry is kept: enter it again to use it, or switch the "
+                         "source back." if moved_source else
+                         "Not applied: the evidence or reference data changed after this decision, so the new "
+                         "automatic value is used. Decide again.")))
             continue
         number = _number(decision.get("value"))
         if number is None and panel == "fugitive" and fugitive.zero_allowed(target_id) and _is_zero(decision.get("value")):
@@ -259,7 +267,7 @@ def apply(trace: LineTrace, records: Mapping[str, Mapping[str, Any]], panel: str
         return _thermal(out, values, chosen, rejected, outcome, context)
     site = {k: values[k][0] for k in stationary.SITE_INPUTS if k in values}
     for target_id, decision in chosen:
-        picked = _choice(out, target_id, decision, outcome, panel, site)
+        picked = _choice(out, target_id, decision, outcome, panel, site, context)
         if picked is not None:  # a grid-region pick: never a route (``outcome.routes``), worked as factors below
             region_pick = (picked, decision, records.get(f"choice|{target_id}|") or {})
     if panel == "fugitive":  # the simplified material balance: its own working (``calc_trace/fugitive``)
@@ -273,7 +281,15 @@ def apply(trace: LineTrace, records: Mapping[str, Mapping[str, Any]], panel: str
         if input_id in values and input_id in out.inputs:
             number, decision, record = values.pop(input_id)
             out.inputs[input_id].recomputed = _decided_side(out.inputs[input_id].recomputed, number, decision, record)
-            if option not in used:
+            info = (context or {}).get("ef_source") or {}
+            by_default = (option == stationary.EQ2 and option not in used and info.get("hhv") is not None
+                          and info.get("effective") != sources.DEFAULT_SOURCE_ID and any(
+                              c.chosen == stationary.EQ2 for c in out.choices if c.id.startswith("equation:")))
+            if by_default:  # the line is calculated on Eq. 2 (a source with no per-unit factor): this HHV drives it
+                for item in outcome.applied:
+                    if item["id"] == input_id:
+                        item["uses"] = "the heat content drives this line's Eq. 2 factors"
+            elif option not in used:
                 for item in outcome.applied:
                     if item["id"] == input_id:
                         item["uses"] = "held: no equation chosen for this line uses it"
@@ -565,8 +581,43 @@ def _equation_overrides(trace: LineTrace, values: dict[str, Any], outcome: Outco
                                                            "this emission factor."})
 
 
+def _ef_source(choice: Choice, decision: Mapping[str, Any], outcome: Outcome, context: dict[str, Any] | None) -> None:
+    """A line's emission factor source choice (BE-11e). The line was already calculated on the source (its figures,
+    its category and its totals: ``recalculation_lines``), so nothing is worked again here: the pick is shown as the
+    line's choice, with what it moved. A choice to follow the scope (or a pick with no reason, which is the same)
+    leaves the line on its scope's source. A source with no factor for the line is never used: it is reported, and
+    the line stays without a number for the reviewer to pick again."""
+
+    status = str(decision.get("status"))
+    picked = decision.get("value")
+    info = (context or {}).get("ef_source") or {}
+    if picked == sources.FOLLOW_SCOPE or not str(decision.get("reason") or "").strip():
+        outcome.applied.append(_entry("choice", choice.id, None, status=status, value=sources.FOLLOW_SCOPE,
+                                      decided_by=_by(decision), decided_at=str(decision.get("at") or ""),
+                                      uses="the line follows its scope's emission factor source"))
+        return
+    option = next((o for o in choice.options if o.id == picked), None)
+    if option is not None and info.get("effective") == picked:  # the line is held on it, usable or not
+        choice.chosen, choice.chosen_by = str(picked), "reviewer"
+    if option is None or not option.available:
+        outcome.not_applied.append(_entry("choice", choice.id, None, status=status, reason="option_not_available",
+                                          message=("Not applied: " + (option.why_unavailable or "that source has no factor "
+                                                                      "for this line.").rstrip(".") + ".")
+                                          if option is not None else
+                                          "Not applied: that option is not available for this line."))
+        return
+    if info.get("effective") != picked:  # the line was not calculated on it: never claim a number it did not use
+        outcome.not_applied.append(_entry("choice", choice.id, None, status=status, reason="no_route_for_option",
+                                          message="Not applied: this source could not be used for the line."))
+        return
+    outcome.applied.append(_entry("choice", choice.id, None, status=status, value=picked,
+                                  decided_by=_by(decision), decided_at=str(decision.get("at") or ""),
+                                  reason_given=str(decision.get("reason") or ""),
+                                  uses=f"every gas of this line is calculated on {sources.label_of(str(picked))}"))
+
+
 def _choice(trace: LineTrace, choice_id: str, decision: Mapping[str, Any], outcome: Outcome, panel: str = "",
-            site: Mapping[str, float] | None = None) -> str | None:
+            site: Mapping[str, float] | None = None, context: dict[str, Any] | None = None) -> str | None:
     """Records a choice's decision; returns the option a grid-region choice picked other than the line's own (the
     caller works the line on it), else None."""
 
@@ -581,6 +632,9 @@ def _choice(trace: LineTrace, choice_id: str, decision: Mapping[str, Any], outco
         outcome.applied.append(_entry("choice", choice_id, None, status=status, uses="automatic value"))
         return None
     if status not in DECIDED:
+        return None
+    if choice_id == sources.CHOICE_ID and panel == "stationary":  # its own rules: the pick is not stale by default
+        _ef_source(choice, decision, outcome, context)
         return None
     then = _basis(decision)
     if then is not None and "chosen" in then and then["chosen"] != (choice.chosen if choice.chosen_by == "default"
