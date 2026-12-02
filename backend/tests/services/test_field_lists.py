@@ -411,3 +411,11 @@ def test_a_register_header_row_is_never_read_as_a_value(tmp_path: Path, type_id:
     # A register (header row, then one row per item) is read by Sustentra's AI, not by label: the rules read nothing
     # from it, and above all do not take the header's neighbouring column names as an id or a value.
     assert _values(_read(tmp_path, REGISTERS[type_id], type_id)) == {}
+
+
+def test_a_digit_in_a_label_is_not_read_as_the_value(tmp_path: Path) -> None:
+    # "CO2" holds a 2: a title that carries the label must not read as the number 2.
+    text = "Supplier CO2 Emission Rate Disclosure\nDisclosure ID: D-9\nCO2 Emission Rate: 400 kg/MWh\n"
+    assert _values(_read(tmp_path, text, "CT-S2-SUPPFACTOR"))["conveyed_emission_rate"] == (400, "kg/MWh")
+    title_only = "Supplier CO2 Emission Rate Disclosure\nDisclosure ID: D-9\n"
+    assert "conveyed_emission_rate" not in _values(_read(tmp_path, title_only, "CT-S2-SUPPFACTOR"))
