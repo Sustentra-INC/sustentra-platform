@@ -16,6 +16,7 @@ CADDYFILE = (Path(__file__).resolve().parents[2] / "deploy" / "Caddyfile").read_
 
 UPLOADS = [
     "/api/v1/engagements/ENG-1/documents/upload",
+    "/api/v1/engagements/ENG-1/requests",  # DA-2: a new request with files
     "/api/v1/engagements/ENG-1/requests/ASK-1/replies",
     "/api/v1/portal/engagements/ENG-1/requests/ASK-1/replies",
     "/api/v1/portal/engagements/ENG-1/uploads",
