@@ -418,6 +418,8 @@ scope {scope: "s1"|"s2"|"biogenic", label, counts, categories: [
   "document_id": "document::…", "file_name": "gas_aug.pdf",
   "period_start": "2025-08-01", "period_end": "2025-08-31",
   "facility_id": "fac-kc01", "facility_name": "Kent Cannery", "facility_note": null,
+  "facility_basis": {"by": "account_number", "reason": "Account number matches Kent Cannery", "confirmed": false},
+  "facility_candidates": [],
   "facility_suggestion": null,
   "processing_status": "completed", "detected_type": "Stationary fuel consumption record",
   "also_in": [], "values": 6, "accepted": 4, "flags": [],
@@ -427,7 +429,7 @@ scope {scope: "s1"|"s2"|"biogenic", label, counts, categories: [
 }
 ```
 
-`placement_from` is what to send as `from` when moving this row. `also_in` lists other lines the document is on. `reread` is `null` or `{canonical_type_id, type_name, status: "pending"|"failed", error}`. `facility_suggestion` is `null` or `{facility_id, facility_name, quote, where, label: "Suggested by Sustentra's AI", explanation}`.
+`placement_from` is what to send as `from` when moving this row. `also_in` lists other lines the document is on. `reread` is `null` or `{canonical_type_id, type_name, status: "pending"|"failed", error}`. `facility_suggestion` is `null` or `{facility_id, facility_name, quote, where, label: "Suggested by Sustentra's AI", explanation}`. `facility_basis` (placed rows; `null` otherwise) says how the Setup facility was found: `by` is `reviewer`, `facility_name`, `service_address`, `account_number` or `meter_number`, `reason` is a sentence ("Account number matches Kent Cannery"), and `confirmed` is true only for the reviewer's own choice (`POST /documents/{id}/facility`): every other `by` is a suggestion to confirm. `facility_candidates` (unplaced rows; `[]` otherwise) lists `[{facility_id, facility_name}]` when the bill's account or meter number is listed on two or more facilities (or on different ones), with `facility_note` giving the sentence: the reviewer picks one.
 
 Tree additions from PR #397 (merged) are listed in [requests.md](requests.md#evidence-tree-additions-live-on-staging).
 

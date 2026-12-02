@@ -1,5 +1,14 @@
 # Changelog
 
+## The Evidence tree says how a bill's facility was found, and lists the facilities an ambiguous number points at
+
+No route is new or renamed, and no migration. Additive on the Evidence tree document row (`GET /v1/engagements/{id}/evidence-tree`). Where a bill goes, and every number, are unchanged: the placement by facility name, service address, or account or meter number listed in Setup (`accountNumbers`, `meterNumbers` on a facility) is the same decision as before.
+
+- **`facility_basis`** on a placed row: `{by: "reviewer" | "facility_name" | "service_address" | "account_number" | "meter_number", reason, confirmed}`, e.g. `{"by": "account_number", "reason": "Account number matches Tacoma Plant", "confirmed": false}`. `confirmed` is true only for the reviewer's own facility choice; every other basis is a suggestion the reviewer confirms (or changes with `POST /documents/{id}/facility`). `null` on an unplaced row.
+- **`facility_candidates`** on an unplaced row whose account or meter number is listed on two or more facilities, or on different facilities: `[{facility_id, facility_name}]`, with `facility_note` as before ("Account 7700-1234 is listed on two facilities. Choose the facility."). `[]` otherwise. A number that matches no facility leaves the row as it was.
+- **Normalisation (unchanged).** Spaces, dashes and dots separate groups; case, width and invisible characters are ignored; a whole number only; at least 4 digits. Leading zeros are not dropped ("0044" is not "44"), so the Setup duplicate warning and the frontend twin (`facilityNumbers.ts`, checked against `backend/tests/fixtures/facility_placement_cases.json`) stay in step.
+- **Per record.** On a bill of several records each record is matched on its own numbers (the row shows the first record's basis).
+
 ## A Methodology row with a client follow-up is no longer replaced by a re-read
 
 No route is new or renamed, and no migration. A re-read of the documents (`POST .../methodology-review/prefill`) replaces earlier suggested rows the new read supersedes, except rows a reviewer touched. A row with a client follow-up request counts as touched, but the check looked for the request under the wrong store kind (`methodology`; requests are kind `ask`), so it never found one and such a row could be marked `removed`. It now reads the requests (kind `ask`, `source.origin: "methodology_row"`, `source.fieldKey` = the row's field id, in any state) and leaves those rows alone. Response shapes are unchanged. No numbers change.

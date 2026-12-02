@@ -38,6 +38,7 @@ from backend.app.services.reviewed_evidence import (
     REVIEWED,
     STATIONARY,
     THERMAL,
+    FacilityPlacement,
     ReviewedRecord,
     place_on_facility,
     resolve_fuel_name,
@@ -947,6 +948,14 @@ def facility_match(facilities: list[dict[str, Any]], decisions: dict[str, dict[s
 
     placement = place_on_facility(facilities, decisions, document_id, record, company)
     return (placement.facility, str(placement.how)) if placement.facility is not None else None
+
+
+def facility_placement(facilities: list[dict[str, Any]], decisions: dict[str, dict[str, Any]], document_id: str,
+                       record: ReviewedRecord, company: str | None = None) -> FacilityPlacement:
+    """The whole placement of a record (the facility, how, the note, the candidates of an ambiguous number), so a
+    caller that needs more than one of them decides once."""
+
+    return place_on_facility(facilities, decisions, document_id, record, company)
 
 
 def unplaced_note(facilities: list[dict[str, Any]], decisions: dict[str, dict[str, Any]], document_id: str,

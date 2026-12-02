@@ -182,6 +182,8 @@ class IdentifierMatch:
     reason: str | None = None
     ambiguous: str | None = None
     what: str | None = None
+    kind: str | None = None  # "account" or "meter": which number placed the bill
+    candidates: tuple[dict[str, Any], ...] = ()  # the facilities an ambiguous number points at, for the reviewer to choose
 
 
 def _listing(kind: str, value: Any, facilities: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -209,12 +211,21 @@ def match_by_identifier(account: Any, meter: Any, facilities: list[dict[str, Any
     for kind, (value, hits) in found.items():
         if len(hits) > 1:
             count = "two" if len(hits) == 2 else str(len(hits))
-            return IdentifierMatch(ambiguous=f"{KINDS[kind][1]} {value} is listed on {count} facilities")
+            return IdentifierMatch(ambiguous=f"{KINDS[kind][1]} {value} is listed on {count} facilities",
+                                   kind=kind, candidates=tuple(hits))
     if len(found) == 2 and found[ACCOUNT][1][0] is not found[METER][1][0]:
         return IdentifierMatch(ambiguous=f"Account {found[ACCOUNT][0]} and meter {found[METER][0]} "
-                                         "are listed on different facilities")
+                                         "are listed on different facilities",
+                               candidates=(found[ACCOUNT][1][0], found[METER][1][0]))
     if not found:
         return IdentifierMatch()
     kind = ACCOUNT if ACCOUNT in found else METER
     value, hits = found[kind]
-    return IdentifierMatch(facility=hits[0], reason=REASON, what=f"{KINDS[kind][1]} {value}")
+    return IdentifierMatch(facility=hits[0], reason=REASON, what=f"{KINDS[kind][1]} {value}", kind=kind)
+
+
+def matches_sentence(kind: str | None, facility_name: Any) -> str:
+    """Why a bill is suggested on a facility, for the reviewer: "Account number matches Tacoma Plant"."""
+
+    label = "Meter" if kind == METER else "Account"
+    return f"{label} number matches {' '.join(str(facility_name or 'a facility').split())}"
