@@ -25,7 +25,7 @@ from __future__ import annotations
 import copy
 import re
 from contextvars import ContextVar
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import date, timedelta
 from typing import Any, Callable, Sequence
 
@@ -230,6 +230,14 @@ def _plausible_account(value: str) -> bool:
 
     text = value.strip()
     return len(text.split()) <= 3 and _PHONE.match(text) is None
+
+
+def _looks_like_account(value: str) -> bool:
+    """An account number has at least four digits and is mostly digits (letters and dashes only around them)."""
+
+    chars = [c for c in value if c.isalnum()]
+    digits = sum(1 for c in chars if c.isdigit())
+    return digits >= 4 and digits * 2 >= len(chars)
 
 
 _EMAIL_HEADING = re.compile(r"\s*(?:subject|re|fw|fwd)\s*:", re.IGNORECASE)  # an email's subject line
@@ -1230,11 +1238,8 @@ class StationaryCombustionExtractor:
 
         if not inherited:
             return
-        own_values = [("service_address", self._address(rows) or self._facility(rows)[1]),
-                      ("account_number", self._account(rows)), ("meter_number", self._bill_meter(rows))]
-        if any(row.sheet is not None for row in rows):  # a sheet that names its own site is another place
-            own = self._facility(rows)[0]
-            own_values.append(("facility_name", None if own is None or own.last_resort else own))
+        own_values = (("service_address", self._address(rows) or self._facility(rows)[1]),
+                      ("account_number", self._account(rows)), ("meter_number", self._bill_meter(rows)))
         for name, own in own_values:
             theirs = inherited.get(name)
             if own is not None and (theirs is None or _name_key(own.raw) != _name_key(theirs.raw)):
@@ -1291,9 +1296,6 @@ class StationaryCombustionExtractor:
 
         from backend.app.services.statement_segments import SPLIT_NOTE, split_statements  # it imports this module
 
-        sheets = self._sheet_parts(rows, unit_hint)
-        if sheets is not None:
-            return sheets, None
         split = split_statements(rows)
         if split.parts is None:
             return None, split.note
@@ -1314,25 +1316,6 @@ class StationaryCombustionExtractor:
         if len(found) < 2:
             return None, SPLIT_NOTE
         return found, split.note
-
-    def _sheet_parts(self, rows: Sequence[Row], unit_hint: Located | None,
-                     ) -> list[tuple[list[Row], Located | None, list[UsageRecord], list[str]]] | None:
-        """A workbook whose sheets each hold usage lines (a sheet per site, per fuel or per month): each sheet is
-        read on its own rows, so its title rows (facility, address, supplier, account, meter) belong to its own
-        lines and to no other sheet's. None when fewer than two sheets hold a reading: the workbook is read whole,
-        as before."""
-
-        names = list(dict.fromkeys(r.sheet for r in rows if r.sheet is not None))
-        if len(names) < 2:
-            return None
-        found: list[tuple[list[Row], Located | None, list[UsageRecord], list[str]]] = []
-        for name in names:
-            part = [replace(row, index=n) for n, row in enumerate(r for r in rows if r.sheet == name)]
-            part_hint = self._document_unit(part) or unit_hint
-            records, more = self._part_records(part, part_hint)
-            if records:
-                found.append((part, part_hint, records, more))
-        return found if len(found) >= 2 else None
 
     def _amount(self, record: UsageRecord, hint: Located | None) -> tuple[float, str | None] | None:
         number = parse_number(record.quantity.raw)
@@ -3125,15 +3108,18 @@ class StationaryCombustionExtractor:
             site = record.extra.get("site")
             return site if site is not None and _is_a_site_name(site.raw) else None
         key = {"service_address": "address", "account_number": "account", "meter_number": "meter"}.get(field_id)
-        return record.extra.get(key) if key else None
+        found = record.extra.get(key) if key else None
+        if field_id == "account_number" and found is not None and not _looks_like_account(found.raw):
+            return None  # a ledger code or a description ("6100 Fuel Expense") in an "Account" column is no account
+        return found
 
     @staticmethod
     def _same_header_value(field_id: str, record_value: str, header_value: str) -> bool:
         """Whether a record's own value and the header's say the same thing: the same name, address or number, or one
         containing the other ("North Plant" and "North Plant, Tacoma")."""
 
-        if field_id in ("account_number", "meter_number") and same_number(record_value, header_value):
-            return True
+        if field_id in ("account_number", "meter_number"):
+            return same_number(record_value, header_value)  # a number is the same whole number, never a part of one
         a, b = _name_key(record_value), _name_key(header_value)
         return not a or not b or a == b or a in b or b in a
 
@@ -3145,8 +3131,11 @@ class StationaryCombustionExtractor:
         scope = "sheet" if header.row is not None and header.row.sheet is not None \
             and header.row.sheet == record_sheet else "document"
         reference = candidate.get("source_reference") or {}
+        label = self.CARRIED_LABELS[scope]
+        if scope == "document" and header.row is not None and header.row.sheet and header.row.sheet != record_sheet:
+            label = f"From the header of sheet {header.row.sheet}"  # read on another sheet than the record's
         candidate["carried_from"] = {
-            "scope": scope, "label": self.CARRIED_LABELS[scope], "page_number": reference.get("page_number"),
+            "scope": scope, "label": label, "page_number": reference.get("page_number"),
             "sheet_name": reference.get("sheet_name"), "cell_or_range": reference.get("cell_or_range"),
         }
 

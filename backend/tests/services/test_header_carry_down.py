@@ -193,29 +193,43 @@ def test_a_title_above_the_table_means_the_place_may_be_named_so_it_is_not_calle
     assert records[1]["facility_name"]["empty_reason"] == "not_read"
 
 
-def test_each_sheet_of_a_workbook_is_read_on_its_own_rows(targets: list[dict]) -> None:
+def test_a_workbook_still_reads_the_first_table_only_so_no_total_changes(targets: list[dict]) -> None:
     north = [["Facility", "North Plant"], ["Account #", "4417-2290-31"], [], ["Date", "Product", "Gallons"],
              ["2024-03-01", "Diesel", 120], ["2024-03-09", "Diesel", 95]]
     south = [["Facility", "South Yard"], ["Account #", "9000-1111"], [], ["Date", "Product", "Gallons"],
              ["2024-04-01", "Diesel", 50]]
     outcome, records = _read(_workbook(("North", north), ("South", south)), targets)
-    assert outcome.records == 3  # before this change the second sheet was never read
-    assert [records[i]["facility_name"]["normalized_value"] for i in (1, 2, 3)] == [
-        "North Plant", "North Plant", "South Yard"]
-    assert [records[i]["account_number"]["normalized_value"] for i in (1, 2, 3)] == [
-        "4417-2290-31", "4417-2290-31", "9000-1111"]
-    assert records[3]["facility_name"]["carried_from"]["sheet_name"] == "South"
-    assert records[3]["activity_quantity"]["normalized_value"] == 50
-    assert records[3]["activity_quantity"]["source_reference"]["sheet_name"] == "South"
+    assert outcome.records == 2  # as on staging: the second sheet is not read here
+    assert [records[i]["activity_quantity"]["normalized_value"] for i in (1, 2)] == [120, 95]
+    assert {records[i]["facility_name"]["normalized_value"] for i in (1, 2)} == {"North Plant"}
 
 
-def test_a_sheet_that_names_no_account_does_not_take_another_sheets(targets: list[dict]) -> None:
-    north = [["Facility", "North Plant"], ["Account #", "4417-2290-31"], [], ["Date", "Product", "Gallons"],
-             ["2024-03-01", "Diesel", 120]]
-    south = [["Facility", "South Yard"], [], ["Date", "Product", "Gallons"], ["2024-04-01", "Diesel", 50]]
-    _, records = _read(_workbook(("North", north), ("South", south)), targets)
-    assert records[1]["account_number"]["normalized_value"] == "4417-2290-31"
-    assert records[2]["account_number"]["raw_value"] is None  # printed on another sheet: not this one's
+def test_a_header_read_on_another_sheet_says_so(targets: list[dict]) -> None:
+    summary = [["Facility", "North Plant"], ["Account #", "4417-2290-31"]]
+    log = [["Date", "Product", "Gallons"], ["2024-03-01", "Diesel", 120], ["2024-03-09", "Diesel", 95]]
+    _, records = _read(_workbook(("Info", summary), ("Log", log)), targets)
+    carried = records[1]["facility_name"]["carried_from"]
+    assert carried["scope"] == "document" and carried["label"] == "From the header of sheet Info"
+    assert carried["sheet_name"] == "Info"
+
+
+def test_an_account_number_is_compared_as_a_whole_number_never_by_a_part(targets: list[dict]) -> None:
+    rows = [["Account #", "4417-2290-31"], ["Facility", "North Plant"], [],
+            ["Date", "Account", "Product", "Gallons"], ["2024-03-01", "4417-2290-3", "Propane", 120],
+            ["2024-03-09", "4417-2290-31", "Propane", 90]]
+    _, records = _read(_workbook(("S", rows)), targets)
+    assert records[1]["account_number"]["validation_flags"] == ["differs_from_header"]  # a part of it is not it
+    assert records[2]["account_number"]["validation_flags"] == []
+
+
+def test_a_ledger_code_in_an_account_column_does_not_replace_the_header_account(targets: list[dict]) -> None:
+    rows = [["Account #", "4417-2290-31"], ["Facility", "North Plant"], [],
+            ["Date", "Account", "Product", "Gallons"], ["2024-03-01", "6100 Fuel Expense", "Propane", 120],
+            ["2024-03-09", "6100 Fuel Expense", "Propane", 90]]
+    _, records = _read(_workbook(("S", rows)), targets)
+    for index in (1, 2):
+        assert records[index]["account_number"]["normalized_value"] == "4417-2290-31"
+        assert records[index]["account_number"]["validation_flags"] == []
 
 
 def test_a_single_record_document_is_not_marked_carried(targets: list[dict]) -> None:
