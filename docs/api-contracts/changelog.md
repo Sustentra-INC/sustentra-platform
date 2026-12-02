@@ -39,6 +39,9 @@ No route is new or renamed, no field is added, no migration. Before, only the ne
 ## DA-4: sign-off, reply, request-file and member events are in the activity feed
 
 No route is new or renamed, and no migration. These events are already written by their routes (sign-off sign/cancel, request reply add/delete, request file download, engagement member add/remove) with the engagement as target or in their metadata, and have labels and sentences; the contract note that said they were "not in this feed yet" was out of date and is corrected in [activity-log.md](activity-log.md). Tests now drive the real routes and read the feed. `SHOW_ACTIVITY_SIGNOFF_TAB` can be turned on. A member role change has no route (the members API only adds and removes), so there is no event for it; if a route is added it needs its own event.
+## DA-3: the activity feed names the actor's user id
+
+No route is new or renamed, and no migration. Additive: each item of `GET /api/v1/engagements/{id}/activity` has `actor.user_id` (string, the id of the user who did it; `null` for an automatic event shown as "Sustentra" or "Sustentra's AI"). It stays set when the user's name is gone ("Deleted user"). The existing `?user_id=` filter takes this value, so "Everyone" can list every actor of the log, not only the engagement's members. `GET .../members` is unchanged. The CSV has the same columns as before.
 
 ## Methodology follow-up request ids no longer collide across rows
 

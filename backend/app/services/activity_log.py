@@ -281,7 +281,7 @@ async def fetch_rows(db: AsyncSession, engagement: Mapping[str, Any], filters: F
         where.append("a.event_type = ANY(:types)")
         params["types"] = list(filters.types)
     if filters.user_id is not None:
-        where.append("a.actor_user_id = :uid")
+        where.append("a.actor_user_id = :uid AND COALESCE(a.metadata ->> 'automatic', 'false') <> 'true'")
         params["uid"] = filters.user_id
     if filters.from_ts is not None:
         where.append("a.created_at >= :from_ts")
@@ -710,16 +710,20 @@ def build_items(rows: Iterable[Mapping[str, Any]], ctx: Context, engagement_id: 
         meta = _meta(r["metadata"])
         event = str(r["event_type"])
         automatic = r["actor_user_id"] is None or bool(meta.get("automatic"))
+        actor: dict[str, Any]
         if automatic:
             actor = {"name": AI if event.startswith("methodology_prefill") else "Sustentra", "initials": "AI"
-                     if event.startswith("methodology_prefill") else "S", "role": "system", "kind": "system"}
-            who = actor["name"]
+                     if event.startswith("methodology_prefill") else "S", "role": "system", "kind": "system",
+                     "user_id": None}
+            who = str(actor["name"])
         else:
             name = r["actor_name"] or r["actor_email"] or ("Deleted user" if r["actor_user_id"] else "Unknown")
-            if r["actor_role"] == "provider_admin" and not r["actor_name"]:
+            masked = r["actor_role"] == "provider_admin" and not r["actor_name"]
+            if masked:
                 name = "Sustentra support"
             kind = "client" if r["actor_role"] == "client" else "team"
-            actor = {"name": name, "initials": initials(name), "role": r["actor_role"] or kind, "kind": kind}
+            actor = {"name": name, "initials": initials(name), "role": r["actor_role"] or kind, "kind": kind,
+                     "user_id": None if masked or not r["actor_user_id"] else str(r["actor_user_id"])}
             who = short_name(name)
         items.append({
             "id": str(r["id"]),

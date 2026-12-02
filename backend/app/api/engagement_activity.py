@@ -44,6 +44,7 @@ class Actor(BaseModel):
     initials: str
     role: str
     kind: str  # team | client | system
+    user_id: str | None = None  # DA-3: null for an automatic event
 
 
 class Target(BaseModel):
