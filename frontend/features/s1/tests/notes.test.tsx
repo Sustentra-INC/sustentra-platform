@@ -104,15 +104,15 @@ describe("the comment routes (demo backend, comments-and-signoff.md)", () => {
       { target_type: "data_point", target_key: key, count: 1, latest_created_at: "2026-02-03T15:20:00.000Z" },
     ]);
     const { items } = await demoNotesApi(id).list({ type: "data_point", key });
-    // Same author and date, the body as it was: the contract has no "moved" mark, so none is added.
+    // Same author and date; the contract has no "moved" mark, so none is added.
     expect(items).toEqual([
-      expect.objectContaining({ author_name: "R. Iqbal", created_at: "2026-02-03T15:20:00.000Z", body: "Agreed the twelve monthly bills to the workbook.", edited: false }),
+      expect.objectContaining({ author_name: "R. Iqbal", created_at: "2026-02-03T15:20:00.000Z", body: "Agreed the service log top-ups to the workbook.", edited: false }),
     ]);
     expect(Object.keys(items[0]).sort()).toEqual(
       ["author_name", "author_user_id", "body", "created_at", "deleted", "deleted_at", "deleted_by", "edited", "edited_at", "engagement_id", "id", "target_key", "target_type"]
     );
-    // The demo's seeded examination keeps its examiner but no longer carries the note.
-    const seeded = seedExaminations[examinationKey("s1-stationary-natural-gas", "facility-tualatin")];
+    // The demo's seeded examination is on the same card, keeps its examiner and carries no note.
+    const seeded = seedExaminations[key];
     expect(seeded).toMatchObject({ examinedBy: "R. Iqbal" });
     expect(seeded).not.toHaveProperty("note");
   });

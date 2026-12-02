@@ -733,10 +733,10 @@ export function scope2LocationWorkbookRows(): string[][] {
  *  totals. The extracted values cite these cells. */
 export const WORKBOOK_SCOPE2_TOTAL_ROW = 17 + scope2LocationWorkbookRows().length;
 
-/** One examination already recorded, so the Examined column starts with something in it. Its note is a demo comment
- *  now (demo-backend/comments.ts). */
+/** One examination already recorded, so the Examined column starts with something in it: R-404A's facility card in the
+ *  demo's live results. Its note is a demo comment (demo-backend/comments.ts). */
 export const seedExaminations: Record<string, Examination> = {
-  [examinationKey("s1-stationary-natural-gas", FAC.tualatin.id)]: {
+  [examinationKey("s1-fugitive", "r-404a")]: {
     examinationState: "examined_no_exceptions",
     nextActionWith: "none",
     examinedBy: "R. Iqbal",
