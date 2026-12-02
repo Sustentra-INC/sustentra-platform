@@ -426,11 +426,11 @@ export function DateRangePicker({
         onKeyDown={handleTriggerKey}
       >
         <IconCalendar size={16} className="s1-drp__cal-icon" aria-hidden />
-        <span className="s1-drp__date s1-drp__date--start">
+        <span className="s1-drp__date">
           {start ? fmtDisplay(start) : "Start date"}
         </span>
         <IconArrowRight size={14} className="s1-drp__arrow" aria-hidden />
-        <span className="s1-drp__date s1-drp__date--end">
+        <span className="s1-drp__date">
           {end ? fmtDisplay(end) : "End date"}
         </span>
         {start && end ? (

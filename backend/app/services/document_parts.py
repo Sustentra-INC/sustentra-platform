@@ -43,9 +43,15 @@ TABLE_OVERLAP_LINES = 8
 UNPAGED_PAGE_LINES = 100  # lines with no page (a sheet's rows) that count as one page for ``max_pages``
 PIECE_OVERLAP_CHARS = 400
 READ_IN_PART = "ai_read_in_part"
+# A read that is still going: the reader's next pass reads the rest (RD-1). Not an ending: never "Read in part".
+READING = "ai_reading"
 LIMIT_REASON = "this month's limit on Sustentra's AI and scans is reached"
 TIME_REASON = "the time for one read ran out"
 FAILED_REASON = "Sustentra's AI could not be reached or gave no usable answer"
+PASSES_REASON = "the read needed too many passes"
+# Why a saved read ended early (``ai_read_progress``: limit, failed, passes), in the words of ``read_in_part``.
+STOP_REASONS = {"limit": LIMIT_REASON, "failed": FAILED_REASON, "passes": PASSES_REASON,
+                "ended": "the read ended before every part was read"}
 
 _NUMBER = re.compile(r"\d[\d,.]*")
 
@@ -285,6 +291,17 @@ def read_in_part(not_read: str, reason: str = LIMIT_REASON) -> str:
     """The warning for a document the read stopped in: ``not_read`` is ``describe_lines`` of what was not read."""
 
     return f"{READ_IN_PART}: Read in part: {not_read} not read because {reason}."
+
+
+BUSY_NOTE = "another reader has the next part"
+
+
+def reading(not_read: str, busy: bool = False) -> str:
+    """The warning for a read that stopped and goes on in the next pass: ``not_read`` is what is still left. ``busy``:
+    it stopped because another reader has the next part (the next pass waits a little longer)."""
+
+    why = f" ({BUSY_NOTE})" if busy else ""
+    return f"{READING}: Still reading: {not_read} not read yet{why}; Sustentra's AI reads the rest in the background."
 
 
 def not_read(lines: Sequence[DocumentLine], part: Part) -> str:

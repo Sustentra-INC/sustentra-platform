@@ -17,7 +17,7 @@ from backend.app.domain import fuel_units
 from backend.app.reference.emission_factor_loader import EmissionFactorReference, default_emission_factor_reference
 from backend.app.services import ai_facility
 from backend.app.services import calculation_lines as cl
-from backend.app.services import evidence_cache, request_origin
+from backend.app.services import category_lock, data_quality_checks, evidence_cache, request_origin
 from backend.app.services.document_reads import DocumentReads, gc_paused
 from backend.app.services.engagement_recalculation_service import (
     EngagementRecalculationService,
@@ -142,6 +142,30 @@ class EvidenceTreeService:
 
         return await evidence_cache.stamp(db, engagement, self._upload, self._pipeline, self._reviews, fresh=fresh)
 
+    def document_targets(self, engagement: dict[str, Any], document: dict[str, Any], results: list[dict[str, Any]],
+                         reviews: list[dict[str, Any]], decision: dict[str, Any] | None) -> list[str]:
+        """The places ONE document is filed in (its default places with the reviewer's saved moves applied), read from
+        that document alone, not the whole tree. A move onto a line this document alone cannot vouch for is kept as
+        it is (never sent to Unassigned), so a lock errs towards refusing."""
+
+        settings = engagement.get("settings") or {}
+        inputs = parse_inputs(settings)
+        facilities = setup_facilities(settings)
+        decisions = {str(document.get("document_id")): decision or {}}
+        latest = results[-1] if results else {}
+        canonical = str(latest.get("canonical_type_id") or "") or None
+        records = group_reviewed_records(document, canonical or "", latest.get("items") or [],
+                                         reviews_for_latest_type(results, reviews))
+        placements = [cl.place_record(r, ref=self.reference, facilities=facilities, decisions=decisions,
+                                      vehicle_groups=inputs.vehicle_groups, fuel_choices=inputs.fuel_choices,
+                                      company=engagement.get("client_name")) for r in records]
+        default = cl.document_slots(canonical, placements, category_lock.locked_set(settings))
+        moves = (decision or {}).get("placements")
+        moves = moves if isinstance(moves, list) else []
+        known = {s.target for s in default} | {
+            str(m[k]) for m in moves if isinstance(m, dict) for k in ("from", "to") if isinstance(m.get(k), str)}
+        return [slot.target for slot in cl.apply_placements(default, moves, known)]
+
     # ------------------------------------------------------------------------------------
     def load(self, engagement: dict[str, Any], can_see: Callable[[dict], bool],
              decisions: dict[str, dict[str, Any]] | None = None) -> Loaded:
@@ -195,17 +219,18 @@ class EvidenceTreeService:
         system = cl.default_lines(placements.values(), facilities, inputs.vehicle_groups)
         lines = cl.merge_lines(system, cl.user_lines(settings), cl.stored_level2_names(settings))
         known = {line.key for line in lines}
+        locked = category_lock.locked_set(settings)
         filed = cl.file_documents(
             [(doc.document_id, doc.canonical_type_id, [placements[id(r)] for r in doc.records]) for doc in docs],
-            decisions, known)
+            decisions, known, locked)
         for doc in aside:  # never feeds the system lines: only where its records would go by default
             doc.default_slots = cl.document_slots(doc.canonical_type_id, [
                 cl.place_record(r, ref=self.reference, facilities=facilities, decisions=decisions,
                                 vehicle_groups=inputs.vehicle_groups, fuel_choices=inputs.fuel_choices)
-                for r in doc.records])
+                for r in doc.records], locked)
         for doc in docs:
             doc.slots = filed[doc.document_id]
-            doc.default_slots = cl.document_slots(doc.canonical_type_id, [placements[id(r)] for r in doc.records])
+            doc.default_slots = cl.document_slots(doc.canonical_type_id, [placements[id(r)] for r in doc.records], locked)
             doc.facility_ids = [cl.facility_anchor_id(f) if (f := placements[id(r)].facility) else None
                                 for r in doc.records]
             doc.facility_notes = [None if placements[id(r)].facility else
@@ -232,10 +257,12 @@ class EvidenceTreeService:
             out = line.to_dict()
             read_as = cl.line_type_id(line)  # a document of another type moved here is read again as this
             out["read_as_id"], out["read_as"] = read_as, cl.type_name(read_as)
+            out["locked"] = line.category in locked  # BE-14
             if line.created_by_user:
                 out["created_by_name"] = (creator_names or {}).get(str(line.created_by)) if line.created_by else None
             return out
 
+        locked = category_lock.locked_set(engagement.get("settings"))
         loaded = loaded or self.load(engagement, can_see, decisions)
         by_key = {line.key: line for line in loaded.lines}
         shown_lines = [ln for ln in loaded.lines if facility_id is None or ln.facility_id == facility_id]
@@ -317,7 +344,7 @@ class EvidenceTreeService:
                             (creator_names or {}).get(str(first.created_by)) if first.created_by else None)
                 general_key = cl.general_target(category)
                 categories.append({
-                    "category": category, "label": label,
+                    "category": category, "label": label, "locked": category in locked,
                     "counts": counts_of([*(ln.key for ln in in_category), general_key]),
                     "pendingFromRequests": pending_of([*(ln.key for ln in in_category), general_key]),
                     "level2s": [{k: level2[k] for k in ("level2", "label", "counts", "pendingFromRequests", "lines",
@@ -354,7 +381,8 @@ class EvidenceTreeService:
         summary_superseded = superseded_rows.get(cl.BLOCK_SUMMARY, [])
         for row in summary_superseded:
             row["folder_id"] = cl.document_folder((decisions or {}).get(row["document_id"]), folder_ids)
-        supporting_targets = [*(ln.key for ln in shown_lines), *cl.GENERAL_TARGETS, cl.SUPPORTING_UNASSIGNED]
+        supporting_targets = [*(ln.key for ln in shown_lines), *cl.GENERAL_TARGETS, cl.SUPPORTING_UNASSIGNED,
+                              cl.CLIENT_UPLOADS]
         return {
             "blocks": {
                 "summary": summary, "summary_counts": counts_of([cl.BLOCK_SUMMARY]),
@@ -370,6 +398,14 @@ class EvidenceTreeService:
                                "unassigned_counts": counts_of([cl.SUPPORTING_UNASSIGNED]),
                                "unassigned_pendingFromRequests": pending_of([cl.SUPPORTING_UNASSIGNED]),
                                "unassigned_superseded": superseded_rows.get(cl.SUPPORTING_UNASSIGNED, []),
+                               # BE-8: "Uploaded by client": a fixed folder like General; what the client uploads
+                               # through the portal is filed here and feeds no calculation until it is moved.
+                               "client_uploads": {"key": cl.CLIENT_UPLOADS, "label": cl.CLIENT_UPLOADS_LABEL,
+                                                  "kind": "client_uploads", "feedsCalculation": False,
+                                                  "counts": counts_of([cl.CLIENT_UPLOADS]),
+                                                  "pendingFromRequests": pending_of([cl.CLIENT_UPLOADS]),
+                                                  "documents": documents(cl.CLIENT_UPLOADS),
+                                                  "supersededDocuments": superseded_rows.get(cl.CLIENT_UPLOADS, [])},
                                "pendingFromRequests": pending_of(supporting_targets)},
             },
             "facilities": [{"facility_id": cl.facility_anchor_id(f), "name": f.get("name"),
@@ -432,6 +468,7 @@ class EvidenceTreeService:
         families = {cl.record_family(r.canonical_type_id) for r in records}
         return {
             "document_id": doc.document_id, "file_name": doc.document.get("file_name"),
+            "uploaded_by_client": bool(doc.document.get("uploaded_by_client")),  # BE-8: came through the portal
             "period_start": min(starts).isoformat() if starts else None,
             "period_end": max(ends).isoformat() if ends else None,
             "facility_id": facility_id, "facility_name": facility_name,
@@ -588,8 +625,20 @@ class EvidenceTreeService:
                     "file_name": doc.document.get("file_name"), "page": page, "candidate_id": item.candidate_id,
                     "decided_by": who, "decided_at": _iso(item.reviewed_at), "decision": decision,
                     "waiting_on": waiting, "rejected_fields": rejected,
+                    "_record_key": f"{doc.document_id}:{0 if record.record_index is None else record.record_index}",
+                    "date_missing": record.date_missing,  # BE-15d: a red dot, not a warning
                 })
                 history.extend(self._decision_entries(doc, record, name_of))
+        # BE-15c: a record that may be counted twice (a possible duplicate, or overlapping days) says so, with the
+        # other record and why; the flag stays until the pair is resolved. Present only on a flagged record.
+        flags = data_quality_checks.flags_by_record(recalculation.get("quality_checks") or [])
+        for entry in values:  # a value has no key of its own: only a flagged one is given its record's
+            key = entry.pop("_record_key")
+            if key in flags:
+                entry["record_key"], entry["quality"] = key, flags[key]
+        for entry in rows:
+            if entry["record_key"] in flags:
+                entry["quality"] = flags[entry["record_key"]]
         values.sort(key=lambda v: (v["service_period_start"] or "9999", str(v["file_name"] or "")))
         rows.sort(key=lambda r: (r["date"]["start"] or "9999", str(r["file_name"] or ""), r["record_key"]))
         extracted = [d.extracted_at for d, _ in on_line if d.extracted_at]
@@ -642,6 +691,9 @@ class EvidenceTreeService:
         return {
             "record_key": f"{doc.document_id}:{0 if index is None else index}", "record_index": index,
             "accepted": accepted,
+            # BE-15d: no accepted or present date. A red dot, never a warning; it holds nothing back from counting
+            # (TODO(BE-11k): the calculation-line records carry the same name).
+            "date_missing": record.date_missing,
             "decision": ("awaiting_other_fields" if waiting or rejected else
                          "not_reviewed" if item is None or item.status == "unreviewed" else item.status),
             "waiting_on": waiting, "rejected_fields": rejected,

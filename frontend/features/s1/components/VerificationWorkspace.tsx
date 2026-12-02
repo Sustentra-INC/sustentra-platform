@@ -1,5 +1,6 @@
 "use client";
 
+import { ExcludesLockedNote } from "./ExcludesLockedNote";
 import { ProvenanceLabel } from "./ProvenanceLabel";
 import {
   ArrowDownRight,
@@ -63,6 +64,7 @@ import { InfoTip } from "./InfoTip";
 import { NoteButton } from "./Notes";
 import { SignOffControl } from "./SignOff";
 import { VerificationSource } from "./VerificationSource";
+import { avatarTone } from "../utils/personAvatar";
 
 /**
  * Verification results. The four boxes (Reported vs recomputed) fill the page and fold
@@ -203,7 +205,7 @@ export function VerificationWorkspace({
       {selected ? (
         <aside className="s1-vw-panel" aria-label={`${BOX_CRUMB[selected.box]} · ${selected.activity}`}>
           <div className="s1-vw-panel__grid">
-            <section className="s1-vw-pane s1-vw-pane--calc" aria-label="Calculation">
+            <section className="s1-vw-pane" aria-label="Calculation">
               <CalculationPane
                 key={selected.id}
                 line={selected}
@@ -373,14 +375,16 @@ function BoxPanel({
                 {live?.state ? <span className={`s1-state s1-state--${live.state.tone}`}>{live.state.label}</span> : null}
               </span>
             )}
-            <span className="s1-vw-box__meta">
-              <ClipboardCheck className="s1-vw-ico" aria-hidden />
-              {totals.examined}/{totals.facilities}
-            </span>
+            {live?.locked ? null : (
+              <span className="s1-vw-box__meta">
+                <ClipboardCheck className="s1-vw-ico" aria-hidden />
+                {totals.examined}/{totals.facilities}
+              </span>
+            )}
           </span>
         </button>
-        {box.key !== "biogenic" ? <SignOffControl target={`verification:box:${box.key}`} name={box.title} compact /> : null}
-        <NoteButton target={{ screen: "verification", key: `box:${box.key}` }} name={box.title} />
+        {box.key !== "biogenic" ? <SignOffControl target={{ type: "verification_block", key: box.key }} name={box.title} compact /> : null}
+        <NoteButton target={{ type: "verification_block", key: box.key }} name={box.title} />
       </div>
       {open ? (
         <div className="s1-vw-box__body" id={bodyId}>
@@ -389,6 +393,7 @@ function BoxPanel({
             {live ? (
               <>
                 {live.state ? <StateChip state={live.state} /> : null}
+                <ExcludesLockedNote names={live.excludesLocked} />
                 {live.notes?.map((note) => <span key={note}>{note}</span>)}
               </>
             ) : (
@@ -572,14 +577,16 @@ function ReportedRow({
   );
   const allExamined = row.facilities > 0 && row.examined === row.facilities;
   // Live results: the state sits beside the name, so the number columns stay numbers.
-  const named = row.state ? (
-    <span className="s1-vw-named">
-      {name}
-      <StateChip state={row.state} />
-    </span>
-  ) : (
-    name
-  );
+  const named =
+    row.state || row.line?.excludesLocked?.length ? (
+      <span className="s1-vw-named">
+        {name}
+        {row.state ? <StateChip state={row.state} /> : null}
+        <ExcludesLockedNote names={row.line?.excludesLocked} />
+      </span>
+    ) : (
+      name
+    );
   return (
     <tr className={`s1-vw-row${selected ? " is-selected" : ""}${differs(row.difference) ? " is-different" : ""}`} onClick={select}>
       {scope1 ? (
@@ -624,7 +631,7 @@ function ReportedRow({
           ""
         ) : (
           <span className="s1-vw-share">
-            <span className="s1-vw-share__value">{formatPercent(row.share)}</span>
+            <span>{formatPercent(row.share)}</span>
             <span className="s1-vw-share__bar" style={{ width: `${Math.min(100, row.share * 100)}%` }} aria-hidden />
           </span>
         )}
@@ -704,7 +711,7 @@ function GasPanel({ rows }: { rows: GasResultRow[] }) {
             </span>
           </span>
         </button>
-        <NoteButton target={{ screen: "verification", key: "box:gases" }} name="By gas" />
+        <NoteButton target={{ type: "verification_block", key: "gases" }} name="By gas" />
       </div>
       {open ? (
         <div className="s1-vw-box__body" id="s1-vw-box-gases">
@@ -740,7 +747,10 @@ function GasPanel({ rows }: { rows: GasResultRow[] }) {
                           <td className="s1-vw-num">{row.recomputed === null ? "" : formatGasTonnes(row.recomputed)}</td>
                           <td className="s1-vw-num">{row.difference === null ? "" : formatSignedGasTonnes(row.difference)}</td>
                           <td className="s1-vw-num">{row.pctDifference === null ? "" : formatPercent(row.pctDifference, true)}</td>
-                          <td>{row.state ? <StateChip state={row.state} /> : null}</td>
+                          <td>
+                            {row.state ? <StateChip state={row.state} /> : null}
+                            <ExcludesLockedNote names={row.excludesLocked} />
+                          </td>
                         </tr>
                       ))}
                     </Fragment>
@@ -861,7 +871,7 @@ function CalculationPane({
             )}
           </p>
         </div>
-        <button className="s1-vw-close" type="button" aria-label="Close calculation" onClick={onClose}>
+        <button className="s1-button s1-button--icon" type="button" aria-label="Close calculation" onClick={onClose}>
           <X className="s1-vw-ico" aria-hidden />
         </button>
       </header>
@@ -1283,16 +1293,16 @@ export function RecordExamination({
         <span>
           Examined by <span className="s1-muted">(required)</span>
         </span>
-        <div className="s1-vw-chips">
+        <div className="s1-ws-factabs">
           {team.map((member) => (
             <button
               key={member.login}
-              className={`s1-vw-chip${member.login === login ? " is-on" : ""}`}
+              className={`s1-ws-factab${member.login === login ? " is-on" : ""}`}
               type="button"
               aria-pressed={member.login === login}
               onClick={() => setLogin(member.login)}
             >
-              <span className="s1-vw-avatar" aria-hidden>
+              <span className={`s1-team-avatar s1-team-avatar--sm s1-team-avatar--${avatarTone(member.name)}`} aria-hidden>
                 {initials(member.name)}
               </span>
               {member.name}
@@ -1305,7 +1315,7 @@ export function RecordExamination({
         <span>
           Note <span className="s1-muted">(optional)</span>
         </span>
-        <textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} />
+        <textarea className="s1-textarea" rows={2} value={note} onChange={(e) => setNote(e.target.value)} />
       </label>
       <div className="s1-vw-form-actions">
         {examination?.examinedBy ? (
@@ -1339,7 +1349,7 @@ export function AddNote({ title, onCancel, onSave }: { title: string; onCancel: 
         <span>
           Note <span className="s1-muted">(required)</span>
         </span>
-        <textarea rows={2} value={text} onChange={(e) => setText(e.target.value)} />
+        <textarea className="s1-textarea" rows={2} value={text} onChange={(e) => setText(e.target.value)} />
       </label>
       <div className="s1-vw-form-actions">
         <button className="s1-button" type="button" onClick={onCancel}>

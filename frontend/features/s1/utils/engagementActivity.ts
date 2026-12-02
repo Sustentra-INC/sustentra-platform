@@ -145,7 +145,7 @@ export function engagementActivity(input: {
 }
 
 /** One Evidence change as a sentence: "moved a.pdf from Natural gas · Kent to Unassigned supporting evidence". */
-function evidenceEventText(event: EvidenceActivityItem, filename: Map<string, string>): string {
+export function evidenceEventText(event: EvidenceActivityItem, filename: Map<string, string>): string {
   const line = (label: string | undefined, level2?: string) => (level2 && label ? `${level2} · ${label}` : label ?? "a line");
   switch (event.event_type) {
     case "evidence_line_created":

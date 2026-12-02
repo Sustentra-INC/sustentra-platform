@@ -335,6 +335,24 @@ def test_process_endpoint_missing_stored_file_returns_400(client_context):
 
 
 
+def _stored(client_context, engagement_id: str = "ENG-1", org=ORG_A, evidence_id: str = "EV-9",
+            document_id: str = "DOC-9", name: str = "metadata-only.pdf") -> str:
+    """A file already in storage (as an upload leaves it), not yet attached to any document."""
+
+    saved = client_context["storage_service"].save_upload(
+        file_name=name, content=b"%PDF-1.4 minutes", engagement_id=engagement_id, evidence_id=evidence_id,
+        document_id=document_id, owner=str(org))
+    return saved["storage_uri"]
+
+
+def _attach(client, storage_uri: str, engagement_id: str = "ENG-1", **extra):
+    return client.post(
+        f"/v1/engagements/{engagement_id}/documents",
+        json={"file_name": "x.pdf", "mime_type": "application/pdf", "storage_uri": storage_uri,
+              "document_role": "source_evidence", **extra},
+    )
+
+
 def test_metadata_create_endpoint_is_service_backed(client_context):
     client = client_context["client"]
     response = client.post(
@@ -342,7 +360,7 @@ def test_metadata_create_endpoint_is_service_backed(client_context):
         json={
             "file_name": "metadata-only.pdf",
             "mime_type": "application/pdf",
-            "storage_uri": f"uploads/{ORG_A}/ENG-1/EV-9/DOC-9/metadata-only.pdf",
+            "storage_uri": _stored(client_context),
             "document_role": "source_evidence",
             "document_type": "utility_bill",
             "uploaded_by": "dev@example.com",
@@ -358,3 +376,59 @@ def test_metadata_create_endpoint_is_service_backed(client_context):
     list_response = client.get("/v1/engagements/ENG-1/documents")
     assert list_response.status_code == 200
     assert any(item["document_id"] == body["document_id"] for item in list_response.json()["items"])
+
+
+def test_create_document_refuses_a_uri_from_another_engagement(client_context):
+    client = client_context["client"]
+    other_engagement = _stored(client_context, engagement_id="ENG-2", evidence_id="EV-2", document_id="DOC-2")
+
+    response = _attach(client, other_engagement)
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "File not found."}
+    listed = client.get("/v1/engagements/ENG-1/documents").json()["items"]
+    assert all(item["storage_uri"] != other_engagement for item in listed)  # nothing was created
+
+
+def test_create_document_refuses_another_orgs_file_in_the_same_engagement_id(client_context):
+    from backend.tests.api.conftest import ORG_B
+
+    client = client_context["client"]
+    foreign = _stored(client_context, org=ORG_B)  # ENG-1 of org B
+
+    response = _attach(client, foreign)
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "File not found."}
+
+
+def test_create_document_refuses_a_file_that_is_not_stored(client_context):
+    client = client_context["client"]
+    missing = f"uploads/{ORG_A}/ENG-1/EV-9/DOC-9/never-uploaded.pdf"
+    assert _attach(client, missing).status_code == 404
+    assert _attach(client, missing).json() == {"detail": "File not found."}
+
+
+@pytest.mark.parametrize("uri", [
+    "", "   ", "../ENG-2/EV-2/DOC-2/minutes.pdf", "/etc/passwd", "uploads/../../etc/passwd",
+    "uploads\\x\\y", "uploads/" + "é" * 5_000, "uploads/%2e%2e/ENG-2/x.pdf", "\u202euploads/x.pdf", "\x00",
+])
+def test_create_document_answers_404_for_hostile_uris(client_context, uri):
+    client = client_context["client"]
+    _stored(client_context, engagement_id="ENG-2", evidence_id="EV-2", document_id="DOC-2")
+    response = _attach(client, uri)
+    assert response.status_code == 404, response.text
+    assert response.json() == {"detail": "File not found."}
+
+
+def test_create_document_ignores_a_client_supplied_processing_status(client_context):
+    client = client_context["client"]
+    response = _attach(client, _stored(client_context), processing_status="completed")
+    assert response.status_code == 200
+    assert response.json()["processing_status"] == "queued"
+
+
+def test_a_file_of_this_engagement_cannot_be_attached_to_another_engagement(client_context):
+    client = client_context["client"]
+    mine = _stored(client_context, engagement_id="ENG-1")
+    assert _attach(client, mine, engagement_id="ENG-2").status_code == 404

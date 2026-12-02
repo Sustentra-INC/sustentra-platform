@@ -165,7 +165,7 @@ export function MethodologySummary({
         <p className="s1-mb-summary__title">
           Summary of{" "}
           {docs.size === 1 ? (
-            <button type="button" className="s1-mr-link" onClick={() => onOpenDocument(firstId)}>
+            <button type="button" className="s1-linklike" onClick={() => onOpenDocument(firstId)}>
               {firstName}
             </button>
           ) : (
@@ -173,7 +173,7 @@ export function MethodologySummary({
           )}{" "}
           · read by Sustentra&apos;s AI{latest ? ` · ${readOn(latest)}` : ""}
         </p>
-        <button type="button" className="s1-mr-link" aria-expanded={!collapsed} onClick={toggle}>
+        <button type="button" className="s1-linklike" aria-expanded={!collapsed} onClick={toggle}>
           {collapsed ? "Show summary" : "Hide summary"}
         </button>
       </div>
@@ -210,7 +210,7 @@ export function MethodologySummary({
               <>
                 {" "}
                 · {setAsideTotal} set aside{" "}
-                <button type="button" className="s1-mr-link" aria-expanded={details} onClick={() => setDetails(!details)}>
+                <button type="button" className="s1-linklike" aria-expanded={details} onClick={() => setDetails(!details)}>
                   Details {details ? "▾" : "▸"}
                 </button>
               </>

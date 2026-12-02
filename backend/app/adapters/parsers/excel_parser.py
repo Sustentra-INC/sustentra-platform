@@ -13,11 +13,22 @@ ids, ``excel_cell`` source references and tables.
 from __future__ import annotations
 
 import io
+import zipfile
 from collections.abc import Iterable, Iterator, Sequence
 from datetime import date, datetime, time
 from pathlib import Path
 from typing import Any
 
+from backend.app.adapters.parsers.zip_budget import (
+    MAX_ARCHIVE_ENTRIES,
+    ArchiveTooLarge,
+    ArchiveUnsafe,
+    MAX_BYTES_PART_BYTES,
+    BinaryBudget,
+    is_effective,
+    read_bounded,
+    scan_part,
+)
 from backend.app.adapters.parsers.base import (
     PARSER_RUNTIME_VERSION,
     build_empty_parser_output,
@@ -194,18 +205,312 @@ def parser_output_from_sheets(
     )
 
 
+# What openpyxl 3.1 opens, in the read-only, values-only mode used here (``openpyxl/reader/excel.py``
+# ``ExcelReader.read`` with ``read_only=True, data_only=True, keep_links=False``), and how. Parts are found by
+# fixed name, by content type in ``[Content_Types].xml`` and through the relationships openpyxl follows, never by
+# what an entry is called or declared as:
+#   XML, parsed whole (``fromstring``):
+#     [Content_Types].xml; the workbook part (the first workbook content-type Override, ``_find_workbook_part``)
+#     and its .rels; docProps/core.xml and docProps/custom.xml (fixed names); xl/styles.xml (fixed name); each
+#     worksheet's .rels; each chartsheet, its .rels, the drawings it links to, their .rels, and the charts (and
+#     chart .rels) those drawings link to.
+#   XML, streamed (``iterparse``): the sharedStrings part (found by content type) and each worksheet.
+#   Bytes, not XML: xl/theme/theme1.xml (kept as bytes), and the images a chartsheet's drawing shows (kept as
+#     bytes and opened with Pillow, which reads only the header).
+# External links are not opened: with ``keep_links=False`` ``WorkbookParser.parse`` empties the workbook's
+# external references before its only call to ``read_external_link`` (their cached values are never used here).
+# Read-only mode skips everything else: worksheet comments, legacy VML, drawings, charts, images, tables and
+# pivot tables are never opened (``read_worksheets`` continues before them), nor are pivot caches,
+# docProps/app.xml, calcChain, customXml, embeddings, vbaProject.bin or printer settings.
+#
+# ``_openpyxl_parts`` replays exactly those steps with openpyxl's own resolution code (``Manifest``,
+# ``_find_workbook_part``, ``get_dependents``, ``get_rel``), scanning each XML part strictly before it is parsed
+# to find the next. Every part openpyxl opens as XML must then be well-formed and pass the scan, whatever its name,
+# extension or content type; every other entry is budgeted by size alone. openpyxl is then handed an archive
+# that refuses to open any entry outside that set, so if the replay ever missed a part, the read fails closed.
+#
+# openpyxl parses and keeps a part once per *reference* to it (a chart frame, an image ref, a sheet entry), so the
+# budgets are charged per read, not per entry: a part read N times costs N times its size, and the references
+# that drive the reads are capped too.
+_MAX_SHEET_PART_BYTES = 256 * 1024 * 1024  # one worksheet
+_MAX_SHARED_STRINGS_BYTES = 50 * 1024 * 1024
+_MAX_XML_PART_BYTES = 4 * 1024 * 1024  # a part parsed whole: styles, workbook, rels, chartsheets, charts ...
+# Per read, over the whole parse (together at most 384 MiB of inflated bytes):
+_MAX_SHEET_READ_BYTES = 256 * 1024 * 1024  # worksheets streamed (one at a time)
+_MAX_XML_READ_BYTES = 64 * 1024 * 1024  # parts parsed whole and kept, plus the shared strings
+_MAX_BYTES_READ_BYTES = 64 * 1024 * 1024  # theme and chartsheet images, kept as bytes
+_MAX_PART_READS = 10_000
+# References openpyxl follows, one read (and one kept object) each:
+_MAX_EXTERNAL_REFERENCES = 64
+_MAX_DRAWING_CHARTS = 256
+_MAX_DRAWING_IMAGES = 256
+
+_XML, _SHEET, _STRINGS, _BYTES = "xml", "sheet", "strings", "bytes"
+
+
+class WorkbookTooLarge(ValueError):
+    """The workbook would inflate past the budget; it is refused before openpyxl opens it."""
+
+
+class WorkbookUnsafe(WorkbookTooLarge):
+    """The workbook has content that cannot be read safely (not only a size)."""
+
+
+class _PartNotChecked(RuntimeError):
+    """openpyxl asked for an entry the pre-check did not cover. Not a ValueError, so openpyxl does not wrap it."""
+
+
+def _too_many_references() -> ArchiveTooLarge:
+    return ArchiveTooLarge("The workbook has too many references to read.")
+
+
+class _Reads:
+    """Every read openpyxl will make, as the replay finds it: which entries, in which roles, and the inflated bytes
+    of each read, charged as it is found (so a reference repeated a thousand times is refused at its budget, not
+    replayed a thousand times)."""
+
+    _LIMITS = {_XML: _MAX_XML_READ_BYTES, _STRINGS: _MAX_XML_READ_BYTES, _SHEET: _MAX_SHEET_READ_BYTES,
+               _BYTES: _MAX_BYTES_READ_BYTES}
+    _POOL = {_XML: _XML, _STRINGS: _XML, _SHEET: _SHEET, _BYTES: _BYTES}
+
+    def __init__(self, archive: zipfile.ZipFile) -> None:
+        self._archive = archive
+        self.roles: dict[str, set[str]] = {}
+        self._spent = {_XML: 0, _SHEET: 0, _BYTES: 0}
+        self._count = 0
+
+    def charge(self, name: str, role: str) -> zipfile.ZipInfo:
+        info = self._archive.getinfo(name)  # KeyError for a missing part, as openpyxl's read or open raises
+        self._count += 1
+        if self._count > _MAX_PART_READS:
+            raise _too_many_references()
+        pool = self._POOL[role]
+        self._spent[pool] += info.file_size
+        if self._spent[pool] > self._LIMITS[role]:
+            raise ArchiveTooLarge("The file is too large to read once unpacked.")
+        self.roles.setdefault(name, set()).add(role)
+        return info
+
+
+class _ScanningArchive:
+    """The few ``ZipFile`` methods openpyxl's resolution helpers use. Every read through it is charged as a part
+    read whole, and the part is size-checked and scanned strictly as XML the first time."""
+
+    def __init__(self, archive: zipfile.ZipFile, reads: _Reads) -> None:
+        self._archive = archive
+        self._reads = reads
+        self._scanned: set[str] = set()
+
+    def namelist(self) -> list[str]:
+        return self._archive.namelist()
+
+    def read(self, name: str) -> bytes:
+        info = self._reads.charge(name, _XML)
+        if name not in self._scanned:
+            if info.file_size > _MAX_XML_PART_BYTES:
+                raise ArchiveTooLarge("A part of the file is too large to read.")
+            with self._archive.open(info) as stream:
+                scan_part(stream, strict=True)
+            self._scanned.add(name)
+        return read_bounded(self._archive, info, _MAX_XML_PART_BYTES)
+
+
+def _openpyxl_parts(archive: zipfile.ZipFile) -> dict[str, set[str]]:
+    """Every entry openpyxl will open for ``read_only_workbook`` and how (XML parsed whole, a streamed worksheet,
+    the streamed shared strings, or bytes). XML parts are scanned on the way, every read is charged against the
+    per-read budgets, and the references that drive repeated reads are capped.
+
+    A step that fails here fails the same way in openpyxl (the same code runs on the same bytes), and openpyxl then
+    opens nothing more, so stopping early never lets a part through unchecked."""
+
+    from openpyxl.chart.chartspace import ChartSpace
+    from openpyxl.drawing.image import PILImage
+    from openpyxl.drawing.spreadsheet_drawing import SpreadsheetDrawing
+    from openpyxl.packaging.manifest import Manifest
+    from openpyxl.packaging.relationship import get_dependents, get_rel, get_rels_path
+    from openpyxl.packaging.workbook import WorkbookPackage
+    from openpyxl.reader.excel import _find_workbook_part
+    from openpyxl.xml.constants import (
+        ARC_CONTENT_TYPES,
+        ARC_CORE,
+        ARC_CUSTOM,
+        ARC_STYLE,
+        ARC_THEME,
+        IMAGE_NS,
+        SHARED_STRINGS,
+    )
+    from openpyxl.xml.functions import fromstring
+
+    reads = _Reads(archive)
+    xml = _ScanningArchive(archive, reads)
+    names = set(archive.namelist())
+
+    # ExcelReader.read_manifest, read_strings
+    manifest = Manifest.from_tree(fromstring(xml.read(ARC_CONTENT_TYPES)))
+    strings = manifest.find(SHARED_STRINGS)
+    if strings is not None:
+        reads.charge(strings.PartName[1:], _STRINGS)
+
+    # read_workbook -> WorkbookParser.parse. keep_links=False: the external references are dropped unread.
+    workbook_name = _find_workbook_part(manifest).PartName[1:]
+    package = WorkbookPackage.from_tree(fromstring(xml.read(workbook_name)))
+    if len(package.externalReferences) > _MAX_EXTERNAL_REFERENCES:
+        raise _too_many_references()
+    workbook_rels: dict[str, Any] | None = None
+
+    def rels() -> dict[str, Any]:
+        nonlocal workbook_rels
+        if workbook_rels is None:
+            workbook_rels = get_dependents(xml, get_rels_path(workbook_name)).to_dict()
+        return workbook_rels
+
+    # read_properties, read_custom, read_theme, apply_stylesheet
+    for fixed in (ARC_CORE, ARC_CUSTOM, ARC_STYLE):
+        if fixed in names:
+            xml.read(fixed)
+    if ARC_THEME in names:
+        reads.charge(ARC_THEME, _BYTES)
+
+    # read_worksheets (read-only: a worksheet is streamed later; nothing it links to is opened). Excel never lists
+    # one sheet part twice, and openpyxl would read it once per listing.
+    sheet_targets: set[str] = set()
+    drawing_targets: set[str] = set()
+    for sheet in package.sheets:
+        if not sheet.id:
+            continue
+        rel = rels()[sheet.id]
+        if rel.target not in names:
+            continue
+        if rel.target in sheet_targets:
+            raise _too_many_references()
+        sheet_targets.add(rel.target)
+        if "chartsheet" not in rel.Type:
+            if get_rels_path(rel.target) in names:
+                get_dependents(xml, get_rels_path(rel.target))
+            reads.charge(rel.target, _SHEET)
+            continue
+        # read_chartsheet, then reader.drawings.find_images for each drawing
+        sheet_rels: Any = []
+        if get_rels_path(rel.target) in names:
+            sheet_rels = get_dependents(xml, get_rels_path(rel.target))
+        xml.read(rel.target)
+        for drawing_rel in sheet_rels.find(SpreadsheetDrawing._rel_type):
+            if drawing_rel.target in drawing_targets:  # one drawing linked twice is read (and kept) twice
+                raise _too_many_references()
+            drawing_targets.add(drawing_rel.target)
+            try:
+                drawing = SpreadsheetDrawing.from_tree(fromstring(xml.read(drawing_rel.target)))
+            except TypeError:
+                continue  # openpyxl warns and skips the drawing
+            # Read each property once, as find_images does: _chart_rels detaches the frames it returns, so a second
+            # read would find no charts.
+            chart_rels, blip_rels = drawing._chart_rels, drawing._blip_rels
+            if len(chart_rels) > _MAX_DRAWING_CHARTS or len(blip_rels) > _MAX_DRAWING_IMAGES:
+                raise _too_many_references()
+            deps: Any = []
+            if get_rels_path(drawing_rel.target) in names:
+                deps = get_dependents(xml, get_rels_path(drawing_rel.target))
+            for chart_rel in chart_rels:
+                try:
+                    get_rel(xml, deps, chart_rel.id, ChartSpace)  # the chart, then its .rels when present
+                except TypeError:
+                    continue  # openpyxl warns and skips the chart
+            if PILImage:
+                for blip in blip_rels:
+                    dep = deps.get(blip.embed)
+                    if dep.Type == IMAGE_NS:
+                        info = reads.charge(dep.target, _BYTES)
+                        if info.file_size > MAX_BYTES_PART_BYTES:
+                            raise ArchiveTooLarge("A part of the file is too large to read.")
+    return reads.roles
+
+
+def _check_workbook(archive: zipfile.ZipFile) -> frozenset[str]:
+    """Refuse an .xlsx that would blow memory when openpyxl opens it, before anything is inflated whole.
+    Returns the entries openpyxl may open. (The replay has already charged every read; here each entry openpyxl
+    opens is scanned once in its streamed roles, and every other entry is size-budgeted.)"""
+
+    if len(archive.infolist()) > MAX_ARCHIVE_ENTRIES:
+        raise ArchiveTooLarge("The file holds too many parts to read.")
+    roles = _openpyxl_parts(archive)
+    binary = BinaryBudget()
+    for info in archive.infolist():
+        role = roles.get(info.filename, set()) if is_effective(archive, info) else set()
+        if not role:
+            binary.charge(info)  # never opened by openpyxl: size only, whatever it holds
+            continue
+        if _STRINGS in role:
+            if info.file_size > _MAX_SHARED_STRINGS_BYTES:
+                raise ArchiveTooLarge("A part of the file is too large to read.")
+            with archive.open(info) as stream:
+                scan_part(stream, row_tag="sst", cell_tag="si", strict=True)
+        if _SHEET in role:
+            if info.file_size > _MAX_SHEET_PART_BYTES:
+                raise ArchiveTooLarge("The file is too large to read once unpacked.")
+            with archive.open(info) as stream:
+                scan_part(stream, row_tag="row", cell_tag="c", is_sheet=True, strict=True)
+        if _BYTES in role and info.file_size > MAX_BYTES_PART_BYTES:
+            raise ArchiveTooLarge("A part of the file is too large to read.")
+    return frozenset(roles)
+
+
+class _OnlyCheckedParts(zipfile.ZipFile):
+    """The archive openpyxl reads from: it opens only the entries ``_check_workbook`` covered."""
+
+    def __init__(self, file: Any, allowed: frozenset[str]) -> None:
+        super().__init__(file)
+        self._allowed = allowed
+
+    def open(self, name: Any, mode: Any = "r", pwd: Any = None, *, force_zip64: bool = False) -> Any:
+        filename = name.filename if isinstance(name, zipfile.ZipInfo) else name
+        if filename not in self._allowed:
+            self.getinfo(filename)  # a missing entry raises KeyError, as openpyxl expects (it probes for .rels)
+            raise _PartNotChecked(filename)
+        return super().open(name, mode, pwd, force_zip64=force_zip64)
+
+
+def _check_workbook_budget(data: bytes) -> frozenset[str]:
+    """``_check_workbook`` on an .xlsx's bytes, with the outcome as ``WorkbookTooLarge`` / ``WorkbookUnsafe``.
+    Returns the entries openpyxl may open (empty for a file that is not a zip: openpyxl names that problem)."""
+
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile:
+        return frozenset()
+    with archive:
+        try:
+            return _check_workbook(archive)
+        except ArchiveUnsafe as exc:
+            raise WorkbookUnsafe(str(exc)) from exc
+        except ArchiveTooLarge as exc:
+            raise WorkbookTooLarge(str(exc)) from exc
+
+
 def read_only_workbook(path: Path) -> Any:
-    """openpyxl's read-only, values-only workbook, opened from the file's bytes. The caller
-    closes it.
+    """openpyxl's read-only, values-only workbook, opened from the file's bytes once they pass
+    ``_check_workbook``. The caller closes it.
 
     openpyxl refuses a file *name* without an Excel extension (an .xlsx saved as .xls, an
     upload with no extension that its media type routed here); given the bytes, it goes by
     the contents.
     """
 
-    from openpyxl import load_workbook
+    from openpyxl.reader.excel import ExcelReader
 
-    return load_workbook(io.BytesIO(path.read_bytes()), data_only=True, read_only=True)
+    data = path.read_bytes()
+    allowed = _check_workbook_budget(data)
+    # load_workbook(BytesIO(data), read_only=True, data_only=True, keep_links=False), reading through an archive
+    # that opens only the entries checked above. External links' cached values are never used, and keeping them
+    # would make openpyxl parse and hold the link once per reference.
+    reader = ExcelReader(io.BytesIO(data), read_only=True, data_only=True, keep_links=False)
+    reader.archive.close()
+    reader.archive = _OnlyCheckedParts(io.BytesIO(data), allowed)
+    try:
+        reader.read()
+    except _PartNotChecked as exc:
+        reader.archive.close()
+        raise WorkbookUnsafe("This workbook contains content that can't be read safely.") from exc
+    return reader.wb
 
 
 def _openpyxl_sheets(workbook: Any) -> Iterator[Sheet]:
@@ -233,34 +538,20 @@ class ExcelParser:
         try:
             import openpyxl  # noqa: F401
         except ImportError:
-            return build_failed_parser_output(
-                document_id=document_id,
-                processing_run_id=processing_run_id,
-                parser_name=self.parser_name,
-                warnings=[
-                    build_warning(
-                        "missing_dependency",
-                        "openpyxl is not installed; cannot parse Excel workbook.",
-                        severity="error",
-                    )
-                ],
-            )
+            return self._failed(document_id, processing_run_id, "missing_dependency",
+                                "openpyxl is not installed; cannot parse Excel workbook.")
 
         try:
             workbook = read_only_workbook(path)
+        except WorkbookUnsafe:
+            return self._failed(document_id, processing_run_id, "workbook_unsafe",
+                                "This workbook contains content that can't be read safely.")
+        except WorkbookTooLarge:
+            return self._failed(document_id, processing_run_id, "workbook_too_large",
+                                "The workbook is too large to read once unpacked.")
         except Exception as exc:  # noqa: BLE001 - normalize any load failure
-            return build_failed_parser_output(
-                document_id=document_id,
-                processing_run_id=processing_run_id,
-                parser_name=self.parser_name,
-                warnings=[
-                    build_warning(
-                        "workbook_load_failed",
-                        f"Could not open workbook: {type(exc).__name__}.",
-                        severity="error",
-                    )
-                ],
-            )
+            return self._failed(document_id, processing_run_id, "workbook_load_failed",
+                                f"Could not open workbook: {type(exc).__name__}.")
 
         try:
             return parser_output_from_sheets(
@@ -271,3 +562,11 @@ class ExcelParser:
             )
         finally:
             workbook.close()
+
+    def _failed(self, document_id: str, processing_run_id: str, code: str, message: str) -> dict:
+        return build_failed_parser_output(
+            document_id=document_id,
+            processing_run_id=processing_run_id,
+            parser_name=self.parser_name,
+            warnings=[build_warning(code, message, severity="error")],
+        )

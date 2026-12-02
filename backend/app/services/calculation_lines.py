@@ -50,6 +50,8 @@ from backend.app.services.thermal_extractor import thermal_kind
 BLOCK_SUMMARY = "block:summary"  # Block 1: Summary documents and workbook
 BLOCK_UNASSIGNED = "block:unassigned"  # Block 2: Unassigned documents
 SUPPORTING_UNASSIGNED = "supporting:unassigned"  # Block 3: Unassigned supporting evidence
+CLIENT_UPLOADS = "supporting:client_uploads"  # BE-8: "Uploaded by client" (Supporting documents), like a General folder
+CLIENT_UPLOADS_LABEL = "Uploaded by client"
 ALL_PLACES = "*"  # a move's ``from`` that means every place the document is in (see ``apply_placements``)
 
 SCOPES: tuple[tuple[str, str], ...] = (("s1", "Scope 1"), ("s2", "Scope 2"), ("biogenic", "Biogenic"))
@@ -77,7 +79,7 @@ def general_target(category: str) -> str:
 
 
 GENERAL_TARGETS = frozenset(general_target(key) for key, _, _ in CATEGORIES)
-FIXED_TARGETS = frozenset({BLOCK_SUMMARY, BLOCK_UNASSIGNED, SUPPORTING_UNASSIGNED}) | GENERAL_TARGETS
+FIXED_TARGETS = frozenset({BLOCK_SUMMARY, BLOCK_UNASSIGNED, SUPPORTING_UNASSIGNED, CLIENT_UPLOADS}) | GENERAL_TARGETS
 CATEGORY_LABEL = {key: label for key, label, _ in CATEGORIES}
 CATEGORY_SCOPE = {key: scope for key, _, scope in CATEGORIES}
 ANCHOR_KINDS = ("facility", "vehicle_group", "company")
@@ -707,11 +709,24 @@ class Slot:
     target: str
     records: set[int] = field(default_factory=set)
     flags: list[str] = field(default_factory=list)
+    # BE-15h: Generals this slot stands in for. A record of a locked category is filed in unassigned, but a move the
+    # reviewer saved from that category's General (before the lock) still applies to it: the lock stops new automatic
+    # filing into the folder, never an existing move out of it.
+    aliases: set[str] = field(default_factory=set)
 
 
-def document_slots(canonical_type_id: str | None, placements: list[RecordPlacement]) -> list[Slot]:
+PLACED_BY_CATEGORY = "placed_by_category"  # BE-15h: the record is in its category's General (no line yet)
+CATEGORY_LOCKED_FLAG = "category_locked"  # BE-15h: the record's category is locked, so it is not filed in it
+
+
+def document_slots(canonical_type_id: str | None, placements: list[RecordPlacement],
+                   locked: frozenset[str] = frozenset()) -> list[Slot]:
     """A document's default slots. No type yet: Block 2. A summary type: Block 1. Otherwise one
-    slot per line its records map to, and one for the records that map to none."""
+    slot per line its records map to, and the others at the deepest level known (BE-15h): a record
+    with a category but no line goes to that category's General (``placed_by_category``: General
+    feeds no calculation, so no number moves); a record whose category is in ``locked`` (BE-14) is
+    never filed in it: it goes to unassigned supporting evidence, flagged ``category_locked``; one
+    with no category at all goes to unassigned supporting evidence."""
 
     everything = set(range(len(placements)))
     if not canonical_type_id:
@@ -720,8 +735,18 @@ def document_slots(canonical_type_id: str | None, placements: list[RecordPlaceme
         return [Slot(BLOCK_SUMMARY, everything)]
     slots: dict[str, Slot] = {}
     for index, placement in enumerate(placements):
-        slots.setdefault(placement.line_key or SUPPORTING_UNASSIGNED, Slot(placement.line_key or SUPPORTING_UNASSIGNED)
-                         ).records.add(index)
+        target, flags, alias = placement.line_key, [], None
+        if target is None:
+            if placement.category and placement.category in locked:
+                target, flags, alias = SUPPORTING_UNASSIGNED, [CATEGORY_LOCKED_FLAG], general_target(placement.category)
+            elif placement.category:
+                target, flags = general_target(placement.category), [PLACED_BY_CATEGORY]
+            else:
+                target = SUPPORTING_UNASSIGNED
+        slot = slots.setdefault(target, Slot(target, flags=flags))
+        slot.records.add(index)
+        if alias:
+            slot.aliases.add(alias)
     return list(slots.values()) or [Slot(SUPPORTING_UNASSIGNED)]
 
 
@@ -742,7 +767,7 @@ def apply_placements(slots: list[Slot], overrides: Any, known_lines: set[str] | 
     has merges the two."""
 
     known = known_lines if known_lines is not None else {s.target for s in slots} - FIXED_TARGETS
-    out = [Slot(s.target, set(s.records), list(s.flags)) for s in slots]
+    out = [Slot(s.target, set(s.records), list(s.flags), set(s.aliases)) for s in slots]
     for move in overrides if isinstance(overrides, list) else []:
         if not isinstance(move, dict):
             continue
@@ -750,7 +775,11 @@ def apply_placements(slots: list[Slot], overrides: Any, known_lines: set[str] | 
         if not isinstance(source, str) or not isinstance(target, str) or source == target:
             continue
         moving = list(out) if source == ALL_PLACES else [
-            s for s in out if s.target == source or _effective(s, known) == source]
+            s for s in out if s.target == source or _effective(s, known) == source or source in s.aliases]
+        if not moving and source == SUPPORTING_UNASSIGNED:
+            # BE-15h: a move saved before General became the default still moves a document the system now files
+            # there, but only when the document has no unassigned record of its own (those it never pulls along)
+            moving = [s for s in out if PLACED_BY_CATEGORY in s.flags]
         if not moving:
             continue
         stay = [s for s in out if s not in moving]
@@ -847,14 +876,15 @@ def merge_slots(slots: list[Slot]) -> list[Slot]:
 
 
 def file_documents(documents: Iterable[tuple[str, str | None, list[RecordPlacement]]],
-                   decisions: dict[str, dict[str, Any]], known_lines: set[str]) -> dict[str, list[Slot]]:
+                   decisions: dict[str, dict[str, Any]], known_lines: set[str],
+                   locked: frozenset[str] = frozenset()) -> dict[str, list[Slot]]:
     """Where each document is filed: ``(document id, canonical type id, its records' default
     placements)`` in, the effective slots out (default slots, then the reviewer's ``placements``
     from the document decision, then unknown lines to unassigned, one slot per place)."""
 
     out: dict[str, list[Slot]] = {}
     for document_id, canonical_type_id, placements in documents:
-        default = document_slots(canonical_type_id, placements)
+        default = document_slots(canonical_type_id, placements, locked)
         moved = apply_placements(default, (decisions.get(document_id) or {}).get("placements"), known_lines)
         out[document_id] = merge_slots([resolve_target(slot, known_lines) for slot in moved])
     return out
@@ -960,7 +990,7 @@ def _months(first: date, last: date) -> list[tuple[int, int]]:
 
 
 def month_coverage(period: tuple[date | None, date | None], values: list[Covered]) -> list[dict[str, Any]]:
-    """Per month of the reporting period (else the months the values span): counted when
+    """Display only (BE-11k): feeds no total. Per month of the reporting period (else the months the values span): counted when
     accepted values cover all its days, counted in part when they cover some, not reviewed
     when a document covers it but no accepted value does, no document otherwise. A value's
     quantity is spread evenly over its service period's days."""

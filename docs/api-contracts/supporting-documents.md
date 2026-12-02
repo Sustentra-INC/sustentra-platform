@@ -139,9 +139,34 @@ Content of a spreadsheet, CSV, Word, text or email file, for files that have no 
 
 or `{ "kind": "lines", "lines": ["…"], "truncated": false }` for Word, text and email. `truncated: true` means it was cut. Errors: `415` (a PDF or image: use pages), `422` (cannot be opened or is too large to draw), `404`.
 
+**Open a workbook at a cell (BE-11d, additive).** Optional query `sheet` (the sheet name, matched exactly: case, spaces, quotes and unicode all count) and `cell` (A1 notation, `B12` or `$B$12`, any case, within Excel's limits: columns `A` to `XFD`, rows 1 to 1,048,576). Without both, the response is exactly as above. With them, Excel (`.xlsx`, `.xls`) files only, the response is that one sheet and a bounded window of it: at most 201 rows (100 above the cell, then the following ones; the top of the sheet when the cell is near it) and 60 columns around the cell. Rows hold only non-empty cells, but the target row is always present. `sheet` alone returns the top of that sheet, with no `focus`.
+
+```json
+{ "kind": "sheets", "truncated": true,
+  "sheets": [ { "name": "Fuel log", "columns": 3, "first_column": 0, "first_row": 3400, "last_row": 3600,
+                "rows": [ { "number": 3500, "cells": ["row 3500", null, "35000"] } ] } ],
+  "focus": { "sheet": "Fuel log", "row": 3500, "column": 2, "cell": "C3500", "value": "35000" } }
+```
+
+- `focus.row` is the workbook's own 1-based row; `focus.column` is 0-based (`C` is 2); `focus.value` is the text of the value the reader holds in that cell (`null` for a blank cell inside the sheet; cached value for a formula, long text cut at 500 characters).
+- `cells[i]` in a row is column `first_column + i` (in the windowed response `first_column` is `0` unless the cell is beyond column 60: then the window starts 30 columns before it). Use `first_row` / `last_row` to know what was returned.
+- `truncated` is `true` when rows above or below the window exist.
+- Same access as the plain call (the caller's engagement and org, never a client) and the same workbook safety limits. Nothing else changes for callers that send neither parameter.
+
+Extra errors (all `{"detail": "<code>"}`):
+
+| Status | `detail` | When |
+|---|---|---|
+| `404` | `sheet_not_found` | no sheet has exactly that name (also an empty or over-255-character name) |
+| `422` | `invalid_cell` | `cell` is not A1 notation, or outside Excel's limits (checked before the sheet is looked up) |
+| `422` | `cell_not_found` | a valid cell outside the sheet's used range: nothing in the window around it, or beyond the sheet's own declared dimension |
+| `422` | `sheet_required` | `cell` without `sheet` |
+| `422` | `focus_not_supported` | the file is a CSV, Word, text or email file |
+| `415` / `422` | (text) | a PDF or image, or a workbook that cannot be opened safely: unchanged |
+
 ### POST /api/v1/engagements/{engagement_id}/documents  `[live on staging]`
 
-Registers metadata for a file that is already stored. **Not for the UI** (the upload route does this); listed here for completeness. Body: `file_name`, `mime_type`, `storage_uri`, `document_role` (all required), optional `document_type`, `evidence_id`, `processing_status`. `400 storage_uri must point to a file uploaded by your organization.`
+Registers metadata for a file that is already stored. **Not for the UI** (the upload route does this); listed here for completeness. Body: `file_name`, `mime_type`, `storage_uri`, `document_role` (all required), optional `document_type`, `evidence_id`; `processing_status` and `uploaded_by` are ignored (a new document starts `queued`, the uploader is the signed-in user). `storage_uri` must be a stored file of **this engagement** of the caller's organization (`<org>/<engagement>/...`) that exists; anything else (another engagement's file, another org's, a made-up path) is `404` with `detail` `File not found.` (it was `400` for another org's file).
 
 ---
 
@@ -165,6 +190,21 @@ Run object (also on the upload response as `processing_run`; field list in `cont
 ```
 
 `status`: `queued`, `in_progress`, `waiting_on_chunks`, `completed`, `failed`. `chunks` appears only for a large PDF read in page chunks. `error` is a plain sentence for the user when `failed`.
+
+**`ai_read` (additive, RD-1).** A very long document is read by Sustentra's AI in parts across several reader passes, and nothing already read is read or paid for again. A run, and the document it reads (`GET /documents/{id}`, the document lists), carry `ai_read` once Sustentra's AI has started reading it; it is absent for a document whose reads kept no progress (older reads, a short document read inline, AI off). Between passes the run is `queued` again (it does not use up an attempt), so keep polling.
+
+```json
+"ai_read": {
+  "state": "reading", "parts_done": 12, "parts_total": 40,
+  "stop_reason": null, "stop_reason_text": null,
+  "features": [
+    {"feature": "routing", "state": "complete", "parts_done": 3, "parts_total": 3, "stop_reason": null, "stop_reason_text": null},
+    {"feature": "extraction", "state": "reading", "parts_done": 12, "parts_total": 40, "stop_reason": null, "stop_reason_text": null}
+  ]
+}
+```
+
+`state`: `reading` while passes continue, `complete` when every part is read, `stopped` when it ended early. `stop_reason` (only when `stopped`): `limit` (the monthly limit on Sustentra's AI), `failed` (Sustentra's AI could not be reached or gave no usable answer), `passes` (too many passes) or `ended` (the run ended first); `stop_reason_text` is a plain sentence to show. "Read in part" is shown only for `stopped`; while `reading`, show "Reading, 12 of 40 parts". The inline read-now route (`POST /documents/{document_id}/pipeline/process`) is for local tools and tests: it keeps no `ai_read` progress, and if the document has an active run (including one queued between reader passes) it takes that run over and reads it again within the request budget, ending as "Read in part". The UI must use `processing-runs`. Values read in later passes are suggestions like any other; an accepted value is never changed by them.
 
 ### POST /api/v1/documents/{document_id}/processing-runs  `[live on staging]`
 
@@ -303,10 +343,10 @@ What accept-all would do now; writes nothing. Its `would_accept` is the number i
 - Response `200`:
 
 ```json
-{ "would_accept": 12, "fields": ["candidate::…"], "skipped": [ { "field": "candidate::…", "reason": "flagged" } ], "document_id": "document::…" }
+{ "would_accept": 12, "fields": ["candidate::…"], "skipped": [ { "field": "candidate::…", "reason": "flagged" } ], "held": { "flagged": 1 }, "document_id": "document::…" }
 ```
 
-`skipped[].reason`: `already_decided`, `awaiting_evidence`, `flagged`, `ai_reading` (Sustentra's AI reads are never accepted in bulk), `empty`, `not_selected`, `invalid`.
+`skipped[].reason`: `already_decided`, `awaiting_evidence`, `flagged`, `ai_reading` (Sustentra's AI reads are never accepted in bulk), `date_missing` (the value's record has no accepted or present service period: left for the user, who can accept it one at a time; `include_flagged` lifts it), `empty`, `not_selected`, `invalid`, `category_locked`. `held`: the number of values left, by reason (`would_accept` excludes them). The POST returns `held` too.
 
 - Errors (codes): `404 engagement_not_found`, `404` (sentence `Document not found.`), `409 engagement_archived`, `409 document_set_aside`, `409 reference_document` (a Block 1 document), `409 document_processing` (still being read).
 

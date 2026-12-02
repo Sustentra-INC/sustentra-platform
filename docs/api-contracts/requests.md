@@ -2,7 +2,7 @@
 
 Requests to the client ("please send the August gas bill"): raising, sending, resolving, withdrawing, the Requests tree and its categories, threads and replies with files, and saving or replacing a reply's file into Supporting documents.
 
-Tags: `[live on staging]` is in the code on staging (request threads and replies, PR #395, and save or replace a reply file, PR #397, both merged). The client portal that lets the client reply is `[coming]`, see [Client portal](#client-portal--coming).
+Tags: `[live on staging]` is in the code on staging (request threads and replies, PR #395, and save or replace a reply file, PR #397, both merged). The client portal that lets the client reply is `[merging: PR #399]`, see [client-portal.md](client-portal.md).
 
 Conventions:
 
@@ -40,6 +40,7 @@ Returned by every action. Fields the client writes: `id`, `type`, `whatIsNeeded`
 | `source.origin` | `workspace_document`, `review_value`, `expected_item`, `data_point`, `methodology_row`; `requests_tab` `[live on staging]` |
 | `requestNumber`, `lineNumber` | `null` until sent. The number is shared by the requests sent together; the line number is their position in that request |
 | `resolution` | `null` or `{at, by, link, note}` |
+| `assignees`, `client_contacts` | BE-10: present once set (lists of ids; absent until the request was created with them or `PATCH .../people` ran). Never shown to a client |
 | `history[].kind` | `raised`, `edited`, `sent` (`detail: "request 3"`), `resolved`, `withdrawn` (`detail`: the reason) |
 
 `category` is the Requests-tree node the request is filed under (see below); it is absent when none was given (it then shows under its default node, worked out when read). Times are `YYYY-MM-DDTHH:MM:SS.mmmZ`.
@@ -72,12 +73,15 @@ Raise a request (starts as a draft, `not_yet_sent`).
 | `source.origin` | as above; `source.itemLabel` required, 1-300; `documentId`, `fieldKey` max 500; `facilityName`, `period`, `arrival` max 300; `sourcePage` int >= 1 |
 | `linkedFromAskId` | id of a **resolved** request this follows up |
 | `category` | optional tree node key (a fixed node, a fuel node, a sub-tab root `root:<tab>`, or a user category key); unknown is `422 invalid_category` |
+| `assignees` | optional (BE-10 `[merging: PR #412]`): list of user ids, at most 50: team members of this engagement (or org admins). `422 not_a_member`, `422 too_many_people`. Each one (except you) is told. See [People on a request](#people-on-a-request-be-10--merging-pr-412) |
+| `client_contacts` | optional (BE-10): list of Setup client contact ids (`settings.clientContacts[].id`), at most 50. `422 unknown_contact`. They are told when the request is sent |
 
-- Response `201`: the request object. For `source.origin: "methodology_row"` (with `source.fieldKey` = the row's field id) there is at most one open request per row: the server makes the id (`ASK-METH-<field id>`, ignoring yours) and a second call returns the open request with `200`, no new request. A resolved or withdrawn one is closed: asking again creates a new one (`201`).
+- Response `201`: the request object. For `source.origin: "methodology_row"` (with `source.fieldKey` = the row's field id) there is at most one open request per row: the server makes the id (`ASK-METH-<field id>`, ignoring yours); the id may carry a numeric suffix (`ASK-METH-<field id>-<n>`) for a later request, and also when the plain key is already held by another row's request (row `foo`'s second and row `foo-2`'s first would both be `ASK-METH-foo-2`): the server skips to the next free key. Ids already issued never change and a second call returns the open request with `200`, no new request; **the `assignees` and `client_contacts` sent on that second call are ignored** (use `PATCH .../people` to change them). A resolved or withdrawn one is closed: asking again creates a new one (`201`).
 - Errors:
 
 | Status | `detail` | When |
 |---|---|---|
+| 422 | `reserved_request_id` | the generic request's `id` starts with `ASK-METH-` (the server's own ids for Methodology follow-ups; they cannot be chosen) |
 | 409 | `A request with this id already exists.` | duplicate `id` (a double submit) |
 | 409 | sentence | `linkedFromAskId` request is not resolved; or a Methodology row has too many earlier requests |
 | 404 | `That Methodology row is not on this engagement.` | |
@@ -85,8 +89,9 @@ Raise a request (starts as a draft, `not_yet_sent`).
 | 422 | sentence | `linkedFromAskId: there is no request with this id in this engagement.`; `Choose a Methodology row to follow up on.` |
 | 422 | validation array | blank text, bad type or origin, unknown field |
 | 422 | `request_too_large` | |
+| 422 | `not_a_member`, `unknown_contact`, `too_many_people` | `assignees` / `client_contacts` (BE-10) |
 
-- Side effects: audit `request_created` (`ask_id`, `type`, `origin`, `follow_up_of`, `category`; never the text).
+- Side effects: audit `request_created` (`ask_id`, `type`, `origin`, `follow_up_of`, `category`; never the text). BE-10: a `request_assigned` notification (and email) to each assignee other than the caller.
 - Idempotency: the client-chosen `id` makes a double submit safe: the second call is `409`, treat it as "already created".
 - UI notes: "Add to requests" on a document, a value, an expected item or a Methodology row; and "New request" on the Requests tab `[live on staging]` with `origin: "requests_tab"` and `source.itemLabel` as the title.
 
@@ -112,7 +117,7 @@ Send drafts together as one numbered request. All or nothing.
 
   The number is the engagement's highest number plus one, taken under a lock, so two people sending at once get different numbers.
 - Errors: `404 There is no request '<id>' in this engagement, so nothing was sent. Reload the page to see the current requests.`, `409` sentence (one of them was already sent or is withdrawn: `'<label>' was already sent in request 2, so nothing was sent.`), `422` sentence (`lineNumbers: ...`), `422` validation array (duplicate ids).
-- Side effects: audit `request_sent` (`request_number`, `ask_ids`, `count`). **This records the request as sent; it sends no email** (the client portal `[coming]` is what shows it to the client).
+- Side effects: audit `request_sent` (`request_number`, `ask_ids`, `count`). BE-10: each tagged client contact **with portal access** gets a `request_sent` notification per request and ONE email (the title for one request, "N requests" for several); contacts without portal access get nothing. The email is sent after the commit and can never fail the send ([tasks-and-notifications.md](tasks-and-notifications.md#request-notifications-be-10--merging-pr-412)).
 - Idempotency: **not idempotent**. A second call fails with `409` (already sent) and does not renumber, so a double click is safe, but never retry a send blindly after a network error: reload the requests first.
 
 ## POST /api/v1/engagements/{engagement_id}/requests/{ask_id}/resolve  `[live on staging]`
@@ -361,6 +366,66 @@ Additive fields on `GET /api/v1/engagements/{engagement_id}/evidence-tree` (exis
 
 ---
 
-## Client portal  `[coming]`
+## People on a request (BE-10)  `[merging: PR #412]`
 
-The client portal (a `client` role that sees only its own requests, replies and files) is still being built. Routes and shapes will be added here when it merges. Until then, `author_kind` on replies is `team` and the replies routes are for the team only.
+A request can be **assigned** to team users and **tagged** to client contacts. Who is told what is in [tasks-and-notifications.md](tasks-and-notifications.md#request-notifications-be-10--merging-pr-412). Both lists are stored on the request object as `assignees` (user ids) and `client_contacts` (contact ids).
+
+### PATCH /api/v1/engagements/{engagement_id}/requests/{ask_id}/people
+
+Set who the request is assigned to and tagged to. Each list that is given **replaces** the stored one (`[]` clears it); a list that is left out is not touched.
+
+- Who: writers (org_admin; org_member on the engagement). provider_admin `403`. Another org's engagement `404`.
+- Body (unknown fields rejected; at least one list):
+
+```json
+{ "assignees": ["5d1c0000-0000-4000-8000-000000000003"], "client_contacts": ["c-8f21a0b1c2d3"] }
+```
+
+- Response `200`: the request object, with `assignees` and `client_contacts`. The same lists again change nothing, record nothing and tell nobody.
+- Errors:
+
+| Status | `detail` | When |
+|---|---|---|
+| 404 | `engagement_not_found` | unknown, another org's, or a member not on the engagement |
+| 404 | `request_not_found` | |
+| 409 | `engagement_archived` | |
+| 409 | `request_closed` | the request is resolved, withdrawn or in a state this version does not know |
+| 422 | `not_a_member` | an id that is not an active org admin or a live team member of this engagement (a client, another org's user, a suspended user, a malformed id: all the same answer) |
+| 422 | `unknown_contact` | a contact id that is not in the engagement's Setup |
+| 422 | `too_many_people` | more than 50 in a list |
+| 422 | `nothing_to_change` | neither list given |
+| 422 | validation array | wrong types, unknown fields |
+
+- Side effects: audit `request_people_changed` (`ask_id`, counts, the ids added; never text). Each newly added assignee other than the caller gets `request_assigned`. Newly tagged contacts on a request that is already sent get `request_sent` (if they have portal access).
+- Not idempotent in effect only when it changes something; safe to repeat.
+
+### POST /api/v1/engagements/{engagement_id}/requests/{ask_id}/follow-up
+
+The auditor follows up from the same request: adds a **team reply** and notifies the tagged clients again. No fixed schedule.
+
+- Who: writers. Another org's engagement `404`.
+- Body (optional; unknown fields rejected): `{ "message": "Any news on the August gap?" }`. `message` is 0-10000 characters; without it the reply says "Following up on this request."
+- Response `201`:
+
+```json
+{ "reply": { "id": "9f3a...", "askId": "ASK-1", "authorKind": "team", "body": "Any news on the August gap?", "files": [], "...": "as in the thread" },
+  "notified": 1 }
+```
+
+`notified` is how many tagged clients with portal access were told (can be `0`; the reply is still added).
+
+- Rate limit: **one follow-up per request per hour**, counted across all team members (`429 follow_up_too_soon`, `Retry-After` in seconds). A double submit is therefore safe: the second call is `429`.
+- Errors: `404 engagement_not_found`, `404 request_not_found`, `409 engagement_archived`, `409 request_not_open` (a draft, resolved, withdrawn), `422 no_client_contacts` (nobody is tagged), `422 invalid_body` (too long, NUL), `422` validation array, `429 follow_up_too_soon`, `403 forbidden` (provider_admin).
+- Side effects: a team reply (audit `request_reply_added`), audit `request_follow_up` (`ask_id`, `reply_id`, `notified`), `request_follow_up` notifications and emails to the tagged clients with portal access.
+
+### GET /api/v1/engagements/{engagement_id}/requests/activity
+
+The engagement's request notifications for admins and members. Documented in [tasks-and-notifications.md](tasks-and-notifications.md#request-notifications-be-10--merging-pr-412).
+
+Team replies (`POST .../replies`) also notify the tagged clients with portal access (`request_reply`), unless the request is a draft or withdrawn or the reply was a repeated `Idempotency-Key`.
+
+---
+
+## Client portal  `[merging: PR #399]`
+
+The client portal is documented in [client-portal.md](client-portal.md). Clients see only requests that were sent, reply with `author_kind: client`, and cannot reply to a withdrawn request (`409 request_withdrawn`).

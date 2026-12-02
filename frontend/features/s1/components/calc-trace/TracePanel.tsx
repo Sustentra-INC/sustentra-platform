@@ -128,7 +128,7 @@ const hasValue = (op: TraceOperation | undefined) => Boolean(op) && op?.result.v
 function OperationTable({ block, name, inputs, onOpenDocument }: { block: TraceBlock; name: string; inputs: Inputs; onOpenDocument?: OpenDocument }) {
   const columns = new Map(block.columns.map((c) => [c.key, c]));
   const shape = block.recomputed ?? block.company;
-  if (!shape) return <p className="s1-muted s1-cp-block__empty">Not calculated.</p>;
+  if (!shape) return <p className="s1-muted">Not calculated.</p>;
   const single = isSingle(shape);
   const resultColumn = columns.get(shape.result.column);
   const label = (key: string) => columns.get(key)?.label ?? key;
@@ -230,7 +230,7 @@ function RowsTable({ block, input, name, onOpenDocument }: { block: TraceBlock; 
   };
   return (
     <div className="s1-vw-scroll">
-      <table className="s1-vw-steps s1-cp-grid s1-cp-rows" aria-label={name}>
+      <table className="s1-vw-steps s1-cp-grid" aria-label={name}>
         <thead>
           <tr>
             <th>Record</th>

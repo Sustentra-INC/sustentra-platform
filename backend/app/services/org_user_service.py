@@ -91,7 +91,7 @@ async def _org(db: AsyncSession, org_id: str) -> dict[str, Any]:
     row = (await db.execute(
         text(f"""
             SELECT o.id, o.max_users,
-                   (SELECT count(*) FROM users u WHERE u.org_id = o.id AND u.status IN ({_SEATED})) AS seats_used
+                   (SELECT count(*) FROM users u WHERE u.org_id = o.id AND u.role <> 'client' AND u.status IN ({_SEATED})) AS seats_used
               FROM organizations o WHERE o.id = :id
         """),
         {"id": oid},
@@ -162,6 +162,8 @@ async def change_role(db: AsyncSession, actor: Actor, org_id: str, user_id: str,
     org = await _org(db, org_id)
     admins = await _lock_active_admins(db, org["id"])
     user = await _user(db, org["id"], user_id, lock=True)
+    if user["role"] == "client":  # BE-8: a client user is a client: invite them again as a team user, never promote
+        raise HTTPException(status_code=409, detail="A client user's role cannot be changed.")
     if user["role"] == role:
         return user
     if user["role"] == "org_admin":  # a demotion
@@ -200,6 +202,14 @@ async def reactivate_user(db: AsyncSession, actor: Actor, org_id: str, user_id: 
     has_password = (await db.execute(text("SELECT password_hash IS NOT NULL FROM users WHERE id = :id"),
                                      {"id": user["id"]})).scalar_one()
     new_status = "active" if has_password else "invited"
+    if user["role"] == "client":  # BE-8: a reactivated client counts toward the org's client cap again
+        from backend.app.services import client_portal_service, invite_service  # local: they import this module
+
+        await invite_service.lock_org_and_check_seat(db, org["id"], check_seat=False)
+        try:
+            await client_portal_service.check_client_cap(db, org["id"])
+        except client_portal_service.PortalError as exc:
+            raise client_portal_service.http_error(exc) from exc
     await db.execute(text("UPDATE users SET status = :status, updated_at = now() WHERE id = :id"),
                      {"status": new_status, "id": user["id"]})
     await _audit(db, actor, "user_reactivated", org["id"], user["id"], {"status": new_status})

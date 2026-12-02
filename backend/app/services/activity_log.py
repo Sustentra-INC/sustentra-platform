@@ -69,6 +69,7 @@ EVENT_LABELS: dict[str, str] = {
     "methodology_prefill": "Methodology suggestions",
     "methodology_prefill_reused": "Methodology suggestions reused",
     "calc_line_decision": "Calculation line decision",
+    "quality_finding_resolved": "Possible duplicate resolved",  # BE-15c
     # comments (never their text)
     "comment_added": "Comment added",
     "comment_edited": "Comment edited",
@@ -86,6 +87,13 @@ EVENT_LABELS: dict[str, str] = {
     "request_reply_added": "Reply added",  # PR 395
     "request_reply_deleted": "Reply deleted",  # PR 395
     "request_file_downloaded": "Request file downloaded",  # PR 395
+    "client_invited": "Client invited",  # BE-8
+    "client_access_revoked": "Client access removed",  # BE-8
+    "client_reply_added": "Client replied",  # BE-8
+    "client_upload": "Client uploaded files",  # BE-8
+    "request_people_changed": "Request people changed",  # BE-10
+    "request_follow_up": "Follow-up sent",  # BE-10
+    "client_done": "Client marked uploads as done",  # BE-8b
     "request_category_created": "Category created",
     "request_category_renamed": "Category renamed",
     "request_category_deleted": "Category deleted",
@@ -118,11 +126,12 @@ EVENT_LABELS: dict[str, str] = {
 # Events no engagement owns: they are never in an engagement's log (sign-in, organisation and user administration).
 # Listed so the test that finds every event type in the code can tell "left out on purpose" from "forgotten".
 NOT_ENGAGEMENT_EVENTS = frozenset({
-    "login_fail", "account_locked", "login_password_ok", "login_success", "otp_fail", "otp_resend_expired",
+    "login_fail", "account_locked", "login_throttled", "login_password_ok", "login_success", "otp_fail", "otp_resend_expired",
     "otp_resent", "logout", "password_reset_requested", "password_reset",
     "org_created", "org_updated", "org_suspended", "org_activated", "org_settings_updated",
     "user_invited", "user_invite_resent", "users_bulk_invited", "invite_accepted", "user_role_changed",
     "user_suspended", "user_reactivated", "user_deleted", "provider_admin_created",
+    "ai_read_restarted", "ai_read_resumed_completed",  # RD-1: ids and counts of a long read, no engagement id
 })
 
 # --- what a target is --------------------------------------------------------------------------------
@@ -142,7 +151,7 @@ TARGET_KEYS: dict[str, str] = {
 _ONLY_FOR = {"category": "request\\_category\\_%", "user": "engagement\\_member\\_%"}
 _ONLY_PREFIX = {"category": "request_category", "user": "engagement_member"}
 # Things only a comment or a sign-off can be about (their metadata names the type and key).
-ABOUT_ONLY_TYPES = ("verification_block", "page", "data_point", "methodology_section")
+ABOUT_ONLY_TYPES = ("verification_block", "page", "data_point", "methodology_section", "calc_box")
 TARGET_TYPES = ("engagement", *TARGET_KEYS, *ABOUT_ONLY_TYPES)
 _COMMENT = re.compile(r"^(comment|signoff)_")  # events about a thing named by metadata target_type/target_key
 
@@ -483,7 +492,8 @@ def _comment_target(ctx: Context, meta: Mapping[str, Any]) -> str:
         return _line(ctx, key)
     if kind == "document":
         return ctx.documents.get(str(key)) or DELETED
-    return {"verification_block": "a verification block"}.get(kind, "the engagement")
+    return {"verification_block": "a verification block", "calc_box": "a box of a calculation line"}.get(
+        kind, "the engagement")
 
 
 _VERBS = {"accept": "accepted", "choose": "chose an option for", "edit": "edited", "reject": "rejected",
@@ -553,6 +563,12 @@ def _summary(event: str, a: str, meta: Mapping[str, Any], ctx: Context, *, autom
         case "calc_line_decision":
             verb = _VERBS.get(str(meta.get("action")), "changed")
             return f"{a} {verb} {_line(ctx, meta.get('line_key'))}"
+        case "quality_finding_resolved":
+            what = {"not_duplicate": "marked a possible duplicate as not a duplicate",
+                    "separate_meters": "marked a possible duplicate as separate meters",
+                    "reopen": "reopened a possible duplicate"}.get(str(meta.get("resolution")),
+                                                                    "resolved a possible duplicate")
+            return f"{a} {what}"
         case "comment_added" | "comment_edited" | "comment_deleted":
             verb = {"comment_added": "added a comment on", "comment_edited": "edited a comment on",
                     "comment_deleted": "deleted a comment on"}[event]
@@ -579,6 +595,22 @@ def _summary(event: str, a: str, meta: Mapping[str, Any], ctx: Context, *, autom
             return f"{a} deleted a reply on {ask()}"
         case "request_file_downloaded":
             return f"{a} downloaded a file from {ask()}"
+        case "client_invited":
+            return f"{a} gave a client contact access to the client portal"
+        case "client_access_revoked":
+            why = {"contact_removed": " (the contact was removed from Setup)",
+                   "contact_email_changed": " (the contact's email changed)"}.get(str(meta.get("reason")), "")
+            return f"{a} removed a client contact's access to the client portal{why}"
+        case "client_reply_added":
+            return f"{a} (client) replied to {ask()}"
+        case "client_upload":
+            return f"{a} (client) uploaded {_count(meta.get('file_count'), 'file')} through the portal"
+        case "request_people_changed":
+            return f"{a} changed who {ask()} is assigned to or tagged to"
+        case "request_follow_up":
+            return f"{a} followed up on {ask()}"
+        case "client_done":
+            return f"{a} marked their uploads as done"
         case "request_category_created":
             return f"{a} created the request category '{name('label')}'"
         case "request_category_renamed":

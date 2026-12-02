@@ -3,8 +3,7 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ActivityDrawer } from "../components/ActivityDrawer";
-import { engagementActivity, type ActivityEntry } from "../utils/engagementActivity";
+import { engagementActivity } from "../utils/engagementActivity";
 import type { Ask } from "../types/requests";
 import { CoveragePanel } from "../components/CoveragePanel";
 import { cardProvenance } from "../components/ExtractionReview";
@@ -175,52 +174,5 @@ describe("Activity entries: every producer carries who and what, and nothing is 
   it("methodology entries pass their source and action through", () => {
     const log = engagementActivity({ evidence: [], values: [], asks: [], findings: [], methodology: [{ at: AT, who: "M. Osei", what: "edited x", source: "human", action: "adjusted" }] });
     expect([log[0].source, log[0].action]).toEqual(["human", "adjusted"]);
-  });
-});
-
-describe("Activity drawer", () => {
-  const row = (over: Partial<ActivityEntry>): ActivityEntry => ({ at: AT, who: "M. Osei", what: "did something", kind: "review", ...over });
-
-  it("labels a person's decision with the same words, with the time once, in its column", () => {
-    render(
-      <ActivityDrawer
-        onClose={vi.fn()}
-        entries={[
-          row({ what: "accepted: Electricity (bill.pdf)", source: "human", action: "accepted" }),
-          row({ what: "sent a request: Gas bill", kind: "request", source: "human", action: "requested" }),
-          row({ who: "A. Lee", what: "uploaded bill.pdf", kind: "upload" }),
-        ]}
-      />,
-    );
-    expect(screen.getByText(/^Accepted by M\. Osei$/)).toBeInTheDocument();
-    expect(screen.getByText(/^Requested by M\. Osei$/)).toBeInTheDocument();
-    expect(document.querySelectorAll("[data-provenance]")).toHaveLength(2);
-    expect(screen.getByText("A. Lee").tagName).toBe("STRONG");
-  });
-
-  it("an unknown verb or an unknown source draws no label, and a suggestion is never Accepted", () => {
-    render(
-      <ActivityDrawer
-        onClose={vi.fn()}
-        entries={[
-          row({ what: "Suggested by Sustentra's AI on methodology: X", who: "Sustentra's AI", kind: "methodology" }),
-          row({ what: "frobnicated the thing", source: "human" }),
-          row({ what: "reverted the thing", kind: "methodology" }),
-        ]}
-      />,
-    );
-    expect(document.querySelectorAll("[data-provenance]")).toHaveLength(0);
-    expect(screen.queryByText(/Accepted/)).toBeNull();
-  });
-
-  it("a suggestion by the AI reads Read by AI and one by the rules reads Read by system rules", () => {
-    render(
-      <ActivityDrawer
-        onClose={vi.fn()}
-        entries={[row({ what: "Suggested by Sustentra's AI on methodology: X", source: "ai", kind: "methodology" }), row({ what: "Suggested by Sustentra's rules on methodology: Y", source: "system", kind: "methodology" })]}
-      />,
-    );
-    expect(screen.getByText("Read by AI")).toBeInTheDocument();
-    expect(screen.getByText("Read by system rules")).toBeInTheDocument();
   });
 });

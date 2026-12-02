@@ -36,6 +36,8 @@ export interface CreateRequestBody {
     arrival: string | null;
   };
   linkedFromAskId: string | null;
+  /** A tree node key; left out for the request's default node. */
+  category?: string;
 }
 
 export interface SentRequest {
@@ -92,6 +94,7 @@ export function requestBodyFromDraft(id: string, draft: AskDraft): CreateRequest
       arrival: shortText(draft.arrival),
     },
     linkedFromAskId: draft.linkedFromAskId ?? null,
+    ...(draft.category ? { category: draft.category } : {}),
   };
 }
 

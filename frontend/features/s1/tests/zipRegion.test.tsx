@@ -6,6 +6,7 @@ import { recalculationRows, zipFromAddress, type Recalculation, type Recalculati
 import { RecalculationInputs } from "../components/RecalculationInputs";
 import { ZipRegionHint } from "../components/ZipRegionHint";
 import workbookExample from "./fixtures/recalculationWorkbookExample.json";
+import { optionsOf } from "./dropdown";
 
 const RESULT = workbookExample as unknown as Recalculation;
 
@@ -50,7 +51,7 @@ describe("grid region from a ZIP code", () => {
     render(<RecalculationInputs result={result} reference={reference} settings={{}} saving={false} error={null}
       onSave={vi.fn()} />);
     const field = screen.getByText("Facility C").closest("label")!;
-    const options = Array.from(within(field).getByRole("combobox").querySelectorAll("option")).map((o) => o.value);
+    const options = optionsOf(within(field).getByRole("button", { name: "Grid region: Facility C" })).map((o) => o.value);
     expect(options).toEqual(["", "NYCW", "NYUP"]);
   });
 

@@ -1,5 +1,6 @@
 "use client";
 
+import { NoteButton } from "./Notes";
 import { cloneElement, Fragment, isValidElement, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
 
 import { useWindowedRows } from "../hooks/useWindowedRows";
@@ -197,6 +198,8 @@ export function SupportingSchedule({ engagementId, lineKey, onBack, backLabel = 
               Assign to…
             </button>
           ) : null}
+          {/* Internal notes on this calculation line: the same thread as its row on Verification. */}
+          <NoteButton target={{ type: "calc_line", key: line.key }} name={line.label.toLowerCase().includes(line.level2_label.toLowerCase()) ? line.label : `${line.label} · ${line.level2_label}`} />
           {schedule.calculated === false ? (
             <p id="s1-sch-notcalc" className="s1-muted s1-sch-notcalc">
               {schedule.calculation_blocked
@@ -283,7 +286,7 @@ export function SupportingSchedule({ engagementId, lineKey, onBack, backLabel = 
                     <td>{r.saved_by ? <SavedBy row={r} saved={r.saved_by} /> : null}</td>
                     <td className="s1-sch-values__doc">
                       <button
-                        className="s1-sch-doclink"
+                        className="s1-doc-link s1-sch-doclink"
                         type="button"
                         aria-label={`Open ${r.file_name}${r.page ? `, page ${r.page}` : ""} at this value`}
                         title={r.file_name}
@@ -724,7 +727,7 @@ function IdentifierItem({ group, onOpenDocument }: { group: IdentifierGroup; onO
   const summary = group.values.length > 1 ? `${group.values.length} values` : (group.values[0]?.value.trim() || "Not found");
   const count = (n: number) => `${n} ${n === 1 ? "document" : "documents"}`;
   const docLink = (d: { document_id: string; file_name: string; read_by_claude?: boolean }) => (
-    <span key={d.document_id} className="s1-sch-ids__doc">
+    <span key={d.document_id}>
       <button className="s1-linklike" type="button" aria-label={`Open ${d.file_name}`} onClick={() => onOpenDocument(d.document_id)}>
         {d.file_name}
       </button>

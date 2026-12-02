@@ -117,7 +117,8 @@ def test_a_bill_across_the_year_end_says_how_it_was_split() -> None:
     findings = run_checks([bill("DEC", "2024-12-15", "2025-01-14"), *monthly("REST", list(range(2, 13)))], YEAR)
     cutoff = [f for f in findings if f["check"] == "Q-005"]
     assert len(cutoff) == 1 and cutoff[0]["severity"] == "info"
-    assert cutoff[0]["detail"] == {"allocation_method": "days_in_service_period", "share_percent": 45.2}
+    assert cutoff[0]["detail"] == {"days_inside": 14, "days_total": 31, "share_percent": 45.2, "counted": "in_full"}
+    assert cutoff[0]["trigger"] == "cross_year_counted_in_full"
     assert "14 days (45.2%)" in cutoff[0]["message"]
 
 

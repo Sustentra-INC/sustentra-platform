@@ -27,6 +27,7 @@ from starlette.concurrency import run_in_threadpool
 from ..core.config import get_settings
 from ..core.db import set_provider, set_tenant
 from ..core.security_primitives import hash_password, hash_token, new_token, validate_password
+from . import login_throttle
 from .audit_log import write_audit_event
 from .login import RequestMeta
 from .sessions import revoke_user_sessions
@@ -154,6 +155,11 @@ async def confirm_reset(db: AsyncSession, token: str, new_password: str, meta: R
     await db.execute(text("UPDATE auth_tokens SET consumed_at = :now WHERE id = :id"),
                      {"now": now, "id": row["token_id"]})
     revoked = await revoke_user_sessions(db, user_id)
+    # The owner proved who they are: any wait on their sign-in (from any IP) ends with the old password.
+    slug = (await db.execute(text("SELECT slug FROM organizations WHERE id = :id"), {"id": user["org_id"]})
+            ).scalar_one_or_none() if user["org_id"] else None
+    await login_throttle.release_subject(db, login_throttle.identity(slug, user["email"]))
+    await login_throttle.release_subject(db, login_throttle.user_subject(user_id))
     await write_audit_event(
         db, "password_reset", org_id=user["org_id"], actor_user_id=user_id, actor_role=user["role"],
         target_type="user", target_id=str(user_id),

@@ -78,9 +78,10 @@ def test_a_bill_whose_period_is_on_its_cover_page_still_takes_it_from_there(targ
     assert _period(records[0]) == ("2025-01-13", "2025-04-11")
 
 
-def test_a_quarter_across_the_year_end_is_prorated_on_its_own_period(targets: list[dict]) -> None:
-    """12/12/2024 - 03/12/2025 is 91 days, 71 of them in 2025 (Jan 1 to Mar 12); the first notice's month
-    (12/12/2024 - 01/12/2025: 12 of 32 days) would prorate it wrongly."""
+def test_a_quarter_across_the_year_end_is_read_on_its_own_period_and_counted_as_accepted(targets: list[dict]) -> None:
+    """12/12/2024 - 03/12/2025 is 91 days, 71 of them in 2025 (Jan 1 to Mar 12). BE-11k. Before: 903.87 x 71/91 x
+    53.06 / 1000 = 37.4188 t CO2. After: the accepted 903.87 MMBtu, 903.87 x 53.06 / 1000 = 47.9593 t, flagged as
+    crossing the period (on the quarter's own dates, not the first notice's month)."""
 
     blocks = _notices(MONTHS[0:3], 1) + _bill(10, *YEAR_END)
     record = _read(blocks, targets)[0]
@@ -92,8 +93,8 @@ def test_a_quarter_across_the_year_end_is_prorated_on_its_own_period(targets: li
         "service_period_end": (_period(record)[1], None), "service_address": (ADDRESS, None)}],
         canonical_type_id="CT-S1-FUELQTY")
     line = recalculate(store, FACILITIES)["categories"]["stationary_combustion"]["lines"][0]
-    assert "prorated_to_reporting_period" in line["flags"]
-    assert line["mass_t"]["CO2"] == pytest.approx(903.87 * 71 / 91 * 53.06 / 1000)
+    assert "crosses_reporting_period" in line["flags"]
+    assert line["mass_t"]["CO2"] == pytest.approx(903.87 * 53.06 / 1000, rel=1e-12)
 
 
 # ---- a period that is only mentioned on the usage page never beats the statement's labelled one ----------------

@@ -9,12 +9,13 @@ import type {
 import type { WorkpaperItem } from "../api/workpaper";
 import type { DocumentDecision } from "../types/evidence";
 import {
-  BLOCK_SUMMARY, BLOCK_UNASSIGNED, CATEGORIES, SCOPES, SUPPORTING_UNASSIGNED, buildModel, daysBetween, monthCoverage, recordsOn,
+  BLOCK_SUMMARY, BLOCK_UNASSIGNED, CATEGORIES, SCOPES, SUPPORTING_UNASSIGNED, buildModel, daysBetween, generalPlacement, monthCoverage, recordsOn,
   type Model, type ModelLine, type ModelRecord,
 } from "./linesModel";
-import { demoError } from "./index";
+import { DEMO_LOCKED_CATEGORIES } from "./recalcDataRollup";
+import { demoError } from "./errors";
 import { largeFixtureSize, padTree } from "./largeFixture";
-import { demoDecisions, demoEngagement, saveDemoDecision } from "./state";
+import { demoDecisions, demoEngagement, demoFromRequests, saveDemoDecision } from "./state";
 import type { DemoRoute } from "./types";
 
 const CATEGORY_SCOPE = Object.fromEntries(CATEGORIES.map(([k, , s]) => [k, s]));
@@ -74,10 +75,36 @@ export function buildTree(facilityId: string | null): EvidenceTree {
         values: slot.target === BLOCK_SUMMARY ? 0 : record.values, accepted: slot.target === BLOCK_SUMMARY ? 0 : record.acceptedValues, flags: [...slot.flags], placement_from: slot.target,
         value_family: FAMILY_OF_KIND[record.kind] ?? null,
       };
+      // Documents from requests (requests.md, evidence-tree additions): where it came from, and what still waits.
+      row.valuesToAccept = Math.max(0, row.values - row.accepted);
+      const from = demoFromRequests().get(record.documentId);
+      row.fromRequest = from
+        ? { by: from.by, at: from.at, action: from.action, askId: from.askId, replyId: from.replyId, fileId: from.fileId, replacedDocumentId: from.replacedDocumentId }
+        : null;
       if (facilityId && row.facility_id !== facilityId) continue;
       rows.set(slot.target, [...(rows.get(slot.target) ?? []), { row, record }]);
     }
   }
+  // A replaced document stays on record where its replacement now sits (the replacement takes the old one's folder).
+  const supersededAt = new Map<string, TreeDocRow[]>();
+  const replacedFromRequests = new Set([...demoFromRequests().values()].map((f) => f.replacedDocumentId).filter(Boolean));
+  for (const aside of model.setAside) {
+    if (!aside.superseded_by || !aside.kept || !replacedFromRequests.has(aside.document_id)) continue;
+    const k = aside.kept;
+    const fid = k.facilityId;
+    if (facilityId && fid !== facilityId) continue;
+    const row: TreeDocRow = {
+      document_id: aside.document_id, file_name: aside.file_name, period_start: k.start, period_end: k.end,
+      facility_id: fid, facility_name: fid ? facilityName.get(fid) ?? null : null, processing_status: k.processingStatus, detected_type: k.detectedType,
+      also_in: [], values: k.values, accepted: k.accepted, flags: [], valuesToAccept: 0, fromRequest: null,
+      superseded: true, supersededBy: aside.superseded_by,
+    };
+    for (const slot of model.slots.get(aside.superseded_by.document_id) ?? []) supersededAt.set(slot.target, [...(supersededAt.get(slot.target) ?? []), { ...row, placement_from: slot.target }]);
+  }
+  const superseded = (target: string) => supersededAt.get(target) ?? [];
+  /** Values not decided yet on documents from requests, each document once (a document on two lines counts once). */
+  const pending = (rowsOf: TreeDocRow[]) =>
+    [...new Map(rowsOf.filter((r) => r.fromRequest).map((r) => [r.document_id, r.valuesToAccept ?? 0])).values()].reduce((a, b) => a + b, 0);
   const documents = (target: string) =>
     (rows.get(target) ?? []).map((e) => e.row).sort((a, b) => (a.period_start ?? "9999").localeCompare(b.period_start ?? "9999") || a.file_name.localeCompare(b.file_name));
   const countsOf = (targets: string[]) =>
@@ -92,11 +119,13 @@ export function buildTree(facilityId: string | null): EvidenceTree {
       const level2s = new Map<string, TreeLevel2>();
       for (const line of inCategory) {
         const level2 = level2s.get(line.level2) ?? { level2: line.level2, label: line.level2_label, counts: counts([]), lines: [] };
-        level2.lines.push({ line: lineOf(line), counts: countsOf([line.key]), documents: documents(line.key) });
+        const docs = documents(line.key);
+        level2.lines.push({ line: lineOf(line), counts: countsOf([line.key]), documents: docs, pendingFromRequests: pending(docs), supersededDocuments: superseded(line.key) });
         level2s.set(line.level2, level2);
       }
       for (const level2 of level2s.values()) {
         level2.counts = countsOf(level2.lines.map((e) => e.line.key));
+        level2.pendingFromRequests = pending(level2.lines.flatMap((e) => e.documents));
         // Whose it is: every line of it a reviewer's (in the whole model, filtered or not); the first one made names it.
         const every = model.lines.filter((l) => l.category === category && l.level2 === level2.level2);
         level2.created_by_user = every.every((l) => l.created_by_user);
@@ -107,14 +136,23 @@ export function buildTree(facilityId: string | null): EvidenceTree {
           level2.created_by_name = first?.created_by_name ?? null;
         }
       }
-      const general = `general:${scope}:${category}`;
+      const general = generalPlacement(category);
+      const generalDocs = documents(general);
+      const lineDocs = [...level2s.values()].flatMap((l2) => l2.lines.flatMap((e) => e.documents));
       return {
         category, label: clabel, counts: countsOf([...inCategory.map((l) => l.key), general]), level2s: [...level2s.values()],
-        general: { key: general, counts: countsOf([general]), documents: documents(general) },
+        pendingFromRequests: pending([...lineDocs, ...generalDocs]),
+        general: {
+          key: general, label: "General", kind: "general" as const, feedsCalculation: false, counts: countsOf([general]), documents: generalDocs,
+          pendingFromRequests: pending(generalDocs), supersededDocuments: superseded(general),
+        },
+        // Not in scope for the demo engagement (locked-categories.md): the tree carries `locked`.
+        locked: DEMO_LOCKED_CATEGORIES.includes(category),
       };
     });
     const generals = categories.map((c) => c.general.key);
-    return { scope, label, categories, counts: countsOf([...shown.filter((l) => CATEGORY_SCOPE[l.category] === scope).map((l) => l.key), ...generals]) };
+    const scopeDocs = categories.flatMap((c) => [...c.level2s.flatMap((l2) => l2.lines.flatMap((e) => e.documents)), ...c.general.documents]);
+    return { scope, label, categories, pendingFromRequests: pending(scopeDocs), counts: countsOf([...shown.filter((l) => CATEGORY_SCOPE[l.category] === scope).map((l) => l.key), ...generals]) };
   });
 
   const folders = demoEngagement()?.evidenceFolders ?? [];
@@ -123,18 +161,35 @@ export function buildTree(facilityId: string | null): EvidenceTree {
     const folder = demoDecisions().get(row.document_id)?.folderId;
     return { ...row, folder_id: folder && folderIds.has(folder) ? folder : null };
   });
+  const blockUnassigned = documents(BLOCK_UNASSIGNED);
+  const supportingUnassigned = documents(SUPPORTING_UNASSIGNED);
+  const everyRow = [...summary, ...blockUnassigned, ...supportingUnassigned, ...[...rows.values()].flat().map((e) => e.row)];
   const tree: EvidenceTree = {
     blocks: {
       summary, summary_counts: countsOf([BLOCK_SUMMARY]),
       summary_folders: folders.map((f) => ({ folder_id: f.id, name: f.name, documents: summary.filter((r) => r.folder_id === f.id).length })),
-      unassigned: documents(BLOCK_UNASSIGNED), unassigned_counts: countsOf([BLOCK_UNASSIGNED]),
-      supporting: { scopes, unassigned: documents(SUPPORTING_UNASSIGNED), unassigned_counts: countsOf([SUPPORTING_UNASSIGNED]) },
+      // Summary documents carry no values to accept, so nothing waits there.
+      summary_pendingFromRequests: 0,
+      summary_superseded: superseded(BLOCK_SUMMARY),
+      unassigned: blockUnassigned, unassigned_counts: countsOf([BLOCK_UNASSIGNED]),
+      unassigned_pendingFromRequests: pending(blockUnassigned),
+      unassigned_superseded: superseded(BLOCK_UNASSIGNED),
+      supporting: {
+        scopes, unassigned: supportingUnassigned, unassigned_counts: countsOf([SUPPORTING_UNASSIGNED]),
+        pendingFromRequests: pending([...scopes.flatMap((sc) => sc.categories.flatMap((c) => [...c.level2s.flatMap((l2) => l2.lines.flatMap((e) => e.documents)), ...(c.general?.documents ?? [])])), ...supportingUnassigned]),
+        unassigned_pendingFromRequests: pending(supportingUnassigned),
+        unassigned_superseded: superseded(SUPPORTING_UNASSIGNED),
+      },
     },
-    facilities: model.facilities.map((f) => ({ facility_id: f.facilityId, name: f.name, address: f.address })),
+    facilities: model.facilities.map((f) => ({
+      facility_id: f.facilityId, name: f.name, address: f.address,
+      pendingFromRequests: pending(everyRow.filter((r) => r.facility_id === f.facilityId)),
+    })),
     lines: shown.map(lineOf),
     vehicle_groups: model.vehicleGroups,
     anchors_for_contractual: "company",
-    set_aside: model.setAside.map((s) => ({ ...s })),
+    // The row parts kept for a superseded document are the demo's own, not the contract's.
+    set_aside: model.setAside.map((s) => ({ document_id: s.document_id, file_name: s.file_name, reason: s.reason, ...(s.superseded_by ? { superseded_by: s.superseded_by } : {}) })),
   };
   const large = largeFixtureSize(); // a dev-only switch: the normal demo never pads the tree
   return large === null || facilityId ? tree : padTree(tree, large);

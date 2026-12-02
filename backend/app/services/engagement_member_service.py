@@ -19,7 +19,7 @@ _MEMBER_SELECT = f"""
            m.access, m.added_by, m.added_at
       FROM engagement_members m
       JOIN users u ON u.id = m.user_id
-     WHERE m.removed_at IS NULL AND u.status <> 'deleted'
+     WHERE m.removed_at IS NULL AND m.access = 'member' AND u.status <> 'deleted'
 """
 
 
@@ -30,17 +30,29 @@ def as_uuid(value: object) -> uuid.UUID | None:
         return None
 
 
-async def member_engagement_ids(db: AsyncSession, user_id: uuid.UUID, engagement_ids: list[str]) -> set[str]:
-    """Of these engagements, the ones the user holds a live membership on: one indexed read."""
-
+async def _live_ids(db: AsyncSession, user_id: uuid.UUID, engagement_ids: list[str], access: str) -> set[str]:
     keys = [k for k in (as_uuid(e) for e in engagement_ids) if k is not None]
     if not keys:
         return set()
     rows = await db.execute(
         text("SELECT engagement_id FROM engagement_members "
-             "WHERE user_id = :uid AND removed_at IS NULL AND engagement_id = ANY(:ids)"),
-        {"uid": user_id, "ids": keys})
+             "WHERE user_id = :uid AND removed_at IS NULL AND access = :access AND engagement_id = ANY(:ids)"),
+        {"uid": user_id, "ids": keys, "access": access})
     return {str(r[0]) for r in rows}
+
+
+async def member_engagement_ids(db: AsyncSession, user_id: uuid.UUID, engagement_ids: list[str]) -> set[str]:
+    """Of these engagements, the ones the user holds a live team membership (``access = 'member'``) on: one
+    indexed read."""
+
+    return await _live_ids(db, user_id, engagement_ids, "member")
+
+
+async def client_engagement_ids(db: AsyncSession, user_id: uuid.UUID, engagement_ids: list[str]) -> set[str]:
+    """BE-8: of these engagements, the ones a client user holds a live client membership (``access = 'client'``)
+    on. Revoking removes the row, so this is the moment access ends: it is read on every portal request."""
+
+    return await _live_ids(db, user_id, engagement_ids, "client")
 
 
 async def is_member(db: AsyncSession, user_id: uuid.UUID, engagement_id: str) -> bool:
@@ -63,19 +75,21 @@ async def addable_user(db: AsyncSession, org_id: uuid.UUID, user_id: uuid.UUID) 
     """An active or invited user of this org (RLS hides other orgs' users; org_id is checked as well)."""
 
     return (await db.execute(
-        text("SELECT 1 FROM users WHERE id = :id AND org_id = :org AND status IN ('active', 'invited')"),
+        text("SELECT 1 FROM users WHERE id = :id AND org_id = :org AND status IN ('active', 'invited') "
+             "AND role IN ('org_admin', 'org_member')"),
         {"id": user_id, "org": org_id})).first() is not None
 
 
 async def add_member(db: AsyncSession, *, org_id: uuid.UUID, engagement_id: uuid.UUID, user_id: uuid.UUID,
-                     added_by: uuid.UUID | None, access: str = "member") -> bool:
+                     added_by: uuid.UUID | None, access: str = "member", contact_id: str | None = None) -> bool:
     """Insert a live row. False when the user already has one (a double submit is not an error)."""
 
     row = (await db.execute(
-        text("INSERT INTO engagement_members (org_id, engagement_id, user_id, access, added_by) "
-             "VALUES (:org, :eid, :uid, :access, :by) "
+        text("INSERT INTO engagement_members (org_id, engagement_id, user_id, access, added_by, contact_id) "
+             "VALUES (:org, :eid, :uid, :access, :by, :contact) "
              "ON CONFLICT (engagement_id, user_id) WHERE removed_at IS NULL DO NOTHING RETURNING id"),
-        {"org": org_id, "eid": engagement_id, "uid": user_id, "access": access, "by": added_by})).first()
+        {"org": org_id, "eid": engagement_id, "uid": user_id, "access": access, "by": added_by,
+         "contact": contact_id})).first()
     return row is not None
 
 
@@ -85,7 +99,8 @@ async def live_member_count(db: AsyncSession, engagement_id: uuid.UUID) -> int:
 
     return int((await db.execute(
         text("SELECT count(*) FROM engagement_members m JOIN users u ON u.id = m.user_id "
-             "WHERE m.engagement_id = :eid AND m.removed_at IS NULL AND u.status IN ('active', 'invited')"),
+             "WHERE m.engagement_id = :eid AND m.removed_at IS NULL AND m.access = 'member' "
+             "AND u.status IN ('active', 'invited')"),
         {"eid": engagement_id})).scalar_one())
 
 
@@ -99,6 +114,6 @@ async def remove_member(db: AsyncSession, *, engagement_id: uuid.UUID, user_id: 
                         removed_by: uuid.UUID) -> bool:
     row = (await db.execute(
         text("UPDATE engagement_members SET removed_at = now(), removed_by = :by "
-             "WHERE engagement_id = :eid AND user_id = :uid AND removed_at IS NULL RETURNING id"),
+             "WHERE engagement_id = :eid AND user_id = :uid AND access = 'member' AND removed_at IS NULL RETURNING id"),
         {"eid": engagement_id, "uid": user_id, "by": removed_by})).first()
     return row is not None

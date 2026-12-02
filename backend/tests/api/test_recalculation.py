@@ -47,6 +47,11 @@ def wired(monkeypatch: pytest.MonkeyPatch) -> FakeStore:
 
     monkeypatch.setattr(recalculation_api.calc_line_review, "current", no_line_decisions)
 
+    async def no_notes(db, engagement_id, line_key):  # noqa: ANN001, ANN202 - BE-11j: no database here
+        return {}
+
+    monkeypatch.setattr(recalculation_api.comment_service, "box_note_counts", no_notes)
+
     async def no_audit(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
         return None
 
@@ -133,6 +138,10 @@ def test_reference_lists_the_input_choices(act_as) -> None:
         body = client.get("/v1/reference/recalculation").json()
     assert body["gwp_sets"] == ["AR4", "AR5", "AR6"] and body["default_gwp_set"] == "AR5"
     assert len(body["egrid_subregions"]) == 28 and len(body["stationary_fuels"]) == 63
+    assert body["dataset"] == "EPA GHG Emission Factors Hub 2025"  # the default stays Hub 2025
+    assert [(s["id"], s["default"], s["stationary_fuel_count"]) for s in body["ef_sources"]] == [
+        ("epa_ghg_hub_2025", True, 63), ("epa_ghg_hub_2024", False, 63), ("epa_40cfr98_subpart_c", False, 58)]
+    assert all(len(s["source_sha256"]) == 64 and s["edition"] and s["source_file"] for s in body["ef_sources"])
     assert {"key": "scope1_total", "label": "Scope 1 (Total)", "workbook_row": 22, "unit": "t CO2e"} in \
         body["reported_data_points"]
     assert {"key": "fugitive_total", "label": "Direct emissions from fugitive sources", "workbook_row": 46,

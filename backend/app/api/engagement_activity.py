@@ -28,7 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from backend.app.api import documents as documents_api
 from backend.app.api.engagement_access import register_coded_errors
 from backend.app.api.engagements import _visible
-from backend.app.core.auth import CurrentUser, get_current_user
+from backend.app.core.auth import CLIENT_REFUSED_DETAIL, CLIENT_ROLE, CurrentUser, get_current_user
 from backend.app.core.db import get_db_session, get_sessionmaker_dependency, set_provider, set_tenant
 from backend.app.services import activity_log as log
 from backend.app.services.activity_log import ActivityError
@@ -70,6 +70,8 @@ class ActivityPage(BaseModel):
 async def activity_reader(user: CurrentUser = Depends(get_current_user)) -> CurrentUser:
     """The team only. Anyone else (a client, a role added later) gets the answer a stranger gets: 404."""
 
+    if user.role == CLIENT_ROLE:  # the central denial's answer (BE-8), as every other route gives a client
+        raise HTTPException(status_code=404, detail=CLIENT_REFUSED_DETAIL)
     if user.role not in TEAM_ROLES:
         raise HTTPException(status_code=404, detail="engagement_not_found")
     return user

@@ -18,6 +18,7 @@ import { useVerificationStore } from "../verification/verificationStore";
 import calcLines from "./fixtures/calculationLines.json";
 import unplacedExample from "./fixtures/calculationUnplaced.json";
 import liveExample from "./fixtures/recalculationLive.json";
+import { choose, optionsOf } from "./dropdown";
 
 /*
  * The backend's calculation_lines (Task 2) are mocked: a stationary line with a company side
@@ -207,7 +208,7 @@ describe("calculation panels in Verification results", () => {
     await panel(/Scope 1 › Stationary combustion/);
     fireEvent.click(screen.getByRole("button", { name: "Kent Cannery · MMBtu" }));
     const step = within(block("Step 3 · Emissions by gas"));
-    expect(step.queryByRole("combobox", { name: "GWP set" })).toBeNull();
+    expect(step.queryByRole("button", { name: "GWP set" })).toBeNull();
     expect(step.getByText("AR5")).toBeTruthy();
   });
 
@@ -227,9 +228,9 @@ describe("calculation panels in Verification results", () => {
     fireEvent.change(within(form).getByLabelText("Company total (t CO₂e)"), { target: { value: "3,300" } });
     fireEvent.change(within(form).getByLabelText("Company annual activity"), { target: { value: "650000" } });
     // The unit is a pick list of the units for the line's dimension.
-    const units = within(within(form).getByLabelText("Activity unit")).getAllByRole("option").map((o) => o.textContent);
+    const units = optionsOf(within(form).getByLabelText("Activity unit")).map((o) => o.label);
     expect(units).toEqual(["therm", "MMBtu", "Dth", "ccf", "Mcf", "scf"]);
-    fireEvent.change(within(form).getByLabelText("Activity unit"), { target: { value: "therm" } });
+    choose(within(form).getByLabelText("Activity unit"), "therm");
     fireEvent.click(within(form).getByRole("button", { name: "Save company figures" }));
     await waitFor(() => expect(saved).toHaveLength(1));
     expect(saved[0]).toMatchObject({

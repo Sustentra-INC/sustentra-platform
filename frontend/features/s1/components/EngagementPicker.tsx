@@ -94,6 +94,7 @@ export function EngagementPicker({
           <label className="s1-setup-field s1-setup-field--name">
             <span>New engagement name</span>
             <input
+              className="s1-input"
               value={name}
               onChange={(e) => {
                 setName(e.target.value);

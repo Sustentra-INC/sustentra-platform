@@ -35,7 +35,7 @@ from backend.app.api.engagements import _check_line_anchors, _reject_system_line
 from backend.app.api.s1_access import can_see, s1_reader, s1_writer
 from backend.app.core.auth import CurrentUser
 from backend.app.core.db import get_db_session
-from backend.app.services import audit_query, engagement_service, workpaper_item_service
+from backend.app.services import audit_query, category_lock, engagement_service, workpaper_item_service
 from backend.app.services import calculation_lines as cl
 from backend.app.services.audit_log import write_audit_event
 from backend.app.services.ai_facility import FACILITY_TYPES
@@ -61,6 +61,7 @@ BLOCK_NAMES = {
     cl.BLOCK_SUMMARY: "Summary documents and workbook",
     cl.BLOCK_UNASSIGNED: "Unassigned documents",
     cl.SUPPORTING_UNASSIGNED: "Unassigned supporting evidence",
+    cl.CLIENT_UPLOADS: cl.CLIENT_UPLOADS_LABEL,
 }
 # A document in one of these states is already being read: moving it asks for no new read.
 NO_REREAD_STATES = frozenset({"queued", "in_progress"})
@@ -533,12 +534,19 @@ async def move_document(
         raise HTTPException(status_code=404, detail="That document isn't on the Evidence page for this engagement.")
     source, target = body.from_, body.to
     if source not in {s.target for s in doc.slots}:
-        raise HTTPException(status_code=409, detail=STALE_MOVE)
+        # BE-15h: a caller that still names "supporting:unassigned" for a document the system now files in its
+        # category's General (placed_by_category) means that place: the move is saved from the General.
+        by_category = [s.target for s in doc.slots if cl.PLACED_BY_CATEGORY in s.flags]
+        if source != cl.SUPPORTING_UNASSIGNED or len(by_category) != 1:
+            raise HTTPException(status_code=409, detail=STALE_MOVE)
+        source = by_category[0]
     known = {line.key for line in loaded.lines}
     if target not in known and target not in cl.FIXED_TARGETS:
         raise HTTPException(status_code=422, detail="That line no longer exists. Reload Evidence and pick another place.")
     if source == target:
         raise HTTPException(status_code=422, detail="The document is already there.")
+    if target not in cl.GENERAL_TARGETS:  # BE-14: a locked category's lines take no document (its General can: no numbers)
+        category_lock.require_unlocked(engagement.get("settings"), category_lock.category_of_target(target))
     existing = decisions.get(document_id) or {}
     move = {"from": source, "to": target}
     hint = _reread_for(loaded, doc, target)
@@ -811,7 +819,7 @@ async def set_document_facility(
         raise HTTPException(status_code=409, detail="Another reviewer already chose a facility for this document. "
                                                      "Reload Evidence to see it.")
     if existing.get("placements"):
-        raise HTTPException(status_code=409, detail="This document was moved by hand. Move it back to Unassigned first, "
+        raise HTTPException(status_code=409, detail="This document was moved by hand. Move it back to where it was filed first, "
                                                      "or place it from the Evidence tree.")
     payload = {**existing, "documentId": document_id, "facilityId": body.facility_id}
     if workpaper_item_service.payload_size(payload) > workpaper_item_service.MAX_PAYLOAD_BYTES:
