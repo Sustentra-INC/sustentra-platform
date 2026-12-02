@@ -938,7 +938,8 @@ select:focus-visible,
 .s1-ws-record strong { display: block; font-size: var(--text-sm); margin-bottom: var(--sp-1); }
 .s1-ws-record__notes, .s1-ws-record__log { font-size: var(--text-sm); display: flex; flex-direction: column; gap: var(--sp-1); }
 
-.s1-ws-toast {
+/* The toast (shared part, Toast.tsx). */
+.s1-toast {
   position: fixed; left: 50%; bottom: var(--sp-5); transform: translateX(-50%);
   background: var(--ink); color: var(--sf-card); font-size: var(--text-sm);
   padding: var(--sp-2) var(--sp-4); border-radius: var(--radius-chip); z-index: calc(var(--z-modal) + 1);

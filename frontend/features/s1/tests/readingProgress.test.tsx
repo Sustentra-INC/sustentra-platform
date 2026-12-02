@@ -451,6 +451,9 @@ function openGroups() {
   for (const toggle of document.querySelectorAll(".s1-ws-gr__toggle")) fireEvent.click(toggle);
 }
 
+/** The reading banner on Evidence (a status, as the toast beside it may be). */
+const readingBanner = () => document.querySelector<HTMLElement>(".s1-system-banner[role=status]");
+
 describe("S1WorkpaperApp: reads in the background", () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -620,13 +623,14 @@ describe("S1WorkpaperApp: reads in the background", () => {
     expect(server.requests).toContain("POST /documents/DOC-1/processing-runs");
     openGroups(); // the document moved to the group of the type it was set to
     expect(within(document.querySelector("tbody tr") as HTMLElement).getByText("Reading…")).toBeInTheDocument();
-    expect(screen.queryByRole("status")).toBeNull();
+    // The toast says the type was set; there is no reading banner.
+    expect(readingBanner()).toBeNull();
 
     server.documents = [{ ...STORED, processing_status: "failed" }];
     server.runs = [run({ run_id: "RUN-2", status: "failed", error_code: "timed_out", error: TIMED_OUT })];
     await advance(2000);
 
-    const banner = screen.getByRole("status");
+    const banner = readingBanner()!;
     expect(banner).toHaveTextContent("Couldn't read the document as that type");
     expect(banner).toHaveTextContent(TIMED_OUT);
   });
@@ -639,7 +643,7 @@ describe("S1WorkpaperApp: reads in the background", () => {
 
     await setTypeOfOnlyDocument();
 
-    const banner = screen.getByRole("status");
+    const banner = readingBanner()!;
     expect(banner).toHaveTextContent("Couldn't read the document as that type");
     expect(banner).toHaveTextContent(HALT_REASONS.unreadable);
   });
@@ -651,7 +655,7 @@ describe("S1WorkpaperApp: reads in the background", () => {
 
     await setTypeOfOnlyDocument();
 
-    const banner = screen.getByRole("status");
+    const banner = readingBanner()!;
     expect(banner).toHaveTextContent("Couldn't read the document as that type");
     expect(banner).toHaveTextContent("This document is already being read as another type.");
   });

@@ -24,6 +24,7 @@ import { valueCards } from "../utils/valueCards";
 import { Dialog } from "./Dialog";
 import type { HighlightEntry } from "./demo/DemoDocument";
 import type { MethodologyFacts } from "./SummaryDocumentReview";
+import { useToast } from "./Toast";
 
 /**
  * Extraction Review (screen 3), built to the 09/16 revision. Three panes:
@@ -229,18 +230,8 @@ export function ExtractionReview({
   // The values a request is for: every data point of the reading.
   const [requestIds, setRequestIds] = useState<string[]>([]);
   const modalTargetOpen = useStillOpen(modalTarget);
-  // A toast shows for 2.4 seconds; a new one starts the time again. Kept in state, not a
-  // timer ref, so the page drawn during render (renderPage) can be handed callbacks that flash.
-  const [toast, setToast] = useState<{ message: string } | null>(null);
-  useEffect(() => {
-    if (!toast) return;
-    const timer = window.setTimeout(() => setToast(null), 2400);
-    return () => window.clearTimeout(timer);
-  }, [toast]);
-
-  function flash(message: string) {
-    setToast({ message });
-  }
+  // The shared toast: safe to hand to the page drawn during render (renderPage).
+  const { show: flash, toast } = useToast();
 
   const tree = useMemo(() => buildTree(items, engagement), [items, engagement]);
   const askById = useMemo(() => new Map(asks.map((a) => [a.id, a])), [asks]);
@@ -1173,7 +1164,7 @@ export function ExtractionReview({
         />
       ) : null}
 
-      {toast ? <div className="s1-ws-toast">{toast.message}</div> : null}
+      {toast}
     </section>
   );
 }

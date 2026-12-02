@@ -82,6 +82,7 @@ import { CountBadge } from "./CountBadge";
 import { CoveragePanel, type CoverageState } from "./CoveragePanel";
 import { Dialog } from "./Dialog";
 import { Dropdown } from "./Dropdown";
+import { useToast } from "./Toast";
 
 /**
  * Requests: every request and reply for the engagement, for the team and the client, in one place
@@ -527,7 +528,6 @@ function RequestsView({
   const [requestRule, setRequestRule] = useState<CoverageRule | null>(null);
   const [dragging, setDragging] = useState<string | null>(null);
   const [dropOn, setDropOn] = useState<string | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
   // A change that did not go through, and the requests with a change on its way.
   const [problem, setProblem] = useState<string | null>(null);
   const [pendingIds, setPendingIds] = useState<string[]>([]);
@@ -538,10 +538,7 @@ function RequestsView({
   const [sendProblem, setSendProblem] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
 
-  const flash = (m: string) => {
-    setToast(m);
-    window.setTimeout(() => setToast(null), 2400);
-  };
+  const { show: flash, toast } = useToast();
   const showProblem = (error: unknown) => setProblem(problemText(error));
   const showTreeProblem = (error: unknown) => setProblem(requestTreeMessage(error));
   const requestRuleOpen = useStillOpen(requestRule);
@@ -1489,11 +1486,7 @@ function RequestsView({
         </FilePopover>
       ) : null}
 
-      {toast ? (
-        <div className="s1-ws-toast" role="status">
-          {toast}
-        </div>
-      ) : null}
+      {toast}
     </section>
   );
 }

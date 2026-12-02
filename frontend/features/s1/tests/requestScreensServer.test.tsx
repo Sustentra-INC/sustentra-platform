@@ -355,7 +355,7 @@ describe("Coverage & requests waits for the server", () => {
     expect(screen.queryByText("Status changed.")).toBeNull();
 
     await act(async () => saving.resolve());
-    expect(screen.getByText("Status changed.")).toHaveAttribute("role", "status");
+    expect(screen.getByText("Status changed.")).toHaveAttribute("aria-live", "polite");
     expect(rowStatus(SCAN)).toContain("Closed");
     expect(screen.queryByRole("alert")).toBeNull();
   });
@@ -757,7 +757,7 @@ describe("Evidence waits for the server", () => {
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent(NOT_SAVED);
     expect(alert).toHaveTextContent("Request 4 is already resolved.");
-    expect(screen.queryByText(/^Resolved request/)).toBeNull();
+    expect(screen.queryByText("Status changed.")).toBeNull();
     expect(onAuditIntent).not.toHaveBeenCalled();
   });
 
@@ -766,11 +766,11 @@ describe("Evidence waits for the server", () => {
     const onAuditIntent = vi.fn();
     renderEvidence({ onResolveAsk: vi.fn(() => saving.promise), onAuditIntent }, [answered]);
     menuAction("Answers request");
-    expect(screen.queryByText("Resolved request 4")).toBeNull();
+    expect(screen.queryByText("Status changed.")).toBeNull();
     expect(onAuditIntent).not.toHaveBeenCalled();
 
     await act(async () => saving.resolve());
-    expect(screen.getByText("Resolved request 4")).toBeInTheDocument();
+    expect(screen.getByText("Status changed.")).toBeInTheDocument();
     expect(onAuditIntent).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("alert")).toBeNull();
   });
@@ -779,7 +779,7 @@ describe("Evidence waits for the server", () => {
     const onResolveAsk = vi.fn();
     renderEvidence({ onResolveAsk }, [answered]);
     menuAction("Answers request");
-    expect(screen.getByText("Resolved request 4")).toBeInTheDocument();
+    expect(screen.getByText("Status changed.")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
@@ -790,7 +790,7 @@ describe("Evidence waits for the server", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Try later.");
     menuAction("Answers request");
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(await screen.findByText("Resolved request 4")).toBeInTheDocument();
+    expect(await screen.findByText("Status changed.")).toBeInTheDocument();
   });
 
   it("keeps the Add to requests window open with the message when the save fails", async () => {

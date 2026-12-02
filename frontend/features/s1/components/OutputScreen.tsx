@@ -20,6 +20,7 @@ import {
   type StatementRow,
 } from "../utils/outputStatement";
 import { formatPercent, formatSignedTonnes, formatTonnes } from "../utils/verificationTable";
+import { useToast } from "./Toast";
 
 /**
  * Output (screen 7). A preview of the assurance deliverable the engagement
@@ -42,11 +43,7 @@ export function OutputScreen({
   /** Backend mode: the statement from the live results, as a draft working paper. */
   live?: LiveOutput;
 }) {
-  const [toast, setToast] = useState<string | null>(null);
-  function flash(m: string) {
-    setToast(m);
-    window.setTimeout(() => setToast(null), 2400);
-  }
+  const { show: flash, toast } = useToast();
   if (live) return <LiveOutputScreen engagement={engagement} figures={figures} live={live} />;
 
   const client = engagement?.clientName ?? "Cascade Provisions Co.";
@@ -223,7 +220,7 @@ export function OutputScreen({
         </section>
       </article>
 
-      {toast ? <div className="s1-ws-toast">{toast}</div> : null}
+      {toast}
     </section>
   );
 }
