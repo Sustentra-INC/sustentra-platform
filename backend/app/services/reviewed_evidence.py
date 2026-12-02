@@ -403,9 +403,10 @@ class ReviewedRecord:
         return item.value if item.status in REVIEWED else item.extracted
 
     def date_present(self, name: str) -> bool:
-        """Whether this date field has a date: an accepted or edited one, or one the rules read that nobody
-        rejected (BE-15d). A rejected date is no date, even though the rules read one. An AI reading awaiting
-        acceptance is not missing (it is awaiting, BE-15b), so it counts as present until it is decided."""
+        """Whether this date field has an accepted date: an accepted or edited one, or one the rules read that
+        nobody rejected. A rejected date is no date, even though the rules read one, and neither is an AI
+        suggestion nobody has decided: a suggestion is not an accepted date (one definition of ``date_missing``
+        for the Step 1 rows, the Evidence flag and accept-all)."""
 
         item = self.fields.get(name)
         if item is None:
@@ -414,7 +415,13 @@ class ReviewedRecord:
             return to_date(item.value) is not None
         if item.status == "rejected":
             return False
-        return item.ai_pending or to_date(item.extracted) is not None
+        return to_date(item.extracted) is not None
+
+    def dated(self, name: str) -> Any:
+        """The value of a date field that counts as a date (``date_present``), else None: a rejected date and an
+        undecided AI suggestion give nothing, so no reader works from a date nobody accepted."""
+
+        return self.best(name) if self.date_present(name) else None
 
     def missing_dates(self) -> list[str]:
         """The sides of this record's date with no date, ``"start"`` / ``"end"`` (BE-15d). A one-sided service
@@ -434,7 +441,8 @@ class ReviewedRecord:
 
     @property
     def date_missing(self) -> bool:
-        """The red-dot state of Data Point Review (BE-15d): no accepted or present service period. It is not a
+        """The ONE definition of "date missing": no accepted service period (no date, a rejected period, or one that
+        only exists as an undecided AI suggestion). Step 1 rows, the Evidence flag and accept-all all read this. It is not a
         warning and never changes what the recalculation counts (that is BE-11k's)."""
 
         return len(self.missing_dates()) == 2

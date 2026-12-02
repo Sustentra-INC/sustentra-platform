@@ -413,6 +413,20 @@ def test_a_flagged_statement_of_account_whose_period_was_rejected_counts_nothing
     assert line["mass_t"]["CO2"] == pytest.approx(299.95 * 53.06 / 1000)  # the one month: held, not a second one
 
 
+def test_a_flagged_statement_of_account_whose_period_is_an_undecided_ai_suggestion_is_held() -> None:
+    store = RecalcStore()
+    month = {k: v for k, v in _flag_record(True).items() if k != "statement_total_check"}
+    store.add("PKG", [month, _flag_record(True)], canonical_type_id="CT-S1-FUELQTY", pages=[2, 5], keys=["r1:A", "r2:B"])
+    for item in store.results["PKG"][0]["items"]:  # record 2's period is Sustentra's AI suggestion, nobody has decided
+        if item["candidate_id"] in ("PKG:2:service_period_start", "PKG:2:service_period_end"):
+            item["validation_flags"] = ["ai_suggested"]
+    store.reviews["PKG"] = [r for r in store.reviews["PKG"]
+                            if r["candidate_id"] not in ("PKG:2:service_period_start", "PKG:2:service_period_end")]
+    result = recalculate(store, FACILITIES)
+    line = result["categories"]["stationary_combustion"]["lines"][0]
+    assert line["mass_t"]["CO2"] == pytest.approx(299.95 * 53.06 / 1000)  # held: an AI suggestion is no accepted date
+
+
 def _quarter_summary(page: int, total: float | None = None) -> list[dict[str, Any]]:
     """A statement of account with ONE billing period line over the quarter and a usage table: no invoice listed."""
 

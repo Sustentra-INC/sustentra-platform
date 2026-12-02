@@ -478,16 +478,17 @@ def _proration(start: Any, end: Any, period: tuple[date | None, date | None]) ->
     return 1.0, None if overlap == days else "crosses_reporting_period"
 
 
-def period_facts(start: Any, end: Any, period: tuple[date | None, date | None]) -> dict[str, Any]:
-    """What a record carries about its dates, for its Step 1 row: ``date_missing`` (no service date at all: the
-    value still counts if the user accepted it), ``crosses_period`` or ``outside_period`` (counted in full all the
-    same) and, for either, the dates a later Evidence flag needs in ``period_boundary`` (the bill's service period,
-    the reporting period, the days inside and in all)."""
+def period_facts(start: Any, end: Any, period: tuple[date | None, date | None], date_missing: bool) -> dict[str, Any]:
+    """What a record carries about its dates, for its Step 1 row: ``date_missing`` (no accepted date; always
+    ``ReviewedRecord.date_missing``, the one definition: the value still counts if the user accepted it),
+    ``crosses_period`` or ``outside_period`` (counted in full all the same) and, for either, the dates a later
+    Evidence flag needs in ``period_boundary`` (the bill's service period, the reporting period, the days inside and
+    in all). A record with no accepted date carries none of the last three."""
 
     first, last = _date(start), _date(end)
-    facts: dict[str, Any] = {"date_missing": first is None and last is None, "crosses_period": False,
+    facts: dict[str, Any] = {"date_missing": date_missing, "crosses_period": False,
                              "outside_period": False, "period_boundary": None}
-    if period[0] is None or period[1] is None or (first is None and last is None):
+    if date_missing or period[0] is None or period[1] is None or (first is None and last is None):
         return facts
     first, last = first or last, last or first
     assert first is not None and last is not None
@@ -1411,7 +1412,7 @@ class EngagementRecalculationService:
         for record in (r for r in records if r.canonical_type_id == STATIONARY):
             if not self._require_reviewed(record, ("fuel_type", "activity_quantity"), awaiting):
                 continue
-            prorate = _proration(record.best("service_period_start"), record.best("service_period_end"), period)
+            prorate = _proration(record.dated("service_period_start"), record.dated("service_period_end"), period)
             amount = self._quantity(record, prorate)
             if amount is None:
                 needs_input.append({"kind": "quantity", "key": record.label, "document_id": record.document_id,
@@ -1440,9 +1441,10 @@ class EngagementRecalculationService:
             entry["flags"].update(flags + ([prorate[1]] if prorate[1] else []))
             entry.setdefault("ledger", []).append(Contribution(
                 "stationary", record, (fuel, base), _number(record.reviewed("activity_quantity")) or 0.0, quantity,
-                unit, prorate[0], record.best("service_period_start"), record.best("service_period_end"),
+                unit, prorate[0], record.dated("service_period_start"), record.dated("service_period_end"),
                 sorted(flags + ([prorate[1]] if prorate[1] else [])),
-                **period_facts(record.best("service_period_start"), record.best("service_period_end"), period)))
+                **period_facts(record.dated("service_period_start"), record.dated("service_period_end"), period,
+                                     record.date_missing)))
         if not totals:
             return None
         usable: dict[tuple[str, str, str, float | None], dict[str, Any]] = {}
@@ -1517,7 +1519,7 @@ class EngagementRecalculationService:
         for record in (r for r in records if r.canonical_type_id == MOBILE):
             if not self._require_reviewed(record, ("fuel_type", "activity_quantity"), awaiting):
                 continue
-            day = record.best("transaction_date")
+            day = record.dated("transaction_date")
             prorate = _proration(day, day, period)
             amount = self._quantity(record, prorate)
             if amount is None:
@@ -1539,7 +1541,7 @@ class EngagementRecalculationService:
             entry.setdefault("ledger", []).append(Contribution(
                 "mobile", record, (fuel, base), _number(record.reviewed("activity_quantity")) or 0.0, quantity, unit,
                 prorate[0], day, day, sorted(flags + ([prorate[1]] if prorate[1] else [])),
-                **period_facts(day, day, period)))
+                **period_facts(day, day, period, record.date_missing)))
         lines = {fuel.lower() for fuel, _ in totals}
         for group in inputs.vehicle_groups:  # a group for a fuel with no reviewed records adds nothing
             fuel_name = str(group.get("fuel", "")).strip()
@@ -1659,7 +1661,7 @@ class EngagementRecalculationService:
         for record in (r for r in records if r.canonical_type_id == ELECTRICITY):
             if not self._require_reviewed(record, ("activity_quantity",), awaiting):
                 continue
-            prorate = _proration(record.best("service_period_start"), record.best("service_period_end"), period)
+            prorate = _proration(record.dated("service_period_start"), record.dated("service_period_end"), period)
             amount = self._quantity(record, prorate)
             if amount is None or amount[1] not in ("kWh", "MWh"):
                 needs_input.append({"kind": "quantity", "key": record.label, "document_id": record.document_id,
@@ -1678,9 +1680,10 @@ class EngagementRecalculationService:
                                        "quantity": quantity, "unit": unit, "share_in_period": prorate[0]})
             entry.setdefault("ledger", []).append(Contribution(
                 "electricity", record, (key,), _number(record.reviewed("activity_quantity")) or 0.0, quantity, unit,
-                prorate[0], record.best("service_period_start"), record.best("service_period_end"),
+                prorate[0], record.dated("service_period_start"), record.dated("service_period_end"),
                 [prorate[1]] if prorate[1] else [],
-                **period_facts(record.best("service_period_start"), record.best("service_period_end"), period)))
+                **period_facts(record.dated("service_period_start"), record.dated("service_period_end"), period,
+                                     record.date_missing)))
         out: list[calc.FacilityElectricity] = []
         for key, entry in facilities.items():
             # A choice on the results screen wins, then the facility's region from Setup, then
@@ -1752,7 +1755,7 @@ class EngagementRecalculationService:
                 })
                 continue
             source = THERMAL_SOURCE[kind]
-            start, end = record.best("service_period_start"), record.best("service_period_end")
+            start, end = record.dated("service_period_start"), record.dated("service_period_end")
             prorate = _proration(start, end, period)
             if source == "purchased_cooling":
                 not_counted.append({"document_id": record.document_id, "record": record.label,
@@ -1773,7 +1776,7 @@ class EngagementRecalculationService:
             # a steam bill's part on its calculation line (``calc_trace/steam``), with the MMBtu counted of it
             part = Contribution("steam", record, (facility,), _number(record.reviewed("activity_quantity")) or 0.0,
                                 quantity, unit, prorate[0], start, end, [prorate[1]] if prorate[1] else [], terms={},
-                                **period_facts(start, end, period))
+                                **period_facts(start, end, period, record.date_missing))
             if fuel_units.dimension_of(unit) == fuel_units.MASS:
                 btu_per_lb = inputs.steam_heat_content.get(facility)
                 if btu_per_lb is None:
@@ -1838,7 +1841,7 @@ class EngagementRecalculationService:
                 names += ("service_type",)
             if not self._require_reviewed(record, names, awaiting):
                 continue
-            day = record.best("service_date")
+            day = record.dated("service_date")
             text = str(record.reviewed("refrigerant_type") or "").strip()
             if not text:
                 needs_input.append({"kind": "refrigerant_record", "key": f"{record.label}:refrigerant_type",
@@ -1913,7 +1916,7 @@ class EngagementRecalculationService:
                 main = entry["documents"][-1]["quantity"]
                 self._ledger.contributions.append(Contribution(
                     "fugitive", record, (gas,), main, main, entry["unit"], 1.0, day, day, [], terms=own,
-                    **period_facts(day, day, period)))
+                    **period_facts(day, day, period, record.date_missing)))
         fridge_set = inputs.refrigerant_gwp_set
         uses: list[calc.RefrigerantUse] = []
         for gas, entry in totals.items():
@@ -2060,7 +2063,7 @@ class EngagementRecalculationService:
         return EvidenceRecord(category=category, document_id=record.document_id,
                               file_name=record.file_name or record.document_id, label=record.label,
                               facility=facility, item=item, account=clean_account(account) or None if account else None,
-                              start=start, end=end, amounts=amounts, unit=unit, periodic=periodic,
+                              start=start, end=end, amounts=amounts, unit=unit, periodic=periodic, date_missing=record.date_missing,
                               revises=str(record.best("supersedes_reference") or "") or None,
                               revises_key=_source_value(record, "supersedes_reference", "reference_key"),
                               bill_ids=tuple(_source_value(record, "activity_quantity", "bill_ids") or ()),
