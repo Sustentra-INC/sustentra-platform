@@ -34,7 +34,7 @@ def _with_names(target: dict[str, Any], keys: Iterable[str]) -> None:
 
     listed = list(keys)
     target["excludes_locked"] = listed
-    target[NAMES_FIELD] = [LABELS.get(k, k) for k in listed]
+    target[NAMES_FIELD] = [LABELS[k] for k in listed]
 
 
 class EnabledCategoriesError(ValueError):
