@@ -44,6 +44,7 @@ _ALLOWED = {
     "edit": (NOT_YET_SENT,),
     "send": (NOT_YET_SENT,),
     "resolve": (REQUESTED,),
+    "reopen": (RESOLVED,),
     "withdraw": (NOT_YET_SENT, REQUESTED),
 }
 
@@ -60,6 +61,9 @@ _REFUSALS = {
     ("resolve", NOT_YET_SENT): "{name} hasn't been sent yet, so it can't be resolved. Send it first, or withdraw it.",
     ("resolve", RESOLVED): "{name} is already resolved. Raise a follow-up if the problem came back.",
     ("resolve", WITHDRAWN): "{name} is withdrawn and can't be resolved.",
+    ("reopen", NOT_YET_SENT): "{name} hasn't been sent yet, so there is nothing to reopen.",
+    ("reopen", REQUESTED): "{name} is already open.",
+    ("reopen", WITHDRAWN): "{name} is withdrawn and can't be reopened. Add a new request instead.",
     ("withdraw", RESOLVED): "{name} is resolved and can't be withdrawn. Raise a follow-up if the problem came back.",
     ("withdraw", WITHDRAWN): "{name} is already withdrawn.",
 }
@@ -118,6 +122,10 @@ def _label(ask: Mapping[str, Any]) -> str:
 def _name(ask: Mapping[str, Any]) -> str:
     number = request_number(ask)
     return f"Request {number}" if number is not None else f"The request for '{_label(ask)}'"
+
+
+def display_name(ask: Mapping[str, Any]) -> str:
+    return _name(ask)
 
 
 def _check(ask: Mapping[str, Any], action: str) -> None:
@@ -261,6 +269,15 @@ def resolve(
         state=RESOLVED,
         resolution={"at": stamp(at), "by": actor.name, "link": link, "note": note},
     )
+
+
+def reopen(ask: Mapping[str, Any], actor: Actor, at: datetime) -> dict[str, Any]:
+    """A resolved request goes back to ``requested``. Its status is not stored: ``derive_status`` shows
+    ``awaiting_review`` when the client wrote last, else ``awaiting_client``. The resolution is cleared; the history
+    keeps the ``resolved`` event."""
+
+    _check(ask, "reopen")
+    return _appended(ask, _event("reopened", actor, at), state=REQUESTED, resolution=None)
 
 
 def withdraw(ask: Mapping[str, Any], reason: str, actor: Actor, at: datetime) -> dict[str, Any]:

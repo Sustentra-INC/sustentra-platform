@@ -414,6 +414,38 @@ async def resolve_request(
     return saved
 
 
+@router.post("/engagements/{engagement_id}/requests/{ask_id}/reopen", response_model=dict[str, Any])
+async def reopen_request(
+    ask_id: str,
+    request: Request,
+    user: CurrentUser = Depends(s1_writer),
+    engagement: dict[str, Any] = Depends(require_open_engagement),
+    db: AsyncSession = Depends(get_db_session, scope="function"),
+) -> dict[str, Any]:
+    ask = await _locked(db, engagement, ask_id)
+    with _rules():
+        reopened = request_service.reopen(ask, request_service.actor_of(user), _now())
+        source = ask.get("source")
+        field_id = (source.get("fieldKey") or "").strip() if isinstance(source, dict) else ""
+        if isinstance(source, dict) and source.get("origin") == "methodology_row" and field_id:
+            # One open request per Methodology row: a newer one for the same row must be settled first.
+            for row in await workpaper_item_service.list_items(db, engagement["id"], KIND):
+                other = row["payload"]
+                other_source = other.get("source") or {}
+                if (row["item_key"] != ask_id and other_source.get("origin") == "methodology_row"
+                        and (other_source.get("fieldKey") or "").strip() == field_id
+                        and other.get("state") in _METHODOLOGY_OPEN):
+                    raise RequestConflict(
+                        f"{request_service.display_name(ask)} can't be reopened: this Methodology row already has an open "
+                        "request. Resolve or withdraw that one first.")
+    saved = await _save(db, engagement, ask_id, reopened, user)
+    await _audit(db, request, user, engagement, "request_reopened", {
+        "ask_id": ask_id,
+        "request_number": request_service.request_number(reopened),
+    })
+    return saved
+
+
 @router.post("/engagements/{engagement_id}/requests/{ask_id}/withdraw", response_model=dict[str, Any])
 async def withdraw_request(
     ask_id: str,

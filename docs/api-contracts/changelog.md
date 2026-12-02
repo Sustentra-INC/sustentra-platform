@@ -1,5 +1,9 @@
 # Changelog
 
+## Reopen a resolved request
+
+New route `POST /v1/engagements/{id}/requests/{ask_id}/reopen` (no body, no migration). Allowed from `resolved` only: it goes back to `requested`, `resolution` is cleared, history gains `reopened`, and the listed status follows the usual rule (`awaiting_review` if the client wrote last, else `awaiting_client`). `withdrawn` stays closed. New audit and activity event `request_reopened`. See [requests.md](requests.md).
+
 ## Methodology follow-up request ids no longer collide across rows
 
 No route is new or renamed, and no migration. `POST /v1/engagements/{id}/requests` with `source.origin: "methodology_row"`: the server-made id is `ASK-METH-<field id>` for a row's first request and `-<n>` after it. Row `foo`'s second (`ASK-METH-foo-2`) was also row `foo-2`'s first, so `foo-2` was handed `foo`'s request back. Now a key held by another row's request is skipped (`foo-2` gets `ASK-METH-foo-2-2`). Ids already issued are unchanged. New: the generic request route answers `422 reserved_request_id` for a client `id` starting `ASK-METH-` (before, it could take a row's key). No numbers change.

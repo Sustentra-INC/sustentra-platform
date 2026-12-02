@@ -446,3 +446,130 @@ def test_methodology_follow_ups_follow_the_same_access_rules_as_every_request() 
     call("PATCH", f"{BASE}/{eid}", body={"status": "archived"})
     assert mark(eid).status_code == 409
     assert asks(eid) == []
+
+
+# --- reopen a resolved request ---------------------------------------------------------------------------------------
+def _client_reply(engagement_id: str, ask_id: str, seconds_from_now: int = 0) -> None:
+    asyncio.run(_admin(
+        "INSERT INTO request_replies (org_id, engagement_id, ask_id, author_user_id, author_name, author_kind, body, "
+        "created_at) SELECT org_id, id, $2, NULL, 'Dana Ortiz', 'client', 'Here it is.', "
+        "now() + make_interval(secs => $3) FROM engagements WHERE id = $1::uuid",
+        engagement_id, ask_id, float(seconds_from_now)))
+
+
+def _status(engagement_id: str, ask_id: str) -> str:
+    tree = call("GET", f"{BASE}/{engagement_id}/requests/tree?tab=documents", "a_member").json()
+    return next(r["status"] for r in tree["uncategorised"]["requests"] if r["id"] == ask_id)
+
+
+def _resolved(engagement_id: str, ask_id: str = "ASK-1") -> None:
+    raise_request(engagement_id, ask_id)
+    send(engagement_id, [ask_id])
+    assert act(engagement_id, ask_id, "resolve", {"note": "Got it"}).status_code == 200
+
+
+def test_reopen_returns_a_resolved_request_to_the_client_and_it_can_be_resolved_again() -> None:
+    engagement = create()["id"]
+    _resolved(engagement)
+    assert _status(engagement, "ASK-1") == "closed"
+    reopened = act(engagement, "ASK-1", "reopen")
+    assert reopened.status_code == 200, reopened.text
+    ask = reopened.json()
+    assert ask["state"] == "requested" and ask["resolution"] is None and ask["requestNumber"] == 1
+    assert [e["kind"] for e in ask["history"]] == ["raised", "sent", "resolved", "reopened"]
+    assert _status(engagement, "ASK-1") == "awaiting_client"
+    assert act(engagement, "ASK-1", "reopen").status_code == 409  # a repeat: already open
+    again = act(engagement, "ASK-1", "resolve", {})
+    assert again.status_code == 200 and again.json()["state"] == "resolved"
+    assert act(engagement, "ASK-1", "reopen").status_code == 200  # and again
+
+
+def test_reopen_shows_awaiting_review_when_the_client_replied_last() -> None:
+    engagement = create()["id"]
+    _resolved(engagement)
+    _client_reply(engagement, "ASK-1", seconds_from_now=30)
+    assert act(engagement, "ASK-1", "reopen").status_code == 200
+    assert _status(engagement, "ASK-1") == "awaiting_review"
+
+
+def test_reopen_is_refused_unless_the_request_is_resolved() -> None:
+    engagement = create()["id"]
+    raise_request(engagement, "ASK-1")
+    draft = act(engagement, "ASK-1", "reopen")
+    assert draft.status_code == 409 and "nothing to reopen" in draft.json()["detail"]
+    send(engagement, ["ASK-1"])
+    open_ = act(engagement, "ASK-1", "reopen")
+    assert (open_.status_code, open_.json()["detail"]) == (409, "Request 1 is already open.")
+    raise_request(engagement, "ASK-2")
+    act(engagement, "ASK-2", "withdraw", {"reason": "No"})
+    before = stored("ASK-2")
+    withdrawn = act(engagement, "ASK-2", "reopen")
+    assert withdrawn.status_code == 409 and "withdrawn" in withdrawn.json()["detail"]
+    assert stored("ASK-2") == before
+    assert act(engagement, "ASK-9", "reopen").status_code == 404
+    assert act(engagement, "bad key!", "reopen").status_code in (404, 422)
+    assert not [e for e in events() if e["event_type"] == "request_reopened"]
+
+
+def test_reopen_follows_the_same_access_rules_as_resolve() -> None:
+    engagement = create()["id"]
+    _resolved(engagement)
+    asyncio.run(_admin("INSERT INTO users (id, org_id, email, role) VALUES ('aaaaaaaa-3333-0000-0000-0000000000e1', "
+                       "'aaaaaaaa-0000-0000-0000-0000000000e1', 'dana@client.test', 'client')"))
+    from datetime import UTC, datetime, timedelta
+
+    from backend.app.core.security_primitives import hash_token
+    now = datetime.now(UTC)
+    asyncio.run(_admin(
+        "INSERT INTO sessions (user_id, org_id, token_hash, created_at, expires_at, last_seen_at) "
+        "VALUES ('aaaaaaaa-3333-0000-0000-0000000000e1', 'aaaaaaaa-0000-0000-0000-0000000000e1', $1, $2, $3, $2)",
+        hash_token("a_client"), now, now + timedelta(days=1)))
+    assert act(engagement, "ASK-1", "reopen", token="b_member").status_code == 404  # another org
+    assert act(engagement, "ASK-1", "reopen", token="provider").status_code == 403
+    assert act(engagement, "ASK-1", "reopen", token="a_client").status_code in (403, 404)  # a client is not a team writer
+    assert act(engagement, "ASK-1", "reopen", token=None).status_code == 401
+    call("PATCH", f"{BASE}/{engagement}", body={"status": "archived"})
+    assert act(engagement, "ASK-1", "reopen").status_code == 409
+    state = asyncio.run(_admin("SELECT payload->>'state' AS s FROM workpaper_items WHERE item_key = 'ASK-1'"))
+    assert state[0]["s"] == "resolved"
+
+
+def test_reopen_is_audited_once_without_content_and_shows_in_the_activity_feed() -> None:
+    engagement = create()["id"]
+    _resolved(engagement)
+    act(engagement, "ASK-1", "reopen")
+    rows = [r for r in events() if r["event_type"] == "request_reopened"]
+    assert len(rows) == 1 and rows[0]["actor_user_id"] == A_MEMBER
+    assert json.loads(rows[0]["metadata"]) == {"ask_id": "ASK-1", "request_number": 1}
+    feed = call("GET", f"{BASE}/{engagement}/activity?types=request_reopened", "a_member")
+    assert feed.status_code == 200, feed.text
+    items = feed.json()["items"]
+    assert [i["summary"] for i in items] == [f"{items[0]['summary'].split(' reopened')[0]} reopened the request "
+                                             "for 'Kent electricity Jan'"]
+    assert items[0]["target"]["id"] == "ASK-1"
+
+
+def test_two_reopens_at_once_make_one_change() -> None:
+    engagement = create()["id"]
+    _resolved(engagement)
+
+    async def together() -> list[Any]:
+        return list(await asyncio.gather(*[_call("POST", f"{BASE}/{engagement}/requests/ASK-1/reopen", "a_member")
+                                           for _ in range(2)]))
+
+    codes = sorted(r.status_code for r in asyncio.run(together()))
+    assert codes == [200, 409]
+    assert len([e for e in events() if e["event_type"] == "request_reopened"]) == 1
+
+
+def test_a_methodology_request_cannot_be_reopened_beside_a_newer_open_one_for_the_same_row() -> None:
+    engagement = create()["id"]
+    first = mark(engagement).json()
+    send(engagement, [first["id"]])
+    assert act(engagement, first["id"], "resolve", {}).status_code == 200
+    second = mark(engagement).json()  # resolved is closed: a new request for the row
+    assert second["id"] != first["id"]
+    refused = act(engagement, first["id"], "reopen")
+    assert refused.status_code == 409 and "already has an open request" in refused.json()["detail"]
+    assert act(engagement, second["id"], "withdraw", {"reason": "x"}).status_code == 200
+    assert act(engagement, first["id"], "reopen").status_code == 200
