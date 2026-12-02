@@ -13,7 +13,7 @@ import {
   uploadDocumentWithProgress,
   userFacingApiError,
 } from "../api/s1Backend";
-import { ApiError } from "../../../lib/api";
+import { api, ApiError } from "../../../lib/api";
 import { isActiveRun, readFailureMessage, requestRead, type ProcessingRunView } from "../api/processingRuns";
 import { useProcessingRuns } from "../hooks/useProcessingRuns";
 import { useTeamDirectory } from "../hooks/useTeamDirectory";
@@ -61,7 +61,8 @@ import {
   DEMO_INVOICE_ID,
   DEMO_INVOICE_FILENAME,
 } from "../fixtures/demo/preparedInvoice";
-import { EvidenceRequests } from "../components/EvidenceRequests";
+import { apiRequestThreads, apiRequestTree, EvidenceRequests } from "../components/EvidenceRequests";
+import { DEMO_USER_ID, demoRepliesSnapshot, demoReplyFileUrl, demoThread, setDemoReplies } from "../demo-backend/requestThreads";
 import { VerificationResults } from "../components/VerificationResults";
 import { BackendVerificationResults } from "../components/BackendVerificationResults";
 import { BackendPageView } from "../components/BackendPageView";
@@ -93,8 +94,11 @@ import { SessionEndedPanel } from "../components/SessionEndedPanel";
 import { EngagementPicker } from "../components/EngagementPicker";
 import type { SetupSaveInfo } from "../components/SetupSaveStatus";
 import {
+  adoptSavedEntries,
   createEngagement,
   engagementFromBackend,
+  getEngagement,
+  setupSaveError,
   setupSavePayload,
   listEngagements,
   pickEngagement,
@@ -118,7 +122,18 @@ import { useOpenEngagement } from "../utils/useOpenEngagement";
 import { dashboardFigures, engagementActivity, firstValueToReview } from "../utils/engagementActivity";
 import { SupportingSchedule } from "../components/SupportingSchedule";
 import { withDemoGroupIds } from "../demo-backend/groupIds";
-import { demoEngagement, setDemoAddedDocuments, setDemoEngagement, setDemoValues } from "../demo-backend/state";
+import {
+  demoDecisions,
+  demoDecisionsSnapshot,
+  demoEngagement,
+  setDemoAddedDocuments,
+  setDemoDecisions,
+  setDemoEngagement,
+  setDemoValues,
+} from "../demo-backend/state";
+import { DEMO_ORG_ID } from "../demo-backend/engagement";
+import { setDemoReviewView } from "../demo-backend/state";
+import { postAcceptAll, previewAcceptAll } from "../api/acceptAll";
 import { adoptGroupIds } from "../utils/vehicleGroupIds";
 import {
   createEvidenceFolder,
@@ -131,6 +146,8 @@ import {
   getEvidenceActivity,
   getEvidenceTree,
   placementOfDocuments,
+  requestRowsOf,
+  type RequestRows,
   type EvidenceTab,
   moveEvidenceDocument,
   setDocumentFacility,
@@ -149,27 +166,32 @@ import {
 } from "../api/evidenceTree";
 import { useViewHistory, viewLabel } from "../utils/viewHistory";
 import { REPLY_FILE_DOCUMENTS } from "../fixtures/requests/replyFileDocuments";
-import type { ReplyFileSave } from "../components/EvidenceRequests";
-import { getMethodologyReview } from "../api/methodologyReview";
-import { askStatus, EMPTY_LAYOUT, type RequestLayout, type RequestSources } from "../requests/requestTree";
-import { SEED_THREADS, type RequestThreads } from "../requests/threads";
-import { markReplaced, requestArrivals } from "../requests/arrivals";
-import type { NoteThreads } from "../notes/notes";
-import type { SignOffs } from "../signoff/signoffs";
+import type { ReplyFileFiled } from "../components/EvidenceRequests";
+import type { RequestTab } from "../requests/requestTree";
+import { SHOW_COVERAGE } from "../constants/features";
+import { awaitingReviewCount } from "../api/requestTree";
+import { demoRequestLayout, demoRequestTree, setDemoRequestLayout, setDemoRequests, type DemoRequestLayout } from "../demo-backend/requestsTree";
+import type { RequestThreads } from "../requests/threads";
+import { dismissArrivals, getArrivals, type ArrivalsResponse } from "../api/arrivals";
+import { addComment, commentSummary, commentVersions, deleteComment, editComment, listComments, summaryKey } from "../api/comments";
+import { demoCommentsSnapshot, setDemoComments } from "../demo-backend/comments";
+import { getSignoffs, postSignoff, signoffCode, signoffKey, type SignoffState } from "../api/signoffs";
+import { demoSignoffsSnapshot, setDemoSignoffs } from "../demo-backend/signoffs";
 import { SignOffContext, type SignOffContextValue } from "../components/SignOff";
 import { NotesContext, type NotesContextValue } from "../components/Notes";
-import { initials as personInitials } from "../utils/personAvatar";
-import { clearDemoFiles, fileBlob } from "../requests/threadFiles";
+import { clearDemoFiles } from "../requests/threadFiles";
 import { resultsViewForLine, scheduleViewForLine } from "./lineLinks";
 import { ContainerStateSurface } from "../components/ContainerStateSurface";
 import { WorkspaceStateGate } from "../components/WorkspaceStateGate";
-import { ActivityDrawer } from "../components/ActivityDrawer";
+import { ActivityDrawer, type ActivityApi } from "../components/ActivityDrawer";
+import { activityExportPath, getActivity, getEngagementMembers } from "../api/activity";
+import { demoActivityCsv, setDemoActivitySources } from "../demo-backend/activity";
+import { setDemoWorkspace } from "../demo-backend/workspaceReads";
 import { useBackendCoverage } from "../components/useBackendCoverage";
 import { testedExaminationKeys } from "../utils/verificationTable";
 import { BackendMethodologyReview } from "../components/BackendMethodologyReview";
 import { AssignTaskProvider } from "../../tasks/AssignTaskContext";
-import { MethodologyReview } from "../components/MethodologyReview";
-import { emptyMethodologyReview, methodologyStated } from "../fixtures/methodology/methodologyReview";
+import { emptyMethodologyReview } from "../fixtures/methodology/methodologyReview";
 import type { MethodologyState } from "../types/methodology";
 
 /** The files of the upload in progress (or just finished): the lines the Evidence banner lists,
@@ -219,7 +241,8 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   const STAGING_SCREENS: boolean = dataMode === "backend" || dataMode === "fixture";
   // Demo-only: rehydrate the fixture state from localStorage once, so a refresh
   // does not wipe the walkthrough. Read a single time on mount.
-  const teamDirectory = useTeamDirectory(dataMode === "backend" ? user?.orgId : null, user?.role);
+  // The demo reads its own company's directory from the demo backend, as live reads the org's.
+  const teamDirectory = useTeamDirectory(dataMode === "backend" ? user?.orgId : DEMO_ORG_ID, user?.role);
   const [persisted] = useState<DemoSnapshot | null>(() => (dataMode === "fixture" ? loadDemoState() : null));
   const [signedIn, setSignedIn] = useState<boolean>(() => (dataMode === "fixture" ? loadSignedIn() : true));
   // localStorage is read in initializers above; render nothing until mounted so
@@ -242,6 +265,16 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   const [placements, setPlacements] = useState<ReturnType<typeof placementOfDocuments> | null>(null);
   const [placementsError, setPlacementsError] = useState<string | null>(null);
   const [placementsRetry, setPlacementsRetry] = useState(0);
+  // Live: each document's value counts from the Supporting documents tree, for the W-08 rows and banner.
+  // What the tree says about documents from requests (fromRequest, valuesToAccept, superseded rows: requests.md).
+  const [requestRows, setRequestRows] = useState<RequestRows | null>(null);
+  // The "arrived from requests" banner, as the server lists it (requests.md, arrivals).
+  const [arrivals, setArrivals] = useState<ArrivalsResponse | null>(null);
+  // Bumped after a save or replace from Requests, an accept, Accept all or a finished read: the tree and the
+  // arrivals are read again (nothing is cleared here).
+  const [arrivalsNudge, setArrivalsNudge] = useState(0);
+  // Bumped after Accept all saves: the tree is read again.
+  const [treeNudge, setTreeNudge] = useState(0);
   const [auditIntents, setAuditIntents] = useState<SessionAuditEntry[]>([]);
   const [demoState, setDemoState] = useState<ContainerState>(dataMode === "backend" ? "loading" : "populated");
   const [evidenceItems, setEvidenceItems] = useState<EvidenceItem[]>(
@@ -252,6 +285,12 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   const [reviewValues, setReviewValues] = useState<ReviewValue[]>(
     dataMode === "backend" ? [] : persisted?.reviewValues ?? manufacturerValues
   );
+  // Changes when the server's from-request counts may have changed: a value decided (accept, correction, Accept all),
+  // a save or replace from Requests, a read that finished. The tree and the arrivals are read again on it.
+  const decisionsSignature = useMemo(() => reviewValues.map((v) => `${v.id}:${v.reviewState}`).join("|"), [reviewValues]);
+  const arrivalsKey = `${arrivalsNudge}:${treeNudge}:${decisionsSignature}`;
+  // The processing-runs poll's track(), for the read asked for after a save from Requests (set once it exists).
+  const trackRead = useRef<((run: ProcessingRunView) => void) | null>(null);
   const [isUploading, setIsUploading] = useState(false);
   const [uploadTasks, setUploadTasks] = useState<UploadTask[]>([]);
   // The batch of the upload in progress (several files dropped together): its progress table.
@@ -261,8 +300,6 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   const [uploadSummary, setUploadSummary] = useState<string[]>([]);
   const [unpackNote, setUnpackNote] = useState<string | null>(null);
   const uploadItems = useRef(new Map<string, UploadItem>());
-  /** The upload id of each reply file saved from Requests, by engagement, request and file (M-2). */
-  const replyUploadIds = useRef(new Map<string, string>());
   const uploadAbort = useRef<AbortController | null>(null);
   const uploadBatchRef = useRef<string | undefined>(undefined);
   const uploadRetryIds = useRef(new Set<string>());
@@ -276,7 +313,16 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   // Backend mode: every extracted field (facts about each document) and the reviewer's
   // saved decisions per document, laid over the machine's view of the evidence.
   const [workspaceFields, setWorkspaceFields] = useState<ExtractedField[]>([]);
-  const [documentDecisions, setDocumentDecisions] = useState<Record<string, DocumentDecision>>({});
+  // Demo: the decisions saved with the demo's state come back on a reload (folders, moves), in the app and in the
+  // demo backend, which answers the tree from them. Reset clears the saved state.
+  const [documentDecisions, setDocumentDecisions] = useState<Record<string, DocumentDecision>>(() =>
+    dataMode === "fixture" ? (persisted?.documentDecisions ?? {}) : {}
+  );
+  const demoDecisionsRead = useRef(false);
+  if (dataMode === "fixture" && !demoDecisionsRead.current) {
+    demoDecisionsRead.current = true;
+    setDemoDecisions(persisted?.documentDecisions);
+  }
   // Demo: the documents saved from Requests (W-07) reach the demo backend's Supporting documents
   // tree with their values as the app holds them. Set while rendering, before any screen asks for the tree.
   if (dataMode === "fixture") {
@@ -355,27 +401,96 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     onSessionEnded: handleSessionEnded,
   });
   const requests = dataMode === "backend" ? backendRequests : fixtureRequests;
-  // Requests' user categories and moves, per engagement. The demo saves them with its state.
-  // TODO(backend): store request categories and moves, see W-12. Live mode keeps them in this state only.
-  const [requestLayouts, setRequestLayouts] = useState<Record<string, RequestLayout>>(() => persisted?.requestLayouts ?? {});
-  const requestLayout = requestLayouts[engagement.engagementId] ?? EMPTY_LAYOUT;
+  // Requests' user categories and moves are the server's (requests.md). The demo backend keeps them, and the demo saves
+  // them with its state: read back once on start, copied here after every change.
+  const [requestLayouts, setRequestLayouts] = useState<Record<string, DemoRequestLayout>>(
+    () => (persisted?.requestLayouts as Record<string, DemoRequestLayout> | undefined) ?? {}
+  );
+  // The demo's request replies (the demo backend keeps them), saved with its state the same way.
+  const [requestReplies, setRequestReplies] = useState<unknown>(() => persisted?.requestReplies ?? null);
+  // The demo's internal notes (the demo backend keeps them, comments-and-signoff.md), saved with its state the same way.
+  const [demoComments, setDemoCommentsCopy] = useState<unknown>(() => persisted?.comments ?? null);
+  // The demo's sign-offs and change counters (the demo backend keeps them), saved with its state.
+  const [demoSignoffs, setDemoSignoffsCopy] = useState<unknown>(() => persisted?.signoffs ?? null);
+  const demoLayoutRead = useRef(false);
+  if (dataMode === "fixture" && !demoLayoutRead.current) {
+    demoLayoutRead.current = true;
+    setDemoRequestLayout(requestLayouts[engagement.engagementId]);
+    setDemoReplies(requestReplies);
+    setDemoComments(demoComments);
+    setDemoSignoffs(demoSignoffs);
+  }
   // Request threads (W-05), per engagement. The demo starts with one client reply and saves them with its state.
   // TODO(backend): store request threads, see W-12. Live mode keeps them in this state only.
   const [requestThreads, setRequestThreads] = useState<Record<string, RequestThreads>>(
-    () => persisted?.requestThreads ?? (dataMode === "fixture" ? { [engagementConfig.engagementId]: SEED_THREADS } : {})
+    // What the page keeps per request (replies are the server's; the demo backend seeds the demo's client reply).
+    () => persisted?.requestThreads ?? {}
   );
-  const threadsHere = requestThreads[engagement.engagementId] ?? {};
-  // Supporting documents' "arrived from requests" banner (W-08): the documents it was dismissed for.
-  // The demo saves this with its state; it shows again when a new document arrives.
-  // TODO(backend): remember the dismissal per user, see W-12. Live mode keeps it in this state only.
-  const [arrivalsDismissed, setArrivalsDismissed] = useState<Record<string, string[]>>(() => persisted?.arrivalsDismissed ?? {});
-  // Internal notes on Methodology review and Verification (W-09), per engagement. The demo saves them with its state.
-  // TODO(backend): store notes with their history per target, see W-12. Live mode keeps them in this state only.
-  const [noteThreads, setNoteThreads] = useState<Record<string, NoteThreads>>(() => persisted?.notes ?? {});
-  // Reviewer sign-offs (W-10), per engagement, with their history. The demo saves them with its state.
-  // TODO(backend): store reviewer sign-offs with their history, see W-12. Live mode keeps them in this state only.
-  const [signOffs, setSignOffs] = useState<Record<string, SignOffs>>(() => persisted?.signOffs ?? {});
-  const awaitingReview = requests.asks.filter((a) => askStatus(a, threadsHere[a.id]) === "awaiting_review").length;
+  const threadsHere = useMemo(() => requestThreads[engagement.engagementId] ?? {}, [requestThreads, engagement.engagementId]);
+  // Internal notes (W-09) are the server's (comments API): the badge counts from one summary read per screen, read
+  // again after any note change.
+  const [noteCounts, setNoteCounts] = useState<ReadonlyMap<string, number>>(new Map());
+  const [notesChanged, setNotesChanged] = useState(0);
+  // Reviewer sign-offs (W-10) are the server's (comments-and-signoff.md): every target's state from GET …/signoffs,
+  // read when Methodology review or Verification opens and again after anything that can make one stale.
+  const [signoffStates, setSignoffStates] = useState<ReadonlyMap<string, SignoffState>>(new Map());
+  const [signoffsNudge, setSignoffsNudge] = useState(0);
+  const [signoffsArchived, setSignoffsArchived] = useState(false);
+  const [signoffsForbidden, setSignoffsForbidden] = useState(false);
+  // Demo: the demo backend lists the app's requests and threads on its Requests tree. Set while rendering.
+  if (dataMode === "fixture") setDemoRequests(requests.asks, threadsHere);
+  // The sidebar's Requests badge: "Awaiting your review" from the server's tree (its statusCounts, every sub-tab).
+  const requestTreeApi = useMemo(
+    () =>
+      dataMode === "fixture"
+        ? // The demo backend answers at once: Requests draws with its tree, never empty first.
+          { ...apiRequestTree(engagement.engagementId), loadNow: (tab: RequestTab) => demoRequestTree(engagement.engagementId, tab) }
+        : apiRequestTree(engagement.engagementId),
+    [dataMode, engagement.engagementId]
+  );
+  // A request's thread: the server's routes; the demo backend answers them, at once, with its own copy of each file.
+  const requestThreadApi = useMemo(
+    () =>
+      dataMode === "fixture"
+        ? {
+            ...apiRequestThreads(engagement.engagementId),
+            fileUrl: (_ask: string, _reply: string, fileId: string) => demoReplyFileUrl(fileId),
+            loadNow: (askId: string) => demoThread(engagement.engagementId, askId),
+            // The demo reads a saved file at once (its values come with it).
+            startRead: undefined,
+          }
+        : {
+            ...apiRequestThreads(engagement.engagementId),
+            // The read asked for after a save is followed like an upload's, so the banner learns when it is done.
+            startRead: (documentId: string) =>
+              requestRead(documentId).then((run) => {
+                trackRead.current?.(run);
+                return run;
+              }),
+          },
+    [dataMode, engagement.engagementId]
+  );
+  const [awaitingReview, setAwaitingReview] = useState(0);
+  // Bumped after a reply, a move or a category change saved on Requests: the badge reads the tree again.
+  const [requestsChanged, setRequestsChanged] = useState(0);
+  useEffect(() => {
+    if (!engagement.engagementId) return;
+    let live = true;
+    const timer = window.setTimeout(() => {
+      requestTreeApi
+        .load("documents")
+        .then((tree) => {
+          if (live) setAwaitingReview(awaitingReviewCount(tree));
+        })
+        .catch(() => {
+          // The badge waits for the next read; the Requests screen says if the tree can't be read.
+        });
+    }, 0);
+    return () => {
+      live = false;
+      window.clearTimeout(timer);
+    };
+  }, [requestTreeApi, requests.asks, threadsHere, engagement.engagementId, requestsChanged]);
 
   // Findings and examination states are saved per engagement (backend mode). Requests are not:
   // the server's request actions keep them.
@@ -401,10 +516,14 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   });
   /** The last Setup save that failed, kept so Retry sends it again. */
   const failedSave = useRef<EngagementConfig | null>(null);
-  /** The engagements as last loaded or saved, for a save that holds one section back (read from a timer). */
-  const engagementRows = useRef<BackendEngagement[] | null>(null);
+  /** The server's last answer for each engagement (GET or PATCH): a save sends its complete `settings` back. */
+  const lastAnswer = useRef(new Map<string, BackendEngagement>());
+  /** The server refused a Setup save with 403: this user can read Setup but not change it. */
+  const [setupForbidden, setSetupForbidden] = useState(false);
+  const setupReadOnly = dataMode === "backend" && (user?.role === "provider_admin" || setupForbidden);
+  // The engagement list's copies are the base of a save until Setup reads a fresh one.
   useEffect(() => {
-    engagementRows.current = engagements;
+    for (const row of engagements ?? []) if (!lastAnswer.current.has(row.id)) lastAnswer.current.set(row.id, row);
   }, [engagements]);
   // An upload never carries on into another engagement or after the app is left: a change of
   // engagement (or leaving) stops it, and what it was showing is cleared.
@@ -443,7 +562,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     persisted?.inScopeFields ?? (dataMode === "fixture" ? inScopeFieldPlaceholders : [])
   );
   // Methodology review (demo): the verifier's acceptances and changes to the stated methodology.
-  const [methodology, setMethodology] = useState<MethodologyState>(() => persisted?.methodology ?? emptyMethodologyReview());
+  const [methodology] = useState<MethodologyState>(() => persisted?.methodology ?? emptyMethodologyReview());
   // Backend mode: the methodology decisions' history, for the activity log.
   const [methodologyActivity, setMethodologyActivity] = useState<MethodologyLogEntry[]>([]);
 
@@ -461,10 +580,12 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       findings: verification.findings,
       methodology,
       requestLayouts,
+      requestReplies,
       requestThreads,
-      arrivalsDismissed,
-      notes: noteThreads,
-      signOffs,
+      comments: demoComments,
+      signoffs: demoSignoffs,
+      // The demo backend's copy: every folder, move and placement it saved, including ones the app only reads back.
+      documentDecisions: { ...documentDecisions, ...demoDecisionsSnapshot() },
     });
   }, [
     dataMode,
@@ -478,10 +599,11 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     verification.findings,
     methodology,
     requestLayouts,
+    requestReplies,
     requestThreads,
-    arrivalsDismissed,
-    noteThreads,
-    signOffs,
+    demoComments,
+    demoSignoffs,
+    documentDecisions,
   ]);
 
 
@@ -500,7 +622,6 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   const [uploadOpen, setUploadOpen] = useState(false);
   const [activityOpen, setActivityOpen] = useState(false);
   const [evidenceEvents, setEvidenceEvents] = useState<EvidenceActivityItem[]>([]);
-  const [evidenceOlder, setEvidenceOlder] = useState<string | null>(null);
   // Entries kept only in this session carry the signed-in person's name, never a placeholder person.
   useEffect(() => {
     const login = engagement.signedInLogin ?? (dataMode === "backend" ? user?.email : undefined) ?? "";
@@ -636,6 +757,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
    *  produced once, then tell what failed. */
   function handleReadsFinished(runs: ProcessingRunView[]) {
     setAutoReadNudge((n) => n + 1); // a summary document that just finished reading starts the automatic read
+    setArrivalsNudge((n) => n + 1); // a document from a request that was being read now has values to accept
     const batch = uploadBatch.current;
     let problem: WorkspaceProblem | null = null;
     for (const run of runs) {
@@ -681,6 +803,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     onFinished: handleReadsFinished,
     onError: handleSessionEnded,
   });
+  trackRead.current = reads.track;
 
   // Sustentra's AI reads a summary document by itself after its upload: its rows say "Reading…" meanwhile.
   const autoRead = useAutoRead({ enabled: dataMode === "backend", engagementId: engagement.engagementId, nudge: autoReadNudge });
@@ -700,7 +823,6 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     flushEngagementSave();
     setEngagement(engagementFromBackend(row));
     setEvidenceEvents([]);
-    setEvidenceOlder(null);
     setEvidenceFacility(null);
     setEvidenceTab("supporting");
     setPlacements(null);
@@ -725,7 +847,6 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       flushEngagementSave();
       setEngagement(engagementFromBackend(row));
       setEvidenceEvents([]);
-      setEvidenceOlder(null);
       rememberEngagement(row.id);
       setSetupSave({ state: "idle", savedAt: null, problems: {}, message: null });
       failedSave.current = null;
@@ -768,15 +889,43 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     // Each section saves on its own: one that cannot be saved yet keeps its last saved value in this save, and the
     // rest go through. (The vehicle groups hold themselves back in SetupVehicleGroups.)
     const { payload, problems } = setupSavePayload(config, savedConfigOf(config.engagementId));
-    setSetupSave((current) => ({ ...current, state: "saving", problems, message: null }));
+    setSetupSave((current) => ({ ...current, state: "saving", problems, message: null, error: null }));
     try {
-      const row = await saveEngagement(payload);
+      const row = await saveEngagement(payload, lastAnswer.current.get(config.engagementId)?.settings);
       failedSave.current = null;
-      setEngagements((current) => (current ?? []).map((item) => (item.id === row.id ? row : item)));
+      takeAnswer(row);
       adoptSavedGroups(row);
+      // The page becomes the server's answer. While newer edits wait (or a section was held back), only what the
+      // server gave the saved entries (ids, initials) is taken, so nothing typed since is lost.
+      if (stillOpen(row.id)) {
+        const settled = !pendingSave.current && Object.keys(problems).length === 0;
+        setEngagement((current) => (settled && current === config ? withAnswer(current, row) : adoptSavedEntries(current, row)));
+        if (pendingSave.current) pendingSave.current = adoptSavedEntries(pendingSave.current, row);
+      }
       setSetupSave({ state: "saved", savedAt: new Date(), problems, message: null });
     } catch (error) {
       if (handleSessionEnded(error)) return;
+      if (error instanceof ApiError && error.status === 404) {
+        engagementGone(config.engagementId);
+        return;
+      }
+      // 422: the user's text stays and the message shows where it applies. Sending the same again would be refused
+      // again, so there is no Retry: the next edit saves.
+      const refused = setupSaveError(error);
+      if (refused) {
+        failedSave.current = null;
+        const section = refused.place === "contacts" || refused.place === "team" ? refused.place : null;
+        setSetupSave({
+          state: "error",
+          savedAt: null,
+          problems: section ? { [section]: refused.message } : {},
+          message: refused.message,
+          error: refused,
+          canRetry: false,
+        });
+        return;
+      }
+      if (error instanceof ApiError && error.status === 403) setSetupForbidden(true);
       failedSave.current = config;
       setSetupSave({
         state: "error",
@@ -790,11 +939,84 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     }
   }
 
-  /** The engagement as the server last had it, or null if it is not in the list. */
+  /** The engagement as the server last had it, or null if it is not known yet. */
   function savedConfigOf(engagementId: string): EngagementConfig | null {
-    const row = engagementRows.current?.find((item) => item.id === engagementId);
+    const row = lastAnswer.current.get(engagementId);
     return row ? engagementFromBackend(row) : null;
   }
+
+  /** Keeps the server's answer (the base of the next save) and, live, the engagement list's copy. */
+  function takeAnswer(row: BackendEngagement) {
+    lastAnswer.current.set(row.id, row);
+    if (dataMode === "backend") setEngagements((current) => (current ?? []).map((item) => (item.id === row.id ? row : item)));
+  }
+
+  /** The engagement as the server answered it, over the page's copy (which keeps what only the page has, such as who is
+   *  signed in). Text the server only tidied (trimmed, lower-cased) keeps what is typed, so a cursor never jumps. */
+  function withAnswer(current: EngagementConfig, row: BackendEngagement): EngagementConfig {
+    const answer = engagementFromBackend(row);
+    const tidied = (typed: string | undefined, saved: string | undefined) =>
+      typed !== undefined && saved !== undefined && (typed.trim() === saved || typed.trim().toLowerCase() === saved) ? typed : saved;
+    const contacts = answer.clientContacts?.map((c) => {
+      const mine = current.clientContacts?.find((m) => m.id === c.id || (!m.id && m.email.trim().toLowerCase() === c.email));
+      return mine ? { ...c, name: tidied(mine.name, c.name) ?? c.name, email: tidied(mine.email, c.email) ?? c.email } : c;
+    });
+    // A new contact still being typed (no name or email yet) was not sent: it stays on the page.
+    const unsent = (current.clientContacts ?? []).filter((c) => !c.id && !contacts?.some((s) => s.email === c.email.trim().toLowerCase()) && (!c.name.trim() || !c.email.trim()));
+    const team = answer.engagementTeam?.map((m) => {
+      const mine = current.engagementTeam?.find((t) => t.id === m.id || (!t.id && t.login === m.login));
+      return mine ? { ...m, name: tidied(mine.name, m.name) ?? m.name, title: tidied(mine.title, m.title) } : m;
+    });
+    const allContacts = contacts ? [...contacts, ...unsent] : undefined;
+    return {
+      ...current,
+      ...answer,
+      engagementName: tidied(current.engagementName, answer.engagementName),
+      clientName: tidied(current.clientName, answer.clientName) ?? answer.clientName,
+      ...(allContacts ? { clientContacts: allContacts, clientContact: allContacts[0] } : {}),
+      ...(team ? { engagementTeam: team } : {}),
+    };
+  }
+
+  /** The engagement is gone, or this user is no longer on it (404): back to the engagement list. */
+  function engagementGone(engagementId: string) {
+    if (!stillOpen(engagementId)) return;
+    pendingSave.current = null;
+    if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
+    saveTimer.current = null;
+    lastAnswer.current.delete(engagementId);
+    setEngagements((current) => (current ?? []).filter((item) => item.id !== engagementId));
+    setEngagement(EMPTY_ENGAGEMENT);
+    setSetupSave({ state: "idle", savedAt: null, problems: {}, message: null });
+    setActiveView({ name: "setup" });
+    setBackendError({
+      title: "Engagement not found",
+      message: "It may have been removed, or you are no longer on its team. Choose another engagement.",
+    });
+  }
+
+  // Engagement setup reads a fresh copy of the engagement when it opens (not the list's copy). Edits still waiting
+  // to save win: the answer then only becomes the base of that save.
+  useEffect(() => {
+    const id = engagement.engagementId;
+    if (activeView.name !== "setup" || !id) return;
+    let active = true;
+    getEngagement(id)
+      .then((row) => {
+        if (!active || !stillOpen(id)) return;
+        takeAnswer(row);
+        if (!pendingSave.current) setEngagement((current) => (current.engagementId === id ? withAnswer(current, row) : current));
+      })
+      .catch((error: unknown) => {
+        if (!active || handleSessionEnded(error)) return;
+        if (error instanceof ApiError && error.status === 404) engagementGone(id);
+        // Any other failure: the copy already on the page stays, and the next save says if the server is unreachable.
+      });
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reads once per opening of Setup for this engagement
+  }, [activeView.name, engagement.engagementId]);
 
   /** Saves the recalculation inputs now, folding in any Setup edit still waiting to save. */
   async function saveRecalculationInputs(recalculation: RecalculationSettings) {
@@ -807,13 +1029,16 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       const next = withDemoGroupIds(requested, demoEngagement());
       setDemoEngagement(next);
       setEngagement(next);
+      // The inputs are the engagement's settings: a sign-off that depends on them may now be stale.
+      setSignoffsNudge((n) => n + 1);
       return;
     }
     const next = requested;
-    const row = await saveEngagement(next);
-    setEngagements((current) => (current ?? []).map((item) => (item.id === row.id ? row : item)));
+    const row = await saveEngagement(next, lastAnswer.current.get(next.engagementId)?.settings);
+    takeAnswer(row);
     setEngagement(next);
     adoptSavedGroups(row);
+    setSignoffsNudge((n) => n + 1);
   }
 
   /** The server gives every vehicle group an id when it is first saved. Take the ids of the groups added since
@@ -946,22 +1171,8 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       const page = await getEvidenceActivity(engagementId);
       if (!stillOpen(engagementId)) return;
       setEvidenceEvents(page.items);
-      setEvidenceOlder(page.next_cursor);
     } catch {
       // The log is a read; the Evidence page keeps working without it.
-    }
-  }
-
-  async function showOlderEvidenceActivity() {
-    const id = engagement.engagementId;
-    if (!id || !evidenceOlder) return;
-    try {
-      const page = await getEvidenceActivity(id, evidenceOlder);
-      if (!stillOpen(id)) return;
-      setEvidenceEvents((current) => [...current, ...page.items]);
-      setEvidenceOlder(page.next_cursor);
-    } catch {
-      // Stay on what is shown; the button is still there to try again.
     }
   }
 
@@ -1002,7 +1213,8 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     const next = dataMode === "fixture" ? withDemoGroupIds(requested, demoEngagement()) : requested;
     setEngagement(next);
     if (dataMode === "fixture") setDemoEngagement(next);
-    if (dataMode !== "backend" || !next.engagementId) return;
+    // Demo and live save the same way: debounced, then PATCH (the demo backend answers it as staging does).
+    if (!next.engagementId || setupReadOnly) return;
     pendingSave.current = next;
     if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
     saveTimer.current = window.setTimeout(flushEngagementSave, 700);
@@ -1164,69 +1376,47 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   }
 
   /**
-   * A reply file saved to Supporting documents, or replacing a document there (W-07). The demo adds
-   * it as a document in the chosen folder, with values only for the seeded client file. Live mode
-   * uploads it through the normal upload and saves the supersede decision for a replace; the folder
-   * isn't sent (the backend files a document when it reads it).
+   * A reply file was saved or used to replace a document (the server placed it: requests.md, save / replace). Live:
+   * Supporting documents is read again. The demo adds the document the demo backend made, with the seeded bill's
+   * values, where it was put (and the Summary documents folder it may have made).
    */
-  async function saveReplyFile(save: ReplyFileSave): Promise<{ documentId: string; filed: boolean }> {
-    if (dataMode === "fixture") {
-      const fixture = REPLY_FILE_DOCUMENTS[save.file.name];
-      const id = `DOC-REQ-${Date.now().toString(36)}`;
-      const base = makeUploadItem(new File([], save.file.name));
-      const item: EvidenceItem = {
-        ...base,
-        documentId: id,
-        downloadUrl: save.file.url ?? `#/${id}`,
-        // A file the demo can't read lands like an upload that couldn't be read: no type, no values.
-        processingState: fixture ? "extracted" : "ingested",
-        ...(fixture?.item ?? {}),
-        relationships: save.replaces ? [{ kind: "supersedes", otherDocumentId: save.replaces.documentId }] : [],
-        fromRequestId: save.askId,
-        requestPlacement: save.target ?? undefined,
-      };
-      setEvidenceItems((cur) => [
-        item,
-        ...cur.map((d) =>
-          d.documentId === save.replaces?.documentId
-            ? { ...d, relationships: [...d.relationships, { kind: "superseded_by" as const, otherDocumentId: id }] }
-            : d
-        ),
-      ]);
-      if (fixture) setReviewValues((cur) => [...cur, ...fixture.values(id, save.file.name)]);
-      return { documentId: id, filed: true };
+  function replyFileFiled(filed: ReplyFileFiled) {
+    if (dataMode !== "fixture") {
+      void refreshBackendWorkspace();
+      return;
     }
-    const blob = await fileBlob(save.file);
-    if (!blob) throw new Error("This file is no longer available in this browser. Ask for it again, or upload it on Upload.");
-    // One upload id per reply file, reused on a retry, so a Save to after a dropped connection gets the stored document.
-    const uploadKey = `${engagement.engagementId}|${save.askId}|${save.file.id}`;
-    const clientUploadId = replyUploadIds.current.get(uploadKey) ?? newUploadId();
-    replyUploadIds.current.set(uploadKey, clientUploadId);
-    const uploaded = await uploadDocumentWithProgress(
-      engagement.engagementId,
-      new File([blob], save.file.name, { type: save.file.type }),
-      () => {},
-      undefined,
-      clientUploadId
-    );
-    if (save.replaces) {
-      // The real supersede decision: the new document supersedes the old one, which is set aside.
-      const replaced = save.replaces.documentId;
-      setDocumentDecisions((cur) => ({
-        ...cur,
-        [uploaded.document_id]: {
-          ...(cur[uploaded.document_id] ?? { documentId: uploaded.document_id }),
-          relationships: [{ kind: "supersedes", otherDocumentId: replaced }],
-        },
-      }));
-    }
-    // TODO(backend): accept a placement on upload, so the folder chosen on Requests is kept; see W-12.
-    void refreshBackendWorkspace("populated");
-    return { documentId: uploaded.document_id, filed: false };
+    const { answer, file, askId } = filed;
+    const fixture = REPLY_FILE_DOCUMENTS[file.name];
+    const id = answer.document_id;
+    const base = makeUploadItem(new File([], file.name));
+    const replaced = answer.replaced_document_id ?? null;
+    const item: EvidenceItem = {
+      ...base,
+      documentId: id,
+      downloadUrl: file.url ?? `#/${id}`,
+      // A file the demo can't read lands like an upload that couldn't be read: no type, no values.
+      processingState: fixture ? "extracted" : "ingested",
+      ...(fixture?.item ?? {}),
+      relationships: replaced ? [{ kind: "supersedes", otherDocumentId: replaced }] : [],
+      fromRequestId: askId,
+      // A Summary documents folder is a folder of Block 1: the document sits in Block 1 (its folder is its decision).
+      requestPlacement: answer.folder_key.startsWith("folder:") ? "block:summary" : answer.folder_key,
+    };
+    setEvidenceItems((cur) => [
+      item,
+      ...cur.map((d) => (d.documentId === replaced ? { ...d, relationships: [...d.relationships, { kind: "superseded_by" as const, otherDocumentId: id }] } : d)),
+    ]);
+    if (fixture) setReviewValues((cur) => [...cur, ...fixture.values(id, file.name)]);
+    // A folder the save made: the engagement's folders as the demo backend now has them.
+    if (answer.created_folder) setEngagement((cur) => ({ ...cur, evidenceFolders: demoEngagement()?.evidenceFolders ?? cur.evidenceFolders }));
+    // Its folder in Summary documents is its decision, as the demo backend saved it: kept with the app's decisions.
+    const decision = demoDecisions().get(id);
+    if (decision?.folderId) adoptDocuments(engagement.engagementId, { [id]: decision });
   }
 
+
   // Follow-up: a problem that came back becomes a new ask linked to the old one.
-  function raiseFollowUp(fromAsk: (typeof requests.asks)[number]) {
+  function raiseFollowUp(fromAsk: (typeof requests.asks)[number], category: string | null = null) {
     return requests.saveAsk({
       origin: fromAsk.source.origin,
       documentId: fromAsk.source.documentId ?? null,
@@ -1241,7 +1431,20 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       raisedByName: fromAsk.raisedByName,
       raisedByLogin: fromAsk.raisedByLogin,
       linkedFromAskId: fromAsk.id,
+      // The follow-up lands where the closed request sits.
+      ...(category ? { category } : {}),
     });
+  }
+
+  /** Close a request (POST .../resolve with what answered it and a note). The demo backend answers the same route,
+   *  then the demo's own store records it. */
+  async function resolveRequest(askId: string, resolution: { link?: string | null; note?: string | null }) {
+    if (dataMode !== "fixture") return requests.resolveAsk(askId, resolution);
+    await api(`/engagements/${encodeURIComponent(engagement.engagementId)}/requests/${encodeURIComponent(askId)}/resolve`, {
+      method: "POST",
+      body: { link: resolution.link ?? null, note: resolution.note ?? null },
+    });
+    requests.resolveAsk(askId, resolution);
   }
   const sessionUploadItems = sessionUploads
     .map((id) => evidenceItems.find((i) => i.documentId === id))
@@ -1601,6 +1804,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       .then((tree) => {
         if (!live) return;
         setPlacements(placementOfDocuments(tree));
+        setRequestRows(requestRowsOf(tree));
         setPlacementsError(null);
       })
       .catch((error: unknown) => {
@@ -1612,7 +1816,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     };
     // handleSessionEnded changes every render; the placements load when these change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dataMode, engagement.engagementId, evidenceSignature, documentDecisions, workspaceFields, placementsRetry]);
+  }, [dataMode, engagement.engagementId, evidenceSignature, documentDecisions, workspaceFields, placementsRetry, treeNudge, arrivalsKey]);
   const placementsReady = placements !== null && placementsError === null;
 
   /** Block 1 is decided by where a document sits, never by its type: reference documents carry no values to accept. */
@@ -1636,9 +1840,11 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   const reviewValuesView = useMemo(() => {
     // A card's latest request decides whether it is requested, in the session and after a reload.
     // Block 1 documents are reference only: none of their values is offered for review or counted.
-    const settled = markReplaced(withRequestsFromAsks(reviewValues, requests.asks), requestThreads[engagement.engagementId] ?? {}).filter(
-      (v) => placements?.get(v.documentId) !== "summary"
-    );
+    // A document replaced from Requests stays on record and opens read-only: the tree's superseded rows say which.
+    const supersededBy = new Map((requestRows?.superseded ?? []).map((r) => [r.document_id, r.supersededBy?.file_name ?? "a newer document"]));
+    const settled = withRequestsFromAsks(reviewValues, requests.asks)
+      .map((v) => (supersededBy.has(v.documentId) ? { ...v, withdrawn: true, withdrawnReason: `Superseded by ${supersededBy.get(v.documentId)}. Kept on record.` } : v))
+      .filter((v) => placements?.get(v.documentId) !== "summary");
     if (dataMode !== "backend") return settled;
     const byId = new Map(evidenceView.map((item) => [item.documentId, item]));
     return settled.map((value) => {
@@ -1653,38 +1859,159 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
         withdrawnReason: item.disposition === "withdrawn" ? "Document withdrawn; it is left out of the results." : value.withdrawnReason,
       };
     });
-  }, [dataMode, reviewValues, evidenceView, requests.asks, requestThreads, engagement.engagementId, placements]);
-  const arrivals = useMemo(
-    () => requestArrivals(requestThreads[engagement.engagementId] ?? {}, reviewValuesView),
-    [requestThreads, engagement.engagementId, reviewValuesView]
-  );
-  const backendCoverage = useBackendCoverage(
-    engagement.engagementId,
-    dataMode === "backend" && (activeView.name === "requests" || activeView.name === "coverage"),
-    handleSessionEnded
-  );
-  // Requests' sub-tabs mirror Supporting documents and Methodology review: read their structure
-  // each time Requests opens, so a request follows its document to a new line.
-  const requestsOpen = activeView.name === "requests" || activeView.name === "coverage";
-  const [requestSources, setRequestSources] = useState<RequestSources>({});
-  useEffect(() => {
-    const id = engagement.engagementId;
-    if (!requestsOpen || !id) return;
-    let live = true;
-    void Promise.allSettled([getEvidenceTree(id), getMethodologyReview(id)]).then(([tree, review]) => {
-      if (!live) return;
-      const data = review.status === "fulfilled" ? review.value : null;
-      const filled = new Set((data?.fields ?? []).map((f) => f.fieldId));
-      setRequestSources({
-        tree: tree.status === "fulfilled" ? tree.value : null,
-        // The sections Methodology review shows: those with at least one field.
-        methodologyGroups: data ? data.groups.filter((g) => data.catalog.some((d) => d.group === g.group && filled.has(d.fieldId))) : null,
-      });
+  }, [dataMode, reviewValues, evidenceView, requests.asks, requestRows, placements]);
+  // Demo: the demo backend's Accept all reads the values as the document view shows them. Set while rendering.
+  if (dataMode === "fixture") setDemoReviewView(reviewValuesView);
+  // Demo: the demo backend answers the plain workspace reads (documents, runs, workpaper items) from the app's own
+  // state, and builds the activity feed from the demo's own history. Set while rendering.
+  if (dataMode === "fixture") {
+    setDemoWorkspace({ evidence: evidenceView, findings: verification.findings, examinations: verification.examinations, documents: documentDecisions });
+    setDemoActivitySources({
+      evidence: evidenceView,
+      values: reviewValuesView,
+      asks: requests.asks,
+      findings: verification.findings,
+      intents: auditIntents,
+      evidenceEvents,
+      methodology: methodology.log,
     });
+  }
+  // The demo reads the tree's from-request rows from the demo backend (live, the placements read above gives them).
+  useEffect(() => {
+    if (dataMode !== "fixture" || !engagement.engagementId) return;
+    let live = true;
+    getEvidenceTree(engagement.engagementId)
+      .then((tree) => {
+        if (live) setRequestRows(requestRowsOf(tree));
+      })
+      .catch(() => undefined);
     return () => {
       live = false;
     };
-  }, [requestsOpen, engagement.engagementId]);
+  }, [dataMode, engagement.engagementId, arrivalsKey, evidenceSignature]);
+  // The banner: read when Supporting documents opens, and again after a save, replace, accept or finished read.
+  // Sign-offs: read when Methodology review or Verification opens, and again after anything that can make one stale
+  // (requests.md "Stale sign-off"): a Methodology decision or a line decision (their screens call refresh), a value
+  // accepted or corrected and Accept all (arrivalsKey), a document moved or set aside (documentDecisions, the
+  // documents), a Setup save (setupSave.savedAt).
+  const signoffScreen = activeView.name === "methodology" || activeView.name === "results";
+  useEffect(() => {
+    if (!signoffScreen || !engagement.engagementId) return;
+    let live = true;
+    const id = engagement.engagementId;
+    getSignoffs(id)
+      .then(({ items }) => {
+        if (!live || !stillOpen(id)) return;
+        setSignoffStates(new Map(items.map((s) => [signoffKey(s), s])));
+        if (dataMode === "fixture") setDemoSignoffsCopy(demoSignoffsSnapshot());
+      })
+      .catch((error: unknown) => {
+        if (!live || handleSessionEnded(error)) return;
+        // Only the contract's code sends the page back to the engagement list (a bare 404 is not that).
+        if (signoffCode(error) === "engagement_not_found") engagementGone(id);
+      });
+    return () => {
+      live = false;
+    };
+    // handleSessionEnded, stillOpen and engagementGone change every render; the states load when these change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [signoffScreen, engagement.engagementId, signoffsNudge, arrivalsKey, documentDecisions, evidenceSignature, setupSave.savedAt]);
+  // The Activity log's routes (activity-log.md). The export is a normal browser download: live, a link to the CSV
+  // route with the current filters; the demo has no server to link to, so it saves the demo backend's CSV as a file.
+  const activityApi = useMemo<ActivityApi>(() => {
+    const id = engagement.engagementId;
+    const download = (href: string, filename?: string) => {
+      const link = document.createElement("a");
+      link.href = href;
+      if (filename) link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    };
+    return {
+      load: (filters, cursor) => getActivity(id, filters, cursor),
+      members: () => getEngagementMembers(id).then((answer) => answer.items),
+      exportCsv: (filters) => {
+        if (dataMode !== "fixture") {
+          download(activityExportPath(id, filters));
+          return;
+        }
+        const query = new URLSearchParams();
+        if (filters.types?.length) query.set("types", filters.types.join(","));
+        if (filters.userId) query.set("user_id", filters.userId);
+        const url = URL.createObjectURL(new Blob([demoActivityCsv(id, query)], { type: "text/csv;charset=utf-8" }));
+        download(url, `activity-${id.slice(0, 8)}-${new Date().toISOString().slice(0, 10).replaceAll("-", "")}.csv`);
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      },
+    };
+  }, [dataMode, engagement.engagementId]);
+  // The comment routes for this engagement; the demo backend answers them in the demo.
+  const notesApi = useMemo(() => {
+    const id = engagement.engagementId;
+    return {
+      list: (t: Parameters<typeof listComments>[1]) => listComments(id, t),
+      add: (t: Parameters<typeof addComment>[1], body: string) => addComment(id, t, body),
+      edit: (commentId: string, body: string) => editComment(id, commentId, body),
+      remove: (commentId: string) => deleteComment(id, commentId),
+      versions: (commentId: string) => commentVersions(id, commentId),
+    };
+  }, [engagement.engagementId]);
+  // Note badges: one summary read when a screen with note icons opens, and again after any note change.
+  const notesScreen = activeView.name === "methodology" || activeView.name === "results" || activeView.name === "schedule";
+  useEffect(() => {
+    if (!notesScreen || !engagement.engagementId) return;
+    let live = true;
+    const id = engagement.engagementId;
+    commentSummary(id)
+      .then(({ items }) => {
+        if (live && stillOpen(id)) setNoteCounts(new Map(items.map((i) => [summaryKey(i), i.count])));
+      })
+      .catch((error: unknown) => {
+        if (live) handleSessionEnded(error);
+      });
+    return () => {
+      live = false;
+    };
+    // handleSessionEnded and stillOpen change every render; the summary loads when these change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [notesScreen, engagement.engagementId, notesChanged]);
+  const evidenceOpen = activeView.name === "evidence";
+  useEffect(() => {
+    if (!evidenceOpen || !engagement.engagementId || (dataMode !== "fixture" && dataMode !== "backend")) return;
+    let live = true;
+    const id = engagement.engagementId;
+    getArrivals(id)
+      .then((answer) => {
+        if (live && stillOpen(id)) setArrivals(answer);
+      })
+      .catch((error: unknown) => {
+        if (live) handleSessionEnded(error);
+      });
+    return () => {
+      live = false;
+    };
+    // handleSessionEnded and stillOpen change every render; the arrivals load when these change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dataMode, evidenceOpen, engagement.engagementId, arrivalsKey]);
+  async function dismissArrivalBanner() {
+    const id = engagement.engagementId;
+    const { dismissed_at } = await dismissArrivals(id);
+    if (!stillOpen(id)) return;
+    // Hidden from the server's answer; the red dots are the tree's and stay.
+    setArrivals((cur) => {
+      if (!cur) return cur;
+      const left = cur.arrivals.filter((a) => a.at > dismissed_at);
+      return { arrivals: left, count: left.length, dismissed_at };
+    });
+    // The demo keeps the dismissal with its state, so it survives a reload.
+    if (dataMode === "fixture") setRequestReplies(demoRepliesSnapshot());
+  }
+  const backendCoverage = useBackendCoverage(
+    engagement.engagementId,
+    // Coverage is read only while it is shown (SHOW_COVERAGE).
+    SHOW_COVERAGE && dataMode === "backend" && (activeView.name === "requests" || activeView.name === "coverage"),
+    handleSessionEnded
+  );
   // What the demo's assistant may look things up in: the engagement as the screens show it.
   const assistantData = useMemo(
     () =>
@@ -1754,19 +2081,32 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
         }
       : engagement;
 
-  // The signed-in person writes the notes, and edits or deletes only their own.
-  const noteAuthorMember = (engagementForUser.engagementTeam ?? []).find((m) => m.login === engagementForUser.signedInLogin);
-  const noteAuthorName = noteAuthorMember?.name ?? engagementForUser.signedInName ?? (dataMode === "fixture" ? DEMO_ACTOR : undefined) ?? "You";
   const notesContext: NotesContextValue = {
-    threads: noteThreads[engagement.engagementId] ?? {},
-    me: { name: noteAuthorName, initials: noteAuthorMember?.initials || personInitials(noteAuthorName), login: engagementForUser.signedInLogin },
-    onChange: (update) =>
-      setNoteThreads((cur) => ({ ...cur, [engagement.engagementId]: update(cur[engagement.engagementId] ?? {}) })),
+    api: notesApi,
+    counts: noteCounts,
+    // The demo user writes the demo's notes; live, the server's user id and role decide Edit (author) and Delete
+    // (author or org admin).
+    me: dataMode === "fixture" ? { userId: DEMO_USER_ID, isAdmin: false } : { userId: user?.id ?? null, isAdmin: user?.role === "org_admin" },
+    onChanged: () => {
+      setNotesChanged((n) => n + 1);
+      if (dataMode === "fixture") setDemoCommentsCopy([...demoCommentsSnapshot()]);
+    },
   };
+  const engagementArchived = engagements?.find((e) => e.id === engagement.engagementId)?.status === "archived";
   const signOffContext: SignOffContextValue = {
-    signOffs: signOffs[engagement.engagementId] ?? {},
-    me: { name: notesContext.me.name, initials: notesContext.me.initials },
-    onChange: (update) => setSignOffs((cur) => ({ ...cur, [engagement.engagementId]: update(cur[engagement.engagementId] ?? {}) })),
+    states: signoffStates,
+    // A provider admin reads only (403 on writes); an archived engagement takes no new sign-off.
+    readOnly:
+      signoffsArchived || engagementArchived ? "archived" : signoffsForbidden || (dataMode === "backend" && user?.role === "provider_admin") ? "staff" : null,
+    post: (target, action) => postSignoff(engagement.engagementId, target, action),
+    onState: (state) => {
+      setSignoffStates((cur) => new Map(cur).set(signoffKey(state), state));
+      if (dataMode === "fixture") setDemoSignoffsCopy(demoSignoffsSnapshot());
+    },
+    refresh: () => setSignoffsNudge((n) => n + 1),
+    onArchived: () => setSignoffsArchived(true),
+    onEngagementGone: () => engagementGone(engagement.engagementId),
+    onForbidden: () => setSignoffsForbidden(true),
   };
 
   return (
@@ -1805,13 +2145,20 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
         ) : activeView.name === "dashboard" ? (
           STAGING_SCREENS ? (
             <BackendDashboard
-              methodologyKey={methodologyActivity.map((a) => `${a.at}${a.what}`).join("|")}
+              // Read again after the user's own actions: a value decided or Accept all, a document added, moved or
+              // set aside, a Setup save, a request change, an examination or a Methodology change.
+              refreshKey={[
+                arrivalsKey,
+                evidenceSignature,
+                Object.keys(documentDecisions).length,
+                setupSave.savedAt?.toISOString() ?? "",
+                requestsChanged,
+                requests.asks.map((a) => `${a.id}:${a.state}`).join(","),
+                Object.entries(verification.examinations).map(([k, e]) => `${k}:${e.examinationState}`).join(","),
+                methodologyActivity.length,
+                dataMode === "fixture" ? methodology.log.length : 0,
+              ].join("|")}
               engagement={engagement}
-              evidence={evidenceView}
-              values={reviewValuesView}
-              asks={requests.asks}
-              findings={verification.findings}
-              examinations={verification.examinations}
               onNavigate={onNavigate}
               onOpenReview={() => openFirstReview()}
               onError={handleSessionEnded}
@@ -1837,7 +2184,8 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             engagement={engagement}
             onChange={changeEngagement}
             teamDirectory={teamDirectory}
-            save={dataMode === "backend" && engagement.engagementId ? { ...setupSave, onSaveNow: saveSetupNow } : undefined}
+            save={engagement.engagementId ? { ...setupSave, onSaveNow: saveSetupNow } : undefined}
+            readOnly={setupReadOnly}
             backend={dataMode === "backend"}
             picker={
               dataMode === "backend" && engagements !== null ? (
@@ -1874,17 +2222,24 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             valuesToReview={reviewValuesView.filter((v) => !v.withdrawn && v.reviewState === "to_review").length}
             onReview={() => openFirstReview()}
             onReviewRule={(rule) => openFirstReview(rule.awaitingDocumentIds)}
-            sources={requestSources}
-            layout={requestLayout}
-            onLayoutChange={(next) => setRequestLayouts((cur) => ({ ...cur, [engagement.engagementId]: next }))}
+            treeApi={requestTreeApi}
+            threadApi={requestThreadApi}
+            myUserId={dataMode === "fixture" ? DEMO_USER_ID : (user?.id ?? null)}
+            allowInternalNotes={dataMode === "fixture"}
+            allowNewRequestFiles={dataMode === "fixture"}
+            onTreeChanged={() => {
+              setRequestsChanged((n) => n + 1);
+              if (dataMode !== "fixture") return;
+              setRequestLayouts((cur) => ({ ...cur, [engagement.engagementId]: demoRequestLayout() }));
+              setRequestReplies({ ...demoRepliesSnapshot() });
+            }}
             threads={threadsHere}
             onThreadsChange={(next) => setRequestThreads((cur) => ({ ...cur, [engagement.engagementId]: next }))}
             keepFilesInBrowser={dataMode === "fixture"}
-            resolveWithNote={dataMode === "backend"}
-            onSaveReplyFile={saveReplyFile}
+            onReplyFileFiled={replyFileFiled}
             onSaveAsk={requests.saveAsk}
             onSend={(ids, lineNumbers) => andThen(requests.sendAsks(ids, lineNumbers), (sent) => sent.requestNumber)}
-            onResolve={requests.resolveAsk}
+            onResolve={resolveRequest}
             onWithdraw={requests.withdrawAsk}
             onEdit={requests.editAsk}
             onRaiseFollowUp={raiseFollowUp}
@@ -1892,28 +2247,19 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             serverRecordsActor={dataMode === "backend"}
           />
         ) : activeView.name === "methodology" ? (
-          STAGING_SCREENS ? (
-            <BackendMethodologyReview
-              engagementId={engagement.engagementId}
-              onOpenDocument={(documentId, at) => openExtraction(documentId, undefined, at)}
-              onError={handleSessionEnded}
-              onActivity={setMethodologyActivity}
-              followUp={{
-                engagement: engagementForUser,
-                asks: requests.asks,
-                onSaveAsk: requests.saveAsk,
-                onOpenRequests: () => setActiveView({ name: "requests" }),
-                serverRecordsActor: dataMode === "backend",
-              }}
-            />
-          ) : (
-            <MethodologyReview
-              stated={methodologyStated}
-              review={methodology}
-              onChange={setMethodology}
-              verifier={engagement.engagementTeam?.find((m) => m.login === engagement.signedInLogin)?.name ?? DEMO_ACTOR ?? "Verifier"}
-            />
-          )
+          <BackendMethodologyReview
+            engagementId={engagement.engagementId}
+            onOpenDocument={(documentId, at) => openExtraction(documentId, undefined, at)}
+            onError={handleSessionEnded}
+            onActivity={setMethodologyActivity}
+            followUp={{
+              engagement: engagementForUser,
+              asks: requests.asks,
+              onSaveAsk: requests.saveAsk,
+              onOpenRequests: () => setActiveView({ name: "requests" }),
+              serverRecordsActor: dataMode === "backend",
+            }}
+          />
         ) : activeView.name === "results" ? (
           STAGING_SCREENS ? (
             <BackendVerificationResults
@@ -1977,8 +2323,9 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             onOpenSetup={() => setActiveView({ name: "setup" })}
             onOpenMethodology={() => setActiveView({ name: "methodology" })}
             arrivals={arrivals}
-            arrivalsDismissed={arrivalsDismissed[engagement.engagementId] ?? []}
-            onDismissArrivals={(ids) => setArrivalsDismissed((cur) => ({ ...cur, [engagement.engagementId]: ids }))}
+            requestRows={requestRows}
+            onDismissArrivals={dismissArrivalBanner}
+            refreshKey={arrivalsKey}
             tree={
               STAGING_SCREENS
                 ? {
@@ -2045,7 +2392,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
           </section>
         ) : activeView.name === "extraction" && dataMode === "backend" && !placementsReady ? (
           // Whether the document is in Block 1 decides whether it has values to accept, so nothing is offered until known.
-          <section className="s1-content s1-xr s1-xr--doconly">
+          <section className="s1-content s1-xr">
             <button className="s1-linklike s1-backlink" type="button" onClick={() => goBack({ name: "evidence" })}>
               ‹ Back to {backLabel}
             </button>
@@ -2144,6 +2491,14 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
                   }
                 : undefined
             }
+            acceptAll={{
+              preview: (documentId) => previewAcceptAll(engagement.engagementId, documentId),
+              accept: (documentId, expectedCount) => postAcceptAll(engagement.engagementId, documentId, expectedCount),
+            }}
+            onAcceptedAll={() => {
+              setTreeNudge((n) => n + 1);
+              setArrivalsNudge((n) => n + 1);
+            }}
             onPersistReject={
               dataMode === "backend"
                 ? async (value, reason) => {
@@ -2269,19 +2624,12 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
         ) : null}
         {activityOpen ? (
           <ActivityDrawer
-            entries={engagementActivity({
-              evidence: evidenceView,
-              values: reviewValuesView,
-              asks: requests.asks,
-              findings: verification.findings,
-              intents: auditIntents,
-              evidenceEvents,
-              methodology: dataMode === "fixture" ? methodology.log : methodologyActivity,
-            })}
-            hasOlder={evidenceOlder !== null}
-            onShowOlder={() => void showOlderEvidenceActivity()}
+            api={activityApi}
             onClose={() => setActivityOpen(false)}
-            you={engagement.signedInName ?? null}
+            onEngagementGone={() => {
+              setActivityOpen(false);
+              engagementGone(engagement.engagementId);
+            }}
           />
         ) : null}
       </S1Chrome>

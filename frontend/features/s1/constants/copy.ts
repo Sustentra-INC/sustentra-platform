@@ -55,8 +55,23 @@ export const REJECT = {
 } as const;
 
 /** "Accept all" leaves out a value the reading flagged; the note says how many and why. */
-export const WARNING_VALUE = {
-  needIndividual: (n: number, reasons: string[]) => `${n} with a warning need individual review: ${reasons.join(", ")}`,
+/** "Accept all N" on a document: why it leaves values, and why it isn't offered (supporting-documents.md, accept-all). */
+export const ACCEPT_ALL = {
+  /** skipped[].reason, for the values that need a look first. */
+  reasons: {
+    flagged: "with a warning",
+    ai_reading: "suggested by Sustentra's AI",
+    empty: "not found on the document",
+    invalid: "that can't be read as a value",
+  } as Record<string, string>,
+  left: (parts: string[]) => `Left for you: ${parts.join(", ")}.`,
+  processing: "Still being read. Accept all is available when the read finishes.",
+  document_set_aside: "This document was set aside, so its values can't be accepted.",
+  reference_document: "A summary document is kept for reference: its values aren't accepted.",
+  engagement_archived: "This engagement is archived, so values can't be accepted.",
+  busy: "Someone else was saving on this document at the same moment.",
+  failed: "Couldn't check what Accept all would take.",
+  changed: (values: string) => `The document changed. ${values} now.`,
 } as const;
 
 /** The popover that explains an AI suggestion (backend services/methodology_explanation.py). */

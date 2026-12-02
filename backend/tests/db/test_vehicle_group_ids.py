@@ -123,12 +123,13 @@ def test_a_hand_placed_document_stays_on_its_groups_line_and_the_audit_names_it(
         out = {UNASSIGNED: [d["document_id"] for d in supporting["unassigned"]]}
         for scope in supporting["scopes"]:
             for category in scope["categories"]:
+                out[category["general"]["key"]] = [d["document_id"] for d in category["general"]["documents"]]
                 for level2 in category["level2s"]:
                     for entry in level2["lines"]:
                         out[entry["line"]["key"]] = [d["document_id"] for d in entry["documents"]]
         return out
 
-    assert filed()[UNASSIGNED] == ["M1"]  # three groups use the fuel: no default line
+    assert filed()["mobile:general"] == ["M1"]  # three groups use the fuel: no default line, so its General (BE-15h)
     moved = call("POST", f"{BASE}/{engagement_id}/documents/M1/placements", "a_member", {"from": UNASSIGNED, "to": line})
     assert moved.status_code == 200, moved.text
     assert filed()[line] == ["M1"]

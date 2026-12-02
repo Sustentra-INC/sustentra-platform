@@ -1,5 +1,5 @@
-import { api } from "../../../lib/api";
-import type { EngagementConfig } from "../types";
+import { api, ApiError } from "../../../lib/api";
+import type { ClientContact, EngagementConfig, TeamMember } from "../types";
 
 /**
  * Workpaper engagements (S1-BE-002): stored by the API in Postgres, scoped to the
@@ -31,6 +31,7 @@ export const SETTINGS_KEYS = [
   "scopeBoundaryStatement",
   "methodology",
   "clientContact",
+  "clientContacts",
   "engagementTeam",
   "verifierEmail",
   "dataScope",
@@ -44,6 +45,13 @@ export const SETTINGS_KEYS = [
 /** Read from `settings` but never sent back. The reviewers' Evidence lines change only through the Evidence
  *  actions (the server keeps them and ignores a save's copy), so a Setup save from a stale tab cannot undo them. */
 const READ_ONLY_KEYS = ["evidenceLines", "evidenceFolders", "evidenceLevel2Names"] as const satisfies readonly (keyof EngagementConfig)[];
+
+/** Kept by the server whatever a save sends (changed only by their own routes), and the key it derives itself. A save
+ *  leaves them out: the server keeps the stored ones. */
+const NOT_SENT = ["evidenceLines", "evidenceFolders", "evidenceLevel2Names", "requestCategories", "materialityThresholdPct"];
+
+/** Most client contacts an engagement can have (the API refuses more). */
+export const MAX_CONTACTS = 25;
 
 export interface EngagementPayload {
   name: string;
@@ -78,18 +86,45 @@ export function engagementFromBackend(row: BackendEngagement): EngagementConfig 
     scopeBoundaryStatement: text("scopeBoundaryStatement"),
   };
   for (const key of [...SETTINGS_KEYS, ...READ_ONLY_KEYS]) {
-    if (!(key in config) && settings[key] !== undefined && settings[key] !== null) {
-      (config as unknown as Record<string, unknown>)[key] = key === "recalculation" ? withoutRetiredGwp(settings[key]) : settings[key];
-    }
+    if (key in config) continue;
+    // Every key is set, even when the server has none, so an answer laid over the page's copy also clears.
+    const value = settings[key] === null ? undefined : settings[key];
+    (config as unknown as Record<string, unknown>)[key] = key === "recalculation" ? withoutRetiredGwp(value) : value;
   }
+  // The read view: the contacts as a list (an older single contact is a one-entry list, with an id), the first
+  // being clientContact; the materiality as the server worked it out.
+  if (Array.isArray(settings.clientContacts) && settings.clientContacts.length) {
+    config.clientContacts = settings.clientContacts as ClientContact[];
+    config.clientContact = config.clientContacts[0];
+  }
+  if (typeof settings.materialityThresholdPct === "number") config.materialityThreshold = `${settings.materialityThresholdPct}%`;
   return config;
 }
 
-export function engagementToBackend(config: EngagementConfig): EngagementPayload {
-  const settings: Record<string, unknown> = {};
+/** A new contact (no id yet) that can't be saved yet: it needs a name and an email first. Left out of a save. */
+export function contactIncomplete(contact: ClientContact): boolean {
+  return !contact.id && (!contact.name.trim() || !contact.email.trim());
+}
+
+/**
+ * What a save sends. PATCH replaces `settings` as a whole, so it is the complete `settings` of the server's last
+ * answer (`base`, from GET or the previous PATCH) with the page's edits laid over it: a key this page doesn't know is
+ * sent back as it came. Entries go back with their ids. A new contact with no name or email yet stays on the page.
+ */
+export function engagementToBackend(config: EngagementConfig, base: Record<string, unknown> = {}): EngagementPayload {
+  const settings: Record<string, unknown> = { ...base };
+  for (const key of NOT_SENT) delete settings[key];
   for (const key of SETTINGS_KEYS) {
     const value = config[key];
-    if (value !== undefined) settings[key] = key === "recalculation" ? withoutRetiredGwp(value) : value;
+    if (value === undefined) delete settings[key];
+    else settings[key] = key === "recalculation" ? withoutRetiredGwp(value) : value;
+  }
+  if (config.clientContacts) {
+    const contacts = config.clientContacts.filter((c) => !contactIncomplete(c));
+    settings.clientContacts = contacts;
+    // The older single-contact shape, which the server mirrors from the first contact anyway.
+    if (contacts[0]) settings.clientContact = { name: contacts[0].name, email: contacts[0].email, company: contacts[0].company };
+    else delete settings.clientContact;
   }
   return {
     name: (config.engagementName ?? "").trim() || config.clientName.trim() || "Untitled engagement",
@@ -115,13 +150,19 @@ export function engagementSaveProblem(config: EngagementConfig): string | null {
 export function setupSavePayload(
   config: EngagementConfig,
   saved: EngagementConfig | null
-): { payload: EngagementConfig; problems: Partial<Record<"company", string>> } {
+): { payload: EngagementConfig; problems: Partial<Record<"company" | "contacts", string>> } {
+  const problems: Partial<Record<"company" | "contacts", string>> = {};
+  let payload = config;
   const periodProblem = engagementSaveProblem(config);
-  if (!periodProblem) return { payload: config, problems: {} };
-  return {
-    payload: { ...config, reportingPeriod: saved?.reportingPeriod ?? { start: "", end: "" } },
-    problems: { company: periodProblem },
-  };
+  if (periodProblem) {
+    payload = { ...payload, reportingPeriod: saved?.reportingPeriod ?? { start: "", end: "" } };
+    problems.company = periodProblem;
+  }
+  // A new contact is saved once it has a name and an email (engagementToBackend leaves it out until then).
+  if (config.clientContacts?.some((c) => contactIncomplete(c) && (c.name.trim() || c.email.trim() || c.company.trim() || c.title?.trim() || c.phone?.trim()))) {
+    problems.contacts = "A new contact needs a name and an email.";
+  }
+  return { payload, problems };
 }
 
 export async function listEngagements(): Promise<BackendEngagement[]> {
@@ -132,11 +173,100 @@ export function createEngagement(name: string): Promise<BackendEngagement> {
   return api<BackendEngagement>("/engagements", { method: "POST", body: { name: name.trim() } });
 }
 
-export function saveEngagement(config: EngagementConfig): Promise<BackendEngagement> {
+/** A fresh copy of one engagement (Setup reads it when it opens). */
+export function getEngagement(id: string): Promise<BackendEngagement> {
+  return api<BackendEngagement>(`/engagements/${encodeURIComponent(id)}`);
+}
+
+/** PATCH with the complete settings: `base` is the `settings` of the server's last answer for this engagement. */
+export function saveEngagement(config: EngagementConfig, base?: Record<string, unknown>): Promise<BackendEngagement> {
   return api<BackendEngagement>(`/engagements/${encodeURIComponent(config.engagementId)}`, {
     method: "PATCH",
-    body: engagementToBackend(config),
+    body: engagementToBackend(config, base),
   });
+}
+
+/**
+ * Takes what the server gave the entries a save sent: ids for new contacts and team members, and the team's
+ * initials. Used while newer edits are waiting, so they keep what is typed and send the ids back next time (a new
+ * contact without its id would be sent again as new). Contacts match by email, members by login.
+ */
+export function adoptSavedEntries(config: EngagementConfig, row: BackendEngagement): EngagementConfig {
+  const saved = engagementFromBackend(row);
+  const contactByEmail = new Map((saved.clientContacts ?? []).map((c) => [c.email.toLowerCase(), c]));
+  const memberByLogin = new Map((saved.engagementTeam ?? []).map((m) => [m.login?.toLowerCase(), m]));
+  const contacts = config.clientContacts?.map((c) => (c.id ? c : { ...c, id: contactByEmail.get(c.email.trim().toLowerCase())?.id }));
+  const team = config.engagementTeam?.map((m): TeamMember => {
+    if (m.id) return m;
+    const match = memberByLogin.get(m.login?.toLowerCase());
+    return match ? { ...m, id: match.id, initials: m.initials ?? match.initials, initialsDerived: m.initials ? m.initialsDerived : match.initialsDerived } : m;
+  });
+  return {
+    ...config,
+    ...(contacts ? { clientContacts: contacts.map((c) => (c.id ? c : withoutId(c))), clientContact: contacts[0] } : {}),
+    ...(team ? { engagementTeam: team } : {}),
+  };
+}
+
+function withoutId(contact: ClientContact): ClientContact {
+  const { id: _none, ...rest } = contact;
+  void _none;
+  return rest;
+}
+
+/** Where a refused Setup save's message shows: under one field, under a section, or at the top of the page. */
+export type SetupErrorPlace =
+  | "materiality"
+  | "period"
+  | "contact-name"
+  | "contact-email"
+  | "contacts"
+  | "member-name"
+  | "member-initials"
+  | "member-title"
+  | "team"
+  | "page";
+
+export interface SetupSaveError {
+  place: SetupErrorPlace;
+  message: string;
+}
+
+const RELOAD = "Reload the page and try again.";
+const SETUP_ERRORS: Record<string, SetupSaveError> = {
+  invalid_materiality: { place: "materiality", message: "Enter a number above 0 and up to 100, with at most 4 decimals." },
+  contact_name_required: { place: "contact-name", message: "Give the contact a name." },
+  contact_name_invalid: { place: "contact-name", message: "A name is at most 120 characters." },
+  contact_email_invalid: { place: "contact-email", message: "Enter a valid email address." },
+  contact_email_duplicate: { place: "contact-email", message: "Another contact already has this email." },
+  contact_field_invalid: { place: "contacts", message: "Company, title and phone are at most 120 characters each." },
+  too_many_contacts: { place: "contacts", message: `An engagement can have at most ${MAX_CONTACTS} client contacts.` },
+  contacts_invalid: { place: "contacts", message: `The contacts couldn't be saved. ${RELOAD}` },
+  contact_id_invalid: { place: "contacts", message: `The contacts couldn't be saved. ${RELOAD}` },
+  team_name_required: { place: "member-name", message: "Give the member a name." },
+  team_name_invalid: { place: "member-name", message: "This name can't be saved." },
+  team_initials_invalid: { place: "member-initials", message: "Initials are 1 to 4 letters." },
+  team_initials_required: { place: "member-initials", message: "Initials are 1 to 4 letters." },
+  team_title_invalid: { place: "member-title", message: "This title can't be saved." },
+  team_email_invalid: { place: "team", message: "A member's email isn't valid." },
+  team_login_invalid: { place: "team", message: "A member's sign-in isn't valid." },
+  team_user_not_in_org: { place: "team", message: "That person isn't an active user of your company." },
+  too_many_team_members: { place: "team", message: "An engagement team can have at most 50 people." },
+  team_invalid: { place: "team", message: `The team couldn't be saved. ${RELOAD}` },
+  team_id_invalid: { place: "team", message: `The team couldn't be saved. ${RELOAD}` },
+  settings_too_large: { place: "page", message: "Setup is too large to save. Remove some entries and try again." },
+};
+
+/** A 422 from a Setup save, as the message to show and where; null for any other failure. */
+export function setupSaveError(error: unknown): SetupSaveError | null {
+  if (!(error instanceof ApiError) || error.status !== 422) return null;
+  const detail = (error.body as { detail?: unknown } | null)?.detail;
+  if (typeof detail === "string") {
+    if (SETUP_ERRORS[detail]) return SETUP_ERRORS[detail];
+    if (/reporting_period_end/.test(detail)) return { place: "period", message: "The reporting period ends before it starts." };
+    return { place: "page", message: detail };
+  }
+  return { place: "page", message: error.detail };
 }
 
 // --- the engagement this browser last worked on -------------------------------------

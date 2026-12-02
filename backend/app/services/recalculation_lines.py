@@ -26,6 +26,7 @@ count as usual. ``counts_toward`` names the category those CH4 and N2O roll into
 
 from __future__ import annotations
 
+import logging
 import math
 import re
 from dataclasses import dataclass, field
@@ -37,6 +38,7 @@ from backend.app.reference.emission_factor_loader import (
     DEFAULT_SOURCE_ID, EmissionFactorNotFoundError, EmissionFactorReference, emission_factor_source,
 )
 from backend.app.services import calculation_lines as cl
+from backend.app.services import category_lock
 from backend.app.services import ef_source
 from backend.app.services import emissions_calculator as calc
 from backend.app.services.calc_trace import (
@@ -63,6 +65,8 @@ STEAM_LEVEL2 = "Steam"
 UNIT_SOURCE = "fuel_units conversion table"
 DISTANCE_SOURCE = "Vehicle group distance entered under Recalculation inputs"
 BIOGENIC_FLAG = "biogenic_co2_reported_separately"
+log = logging.getLogger(__name__)
+NO_FIGURE_FLAG = "negative_activity_total"  # BE-11k
 
 
 class Proposal(Protocol):
@@ -381,8 +385,40 @@ class _Builder:
         return str(found)
 
     # --- a whole line --------------------------------------------------------------------------
+    def _no_figure_line(self, bucket: _Bucket, share_pct: float) -> dict[str, Any]:
+        """A line whose accepted records net to 0 or below (BE-11k): its Step 1 rows stay, so the credit can be found,
+        and it shows no figure. Counted in no category (``Ledger.no_figure``)."""
+
+        line = bucket.line
+        first = bucket.contribs[0].sub if bucket.contribs else ("",)
+        base = "MWh" if bucket.family == "electricity" else (first[1] if len(first) > 1 else "MMBtu")
+        try:
+            step1 = self._step1(bucket, _Sub(first, [], None, base, 0.0))  # type: ignore[arg-type]
+        except (fuel_units.UnitError, KeyError, IndexError, ValueError):  # units that do not add (steam by weight)
+            step1 = {"rows": [{"period_start": _iso(c.start), "period_end": _iso(c.end or c.start),
+                               "document_id": c.record.document_id, "file_name": c.record.file_name,
+                               "quantity": c.quantity, "unit": c.unit, "share_in_period": c.share,
+                               "counted_quantity": c.counted, "counted_in_base": None,
+                               "operator": "−" if c.counted < 0 else "+", "date_missing": c.date_missing,
+                               "crosses_period": c.crosses_period, "outside_period": c.outside_period,
+                               "period_boundary": c.period_boundary} for c in bucket.contribs],
+                     "total": {"quantity": None, "unit": None}}
+        return {
+            "key": line.key if line else None, "scope": line.scope if line else "s1",
+            "category": line.category if line else COUNTS_TOWARD[bucket.family],
+            "counts_toward": COUNTS_TOWARD[bucket.family],
+            "level2": line.level2_label if line else bucket.level2,
+            "level2_key": line.level2 if line else cl.slug(bucket.level2),
+            "label": bucket.anchor or (line.label if line else bucket.level2),
+            "facility_id": line.facility_id if line else None, "consolidated_share_pct": share_pct,
+            "step1": step1, "results": None, "status": NO_FIGURE_FLAG, "reason": NO_FIGURE_FLAG,
+            "flags": [NO_FIGURE_FLAG], "inputs_incomplete": True}
+
     def assemble(self, bucket: _Bucket, share_pct: float) -> dict[str, Any]:
         family = bucket.family
+        if (bucket.line is not None and bucket.line.key in self.ledger.no_figure) or (
+                family == "steam" and bucket.contribs and bucket.contribs[0].sub[0] in self.ledger.steam_no_figure):
+            return self._no_figure_line(bucket, share_pct)
         if family == "fugitive":  # the simplified material balance of one refrigerant (``calc_trace/fugitive``)
             made = self._fugitive_line(bucket, share_pct)
             return self._finish(made, family, bucket, None, (str(made["smb"]["gas"]),))
@@ -687,7 +723,8 @@ class _Builder:
 
     def _step1(self, bucket: _Bucket, primary: _Sub | None) -> dict[str, Any]:
         mine = [c for c in bucket.contribs if primary is not None and c.sub == primary.sub]
-        base = "MWh" if bucket.family == "electricity" else (primary.sub[1] if primary else "MMBtu")
+        base = "MWh" if bucket.family == "electricity" else (
+            primary.sub[1] if primary and len(primary.sub) > 1 else "MMBtu")  # a steam sub is (facility,)
         units = {c.unit for c in mine}
         if len(units) == 1:
             total_unit = next(iter(units))
@@ -708,7 +745,12 @@ class _Builder:
                 "document_id": c.record.document_id, "evidence_code": None, "file_name": c.record.file_name,
                 "candidate_id": field_.candidate_id, "review": field_.status, "quantity": c.quantity,
                 "unit": c.unit, "share_in_period": c.share, "counted_quantity": c.counted,
-                "counted_in_base": in_total})
+                "counted_in_base": in_total,
+                # BE-11k: the record is exactly what the user accepted. Its sign is its Step 1 operator; a bill with
+                # no date still counts and says so (the red dot); a bill across the period is counted in full and
+                # carries its dates for the Evidence flag.
+                "operator": "−" if c.counted < 0 else "+", "date_missing": c.date_missing,
+                "crosses_period": c.crosses_period, "outside_period": c.outside_period, "period_boundary": c.period_boundary})
         return {"rows": rows, "total": {"quantity": total, "unit": total_unit}}
 
     @staticmethod
@@ -926,6 +968,19 @@ class Filing:
         return slot is not None and slot.target in self.known
 
 
+def line_for(known: dict[str, cl.CalculationLine], slot_of: dict[int, cl.Slot], c: Contribution
+             ) -> cl.CalculationLine | None:
+    """The calculation line a contribution is counted on, or None (no line, or moved out of its family)."""
+
+    slot = slot_of.get(id(c.record), cl.Slot(cl.SUPPORTING_UNASSIGNED))
+    line = known.get(slot.target)
+    # steam only on a steam line, and no electricity on one (an energy line holds one calculation)
+    if line is not None and line.category in FAMILY_CATEGORIES[c.family] and (
+            c.family not in ("steam", "electricity") or (line.level2 == "steam") == (c.family == "steam")):
+        return line
+    return None
+
+
 def file_records(ref: EmissionFactorReference, records: list[ReviewedRecord], inputs: RecalculationInputs,
                  settings: dict[str, Any], decisions: dict[str, dict[str, Any]], facilities: list[dict[str, Any]],
                  company: str | None = None) -> Filing:
@@ -943,7 +998,7 @@ def file_records(ref: EmissionFactorReference, records: list[ReviewedRecord], in
         by_document.setdefault(record.document_id, []).append(record)
     filed = cl.file_documents(
         ((doc, recs[0].canonical_type_id, [placements[id(r)] for r in recs]) for doc, recs in by_document.items()),
-        decisions, set(known))
+        decisions, set(known), category_lock.locked_set(settings))
     slot_of: dict[int, cl.Slot] = {}
     for doc, slots in filed.items():
         for slot in slots:
@@ -987,7 +1042,8 @@ def build(ref: EmissionFactorReference, ledger: Ledger, records: list[ReviewedRe
     def reason_for(c: Contribution, slot: cl.Slot, line: cl.CalculationLine | None) -> str:
         if "unknown_line" in slot.flags:
             return "unknown_line"
-        if line is not None or slot.target in cl.FIXED_TARGETS and slot.target != cl.SUPPORTING_UNASSIGNED:
+        by_system = cl.PLACED_BY_CATEGORY in slot.flags  # BE-15h: in General because no line fits: say why, not "moved"
+        if line is not None or slot.target in cl.FIXED_TARGETS and slot.target != cl.SUPPORTING_UNASSIGNED and not by_system:
             return "moved_to_another_place"
         place = placements[id(c.record)]
         if c.family == "mobile" and place.level2_label:
@@ -1003,9 +1059,7 @@ def build(ref: EmissionFactorReference, ledger: Ledger, records: list[ReviewedRe
     for c in ledger.contributions:
         slot = slot_of.get(id(c.record), cl.Slot(cl.SUPPORTING_UNASSIGNED))
         line = known.get(slot.target)
-        # steam only on a steam line, and no electricity on one (an energy line holds one calculation)
-        if line is not None and line.category in FAMILY_CATEGORIES[c.family] and (
-                c.family not in ("steam", "electricity") or (line.level2 == "steam") == (c.family == "steam")):
+        if line_for(known, slot_of, c) is not None and line is not None:
             bucket = buckets.setdefault(line.key, _Bucket(c.family, line, line.level2_label, anchor_label(line)))
         else:  # no line, or moved out of its family: reported on its own, never dropped
             name = c.sub[0]
@@ -1045,7 +1099,16 @@ def build(ref: EmissionFactorReference, ledger: Ledger, records: list[ReviewedRe
         share = 100.0
         if bucket.line is not None and bucket.line.anchor_kind == "facility":
             share = inputs.consolidated_shares.get(bucket.line.anchor_id, 100.0)
-        item = builder.assemble(bucket, share)
+        try:
+            item = builder.assemble(bucket, share)
+        except Exception as exc:  # noqa: BLE001 - one line that cannot be built must never empty the response
+            log.warning("calculation line could not be built: %s", type(exc).__name__)
+            builder.needs_input.append({
+                "kind": "calculation_line", "key": bucket.line.key if bucket.line else f"{bucket.family}:{bucket.level2}",
+                "category": ROLLUP_SOURCE[bucket.family],  # its category reads incomplete, never calculated
+                "message": f"{', '.join(x for x in (bucket.level2, bucket.anchor) if x)}: this line could not be built. "
+                           "Try again, and report it if it persists."})
+            continue
         if bucket.no_evidence and "calculation_failed" in item["flags"]:
             builder.needs_input.append({
                 "kind": "company_activity", "key": item["key"],

@@ -136,7 +136,8 @@ def _build(family: str, line: dict[str, Any], rows: list[dict[str, Any]], flags:
         recomputed=Side(r["counted_in_base"], total_unit,
                         "edited" if r.get("review") in ("edited", "corrected") else "accepted",
                         SourceRef("document", document_id=r["document_id"], candidate_id=r.get("candidate_id"),
-                                  file_name=r.get("file_name")))) for i, r in enumerate(parts)]
+                                  file_name=r.get("file_name"))),
+        **row_facts(r, float(r["counted_in_base"]))) for i, r in enumerate(parts)]
     given = company["activity"] if company else None
     inputs["activity.total"] = TraceInput(
         "activity.total", "Activity data", "evidence_sum", required_for=[c.chosen for c in choices[:1]],
@@ -280,10 +281,27 @@ def _build(family: str, line: dict[str, Any], rows: list[dict[str, Any]], flags:
         result=TraceResult("t CO2e", company_total, recomputed_total, diff), flags=flags)
 
 
+def row_facts(row: dict[str, Any], value: float) -> dict[str, Any]:
+    """The optional Step 1 record keys of an ``InputRow`` (BE-11k), each left out when it is the usual case."""
+
+    crossing = bool(row.get("crosses_period") or row.get("outside_period"))
+    return {"operator": "−" if value < 0 else None, "date_missing": True if row.get("date_missing") else None,
+            "crosses_period": True if row.get("crosses_period") else None,
+            "outside_period": True if row.get("outside_period") else None,
+            "period_boundary": row.get("period_boundary") if crossing else None}
+
+
+def signed_sum(values: list[float], unit: str) -> Operation:
+    """Step 1's sum of the records, each with its sign as the operator (BE-11k): a negative record (a credit, a
+    correction) is subtracted at its size, the first term (which has no operator) keeps its sign. The result is the
+    plain signed sum."""
+
+    return ops.make_operation(ops.signed_terms(values, "activity", unit, "activity.total"), "activity", unit,
+                              input_id="activity.total")
+
+
 def _sum_operation(parts: list[dict[str, Any]], unit: str, total: float) -> Operation:
-    terms = [Term(None if i == 0 else "+", _operand("activity", float(r["counted_in_base"]), unit,
-                                                    input_id="activity.total")) for i, r in enumerate(parts)]
-    op = ops.make_operation(terms, "activity", unit, input_id="activity.total")
+    op = signed_sum([float(r["counted_in_base"]) for r in parts], unit)
     ops.verify(op, float(total))
     return op
 

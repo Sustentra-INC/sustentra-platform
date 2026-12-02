@@ -17,6 +17,7 @@ import { andThen, problemText, settle } from "../requests/maybePromise";
 import { whoActed } from "../requests/whoActed";
 import type { Ask } from "../types/requests";
 import type { ReviewValue } from "../types/review";
+import { demoTreeApi } from "./demoRequestTree";
 
 // These tests cover the coverage checks themselves: run them with coverage shown (constants/features.ts).
 vi.mock("../constants/features", async (importOriginal) => ({
@@ -57,6 +58,7 @@ function renderRequests(props: Partial<ComponentProps<typeof EvidenceRequests>> 
   };
   const view = render(
     <EvidenceRequests
+        treeApi={demoTreeApi(() => ({ asks: asks })).api}
       engagement={engagementConfig}
       asks={asks}
       coverage={{ rules: coverageRules }}
@@ -94,9 +96,11 @@ function rowAction(label: string, item: string) {
 }
 
 /** Opens a request's thread and gives its "Close request" button. */
+/** Opens the request's thread, then its Close request dialog; returns the dialog's Close request button. */
 function openResolve(label = SCAN) {
   fireEvent.click(rowOf(label).querySelector("[data-thread-for]")!);
-  return within(screen.getByRole("region", { name: `Thread: ${label}` })).getByRole("button", { name: "Close request" });
+  fireEvent.click(within(screen.getByRole("region", { name: `Thread: ${label}` })).getByRole("button", { name: "Close request" }));
+  return within(screen.getByRole("dialog", { name: "Close request" })).getByRole("button", { name: "Close request" });
 }
 
 function openWithdraw(reason: string, label = SCAN) {
@@ -314,7 +318,7 @@ describe("Coverage & requests waits for the server", () => {
     expect(screen.queryByText(`Closed: ${SCAN}`)).toBeNull();
 
     await act(async () => saving.resolve());
-    expect(confirm).toBeEnabled();
+    expect(screen.queryByRole("dialog", { name: "Close request" })).toBeNull();
     expect(screen.getByText(`Closed: ${SCAN}`)).toBeInTheDocument();
     expect(screen.queryByRole("alert")).toBeNull();
   });
@@ -356,6 +360,8 @@ describe("Coverage & requests waits for the server", () => {
     expect(screen.getByRole("region", { name: `Thread: ${SECOND}` })).toBeInTheDocument();
 
     await act(async () => first.resolve());
+    // The first close's answer leaves the second request's dialog open.
+    expect(screen.getByRole("dialog", { name: "Close request" })).toBeInTheDocument();
     expect(screen.getByRole("region", { name: `Thread: ${SECOND}` })).toBeInTheDocument();
     expect(screen.getByText(`Closed: ${SCAN}`)).toBeInTheDocument();
     expect(onResolve).toHaveBeenCalledTimes(1);
@@ -459,7 +465,7 @@ describe("Coverage & requests waits for the server", () => {
     renderRequests({ onRaiseFollowUp }, [resolved]);
     fireEvent.click(within(rowOf(SCAN)).getByRole("button", { name: `Actions for ${SCAN}` }));
     fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "Raise follow-up" }));
-    expect(onRaiseFollowUp).toHaveBeenCalledWith(resolved);
+    expect(onRaiseFollowUp).toHaveBeenCalledWith(resolved, "purchased_energy:electricity");
     expect(await screen.findByRole("alert")).toHaveTextContent("This request is no longer in this engagement.");
   });
 

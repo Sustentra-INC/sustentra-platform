@@ -119,7 +119,7 @@ export function CoveragePanel({
                 <div className="s1-cr-rule__main">
                   <div className="s1-cr-rule__why">{rule.reason}</div>
                   <div className="s1-cr-rule__what">{[rule.assertion, ...rule.appliesTo].join(" · ")}</div>
-                  <div className="s1-cr-rule__prov">
+                  <div>
                     {requested ? (
                       <ProvenanceLabel source="human" action="requested" by={requestOf?.(rule)?.by} at={requestOf?.(rule)?.at} />
                     ) : (

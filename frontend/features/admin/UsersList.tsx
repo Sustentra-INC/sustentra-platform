@@ -5,6 +5,7 @@ import Link from "next/link";
 
 import { listOrgUsers, type OrgUser, type UserRole, type UserStatus } from "./orgApi";
 import { StatusBadge } from "./StatusBadge";
+import { Dropdown } from "../s1/components/Dropdown";
 import styles from "./admin.module.css";
 
 /** Org users list (FE-005): status/role filters, seat usage, invite button. */
@@ -54,7 +55,7 @@ export function UsersList({ orgId, slug, notice }: { orgId: string; slug: string
             {seats ? `${seats.used} / ${seats.max} seats used` : "Manage your team."}
           </p>
         </div>
-        <Link className={styles.button} href={`/org/${slug}/admin/users/invite`}>
+        <Link className="s1-button s1-button--pri" href={`/org/${slug}/admin/users/invite`}>
           + Invite user
         </Link>
       </div>
@@ -66,27 +67,27 @@ export function UsersList({ orgId, slug, notice }: { orgId: string; slug: string
       ) : null}
 
       <div className={styles.toolbar}>
-        <select
-          className={styles.select}
+        <Dropdown
           value={status}
-          onChange={(e) => setStatus(e.target.value as UserStatus | "")}
-          aria-label="Filter by status"
-        >
-          <option value="">All statuses</option>
-          <option value="active">Active</option>
-          <option value="invited">Invited</option>
-          <option value="suspended">Suspended</option>
-        </select>
-        <select
-          className={styles.select}
+          onChange={(v) => setStatus(v as UserStatus | "")}
+          ariaLabel="Filter by status"
+          options={[
+            { value: "", label: "All statuses" },
+            { value: "active", label: "Active" },
+            { value: "invited", label: "Invited" },
+            { value: "suspended", label: "Suspended" },
+          ]}
+        />
+        <Dropdown
           value={role}
-          onChange={(e) => setRole(e.target.value as UserRole | "")}
-          aria-label="Filter by role"
-        >
-          <option value="">All roles</option>
-          <option value="org_admin">Admin</option>
-          <option value="org_member">Member</option>
-        </select>
+          onChange={(v) => setRole(v as UserRole | "")}
+          ariaLabel="Filter by role"
+          options={[
+            { value: "", label: "All roles" },
+            { value: "org_admin", label: "Admin" },
+            { value: "org_member", label: "Member" },
+          ]}
+        />
       </div>
 
       {error ? (

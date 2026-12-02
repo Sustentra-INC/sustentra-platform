@@ -7,8 +7,9 @@ engagement:
    decision for each extracted value. Unreviewed values never reach a number; they are
    listed under ``awaiting_review``.
 2. Group the way the workbook asks: one total quantity per fuel type (Scope 1) and one
-   total electricity quantity per facility (Scope 2), each prorated to the engagement's
-   reporting period by the share of the bill's service period inside it. Refrigerant
+   total electricity quantity per facility (Scope 2), each record counted exactly as the user
+   accepted it (BE-11k: no proration; a bill that crosses the reporting period carries
+   ``crosses_period`` so the Evidence screen can flag it and the user decides). Refrigerant
    service records are grouped once per refrigerant (Simplified Material Balance).
 3. Apply the engagement's recalculation inputs (settings["recalculation"]): GWP set, eGRID
    subregion per facility, EPA fuel for ambiguous fuel codes, renewable-energy
@@ -52,6 +53,7 @@ from backend.app.services.calc_trace import steam as steam_trace
 from backend.app.services import ef_source
 from backend.app.services.methodology_gwp import GwpChoice, default_choice
 from backend.app.services.recalculation_ledger import BASE_UNIT, Contribution, Ledger
+from backend.app.services import data_quality_checks as quality
 from backend.app.services.data_quality_checks import EvidenceRecord, run_checks
 from backend.app.services.calculation_lines import GROUP_ID, LINE_KEY
 from backend.app.services.reviewed_evidence import (  # noqa: F401 - re-exported: callers import them here
@@ -62,6 +64,7 @@ from backend.app.services.reviewed_evidence import (  # noqa: F401 - re-exported
     REFRIGERANT,
     THERMAL,
     REVIEWED,
+    NOT_FOR_PLACEMENT,
     STATIONARY_AUTO,
     MOBILE_AUTO,
     ReviewedField,
@@ -451,7 +454,12 @@ def rollup_category(canonical_type_id: str, energy_type: Any = None) -> str | No
 
 
 def _proration(start: Any, end: Any, period: tuple[date | None, date | None]) -> tuple[float, str | None]:
-    """Share of a service period inside the reporting period (workbook: prorate to reporting year)."""
+    """Where a service period sits against the reporting period, as (share, flag): (1.0, None) inside, (1.0,
+    "crosses_reporting_period") across a boundary, (1.0, "counted_outside_reporting_period") entirely outside.
+
+    BE-11k: the share is always 1.0. The system flags, the user decides: an accepted value counts as accepted, a
+    bill across or outside the boundary is neither prorated nor left out. The flag (and ``period_facts``) is for the
+    Evidence screen."""
 
     if period[0] is None or period[1] is None:
         return 1.0, "no_reporting_period"
@@ -465,10 +473,33 @@ def _proration(start: Any, end: Any, period: tuple[date | None, date | None]) ->
     if days <= 0:
         return 1.0, "service_period_reversed"
     overlap = (min(last, period[1]) - max(first, period[0])).days + 1
-    share = max(0, overlap) / days
-    if share == 0:
-        return 0.0, "outside_reporting_period"
-    return share, None if share == 1 else "prorated_to_reporting_period"
+    if overlap <= 0:
+        return 1.0, "counted_outside_reporting_period"
+    return 1.0, None if overlap == days else "crosses_reporting_period"
+
+
+def period_facts(start: Any, end: Any, period: tuple[date | None, date | None]) -> dict[str, Any]:
+    """What a record carries about its dates, for its Step 1 row: ``date_missing`` (no service date at all: the
+    value still counts if the user accepted it), ``crosses_period`` or ``outside_period`` (counted in full all the
+    same) and, for either, the dates a later Evidence flag needs in ``period_boundary`` (the bill's service period,
+    the reporting period, the days inside and in all)."""
+
+    first, last = _date(start), _date(end)
+    facts: dict[str, Any] = {"date_missing": first is None and last is None, "crosses_period": False,
+                             "outside_period": False, "period_boundary": None}
+    if period[0] is None or period[1] is None or (first is None and last is None):
+        return facts
+    first, last = first or last, last or first
+    assert first is not None and last is not None
+    days = (last - first).days + 1
+    overlap = (min(last, period[1]) - max(first, period[0])).days + 1
+    if days <= 0 or overlap >= days:
+        return facts
+    facts["outside_period" if overlap <= 0 else "crosses_period"] = True
+    facts["period_boundary"] = {"service_start": first.isoformat(), "service_end": last.isoformat(),
+                                "reporting_start": period[0].isoformat(), "reporting_end": period[1].isoformat(),
+                                "days_inside": max(0, overlap), "days_total": days}
+    return facts
 
 
 # =========================================================================================
@@ -496,6 +527,12 @@ def _meter_and_page(record: ReviewedRecord) -> tuple[str | None, int | None]:
     meter = ":".join(parts).replace("_", " ").strip() or None
     page = reference.get("page_number")
     return (meter or None), (int(page) if isinstance(page, int) else None)
+
+
+def record_key_of(record: ReviewedRecord) -> str:
+    """The record's key as the Evidence schedule gives it (``rows[].record_key``): document id and record index."""
+
+    return f"{record.document_id}:{0 if record.record_index is None else record.record_index}"
 
 
 class EngagementRecalculationService:
@@ -593,23 +630,27 @@ class EngagementRecalculationService:
                     decisions: dict[str, dict[str, Any]] | None = None, *,
                     with_traces: bool = False,
                     line_decisions: Iterable[Mapping[str, Any]] | None = None,
-                    proposal: recalculation_lines.Proposal | None = None) -> dict[str, Any]:
+                    proposal: recalculation_lines.Proposal | None = None,
+                    quality_resolutions: Mapping[str, Mapping[str, Any]] | None = None) -> dict[str, Any]:
         with gc_paused():  # tens of thousands of records are built: see ``document_reads.gc_paused``
             return self._recalculate(engagement, can_see, decisions, with_traces=with_traces,
-                                     line_decisions=line_decisions, proposal=proposal)
+                                     line_decisions=line_decisions, proposal=proposal,
+                                     quality_resolutions=quality_resolutions)
 
     def _recalculate(self, engagement: dict[str, Any], can_see: Callable[[dict], bool],
                      decisions: dict[str, dict[str, Any]] | None = None, *,
                      with_traces: bool = False,
                      line_decisions: Iterable[Mapping[str, Any]] | None = None,
-                     proposal: recalculation_lines.Proposal | None = None) -> dict[str, Any]:
+                     proposal: recalculation_lines.Proposal | None = None,
+                     quality_resolutions: Mapping[str, Mapping[str, Any]] | None = None) -> dict[str, Any]:
         """``decisions``: the reviewer's per-document decisions (facility, withdrawn,
         duplicate / supersedes), keyed by document id. ``with_traces`` adds each calculation line's ``trace``
         (``calc_trace``); off by default, so the response is exactly what it was before traces existed.
         ``line_decisions``: the current decision events on calculation lines (``calc_line_review.current``). A line
         with any is worked with them (its trace, and its ``decisions``); one on a line that does not exist is listed
         under ``calculation_line_decisions.orphaned``, never applied. None or empty leaves the response as it was.
-        ``proposal``: a decision POST's move (``calc_line_review.Proposal``), made and checked in this one run."""
+        ``proposal``: a decision POST's move (``calc_line_review.Proposal``), made and checked in this one run.
+        ``quality_resolutions``: the user's resolutions of possible duplicates and overlaps, by finding id (BE-15c)."""
 
         engagement_id = str(engagement.get("id") or engagement.get("engagement_id"))
         inputs = parse_inputs(engagement.get("settings"))
@@ -700,6 +741,16 @@ class EngagementRecalculationService:
             for item in needs_input[asked:] + awaiting[waiting:]:
                 item.setdefault("category", source)
 
+        # BE-11k: a calculation line whose accepted records net to 0 or below shows no figure and counts in no category,
+        # whatever the other lines of its fuel or facility hold (a credit never offsets another facility's bills).
+        no_figure: set[str] = set()
+        held_back: list[Contribution] = []
+        if filing is not None and records:
+            no_figure, held_back = self._lines_without_figure(
+                records, placed, inputs, period, filing, settings, decisions, line_decisions, locked)
+            if no_figure:
+                records = [r for r in records
+                           if getattr(filing.slot_of.get(id(r)), "target", None) not in no_figure]
         mark = (len(needs_input), len(awaiting))
         stationary = self._stationary(records, inputs, period, needs_input, awaiting)
         tag("stationary_combustion", *mark)
@@ -720,6 +771,10 @@ class EngagementRecalculationService:
         thermal = self._thermal(records, inputs, period, needs_input, awaiting, not_counted, thermal_bills)
         tag("purchased_steam", *mark)  # only what the thermal builder did not already file under its own source
 
+        if no_figure and filing is not None:  # the lines are built from the ledger: theirs stay, but no category counted them
+            self._ledger.contributions.extend(held_back)
+            self._ledger.no_figure |= no_figure
+            needs_input.extend(self._no_figure_items(filing, no_figure, held_back))
         # A record not on a line still raises its own questions (a fuel to choose, a value awaiting review):
         # a fuel it cannot resolve is what keeps it off a line, so it must stay answerable.
         extra_inputs, extra_awaiting = self._off_line_questions(off_line, inputs, period)
@@ -738,6 +793,13 @@ class EngagementRecalculationService:
                            f"{NOT_ON_A_LINE_WHY[reason]}"
                            + (f" ({', '.join(names[:5])}{f' and {len(names) - 5} more' if len(names) > 5 else ''})" if names else "")
                            + f". {not_on_a_line_hint(reason, count)}"})
+
+        # Possible duplicates and overlaps (formula library Q-003, Q-004), over every document that exists, placed or
+        # not (a bill not on a line yet is not a missing month). Each one still open is an open item, so its category
+        # is never shown as complete; nothing is set aside here, and totals still follow acceptance (BE-15c).
+        evidence_records = [e for r in placed if (e := self._evidence_record(r)) is not None]
+        findings = run_checks(evidence_records, period, {k: dict(v) for k, v in (quality_resolutions or {}).items()})
+        needs_input.extend(quality.open_items(findings))
 
         # A statement of account kept beside invoices it does not add up with may count the same usage twice:
         # an open item, so the category is never shown as complete.
@@ -771,6 +833,13 @@ class EngagementRecalculationService:
             categories[f"{source}_location_based"] = location
             categories[f"{source}_market_based"] = market
         certificates: list[calc.Certificate] = []
+        if electricity and sum(f.consumption.value for f in electricity) <= 0:
+            # every facility counted nets to 0 or below (a decision brought a line back with a negative net): no
+            # figure, never an error
+            needs_input.append({"kind": "negative_activity_total", "key": "electricity", "category": "purchased_electricity",
+                                "message": "Electricity: the counted records add up to 0 or less, so there is no "
+                                           "figure to show. Check the credits and corrections among them."})
+            electricity = []
         if electricity:
             categories["purchased_electricity_location_based"] = calc.electricity_location_based(
                 electricity, self.reference, gwp_set=inputs.gwp_set)
@@ -810,6 +879,7 @@ class EngagementRecalculationService:
                 built = recalculation_lines.Built(needs_input=[{
                     "kind": "calculation_lines", "key": "calculation_lines",
                     "message": "The calculation lines could not be built. Try again, and report it if it persists."}])
+        self._flag_line_records([*built.lines, *built.unplaced], placed, findings)
         if built.decided:
             self._count_line_decisions(categories, built, tolerance, electricity, certificates)
             # A refrigerant now counted from its lines' decided component GWPs no longer asks for a GWP, once no line
@@ -840,6 +910,13 @@ class EngagementRecalculationService:
                 for ln in built.lines:
                     if ln.get("counts_toward") == "steam":
                         ln["inputs_incomplete"] = open_items.get("purchased_steam", 0) > 0
+        # A line that could not be built leaves its category incomplete: counted with the open items before the totals,
+        # the comparisons and the roll-up are made.
+        failed = [n for n in built.needs_input if n.get("kind") == "calculation_line"]
+        if failed:
+            needs_input.extend(failed)
+            built.needs_input = [n for n in built.needs_input if n.get("kind") != "calculation_line"]
+            open_items = Counter(str(item.get("category")) for item in needs_input + awaiting)
         totals = self._scope_totals(categories)
         incomplete = bool(needs_input or awaiting)
         not_in_scope = out_of_scope(engagement.get("settings"))
@@ -867,11 +944,14 @@ class EngagementRecalculationService:
             "comparisons": self._comparisons(inputs, totals, categories, incomplete, tolerance, not_in_scope),
             "needs_input": needs_input,
             "awaiting_review": awaiting,
-            "excluded": set_aside + self._outside_period(records, period) + not_counted + left_out.pop("excluded"),
+            # BE-11k: bills wholly outside the reporting period that count because the user accepted them. An open
+            # item to look at, never a reason for a category to read incomplete: the user decides.
+            "outside_period_items": self._outside_period_items(period),
+            "excluded": set_aside + not_counted + left_out.pop("excluded"),
             "not_recalculated": ["Scope 1 fugitive sources other than refrigerants and fire suppression",
                                  "Scope 1 process sources", "Scope 2 cooling"],
             # Documents read: every document whose records fed the recalculation, reviewed or not.
-            "documents_considered": len({r.document_id for r in records}),
+            "documents_considered": len({r.document_id for r in records} | {c.record.document_id for c in held_back}),
             # Accepted values whose documents are not on a calculation line: counted nowhere (see above).
             "uncounted_values": left_out,
             # Of those, the fully reviewed documents: nothing open on any record (see _documents_reviewed).
@@ -879,7 +959,7 @@ class EngagementRecalculationService:
             "documents_reviewed": self._documents_reviewed(records, needs_input, awaiting),
             # Missing months, duplicates, overlapping and cross-year bills (formula library Q-001..Q-005).
             # Over every document that exists, placed or not: a bill not on a line yet is not a missing month.
-            "quality_checks": run_checks([e for r in placed if (e := self._evidence_record(r)) is not None], period),
+            "quality_checks": findings,
             "rollup": rollup.build_rollup(categories, open_items=open_items, absent=inputs.absent_sources,
                                           reported=inputs.reported, reported_units=inputs.reported_units,
                                           out_of_scope=not_in_scope, tolerance=tolerance, gwp_set=inputs.gwp_set,
@@ -1011,10 +1091,8 @@ class EngagementRecalculationService:
                           period: tuple[date | None, date | None]) -> dict[str, Any]:
         """Accepted records whose document is not on a calculation line, with why, per document.
 
-        A record counts here when it has an accepted value. Records outside the reporting period are left out
-        (they are listed as such), and ``by_category`` / ``excluded`` feed the open items and the left-out list."""
+        A record counts here when it has an accepted value, whatever its dates (BE-11k). ``by_category`` / ``excluded`` feed the open items and the left-out list."""
 
-        outside = {(e["document_id"], e["record"]) for e in self._outside_period(records, period)}
         group_count: dict[str, int] = {}
         for _, group in cl.vehicle_group_anchors(inputs.vehicle_groups):
             fuel = str(group.get("fuel", "")).strip().lower()
@@ -1024,7 +1102,7 @@ class EngagementRecalculationService:
         types: dict[str, str] = {}
         general_documents: dict[tuple[str, str], set[str]] = {}
         for record in records:
-            if cl.tally([record])["accepted"] == 0 or (record.document_id, record.label) in outside:
+            if cl.tally([record])["accepted"] == 0:
                 continue
             reason = self._off_line_reason(record, filing, decisions, group_count)
             slot = filing.slot_of.get(id(record)) if filing is not None else None
@@ -1137,29 +1215,6 @@ class EngagementRecalculationService:
                 "canonical_type_id": record.canonical_type_id, "period": "", "reason": reason})
         return keep, list(set_aside.values())
 
-    @staticmethod
-    def _outside_period(records: list[ReviewedRecord], period: tuple[date | None, date | None]
-                        ) -> list[dict[str, Any]]:
-        """Records whose dates fall entirely outside the reporting period, so nothing of them
-        is counted. Listed so the cutoff is visible instead of the record silently vanishing."""
-
-        out: list[dict[str, Any]] = []
-        for record in records:
-            if record.canonical_type_id == MOBILE:
-                start = end = record.best("transaction_date")
-            elif record.canonical_type_id == REFRIGERANT:
-                start = end = record.best("service_date")
-            elif record.canonical_type_id in (STATIONARY, ELECTRICITY, THERMAL):
-                start, end = record.best("service_period_start"), record.best("service_period_end")
-            else:
-                continue
-            if _proration(start, end, period)[1] == "outside_reporting_period":
-                out.append({"document_id": record.document_id, "record": record.label,
-                            "canonical_type_id": record.canonical_type_id,
-                            "period": str(start) if start == end else f"{start} to {end}",
-                            "reason": "outside_reporting_period"})
-        return out
-
     # =================================================================================
     # Scope 1 stationary
     # =================================================================================
@@ -1197,17 +1252,133 @@ class EngagementRecalculationService:
 
     def _quantity(self, record: ReviewedRecord, prorate: tuple[float, str | None], thermal: bool = False
                   ) -> tuple[float, str] | None:
-        """Reviewed quantity prorated to the period, with its canonical unit. ``thermal`` also
-        reads the district energy units (kBtu, ton-hours, Mlb of steam)."""
+        """The accepted quantity exactly as accepted (it may be negative: a credit or a correction), with its
+        canonical unit; None when it is not a number or has no unit. ``thermal`` also reads the district energy
+        units (kBtu, ton-hours, Mlb of steam). Only an accepted value counts: the unit is the accepted
+        quantity's own or an accepted ``activity_unit``, never one nobody accepted."""
 
         number = _number(record.reviewed("activity_quantity"))
-        unit_text = record.unit_of("activity_quantity") or record.best("activity_unit")
+        unit_text = record.unit_of("activity_quantity") or record.reviewed("activity_unit")
         if number is None or not unit_text:
             return None
         unit = fuel_units.canonical_unit(str(unit_text), thermal) or fuel_units.find_unit(str(unit_text), thermal)
         if unit is None:
             return None
-        return number * prorate[0], unit
+        return number, unit
+
+    def _outside_period_items(self, period: tuple[date | None, date | None]) -> list[dict[str, Any]]:
+        """One item per counted record whose service period lies wholly outside the reporting period."""
+
+        out: list[dict[str, Any]] = []
+        seen: set[tuple[str, str]] = set()
+        for c in self._ledger.contributions:
+            if not c.outside_period or (c.record.document_id, c.record.label) in seen:
+                continue
+            seen.add((c.record.document_id, c.record.label))
+            bound = c.period_boundary or {}
+            out.append({
+                "kind": "outside_reporting_period", "key": f"outside_reporting_period:{c.record.label}",
+                "document_id": c.record.document_id, "record": c.record.label,
+                "canonical_type_id": c.record.canonical_type_id, "counted": True,
+                "period": f"{bound.get('service_start')} to {bound.get('service_end')}",
+                "reporting_period": {"start": bound.get("reporting_start"), "end": bound.get("reporting_end")},
+                "message": f"{c.record.label}: its service period ({bound.get('service_start')} to "
+                           f"{bound.get('service_end')}) is outside the reporting period. It is counted because "
+                           "you accepted it. Check that it belongs to this engagement."})
+        return out
+
+    def _lines_without_figure(self, records: list[ReviewedRecord], placed: list[ReviewedRecord],
+                              inputs: RecalculationInputs, period: tuple[date | None, date | None],
+                              filing: recalculation_lines.Filing, settings: dict[str, Any],
+                              decisions: dict[str, dict[str, Any]],
+                              line_decisions: Iterable[Mapping[str, Any]] | None, locked: frozenset[str]
+                              ) -> tuple[set[str], list[Contribution]]:
+        """The calculation lines (fuel x facility, vehicle group, electricity x facility) whose accepted records net
+        to 0 or below, and their contributions. Judged per line: a credit never offsets another line. Also the lines
+        a reviewer's stored decisions bring to 0 or below. The categories are worked on a scratch ledger here and the
+        numbers thrown away, as ``_off_line_questions`` does."""
+
+        kept = self._ledger
+        self._ledger = Ledger()
+        try:
+            scratch_needs: list[dict[str, Any]] = []
+            scratch_wait: list[dict[str, Any]] = []
+            self._stationary(records, inputs, period, scratch_needs, scratch_wait)
+            self._mobile(records, inputs, period, scratch_needs, scratch_wait)
+            self._electricity(records, inputs, period, scratch_needs, scratch_wait, {}, {})
+            contributions = list(self._ledger.contributions)
+            nets: dict[tuple[str, tuple[str, ...]], float] = {}
+            keys: dict[int, str] = {}
+            for c in contributions:
+                line = recalculation_lines.line_for(filing.known, filing.slot_of, c)
+                if line is None:
+                    continue
+                keys[id(c)] = line.key
+                if c.family == "electricity":
+                    amount = c.counted / 1000 if c.unit == "kWh" else c.counted
+                else:
+                    amount = fuel_units.convert_exact(c.counted, c.unit, c.sub[1])
+                nets[(line.key, c.sub)] = nets.get((line.key, c.sub), 0.0) + amount
+            bad = {key for (key, _), net in nets.items() if net <= 0}
+            events = [e for e in line_decisions or [] if isinstance(e, Mapping) and e.get("line_key") is not None
+                      and category_lock.category_of_target(str(e["line_key"])) not in locked]
+            if events:  # decisions stored earlier may bring a line to 0 or below, too
+                by_line: dict[str, dict[str, dict[str, Any]]] = {}
+                for event in events:
+                    by_line.setdefault(str(event["line_key"]), {})[str(event.get("stream"))] = event.get("record") or {}
+                try:
+                    probe = recalculation_lines.build(
+                        self.reference, self._ledger, placed, inputs, settings, decisions, materiality_tolerance(settings),
+                        {}, self._facilities, self._company, filing, False, by_line, None)
+                    figures = {str(item.line["key"]): item.figures.activity_total for item in probe.decided
+                               if item.family in ("stationary", "mobile", "electricity") and item.line.get("key")}
+                    # decisions decide: a line they bring above 0 has its figure back, one they bring to 0 or below
+                    # loses it
+                    bad = {key for key in bad if figures.get(key, 0.0) <= 0} | {
+                        key for key, total in figures.items() if total <= 0}
+                except Exception as exc:  # noqa: BLE001 - the probe must never take the recalculation down
+                    log.warning("line decisions could not be probed: %s", type(exc).__name__)
+            held = [c for c in contributions if keys.get(id(c)) in bad]
+            return bad, held
+        finally:
+            self._ledger = kept
+
+    @staticmethod
+    def _no_figure_items(filing: recalculation_lines.Filing, keys: set[str], held: list[Contribution]
+                         ) -> list[dict[str, Any]]:
+        """One open item per line with no figure (its category reads incomplete)."""
+
+        category = {"stationary": "stationary_combustion", "mobile": "mobile_combustion",
+                    "electricity": "purchased_electricity"}
+        family_of: dict[str, str] = {}
+        for c in held:
+            found = recalculation_lines.line_for(filing.known, filing.slot_of, c)
+            if found is not None:
+                family_of[found.key] = c.family
+        out = []
+        for key in sorted(keys):
+            line = filing.known.get(key)
+            family = family_of.get(key)
+            if line is None or family not in category:
+                continue
+            out.append({"kind": "negative_activity_total", "key": key, "category": category[family],
+                        "message": f"{line.level2_label}, {line.label}: the accepted records add up to 0 or less, so "
+                                   "this line shows no figure and counts in no total. Check the credits and "
+                                   "corrections among them."})
+        return out
+
+    @staticmethod
+    def _no_net_activity(total: float, what: str, key: str, category: str, needs_input: list[dict[str, Any]]) -> bool:
+        """True (with an open item and no figure) when the credits and corrections on ``what`` leave its net
+        activity at 0 or below (BE-11k). A negative record counts with its sign; a total that is not above 0 has
+        no emission to show, and the rest of the recalculation goes on."""
+
+        if total > 0:
+            return False
+        needs_input.append({"kind": "negative_activity_total", "key": key, "category": category,
+                            "message": f"{what}: the accepted records add up to {total:g} or less, so there is "
+                                       "no figure to show. Check the credits and corrections among them."})
+        return True
 
     def _require_reviewed(self, record: ReviewedRecord, names: tuple[str, ...], awaiting: list[dict[str, Any]]
                           ) -> bool:
@@ -1249,7 +1420,7 @@ class EngagementRecalculationService:
             quantity, unit = amount
             code = str(record.reviewed("fuel_type"))
             fuel, flags = self._fuel_choice("stationary", code, unit, inputs, needs_input)
-            if fuel is None or prorate[0] == 0:
+            if fuel is None:
                 continue
             dimension = fuel_units.dimension_of(unit)
             base = BASE_UNIT.get(dimension)
@@ -1270,7 +1441,8 @@ class EngagementRecalculationService:
             entry.setdefault("ledger", []).append(Contribution(
                 "stationary", record, (fuel, base), _number(record.reviewed("activity_quantity")) or 0.0, quantity,
                 unit, prorate[0], record.best("service_period_start"), record.best("service_period_end"),
-                sorted(flags + ([prorate[1]] if prorate[1] else []))))
+                sorted(flags + ([prorate[1]] if prorate[1] else [])),
+                **period_facts(record.best("service_period_start"), record.best("service_period_end"), period)))
         if not totals:
             return None
         usable: dict[tuple[str, str, str, float | None], dict[str, Any]] = {}
@@ -1354,7 +1526,7 @@ class EngagementRecalculationService:
                 continue
             quantity, unit = amount
             fuel, flags = self._fuel_choice("mobile", str(record.reviewed("fuel_type")), unit, inputs, needs_input)
-            if fuel is None or prorate[0] == 0:
+            if fuel is None:
                 continue
             base = BASE_UNIT.get(fuel_units.dimension_of(unit))
             if base is None:
@@ -1366,7 +1538,8 @@ class EngagementRecalculationService:
             entry["flags"].update(flags)
             entry.setdefault("ledger", []).append(Contribution(
                 "mobile", record, (fuel, base), _number(record.reviewed("activity_quantity")) or 0.0, quantity, unit,
-                prorate[0], day, day, sorted(flags + ([prorate[1]] if prorate[1] else []))))
+                prorate[0], day, day, sorted(flags + ([prorate[1]] if prorate[1] else [])),
+                **period_facts(day, day, period)))
         lines = {fuel.lower() for fuel, _ in totals}
         for group in inputs.vehicle_groups:  # a group for a fuel with no reviewed records adds nothing
             fuel_name = str(group.get("fuel", "")).strip()
@@ -1487,8 +1660,6 @@ class EngagementRecalculationService:
             if not self._require_reviewed(record, ("activity_quantity",), awaiting):
                 continue
             prorate = _proration(record.best("service_period_start"), record.best("service_period_end"), period)
-            if prorate[0] == 0:  # entirely outside the reporting period: listed under "excluded"
-                continue
             amount = self._quantity(record, prorate)
             if amount is None or amount[1] not in ("kWh", "MWh"):
                 needs_input.append({"kind": "quantity", "key": record.label, "document_id": record.document_id,
@@ -1508,7 +1679,8 @@ class EngagementRecalculationService:
             entry.setdefault("ledger", []).append(Contribution(
                 "electricity", record, (key,), _number(record.reviewed("activity_quantity")) or 0.0, quantity, unit,
                 prorate[0], record.best("service_period_start"), record.best("service_period_end"),
-                [prorate[1]] if prorate[1] else []))
+                [prorate[1]] if prorate[1] else [],
+                **period_facts(record.best("service_period_start"), record.best("service_period_end"), period)))
         out: list[calc.FacilityElectricity] = []
         for key, entry in facilities.items():
             # A choice on the results screen wins, then the facility's region from Setup, then
@@ -1582,8 +1754,6 @@ class EngagementRecalculationService:
             source = THERMAL_SOURCE[kind]
             start, end = record.best("service_period_start"), record.best("service_period_end")
             prorate = _proration(start, end, period)
-            if prorate[0] == 0:  # entirely outside the reporting period: listed under "excluded"
-                continue
             if source == "purchased_cooling":
                 not_counted.append({"document_id": record.document_id, "record": record.label,
                                     "canonical_type_id": THERMAL,
@@ -1602,7 +1772,8 @@ class EngagementRecalculationService:
             quantity, unit = amount
             # a steam bill's part on its calculation line (``calc_trace/steam``), with the MMBtu counted of it
             part = Contribution("steam", record, (facility,), _number(record.reviewed("activity_quantity")) or 0.0,
-                                quantity, unit, prorate[0], start, end, [prorate[1]] if prorate[1] else [], terms={})
+                                quantity, unit, prorate[0], start, end, [prorate[1]] if prorate[1] else [], terms={},
+                                **period_facts(start, end, period))
             if fuel_units.dimension_of(unit) == fuel_units.MASS:
                 btu_per_lb = inputs.steam_heat_content.get(facility)
                 if btu_per_lb is None:
@@ -1633,6 +1804,11 @@ class EngagementRecalculationService:
                 self._ledger.contributions.append(part)
         out: dict[str, list[calc.FacilityThermal]] = {}
         for (source, facility), entry in totals.items():
+            if self._no_net_activity(entry["mmbtu"], f"{facility} ({source.replace('_', ' ')}, MMBtu)",
+                                     f"{source}:{facility}", source, needs_input):
+                if source == "purchased_steam":  # its line stays, with its Step 1 rows, and shows no figure
+                    self._ledger.steam_no_figure.add(facility)
+                continue
             bills[f"{source}:{facility}"] = entry["documents"]
             out.setdefault(source, []).append(calc.FacilityThermal(
                 facility, calc.Measure(entry["mmbtu"], "MMBtu", _reviewed_count(len(entry["documents"]), "bill"))))
@@ -1663,8 +1839,6 @@ class EngagementRecalculationService:
             if not self._require_reviewed(record, names, awaiting):
                 continue
             day = record.best("service_date")
-            if _proration(day, day, period)[0] == 0:  # listed under "excluded"
-                continue
             text = str(record.reviewed("refrigerant_type") or "").strip()
             if not text:
                 needs_input.append({"kind": "refrigerant_record", "key": f"{record.label}:refrigerant_type",
@@ -1738,7 +1912,8 @@ class EngagementRecalculationService:
                        if kind == DISPOSAL else {"P_S": amounts["refrigerant_added"]})
                 main = entry["documents"][-1]["quantity"]
                 self._ledger.contributions.append(Contribution(
-                    "fugitive", record, (gas,), main, main, entry["unit"], 1.0, day, day, [], terms=own))
+                    "fugitive", record, (gas,), main, main, entry["unit"], 1.0, day, day, [], terms=own,
+                    **period_facts(day, day, period)))
         fridge_set = inputs.refrigerant_gwp_set
         uses: list[calc.RefrigerantUse] = []
         for gas, entry in totals.items():
@@ -1811,6 +1986,40 @@ class EngagementRecalculationService:
         return bool(record.best("statement_total_check")
                     and not record.best("service_period_start") and not record.best("service_period_end"))
 
+    @staticmethod
+    def _flag_line_records(lines: list[dict[str, Any]], placed: list[ReviewedRecord],
+                           findings: list[dict[str, Any]]) -> None:
+        """``quality`` on each record of a calculation line (its ``step1.rows[]``, and the trace's activity rows):
+        the same flags as the schedule's rows (``possible_duplicate_of`` / ``overlaps_with``). A line whose records
+        carry none is left exactly as it was."""
+
+        flags = quality.flags_by_record(findings)
+        if not flags:
+            return
+        by_candidate: dict[tuple[str, Any], str] = {}
+        by_label: dict[tuple[str, str], str] = {}
+        for record in placed:
+            key = record_key_of(record)
+            by_label[(record.document_id, record.label)] = key
+            for name in ("activity_quantity", "refrigerant_added"):
+                field_ = record.fields.get(name)
+                if field_ is not None and field_.candidate_id is not None:
+                    by_candidate[(record.document_id, field_.candidate_id)] = key
+        for line in lines:
+            for row in (line.get("step1") or {}).get("rows") or []:
+                found = by_label.get((row.get("document_id"), row.get("record"))) or by_candidate.get(
+                    (row.get("document_id"), row.get("candidate_id")))
+                if found in flags:
+                    row["quality"] = flags[found]
+            trace = line.get("trace")
+            inputs = trace.get("inputs") if isinstance(trace, dict) else None
+            for item in inputs.values() if isinstance(inputs, dict) else []:
+                for row in (item.get("rows") or []) if isinstance(item, dict) else []:
+                    document_id, _, candidate = str(row.get("id", "")).partition("/")
+                    found = by_candidate.get((document_id, candidate))
+                    if found in flags:
+                        row["quality"] = flags[found]
+
     def _evidence_record(self, record: ReviewedRecord) -> EvidenceRecord | None:
         """A record as the data quality checks see it (extracted values count before review:
         the checks are about the documents, not the numbers)."""
@@ -1834,6 +2043,7 @@ class EngagementRecalculationService:
             amounts = tuple(_number(record.best(n)) for n in
                             ("refrigerant_added", "refrigerant_recovered", "equipment_capacity"))
             unit = record.unit_of("refrigerant_added")
+            counted_field = "refrigerant_added"
         else:
             if record.canonical_type_id == MOBILE:
                 start = end = _date(record.best("transaction_date"))
@@ -1842,6 +2052,7 @@ class EngagementRecalculationService:
             item = None if record.canonical_type_id == ELECTRICITY else (str(record.best("fuel_type") or "") or None)
             amounts = (_number(record.best("activity_quantity")),)
             unit = record.unit_of("activity_quantity")
+            counted_field = "activity_quantity"
         # A bill covers a service period; a delivery or purchase on one day is an event.
         periodic = record.canonical_type_id in (STATIONARY, ELECTRICITY, THERMAL) and not (start and end and start == end)
         account = record.best("account_number")
@@ -1854,7 +2065,10 @@ class EngagementRecalculationService:
                               revises_key=_source_value(record, "supersedes_reference", "reference_key"),
                               bill_ids=tuple(_source_value(record, "activity_quantity", "bill_ids") or ()),
                               meter=meter, page=page,
-                              total_check=str(record.best("statement_total_check") or "") or None)
+                              total_check=str(record.best("statement_total_check") or "") or None,
+                              record_key=record_key_of(record),
+                              rejected=(counted_field in record.fields
+                                        and record.fields[counted_field].status in NOT_FOR_PLACEMENT))
 
     def _setup_facility(self, record: ReviewedRecord) -> dict[str, Any] | None:
         """The reviewer's facility for the bill's document, else a clear name/address match."""
