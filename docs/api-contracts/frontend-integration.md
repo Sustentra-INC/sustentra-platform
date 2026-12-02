@@ -86,7 +86,7 @@ These work in the demo and have no live wiring yet. The backend for all of them 
 
 | # | Flow | Endpoints | Contract |
 |---|---|---|---|
-| 1 | Request threads, replies, attachments (W-05) | `GET …/thread`, `POST …/replies` (multipart, `Idempotency-Key`), `DELETE …/replies/{id}`, file download, preview and page image | requests.md |
+| 1 | Request threads, replies, attachments (W-05) | `GET …/thread`, `POST …/replies` (multipart, `Idempotency-Key`), `POST …/requests` with files (multipart `payload` + `files`, DA-2), `DELETE …/replies/{id}`, file download, preview and page image | requests.md |
 | 2 | Requests tree, user categories, moves (W-04) | `GET …/requests/tree`, `…/request-categories` CRUD, `POST …/requests/{id}/category` | requests.md |
 | 3 | Reply-file preview, Save to, Replace (W-07) | placement-suggestions, preview, `pages/{n}/image` | requests.md |
 | 4 | Arrivals, superseded rows, red dots (W-08) | `GET …/evidence/arrivals`, `POST …/evidence/arrivals/dismiss`; the tree's `fromRequest`, `valuesToAccept`, `supersededDocuments`, `pendingFromRequests` | supporting-documents.md |

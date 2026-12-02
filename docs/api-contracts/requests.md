@@ -76,6 +76,20 @@ Raise a request (starts as a draft, `not_yet_sent`).
 | `assignees` | optional (BE-10 `[merging: PR #412]`): list of user ids, at most 50: team members of this engagement (or org admins). `422 not_a_member`, `422 too_many_people`. Each one (except you) is told. See [People on a request](#people-on-a-request-be-10--merging-pr-412) |
 | `client_contacts` | optional (BE-10): list of Setup client contact ids (`settings.clientContacts[].id`), at most 50. `422 unknown_contact`. They are told when the request is sent |
 
+- **Files on create (DA-2).** The same route also takes `multipart/form-data` (do **not** set `Content-Type` by hand), so a new request can carry its attachment(s):
+
+| Part | Rule |
+|---|---|
+| `payload` (text) | **required**: the JSON body above, as a string. Same validation; a bad field answers the same 422 validation array |
+| `files` (file, repeat the part name) | 0-10 files, the same limits and checks as a reply's: a type document upload accepts, not empty, at most the upload limit (25 MB), bytes must match the name. An empty file part (a browser's empty file input) is no file; with no file it is a plain create |
+| header `Idempotency-Key` | optional, 1-128 characters of `A-Za-z0-9._:-`. **Send one** (a UUID per submit attempt, reused on retry) |
+
+  Any other part is `422 unknown_form_field`; a text part named `files` is `422 invalid_files`. JSON create is unchanged (existing clients keep working; JSON takes no files).
+  The files are stored as the request's **opening message**: one entry at the top of `GET .../thread` `replies[]` with `opening: true`, `authorKind: "team"`, `body: ""` and `files[]`. It is not a reply: it is not in `replyCount`/`fileCount`, never changes the status, and cannot be deleted (`409 opening_files_locked`; withdraw the request instead). Serve its files with the **existing** reply-file routes (`GET .../replies/{opening.id}/files/{file_id}/download | preview | pages/{n}/image`), which work while the request is a draft. A client sees nothing of a draft (the portal list leaves it out; its thread and files are `404 request_not_found`); once the request is **sent**, the opening message is the first line of the client's thread, with its files (`kind: "team"`).
+  **Size.** A create body above about 26 MB (the 25 MB file limit plus 1 MB for the multipart envelope, counted over all files together) is refused before it is read: `413 file_too_large`. Each file is also checked against 25 MB on its own.
+  **Not placeable.** The opening files are the team's own attachment, not something the client sent: `placement-suggestions`, `save` and `replace` on one answer `409 opening_file_not_placeable`, and they never appear in `evidence/arrivals`.
+  **Idempotency.** A key belongs to this route: reused on the reply route (or the other way round) it is `409 idempotency_key_reused`; reused for another request (for a Methodology row: another row) the same. **Known limit** (as for replies): if the commit itself fails after the bytes were stored, those bytes stay unreferenced in the byte store; nothing visible is written.
+  Response with files: `201` and the request object plus `openingReply` (the reply object, as in the thread). With the same `Idempotency-Key` again: `200`, the same request and `openingReply`, nothing new. For a Methodology row that already has an open request, a create with files is `409 request_already_open` (nothing is stored; add the file as a reply once it is sent, or create without a file for the `200`).
 - Response `201`: the request object. For `source.origin: "methodology_row"` (with `source.fieldKey` = the row's field id) there is at most one open request per row: the server makes the id (`ASK-METH-<field id>`, ignoring yours); the id may carry a numeric suffix (`ASK-METH-<field id>-<n>`) for a later request, and also when the plain key is already held by another row's request (row `foo`'s second and row `foo-2`'s first would both be `ASK-METH-foo-2`): the server skips to the next free key. Ids already issued never change and a second call returns the open request with `200`, no new request; **the `assignees` and `client_contacts` sent on that second call are ignored** (use `PATCH .../people` to change them). A resolved or withdrawn one is closed: asking again creates a new one (`201`).
 - Errors:
 
@@ -89,9 +103,15 @@ Raise a request (starts as a draft, `not_yet_sent`).
 | 422 | sentence | `linkedFromAskId: there is no request with this id in this engagement.`; `Choose a Methodology row to follow up on.` |
 | 422 | validation array | blank text, bad type or origin, unknown field |
 | 422 | `request_too_large` | |
+| 422 | `payload_required`, `unknown_form_field`, `invalid_files`, `too_many_files`, `empty_file`, `invalid_file_name`, `invalid_idempotency_key` | multipart create (DA-2) |
+| 413 | `file_too_large` | a file, or the whole body, over the limit (multipart create) |
+| 415 | `unsupported_type` | a file type or its bytes (multipart create) |
+| 409 | `idempotency_key_reused` | the key was used for another request or for a reply |
+| 409 | `opening_file_not_placeable` | save, replace or suggestions on an opening file (see the reply-file routes) |
+| 409 | `request_already_open` | files sent for a Methodology row that already has an open request |
 | 422 | `not_a_member`, `unknown_contact`, `too_many_people` | `assignees` / `client_contacts` (BE-10) |
 
-- Side effects: audit `request_created` (`ask_id`, `type`, `origin`, `follow_up_of`, `category`; never the text). BE-10: a `request_assigned` notification (and email) to each assignee other than the caller.
+- Side effects: audit `request_created` (`ask_id`, `type`, `origin`, `follow_up_of`, `category`, and `has_files: true` for a create with files; never the text or file names). BE-10: a `request_assigned` notification (and email) to each assignee other than the caller.
 - Idempotency: the client-chosen `id` makes a double submit safe: the second call is `409`, treat it as "already created".
 - UI notes: "Add to requests" on a document, a value, an expected item or a Methodology row; and "New request" on the Requests tab `[live on staging]` with `origin: "requests_tab"` and `source.itemLabel` as the title.
 
@@ -225,14 +245,14 @@ Each sent request has a thread: replies oldest first, each with 0-10 files. Repl
       "id": "b3c40000-0000-4000-8000-000000000001", "askId": "ASK-1",
       "authorUserId": "5d1c0000-0000-4000-8000-000000000001", "authorName": "Dana Ortiz", "authorKind": "team",
       "body": "Portal copy attached.", "createdAt": "2026-11-28T11:02:00.000Z", "editedAt": null,
-      "deleted": false, "deletedAt": null,
+      "opening": false, "deleted": false, "deletedAt": null,
       "files": [ { "id": "c4d50000-0000-4000-8000-000000000001", "name": "modesto_gas_aug_2025.pdf", "type": "application/pdf", "size": 290816, "pageCount": 2 } ]
     }
   ]
 }
 ```
 
-  A deleted reply stays as a tombstone: `deleted: true`, `deletedAt` set, `body: null`, `files: []`. `authorKind` is `team` or `client` (and `system` with `authorUserId: null` for the lines PR #397 adds, below; not deletable, not counted in `replyCount`). `editedAt` is always `null` (replies cannot be edited). `category` is the stored category or `null`.
+  A deleted reply stays as a tombstone: `deleted: true`, `deletedAt` set, `body: null`, `files: []`. `authorKind` is `team` or `client` (and `system` with `authorUserId: null` for the lines PR #397 adds, below; not deletable, not counted in `replyCount`). `editedAt` is always `null` (replies cannot be edited). `opening` (DA-2) is `true` for the files a request was created with (see POST .../requests): at most one per request, always first, `authorKind: "team"`; it is not counted in `replyCount` or `fileCount`. `category` is the stored category or `null`.
 - Errors: `404 engagement_not_found`, `404 request_not_found`.
 
 ### POST /api/v1/engagements/{engagement_id}/requests/{ask_id}/replies  `[live on staging]`
