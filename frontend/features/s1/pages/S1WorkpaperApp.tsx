@@ -419,12 +419,10 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     setDemoComments(demoComments);
     setDemoSignoffs(demoSignoffs);
   }
-  // Request threads (W-05), per engagement. The demo starts with one client reply and saves them with its state.
-  // TODO(backend): store request threads, see W-12. Live mode keeps them in this state only.
-  const [requestThreads, setRequestThreads] = useState<Record<string, RequestThreads>>(
-    // What the page keeps per request (replies are the server's; the demo backend seeds the demo's client reply).
-    () => persisted?.requestThreads ?? {}
-  );
+  // What the page keeps per request, per engagement. Replies, their files and where a file was placed are the server's
+  // (since S-06/S-07). This holds only the demo's page-only notes, a New request's files (demo) and the page's own
+  // record of a reply file it just filed (the line under that file). The demo saves it with its state.
+  const [requestThreads, setRequestThreads] = useState<Record<string, RequestThreads>>(() => persisted?.requestThreads ?? {});
   const threadsHere = useMemo(() => requestThreads[engagement.engagementId] ?? {}, [requestThreads, engagement.engagementId]);
   // Internal notes (W-09) are the server's (comments API): the badge counts from one summary read per screen, read
   // again after any note change.
