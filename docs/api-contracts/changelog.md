@@ -148,6 +148,10 @@ No route is new. Additive: `GET /api/v1/reference/recalculation` gains `ef_sourc
 
 No route is new. Additive: `GET /documents/{document_id}/content` takes optional `sheet` and `cell` (A1), and then returns that sheet's window of rows with `focus`. Codes: `sheet_not_found` (404), `invalid_cell`, `cell_not_found`, `sheet_required`, `focus_not_supported` (422). Callers that send neither are unchanged. See [supporting-documents.md](supporting-documents.md#get-apiv1documentsdocument_idcontent).
 
+## 2026-11-30: large workbooks read in part (RD-2)
+
+Additive, no route is new or renamed. An `.xlsx` past the reader's caps (300,000 filled cells, 3,000,000 table cells, 20,000,000 characters of cell text) is read up to the cap instead of running the server out of memory. Its parser output (returned by `POST /api/v1/documents/{document_id}/pipeline/process`) gains `partial: true`, `read_counts` and `skipped_counts` (`{sheets, rows, cells}`; `skipped_counts` may be `null`); the run is `partial` and its `warnings` carry the existing `ai_read_in_part: Read in part: … not read because the workbook is too large to read whole.` note. Workbooks under the caps are unchanged. See [supporting-documents.md](supporting-documents.md) under `POST /api/v1/documents/{document_id}/pipeline/process`. Tagged `[merging: RD-2]`.
+
 ## RD-1: long documents are read across reader passes
 
 No route is new or renamed. Additive: processing-run responses and document responses gain `ai_read` (`state`, `parts_done`, `parts_total`, `stop_reason`, `stop_reason_text`, `features`) when Sustentra's AI kept progress reading the document. A run waiting for its next pass is `queued` again. See [supporting-documents.md](supporting-documents.md#processing-runs).
