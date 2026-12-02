@@ -28,12 +28,14 @@ No ``from __future__ import annotations``: FastAPI resolves these at runtime.
 """
 
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, MutableMapping
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, Request, Response
+from fastapi.routing import APIRoute
+from starlette.routing import Match
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from pydantic import (
@@ -222,9 +224,13 @@ _METHODOLOGY_OPEN = (request_service.NOT_YET_SENT, request_service.REQUESTED)
 _UNSAFE_KEY = re.compile(r"[^A-Za-z0-9:._-]")
 
 
+def _methodology_base(field_id: str) -> str:
+    return "ASK-METH-" + _UNSAFE_KEY.sub("_", field_id)[:150]
+
+
 async def _methodology_follow_up(
     db: AsyncSession, request: Request, response: Response, user: CurrentUser, engagement: dict[str, Any],
-    body: RequestCreate,
+    body: RequestCreate, has_files: bool = False,
 ) -> dict[str, Any]:
     """"Mark for client follow-up" on a Methodology row: one open request per row. The request's id is made from
     the row's id (the one in the body is not used), so two clicks, two tabs or a retry meet on the same key and the
@@ -241,7 +247,7 @@ async def _methodology_follow_up(
                   if methodology_review.row_field(field_id) is not None else [])
         if not stored or stored[0]["payload"].get("removed"):
             raise HTTPException(status_code=404, detail="That Methodology row is not on this engagement.")
-    base = "ASK-METH-" + _UNSAFE_KEY.sub("_", field_id)[:150]
+    base = _methodology_base(field_id)
     for number in range(1, 200):
         key = base if number == 1 else f"{base}-{number}"
         for _ in range(2):  # the second pass reads a row another request put under this key a moment ago
@@ -258,7 +264,8 @@ async def _methodology_follow_up(
             if row is not None:
                 await _audit(db, request, user, engagement, "request_created", {
                     "ask_id": key, "type": body.type, "origin": body.source.origin, "follow_up_of": None,
-                    **({"category": body.category} if body.category else {})})
+                    **({"category": body.category} if body.category else {}),
+                    **({"has_files": True} if has_files else {})})
                 return row["payload"]
     raise HTTPException(status_code=409, detail="This row has too many earlier requests to start another.")
 
@@ -290,65 +297,21 @@ async def _tell_assignees(db: AsyncSession, engagement: dict[str, Any], ask: dic
     notifications.schedule_emails(background, sessions, send_email, engagement["org_id"], emails)
 
 
-class CreateInput(BaseModel):
-    """What a create arrived as: the validated body, the files of a multipart create and its idempotency key."""
+class MultipartOnlyRoute(APIRoute):
+    """Matches only a ``multipart/form-data`` request, so the JSON route beside it (same path) is untouched: JSON
+    create keeps FastAPI's own body parsing and its exact 422 bodies."""
 
-    model_config = ConfigDict(arbitrary_types_allowed=True)
-    body: RequestCreate
-    uploads: list[Any] = []  # starlette UploadFiles
-    key: str | None = None
-
-
-def _invalid(kind: str, message: str) -> RequestValidationError:
-    return RequestValidationError([{"type": kind, "loc": ("body",), "msg": message, "input": None}])
-
-
-def _revalidate(exc: ValidationError) -> RequestValidationError:
-    """The same 422 body FastAPI sends for a JSON body (every ``loc`` starts with ``body``)."""
-
-    return RequestValidationError([{**e, "loc": ("body", *e["loc"])} for e in exc.errors(include_url=False)])
+    def matches(self, scope: MutableMapping[str, Any]) -> tuple[Match, MutableMapping[str, Any]]:
+        match, child = super().matches(scope)
+        if match == Match.FULL:
+            headers = dict(scope.get("headers") or [])
+            media = headers.get(b"content-type", b"").decode("latin-1").split(";", 1)[0].strip().lower()
+            if media != "multipart/form-data":
+                return Match.NONE, {}
+        return match, child
 
 
-async def create_input(request: Request) -> CreateInput:
-    """JSON (unchanged) or multipart (DA-2): ``payload`` = the JSON body as a string, ``files`` = 0-10 files."""
-
-    media = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
-    if media != "multipart/form-data":
-        try:
-            raw: Any = await request.json()
-        except ValueError as exc:  # also a body that is not UTF-8
-            raise _invalid("json_invalid", "JSON decode error") from exc
-        try:
-            return CreateInput(body=RequestCreate.model_validate(raw))
-        except ValidationError as exc:
-            raise _revalidate(exc) from exc
-    try:
-        key = replies.clean_idempotency_key(request.headers.get("Idempotency-Key"))
-    except replies.ReplyError as exc:
-        raise HTTPException(status_code=exc.status, detail=exc.code) from exc
-    form = await request.form()
-    try:
-        payload = form.get("payload")
-        if not isinstance(payload, str) or not payload.strip():
-            raise HTTPException(status_code=422, detail="payload_required")
-        if set(form.keys()) - {"payload", "files"}:
-            raise HTTPException(status_code=422, detail="unknown_form_field")
-        try:
-            body = RequestCreate.model_validate_json(payload)
-        except ValidationError as exc:
-            raise _revalidate(exc) from exc
-        # A browser sends an empty file part for an empty file input: that is no file. A text where a file should be is
-        # a mistake of the client.
-        parts = form.getlist("files")
-        if any(not isinstance(part, StarletteUploadFile) and part != "" for part in parts):
-            raise HTTPException(status_code=422, detail="invalid_files")
-        uploads = [part for part in parts if isinstance(part, StarletteUploadFile) and (part.filename or part.size)]
-        if len(uploads) > replies.MAX_FILES:
-            raise HTTPException(status_code=422, detail="too_many_files")
-        return CreateInput(body=body, uploads=uploads, key=key)
-    except BaseException:
-        await form.close()
-        raise
+files_router = APIRouter(prefix="/v1", tags=["requests"], route_class=MultipartOnlyRoute)
 
 
 def _create_openapi() -> dict[str, Any]:
@@ -360,10 +323,40 @@ def _create_openapi() -> dict[str, Any]:
         }}}}}}
 
 
+def _revalidate(exc: ValidationError) -> RequestValidationError:
+    """The same 422 body FastAPI sends for a JSON body (every ``loc`` starts with ``body``)."""
+
+    return RequestValidationError([{**e, "loc": ("body", *e["loc"])} for e in exc.errors(include_url=False)])
+
+
+def _read_form(form: Any) -> tuple[RequestCreate, list[Any]]:
+    """The multipart create's ``payload`` (the JSON body as a string) and its files (0-10)."""
+
+    payload = form.get("payload")
+    if not isinstance(payload, str) or not payload.strip():
+        raise HTTPException(status_code=422, detail="payload_required")
+    if set(form.keys()) - {"payload", "files"}:
+        raise HTTPException(status_code=422, detail="unknown_form_field")
+    try:
+        body = RequestCreate.model_validate_json(payload)
+    except ValidationError as exc:
+        raise _revalidate(exc) from exc
+    # A browser sends an empty file part for an empty file input: that is no file. A text where a file should be is
+    # a mistake of the client.
+    parts = form.getlist("files")
+    if any(not isinstance(part, StarletteUploadFile) and part != "" for part in parts):
+        raise HTTPException(status_code=422, detail="invalid_files")
+    uploads = [part for part in parts if isinstance(part, StarletteUploadFile) and (part.filename or part.size)]
+    if len(uploads) > replies.MAX_FILES:
+        raise HTTPException(status_code=422, detail="too_many_files")
+    return body, uploads
+
+
 async def _opening_files(db: AsyncSession, request: Request, user: CurrentUser, engagement: dict[str, Any],
-                         ask: dict[str, Any], given: CreateInput, checked: list[Any]) -> dict[str, Any]:
+                         ask: dict[str, Any], key: str | None, checked: list[Any]) -> dict[str, Any]:
     """Store the checked files and write the request's opening message (one reply row, ``opening``). Bytes that end
-    up unreferenced (the transaction rolls back) are removed."""
+    up unreferenced (the transaction rolls back) are removed. Known limit, as for replies: bytes are also left behind
+    if the commit itself fails after this returns."""
 
     stored: list[replies.StoredFile] = []
     storage = rr._storage()
@@ -372,15 +365,22 @@ async def _opening_files(db: AsyncSession, request: Request, user: CurrentUser, 
             stored.append(await run_in_threadpool(rr._store, storage, engagement, replies.new_file_id(), content, info))
         author = replies.author_for(user, engagement)
         return await replies.add_reply(db, engagement, user, author, str(ask["id"]), body="", files=stored,
-                                       key=given.key, meta=rr._meta(request), opening=True)
+                                       key=key, meta=rr._meta(request), opening=True)
     except BaseException:
         await run_in_threadpool(rr._discard, storage, [item.storage_key for item in stored])
         raise
 
 
-@router.post("/engagements/{engagement_id}/requests", status_code=201, response_model=dict[str, Any],
-             openapi_extra=_create_openapi())
-async def create_request(
+def _methodology_ask_belongs(ask_id: str, body: RequestCreate) -> bool:
+    """Is ``ask_id`` one of the requests the Methodology row of this create is followed up under."""
+
+    base = _methodology_base((body.source.fieldKey or "").strip())
+    return ask_id == base or ask_id.startswith(base + "-")
+
+
+@files_router.post("/engagements/{engagement_id}/requests", status_code=201, response_model=dict[str, Any],
+                   include_in_schema=False)
+async def create_request_with_files(
     request: Request,
     response: Response,
     background: BackgroundTasks,
@@ -389,33 +389,61 @@ async def create_request(
     db: AsyncSession = Depends(get_db_session, scope="function"),
     sessions: async_sessionmaker[AsyncSession] = Depends(get_sessionmaker_dependency),
     send_email: TaskEmailSender = Depends(get_task_email_sender),
-    given: CreateInput = Depends(create_input),  # last: who and which engagement are refused before the body is read
 ) -> dict[str, Any]:
-    body = given.body
-    checked: list[Any] = []
+    """DA-2: ``multipart/form-data`` create: ``payload`` + 0-10 ``files`` (the JSON route is ``create_request``)."""
+
     try:
-        if given.uploads:
-            await replies.lock_submission(db, engagement, user, given.key)
-            again = await replies.existing_opening(db, engagement, user, given.key)
-            if again is not None:  # a double submit: the request that is already there
-                if body.source.origin != "methodology_row" and again["askId"] != body.id:
-                    raise replies.ReplyError(409, "idempotency_key_reused")
-                response.status_code = 200
-                ask = await replies.load_ask(db, engagement, again["askId"])
-                return {**ask, "openingReply": again}
-            max_bytes = int(request.app.state.max_upload_bytes)
-            checked = [await rr._checked(upload, max_bytes) for upload in given.uploads]  # all, before any is stored
-    except (replies.ReplyError, UploadRejected) as exc:
-        raise rr._fail(exc) from exc
-    made = await _create(db, request, response, background, user, engagement, body, sessions, send_email,
-                         has_files=bool(checked))
-    if not checked:
-        return made
-    try:
-        opening = await _opening_files(db, request, user, engagement, made, given, checked)
+        key = replies.clean_idempotency_key(request.headers.get("Idempotency-Key"))
     except replies.ReplyError as exc:
-        raise rr._fail(exc) from exc
-    return {**made, "openingReply": opening}
+        raise HTTPException(status_code=exc.status, detail=exc.code) from exc
+    form = await request.form()
+    try:
+        body, uploads = _read_form(form)
+        checked: list[Any] = []
+        try:
+            if uploads:
+                await replies.lock_submission(db, engagement, user, key)
+                again = await replies.existing_opening(db, engagement, user, key)
+                if again is not None:  # a double submit: the request that is already there
+                    same = (_methodology_ask_belongs(again["askId"], body) if body.source.origin == "methodology_row"
+                            else again["askId"] == body.id)
+                    if not same:
+                        raise replies.ReplyError(409, "idempotency_key_reused")
+                    response.status_code = 200
+                    ask = await replies.load_ask(db, engagement, again["askId"])
+                    return {**ask, "openingReply": again}
+                max_bytes = int(request.app.state.max_upload_bytes)
+                checked = [await rr._checked(upload, max_bytes) for upload in uploads]  # all, before any is stored
+        except (replies.ReplyError, UploadRejected) as exc:
+            raise rr._fail(exc) from exc
+        made = await _create(db, request, response, background, user, engagement, body, sessions, send_email,
+                             has_files=bool(checked))
+        if not checked:
+            return made
+        try:
+            opening = await _opening_files(db, request, user, engagement, made, key, checked)
+        except replies.ReplyError as exc:
+            raise rr._fail(exc) from exc
+        return {**made, "openingReply": opening}
+    finally:
+        await form.close()
+
+
+@router.post("/engagements/{engagement_id}/requests", status_code=201, response_model=dict[str, Any],
+             openapi_extra=_create_openapi())
+async def create_request(
+    body: RequestCreate,
+    request: Request,
+    response: Response,
+    background: BackgroundTasks,
+    user: CurrentUser = Depends(s1_writer),
+    engagement: dict[str, Any] = Depends(require_open_engagement),
+    db: AsyncSession = Depends(get_db_session, scope="function"),
+    sessions: async_sessionmaker[AsyncSession] = Depends(get_sessionmaker_dependency),
+    send_email: TaskEmailSender = Depends(get_task_email_sender),
+) -> dict[str, Any]:
+    return await _create(db, request, response, background, user, engagement, body, sessions, send_email,
+                         has_files=False)
 
 
 async def _create(
@@ -431,7 +459,7 @@ async def _create(
         raise HTTPException(status_code=exc.status, detail=exc.code) from exc
     body = body.model_copy(update={"assignees": people[0], "client_contacts": people[1]})
     if body.source.origin == "methodology_row":
-        made = await _methodology_follow_up(db, request, response, user, engagement, body)
+        made = await _methodology_follow_up(db, request, response, user, engagement, body, has_files)
         if has_files and response.status_code == 200:  # the open request answers: the files would be lost
             raise HTTPException(status_code=409, detail="request_already_open")
         if response.status_code != 200:  # a new request (200: the open one, whose people are not touched)

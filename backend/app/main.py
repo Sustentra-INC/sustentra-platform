@@ -72,6 +72,7 @@ S1_ROUTERS = (
     evidence_tree.router,
     evidence_actions.router,
     workpaper_items.router,
+    requests.files_router,  # DA-2: multipart create (matches only multipart; the JSON route follows)
     requests.router,
     request_replies.router,
     request_people.router,  # BE-10: assignees, tagged clients, follow-up, request notifications

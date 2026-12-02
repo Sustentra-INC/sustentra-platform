@@ -234,7 +234,7 @@ async def existing_reply(db: AsyncSession, engagement: Mapping[str, Any], user: 
     )).mappings().first()
     if row is None:
         return None
-    if row["ask_id"] != ask_id:
+    if row["ask_id"] != ask_id or row["opening"]:  # an opening message's key (DA-2) belongs to the create route only
         raise ReplyError(409, "idempotency_key_reused")
     files = await _files_of(db, engagement["id"], [row["id"]])
     return _reply_shape(dict(row), files[row["id"]])
@@ -361,7 +361,7 @@ async def file_of(db: AsyncSession, engagement: Mapping[str, Any], ask_id: str, 
     rid, fid = _uuid(reply_id, "file_not_found"), _uuid(file_id, "file_not_found")
     row = (await db.execute(
         text("SELECT f.id, f.reply_id, f.file_name, f.content_type, f.size_bytes, f.page_count, f.storage_key, "
-             "f.sha256, f.read_result "
+             "f.sha256, f.read_result, r.opening "
              "FROM request_reply_files f JOIN request_replies r ON r.id = f.reply_id "
              "WHERE f.id = :fid AND f.reply_id = :rid AND f.engagement_id = :eid AND r.engagement_id = :eid "
              "AND r.ask_id = :ask AND r.deleted_at IS NULL"),

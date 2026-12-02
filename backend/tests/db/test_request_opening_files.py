@@ -354,3 +354,73 @@ def test_a_methodology_follow_up_takes_files_once_and_refuses_them_on_the_open_r
     keyed = made_ok(engagement, files=[pdf_file()], body=payload("ASK-k"), key="k-1")
     replay = create_with_files(engagement, files=[pdf_file()], body=payload("ASK-k"), key="k-1")
     assert replay.status_code == 200 and replay.json()["openingReply"]["id"] == keyed["openingReply"]["id"]
+
+
+def test_json_create_errors_are_exactly_fastapis_for_an_empty_or_malformed_body() -> None:
+    engagement = create()["id"]
+    url = f"{BASE}/{engagement}/requests"
+    empty = call("POST", url, "a_member", None)  # no body at all
+    assert empty.status_code == 422
+    assert empty.json() == {"detail": [{"type": "missing", "loc": ["body"], "msg": "Field required", "input": None}]}
+
+    async def raw(content: bytes) -> Any:
+        from backend.tests.db.test_engagements import APP_URL, ORIGIN, _app, db, httpx
+        from backend.app.services.sessions import SESSION_COOKIE
+
+        engine = db.create_engine(APP_URL or "", pool_size=2, max_overflow=0)
+        try:
+            transport = httpx.ASGITransport(app=_app(engine))
+            async with httpx.AsyncClient(transport=transport, base_url="https://testserver") as client:
+                return await client.post(url, content=content, cookies={SESSION_COOKIE: "a_member"},
+                                         headers={"Origin": ORIGIN, "Content-Type": "application/json"})
+        finally:
+            await engine.dispose()
+
+    bad = asyncio.run(raw(b'{"id": "A", '))
+    assert bad.status_code == 422
+    (error,) = bad.json()["detail"]
+    assert error["type"] == "json_invalid" and error["msg"] == "JSON decode error" and error["input"] == {}
+    assert error["loc"][0] == "body" and isinstance(error["loc"][1], int) and "error" in error["ctx"]
+    assert asks_in(engagement) == 0
+
+
+def test_a_methodology_row_create_with_files_records_has_files_and_its_replay_is_checked() -> None:
+    engagement = create()["id"]
+
+    def body(field: str, ask: str = "ASK-m") -> dict[str, Any]:
+        return payload(ask, source={"origin": "methodology_row", "fieldKey": field, "itemLabel": "Row"})
+
+    first = create_with_files(engagement, files=[pdf_file()], key="m-1", body=body("consolidation_approach"))
+    assert first.status_code == 201
+    assert json.loads(audit("request_created")[-1]["metadata"])["has_files"] is True
+    replay = create_with_files(engagement, files=[pdf_file()], key="m-1", body=body("consolidation_approach"))
+    assert replay.status_code == 200 and replay.json()["id"] == first.json()["id"]
+    other_row = create_with_files(engagement, files=[pdf_file()], key="m-1", body=body("gwp"))
+    assert (other_row.status_code, other_row.json()) == (409, {"detail": "idempotency_key_reused"})
+    as_plain = create_with_files(engagement, files=[pdf_file()], key="m-1", body=payload("ASK-p"))
+    assert (as_plain.status_code, as_plain.json()) == (409, {"detail": "idempotency_key_reused"})
+    assert asks_in(engagement) == 1
+
+
+def test_a_create_key_is_not_a_reply_key() -> None:
+    engagement = create()["id"]
+    made_ok(engagement, files=[pdf_file()], key="shared-1")
+    assert call("POST", f"{BASE}/{engagement}/requests/send", "a_member", {"askIds": ["ASK-1"]}).status_code == 200
+    reply = asyncio.run(_multipart("POST", f"{BASE}/{engagement}/requests/ASK-1/replies", "a_member", {"body": "hi"},
+                                   [pdf_file()], {"Idempotency-Key": "shared-1"}))
+    assert (reply.status_code, reply.json()) == (409, {"detail": "idempotency_key_reused"})
+    assert rows("SELECT count(*) AS n FROM request_replies")[0]["n"] == 1
+
+
+def test_opening_files_are_not_placeable_and_never_an_arrival() -> None:
+    engagement = create()["id"]
+    opening = made_ok(engagement, files=[pdf_file()])["openingReply"]
+    assert call("POST", f"{BASE}/{engagement}/requests/send", "a_member", {"askIds": ["ASK-1"]}).status_code == 200
+    base = f"{BASE}/{engagement}/requests/ASK-1/replies/{opening['id']}/files/{opening['files'][0]['id']}"
+    for method, tail, data in (("GET", "placement-suggestions", None), ("POST", "save", {"folder_key": "x"}),
+                               ("POST", "replace", {"document_id": "document::x"})):
+        got = call(method, f"{base}/{tail}", "a_member", data)
+        assert (got.status_code, got.json()) == (409, {"detail": "opening_file_not_placeable"}), tail
+    arrivals = call("GET", f"{BASE}/{engagement}/evidence/arrivals", "a_member")
+    assert arrivals.status_code == 200 and arrivals.json()["arrivals"] == [] and arrivals.json()["count"] == 0
+    assert "modesto" not in arrivals.text
