@@ -124,15 +124,23 @@ jobs:
       - name: pytest shard ${{ matrix.shard }}/6
         # --require-test-db fails fast unless the test DB is migrated and app_user has no
         # superuser / BYPASSRLS / CREATEDB / CREATEROLE (backend/tests/db/_db_contract.py).
-        # The 80% gate is enforced on the combined data in the `backend` job, not per shard.
+        # Coverage is measured only on push (staging/main) and manual runs: tracing slows every test,
+        # so pull requests run the same tests without it. The 80% gate is enforced on the combined
+        # data in the `backend` job (push/dispatch only), not per shard.
+        # No pytest-xdist: the DB tests TRUNCATE shared tables in the one Postgres database a shard
+        # has, so parallel workers inside a shard would delete each other's rows.
         run: |
-          pytest --require-test-db --cov --cov-fail-under=0 --cov-report= \
+          COV_ARGS=""
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            COV_ARGS="--cov --cov-fail-under=0 --cov-report="
+          fi
+          pytest --require-test-db $COV_ARGS \
             --splits 6 --group ${{ matrix.shard }} --splitting-algorithm least_duration \
             --durations-path .test_durations --store-durations --clean-durations \
             --durations=25
 
       - name: Upload coverage data
-        if: always()
+        if: always() && github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: coverage-data-${{ matrix.shard }}
@@ -164,29 +172,35 @@ jobs:
             exit 1
           fi
 
+      # Coverage combine and gate: not run on pull requests (shards ran without coverage there).
       - uses: actions/checkout@v4
+        if: github.event_name != 'pull_request'
 
       - uses: actions/setup-python@v5
+        if: github.event_name != 'pull_request'
         with:
           python-version: "3.12"
 
       - name: Install coverage
+        if: github.event_name != 'pull_request'
         run: pip install "coverage[toml]==7.16.2"
 
       - name: Download coverage data
+        if: github.event_name != 'pull_request'
         uses: actions/download-artifact@v4
         with:
           pattern: coverage-data-*
           merge-multiple: true
 
       - name: Combine coverage and gate (80%)
+        if: github.event_name != 'pull_request'
         run: |
           coverage combine .coverage.shard*
           coverage xml -o coverage.xml
           coverage report --show-missing --skip-covered --fail-under=80
 
       - name: Coverage summary
-        if: always()
+        if: always() && github.event_name != 'pull_request'
         run: |
           python - <<'PY'
           import os
@@ -223,7 +237,7 @@ jobs:
           PY
 
       - name: Upload backend coverage artifact
-        if: always()
+        if: always() && github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: backend-coverage
