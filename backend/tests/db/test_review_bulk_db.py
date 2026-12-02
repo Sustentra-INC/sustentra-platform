@@ -61,7 +61,7 @@ def store(monkeypatch: pytest.MonkeyPatch) -> FakeStore:
 
 
 def make_engagement() -> str:
-    response = call("POST", BASE, "a_member", {"name": "FY2024", "settings": {"facilities": [
+    response = call("POST", BASE, "a_member", {"name": "FY2024", "reporting_period_start": "2025-01-01", "reporting_period_end": "2025-12-31", "settings": {"facilities": [
         {"facilityId": "F1", "name": "Kent Cannery"}]}})
     assert response.status_code == 201, response.text
     return response.json()["id"]
