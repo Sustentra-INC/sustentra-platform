@@ -1,5 +1,9 @@
 # Changelog
 
+## Methodology follow-up request ids no longer collide across rows
+
+No route is new or renamed, and no migration. `POST /v1/engagements/{id}/requests` with `source.origin: "methodology_row"`: the server-made id is `ASK-METH-<field id>` for a row's first request and `-<n>` after it. Row `foo`'s second (`ASK-METH-foo-2`) was also row `foo-2`'s first, so `foo-2` was handed `foo`'s request back. Now a key held by another row's request is skipped (`foo-2` gets `ASK-METH-foo-2-2`). Ids already issued are unchanged. New: the generic request route answers `422 reserved_request_id` for a client `id` starting `ASK-METH-` (before, it could take a row's key). No numbers change.
+
 ## 2026-11-30: BE-11b consolidated share and share-adjusted totals
 
 Two routes are new (below), none is renamed. **This changes numbers: totals are now share-adjusted.** `GET …/recalculation` (and the workpaper export, which prints the same figures): `categories.*`, `scope_totals`, `comparisons`, `rollup` and the inventory totals now add up each calculation line after its consolidated share (a facility at 50% counts 50% in its category, in Scope 1 or 2 and in the comparison against the company's reported value; per gas as well, mass and CO₂e, biogenic CO₂ included). Before, they added the pre-share lines and only a line's own `results.total_co2e_t` carried the share. An engagement where every share is 100% is unchanged. Each line keeps its pre-share figures (`results.mass_t`, `gas_co2e_t`, `sum_co2e_t`).
