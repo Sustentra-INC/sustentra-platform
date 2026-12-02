@@ -243,7 +243,7 @@ export function DocumentContentView({
             {current.rows.map((row, r) => {
               const rowSpot = row.number !== null ? spots.get(`s${sheet}:r${row.number}`) : undefined;
               return (
-                <tr key={`${row.number ?? "x"}-${r}`} className={rowSpot ? "s1-cv__row--marked" : undefined}>
+                <tr key={`${row.number ?? "x"}-${r}`}>
                   <th scope="row" className="s1-cv__rowhead">
                     {rowSpot ? (
                       <button

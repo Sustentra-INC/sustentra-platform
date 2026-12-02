@@ -401,7 +401,9 @@ DocRow  = {document_id, file_name, period_start, period_end, facility_id, facili
            placement_from,   // send this as a move's "from" to move this row
            value_family,     // "stationary" | "mobile" | "electricity" | null: the calculation this row's
                              // values feed (null when mixed or when none reads them)
-           flags: []}        // "unknown_line": it was moved to a line that no longer exists
+           flags: []}        // "unknown_line": it was moved to a line that no longer exists;
+                             // "placed_by_category": filed in its category's General by default (BE-15h);
+                             // "category_locked": its category is locked, so it is in unassigned (BE-15h)
 ```
 
 `CalculationLine = {key, scope, category, level2, level2_label, anchor_kind
@@ -442,7 +444,11 @@ key = document id) under `payload.placements`: `[{"from": <line key | "block:sum
 applied in order to the default placements, one placement at a time. Send the row's
 `placement_from` as `from`: a document filed under "Unassigned supporting evidence" because its
 line was deleted has `placement_from: "supporting:unassigned"`, and a move from that moves every
-placement shown there. A move whose `from` the document no longer has is ignored. A move to a line that does not exist files the document under
+placement shown there (BE-15h: also a document the system filed in its category's General by default,
+so a move saved before that change still applies). A move whose `from` the document no longer has is ignored.
+Default placement (BE-15h): a record goes to the deepest place known: its line; else its category's General
+(`<category>:general`, flag `placed_by_category`; General feeds no calculation, so no number changes); else, with no
+category, Unassigned supporting evidence. A locked category (BE-14) is never filed into: Unassigned, flag `category_locked`. A move to a line that does not exist files the document under
 "Unassigned supporting evidence" with the flag `unknown_line`. Placements are written only by the
 Evidence actions below (a PUT of the item keeps the stored `placements`); the PUT replaces every other key
 of the payload, so **read the item and keep the keys you do not change** (`facilityId`, `disposition`,

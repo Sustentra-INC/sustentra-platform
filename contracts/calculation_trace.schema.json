@@ -297,6 +297,13 @@
             "contractual"
           ],
           "description": "Steam and heat emission factor options: physical counts in location- and market-based; contractual (a certificate, a green tariff) in market-based only."
+        },
+        "code": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why an option is unavailable, as a code: no_factor_in_source (an emission factor source has no factor for the line's fuel, gas or unit). Left out where null."
         }
       }
     },

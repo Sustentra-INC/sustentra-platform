@@ -10,6 +10,7 @@ import { AssignTaskProvider } from "../../tasks/AssignTaskContext";
 import { engagementConfig } from "../fixtures/engagementConfig";
 import type { EvidenceItem } from "../types";
 import { applyDocumentView, decisionFromEdit } from "../utils/documentView";
+import { choose } from "./dropdown";
 
 afterEach(cleanup);
 
@@ -75,7 +76,7 @@ describe("a type to check on the Evidence row", () => {
   it("changing the type also clears it", () => {
     const { container } = render(<Harness />);
     open(container);
-    fireEvent.change(screen.getByLabelText("Set document type"), { target: { value: "Refrigerant service record" } });
+    choose(screen.getByLabelText("Set document type"), "Refrigerant service record");
     expect(screen.queryByTestId("ai-type-note")).toBeNull();
   });
 

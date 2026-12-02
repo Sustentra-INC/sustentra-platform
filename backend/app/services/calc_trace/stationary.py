@@ -24,14 +24,16 @@ from typing import Any
 
 from backend.app.domain import fuel_units
 from backend.app.reference.emission_factor_loader import (
-    EPA_UNIT_TO_CANONICAL, EmissionFactorNotFoundError, default_emission_factor_reference,
+    DEFAULT_SOURCE_ID, EPA_UNIT_TO_CANONICAL, EmissionFactorNotFoundError, default_emission_factor_reference,
+    emission_factor_source, fuel_key,
 )
+from backend.app.services import ef_source as sources
 from backend.app.services import emissions_calculator as calc
 from backend.app.services.calc_trace import ops
 from backend.app.services.calc_trace._common import HUB, option_id
 from backend.app.services.calc_trace._line import GAS_LABEL, _groups, normalise_unit, reference_source
 from backend.app.services.calc_trace.model import (
-    Choice, ChoiceOption, Column, LineTrace, Operand, Operation, Side, SourceRef, Term, TraceInput,
+    Blocking, Choice, ChoiceOption, Column, LineTrace, Operand, Operation, Side, SourceRef, Term, TraceInput,
 )
 
 EQ1, EQ2, EQ3 = "eq_1", "eq_2", "eq_3"  # option_id("Eq. 1"): the ids the default working has always had
@@ -74,14 +76,33 @@ def site_decided(records: Mapping[str, Mapping[str, Any]] | None) -> list[str]:
     return out
 
 
+def _row_of(fuel: str, context: dict[str, Any]) -> dict[str, Any]:
+    """The line's fuel row in the emission factor source the line is calculated on (BE-11e): the default's by the EPA
+    name as always, another source's by the fuel key."""
+
+    source = str((context.get("ef_source") or {}).get("effective") or DEFAULT_SOURCE_ID)
+    if source == DEFAULT_SOURCE_ID:
+        return default_emission_factor_reference().stationary_fuel(fuel)
+    return emission_factor_source(source).stationary_fuel_by_key(fuel_key(fuel))
+
+
+def _reference_cite(row: dict[str, Any], context: dict[str, Any]) -> str:
+    source = str((context.get("ef_source") or {}).get("effective") or DEFAULT_SOURCE_ID)
+    ref = default_emission_factor_reference() if source == DEFAULT_SOURCE_ID else emission_factor_source(source)
+    return ref.cite(row)
+
+
 def _shape(line: dict[str, Any], context: dict[str, Any]) -> Shape | None:
     fuel = context.get("fuel")
     if not isinstance(fuel, str) or not line["step3"]["gases"]:
         return None
     to_unit = normalise_unit(str(line["step2"]["to_unit"]))
+    if (context.get("ef_source") or {}).get("hhv") is not None and to_unit == "MMBtu":
+        # Eq. 2 on a decided heat content (a source with no per-unit factor): the fuel is still measured in Step 1's unit
+        to_unit = normalise_unit(str(line["step2"]["from_unit"]))
     try:
         dimension = fuel_units.dimension_of(to_unit)
-        row: dict[str, Any] | None = default_emission_factor_reference().stationary_fuel(fuel)
+        row: dict[str, Any] | None = _row_of(fuel, context)
     except (fuel_units.UnitError, EmissionFactorNotFoundError):
         dimension, row = None, None
     return Shape(fuel, to_unit, dimension in (fuel_units.MASS, fuel_units.LIQUID_VOLUME, fuel_units.GAS_VOLUME),
@@ -124,7 +145,31 @@ def _available(option: str, gas: str, shape: Shape | None) -> tuple[bool, str | 
     return True, None, needs
 
 
-def _choices(line: dict[str, Any], shape: Shape | None) -> list[Choice]:
+def source_choice(context: dict[str, Any], to_unit: str | None) -> Choice | None:
+    """The line's emission factor source (BE-11e), modelled on steam's ``ef_option``: one option per loaded source,
+    each with whether it has a factor for every gas of the line's fuel in the line's unit (``code``
+    ``no_factor_in_source`` and why when it has not). ``chosen`` is the scope's source, by default; a reviewer's pick
+    is read into the line before its figures are built (``recalculation_lines``) and marked here by
+    ``decisions``."""
+
+    info = context.get("ef_source")
+    fuel = context.get("fuel")
+    if not info or not isinstance(fuel, str):
+        return None
+    unit = str(to_unit or info.get("unit") or "MMBtu")
+    options = []
+    for source_id in sources.SOURCE_IDS:
+        found = sources.availability(source_id, fuel, unit, hhv=info.get("hhv"))
+        options.append(ChoiceOption(
+            source_id, sources.label_of(source_id), available=found.available,
+            why_unavailable=None if found.available else found.why, code=None if found.available else sources.reason_of(found.missing),
+            citation=SourceRef("reference", dataset=sources.label_of(source_id),
+                               edition=sources.SHORT_EDITION.get(source_id), citation=sources.edition_of(source_id))))
+    # ``Choice.company`` (the database the company's workbook names) is left empty: the company column is BE-11c.
+    return Choice(sources.CHOICE_ID, "Emission factor source", options, chosen=str(info["default"]))
+
+
+def _choices(line: dict[str, Any], shape: Shape | None, context: dict[str, Any] | None = None) -> list[Choice]:
     method = line["method"]
     route = method["route"]
     out = [Choice("method", "Calculation method", [ChoiceOption("epa_hub_per_unit_factor", route, citation=HUB)],
@@ -135,10 +180,13 @@ def _choices(line: dict[str, Any], shape: Shape | None) -> list[Choice]:
         if chosen not in {o.id for o in options}:  # an equation this module does not know: only what was used
             options = [ChoiceOption(chosen, equation, equation=equation, citation=HUB)]
         out.append(Choice(f"equation:{gas}", f"{gas} equation", options, chosen=chosen))
+    picker = source_choice(context or {}, shape.to_unit if shape is not None else None)
+    if picker is not None:
+        out.append(picker)
     return out
 
 
-def _inputs(line: dict[str, Any], shape: Shape | None) -> dict[str, TraceInput]:
+def _inputs(line: dict[str, Any], shape: Shape | None, context: dict[str, Any] | None = None) -> dict[str, TraceInput]:
     if shape is None or not shape.single_run or not shape.physical:
         return {}
     out: dict[str, TraceInput] = {}
@@ -150,7 +198,7 @@ def _inputs(line: dict[str, Any], shape: Shape | None) -> dict[str, TraceInput]:
             recomputed=Side(None, f"MMBtu/{shape.to_unit}", "awaiting_review"),
             source_hint="fuel supplier's certificate of analysis")
         keys = {"CO2": "co2_kg_per_mmbtu", "CH4": "ch4_g_per_mmbtu", "N2O": "n2o_g_per_mmbtu"}
-        cite = default_emission_factor_reference().cite(row)
+        cite = _reference_cite(row, context or {})
         for gas in line["method"]["equations"]:
             if gas in keys and keys[gas] in per_energy:
                 out[f"ef2.{gas}"] = TraceInput(
@@ -172,13 +220,40 @@ def _inputs(line: dict[str, Any], shape: Shape | None) -> dict[str, TraceInput]:
     return out
 
 
+def _heat_content_input(trace: LineTrace, issue: dict[str, Any], context: dict[str, Any]) -> None:
+    """A line blocked for want of an energy basis (or for an implausible heat content) keeps its ``hhv`` input, so the
+    reviewer can enter, correct or clear it on the line (the existing decision route). The entered value is not
+    shown as the automatic one: the hint says what was entered and what is expected."""
+
+    unit = str(issue["unit"])
+    expected = issue.get("expected_range")
+    hint = (f"Expected {expected[0]:g} to {expected[1]:g} MMBtu per {unit}." if expected else
+            f"Enter it in MMBtu per {unit}.")
+    if issue.get("reason") == "hhv_implausible" and issue.get("entered") is not None:
+        hint = f"The heat content entered ({issue['entered']:g}) is implausible. {hint}"
+    trace.inputs["hhv"] = TraceInput(
+        "hhv", "Site heat content (HHV)", "reviewer_entered", symbol="HHV", required_for=[EQ2],
+        recomputed=Side(None, f"MMBtu/{unit}", "awaiting_review"), source_hint=hint)
+
+
 def build(line: dict[str, Any], context: dict[str, Any] | None = None) -> LineTrace | None:
     from backend.app.services.calc_trace import _line
 
     context = context or {}
     shape = _shape(line, context)
-    return _line.build("stationary", line, choices=_choices(line, shape),
-                       context={**context, "inputs": {**_inputs(line, shape), **context.get("inputs", {})}})
+    trace = _line.build("stationary", line, choices=_choices(line, shape, context),
+                        context={**context, "inputs": {**_inputs(line, shape, context), **context.get("inputs", {})}})
+    issue = (context.get("ef_source") or {}).get("issue")
+    if trace is not None and trace.state == "blocked" and issue:  # no factor in the source: say so, never fall back
+        # the generic "no accepted activity data" reason is not why this line is blocked; any other stays
+        trace.blocking = [b for b in trace.blocking if b.input_id != "activity.total"] + [
+            Blocking(sources.CHOICE_ID, str(issue["message"]))]
+    if trace is not None and trace.state == "blocked" and issue and issue.get("missing") in ("unit", "hhv"):
+        _heat_content_input(trace, issue, context)
+    flag = (context.get("ef_source") or {}).get("flag")
+    if trace is not None and flag:  # the scope's source is no confirmed Methodology decision (not shown as one)
+        trace.flags = sorted({*trace.flags, str(flag)})
+    return trace
 
 
 # --- the working of a chosen equation --------------------------------------------------------------------------
@@ -237,7 +312,7 @@ def check_site(input_id: str, number: float, trace: LineTrace, context: dict[str
     item = trace.inputs.get(input_id)
     unit = normalise_unit(str(item.recomputed.unit)) if item is not None and item.recomputed else ""
     try:
-        row = default_emission_factor_reference().stationary_fuel(str(fuel))
+        row = _row_of(str(fuel), context or {})  # the line's own source's row (BE-11e)
     except EmissionFactorNotFoundError:
         row = {}
     unchecked = ("Not applied: No reference heat content for this fuel to check against; enter it with a source note."
@@ -349,6 +424,9 @@ def _calculator_mass(context: dict[str, Any] | None, gas: str, option: str, conv
         item = calc.StationaryFuel(fuel, measure, heat_content=calc.Measure(site["hhv"], f"MMBtu per {unit}"))
     else:
         item = calc.StationaryFuel(fuel, measure, carbon_content=calc.Measure(site["cc"], calc.PERCENT_BY_MASS))
+    effective = str(((context or {}).get("ef_source") or {}).get("effective") or DEFAULT_SOURCE_ID)
+    if effective != DEFAULT_SOURCE_ID:  # the cross-check reads the same source the line was worked on
+        item.source, item.source_id = emission_factor_source(effective), effective
     result = calc.stationary_combustion([item]).lines[0]
     value = result.biogenic_co2_t if gas == "CO2" and result.biogenic_co2_t else result.mass_t[gas]
     if not math.isfinite(value):

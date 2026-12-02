@@ -125,9 +125,9 @@ describe("Engagement setup: client contacts", () => {
     expect(screen.queryByText("Only the first contact is saved for now.")).toBeNull();
   });
 
-  it("shows the live-mode note", () => {
+  it("has no 'first contact only' note in live mode: every contact is saved", () => {
     setup(engagementConfig, true);
-    expect(screen.getByText("Only the first contact is saved for now.")).toBeInTheDocument();
+    expect(screen.queryByText("Only the first contact is saved for now.")).toBeNull();
   });
 
   it("reads an engagement that has only clientContact as one contact", () => {

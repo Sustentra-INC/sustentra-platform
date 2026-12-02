@@ -8,6 +8,7 @@ import { mapBackendCandidateToExtractedField, type BackendExtractionCandidateLik
 import { reviewValuesFromFields } from "../adapters/reviewValueAdapter";
 import { fieldsFromExtraction, type BackendReviewDecision } from "../api/s1Backend";
 import { ExtractionReview } from "../components/ExtractionReview";
+import { demoAcceptAllServer } from "./demoAcceptAllServer";
 import { engagementConfig } from "../fixtures/engagementConfig";
 import type { EvidenceItem } from "../types";
 import type { ReviewValue } from "../types/review";
@@ -47,6 +48,7 @@ function Harness(props: {
   onPersistAccept?: (v: ReviewValue) => Promise<void>;
   onPersistCorrect?: (v: ReviewValue, next: { value: string; unit: string }) => Promise<void>;
   onState?: (values: ReviewValue[]) => void;
+  acceptAll?: ReturnType<typeof demoAcceptAllServer>["api"];
 }) {
   const [values, setValues] = useState(props.initial);
   props.onState?.(values);
@@ -62,6 +64,7 @@ function Harness(props: {
       onPersistReject={props.onPersistReject}
       onPersistAccept={props.onPersistAccept}
       onPersistCorrect={props.onPersistCorrect}
+      acceptAll={props.acceptAll}
     />
   );
 }
@@ -236,58 +239,58 @@ describe("Reject on a value card", () => {
 });
 
 describe("Accept all and values with a warning", () => {
-  function render3(candidates: BackendExtractionCandidateLike[]) {
-    const onPersistAccept = vi.fn(() => Promise.resolve());
-    render(<Harness initial={valuesOf(candidates)} onPersistAccept={onPersistAccept} />);
-    return onPersistAccept;
+  // The counts and reasons come from the accept-all preview; the demo backend answers it here as staging does.
+  function render3(initial: ReviewValue[]) {
+    let latest = initial;
+    const server = demoAcceptAllServer(() => latest);
+    render(<Harness initial={initial} acceptAll={server.api} onState={(v) => (latest = v)} />);
+    return server;
   }
 
   it("leaves out a value with a warning, counts the rest, and says why", async () => {
-    const onPersistAccept = render3([
-      candidate("account_number", "5521-8890"),
-      candidate("supplier_name", "Meridian"),
-      candidate("meter_number", "M-1", ["unit_ambiguous"]),
-      candidate("statement_date", "2025-02-01", ["estimated_read"]),
-    ]);
-    // W-11: "Accept all (N)" confirms first; the held-back values are one count, the warning reason beside it.
-    expect(screen.getByRole("button", { name: "Accept all (2)" })).toBeInTheDocument();
+    const server = render3(
+      valuesOf([
+        candidate("account_number", "5521-8890"),
+        candidate("supplier_name", "Meridian"),
+        candidate("meter_number", "M-1", ["unit_ambiguous"]),
+        candidate("statement_date", "2025-02-01", ["estimated_read"]),
+      ])
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Accept all (2)" }));
     expect(screen.getByRole("button", { name: "2 values need a look first" })).toBeInTheDocument();
-    expect(screen.getByText("2 with a warning need individual review: unit unclear, estimated reading")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Accept all (2)" }));
+    expect(screen.getByText("Left for you: 2 with a warning (unit unclear, estimated reading).")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Accept 2 values" }));
-    await waitFor(() => expect(onPersistAccept).toHaveBeenCalledTimes(2));
-    expect(screen.getByRole("button", { name: /^2\s*To review/ })).toBeInTheDocument();
+    await waitFor(() => expect(server.posts).toEqual([2]));
+    expect(await screen.findByRole("button", { name: /^2\s*To review/ })).toBeInTheDocument();
   });
 
-  it("does not hold back a flag that only informs, but holds back one it does not know", () => {
-    render3([
-      candidate("account_number", "5521-8890", ["unit_converted"]),
-      candidate("supplier_name", "Meridian", ["biofuel_blend"]),
-      candidate("meter_number", "M-1", ["a_flag_added_later"]),
-    ]);
-    expect(screen.getByRole("button", { name: "Accept all (2)" })).toBeInTheDocument();
-    expect(screen.getByText("1 with a warning need individual review: flagged by the reading")).toBeInTheDocument();
+  it("does not hold back a flag that only informs, but holds back one it does not know", async () => {
+    render3(
+      valuesOf([
+        candidate("account_number", "5521-8890", ["unit_converted"]),
+        candidate("supplier_name", "Meridian", ["biofuel_blend"]),
+        candidate("meter_number", "M-1", ["a_flag_added_later"]),
+      ])
+    );
+    expect(await screen.findByRole("button", { name: "Accept all (2)" })).toBeInTheDocument();
+    expect(screen.getByText("Left for you: 1 with a warning (flagged by the reading).")).toBeInTheDocument();
   });
 
-  it("counts Sustentra's AI readings and warnings as one, names the warning, and offers nothing when all are held back", () => {
-    render3([
-      candidate("account_number", "5521-8890", ["ai_suggested"]),
-      candidate("meter_number", "M-1", ["unit_missing"]),
-    ]);
+  it("names Sustentra's AI readings and warnings among what is left, and offers nothing when all are held back", async () => {
+    render3(valuesOf([candidate("account_number", "5521-8890", ["ai_suggested"]), candidate("meter_number", "M-1", ["unit_missing"])]));
+    expect(await screen.findByRole("button", { name: "2 values need a look first" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Accept all/ })).toBeNull();
-    // W-11: one count for every value that needs a look first; the warning still says why.
-    expect(screen.getByRole("button", { name: "2 values need a look first" })).toBeInTheDocument();
-    expect(screen.getByText("1 with a warning need individual review: unit missing")).toBeInTheDocument();
+    expect(screen.getByText("Left for you: 1 suggested by Sustentra's AI, 1 with a warning (unit missing).")).toBeInTheDocument();
   });
 
   it("never sweeps up a rejected value", async () => {
     const rejected = valuesOf([candidate("supplier_name", "Meridian"), candidate("meter_number", "M-1"), candidate("account_number", "A-1")]);
     rejected[0] = { ...rejected[0], reviewState: "rejected" };
-    const onPersistAccept = vi.fn(() => Promise.resolve());
-    render(<Harness initial={rejected} onPersistAccept={onPersistAccept} />);
-    fireEvent.click(screen.getByRole("button", { name: "Accept all (2)" }));
+    const server = render3(rejected);
+    fireEvent.click(await screen.findByRole("button", { name: "Accept all (2)" }));
     fireEvent.click(screen.getByRole("button", { name: "Accept 2 values" }));
-    await waitFor(() => expect(onPersistAccept).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(server.posts).toEqual([2]));
+    expect(await screen.findByRole("button", { name: /^2\s*Accepted/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /^1\s*Rejected/ })).toBeInTheDocument();
   });
 });

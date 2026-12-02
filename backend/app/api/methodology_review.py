@@ -59,7 +59,7 @@ from backend.app.core.auth import CurrentUser
 from backend.app.core.config import Settings, get_settings
 from backend.app.core.db import get_db_session, get_sessionmaker_dependency, set_tenant
 from backend.app.core.s1_scope import S1Scope, scoped
-from backend.app.services import ai_usage, engagement_service
+from backend.app.services import ai_usage, ef_source, engagement_service
 from backend.app.services import document_parts as dp
 from backend.app.services import methodology_explanation as explanation
 from backend.app.services import methodology_prefill as prefill
@@ -411,6 +411,8 @@ async def get_methodology_review(
         "catalog": catalog,
         "groups": [{"group": g, "label": label} for g, label in rules.GROUPS],
         "row_groups": list(rules.ROW_GROUPS),
+        # BE-11e: the emission factor source each scope calculates with, and why it is the default when it is
+        "ef_sources": ef_source.choice_from_records(stored),
         "ai": await ai_status(db, engagement, user),
     }
 

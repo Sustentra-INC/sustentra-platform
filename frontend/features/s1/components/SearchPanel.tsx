@@ -212,13 +212,14 @@ export function SearchPanel({
           {facility ? (
             <span className="s1-searchpanel__chip">
               <span className="s1-searchpanel__chip-name">{facility.name}</span>
-              <button type="button" aria-label={`Remove ${facility.name}`} onMouseDown={(e) => e.preventDefault()} onClick={clearFacility}>
+              <button type="button" className="s1-chip__remove" aria-label={`Remove ${facility.name}`} onMouseDown={(e) => e.preventDefault()} onClick={clearFacility}>
                 <IconClose size={12} aria-hidden />
               </button>
             </span>
           ) : null}
           <input
             ref={input}
+            className="s1-input s1-input--bare"
             type="text"
             role="combobox"
             aria-label={facility ? `Search ${facility.name} documents` : "Search"}

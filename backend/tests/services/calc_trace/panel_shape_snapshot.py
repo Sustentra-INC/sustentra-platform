@@ -47,7 +47,7 @@ def _scenarios() -> dict[str, Any]:
 
 
 NEW_BLOCKS = ("results.gas.", "results.gas_total")
-NEW_KEYS = {"depends_on", "display_unit", "display_name"}
+NEW_KEYS = {"depends_on", "display_unit", "display_name", "ef_source"}  # "ef_source": a stationary line's source (BE-11e)
 
 
 # BE-11k: a Step 1 row says whether it is negative, has no date or crosses the period. Left at its usual value the row
@@ -71,8 +71,10 @@ def without_new(value: Any) -> Any:
             out[k] = without_new(v)
         return out
     if isinstance(value, list):
-        return [without_new(v) for v in value if not (isinstance(v, dict) and str(v.get("id", "")).startswith(
-            NEW_BLOCKS) and "columns" in v)]
+        return [without_new(v) for v in value if v not in ("ef_source_unconfirmed", "ef_source_ambiguous")
+                and not (isinstance(v, dict) and str(v.get("id", "")).startswith(
+            NEW_BLOCKS) and "columns" in v) and not (isinstance(v, dict) and v.get("id") == "ef_source"
+                                                     and "options" in v)]  # the line's source choice (BE-11e)
     return value
 
 

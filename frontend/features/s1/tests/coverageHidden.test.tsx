@@ -15,6 +15,7 @@ import { seedAsks } from "../fixtures/requests/seedAsks";
 import { coverageRules } from "../fixtures/verification/coverageRules";
 import { verificationLines } from "../fixtures/verification/resultsDataset";
 import type { DashboardFigures } from "../utils/engagementActivity";
+import { demoTreeApi } from "./demoRequestTree";
 
 const FIGURES: DashboardFigures = {
   documents: 152,
@@ -41,6 +42,7 @@ describe("coverage checks are hidden (SHOW_COVERAGE is false)", () => {
   it("shows only the requests on Requests, with every raised request still listed", () => {
     render(
       <EvidenceRequests
+        treeApi={demoTreeApi(() => ({ asks: seedAsks })).api}
         engagement={engagementConfig}
         asks={seedAsks}
         coverage={{ rules: coverageRules }}

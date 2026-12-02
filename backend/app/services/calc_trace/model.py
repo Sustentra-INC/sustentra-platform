@@ -137,6 +137,9 @@ class ChoiceOption:
     # steam and heat emission factor options: "physical" (counts in location- and market-based) or "contractual" (a
     # certificate or green tariff: market-based only)
     basis: str | None = None
+    # why an option is unavailable, as a code: ``no_factor_in_source`` (an emission factor source has no factor for the
+    # line's fuel, gas or unit). Left out where None.
+    code: str | None = None
 
 
 @dataclass

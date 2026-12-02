@@ -285,9 +285,7 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
             >
               Natural gas consumption is present for every reporting month · Natural gas consumed
             </div>
-            <div
-              class="s1-cr-rule__prov"
-            >
+            <div>
               <span
                 class="s1-prov s1-prov--system"
                 data-provenance="system"
@@ -485,9 +483,7 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
             >
               Scope 2 electricity is present on both a location and a market basis · Electricity consumed (location-based) · Electricity consumed (market-based)
             </div>
-            <div
-              class="s1-cr-rule__prov"
-            >
+            <div>
               <span
                 class="s1-prov s1-prov--system"
                 data-provenance="system"
@@ -685,9 +681,7 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
             >
               Mobile combustion fuel is present for the fleet · Gasoline purchased · mobile combustion
             </div>
-            <div
-              class="s1-cr-rule__prov"
-            >
+            <div>
               <span
                 class="s1-prov s1-prov--system"
                 data-provenance="system"
@@ -897,7 +891,7 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
               <span
                 class="s1-cr-checkfilter__n"
               >
-                1
+                0
               </span>
               awaiting client
             </button>
@@ -913,7 +907,7 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
               <span
                 class="s1-cr-checkfilter__n"
               >
-                0
+                1
               </span>
               awaiting your review
             </button>
@@ -1166,6 +1160,71 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
                   style="--reqtree-depth: 0;"
                 >
                   <button
+                    aria-expanded="false"
+                    class="s1-reqtree-toggle"
+                    type="button"
+                  >
+                    <svg
+                      aria-hidden="true"
+                      class="s1-et-caret"
+                      fill="none"
+                      height="14"
+                      stroke="currentColor"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      stroke-width="2.2"
+                      viewBox="0 0 24 24"
+                      width="14"
+                    >
+                      <path
+                        d="M9 6l6 6-6 6"
+                      />
+                    </svg>
+                    <span
+                      class="s1-reqtree-name s1-reqtree-name--strong"
+                    >
+                      Uncategorised
+                    </span>
+                  </button>
+                  <span
+                    class="s1-muted s1-reqtree-count"
+                  >
+                    · 
+                    0 open
+                  </span>
+                </span>
+              </td>
+              <td
+                class="s1-reqtree-actions"
+              />
+            </tr>
+            <tr
+              class="s1-reqtree-heading"
+            >
+              <td />
+              <td
+                colspan="5"
+              >
+                <span
+                  class="s1-reqtree-label"
+                  style="--reqtree-depth: 0;"
+                >
+                  Scope 1
+                </span>
+              </td>
+            </tr>
+            <tr
+              class="s1-reqtree-group"
+            >
+              <td />
+              <td
+                colspan="4"
+              >
+                <span
+                  class="s1-reqtree-label"
+                  style="--reqtree-depth: 0;"
+                >
+                  <button
                     aria-expanded="true"
                     class="s1-reqtree-toggle"
                     type="button"
@@ -1189,20 +1248,136 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
                     <span
                       class="s1-reqtree-name s1-reqtree-name--strong"
                     >
-                      Unassigned
+                      Stationary combustion
                     </span>
                   </button>
                   <span
                     class="s1-muted s1-reqtree-count"
                   >
                     · 
-                    2 open
+                    1 open
                   </span>
                 </span>
               </td>
               <td
                 class="s1-reqtree-actions"
-              />
+              >
+                <div
+                  class="s1-menu"
+                >
+                  <button
+                    aria-expanded="false"
+                    aria-haspopup="menu"
+                    aria-label="Actions for Stationary combustion"
+                    class="s1-button s1-button--icon"
+                    type="button"
+                  >
+                    <svg
+                      aria-hidden="true"
+                      fill="currentColor"
+                      height="18"
+                      viewBox="0 0 24 24"
+                      width="18"
+                    >
+                      <circle
+                        cx="5.5"
+                        cy="12"
+                        r="1.7"
+                      />
+                      <circle
+                        cx="12"
+                        cy="12"
+                        r="1.7"
+                      />
+                      <circle
+                        cx="18.5"
+                        cy="12"
+                        r="1.7"
+                      />
+                    </svg>
+                  </button>
+                </div>
+              </td>
+            </tr>
+            <tr
+              class="s1-reqtree-group"
+            >
+              <td />
+              <td
+                colspan="4"
+              >
+                <span
+                  class="s1-reqtree-label"
+                  style="--reqtree-depth: 1;"
+                >
+                  <button
+                    aria-expanded="true"
+                    class="s1-reqtree-toggle"
+                    type="button"
+                  >
+                    <svg
+                      aria-hidden="true"
+                      class="s1-et-caret"
+                      fill="none"
+                      height="14"
+                      stroke="currentColor"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      stroke-width="2.2"
+                      viewBox="0 0 24 24"
+                      width="14"
+                    >
+                      <path
+                        d="M9 6l6 6-6 6"
+                      />
+                    </svg>
+                    <span
+                      class="s1-reqtree-name"
+                    >
+                      Natural gas
+                    </span>
+                  </button>
+                </span>
+              </td>
+              <td
+                class="s1-reqtree-actions"
+              >
+                <div
+                  class="s1-menu"
+                >
+                  <button
+                    aria-expanded="false"
+                    aria-haspopup="menu"
+                    aria-label="Actions for Natural gas"
+                    class="s1-button s1-button--icon"
+                    type="button"
+                  >
+                    <svg
+                      aria-hidden="true"
+                      fill="currentColor"
+                      height="18"
+                      viewBox="0 0 24 24"
+                      width="18"
+                    >
+                      <circle
+                        cx="5.5"
+                        cy="12"
+                        r="1.7"
+                      />
+                      <circle
+                        cx="12"
+                        cy="12"
+                        r="1.7"
+                      />
+                      <circle
+                        cx="18.5"
+                        cy="12"
+                        r="1.7"
+                      />
+                    </svg>
+                  </button>
+                </div>
+              </td>
             </tr>
             <tr
               class="s1-req-row s1-req-row--not_yet_sent"
@@ -1258,7 +1433,7 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
               <td>
                 <div
                   class="s1-reqtree-label"
-                  style="--reqtree-depth: 1;"
+                  style="--reqtree-depth: 2;"
                 >
                   <div
                     class="s1-reqtree-request"
@@ -1359,6 +1534,582 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
               </td>
             </tr>
             <tr
+              class="s1-reqtree-group"
+            >
+              <td />
+              <td
+                colspan="4"
+              >
+                <span
+                  class="s1-reqtree-label"
+                  style="--reqtree-depth: 1;"
+                >
+                  <button
+                    aria-expanded="false"
+                    class="s1-reqtree-toggle"
+                    type="button"
+                  >
+                    <svg
+                      aria-hidden="true"
+                      class="s1-et-caret"
+                      fill="none"
+                      height="14"
+                      stroke="currentColor"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      stroke-width="2.2"
+                      viewBox="0 0 24 24"
+                      width="14"
+                    >
+                      <path
+                        d="M9 6l6 6-6 6"
+                      />
+                    </svg>
+                    <span
+                      class="s1-reqtree-name"
+                    >
+                      Propane
+                    </span>
+                  </button>
+                </span>
+              </td>
+              <td
+                class="s1-reqtree-actions"
+              >
+                <div
+                  class="s1-menu"
+                >
+                  <button
+                    aria-expanded="false"
+                    aria-haspopup="menu"
+                    aria-label="Actions for Propane"
+                    class="s1-button s1-button--icon"
+                    type="button"
+                  >
+                    <svg
+                      aria-hidden="true"
+                      fill="currentColor"
+                      height="18"
+                      viewBox="0 0 24 24"
+                      width="18"
+                    >
+                      <circle
+                        cx="5.5"
+                        cy="12"
+                        r="1.7"
+                      />
+                      <circle
+                        cx="12"
+                        cy="12"
+                        r="1.7"
+                      />
+                      <circle
+                        cx="18.5"
+                        cy="12"
+                        r="1.7"
+                      />
+                    </svg>
+                  </button>
+                </div>
+              </td>
+            </tr>
+            <tr
+              class="s1-reqtree-group"
+            >
+              <td />
+              <td
+                colspan="4"
+              >
+                <span
+                  class="s1-reqtree-label"
+                  style="--reqtree-depth: 1;"
+                >
+                  <button
+                    aria-expanded="false"
+                    class="s1-reqtree-toggle"
+                    type="button"
+                  >
+                    <svg
+                      aria-hidden="true"
+                      class="s1-et-caret"
+                      fill="none"
+                      height="14"
+                      stroke="currentColor"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      stroke-width="2.2"
+                      viewBox="0 0 24 24"
+                      width="14"
+                    >
+                      <path
+                        d="M9 6l6 6-6 6"
+                      />
+                    </svg>
+                    <span
+                      class="s1-reqtree-name"
+                    >
+                      General
+                    </span>
+                  </button>
+                </span>
+              </td>
+              <td
+                class="s1-reqtree-actions"
+              />
+            </tr>
+            <tr
+              class="s1-reqtree-group"
+            >
+              <td />
+              <td
+                colspan="4"
+              >
+                <span
+                  class="s1-reqtree-label"
+                  style="--reqtree-depth: 0;"
+                >
+                  <button
+                    aria-expanded="false"
+                    class="s1-reqtree-toggle"
+                    type="button"
+                  >
+                    <svg
+                      aria-hidden="true"
+                      class="s1-et-caret"
+                      fill="none"
+                      height="14"
+                      stroke="currentColor"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      stroke-width="2.2"
+                      viewBox="0 0 24 24"
+                      width="14"
+                    >
+                      <path
+                        d="M9 6l6 6-6 6"
+                      />
+                    </svg>
+                    <span
+                      class="s1-reqtree-name s1-reqtree-name--strong"
+                    >
+                      Mobile combustion
+                    </span>
+                  </button>
+                  <span
+                    class="s1-muted s1-reqtree-count"
+                  >
+                    · 
+                    0 open
+                  </span>
+                </span>
+              </td>
+              <td
+                class="s1-reqtree-actions"
+              >
+                <div
+                  class="s1-menu"
+                >
+                  <button
+                    aria-expanded="false"
+                    aria-haspopup="menu"
+                    aria-label="Actions for Mobile combustion"
+                    class="s1-button s1-button--icon"
+                    type="button"
+                  >
+                    <svg
+                      aria-hidden="true"
+                      fill="currentColor"
+                      height="18"
+                      viewBox="0 0 24 24"
+                      width="18"
+                    >
+                      <circle
+                        cx="5.5"
+                        cy="12"
+                        r="1.7"
+                      />
+                      <circle
+                        cx="12"
+                        cy="12"
+                        r="1.7"
+                      />
+                      <circle
+                        cx="18.5"
+                        cy="12"
+                        r="1.7"
+                      />
+                    </svg>
+                  </button>
+                </div>
+              </td>
+            </tr>
+            <tr
+              class="s1-reqtree-group"
+            >
+              <td />
+              <td
+                colspan="4"
+              >
+                <span
+                  class="s1-reqtree-label"
+                  style="--reqtree-depth: 0;"
+                >
+                  <button
+                    aria-expanded="false"
+                    class="s1-reqtree-toggle"
+                    type="button"
+                  >
+                    <svg
+                      aria-hidden="true"
+                      class="s1-et-caret"
+                      fill="none"
+                      height="14"
+                      stroke="currentColor"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      stroke-width="2.2"
+                      viewBox="0 0 24 24"
+                      width="14"
+                    >
+                      <path
+                        d="M9 6l6 6-6 6"
+                      />
+                    </svg>
+                    <span
+                      class="s1-reqtree-name s1-reqtree-name--strong"
+                    >
+                      Fugitive emissions
+                    </span>
+                  </button>
+                  <span
+                    class="s1-muted s1-reqtree-count"
+                  >
+                    · 
+                    0 open
+                  </span>
+                </span>
+              </td>
+              <td
+                class="s1-reqtree-actions"
+              >
+                <div
+                  class="s1-menu"
+                >
+                  <button
+                    aria-expanded="false"
+                    aria-haspopup="menu"
+                    aria-label="Actions for Fugitive emissions"
+                    class="s1-button s1-button--icon"
+                    type="button"
+                  >
+                    <svg
+                      aria-hidden="true"
+                      fill="currentColor"
+                      height="18"
+                      viewBox="0 0 24 24"
+                      width="18"
+                    >
+                      <circle
+                        cx="5.5"
+                        cy="12"
+                        r="1.7"
+                      />
+                      <circle
+                        cx="12"
+                        cy="12"
+                        r="1.7"
+                      />
+                      <circle
+                        cx="18.5"
+                        cy="12"
+                        r="1.7"
+                      />
+                    </svg>
+                  </button>
+                </div>
+              </td>
+            </tr>
+            <tr
+              class="s1-reqtree-group"
+            >
+              <td />
+              <td
+                colspan="4"
+              >
+                <span
+                  class="s1-reqtree-label"
+                  style="--reqtree-depth: 0;"
+                >
+                  <button
+                    aria-expanded="false"
+                    class="s1-reqtree-toggle"
+                    type="button"
+                  >
+                    <svg
+                      aria-hidden="true"
+                      class="s1-et-caret"
+                      fill="none"
+                      height="14"
+                      stroke="currentColor"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      stroke-width="2.2"
+                      viewBox="0 0 24 24"
+                      width="14"
+                    >
+                      <path
+                        d="M9 6l6 6-6 6"
+                      />
+                    </svg>
+                    <span
+                      class="s1-reqtree-name s1-reqtree-name--strong"
+                    >
+                      Process emissions
+                    </span>
+                  </button>
+                  <span
+                    class="s1-muted s1-reqtree-count"
+                  >
+                    <svg
+                      aria-hidden="true"
+                      fill="none"
+                      height="14"
+                      viewBox="0 0 24 24"
+                      width="14"
+                    >
+                      <defs>
+                        <mask
+                          height="24"
+                          id="m_r_f_"
+                          maskUnits="userSpaceOnUse"
+                          width="24"
+                          x="0"
+                          y="0"
+                        >
+                          <rect
+                            fill="#fff"
+                            height="24"
+                            width="24"
+                          />
+                          <path
+                            d="M12 14.5v2.5"
+                            fill="none"
+                            stroke="#000"
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                            stroke-width="2.3"
+                          />
+                        </mask>
+                      </defs>
+                      <g
+                        mask="url(#m_r_f_)"
+                      >
+                        <path
+                          d="M7.5 10V8a4.5 4.5 0 0 1 9 0v2h-2.6V8a1.9 1.9 0 0 0-3.8 0v2z"
+                          fill="currentColor"
+                          fill-opacity=".38"
+                        />
+                        <rect
+                          fill="currentColor"
+                          height="11.5"
+                          rx="3"
+                          width="15"
+                          x="4.5"
+                          y="10"
+                        />
+                      </g>
+                    </svg>
+                     
+                    Not in scope for this engagement
+                  </span>
+                </span>
+              </td>
+              <td
+                class="s1-reqtree-actions"
+              />
+            </tr>
+            <tr
+              class="s1-reqtree-heading"
+            >
+              <td />
+              <td
+                colspan="5"
+              >
+                <span
+                  class="s1-reqtree-label"
+                  style="--reqtree-depth: 0;"
+                >
+                  Scope 2
+                </span>
+              </td>
+            </tr>
+            <tr
+              class="s1-reqtree-group"
+            >
+              <td />
+              <td
+                colspan="4"
+              >
+                <span
+                  class="s1-reqtree-label"
+                  style="--reqtree-depth: 0;"
+                >
+                  <button
+                    aria-expanded="true"
+                    class="s1-reqtree-toggle"
+                    type="button"
+                  >
+                    <svg
+                      aria-hidden="true"
+                      class="s1-et-caret"
+                      fill="none"
+                      height="14"
+                      stroke="currentColor"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      stroke-width="2.2"
+                      viewBox="0 0 24 24"
+                      width="14"
+                    >
+                      <path
+                        d="M9 6l6 6-6 6"
+                      />
+                    </svg>
+                    <span
+                      class="s1-reqtree-name s1-reqtree-name--strong"
+                    >
+                      Purchased energy
+                    </span>
+                  </button>
+                  <span
+                    class="s1-muted s1-reqtree-count"
+                  >
+                    · 
+                    1 open
+                  </span>
+                </span>
+              </td>
+              <td
+                class="s1-reqtree-actions"
+              >
+                <div
+                  class="s1-menu"
+                >
+                  <button
+                    aria-expanded="false"
+                    aria-haspopup="menu"
+                    aria-label="Actions for Purchased energy"
+                    class="s1-button s1-button--icon"
+                    type="button"
+                  >
+                    <svg
+                      aria-hidden="true"
+                      fill="currentColor"
+                      height="18"
+                      viewBox="0 0 24 24"
+                      width="18"
+                    >
+                      <circle
+                        cx="5.5"
+                        cy="12"
+                        r="1.7"
+                      />
+                      <circle
+                        cx="12"
+                        cy="12"
+                        r="1.7"
+                      />
+                      <circle
+                        cx="18.5"
+                        cy="12"
+                        r="1.7"
+                      />
+                    </svg>
+                  </button>
+                </div>
+              </td>
+            </tr>
+            <tr
+              class="s1-reqtree-group"
+            >
+              <td />
+              <td
+                colspan="4"
+              >
+                <span
+                  class="s1-reqtree-label"
+                  style="--reqtree-depth: 1;"
+                >
+                  <button
+                    aria-expanded="true"
+                    class="s1-reqtree-toggle"
+                    type="button"
+                  >
+                    <svg
+                      aria-hidden="true"
+                      class="s1-et-caret"
+                      fill="none"
+                      height="14"
+                      stroke="currentColor"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      stroke-width="2.2"
+                      viewBox="0 0 24 24"
+                      width="14"
+                    >
+                      <path
+                        d="M9 6l6 6-6 6"
+                      />
+                    </svg>
+                    <span
+                      class="s1-reqtree-name"
+                    >
+                      Electricity
+                    </span>
+                  </button>
+                </span>
+              </td>
+              <td
+                class="s1-reqtree-actions"
+              >
+                <div
+                  class="s1-menu"
+                >
+                  <button
+                    aria-expanded="false"
+                    aria-haspopup="menu"
+                    aria-label="Actions for Electricity"
+                    class="s1-button s1-button--icon"
+                    type="button"
+                  >
+                    <svg
+                      aria-hidden="true"
+                      fill="currentColor"
+                      height="18"
+                      viewBox="0 0 24 24"
+                      width="18"
+                    >
+                      <circle
+                        cx="5.5"
+                        cy="12"
+                        r="1.7"
+                      />
+                      <circle
+                        cx="12"
+                        cy="12"
+                        r="1.7"
+                      />
+                      <circle
+                        cx="18.5"
+                        cy="12"
+                        r="1.7"
+                      />
+                    </svg>
+                  </button>
+                </div>
+              </td>
+            </tr>
+            <tr
               class="s1-req-row s1-req-row--requested"
             >
               <td
@@ -1412,7 +2163,7 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
               <td>
                 <div
                   class="s1-reqtree-label"
-                  style="--reqtree-depth: 1;"
+                  style="--reqtree-depth: 2;"
                 >
                   <div
                     class="s1-reqtree-request"
@@ -1438,10 +2189,20 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
                         scan_0417.pdf
                       </button>
                        · M. Osei · Sep 14, 2025
+                       · 
+                      <span
+                        class="s1-reqtree-new"
+                      >
+                        <span
+                          aria-hidden="true"
+                          class="s1-cr-checkfilter__dot s1-cr-checkfilter__dot--progress"
+                        />
+                        New reply with file
+                      </span>
                       <span
                         class="s1-reqtree-inline"
                       >
-                         · Replies 1 · Sep 14, 2025
+                         · Replies 2 · 1 file · Sep 16, 2025
                       </span>
                     </span>
                   </div>
@@ -1452,10 +2213,10 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
                   class="s1-req-state"
                 >
                   <span
-                    class="s1-state s1-state--active s1-req-state__label"
+                    class="s1-state s1-state--open s1-req-state__label"
                     title="Request 1"
                   >
-                    Awaiting client
+                    Awaiting your review
                   </span>
                 </div>
               </td>
@@ -1463,14 +2224,14 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
                 class="s1-num s1-reqtree-c-replies"
               >
                 <span>
-                  1
+                  2 · 1 file
                 </span>
               </td>
               <td
                 class="s1-num s1-reqtree-c-last"
               >
                 <span>
-                  Sep 14, 2025
+                  Sep 16, 2025
                 </span>
               </td>
               <td
@@ -1483,6 +2244,317 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
                     aria-expanded="false"
                     aria-haspopup="menu"
                     aria-label="Actions for scan_0417.pdf"
+                    class="s1-button s1-button--icon"
+                    type="button"
+                  >
+                    <svg
+                      aria-hidden="true"
+                      fill="currentColor"
+                      height="18"
+                      viewBox="0 0 24 24"
+                      width="18"
+                    >
+                      <circle
+                        cx="5.5"
+                        cy="12"
+                        r="1.7"
+                      />
+                      <circle
+                        cx="12"
+                        cy="12"
+                        r="1.7"
+                      />
+                      <circle
+                        cx="18.5"
+                        cy="12"
+                        r="1.7"
+                      />
+                    </svg>
+                  </button>
+                </div>
+              </td>
+            </tr>
+            <tr
+              class="s1-reqtree-group"
+            >
+              <td />
+              <td
+                colspan="4"
+              >
+                <span
+                  class="s1-reqtree-label"
+                  style="--reqtree-depth: 1;"
+                >
+                  <button
+                    aria-expanded="false"
+                    class="s1-reqtree-toggle"
+                    type="button"
+                  >
+                    <svg
+                      aria-hidden="true"
+                      class="s1-et-caret"
+                      fill="none"
+                      height="14"
+                      stroke="currentColor"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      stroke-width="2.2"
+                      viewBox="0 0 24 24"
+                      width="14"
+                    >
+                      <path
+                        d="M9 6l6 6-6 6"
+                      />
+                    </svg>
+                    <span
+                      class="s1-reqtree-name"
+                    >
+                      Steam
+                    </span>
+                  </button>
+                </span>
+              </td>
+              <td
+                class="s1-reqtree-actions"
+              >
+                <div
+                  class="s1-menu"
+                >
+                  <button
+                    aria-expanded="false"
+                    aria-haspopup="menu"
+                    aria-label="Actions for Steam"
+                    class="s1-button s1-button--icon"
+                    type="button"
+                  >
+                    <svg
+                      aria-hidden="true"
+                      fill="currentColor"
+                      height="18"
+                      viewBox="0 0 24 24"
+                      width="18"
+                    >
+                      <circle
+                        cx="5.5"
+                        cy="12"
+                        r="1.7"
+                      />
+                      <circle
+                        cx="12"
+                        cy="12"
+                        r="1.7"
+                      />
+                      <circle
+                        cx="18.5"
+                        cy="12"
+                        r="1.7"
+                      />
+                    </svg>
+                  </button>
+                </div>
+              </td>
+            </tr>
+            <tr
+              class="s1-reqtree-group"
+            >
+              <td />
+              <td
+                colspan="4"
+              >
+                <span
+                  class="s1-reqtree-label"
+                  style="--reqtree-depth: 1;"
+                >
+                  <button
+                    aria-expanded="false"
+                    class="s1-reqtree-toggle"
+                    type="button"
+                  >
+                    <svg
+                      aria-hidden="true"
+                      class="s1-et-caret"
+                      fill="none"
+                      height="14"
+                      stroke="currentColor"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      stroke-width="2.2"
+                      viewBox="0 0 24 24"
+                      width="14"
+                    >
+                      <path
+                        d="M9 6l6 6-6 6"
+                      />
+                    </svg>
+                    <span
+                      class="s1-reqtree-name"
+                    >
+                      General
+                    </span>
+                  </button>
+                </span>
+              </td>
+              <td
+                class="s1-reqtree-actions"
+              />
+            </tr>
+            <tr
+              class="s1-reqtree-group"
+            >
+              <td />
+              <td
+                colspan="4"
+              >
+                <span
+                  class="s1-reqtree-label"
+                  style="--reqtree-depth: 0;"
+                >
+                  <button
+                    aria-expanded="false"
+                    class="s1-reqtree-toggle"
+                    type="button"
+                  >
+                    <svg
+                      aria-hidden="true"
+                      class="s1-et-caret"
+                      fill="none"
+                      height="14"
+                      stroke="currentColor"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      stroke-width="2.2"
+                      viewBox="0 0 24 24"
+                      width="14"
+                    >
+                      <path
+                        d="M9 6l6 6-6 6"
+                      />
+                    </svg>
+                    <span
+                      class="s1-reqtree-name s1-reqtree-name--strong"
+                    >
+                      Contractual instruments
+                    </span>
+                  </button>
+                  <span
+                    class="s1-muted s1-reqtree-count"
+                  >
+                    · 
+                    0 open
+                  </span>
+                </span>
+              </td>
+              <td
+                class="s1-reqtree-actions"
+              >
+                <div
+                  class="s1-menu"
+                >
+                  <button
+                    aria-expanded="false"
+                    aria-haspopup="menu"
+                    aria-label="Actions for Contractual instruments"
+                    class="s1-button s1-button--icon"
+                    type="button"
+                  >
+                    <svg
+                      aria-hidden="true"
+                      fill="currentColor"
+                      height="18"
+                      viewBox="0 0 24 24"
+                      width="18"
+                    >
+                      <circle
+                        cx="5.5"
+                        cy="12"
+                        r="1.7"
+                      />
+                      <circle
+                        cx="12"
+                        cy="12"
+                        r="1.7"
+                      />
+                      <circle
+                        cx="18.5"
+                        cy="12"
+                        r="1.7"
+                      />
+                    </svg>
+                  </button>
+                </div>
+              </td>
+            </tr>
+            <tr
+              class="s1-reqtree-heading"
+            >
+              <td />
+              <td
+                colspan="5"
+              >
+                <span
+                  class="s1-reqtree-label"
+                  style="--reqtree-depth: 0;"
+                >
+                  Biogenic
+                </span>
+              </td>
+            </tr>
+            <tr
+              class="s1-reqtree-group"
+            >
+              <td />
+              <td
+                colspan="4"
+              >
+                <span
+                  class="s1-reqtree-label"
+                  style="--reqtree-depth: 0;"
+                >
+                  <button
+                    aria-expanded="false"
+                    class="s1-reqtree-toggle"
+                    type="button"
+                  >
+                    <svg
+                      aria-hidden="true"
+                      class="s1-et-caret"
+                      fill="none"
+                      height="14"
+                      stroke="currentColor"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      stroke-width="2.2"
+                      viewBox="0 0 24 24"
+                      width="14"
+                    >
+                      <path
+                        d="M9 6l6 6-6 6"
+                      />
+                    </svg>
+                    <span
+                      class="s1-reqtree-name s1-reqtree-name--strong"
+                    >
+                      Biogenic CO₂
+                    </span>
+                  </button>
+                  <span
+                    class="s1-muted s1-reqtree-count"
+                  >
+                    · 
+                    0 open
+                  </span>
+                </span>
+              </td>
+              <td
+                class="s1-reqtree-actions"
+              >
+                <div
+                  class="s1-menu"
+                >
+                  <button
+                    aria-expanded="false"
+                    aria-haspopup="menu"
+                    aria-label="Actions for Biogenic CO₂"
                     class="s1-button s1-button--icon"
                     type="button"
                   >
@@ -1532,7 +2604,7 @@ exports[`request screens: fixture parity > draws the Add to requests window for 
     class="s1-modal-scrim"
   >
     <div
-      aria-labelledby="_r_b_"
+      aria-labelledby="_r_m_"
       aria-modal="true"
       class="s1-modal s1-modal--md"
       role="dialog"
@@ -1554,7 +2626,7 @@ exports[`request screens: fixture parity > draws the Add to requests window for 
             <defs>
               <mask
                 height="24"
-                id="m_r_c_"
+                id="m_r_n_"
                 maskUnits="userSpaceOnUse"
                 width="24"
                 x="0"
@@ -1576,7 +2648,7 @@ exports[`request screens: fixture parity > draws the Add to requests window for 
               </mask>
             </defs>
             <g
-              mask="url(#m_r_c_)"
+              mask="url(#m_r_n_)"
             >
               <path
                 d="M20.6 2.4c.9-.3 1.4.4 1.1 1.2l-6.4 17.2c-.4 1-1.7 1-2.1.1l-2.6-6-6-2.6c-.9-.4-.9-1.7.1-2.1z"
@@ -1590,7 +2662,7 @@ exports[`request screens: fixture parity > draws the Add to requests window for 
         >
           <h2
             class="s1-modal__title"
-            id="_r_b_"
+            id="_r_m_"
           >
             Add to requests
           </h2>
@@ -1675,11 +2747,12 @@ exports[`request screens: fixture parity > draws the Add to requests window for 
               class="s1-dd"
             >
               <button
-                aria-controls="_r_d_-panel"
+                aria-controls="_r_o_-panel"
                 aria-expanded="false"
                 aria-haspopup="listbox"
                 aria-labelledby="atr-type-label"
                 class="s1-dd__trigger"
+                data-value="replace_document"
                 type="button"
               >
                 <span
@@ -1723,11 +2796,12 @@ exports[`request screens: fixture parity > draws the Add to requests window for 
               class="s1-dd"
             >
               <button
-                aria-controls="_r_e_-panel"
+                aria-controls="_r_p_-panel"
                 aria-expanded="false"
                 aria-haspopup="listbox"
                 aria-labelledby="atr-raisedby-label"
                 class="s1-dd__trigger"
+                data-value="mosei"
                 type="button"
               >
                 <span

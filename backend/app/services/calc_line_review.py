@@ -57,6 +57,7 @@ MAX_UNIT = 40
 MAX_NUMBER = 1e15
 EXTRAS = ("reason", "unit", "document_id", "kind", "basis")  # what a revert restores beyond status and value
 MAX_CITATION = 1000  # a basis stays well inside review_field.MAX_EXTRA["basis"] (4,000), so a revert keeps it
+FOLLOW_SCOPE = "follow_scope"  # = ef_source.FOLLOW_SCOPE
 REVIEWER_ENTERED = "reviewer_entered"  # the recomputed side's value was typed by a reviewer, with the reason
 COMPANY_INPUT = "company_input"
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
@@ -327,7 +328,11 @@ def decide_choice(record: Mapping[str, Any], choice: Mapping[str, Any], action: 
     label = str(choice.get("label") or choice["id"])
     options = {str(o["id"]): o for o in choice.get("options") or []}
 
+    follows = str(choice.get("id")) == "ef_source"  # BE-11e: a line's source can be left to follow its scope's
+
     def validate(value: Any) -> str:
+        if follows and value == FOLLOW_SCOPE:
+            return value
         if not isinstance(value, str) or value not in options:
             raise ReviewInvalid(f"'{label}': {_shown(value)} is not one of this line's options.")
         option = options[value]
@@ -344,8 +349,10 @@ def decide_choice(record: Mapping[str, Any], choice: Mapping[str, Any], action: 
     if action == "choose":
         if option_id is None:
             raise ReviewInvalid(f"Pick an option for '{label}'.")
+        if follows and option_id == default_option(choice):  # back to the scope's own source: follow it, no pin
+            option_id = FOLLOW_SCOPE
         picked = validate(option_id)
-        needs_reason = picked != default_option(choice)
+        needs_reason = picked != default_option(choice) and picked != FOLLOW_SCOPE
         why = review_field.clean_reason(
             reason, missing=f"Say why '{label}' is not left as it is: a reason is required." if needs_reason else None)
         extra = {"reason": why} if why else {}

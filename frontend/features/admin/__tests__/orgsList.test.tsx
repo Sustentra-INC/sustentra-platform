@@ -1,4 +1,5 @@
 /* @vitest-environment jsdom */
+import { choose } from "../../s1/tests/dropdown";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -41,7 +42,7 @@ describe("OrgsList (FE-004)", () => {
     await waitFor(() => expect(screen.getByText("Org 2")).toBeInTheDocument());
     expect(listMock).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2 }));
 
-    fireEvent.change(screen.getByLabelText("Filter by status"), { target: { value: "suspended" } });
+    choose(screen.getByLabelText("Filter by status"), "suspended");
     await waitFor(() =>
       expect(listMock).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1, status: "suspended" })),
     );
