@@ -259,3 +259,10 @@ def test_422_entry_does_not_cross_orgs() -> None:
     eng = create()
     response = _patch(eng["id"], {"clientContacts": [{"name": "A", "email": "bad"}]}, "b_member")
     assert response.status_code == 404 and "entry" not in response.json()
+
+
+def test_a_rejected_body_keeps_the_standard_validation_array_without_entry() -> None:
+    eng = create()
+    response = call("PATCH", f"{BASE}/{eng['id']}", "a_member", {"name": 5})
+    assert response.status_code == 422
+    assert isinstance(response.json()["detail"], list) and "entry" not in response.json()

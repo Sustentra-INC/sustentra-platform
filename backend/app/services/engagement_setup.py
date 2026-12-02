@@ -206,10 +206,10 @@ def _apply_contacts(out: dict[str, Any], stored: dict[str, Any], engagement_id: 
         if _comparable(incoming) != _comparable(_mirror(first)):
             try:
                 merged = _validate_contact({**_mirror(first), **incoming, "id": first["id"]}, set())
-            except SetupSettingsError as exc:
-                raise _at(exc, "clientContacts", 0, first) from exc
+            except SetupSettingsError:
+                raise  # the old UI never sent a clientContacts list or an id: no entry to point at
             if any(str(c.get("email") or "").strip().lower() == merged["email"] for c in contacts[1:]):
-                raise SetupSettingsError("contact_email_duplicate", _entry_ref("clientContacts", 0, first))
+                raise SetupSettingsError("contact_email_duplicate")
             for key in _CONTACT_OPTIONAL:  # fields the old UI cleared are cleared
                 if key not in incoming or not incoming.get(key):
                     merged.pop(key, None)
@@ -467,8 +467,13 @@ async def prepare_setup_settings(db: AsyncSession, settings: dict[str, Any], org
     team = out.get("engagementTeam") or []
     sent_team = settings.get("engagementTeam")  # the saved list keeps the sent order: same index, the sent id
 
+    stored_by_id = {m["id"]: m for m in _team_view(stored if isinstance(stored, dict) else {}, engagement_id) or []}
+
     def _not_in_org(bad: set[str]) -> SetupSettingsError:
         for index, member in enumerate(team):  # the first new or changed entry naming one of the bad users
+            before = stored_by_id.get(member.get("id"))
+            if before is not None and before.get("userId") == member.get("userId"):
+                continue  # unchanged: it was not checked
             if member.get("userId") in bad:
                 sent = sent_team[index] if isinstance(sent_team, list) and index < len(sent_team) else None
                 return SetupSettingsError("team_user_not_in_org", _entry_ref("engagementTeam", index, sent))
