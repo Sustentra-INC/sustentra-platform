@@ -234,15 +234,15 @@ export function EvidenceRequests({
     apiRef.current = treeApi;
   });
   const engagementId = props.engagement.engagementId;
+  // One sub-tab's tree. `fresh` (on open, and after any change): the other sub-tabs' trees are dropped, so the strip
+  // takes their counts from this answer's tabCounts and opening one reads it anew.
   const read = useCallback(
-    async (tabs: RequestTab[]) => {
+    async (tab: RequestTab, fresh: boolean) => {
       const call = ++latest.current;
       try {
-        for (const tab of tabs) {
-          const tree = await apiRef.current.load(tab);
-          if (call !== latest.current) return;
-          setTrees((cur) => ({ ...cur, [tab]: tree }));
-        }
+        const tree = await apiRef.current.load(tab);
+        if (call !== latest.current) return;
+        setTrees((cur) => (fresh ? { [tab]: tree } : { ...cur, [tab]: tree }));
         setLoadProblem(null);
       } catch (error) {
         if (call === latest.current) setLoadProblem(requestTreeMessage(error));
@@ -252,12 +252,12 @@ export function EvidenceRequests({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [engagementId]
   );
-  // The open sub-tab first, then the others; again when the requests or their replies change.
+  // The open sub-tab only (the strip's other counts come with it); again when the requests or their replies change.
   const first = useRef<RequestTab>("documents");
   const now = Boolean(treeApi.loadNow);
   useEffect(() => {
     if (now) return;
-    const timer = window.setTimeout(() => void read([first.current, ...REQUEST_TABS.map((t) => t.tab).filter((t) => t !== first.current)]), 0);
+    const timer = window.setTimeout(() => void read(first.current, true), 0);
     return () => window.clearTimeout(timer);
   }, [now, read, props.asks, props.threads, version]);
   // Answered at once (the demo): the trees follow the requests and threads as they are on this render.
@@ -289,7 +289,7 @@ export function EvidenceRequests({
         requestTree={view}
         onOpenTab={(tab) => {
           first.current = tab;
-          if (!trees[tab]) void read([tab]);
+          if (!trees[tab]) void read(tab, false);
         }}
         onCreateCategory={(tab, parentKey, label) => after(() => apiRef.current.createCategory(tab, parentKey, label))()}
         onRenameCategory={(key, label) => after(() => apiRef.current.renameCategory(key, label))()}
