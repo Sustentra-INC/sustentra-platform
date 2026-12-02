@@ -30,6 +30,9 @@ No route is new or renamed. Setup: `POST /engagements` still works with no repor
 ## DA-5: the documents list says which documents are withdrawn (2026-12-02)
 
 No route is new or renamed, and no migration. `GET /api/v1/engagements/{id}/documents`: each item gains `withdrawn` (boolean) and `set_aside` (`null`, `"withdrawn"`, `"duplicate"` or `"superseded"`), read from the reviewers' document decisions (a withdrawal is a `document` workpaper item with `disposition: "withdrawn"`). Frontend: leave items with a non-null `set_aside` out of Dashboard intake. Nothing existing changes. See [supporting-documents.md](supporting-documents.md#get-apiv1engagementsengagement_iddocuments--live-on-staging).
+## DA-7: `replaced_document` on arrivals is documented (2026-12-02)
+
+No route is new or renamed, no field is added or changed, no migration. `GET .../evidence/arrivals` entries: `replaced_document` is `null` for a save and `{document_id, file_name}` for a replace (`file_name` null only when the old document is gone). Tests now pin the shape, a unicode name and the gone-document case. See [requests.md](requests.md).
 
 ## Methodology follow-up request ids no longer collide across rows
 
