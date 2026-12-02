@@ -347,6 +347,75 @@ def test_a_resolved_or_withdrawn_follow_up_is_closed_so_asking_again_starts_a_ne
     assert [a["state"] for a in asks(eid)] == ["withdrawn", "resolved", "not_yet_sent"]
 
 
+def _rows_foo(monkeypatch: Any) -> None:
+    """Two catalog rows whose ids make the numbered keys meet: ``foo``'s 2nd request is ``ASK-METH-foo-2``."""
+
+    from backend.app.api import requests as requests_api
+
+    real = requests_api.methodology_review.catalog_field
+    monkeypatch.setattr(requests_api.methodology_review, "catalog_field",
+                        lambda field_id: {"id": field_id} if field_id in ("foo", "foo-2") else real(field_id))
+
+
+def test_a_rows_second_request_never_takes_the_key_of_another_row(monkeypatch: Any) -> None:
+    _rows_foo(monkeypatch)
+    eid = create()["id"]
+    foo1 = mark(eid, "foo").json()
+    assert foo1["id"] == "ASK-METH-foo"
+    assert act(eid, foo1["id"], "withdraw", {"reason": "Asked by mistake"}).status_code == 200
+    foo2 = mark(eid, "foo")
+    assert foo2.status_code == 201 and foo2.json()["id"] == "ASK-METH-foo-2"  # unchanged: the next key of the same row
+    other = mark(eid, "foo-2")  # its own first key is foo's request: skipped, so its first is ASK-METH-foo-2-2
+    assert other.status_code == 201 and other.json()["id"] == "ASK-METH-foo-2-2"
+    assert other.json()["source"]["fieldKey"] == "foo-2" and foo2.json()["source"]["fieldKey"] == "foo"
+    # each row meets only its own open request on a repeat
+    again_other, again_foo = mark(eid, "foo-2"), mark(eid, "foo")
+    assert (again_other.status_code, again_other.json()["id"]) == (200, "ASK-METH-foo-2-2")
+    assert (again_foo.status_code, again_foo.json()["id"]) == (200, "ASK-METH-foo-2")
+    assert sorted(a["id"] for a in asks(eid)) == ["ASK-METH-foo", "ASK-METH-foo-2", "ASK-METH-foo-2-2"]
+
+
+def test_the_row_asked_first_keeps_the_key_it_has(monkeypatch: Any) -> None:
+    _rows_foo(monkeypatch)
+    eid = create()["id"]
+    assert mark(eid, "foo-2").json()["id"] == "ASK-METH-foo-2"
+    last = mark(eid, "foo")
+    assert last.status_code == 201 and last.json()["id"] == "ASK-METH-foo"
+
+
+def test_a_third_row_named_foo_2_2_skips_again_and_the_generic_route_cannot_take_a_row_key(monkeypatch: Any) -> None:
+    from backend.app.api import requests as requests_api
+
+    real = requests_api.methodology_review.catalog_field
+    monkeypatch.setattr(requests_api.methodology_review, "catalog_field",
+                        lambda field_id: {"id": field_id} if field_id in ("foo", "foo-2", "foo-2-2") else real(field_id))
+    eid = create()["id"]
+    foo = mark(eid, "foo").json()
+    assert act(eid, foo["id"], "withdraw", {"reason": "Asked by mistake"}).status_code == 200
+    assert mark(eid, "foo").json()["id"] == "ASK-METH-foo-2"
+    assert mark(eid, "foo-2").json()["id"] == "ASK-METH-foo-2-2"
+    third = mark(eid, "foo-2-2")
+    assert third.status_code == 201 and third.json()["id"] == "ASK-METH-foo-2-2-2"
+    assert third.json()["source"]["fieldKey"] == "foo-2-2"
+    # a client may not pick one of the server's keys on the generic route
+    refused = raise_request(eid, "ASK-METH-foo-3")
+    assert refused.status_code == 422 and refused.json()["detail"] == "reserved_request_id"
+    assert raise_request(eid, "ASK-METHOD-1").status_code == 201  # only the exact prefix is reserved
+    assert len(asks(eid)) == 5
+
+
+def test_existing_follow_up_ids_stay_exactly_as_they_are(monkeypatch: Any) -> None:
+    _rows_foo(monkeypatch)
+    eid = create()["id"]
+    ids = []
+    for _ in range(3):  # one row asked, closed and asked again: foo, foo-2, foo-3 as before
+        made = mark(eid, "foo").json()
+        ids.append(made["id"])
+        assert act(eid, made["id"], "withdraw", {"reason": "Asked by mistake"}).status_code == 200
+    assert ids == ["ASK-METH-foo", "ASK-METH-foo-2", "ASK-METH-foo-3"]
+    assert mark(eid).json()["id"] == "ASK-METH-consolidation_approach"  # a catalog row is unaffected
+
+
 def test_only_a_methodology_row_on_this_engagement_can_be_followed_up_and_hostile_keys_are_refused() -> None:
     eid = create()["id"]
     for bad in ("", "../../etc/passwd", "reporting_period; DROP TABLE x", "\u7eb8" * 20, "x" * 600):
