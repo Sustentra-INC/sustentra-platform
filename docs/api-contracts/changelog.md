@@ -4,10 +4,10 @@
 
 No route is new or renamed. Data migration `0054_exam_notes_to_comments` (the id is shorter than the file's working name: `alembic_version` holds 32 characters). The note typed into a Verification examination (`payload.note` of an `examination` workpaper item) and each note added to a row (`payload.notes[]`) become ordinary comments, so the UI can drop the separate field and keep one Notes. The examination state is unchanged, and the workpaper items are not touched (they keep the originals).
 
-- Each non-blank note is one comment: `target_type` `data_point`, `target_key` the item's key (`dataPointId`, e.g. `vr:<line>:<facility>`; escaped to the comment key charset, or `dp:<sha1>` over 200 characters), same engagement and org, `created_at` the item's `updated_at` (an added note keeps its own `at`).
+- Each non-blank note is one comment: `target_type` `data_point`, `target_key` the item's key (`dataPointId`, e.g. `vr:<line>:<facility>`) when it already fits the comment key charset, else `dp:<sha1>` (shown only in the engagement-wide list), same engagement and org, `created_at` the item's `updated_at` (an added note keeps its own `at`).
 - Recognise them: the body starts with the line `[Moved from the examination note]`, then a blank line, then the text. A text over the 5000-character limit is cut and ends `…(truncated)`.
 - Author: the item's creator (else last editor, else the user named by `examinedByLogin`) when that user exists; an added note keeps the name in `by` with no user; otherwise `Unknown author`.
-- Safe to re-run (a derived comment id); one audit event `examination_note_moved` per comment (ids and target, never the text). The downgrade deletes only the comments it created.
+- Safe to re-run: the comment id is derived from the note's content, so `move_notes` can be called again by a later migration (planned after the frontend cutover, for notes typed in between). One audit event `examination_note_moved` per comment (ids and target, never the text; labelled "Moved an examination note to Notes" in the activity feed). The downgrade deletes only the comments it created (found from those events) that nobody edited or deleted since.
 
 ## Methodology follow-up request ids no longer collide across rows
 

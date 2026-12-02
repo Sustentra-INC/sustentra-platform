@@ -118,6 +118,7 @@ EVENT_LABELS: dict[str, str] = {
     "workpaper_exported": "Workpaper downloaded",
     "workpaper_copy_downloaded": "Saved workpaper downloaded",
     # tasks that name an engagement
+    "examination_note_moved": "Moved an examination note to Notes",  # migration 0054, system actor
     "task_created": "Task created",
     "task_completed": "Task completed",
     "task_cancelled": "Task cancelled",

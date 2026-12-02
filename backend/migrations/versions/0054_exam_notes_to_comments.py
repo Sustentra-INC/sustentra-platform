@@ -9,8 +9,8 @@ For every ``examination`` item, each non-blank string ``note`` and each non-blan
 comment (and its version 1):
 
 - ``target_type`` ``data_point``; ``target_key`` the item's key (``dataPointId``, e.g. ``vr:<line>:<facility>``) as
-  it is when it fits the comment key charset (``A-Za-z0-9_:.-/``, 1-200, no ``..``), else escaped one-to-one
-  (``-`` plus two hex digits per UTF-8 byte), else (over 200) ``dp:<sha1 hex of the key>``.
+  it is when it already fits the comment key charset (``A-Za-z0-9_:.-/``, 1-200, no ``..``), else
+  ``dp:<sha1 hex of the key>`` (one-to-one in practice; such a thread shows only in the engagement-wide list).
 - engagement and org: the engagement's (``org_id`` is the engagement's, as RLS expects).
 - author: ``payload.note``: the item's creator (``created_by``, else ``updated_by``) when that user exists, else the
   user whose email is ``examinedByLogin``, else no user and the name ``examinedBy``; ``notes[]``: the person named in
@@ -18,11 +18,12 @@ comment (and its version 1):
   ``updated_at``; ``notes[]`` the entry's own ``at`` when it is a valid time, else ``updated_at``.
 - body: ``[Moved from the examination note]`` on its own line, a blank line, then the text. A text that would
   push the body past 5000 characters is cut and ends with ``…(truncated)``; the full text stays in the item.
-- the comment id is derived from the item (uuid5), so a second run inserts nothing; one audit event
+- the comment id is derived from the item and the note's content (uuid5 of item, text, time and name), so a second
+  run inserts nothing and a note added later is picked up by ``move_notes`` (it can be run again by a later migration); one audit event
   ``examination_note_moved`` per comment inserted (ids and target only, never the text).
 
-The workpaper items are not touched. The downgrade deletes only the comments (and their versions) this migration
-created, found by the same derived ids.
+The workpaper items are not touched. The downgrade finds the comments this migration made from its own audit events
+and deletes those (and their versions) that nobody has edited or deleted since; a comment a person changed stays.
 
 Revision ID: 0054_exam_notes_to_comments
 Revises: 0049_quality_resolution_kind
@@ -55,7 +56,6 @@ MAX_BODY = 5000
 MAX_NAME = 200
 UNKNOWN = "Unknown author"
 KEY_OK = re.compile(r"[A-Za-z0-9_:.\-/]{1,200}")
-KEY_SAFE = re.compile(r"[A-Za-z0-9_:./]")
 
 
 def comment_id(item_id: uuid.UUID, slot: str) -> uuid.UUID:
@@ -65,16 +65,7 @@ def comment_id(item_id: uuid.UUID, slot: str) -> uuid.UUID:
 def target_key(item_key: str) -> str:
     if KEY_OK.fullmatch(item_key) and ".." not in item_key:
         return item_key
-    out: list[str] = []
-    for ch in item_key:
-        if KEY_SAFE.fullmatch(ch) and not (ch == "." and out and out[-1] == "."):
-            out.append(ch)
-        else:
-            out.extend(f"-{b:02x}" for b in ch.encode("utf-8", "surrogatepass"))
-    key = "".join(out)
-    if len(key) > 200:
-        return "dp:" + hashlib.sha1(item_key.encode("utf-8", "surrogatepass"), usedforsecurity=False).hexdigest()
-    return key
+    return "dp:" + hashlib.sha1(item_key.encode("utf-8", "surrogatepass"), usedforsecurity=False).hexdigest()
 
 
 def body_of(text: str) -> str:
@@ -85,13 +76,17 @@ def body_of(text: str) -> str:
 
 
 def parse_time(value: Any) -> datetime | None:
+    """A valid time as UTC, or None (years 1 to 9998 only, so no offset can push it out of the range Postgres and
+    asyncpg take)."""
+
     if not isinstance(value, str):
         return None
     try:
         at = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
-    except ValueError:
+        at = (at if at.tzinfo else at.replace(tzinfo=UTC)).astimezone(UTC)
+    except (ValueError, OverflowError):
         return None
-    return at if at.tzinfo else at.replace(tzinfo=UTC)
+    return at if 1 <= at.year <= 9998 else None
 
 
 def clean(value: Any) -> str | None:
@@ -103,20 +98,33 @@ def clean(value: Any) -> str | None:
     return text if text and "\x00" not in text else None
 
 
+def _digest(*parts: Any) -> str:
+    raw = "\x1f".join("" if p is None else str(p) for p in parts)
+    return hashlib.sha1(raw.encode("utf-8", "surrogatepass"), usedforsecurity=False).hexdigest()
+
+
 def slots(payload: Any) -> list[tuple[str, str, dict[str, Any]]]:
-    """(slot, text, extra) for each non-blank note in an examination payload."""
+    """(slot, text, extra) for each non-blank note in an examination payload. The slot comes from the note's content,
+    not its position, so a re-run never skips or doubles a note; the nth identical entry gets ``#n``."""
 
     if not isinstance(payload, dict):
         return []
     found: list[tuple[str, str, dict[str, Any]]] = []
+    seen: dict[str, int] = {}
+
+    def add(base: str, text: str, extra: dict[str, Any]) -> None:
+        seen[base] = seen.get(base, 0) + 1
+        found.append((base if seen[base] == 1 else f"{base}#{seen[base]}", text, extra))
+
     text = clean(payload.get("note"))
     if text:
-        found.append(("note", text, {"by": payload.get("examinedBy"), "login": payload.get("examinedByLogin")}))
+        add(f"note:{_digest(text)}", text, {"by": payload.get("examinedBy"), "login": payload.get("examinedByLogin")})
     notes = payload.get("notes")
     if isinstance(notes, list):
-        for i, entry in enumerate(notes):
+        for entry in notes:
             if isinstance(entry, dict) and (text := clean(entry.get("text"))):
-                found.append((f"notes:{i}", text, {"by": entry.get("by"), "at": entry.get("at"), "entry": True}))
+                add(f"notes:{_digest(text, entry.get('at'), entry.get('by'))}", text,
+                    {"by": entry.get("by"), "at": entry.get("at"), "entry": True})
     return found
 
 
@@ -125,23 +133,23 @@ def _provider(on: bool) -> None:
     op.execute(f"SELECT set_config('app.is_provider', '{'true' if on else ''}', true)")
 
 
-def _items() -> list[Any]:
-    return list(op.get_bind().execute(sa.text(
+def _items(conn: Any) -> list[Any]:
+    return list(conn.execute(sa.text(
         "SELECT w.id, w.item_key, w.payload, w.created_by, w.updated_by, w.updated_at, w.engagement_id, "
         "e.org_id FROM workpaper_items w JOIN engagements e ON e.id = w.engagement_id "
         "WHERE w.kind = 'examination' ORDER BY w.engagement_id, w.item_key, w.id"
     )).mappings())
 
 
+_USER = "SELECT id, email, full_name, first_name, last_name FROM users WHERE org_id = :org AND deleted_at IS NULL AND "
+
+
 def _user(conn: Any, org_id: Any, user_id: Any = None, email: str | None = None) -> tuple[Any, str] | None:
     if user_id is not None:
-        row = conn.execute(sa.text(
-            "SELECT id, email, full_name, first_name, last_name FROM users WHERE id = :id AND org_id = :org"),
-            {"id": user_id, "org": org_id}).mappings().first()
+        row = conn.execute(sa.text(_USER + "id = :id"), {"id": user_id, "org": org_id}).mappings().first()
     elif email:
-        row = conn.execute(sa.text(
-            "SELECT id, email, full_name, first_name, last_name FROM users WHERE org_id = :org "
-            "AND lower(email) = lower(:email) LIMIT 1"), {"org": org_id, "email": email}).mappings().first()
+        row = conn.execute(sa.text(_USER + "lower(email) = lower(:email) ORDER BY created_at LIMIT 1"),
+                           {"email": email, "org": org_id}).mappings().first()
     else:
         row = None
     if row is None:
@@ -151,10 +159,13 @@ def _user(conn: Any, org_id: Any, user_id: Any = None, email: str | None = None)
     return row["id"], name[:MAX_NAME]
 
 
-def upgrade() -> None:
-    conn = op.get_bind()
-    _provider(True)
-    for item in _items():
+def move_notes(conn: Any) -> int:
+    """Move every examination note not yet moved to a comment; returns how many were. Safe to call again (a later
+    migration can, to catch notes typed since): a note already moved is found by its derived id and skipped. The
+    caller sets the provider flag."""
+
+    moved = 0
+    for item in _items(conn):
         for slot, text, extra in slots(item["payload"]):
             author_id: Any = None
             name: str | None = None
@@ -180,7 +191,8 @@ def upgrade() -> None:
                 {"id": cid, "org": item["org_id"], "eid": item["engagement_id"], "key": key, "body": body,
                  "uid": author_id, "name": (name or UNKNOWN)[:MAX_NAME], "at": created_at}).first()
             if inserted is None:
-                continue  # already moved by an earlier run
+                continue  # already moved
+            moved += 1
             conn.execute(sa.text(
                 "INSERT INTO engagement_comment_versions (org_id, comment_id, version, body, created_at, created_by) "
                 "VALUES (:org, :id, 1, :body, :at, :uid)"),
@@ -193,16 +205,32 @@ def upgrade() -> None:
                  "meta": json.dumps({"engagement_id": str(item["engagement_id"]), "comment_id": str(cid),
                                      "target_type": "data_point", "target_key": key,
                                      "workpaper_item_id": str(item["id"]), "source": slot.split(":")[0]})})
+    return moved
+
+
+def upgrade() -> None:
+    _provider(True)
+    move_notes(op.get_bind())
     _provider(False)
 
 
 def downgrade() -> None:
     conn = op.get_bind()
     _provider(True)
-    ids: list[str] = []
-    for item in _items():
-        ids.extend(str(comment_id(item["id"], slot)) for slot, _text, _extra in slots(item["payload"]))
+    # The comments this migration made, from its own audit events; one a person edited (a version above 1) or deleted
+    # since stays: a migration never deletes a human's change.
+    ids = [str(r[0]) for r in conn.execute(sa.text(
+        "SELECT c.id FROM engagement_comments c JOIN audit_logs a ON a.event_type = :event "
+        "AND a.target_type = 'engagement_comment' AND a.target_id = c.id::text "
+        "WHERE c.edited_at IS NULL AND c.deleted_at IS NULL AND NOT EXISTS "
+        "(SELECT 1 FROM engagement_comment_versions v WHERE v.comment_id = c.id AND v.version > 1)"),
+        {"event": EVENT})]
     if ids:
-        conn.execute(sa.text("DELETE FROM engagement_comment_versions WHERE comment_id = ANY(CAST(:ids AS uuid[]))"), {"ids": ids})
+        # The versions table has no DELETE policy, so FORCE row level security would hide its rows from the owner
+        # (a role without BYPASSRLS): lift it for the delete and restore it, as 0034 does.
+        op.execute("ALTER TABLE engagement_comment_versions NO FORCE ROW LEVEL SECURITY")
+        conn.execute(sa.text("DELETE FROM engagement_comment_versions WHERE comment_id = ANY(CAST(:ids AS uuid[]))"),
+                     {"ids": ids})
+        op.execute("ALTER TABLE engagement_comment_versions FORCE ROW LEVEL SECURITY")
         conn.execute(sa.text("DELETE FROM engagement_comments WHERE id = ANY(CAST(:ids AS uuid[]))"), {"ids": ids})
     _provider(False)
