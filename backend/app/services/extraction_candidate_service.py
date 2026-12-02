@@ -947,9 +947,13 @@ class ExtractionCandidateService:
                             continue
                         return value, matched_anchor
 
+        if patterns and target.get("pattern_required"):
+            return None  # the label is there but no value of the expected shape follows it
         cleaned = remainder.strip()
         if not cleaned:
             return None
+        if str(target.get("value_type") or "") in _NUMERIC_VALUE_TYPES | _DATE_VALUE_TYPES and not re.search(r"\d", cleaned):
+            return None  # a title or a sentence that holds the label ("Supplier Emission Rate Disclosure"), not a number or a date
         if self._is_likely_bad_quantity_match(cleaned, text, target):
             return None
         return cleaned, matched_anchor

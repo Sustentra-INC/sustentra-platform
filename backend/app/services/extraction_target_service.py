@@ -24,6 +24,14 @@ from backend.app.reference.extraction_config_loader import (
 # asked for it only when it is already reading the document for something else.
 DISPLAY_ONLY_FIELDS = frozenset({"meter_number", "statement_date"})
 
+# The types a layout extractor reads (their own record structure, units and halts). A document that matches several
+# types, one of them among these, is planned as those only: the field lists of the other types (read by the generic
+# label reader and Sustentra's AI) must not turn a bill into a mixed target list, which the layout extractors refuse.
+LAYOUT_READ_TYPE_IDS = frozenset({
+    "CT-S1-FUELQTY", "CT-S1-MOBFUEL", "CT-S2-ELEC", "CT-S2-THERMAL", "CT-S1-REFRSVC",
+    "CT-GHG-WORKBOOK", "CT-S1-METHODDOC",
+})
+
 # Deterministic ordering for required_status.
 _REQUIRED_STATUS_ORDER = {"core": 0, "conditional": 1, "optional": 2, "derived": 3}
 
@@ -130,6 +138,9 @@ class ExtractionTargetService:
 
         if status == "multi_type_candidate":
             canonical_type_ids = self._collect_candidate_canonical_type_ids(classification_result)
+            layout_read = [t for t in canonical_type_ids if t in LAYOUT_READ_TYPE_IDS]
+            if layout_read:
+                canonical_type_ids = layout_read
             targets: list[dict] = []
             seen_target_ids: set[str] = set()
             for canonical_type_id in canonical_type_ids:
@@ -169,4 +180,6 @@ class ExtractionTargetService:
             target[field] = getattr(config, field)
         if config.ai_only:
             target["ai_only"] = True
+        if config.pattern_required:
+            target["pattern_required"] = True
         return target

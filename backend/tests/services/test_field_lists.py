@@ -1,0 +1,305 @@
+"""Field lists for document types that used to be recognised but not read (docs/document-type-fields.md).
+
+Each type has: its fields (hand-written here, so a field added or dropped is a decision), a check that every field
+names a real row of Claire's schema that points at this type, a small fictional document read by the rules with
+hand-written expected values, and hostile inputs (empty, wrong type, garbage numbers, unicode, very large).
+"""
+
+from __future__ import annotations
+
+import re
+from functools import lru_cache
+from pathlib import Path
+from typing import Any
+
+import openpyxl
+import pytest
+
+from backend.app.repositories.extraction_result_repository import InMemoryExtractionResultRepository
+from backend.app.repositories.pipeline_repository import InMemoryPipelineRunRepository
+from backend.app.services import ai_extraction
+from backend.app.services.extraction_service import ExtractionService
+from backend.app.services.extraction_target_service import ExtractionTargetService
+from backend.app.services.pipeline_orchestration_service import PipelineOrchestrationService
+
+ROOT = Path(__file__).resolve().parents[3]
+METHODOLOGY = ROOT / "reference-data" / "methodology"
+
+# type -> every field in its list (rule-read and AI-only).
+FIELDS: dict[str, set[str]] = {
+    "CT-S2-EAC": {"instrument_id", "instrument_registry_ref", "instrument_type", "instrument_quantity",
+                  "conveyed_emission_rate", "instrument_vintage", "generation_period_start", "generation_period_end",
+                  "sourcing_market", "generation_technology", "generating_facility", "replacement_instrument_ref"},
+    "CT-S2-PPA": {"instrument_id", "instrument_registry_ref", "instrument_type", "instrument_quantity",
+                  "sourcing_market"},
+    "CT-S2-SUPPFACTOR": {"instrument_id", "instrument_registry_ref", "instrument_type", "conveyed_emission_rate",
+                         "supplier_factor_delivered_basis", "supplier_factor_offsets_excluded"},
+    "CT-S2-COC": {"retirement_status", "retirement_date", "retired_on_behalf_of", "exclusive_claim_attested",
+                  "assurance_reference"},
+    "CT-S2-SELFGEN": {"selfgen_attributes_sold", "selfgen_consumed_quantity", "attributes_sold_quantity",
+                      "attribute_sale_ref"},
+}
+# Fields the rules never read (Sustentra's AI only).
+AI_ONLY: dict[str, set[str]] = {
+    "CT-S2-EAC": {"replacement_instrument_ref"},
+    "CT-S2-PPA": set(),
+    "CT-S2-SUPPFACTOR": {"supplier_factor_delivered_basis", "supplier_factor_offsets_excluded"},
+    "CT-S2-COC": {"exclusive_claim_attested"},
+    "CT-S2-SELFGEN": {"selfgen_attributes_sold"},
+}
+# Our field name -> the name in Claire's Data_Schema_Field(s) column (where one of her fields is split in two or renamed).
+CLAIRE_NAME = {"generation_period_start": "generation_period", "generation_period_end": "generation_period",
+               "generating_facility": "generation_technology", "facility_name": "facility_id"}
+
+# A small fictional document per type, and what a reader must find in it: field -> (value, unit).
+READINGS: dict[str, tuple[str, dict[str, tuple[Any, Any]]]] = {
+    "CT-S2-EAC": ("""Energy Attribute Certificate
+Certificate ID: REC-2024-009913
+Registry: M-RETS
+Certificate Type: REC
+Quantity: 1,250 MWh
+Vintage: 2024
+Generation Start: 2024-01-01
+Generation End: 2024-12-31
+Market: PJM
+Technology: Wind
+""", {"instrument_id": ("REC-2024-009913", None), "instrument_registry_ref": ("M-RETS", None),
+      "instrument_type": ("REC", None), "instrument_quantity": (1250, "MWh"), "instrument_vintage": ("2024", None),
+      "generation_period_start": ("2024-01-01", None), "generation_period_end": ("2024-12-31", None),
+      "sourcing_market": ("PJM", None), "generation_technology": ("Wind", None)}),
+    "CT-S2-PPA": ("""Power Purchase Agreement
+Agreement Number: PPA-77-2023
+Agreement Type: Virtual power purchase agreement
+Contract Quantity: 40,000 MWh
+Delivery Point: ERCOT North Hub
+""", {"instrument_id": ("PPA-77-2023", None), "instrument_type": ("Virtual power purchase agreement", None),
+      "instrument_quantity": (40000, "MWh"), "sourcing_market": ("ERCOT North Hub", None)}),
+    "CT-S2-SUPPFACTOR": ("""Supplier Emission Rate Disclosure
+Disclosure ID: GRN-DISC-2024-18
+Rate Type: Supplier-specific rate
+CO2 Emission Rate: 612.4 lb CO2/MWh
+""", {"instrument_id": ("GRN-DISC-2024-18", None), "instrument_type": ("Supplier-specific rate", None),
+      "conveyed_emission_rate": (612.4, "lb CO2/MWh")}),
+    "CT-S2-COC": ("""Retirement Statement
+Retirement Status: Retired
+Retirement Date: 03/15/2025
+Retired On Behalf Of: Harbor Foods LLC
+Assurance Reference: Green-e Certified
+""", {"retirement_status": ("Retired", None), "retirement_date": ("2025-03-15", None),
+      "retired_on_behalf_of": ("Harbor Foods LLC", None), "assurance_reference": ("Green-e Certified", None)}),
+    "CT-S2-SELFGEN": ("""Self-Generation Attribute Sale Confirmation
+Self-Generated Consumed: 5,200 MWh
+Attributes Sold: 4,800 MWh
+Sale Reference: SALE-2024-0412
+""", {"selfgen_consumed_quantity": (5200, "MWh"), "attributes_sold_quantity": (4800, "MWh"),
+      "attribute_sale_ref": ("SALE-2024-0412", None)}),
+}
+
+# A bill of another type: nothing in it is any of these types' fields.
+GAS_BILL = """Riverside Gas Company
+Natural Gas Bill
+Account Number: RG-11
+Service Period: 01/01/2025 to 01/31/2025
+Total Usage: 1,200 therms
+"""
+
+
+@lru_cache(maxsize=1)
+def _claire() -> dict[str, dict[int, tuple[Any, ...]]]:
+    def rows(name: str, sheet: str) -> dict[int, tuple[Any, ...]]:
+        workbook = openpyxl.load_workbook(METHODOLOGY / name, read_only=True)
+        return dict(enumerate(workbook[sheet].iter_rows(values_only=True), 1))
+
+    return {"D4": rows("S2_Scope1_Data_Schema_v.1.xlsx", "1_Schema"),
+            "D5": rows("S2_Scope2_Data_Schema_v.1.xlsx", "S2_Schema")}
+
+
+def _service() -> PipelineOrchestrationService:
+    return PipelineOrchestrationService(pipeline_repository=InMemoryPipelineRunRepository(),
+                                        extraction_result_repository=InMemoryExtractionResultRepository())
+
+
+def _read(tmp_path: Path, text: str, type_id: str) -> dict[str, Any]:
+    path = tmp_path / "doc.txt"
+    path.write_text(text, encoding="utf-8")
+    return _service().process_local_document(str(path), engagement_id="ENG", persist_run=False,
+                                             canonical_type_id_override=type_id)
+
+
+def _values(out: dict[str, Any]) -> dict[str, tuple[Any, Any]]:
+    return {i["field_name"]: (i["normalized_value"], i["unit"]) for i in out["extraction_result"]["items"]
+            if i["normalized_value"] is not None}
+
+
+def _targets(type_id: str, ai: bool = True) -> list[dict[str, Any]]:
+    return ExtractionTargetService().get_targets_for_canonical_type(type_id, include_ai_only=ai)
+
+
+TYPES = sorted(FIELDS)
+
+
+@pytest.mark.parametrize("type_id", TYPES)
+def test_the_type_has_exactly_its_field_list(type_id: str) -> None:
+    assert {t["field_id"] for t in _targets(type_id)} == FIELDS[type_id]
+    # The rules plan the rule-read fields only; the AI-only ones are offered to Sustentra's AI.
+    assert {t["field_id"] for t in _targets(type_id, ai=False)} == FIELDS[type_id] - AI_ONLY[type_id]
+    assert _targets(type_id, ai=False), "a type with no rule-read field would plan no targets and read nothing"
+
+
+@pytest.mark.parametrize("type_id", TYPES)
+def test_every_field_names_a_row_of_claires_schema_that_points_at_the_type(type_id: str) -> None:
+    claire = _claire()
+    for target in _targets(type_id):
+        configs = [c for c in ExtractionTargetService().configs
+                   if c.canonical_type_id == type_id and c.field_id == target["field_id"]]
+        assert len(configs) == 1
+        config = configs[0]
+        cited = re.findall(r"(D[45]) Scope [12] schema, sheet \S+, row (\d+) \(([\w-]+)\)", config.notes or "")
+        assert cited, f"{type_id}.{config.field_id} does not cite a row of Claire's"
+        assert config.regulatory_field_id == cited[0][2]
+        for book, row_number, field_id in cited:
+            row = claire[book][int(row_number)]
+            assert row[0] == field_id, (type_id, config.field_id, row_number)
+            assert type_id in str(row[15]), f"{field_id} does not point at {type_id}"  # Vocabulary_Reference
+            names = [n.strip() for n in str(row[8]).split(";")]  # Data_Schema_Field(s)
+            assert CLAIRE_NAME.get(config.field_id, config.field_id) in names, (type_id, config.field_id, names)
+
+
+@pytest.mark.parametrize("type_id", TYPES)
+def test_the_fields_are_plain_data(type_id: str) -> None:
+    for config in (c for c in ExtractionTargetService().configs if c.canonical_type_id == type_id):
+        assert config.population_status == "provisional" and config.version == "v0.1"
+        assert config.source_reference_required is True
+        assert config.extraction_methods and config.anchor_labels or config.ai_only
+        if config.ai_only:
+            assert config.extraction_methods == ("llm_structured",)
+        if config.value_type == "quantity":
+            assert config.expected_units, f"{config.field_id}: a quantity needs the units it may be read in"
+        for text in (config.field_label, *config.validation_hints, config.notes or ""):
+            assert "claude" not in text.lower(), "the UI says Sustentra's AI"
+
+
+@pytest.mark.parametrize("type_id", TYPES)
+def test_a_document_of_the_type_is_read_by_the_rules(tmp_path: Path, type_id: str) -> None:
+    text, expected = READINGS[type_id]
+    out = _read(tmp_path, text, type_id)
+    assert out["pipeline_run"]["canonical_type_id"] == type_id
+    assert out["pipeline_run"]["status"] == "completed"
+    found = _values(out)
+    for field, (value, unit) in expected.items():
+        assert field in found, f"{type_id}.{field} was not read"
+        got_value, got_unit = found[field]
+        assert got_value == pytest.approx(value) if isinstance(value, float) else got_value == value
+        assert got_unit == unit, (field, got_unit)
+    # Nothing is invented: a field the document does not print is empty, never filled with something else.
+    assert set(found) <= set(expected), set(found) - set(expected)
+    names = {i["field_name"] for i in out["extraction_result"]["items"]}
+    assert names <= FIELDS[type_id] - AI_ONLY[type_id]
+
+
+@pytest.mark.parametrize("type_id", TYPES)
+def test_an_empty_document_reads_nothing_and_does_not_fail(type_id: str) -> None:
+    extraction = ExtractionService().extract({
+        "parser_output": {"document_id": "DOC-1", "text_blocks": [], "pages": [], "tables": [], "key_value_pairs": []},
+        "extraction_targets": _targets(type_id, ai=False), "evidence_id": "EV-1"})
+    assert extraction["candidate_count"] == len(_targets(type_id, ai=False))
+    assert all(i["normalized_value"] is None and i["raw_value"] is None for i in extraction["items"])
+
+
+@pytest.mark.parametrize("type_id", TYPES)
+def test_a_document_of_another_type_gets_no_values(tmp_path: Path, type_id: str) -> None:
+    assert _values(_read(tmp_path, GAS_BILL, type_id)) == {}
+
+
+@pytest.mark.parametrize("garbage", ["lots of MWh", "N/A", "-", "TBD", "see attached"])
+def test_a_quantity_that_is_not_a_number_is_not_read(tmp_path: Path, garbage: str) -> None:
+    text = f"Power Purchase Agreement\nAgreement Number: PPA-1\nContract Quantity: {garbage}\n"
+    found = _values(_read(tmp_path, text, "CT-S2-PPA"))
+    assert "instrument_quantity" not in found
+    assert found["instrument_id"] == ("PPA-1", None)  # the rest of the document is still read
+
+
+def test_a_title_that_holds_a_label_is_not_read_as_its_value(tmp_path: Path) -> None:
+    text = "Supplier Emission Rate Disclosure\nDisclosure ID: D-9\nCO2 Emission Rate: 400 kg/MWh\n"
+    assert _values(_read(tmp_path, text, "CT-S2-SUPPFACTOR"))["conveyed_emission_rate"] == (400, "kg/MWh")
+
+
+def test_huge_and_unicode_values_do_not_fail(tmp_path: Path) -> None:
+    text = ("Energy Attribute Certificate\nCertificate ID: REC-№２０２４-9\nQuantity: 9,999,999,999,999,999 MWh\n"
+            f"Market: {'ÅÄÖ日本語 ' * 2000}\n")
+    out = _read(tmp_path, text, "CT-S2-EAC")
+    assert out["pipeline_run"]["status"] in ("completed", "partial")
+    assert _values(out)["instrument_quantity"] == (9999999999999999, "MWh")
+
+
+def test_a_date_that_is_not_a_date_is_not_read(tmp_path: Path) -> None:
+    text = "Retirement Statement\nRetirement Status: Retired\nRetirement Date: pending\n"
+    found = _values(_read(tmp_path, text, "CT-S2-COC"))
+    assert "retirement_date" not in found and found["retirement_status"] == ("Retired", None)
+
+
+def test_the_ai_is_asked_for_the_ai_only_fields_and_the_rules_missing_ones(tmp_path: Path) -> None:
+    out = _read(tmp_path, READINGS["CT-S2-EAC"][0], "CT-S2-EAC")
+    asked = ai_extraction.ask_fields(out["extraction_result"]["items"], _targets("CT-S2-EAC", ai=False),
+                                     [t for t in _targets("CT-S2-EAC") if t.get("ai_only")])
+    roles = {a.name: a.role for a in asked}
+    assert roles["replacement_instrument_ref"] == "gap"
+    assert roles["conveyed_emission_rate"] == "missing"
+    assert roles["instrument_id"] == "check"
+
+
+@pytest.mark.parametrize("type_id", TYPES)
+def test_a_suggested_type_with_a_field_list_is_no_longer_dropped(type_id: str) -> None:
+    assert ExtractionTargetService().get_targets_for_canonical_type(type_id)
+
+
+def test_a_multi_type_match_with_a_layout_read_type_is_planned_as_that_type_only() -> None:
+    service = ExtractionTargetService()
+    result = {"status": "multi_type_candidate", "primary_canonical_type_id": "CT-S2-EAC",
+              "candidate_matches": [{"canonical_type_id": "CT-S2-ELEC"}, {"canonical_type_id": "CT-S2-PPA"}]}
+    types = {t["canonical_type_id"] for t in service.get_targets_for_classification_result(result)}
+    assert types == {"CT-S2-ELEC"}
+    only_new = {**result, "candidate_matches": [{"canonical_type_id": "CT-S2-PPA"}]}
+    assert {t["canonical_type_id"] for t in service.get_targets_for_classification_result(only_new)} == {
+        "CT-S2-EAC", "CT-S2-PPA"}
+
+
+def _target(**extra: Any) -> dict[str, Any]:
+    return {"field_id": "equipment_id", "field_label": "Equipment ID", "value_type": "string",
+            "required_status": "core", "expected_units": [], "anchor_labels": ["Equipment ID"],
+            "value_patterns": [r"[A-Za-z0-9][A-Za-z0-9_./#-]*\d[A-Za-z0-9_./#-]*"], "unit_patterns": [],
+            "extraction_methods": ["anchor_text"], "normalization": {}, **extra}
+
+
+def _page(text: str) -> dict[str, Any]:
+    return {"document_id": "DOC-1", "text_blocks": [], "tables": [], "key_value_pairs": [],
+            "pages": [{"page_number": 1, "text": text}]}
+
+
+def test_a_pattern_required_field_does_not_take_a_header_row_as_its_value() -> None:
+    from backend.app.services.extraction_candidate_service import ExtractionCandidateService
+
+    page = _page("Equipment ID Equipment Type Refrigerant\nRTU-07 Rooftop unit R-410A\n")
+    service = ExtractionCandidateService()
+    flagged = service.generate_candidates(page, [_target(pattern_required=True)], "EV")[0]
+    assert flagged["normalized_value"] is None and "field_not_found" in flagged["validation_flags"]
+    # Without the flag the reader behaves as it always did: the text after the label is the value.
+    plain = service.generate_candidates(page, [_target()], "EV")[0]
+    assert plain["normalized_value"] == "Equipment Type Refrigerant"
+    labelled = _page("Equipment ID: RTU-07\n")
+    assert service.generate_candidates(labelled, [_target(pattern_required=True)], "EV")[0]["normalized_value"] == "RTU-07"
+
+
+def test_pattern_required_must_be_a_boolean(tmp_path: Path) -> None:
+    import json
+
+    from backend.app.reference.extraction_config_loader import ExtractionConfigLoaderError, load_extraction_configs
+
+    seed = json.loads((ROOT / "reference-data" / "extraction-config" / "extraction_config_seed.json").read_text())
+    row = next(r for r in seed if r.get("pattern_required"))
+    assert any(c.pattern_required for c in load_extraction_configs(ROOT / "reference-data" / "extraction-config"
+                                                                   / "extraction_config_seed.json"))
+    path = tmp_path / "bad.json"
+    path.write_text(json.dumps([{**row, "pattern_required": "yes"}]))
+    with pytest.raises(ExtractionConfigLoaderError, match="pattern_required"):
+        load_extraction_configs(path)
