@@ -71,7 +71,6 @@ import { SummaryDocumentReview, WithMethodologyFacts, type MethodologyFacts } fr
 import type { SourceAt } from "../api/methodologyReview";
 import { BackendOutputScreen } from "../components/BackendOutputScreen";
 import { BackendDashboard } from "../components/BackendDashboard";
-import { OutputScreen } from "../components/OutputScreen";
 import { coverageRules } from "../fixtures/verification/coverageRules";
 import { verificationRows } from "../fixtures/verification/verificationResults";
 import { seedExaminations, verificationLines } from "../fixtures/verification/resultsDataset";
@@ -1436,15 +1435,12 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     });
   }
 
-  /** Close a request (POST .../resolve with what answered it and a note). The demo backend answers the same route,
-   *  then the demo's own store records it. */
-  async function resolveRequest(askId: string, resolution: { link?: string | null; note?: string | null }) {
-    if (dataMode !== "fixture") return requests.resolveAsk(askId, resolution);
-    await api(`/engagements/${encodeURIComponent(engagement.engagementId)}/requests/${encodeURIComponent(askId)}/resolve`, {
-      method: "POST",
-      body: { link: resolution.link ?? null, note: resolution.note ?? null },
-    });
-    requests.resolveAsk(askId, resolution);
+  /** Close a request in one click (POST .../resolve, no body). The demo backend answers the same route, then the demo's
+   *  own store records it. */
+  async function resolveRequest(askId: string) {
+    if (dataMode !== "fixture") return requests.resolveAsk(askId);
+    await api(`/engagements/${encodeURIComponent(engagement.engagementId)}/requests/${encodeURIComponent(askId)}/resolve`, { method: "POST" });
+    requests.resolveAsk(askId);
   }
   const sessionUploadItems = sessionUploads
     .map((id) => evidenceItems.find((i) => i.documentId === id))
@@ -2283,30 +2279,14 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             />
           )
         ) : activeView.name === "output" ? (
-          STAGING_SCREENS ? (
-            <BackendOutputScreen
-              engagement={engagement}
-              evidence={evidenceView}
-              values={reviewValuesView}
-              asks={requests.asks}
-              findings={verification.findings}
-              onError={handleSessionEnded}
-            />
-          ) : (
-            <OutputScreen
-              engagement={engagement}
-              lines={verificationLines}
-              figures={dashboardFigures({
-                evidence: evidenceView,
-                values: reviewValuesView,
-                asks: requests.asks,
-                findings: verification.findings,
-                examinations: verification.examinations,
-                coverage: coverageRules,
-                calculatedIds: testedExaminationKeys(verificationLines),
-              })}
-            />
-          )
+          <BackendOutputScreen
+            engagement={engagement}
+            evidence={evidenceView}
+            values={reviewValuesView}
+            asks={requests.asks}
+            findings={verification.findings}
+            onError={handleSessionEnded}
+          />
         ) : activeView.name === "evidence" ? (
           <EvidenceWorkspace
             engagement={engagementForUser}
