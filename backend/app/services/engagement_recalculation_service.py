@@ -1984,10 +1984,10 @@ class EngagementRecalculationService:
     @staticmethod
     def _held_summary(record: ReviewedRecord) -> bool:
         """A statement of account flagged for double counting that has no period of its own: with no period it
-        would be taken for a whole year, so it counts nothing until a reviewer decides (the open item stays)."""
+        would be taken for a whole year, so it counts nothing until a reviewer decides (the open item stays). "No
+        period" is ``ReviewedRecord.date_missing`` (a period the reviewer rejected is none)."""
 
-        return bool(record.best("statement_total_check")
-                    and not record.best("service_period_start") and not record.best("service_period_end"))
+        return bool(record.best("statement_total_check") and record.date_missing)
 
     @staticmethod
     def _flag_line_records(lines: list[dict[str, Any]], placed: list[ReviewedRecord],
