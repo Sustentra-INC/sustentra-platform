@@ -45,7 +45,7 @@ def _relationship_kinds(decision: dict[str, Any]) -> set[tuple[str, str]]:
 
 def document_decision_kind(before: dict[str, Any], after: dict[str, Any]) -> str:
     """What a save of a document's decision changed, as one fixed word (DA-6): ``withdraw``, ``restore`` (a withdrawn
-    document brought back), ``duplicate``, ``supersede`` (the document now replaces another), ``unmark`` (a duplicate or
+    document brought back), ``duplicate``, ``supersede`` (the document now replaces another), ``superseded`` (another now replaces it), ``unmark`` (a duplicate or
     replaces mark removed), ``note``, ``relationship`` (another relationship added or removed) or ``update``. Only these words reach the audit log, never a value from the payload."""
 
     was, now = before.get("disposition") == "withdrawn", after.get("disposition") == "withdrawn"
@@ -55,10 +55,11 @@ def document_decision_kind(before: dict[str, Any], after: dict[str, Any]) -> str
         return "restore"
     old_rel, new_rel = _relationship_kinds(before), _relationship_kinds(after)
     added = {kind for kind, _ in new_rel - old_rel}
-    for kind, word in (("duplicate", "duplicate"), ("supersedes", "supersede")):
+    for kind, word in (("duplicate", "duplicate"), ("supersedes", "supersede"),
+                       ("superseded_by", "superseded")):
         if kind in added:
             return word
-    if {kind for kind, _ in old_rel - new_rel} & {"duplicate", "supersedes"}:
+    if {kind for kind, _ in old_rel - new_rel} & {"duplicate", "supersedes", "superseded_by"}:
         return "unmark"
     if new_rel != old_rel:
         return "relationship"

@@ -140,6 +140,8 @@ def test_document_decision_sentences_and_kinds() -> None:
     assert kind({}, {"disposition": "withdrawn"}) == "withdraw"
     assert kind({"disposition": "withdrawn"}, {}) == "restore"
     assert kind({}, {"relationships": [{"kind": "supersedes", "otherDocumentId": "d2"}]}) == "supersede"
+    old = {"relationships": [{"kind": "superseded_by", "otherDocumentId": "d3"}]}
+    assert kind({}, old) == "superseded" and kind(old, {}) == "unmark"
     dup = {"relationships": [{"kind": "duplicate", "otherDocumentId": "d2"}]}
     rep = {"relationships": [{"kind": "supersedes", "otherDocumentId": "d2"}]}
     assert kind(dup, {}) == "unmark" and kind(rep, {"relationships": []}) == "unmark"
@@ -151,7 +153,7 @@ def test_document_decision_sentences_and_kinds() -> None:
     base = {"id": "1", "event_type": "document_decision_saved", "created_at": datetime(2030, 1, 1, tzinfo=UTC),
             "actor_user_id": "u", "actor_role": "org_member", "actor_name": "Claire Quinn", "actor_email": None}
     said = {}
-    for decision in ("withdraw", "restore", "duplicate", "supersede", "unmark", "note", "relationship", "nonsense", None):
+    for decision in ("withdraw", "restore", "duplicate", "supersede", "superseded", "unmark", "note", "relationship", "nonsense", None):
         row = {**base, "metadata": {"kind": "document", "item_key": "d1", "document_id": "d1", "decision": decision}}
         [item] = log.build_items([row], ctx, "e1")
         said[decision] = item["summary"]
@@ -159,5 +161,6 @@ def test_document_decision_sentences_and_kinds() -> None:
     assert said["withdraw"] == "Claire Q. withdrew bill.pdf"
     assert said["duplicate"] == "Claire Q. marked bill.pdf as a duplicate"
     assert said["supersede"] == "Claire Q. marked bill.pdf as replacing another document"
+    assert said["superseded"] == "Claire Q. marked bill.pdf as replaced by another document"
     assert said["unmark"] == "Claire Q. removed the duplicate/replacing mark from bill.pdf"
     assert said["nonsense"] == said[None] == "Claire Q. saved changes to bill.pdf"

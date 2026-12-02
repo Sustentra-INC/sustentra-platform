@@ -632,6 +632,7 @@ def _summary(event: str, a: str, meta: Mapping[str, Any], ctx: Context, *, autom
             return {"withdraw": f"{a} withdrew {name_}", "restore": f"{a} restored {name_}",
                     "duplicate": f"{a} marked {name_} as a duplicate",
                     "supersede": f"{a} marked {name_} as replacing another document",
+                    "superseded": f"{a} marked {name_} as replaced by another document",
                     "unmark": f"{a} removed the duplicate/replacing mark from {name_}",
                     "note": f"{a} changed the note on {name_}",
                     "relationship": f"{a} changed how {name_} relates to other documents"
