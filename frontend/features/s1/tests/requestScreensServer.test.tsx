@@ -95,12 +95,40 @@ function rowAction(label: string, item: string) {
   fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: item }));
 }
 
-/** Opens a request's thread and gives its "Close request" button. */
-/** Opens the request's thread, then its Close request dialog; returns the dialog's Close request button. */
+/** Opens a request's thread and gives its "Close request" button (one click closes it). */
 function openResolve(label = SCAN) {
   fireEvent.click(rowOf(label).querySelector("[data-thread-for]")!);
-  fireEvent.click(within(screen.getByRole("region", { name: `Thread: ${label}` })).getByRole("button", { name: "Close request" }));
-  return within(screen.getByRole("dialog", { name: "Close request" })).getByRole("button", { name: "Close request" });
+  return within(screen.getByRole("region", { name: `Thread: ${label}` })).getByRole("button", { name: "Close request" });
+}
+
+/** The status in a request's row (found by its thread button: an open thread has its own button with the file's name). */
+const ROW_IDS: Record<string, string> = { [SCAN]: "ASK-SEED-1", [SECOND]: "ASK-SEED-4" };
+const rowStatus = (label: string) =>
+  document.querySelector(`[data-thread-for="${ROW_IDS[label]}"]`)?.closest("tr")?.querySelector(".s1-req-state")?.textContent ?? "";
+
+/** Requests whose asks follow the close, as the app's stores do: `answer` settles the click, and may close the request. */
+function renderClosing(answer: (closeIt: () => void) => Promise<void>) {
+  function Harness() {
+    const [asks, setAsks] = useState<Ask[]>(seedAsks);
+    const closeIt = () =>
+      setAsks((cur) => cur.map((a) => (a.id === "ASK-SEED-1" ? { ...a, state: "resolved", resolution: { at: "2026-12-02T10:00:00Z", by: "M. Osei" } } : a)));
+    return (
+      <EvidenceRequests
+        treeApi={demoTreeApi(() => ({ asks })).api}
+        engagement={engagementConfig}
+        asks={asks}
+        coverage={{ rules: coverageRules }}
+        onOpenSource={vi.fn()}
+        onSaveAsk={vi.fn()}
+        onSend={vi.fn(() => 1)}
+        onResolve={() => answer(closeIt)}
+        onWithdraw={vi.fn()}
+        onEdit={vi.fn()}
+        onRaiseFollowUp={vi.fn()}
+      />
+    );
+  }
+  return render(<Harness />);
 }
 
 function openWithdraw(reason: string, label = SCAN) {
@@ -177,13 +205,17 @@ describe("settle, andThen and problemText", () => {
 });
 
 describe("fixture timing is unchanged", () => {
-  it("resolves at once with plain callbacks: the toast shows with no await, and there is no alert", () => {
+  it("resolves at once with plain callbacks: one click, the pop-up shows with no await and goes by itself, no alert", () => {
+    vi.useFakeTimers();
     const view = renderRequests();
     fireEvent.click(openResolve());
 
-    expect(screen.getByText(`Closed: ${SCAN}`)).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByText("Status changed.")).toBeInTheDocument();
+    act(() => vi.advanceTimersByTime(2400));
+    expect(screen.queryByText("Status changed.")).toBeNull();
     expect(view.onResolve).toHaveBeenCalledTimes(1);
-    expect(view.onResolve).toHaveBeenCalledWith("ASK-SEED-1", { link: null, note: null });
+    expect(view.onResolve).toHaveBeenCalledWith("ASK-SEED-1");
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
@@ -306,20 +338,55 @@ describe("the Add to requests window: who raised it", () => {
 });
 
 describe("Coverage & requests waits for the server", () => {
-  it("keeps Close request off until the server answers, then says it is closed", async () => {
+  it("closes in one click: Closed at once in the row and the thread, then the pop-up once the server agrees", async () => {
     const saving = deferred();
-    const onResolve = vi.fn(() => saving.promise);
-    renderRequests({ onResolve });
-    const confirm = openResolve();
-    fireEvent.click(confirm);
+    const answer = vi.fn((closeIt: () => void) => saving.promise.then(closeIt));
+    renderClosing(answer);
+    expect(rowStatus(SCAN)).toContain("Awaiting");
+    fireEvent.click(openResolve());
 
-    expect(onResolve).toHaveBeenCalledWith("ASK-SEED-1", { link: null, note: null });
-    expect(confirm).toBeDisabled();
-    expect(screen.queryByText(`Closed: ${SCAN}`)).toBeNull();
+    // No dialog, one call, and the status reads Closed before the answer; the Close button is gone, so it can't send twice.
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(answer).toHaveBeenCalledTimes(1);
+    expect(rowStatus(SCAN)).toContain("Closed");
+    const thread = screen.getByRole("region", { name: `Thread: ${SCAN}` });
+    expect(thread).toHaveTextContent("Closed");
+    expect(within(thread).queryByRole("button", { name: "Close request" })).toBeNull();
+    expect(screen.queryByText("Status changed.")).toBeNull();
 
     await act(async () => saving.resolve());
-    expect(screen.queryByRole("dialog", { name: "Close request" })).toBeNull();
-    expect(screen.getByText(`Closed: ${SCAN}`)).toBeInTheDocument();
+    expect(screen.getByText("Status changed.")).toHaveAttribute("role", "status");
+    expect(rowStatus(SCAN)).toContain("Closed");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("puts the status back and says why when a close is refused, with no pop-up", async () => {
+    const saving = deferred();
+    renderClosing(() => saving.promise);
+    fireEvent.click(openResolve());
+    expect(rowStatus(SCAN)).toContain("Closed");
+
+    await act(async () => saving.reject(new Error("Try again in a moment.")));
+    expect(screen.getByRole("alert")).toHaveTextContent("Try again in a moment.");
+    expect(rowStatus(SCAN)).toContain("Awaiting");
+    expect(within(screen.getByRole("region", { name: `Thread: ${SCAN}` })).getByRole("button", { name: "Close request" })).toBeEnabled();
+    expect(screen.queryByText("Status changed.")).toBeNull();
+  });
+
+  it("counts already closed (409) as done: Closed, the pop-up, no alert", async () => {
+    const saving = deferred();
+    // The store reads the requests again on a 409 (backendRequestsStore), so the request comes back closed.
+    renderClosing((closeIt) =>
+      saving.promise.then(() => {
+        closeIt();
+        throw Object.assign(new Error('"scan_0417.pdf" can\'t be closed: it is already closed.'), { status: 409 });
+      })
+    );
+    fireEvent.click(openResolve());
+
+    await act(async () => saving.resolve());
+    expect(rowStatus(SCAN)).toContain("Closed");
+    expect(screen.getByText("Status changed.")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
@@ -348,7 +415,7 @@ describe("Coverage & requests waits for the server", () => {
     expect(screen.getByText("Withdrawn")).toBeInTheDocument();
   });
 
-  it("does not close another request's thread when an earlier close answers late", async () => {
+  it("does not close another request when an earlier close answers late", async () => {
     const first = deferred();
     const onResolve = vi.fn(() => first.promise);
     renderRequests({ onResolve }, [seedAsks[0], secondRequested]);
@@ -356,14 +423,15 @@ describe("Coverage & requests waits for the server", () => {
     expect(onResolve).toHaveBeenCalledTimes(1);
 
     // The person moves on to the other request while the first is on its way.
-    openResolve(SECOND);
-    expect(screen.getByRole("region", { name: `Thread: ${SECOND}` })).toBeInTheDocument();
+    const second = openResolve(SECOND);
+    expect(rowStatus(SECOND)).toContain("Awaiting");
 
     await act(async () => first.resolve());
-    // The first close's answer leaves the second request's dialog open.
-    expect(screen.getByRole("dialog", { name: "Close request" })).toBeInTheDocument();
+    // The first close's answer leaves the second request open, its Close request still there.
     expect(screen.getByRole("region", { name: `Thread: ${SECOND}` })).toBeInTheDocument();
-    expect(screen.getByText(`Closed: ${SCAN}`)).toBeInTheDocument();
+    expect(second).toBeEnabled();
+    expect(rowStatus(SECOND)).toContain("Awaiting");
+    expect(screen.getByText("Status changed.")).toBeInTheDocument();
     expect(onResolve).toHaveBeenCalledTimes(1);
   });
 
