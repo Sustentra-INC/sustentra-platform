@@ -127,7 +127,7 @@ export function SetupVehicleGroups({
 
   return (
     <div className="s1-setup-card">
-      <div className="s1-setup-card__head">
+      <div>
       <h2>
         Vehicle groups
         <InfoTip label="Vehicle groups">

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
+import { Dropdown } from "../s1/components/Dropdown";
 import styles from "../admin/admin.module.css";
 import {
   cancelTask,
@@ -89,36 +90,38 @@ export function MyTasks({ orgId, slug }: { orgId: string; slug: string }) {
       </div>
 
       <div className={styles.toolbar}>
-        <button
-          type="button"
-          className={`${styles.button} ${relation === "assigned" ? "" : styles.ghost}`}
-          aria-pressed={relation === "assigned"}
-          onClick={() => switchRelation("assigned")}
-        >
-          Assigned to me
-        </button>
-        <button
-          type="button"
-          className={`${styles.button} ${relation === "requested" ? "" : styles.ghost}`}
-          aria-pressed={relation === "requested"}
-          onClick={() => switchRelation("requested")}
-        >
-          Requested by me
-        </button>
-        <select
-          className={styles.select}
+        <div className="s1-ws-factabs s1-ws-factabs--seg">
+          <button
+            type="button"
+            className={`s1-ws-factab${relation === "assigned" ? " is-on" : ""}`}
+            aria-pressed={relation === "assigned"}
+            onClick={() => switchRelation("assigned")}
+          >
+            Assigned to me
+          </button>
+          <button
+            type="button"
+            className={`s1-ws-factab${relation === "requested" ? " is-on" : ""}`}
+            aria-pressed={relation === "requested"}
+            onClick={() => switchRelation("requested")}
+          >
+            Requested by me
+          </button>
+        </div>
+        <Dropdown
           value={status}
-          onChange={(e) => {
+          onChange={(v) => {
             setTasks(null);
-            setStatus(e.target.value as TaskStatus | "");
+            setStatus(v as TaskStatus | "");
           }}
-          aria-label="Filter by status"
-        >
-          <option value="open">Open</option>
-          <option value="done">Done</option>
-          <option value="cancelled">Cancelled</option>
-          <option value="">All</option>
-        </select>
+          ariaLabel="Filter by status"
+          options={[
+            { value: "open", label: "Open" },
+            { value: "done", label: "Done" },
+            { value: "cancelled", label: "Cancelled" },
+            { value: "", label: "All" },
+          ]}
+        />
       </div>
 
       {error ? (
@@ -176,7 +179,7 @@ export function MyTasks({ orgId, slug }: { orgId: string; slug: string }) {
                       {task.status === "open" && relation === "assigned" ? (
                         <button
                           type="button"
-                          className={styles.button}
+                          className="s1-button s1-button--pri"
                           disabled={busyId === task.id}
                           onClick={() => void act(task, () => completeTask(orgId, task.id), `Marked complete: ${task.title}`)}
                         >
@@ -186,7 +189,7 @@ export function MyTasks({ orgId, slug }: { orgId: string; slug: string }) {
                       {task.status === "open" && relation === "requested" ? (
                         <button
                           type="button"
-                          className={`${styles.button} ${styles.ghost}`}
+                          className="s1-button"
                           disabled={busyId === task.id}
                           onClick={() => void act(task, () => cancelTask(orgId, task.id), `Cancelled: ${task.title}`)}
                         >

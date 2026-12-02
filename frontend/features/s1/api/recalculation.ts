@@ -364,6 +364,15 @@ export interface CalculationLine {
   smb?: CalcLineSmb;
   /** A steam line only (backend calc_trace/steam.py): its MMBtu, net enthalpy and emission factor option. */
   steam?: CalcLineSteam;
+  /** Every line says whether its category is locked. A locked line is a stub: status "locked", `results` null, no
+   *  steps, and `records` (how many records it holds). Use `isLockedLine` before reading anything else. */
+  locked?: boolean;
+  records?: number;
+}
+
+/** A calculation line whose category is not in scope for this engagement: a stub with no numbers to read. */
+export function isLockedLine(line: Pick<CalculationLine, "locked"> & { status?: unknown }): boolean {
+  return line.locked === true || line.status === "locked";
 }
 
 export interface CalcLineSteam {
@@ -515,7 +524,10 @@ export interface Recalculation {
   /** Later categories (refrigerants, steam, heating) are missing from results computed before them. */
   categories: Record<Exclude<CategoryKey, LaterCategory>, RecalcCategory | null> &
     Partial<Record<LaterCategory, RecalcCategory | null>>;
-  scope_totals: Record<"scope1" | "scope2_location" | "scope2_market", { total_co2e: number } | null>;
+  /** Null when everything in the scope is locked; `excludes_locked` when it leaves some category out. */
+  scope_totals: Record<"scope1" | "scope2_location" | "scope2_market", { total_co2e: number; excludes_locked?: string[] } | null>;
+  /** The categories not in scope for this engagement (sorted); only when something is locked. */
+  locked_categories?: string[];
   comparisons: RecalcComparison[];
   needs_input: RecalcNeedsInput[];
   awaiting_review: RecalcAwaitingReview[];
@@ -595,9 +607,12 @@ export type SourceStatus =
   | "awaiting_inputs"
   | "confirmed_absent"
   | "no_evidence"
-  | "not_built";
+  | "not_built"
+  /** The category is not enabled for this engagement (locked-categories.md): no numbers. */
+  | "locked";
 
-export type NodeStatus = "complete" | "partial" | "not_available";
+/** `locked`: made only of categories not in scope for this engagement (figures null). */
+export type NodeStatus = "complete" | "partial" | "not_available" | "locked";
 
 export type MissingReason =
   | "not_built"
@@ -609,7 +624,7 @@ export type MissingReason =
 
 /** The comparison statuses plus incomplete (a partial total: never within tolerance) and
  *  needs_unit (a per-gas row whose unit, t or t CO2e, is not set). */
-export type OutputStatus = ComparisonStatus | "incomplete" | "needs_unit";
+export type OutputStatus = ComparisonStatus | "incomplete" | "needs_unit" | "locked";
 
 export interface GasAmount {
   mass_t: number;
@@ -629,6 +644,8 @@ export interface RollupCategory {
   gaps: { gap: MissingReason; gases: GasGroup[]; affects_total: boolean }[];
   absent_reason: string | null;
   flags: string[];
+  /** Not in scope for this engagement (status "locked"). */
+  locked?: boolean;
   /** Fugitive refrigerants: each line split into the 7 gases, and what falls outside them. */
   gas_split?: Record<string, { groups: Partial<Record<GasGroup, GasAmount>>; flags: string[]; excluded: GasAmount }>;
   /** Fugitive refrigerants: gases outside the 7 (HFOs, ammonia, a blend's HCFC share), in no total. */
@@ -641,6 +658,8 @@ export interface RollupTerm {
   co2e_t: number | null;
   mass_t?: number | null;
   status: SourceStatus | NodeStatus;
+  /** Partial: the category keys this term leaves out because they are not in scope. */
+  excludes_locked?: string[];
 }
 
 export interface RollupMissing {
@@ -671,6 +690,10 @@ export interface RollupNode {
   basis?: "structural_zero";
   /** Not built, or no evidence: not available, added as 0 (every node but the biogenic memo). */
   counted_as_zero?: RollupMissing[];
+  /** Made only of categories not in scope: status "locked", co2e_t and gases null. */
+  locked?: boolean;
+  /** Partial: the category keys left out because they are not in scope (the figure is kept). */
+  excludes_locked?: string[];
 }
 
 export interface RollupFinalOutput {
@@ -699,6 +722,11 @@ export interface RollupFinalOutput {
   /** Per-gas rows: both measures, until the reported unit is known. */
   candidates?: { mass_t: number | null; co2e_t: number | null };
   unit_hint?: "t" | "t CO2e" | null;
+  /** Not in scope for this engagement: status and completeness "locked", the figures null. */
+  locked?: boolean;
+  /** Partial (completeness "partial"): the category keys left out; a judged status becomes incomplete with reason
+   *  "locked_categories_excluded". */
+  excludes_locked?: string[];
 }
 
 /** Steps 1a and 1b run side by side; Step 2 runs after both. The final outputs are a list,

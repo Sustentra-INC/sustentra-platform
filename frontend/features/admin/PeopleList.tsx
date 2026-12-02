@@ -18,6 +18,7 @@ import {
   type UserRole,
 } from "./orgApi";
 import { StatusBadge } from "./StatusBadge";
+import { Dropdown } from "../s1/components/Dropdown";
 import styles from "./admin.module.css";
 
 const RESULT_TEXT: Record<BulkInviteStatus, string> = {
@@ -77,7 +78,7 @@ export function PeopleList({ orgId, startAdding = false }: { orgId: string; star
             {seats ? `${seats.used} / ${seats.max} seats used` : "Everyone in your company who can use the platform."}
           </p>
         </div>
-        <button type="button" className={styles.button} onClick={() => setAdding(true)}>
+        <button type="button" className="s1-button s1-button--pri" onClick={() => setAdding(true)}>
           Add people
         </button>
       </div>
@@ -145,7 +146,7 @@ export function PeopleList({ orgId, startAdding = false }: { orgId: string; star
                           <>
                             <button
                               type="button"
-                              className={`${styles.button} ${styles.ghost}`}
+                              className="s1-button"
                               aria-label={`Re-send invite to ${p.email}`}
                               onClick={() => act(() => resendInvite(orgId, p.id), `Invitation re-sent to ${p.email}.`)}
                             >
@@ -153,7 +154,7 @@ export function PeopleList({ orgId, startAdding = false }: { orgId: string; star
                             </button>
                             <button
                               type="button"
-                              className={`${styles.button} ${styles.danger}`}
+                              className="s1-button s1-button--danger"
                               aria-label={`Cancel invite for ${p.email}`}
                               onClick={() => {
                                 if (window.confirm(`Cancel the invitation for ${p.email}?`))
@@ -166,7 +167,7 @@ export function PeopleList({ orgId, startAdding = false }: { orgId: string; star
                         ) : p.status === "suspended" ? (
                           <button
                             type="button"
-                            className={`${styles.button} ${styles.ghost}`}
+                            className="s1-button"
                             aria-label={`Restore access for ${p.email}`}
                             onClick={() => act(() => reactivateUser(orgId, p.id), `Access restored for ${p.email}.`)}
                           >
@@ -175,7 +176,7 @@ export function PeopleList({ orgId, startAdding = false }: { orgId: string; star
                         ) : (
                           <button
                             type="button"
-                            className={`${styles.button} ${styles.danger}`}
+                            className="s1-button s1-button--danger"
                             aria-label={`Remove access for ${p.email}`}
                             onClick={() => {
                               if (window.confirm(`Remove ${p.email}'s access? They are signed out at once. You can restore it later.`))
@@ -254,7 +255,7 @@ function AddPeople({
         </label>
         <textarea
           id="people-emails"
-          className={styles.input}
+          className="s1-textarea"
           rows={4}
           value={text}
           onChange={(e) => setText(e.target.value)}
@@ -267,13 +268,18 @@ function AddPeople({
         </p>
       </div>
       <div className={styles.field}>
-        <label className={styles.label} htmlFor="people-role">
+        <span className={styles.label} id="people-role-label">
           Role
-        </label>
-        <select id="people-role" className={styles.select} value={role} onChange={(e) => setRole(e.target.value as UserRole)}>
-          <option value="org_member">Member</option>
-          <option value="org_admin">Admin (can add and remove people)</option>
-        </select>
+        </span>
+        <Dropdown
+            labelId="people-role-label"
+            value={role}
+            onChange={(v) => setRole(v as UserRole)}
+            options={[
+              { value: "org_member", label: "Member" },
+              { value: "org_admin", label: "Admin (can add and remove people)" },
+            ]}
+          />
       </div>
       {error ? (
         <p className={styles.error} role="alert">
@@ -290,10 +296,10 @@ function AddPeople({
         </ul>
       ) : null}
       <div className={styles.actions}>
-        <button type="submit" className={styles.button} disabled={busy}>
+        <button type="submit" className="s1-button s1-button--pri" disabled={busy}>
           {busy ? "Sending…" : `Send ${valid.length > 1 ? `${valid.length} invitations` : "invitation"}`}
         </button>
-        <button type="button" className={`${styles.button} ${styles.ghost}`} onClick={onClose}>
+        <button type="button" className="s1-button" onClick={onClose}>
           Close
         </button>
       </div>

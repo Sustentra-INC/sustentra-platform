@@ -67,7 +67,7 @@ export function FacilityNumbersField({
               <span>{value}</span>
               <button
                 type="button"
-                className="s1-fac__chip-remove"
+                className="s1-chip__remove"
                 aria-label={`Remove ${field.singular.toLowerCase()} number ${value}`}
                 onClick={() => onChange(values.filter((_, i) => i !== index))}
               >
@@ -78,6 +78,7 @@ export function FacilityNumbersField({
         </ul>
       ) : null}
       <input
+        className="s1-input"
         aria-label={`Add ${field.singular.toLowerCase()} number`}
         placeholder={field.placeholder}
         value={draft}

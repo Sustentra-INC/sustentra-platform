@@ -28,6 +28,8 @@ export type NavKey =
 
 /** The signed-in user shown in the workpaper header (FE-006). */
 export interface WorkpaperUser {
+  /** The user's id (GET /auth/me `id`): their own request replies can be deleted. */
+  id?: string;
   email: string;
   firstName: string | null;
   role: "provider_admin" | "org_admin" | "org_member";

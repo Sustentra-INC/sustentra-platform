@@ -9,7 +9,8 @@
  * from a real fixture document, and nothing is ever pre-accepted.
  */
 import { explanationOf } from "../api/methodologyReview";
-import { demoError } from "./index";
+import { demoError } from "./errors";
+import { bumpDemoPart } from "./state";
 import {
   AI_MODEL,
   CLAUDE_ITEMS,
@@ -419,6 +420,8 @@ function already(d: Def, status: string): never {
 }
 
 function transition(state: State, record: Rec, action: string, decision: { status: string; value: Json; reason?: string }, to?: Json): Rec {
+  // Any Methodology decision makes the page sign-off stale (and the Verification ones: they depend on it too).
+  bumpDemoPart("methodology");
   const at = stamp(state);
   const event: Rec["history"][number] = { at, by: DEMO_ACTOR, action };
   if (to !== undefined && to !== null) event.to = to;
@@ -539,6 +542,17 @@ function prefill(state: State) {
     documents_read: [...documents].map(([document_id, file_name]) => ({ document_id, file_name, truncated: false })),
     cost_usd: 0.0412,
     model: AI_MODEL,
+  };
+}
+
+/** Methodology review's sections that have fields, and each field's section: the demo Requests tree's methodology tab. */
+export function demoMethodologyGroups(engagementId: string): { groups: { group: string; label: string }[]; groupOf: Map<string, string> } {
+  const state = stateFor(engagementId);
+  const ids = new Set(state.records.filter((r) => !r.removed).map((r) => r.fieldId));
+  const shown = state.defs.filter((d) => ids.has(d.fieldId));
+  return {
+    groups: GROUPS.filter(([g]) => shown.some((d) => d.group === g)).map(([group, label]) => ({ group, label })),
+    groupOf: new Map(state.defs.map((d) => [d.fieldId, d.group])),
   };
 }
 
@@ -719,6 +733,7 @@ export const methodologyRoutes: DemoRoute[] = [
         history: [{ at, by: DEMO_ACTOR, action: "add_row" }],
       };
       state.records.push(record);
+      bumpDemoPart("methodology");
       return { ...publicRecord(record), field: clone(toWire(rowDefinition)) };
     },
   },
@@ -735,6 +750,7 @@ export const methodologyRoutes: DemoRoute[] = [
       const { record, d } = find(state, params.field);
       if (!record.user_added) demoError(409, `'${d.label}' comes from the report, so it can't be removed. Reject it instead.`);
       record.removed = true;
+      bumpDemoPart("methodology");
       record.history = [...record.history, { at: stamp(state), by: DEMO_ACTOR, action: "remove_row" }].slice(-50);
       return publicRecord(record);
     },

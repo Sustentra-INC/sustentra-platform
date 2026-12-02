@@ -168,96 +168,6 @@
   color: var(--ink-3);
 }
 
-.input {
-  width: 100%;
-  box-sizing: border-box;
-  font: inherit;
-  font-size: var(--text-md);
-  color: var(--ink);
-  background: var(--sf-card);
-  border: var(--border-strong);
-  border-radius: var(--r-card-sm);
-  padding: 0 var(--sp-3-5);
-  height: var(--input-h-lg);
-}
-
-.input:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: var(--focus-offset);
-}
-
-.input:disabled,
-.input[readonly] {
-  background: var(--sf-sunken);
-  color: var(--ink-3);
-  cursor: not-allowed;
-}
-
-.inputWrap {
-  position: relative;
-  display: flex;
-  align-items: center;
-}
-
-.inputWrap .input {
-  padding-right: 3.5rem;
-}
-
-.reveal {
-  position: absolute;
-  right: var(--sp-2);
-  font: inherit;
-  font-size: var(--text-sm);
-  font-weight: var(--weight-strong);
-  color: var(--accent);
-  background: none;
-  border: 0;
-  cursor: pointer;
-  padding: var(--sp-1) var(--sp-1-5);
-}
-
-.otp {
-  width: 100%;
-  box-sizing: border-box;
-  font: inherit;
-  font-size: var(--text-display);
-  letter-spacing: 0.5rem;
-  text-align: center;
-  color: var(--ink);
-  background: var(--sf-card);
-  border: var(--border-strong);
-  border-radius: var(--r-card-sm);
-  padding: var(--sp-3);
-  font-variant-numeric: tabular-nums;
-}
-
-.otp:focus-visible {
-  outline: var(--focus-ring);
-  outline-offset: var(--focus-offset);
-}
-
-.button {
-  font: inherit;
-  font-size: var(--text-md);
-  font-weight: var(--weight-strong);
-  color: var(--sf-card);
-  background: var(--accent-solid);
-  border: 0;
-  border-radius: var(--r-card-sm);
-  padding: 0 var(--sp-4);
-  height: var(--button-h-lg);
-  cursor: pointer;
-}
-
-.button:hover {
-  background: var(--accent-strong);
-}
-
-.button:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
 .error {
   font-size: var(--text-sm);
   color: var(--state-blocking-fg);
@@ -265,12 +175,6 @@
   border: var(--hairline-width) solid var(--state-blocking-line);
   border-radius: var(--r-card-sm);
   padding: var(--sp-2) var(--sp-3);
-  margin: 0;
-}
-
-.notice {
-  font-size: var(--text-sm);
-  color: var(--ink-2);
   margin: 0;
 }
 
@@ -282,13 +186,6 @@
   display: flex;
   flex-direction: column;
   gap: var(--sp-half);
-}
-
-.row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: var(--sp-2);
 }
 
 .link {
@@ -307,14 +204,6 @@
 }
 
 .muted {
-  font-size: var(--text-sm);
-  color: var(--ink-3);
-}
-
-.footer {
-  display: flex;
-  justify-content: center;
-  gap: var(--sp-1-5);
   font-size: var(--text-sm);
   color: var(--ink-3);
 }
@@ -348,32 +237,6 @@
 .pwWrap:has(:focus-visible) {
   outline: var(--focus-ring);
   outline-offset: var(--focus-offset);
-}
-
-.pwInput {
-  flex: 1;
-  min-width: 0;
-  height: 100%;
-  border: 0;
-  background: transparent;
-  font: inherit;
-  font-size: var(--text-title);         /* 16px — matches s1-input--lg */
-  color: var(--ink);
-  outline: none;
-}
-
-.pwShow {
-  flex: none;
-  height: var(--icon-button-size);
-  padding: 0 var(--sp-2-5);
-  border: 0;
-  border-radius: var(--r-sm);           /* 8px */
-  background: var(--sf-inset);
-  color: var(--ink-2);
-  font: inherit;
-  font-size: var(--text-sm);            /* 12px */
-  font-weight: var(--weight-strong);    /* 600 */
-  cursor: pointer;
 }
 
 /* Keep me signed in checkbox + label */
@@ -562,33 +425,6 @@
   gap: var(--sp-2);
   font-size: var(--text-md);
   color: var(--ink-3);
-}
-
-.otpResend {
-  color: var(--accent);
-  background: none;
-  border: 0;
-  padding: 0;
-  font: inherit;
-  font-size: var(--text-md);
-  font-weight: var(--weight-strong);
-  cursor: pointer;
-}
-
-.otpResend:disabled {
-  color: var(--ink-3);
-  cursor: default;
-}
-
-.otpDiffAccount {
-  color: var(--ink-2);
-  background: none;
-  border: 0;
-  padding: 0;
-  font: inherit;
-  font-size: var(--text-md);
-  font-weight: var(--weight-medium);
-  cursor: pointer;
 }
 
 /* Account-ready banner shown on the sign-in screen after activation */

@@ -1,10 +1,9 @@
 import type { ThreadFile } from "./threads";
 
 /**
- * Files attached to request replies. The demo keeps them in the browser's IndexedDB so they
- * survive a refresh (localStorage is too small for files); "Reset demo" clears them. Live mode
- * keeps them in memory for the page only.
- * TODO(backend): upload reply attachments and serve them from the API, see W-12.
+ * Files attached to request replies in the demo. The demo backend keeps them in the browser's IndexedDB so
+ * they survive a refresh (localStorage is too small for files); "Reset demo" clears them. Live mode reads
+ * them from the server's download and preview routes (requests.md).
  */
 
 const DB = "sustentra-demo-files";

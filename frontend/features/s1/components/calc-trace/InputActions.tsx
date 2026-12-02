@@ -137,7 +137,7 @@ export function InputActions({
         >
           <span className="s1-cp-valuefield">
             <input
-              className="s1-mr-input"
+              className="s1-input"
               aria-label={`Value: ${label}`}
               inputMode={numeric ? "decimal" : undefined}
               value={value}
