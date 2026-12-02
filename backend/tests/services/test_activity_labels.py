@@ -134,3 +134,35 @@ def test_actor_kinds_and_initials() -> None:
     assert erased["actor"]["user_id"] == "u"  # the id outlives the name, so "Everyone" can still list the actor
     assert log.initials("Madonna") == "MA" and log.initials("") == "?" and log.initials("a.b@c") == "AC"
     assert log.short_name("Claire Quinn") == "Claire Q." and log.short_name("Madonna") == "Madonna"
+
+
+def test_document_decision_sentences_and_kinds() -> None:
+    from backend.app.api.workpaper_items import document_decision_kind as kind
+
+    assert kind({}, {"disposition": "withdrawn"}) == "withdraw"
+    assert kind({"disposition": "withdrawn"}, {}) == "restore"
+    assert kind({}, {"relationships": [{"kind": "supersedes", "otherDocumentId": "d2"}]}) == "supersede"
+    old = {"relationships": [{"kind": "superseded_by", "otherDocumentId": "d3"}]}
+    assert kind({}, old) == "superseded" and kind(old, {}) == "unmark"
+    dup = {"relationships": [{"kind": "duplicate", "otherDocumentId": "d2"}]}
+    rep = {"relationships": [{"kind": "supersedes", "otherDocumentId": "d2"}]}
+    assert kind(dup, {}) == "unmark" and kind(rep, {"relationships": []}) == "unmark"
+    assert kind({"x_note_y": 1}, {"x_note_y": 2}) == "update"  # only the note keys count
+    assert kind({}, {"relationships": "junk", "note": "x"}) == "note"  # hostile shapes never raise
+    assert kind({"relationships": [None, 3]}, {"relationships": [{"kind": "x"}]}) == "relationship"
+    assert kind({"a": 1}, {"a": 1}) == "update"
+    ctx = log.Context("E", {"d1": "bill.pdf"}, {}, {}, {})
+    base = {"id": "1", "event_type": "document_decision_saved", "created_at": datetime(2030, 1, 1, tzinfo=UTC),
+            "actor_user_id": "u", "actor_role": "org_member", "actor_name": "Claire Quinn", "actor_email": None}
+    said = {}
+    for decision in ("withdraw", "restore", "duplicate", "supersede", "superseded", "unmark", "note", "relationship", "nonsense", None):
+        row = {**base, "metadata": {"kind": "document", "item_key": "d1", "document_id": "d1", "decision": decision}}
+        [item] = log.build_items([row], ctx, "e1")
+        said[decision] = item["summary"]
+        assert item["label"] == "Document decision" and item["target"] == {"type": "document", "id": "d1", "name": "bill.pdf"}
+    assert said["withdraw"] == "Claire Q. withdrew bill.pdf"
+    assert said["duplicate"] == "Claire Q. marked bill.pdf as a duplicate"
+    assert said["supersede"] == "Claire Q. marked bill.pdf as replacing another document"
+    assert said["superseded"] == "Claire Q. marked bill.pdf as replaced by another document"
+    assert said["unmark"] == "Claire Q. removed the duplicate/replacing mark from bill.pdf"
+    assert said["nonsense"] == said[None] == "Claire Q. saved changes to bill.pdf"

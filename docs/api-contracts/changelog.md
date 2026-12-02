@@ -42,6 +42,9 @@ No route is new or renamed, and no migration. These events are already written b
 ## DA-3: the activity feed names the actor's user id
 
 No route is new or renamed, and no migration. Additive: each item of `GET /api/v1/engagements/{id}/activity` has `actor.user_id` (string, the id of the user who did it; `null` for an automatic event shown as "Sustentra" or "Sustentra's AI"). It stays set when the user's name is gone ("Deleted user"). The existing `?user_id=` filter takes this value, so "Everyone" can list every actor of the log, not only the engagement's members. `GET .../members` is unchanged. The CSV has the same columns as before.
+## DA-6: document decisions are their own activity event
+
+No route is new or renamed, and no migration. `PUT /api/v1/engagements/{id}/workpaper-items/document/{key}` now writes the audit event `document_decision_saved` (metadata `{kind: "document", item_key, document_id, decision}`, `decision` one of `withdraw`, `restore`, `duplicate`, `supersede` (the document replaces another: a `supersedes` relationship), `superseded` (another replaces it: a `superseded_by` relationship), `unmark` (a duplicate or replaces mark removed), `note`, `relationship`, `update`) instead of `workpaper_item_saved`; other kinds (finding, examination, ask) keep `workpaper_item_saved`. In `GET .../activity` the item has `event_type: "document_decision_saved"`, `label: "Document decision"`, target `{type: "document", id, name}` and a sentence such as "Claire Q. withdrew bill.pdf", so the Activity log can leave it out of Findings. Events already written stay `workpaper_item_saved` and still read as before. The frontend filter chips need the new type added to the document group (Debo).
 
 ## Methodology follow-up request ids no longer collide across rows
 
