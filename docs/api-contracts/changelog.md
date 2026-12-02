@@ -33,6 +33,9 @@ No route is new or renamed, and no migration. `GET /api/v1/engagements/{id}/docu
 ## DA-7: `replaced_document` on arrivals is documented (2026-12-02)
 
 No route is new or renamed, no field is added or changed, no migration. `GET .../evidence/arrivals` entries: `replaced_document` is `null` for a save and `{document_id, file_name}` for a replace (`file_name` null only when the old document is gone). Tests now pin the shape, a unicode name and the gone-document case. See [requests.md](requests.md).
+## DA-8: a document superseded by hand is kept on record too (2026-12-02)
+
+No route is new or renamed, no field is added, no migration. Before, only the newer document's `supersedes` relationship (what replace-from-request writes) set the old document aside; an old document a reviewer marked with `{kind: "superseded_by", otherDocumentId}` on its own decision stayed counted and was not in `supersededDocuments`. Now both are read (one rule for the Evidence tree, the recalculation, the schedule, Methodology and the request actions). A self-reference, two documents naming each other and a longer loop are ignored (nothing is set aside), and a non-list `relationships` no longer fails a read. Totals change for an engagement that already has a hand-written `superseded_by`, and for one whose `supersedes` points at itself, loops, or names a replacement that is withdrawn or a duplicate: those old documents now count again. New: `PUT .../workpaper-items/document/{key}` answers `422 unknown_document` when a hand-written `supersedes` / `superseded_by` names a document that is not one of this engagement's (or not visible to the caller); a replacement that is itself withdrawn or marked duplicate replaces nothing. See [requests.md](requests.md).
 
 ## Methodology follow-up request ids no longer collide across rows
 

@@ -19,12 +19,13 @@ import uuid
 from datetime import datetime
 from typing import Any, Literal
 
+from fastapi.concurrency import run_in_threadpool
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, field_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.api.engagements import _visible, require_open_engagement
-from backend.app.api.s1_access import s1_reader, s1_writer
+from backend.app.api.s1_access import can_see, s1_reader, s1_writer
 from backend.app.core.auth import CurrentUser
 from backend.app.core.db import get_db_session
 from backend.app.services import engagement_service, methodology_review, workpaper_item_service
@@ -81,6 +82,27 @@ async def list_workpaper_items(
     return WorkpaperItemList(items=items)
 
 
+async def _require_known_replacements(engagement: dict[str, Any], user: CurrentUser, payload: dict[str, Any]) -> None:
+    """A ``supersedes`` / ``superseded_by`` relationship a reviewer writes must name a document of this engagement the
+    caller can see, or the old document would be left out of the totals for a replacement that does not exist."""
+
+    from backend.app.api import documents as documents_api  # imported late: documents imports engagements too
+
+    relationships = payload.get("relationships")
+    if not isinstance(relationships, list):
+        return
+    for rel in relationships:
+        if not isinstance(rel, dict) or rel.get("kind") not in ("supersedes", "superseded_by") \
+                or is_request_relationship(rel):
+            continue
+        other = rel.get("otherDocumentId")
+        found = None
+        if isinstance(other, str) and ITEM_KEY.match(other):
+            found = await run_in_threadpool(documents_api.current_upload_service().get_document, other)
+        if found is None or str(found.get("engagement_id")) != str(engagement["id"]) or not can_see(found, user):
+            raise HTTPException(status_code=422, detail="unknown_document")
+
+
 @router.put("/engagements/{engagement_id}/workpaper-items/{kind}/{item_key}", response_model=WorkpaperItem)
 async def save_workpaper_item(
     kind: Kind,
@@ -110,6 +132,7 @@ async def save_workpaper_item(
         for kept_key in ("placements", "folderId", "rereadPending", "origin"):
             if stored and kept_key in stored[0]["payload"]:
                 payload[kept_key] = stored[0]["payload"][kept_key]
+        await _require_known_replacements(engagement, user, payload)
         before = stored[0]["payload"].get("relationships") if stored else None
         kept = [r for r in before if is_request_relationship(r)] if isinstance(before, list) else []
         if kept:
