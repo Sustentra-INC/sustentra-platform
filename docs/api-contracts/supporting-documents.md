@@ -104,6 +104,7 @@ Item `status`: `queued`, `reading`, `done`, `partial` (read, but some pages fail
 ### GET /api/v1/engagements/{engagement_id}/documents  `[live on staging]`
 
 - Who: readers. Response `200`: `{ "engagement_id": "…", "items": [ <document, as above without processing_run> ] }`, all the engagement's documents the caller can see.
+- **`withdrawn` and `set_aside` (additive, DA-5).** Every item also has `withdrawn` (boolean: a reviewer withdrew the document) and `set_aside` (`null`, or why the reviewers' decisions leave the document out of the Evidence tree and its counts: `"withdrawn"`, `"duplicate"` or `"superseded"`). `withdrawn` is `true` exactly when `set_aside` is `"withdrawn"`. A list that counts documents (Dashboard intake) leaves out every item whose `set_aside` is not `null`. The state comes from the same decisions as `set_aside` in `GET .../evidence-tree`, so the two always agree; a decision for a document that is not in the list is ignored. A document a reviewer marked superseded by hand (`superseded_by` on its own decision) is set aside too (`"superseded"`) once DA-8 lands. `GET /documents/{id}` and `GET /evidence/{id}/documents` do not carry the two fields.
 
 ### GET /api/v1/documents/{document_id}  `[live on staging]`
 
