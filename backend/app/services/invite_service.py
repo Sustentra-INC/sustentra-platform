@@ -32,13 +32,13 @@ from typing import Any
 from urllib.parse import quote
 
 from fastapi import HTTPException
+import anyio.to_thread
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
-from starlette.concurrency import run_in_threadpool
 
 from ..core.config import get_settings
 from ..core.db import set_tenant
-from ..core.security_primitives import hash_password, hash_token, new_token, validate_password
+from ..core.security_primitives import BCRYPT_LIMITER, hash_password, hash_token, new_token, validate_password
 from ..domain.tenancy import SEATED_USER_STATUSES
 from . import engagement_member_service
 from .audit_log import write_audit_event
@@ -404,7 +404,7 @@ async def accept_invite(db: AsyncSession, token: str, password: str, *, request_
     await db.execute(
         text("UPDATE users SET password_hash = :hash, status = 'active', failed_login_count = 0, "
              "locked_until = NULL, updated_at = :now WHERE id = :id"),
-        {"hash": await run_in_threadpool(hash_password, password), "now": now, "id": invite["user_id"]},
+        {"hash": await anyio.to_thread.run_sync(hash_password, password, limiter=BCRYPT_LIMITER), "now": now, "id": invite["user_id"]},
     )
     await write_audit_event(
         db, "invite_accepted", org_id=invite["org_id"], actor_user_id=invite["user_id"], actor_role=invite["role"],

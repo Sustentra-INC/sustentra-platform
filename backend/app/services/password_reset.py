@@ -20,13 +20,13 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import quote
 
+import anyio.to_thread
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from starlette.concurrency import run_in_threadpool
 
 from ..core.config import get_settings
 from ..core.db import set_provider, set_tenant
-from ..core.security_primitives import hash_password, hash_token, new_token, validate_password
+from ..core.security_primitives import BCRYPT_LIMITER, hash_password, hash_token, new_token, validate_password
 from . import login_throttle
 from .audit_log import write_audit_event
 from .login import RequestMeta
@@ -150,7 +150,7 @@ async def confirm_reset(db: AsyncSession, token: str, new_password: str, meta: R
     await db.execute(
         text("UPDATE users SET password_hash = :hash, failed_login_count = 0, locked_until = NULL, "
              "updated_at = :now WHERE id = :id"),
-        {"hash": await run_in_threadpool(hash_password, new_password), "now": now, "id": user_id},
+        {"hash": await anyio.to_thread.run_sync(hash_password, new_password, limiter=BCRYPT_LIMITER), "now": now, "id": user_id},
     )
     await db.execute(text("UPDATE auth_tokens SET consumed_at = :now WHERE id = :id"),
                      {"now": now, "id": row["token_id"]})
