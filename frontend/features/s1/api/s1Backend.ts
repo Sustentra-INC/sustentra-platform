@@ -1,3 +1,4 @@
+import { CATEGORY_LOCK_ERRORS } from "../utils/lockedCategories";
 import { api, ApiError, apiMaybe, apiPath } from "../../../lib/api";
 import { lastRealm, signInPath } from "../../auth/lastRealm";
 import { mapBackendDocumentToEvidenceItem, type BackendDocumentLike } from "../adapters/evidenceAdapter";
@@ -346,6 +347,12 @@ export function signInAgainPath(next = "/"): string | null {
 
 export function userFacingApiError(error: unknown): string {
   if (!(error instanceof Error)) return "Backend request failed.";
+  // A category not in scope for this engagement (locked-categories.md): the contract's meaning, nothing saved.
+  if (error instanceof ApiError && error.status === 409) {
+    const body = error.body as { detail?: unknown; code?: unknown } | null;
+    const code = [body?.code, body?.detail].find((c): c is string => typeof c === "string" && c in CATEGORY_LOCK_ERRORS);
+    if (code) return CATEGORY_LOCK_ERRORS[code];
+  }
   // 413 from the API (readable detail) or from Caddy (no body): same message.
   if (error instanceof ApiError && error.status === 413) return UPLOAD_TOO_LARGE;
   // 422 from processing = the pipeline halted on this document (see the API's halt message).

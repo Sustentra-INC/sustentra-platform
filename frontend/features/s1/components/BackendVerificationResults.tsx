@@ -1,6 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { isLockedLine, type CalculationLine } from "../api/recalculation";
+import { NOT_IN_SCOPE_FOR_ENGAGEMENT } from "../utils/lockedCategories";
+import { IconLock } from "./icons";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
+import { SignOffContext } from "./SignOff";
 
 import { lineRecomputed, lineReported } from "../utils/verificationTable";
 import { liveResultsFromRecalculation } from "../adapters/recalculationResultsAdapter";
@@ -83,6 +87,8 @@ export function BackendVerificationResults({
   /** Opens the Evidence tree (the notice about values not on a calculation line links here). */
   onOpenEvidenceTree?: () => void;
 }) {
+  // The sign-offs on this page: read again after a decision that can make one stale.
+  const signOffs = useContext(SignOffContext);
   const engagementId = engagement.engagementId;
   const [result, setResult] = useState<Recalculation | null>(null);
   const [reference, setReference] = useState<RecalculationReference | null>(null);
@@ -174,9 +180,12 @@ export function BackendVerificationResults({
     );
   }
 
+  // A line whose category is not in scope for this engagement is a stub (no results): listed, never opened.
+  const openLines = (result.calculation_lines ?? []).filter((l) => !isLockedLine(l));
+  const lockedLines = (result.calculation_lines ?? []).filter(isLockedLine);
   const calculationProps = {
     engagementId: result.engagement_id,
-    lines: result.calculation_lines ?? [],
+    lines: openLines,
     unplaced: result.calculation_unplaced,
     inputs: result.calculation_line_inputs,
     comparisons: result.comparisons,
@@ -189,17 +198,21 @@ export function BackendVerificationResults({
     onOpenDocument,
     onOpenEvidence,
     // A decision on a line's working: fetch the recalculation again (the result stays on screen while it loads).
-    onDecided: () => setDecided((n) => n + 1),
+    // A line decision can also make the Verification sign-offs stale: they are read again.
+    onDecided: () => {
+      setDecided((n) => n + 1);
+      signOffs?.refresh();
+    },
     canDecide,
   };
 
   return (
     <>
-      <p className="s1-muted s1-vr-gwp" data-testid="results-gwp-set">
+      <p className="s1-muted" data-testid="results-gwp-set">
         GWP set: {gwpLabel(result)}
       </p>
       {(result.gwp_info ?? []).map((line) => (
-        <p key={line} className="s1-muted s1-vr-gwp">
+        <p key={line} className="s1-muted">
           {line}
         </p>
       ))}
@@ -223,7 +236,7 @@ export function BackendVerificationResults({
       lineDetail={(line) => {
         const only = DRAWER_PANELS[line.id];
         // No line (and no unplaced record) in this panel: the drawer keeps its facility table.
-        if (!only || !panelIds(result.calculation_lines ?? [], result.calculation_unplaced).includes(only)) return null;
+        if (!only || !panelIds(openLines, result.calculation_unplaced).includes(only)) return null;
         const reported = lineReported(line);
         const recomputed = lineRecomputed(line);
         return (
@@ -235,8 +248,11 @@ export function BackendVerificationResults({
         );
       }}
       panels={
-        result.calculation_lines?.length ? (
-          <CalculationPanels {...calculationProps} focusLineKey={focusLineKey} />
+        openLines.length || lockedLines.length ? (
+          <>
+            {openLines.length ? <CalculationPanels {...calculationProps} focusLineKey={focusLineKey} /> : null}
+            <LockedLines lines={lockedLines} />
+          </>
         ) : null
       }
       inputs={
@@ -288,5 +304,21 @@ export function BackendVerificationResults({
       }
     />
     </>
+  );
+}
+
+/** Calculation lines whose category is not in scope for this engagement: named, with no figures, nothing to open. */
+function LockedLines({ lines }: { lines: CalculationLine[] }) {
+  if (!lines.length) return null;
+  return (
+    <ul className="s1-vr-locked" aria-label="Calculation lines not in scope">
+      {lines.map((line) => (
+        <li key={line.key}>
+          <IconLock size={16} aria-hidden />
+          <span>{[line.level2, line.label].filter(Boolean).join(" · ") || line.key}</span>
+          <span className="s1-muted">{NOT_IN_SCOPE_FOR_ENGAGEMENT}</span>
+        </li>
+      ))}
+    </ul>
   );
 }

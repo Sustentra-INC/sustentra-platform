@@ -42,6 +42,10 @@ export interface ResultBoxTotal {
   state?: ResultState;
   /** Short lines under the table in place of Coverage, e.g. what the total counts as 0. */
   notes?: string[];
+  /** The total leaves out categories not in scope for this engagement: their names, for the note's tooltip. */
+  excludesLocked?: string[];
+  /** Everything in the box is not in scope for this engagement: no figures, nothing to examine. */
+  locked?: boolean;
   /**
    * The backend finds the difference beyond the materiality tolerance (exceeds_tolerance,
    * a reported 0 included): the only case the box's % material turns red.
@@ -68,6 +72,8 @@ export interface GasResultRow {
   pctDifference: number | null;
   /** Absent while the reported value is not entered: the Reported cell says so. */
   state?: ResultState;
+  /** Leaves out categories not in scope: their names, for the note's tooltip. */
+  excludesLocked?: string[];
 }
 
 /** Where an underlined input opens in the Source pane. */
@@ -229,6 +235,10 @@ export interface ResultLine {
   recomputed?: number | null;
   /** Live results only: what the numbers alone cannot say about this line. */
   state?: ResultState;
+  /** Live results only: the category is not in scope for this engagement. No figures, nothing to examine. */
+  locked?: boolean;
+  /** Live results only: the figure leaves out categories not in scope: their names, for the note's tooltip. */
+  excludesLocked?: string[];
   /**
    * Live results only: both values are there but the recalculation is still partial
    * (the data point is "incomplete"), so the line is not compared: no difference,

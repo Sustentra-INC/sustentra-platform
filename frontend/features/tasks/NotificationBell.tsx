@@ -120,7 +120,7 @@ export function NotificationBell({
   return (
     <div className="s1-bell" ref={rootRef}>
       <button
-        className="s1-bell__button"
+        className="s1-button s1-button--icon s1-bell__button"
         type="button"
         aria-haspopup="true"
         aria-expanded={open}

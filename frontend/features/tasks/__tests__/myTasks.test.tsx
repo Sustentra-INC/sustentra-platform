@@ -1,4 +1,5 @@
 /* @vitest-environment jsdom */
+import { choose } from "../../s1/tests/dropdown";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -86,11 +87,11 @@ describe("My tasks", () => {
   it("shows done tasks without an action when the filter says so", async () => {
     render(<MyTasks orgId="o1" slug="acme" />);
     await screen.findByText("Review Rechnung März 電気.pdf");
-    fireEvent.change(screen.getByLabelText("Filter by status"), { target: { value: "done" } });
+    choose(screen.getByLabelText("Filter by status"), "done");
     const row = (await screen.findByText("Already finished")).closest("tr") as HTMLElement;
     expect(within(row).queryByRole("button")).toBeNull();
     expect(within(row).getByText("Done")).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("Filter by status"), { target: { value: "" } });
+    choose(screen.getByLabelText("Filter by status"), "");
     await waitFor(() => expect(screen.getAllByRole("row").length).toBeGreaterThan(2));
   });
 

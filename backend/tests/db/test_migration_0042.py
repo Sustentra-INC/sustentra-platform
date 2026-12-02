@@ -23,7 +23,7 @@ APP_URL = os.environ.get("TEST_APP_DATABASE_URL")
 pytestmark = pytest.mark.skipif(not (ADMIN_URL and APP_URL), reason="TEST_DATABASE_URL / TEST_APP_DATABASE_URL not set")
 
 BACKEND = Path(__file__).resolve().parents[2]
-NEW, OLD = "0042_consolidation_map_kind", "0043_comment_calc_box"
+NEW, OLD = "0042_consolidation_map_kind", "0049_quality_resolution_kind"
 ID = uuid.UUID("cccccccc-0000-0000-0000-000000004242")
 
 

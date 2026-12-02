@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
+import { percentLabel } from "../api/dashboard";
 import { SHOW_COVERAGE } from "../constants/features";
 import type { EngagementConfig } from "../types";
 import type { DashboardFigures } from "../utils/engagementActivity";
@@ -38,17 +39,32 @@ import {
  * evidence is in and reviewed, and what needs someone now, most urgent first. Every
  * figure comes from the engagement's own state; each line opens the screen to act on.
  */
+/** A stage card whose read has not answered yet, or failed: it says so in its own place, and the rest draw. */
+export type CardState = { state: "loading" } | { state: "failed"; onRetry: () => void };
+
+/** A read the queue counts on that failed: one row saying so, with Try again. */
+export interface QueueProblem {
+  key: string;
+  text: string;
+  onRetry: () => void;
+}
+
 export function DashboardScreen({
   engagement,
   figures,
   onNavigate,
   onOpenReview,
+  cards = {},
+  queueProblems = [],
 }: {
   engagement: EngagementConfig;
   figures: DashboardFigures;
   onNavigate?: (key: NavKey) => void;
   /** Opens the review at the first value waiting for review; without it the item opens Evidence. */
   onOpenReview?: () => void;
+  /** Cards whose read is still loading or failed (absent: ready). */
+  cards?: Partial<Record<"intake" | "review" | "assessment", CardState>>;
+  queueProblems?: QueueProblem[];
 }) {
   const go = (key: NavKey) => () => onNavigate?.(key);
   const hasEngagement = Boolean(engagement.clientName);
@@ -79,11 +95,12 @@ export function DashboardScreen({
   const evidenceDone = byDataPoint ? (coverage?.obtained ?? 0) : figures.documentsReadable;
   const evidenceTotal = byDataPoint ? covered : figures.documents;
   const evidencePct = evidenceTotal > 0 ? Math.round((evidenceDone / evidenceTotal) * 100) : 0;
+  // Above 0 and under 1% reads "<1%", never "0%" (frontend-integration §6).
+  const evidencePctText = percentLabel(evidenceDone, evidenceTotal);
   const evidenceMissing = byDataPoint ? (coverage?.missing ?? 0) : 0;
 
   // Review card
   const reviewTotal = figures.valuesReviewed + figures.valuesToReview;
-  const reviewPct = reviewTotal > 0 ? Math.round((figures.valuesReviewed / reviewTotal) * 100) : 0;
   const RING_C = 182.21; // 2π × r=29
   const ringDash = reviewTotal > 0 ? (figures.valuesReviewed / reviewTotal) * RING_C : 0;
 
@@ -167,6 +184,9 @@ export function DashboardScreen({
 
       <section aria-label="Engagement progress" className="s1-stage-cards">
         {/* A: Evidence intake */}
+        {cards.intake ? (
+          <StageCardStatus name="Evidence intake" icon={<IconDocument size={20} />} card={cards.intake} />
+        ) : (
         <button type="button" className={`s1-stage-card s1-stage-card--${intakeStage}`} onClick={go("evidence")}>
           <span className="s1-stage-card__top">
             <span className="s1-stage-card__name">Evidence intake</span>
@@ -177,7 +197,7 @@ export function DashboardScreen({
                 : <span className="s1-stage-card__icon-slot" aria-hidden><IconDocument size={20} /></span>}
           </span>
           {evidenceTotal > 0 ? (
-            <span className="s1-stage-card__big">{evidencePct}%</span>
+            <span className="s1-stage-card__big">{evidencePctText}</span>
           ) : (
             <span className="s1-stage-card__state">Not started</span>
           )}
@@ -201,8 +221,12 @@ export function DashboardScreen({
             ) : "Upload documents to begin"}
           </span>
         </button>
+        )}
 
         {/* B: Review */}
+        {cards.review ? (
+          <StageCardStatus name="Review" icon={<IconChecklist size={20} />} card={cards.review} />
+        ) : (
         <button type="button" className={`s1-stage-card s1-stage-card--${reviewStage}`} onClick={go("evidence")}>
           <span className="s1-stage-card__top">
             <span className="s1-stage-card__name">Review</span>
@@ -222,7 +246,7 @@ export function DashboardScreen({
                   strokeDasharray={`${ringDash.toFixed(1)} ${RING_C}`}
                 />
               </svg>
-              <span className="s1-stage-card__ring-pct">{reviewPct}%</span>
+              <span className="s1-stage-card__ring-pct">{percentLabel(figures.valuesReviewed, reviewTotal)}</span>
             </span>
             <span className="s1-stage-card__fraction">
               {figures.valuesReviewed}
@@ -235,8 +259,12 @@ export function DashboardScreen({
               : "No values to review yet"}
           </span>
         </button>
+        )}
 
         {/* C: Assessment */}
+        {cards.assessment ? (
+          <StageCardStatus name="Assessment" icon={<IconVerification size={20} />} card={cards.assessment} />
+        ) : (
         <button type="button" className={`s1-stage-card s1-stage-card--${assessStage}`} onClick={go("results")}>
           <span className="s1-stage-card__top">
             <span className="s1-stage-card__name">Assessment</span>
@@ -270,6 +298,7 @@ export function DashboardScreen({
           )}
           <span className="s1-stage-card__caption">{assessCaption}</span>
         </button>
+        )}
 
         {/* D: Opinion — always pending */}
         <button type="button" className={`s1-stage-card s1-stage-card--${opinionStage}`} onClick={go("output")}>
@@ -296,9 +325,33 @@ export function DashboardScreen({
             onOpen={openItem(focusItem)}
           />
         )}
-        <QueueSection items={queueItems} openItem={openItem} />
+        <QueueSection items={queueItems} openItem={openItem} problems={queueProblems} />
       </div>
     </section>
+  );
+}
+
+/** A stage card in its read's place while it loads, or with its own error and Try again when the read failed. */
+function StageCardStatus({ name, icon, card }: { name: string; icon: ReactNode; card: CardState }) {
+  return (
+    <div className="s1-stage-card" aria-busy={card.state === "loading"}>
+      <span className="s1-stage-card__top">
+        <span className="s1-stage-card__name">{name}</span>
+        <span className="s1-stage-card__icon-slot" aria-hidden>
+          {icon}
+        </span>
+      </span>
+      {card.state === "loading" ? (
+        <span className="s1-stage-card__state">Loading</span>
+      ) : (
+        <span className="s1-stage-card__problem" role="alert">
+          <span className="s1-muted">Couldn&rsquo;t load this card.</span>
+          <button type="button" className="s1-button s1-button--compact" onClick={card.onRetry}>
+            Try again
+          </button>
+        </span>
+      )}
+    </div>
   );
 }
 
@@ -472,7 +525,7 @@ function FocusCard({
     : "Up next";
   const title = item.uncounted ? item.text : (
     <>
-      <span className="s1-focus__n">{item.n}</span> <span>{item.text}</span>
+      <span>{item.n}</span> <span>{item.text}</span>
     </>
   );
   const primaryLabel = FOCUS_BUTTON_LABELS[item.key] ?? item.action;
@@ -503,7 +556,7 @@ function FocusCard({
             </span>
           </span>
         ) : (
-          <span className="s1-focus__doc-slot s1-focus__doc-stack" aria-hidden>
+          <span className="s1-focus__doc-slot" aria-hidden>
             <span className="s1-focus__doc-back" />
             <span className="s1-focus__doc-front">
               <span className="s1-focus__doc-line s1-focus__doc-line--title" style={{ width: "60%" }} />
@@ -548,15 +601,29 @@ const NAV_LABEL: Record<NavKey, string> = {
 function QueueSection({
   items,
   openItem,
+  problems = [],
 }: {
   items: Attention[];
   openItem: (item: Attention) => () => void;
+  problems?: QueueProblem[];
 }) {
   return (
     <section aria-labelledby="s1-queue-title" className="s1-queue">
       <div className="s1-queue__header">
         <h2 id="s1-queue-title" className="s1-queue__title">Your queue</h2>
       </div>
+      {problems.length ? (
+        <ul className="s1-queue__list" aria-label="Couldn't load">
+          {problems.map((p) => (
+            <li key={p.key} className="s1-queue__problem" role="alert">
+              <span className="s1-muted">{p.text}</span>
+              <button type="button" className="s1-button s1-button--compact" onClick={p.onRetry}>
+                Try again
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
       {items.length ? (
         <ul className="s1-queue__list">
           {items.map((item) => {
@@ -586,7 +653,7 @@ function QueueSection({
             );
           })}
         </ul>
-      ) : (
+      ) : problems.length ? null : (
         <p className="s1-queue__empty">
           <IconCheck size={16} aria-hidden /> Nothing needs you right now.
         </p>

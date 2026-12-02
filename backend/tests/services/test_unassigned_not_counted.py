@@ -249,11 +249,14 @@ def test_each_left_out_document_says_why_and_a_fleet_with_no_vehicle_group_is_na
     assert [e["reason"] for e in moved["excluded"]] == ["not_on_a_calculation_line"]
 
 
-def test_records_outside_the_reporting_period_are_not_counted_as_left_out_values() -> None:
+def test_an_accepted_record_outside_the_reporting_period_is_a_left_out_value_like_any_other() -> None:
+    """BE-11k. Before: 0 accepted records left out (its dates put it outside the period). After: 1, as for any
+    accepted value on no line."""
+
     last_year = _gas(200, "2024-02-01", "2024-02-28", plant="Somewhere Else Ltd")
     result = _run(_store(("OLD", [last_year])))
-    assert result["uncounted_values"]["accepted_records"] == 0
-    assert not any(e["reason"] == "not_on_a_calculation_line" for e in result["excluded"])
+    assert result["uncounted_values"]["accepted_records"] == 1
+    assert [e["reason"] for e in result["excluded"]] == ["not_on_a_calculation_line"]
 
 
 def test_the_workpaper_lists_the_left_out_documents() -> None:

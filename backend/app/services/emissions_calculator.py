@@ -36,6 +36,7 @@ from backend.app.reference.emission_factor_loader import (
     EmissionFactorReference,
     Factor,
     default_emission_factor_reference,
+    fuel_key,
 )
 
 GASES = ("CO2", "CH4", "N2O")
@@ -47,6 +48,7 @@ KWH_PER_MWH = 1000.0  # workbook: "MWh = kWh / 1,000"
 KM_PER_MILE = 1.609344
 COMPARISON_TOLERANCE_PCT = 5.0  # flag reported vs recalculated differences over 5%
 
+_PER_UNIT_NAME = {"gal": "gallon", "short_ton": "short ton"}
 PERCENT_BY_MASS = "percent by mass"
 KG_C_PER_MMBTU = "kg C per mmBtu"
 
@@ -71,6 +73,10 @@ class StationaryFuel:
     quantity: Measure
     heat_content: Measure | None = None  # HHV, unit "<energy> per <physical unit>"
     carbon_content: Measure | None = None  # unit "percent by mass" or "kg C per mmBtu"
+    # BE-11e: the emission factor source this fuel's factors are read from (``None``: the calculation's own reference).
+    # A source other than the default finds the fuel by its key (``fuel_key``), never by a nearest match.
+    source: EmissionFactorReference | None = None
+    source_id: str | None = None
 
 
 @dataclass
@@ -293,9 +299,11 @@ def stationary_combustion(fuels: list[StationaryFuel], ref: EmissionFactorRefere
     ref = ref or default_emission_factor_reference()
     lines: list[LineResult] = []
     for fuel in fuels:
-        row = ref.stationary_fuel(fuel.fuel_type)
-        cite = ref.cite(row)
-        cite_ch4_n2o = ref.cite_ch4_n2o(row)  # Subpart C reads CH4 and N2O from Table C-2; the Hub from Table 1
+        factors = fuel.source or ref  # the GWP always comes from ``ref``: the engagement-wide set (Methodology)
+        row = (factors.stationary_fuel(fuel.fuel_type) if fuel.source is None
+               else factors.stationary_fuel_by_key(fuel_key(fuel.fuel_type)))
+        cite = factors.cite(row)
+        cite_ch4_n2o = factors.cite_ch4_n2o(row)  # Subpart C reads CH4 and N2O from Table C-2; the Hub from Table 1
         energy = row["per_energy"]
         line = LineResult(fuel.fuel_type, {}, {})
         unit = _canonical(fuel.quantity.unit)
@@ -316,7 +324,11 @@ def stationary_combustion(fuels: list[StationaryFuel], ref: EmissionFactorRefere
         def unit_route(gas: str, key: str, scale: float, per: str) -> float:
             per_unit = row["per_unit"]
             if per_unit is None:
-                raise CalculationError(f"{fuel.fuel_type} has only energy-basis factors; give its heat content.")
+                raise CalculationError(
+                    f"{factors.dataset} has no per-{_PER_UNIT_NAME.get(unit, unit)} factor for {fuel.fuel_type}: it "
+                    "publishes per-MMBtu factors only. Enter the quantity as energy (MMBtu), or choose another "
+                    "emission factor source." if fuel.source is not None else
+                    f"{fuel.fuel_type} has only energy-basis factors; give its heat content.")
             epa_unit = EPA_UNIT_TO_CANONICAL[per_unit["unit"]]
             if fuel_units.dimension_of(epa_unit) != fuel_units.dimension_of(unit):
                 raise CalculationError(

@@ -13,6 +13,7 @@ import { manufacturerEvidence } from "../fixtures/evidence/manufacturerEvidence"
 import { S1WorkpaperApp } from "../pages/S1WorkpaperApp";
 import type { EvidenceItem } from "../types";
 import { RUN_MESSAGE_CODES, readAfterUpload, withReadingState } from "../utils/readingState";
+import { choose } from "./dropdown";
 
 // The upload goes over XMLHttpRequest, which jsdom cannot serve; everything else is the real client.
 vi.mock("../api/s1Backend", async (importOriginal) => ({
@@ -442,9 +443,7 @@ async function uploadFiles(...names: string[]) {
 /** The reviewer sets the type of the (only) document on screen, which reads it again as that type. */
 async function setTypeOfOnlyDocument() {
   openGroups();
-  fireEvent.change(screen.getByLabelText("Set document type"), {
-    target: { value: "Stationary fuel consumption record" },
-  });
+  choose(screen.getByLabelText("Set document type"), "Stationary fuel consumption record");
   await settle();
 }
 
