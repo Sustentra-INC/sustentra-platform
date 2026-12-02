@@ -211,7 +211,8 @@ async def _methodology_follow_up(
     """"Mark for client follow-up" on a Methodology row: one open request per row. The request's id is made from
     the row's id (the one in the body is not used), so two clicks, two tabs or a retry meet on the same key and the
     second gets the first's request back (200) instead of a second one. A request that was resolved or withdrawn
-    is closed: asking again starts a new one under the next key."""
+    is closed: asking again starts a new one under the next key. A key held by another row's request (``foo``'s
+    second is ``ASK-METH-foo-2``, the same as the first of a row called ``foo-2``) is skipped, never shared."""
 
     field_id = (body.source.fieldKey or "").strip()
     if not ITEM_KEY.match(field_id):
@@ -229,6 +230,9 @@ async def _methodology_follow_up(
         for _ in range(2):  # the second pass reads a row another request put under this key a moment ago
             rows = await workpaper_item_service.get_items(db, engagement["id"], KIND, [key])
             if rows:
+                owner = ((rows[0]["payload"].get("source") or {}).get("fieldKey") or "").strip()
+                if owner != field_id:
+                    break  # another row's request holds this key (row "foo-2"'s first is "foo"'s second): next key
                 if rows[0]["payload"].get("state") in _METHODOLOGY_OPEN:
                     response.status_code = 200
                     return await _honour_category(db, request, user, engagement, key, body.category)
