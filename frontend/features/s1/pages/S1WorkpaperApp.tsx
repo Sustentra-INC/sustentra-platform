@@ -2257,6 +2257,8 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             engagement={engagementForUser}
             store={verification}
             onSaveInputs={saveRecalculationInputs}
+            // Backend: the finding's own PUT (a failure shows the usual "wasn't saved" banner). The demo keeps it locally.
+            onSaveFinding={(finding) => (dataMode === "backend" ? workpaper.save("finding", finding.id, finding) : Promise.resolve())}
             onError={handleSessionEnded}
             onOpenDocument={openExtraction}
             focusLineKey={activeView.lineKey}

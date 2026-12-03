@@ -3,7 +3,9 @@
 import { InfoTip } from "./InfoTip";
 import { useEffect, useState, type ReactNode } from "react";
 
+import { settle } from "../requests/maybePromise";
 import type { TeamMember } from "../types/engagement";
+import type { Finding } from "../types/verification";
 import type { GasResultRow, ResultBoxKey, ResultBoxTotal, ResultLine } from "../types/verificationResults";
 import type { VerificationStore } from "../verification/verificationStore";
 import { useToast } from "./Toast";
@@ -25,6 +27,7 @@ export function VerificationResults({
   basis,
   onOpenDocument,
   registerFindings = false,
+  onSaveFinding,
   liveMateriality,
   panels,
   lineDetail,
@@ -33,7 +36,7 @@ export function VerificationResults({
   /** Shown above the results table, e.g. the recalculation inputs. */
   inputs?: ReactNode;
   /** The client's inventory lines, by facility: Results shows reported vs recomputed in three panes. */
-  lines?: ResultLine[];
+  lines: ResultLine[];
   team?: TeamMember[];
   signedInLogin?: string;
   /** Live results: each box's own totals (see VerificationWorkspace). */
@@ -45,10 +48,12 @@ export function VerificationResults({
   /** Live results: open a reviewed record's document from the Source pane. */
   onOpenDocument?: (documentId: string) => void;
   /**
-   * Live results: each calculation card offers Register finding for its line (findings feed
-   * Output and the Excel export). The demo's cards do not, for now (product, 2026-10-15).
+   * Each calculation card offers Register finding for its line. Findings show on Findings and conclusions and in the
+   * Activity log.
    */
   registerFindings?: boolean;
+  /** Saves a just-registered finding: "Finding registered." once it resolves; a rejection was already shown. */
+  onSaveFinding?: (finding: Finding) => Promise<void>;
   /** Live results: the materiality tolerance as a fraction (0.05), for the % material colours. */
   liveMateriality?: number;
   /** Live results: the per-line calculation panels, under the boxes. */
@@ -65,29 +70,25 @@ export function VerificationResults({
         <div className="s1-ws-header__id">
           <h1>Verification</h1>
           <InfoTip label="Verification">
-            {lines
-              ? "What the client reported against what the evidence recomputes, down to the input that explains each difference."
-              : "Every data point: reported, recomputed, and your position on each."}
+            What the client reported against what the evidence recomputes, down to the input that explains each difference.
             {basis ? ` ${basis}` : null}
           </InfoTip>
         </div>
       </header>
 
       {inputs}
-      {lines ? (
-        <VerificationWorkspace
-          lines={lines}
-          store={store}
-          team={team}
-          signedInLogin={signedInLogin}
-          boxTotals={boxTotals}
-          gasRows={gasRows}
-          onOpenDocument={onOpenDocument}
-          onRegisterFinding={registerFindings ? setFindingFor : undefined}
-          materiality={liveMateriality}
-          detail={lineDetail}
-        />
-      ) : null}
+      <VerificationWorkspace
+        lines={lines}
+        store={store}
+        team={team}
+        signedInLogin={signedInLogin}
+        boxTotals={boxTotals}
+        gasRows={gasRows}
+        onOpenDocument={onOpenDocument}
+        onRegisterFinding={registerFindings ? setFindingFor : undefined}
+        materiality={liveMateriality}
+        detail={lineDetail}
+      />
       {panels}
 
       {findingFor ? (
@@ -95,7 +96,7 @@ export function VerificationResults({
           target={findingFor}
           onCancel={() => setFindingFor(null)}
           onRegister={(sentence, cause, magnitude) => {
-            store.registerFinding({
+            const finding = store.registerFinding({
               dataPointId: findingFor.dataPointId,
               dataPointLabel: findingFor.label,
               sentence,
@@ -105,7 +106,8 @@ export function VerificationResults({
               withClientSince: null,
             });
             setFindingFor(null);
-            flash("Finding registered.");
+            // Said once the server has it, as Close request does; a failed save shows its own error, not this.
+            settle(() => onSaveFinding?.(finding), () => flash("Finding registered."), () => undefined);
           }}
         />
       ) : null}
