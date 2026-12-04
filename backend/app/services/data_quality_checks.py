@@ -633,8 +633,8 @@ def _cutoff(records: list[EvidenceRecord], period: tuple[date, date] | None) -> 
     for group in dated.values():  # one finding per document (and counted state), not one per transaction
         first = group[0][0]
         counting = _counting(first)
-        days = sorted({d for _, span in group for d in (span[0], span[1])})
-        when = (days[0].isoformat() if days[0] == days[-1] else f"{days[0].isoformat()} to {days[-1].isoformat()}")
+        dates = sorted({d for _, span in group for d in (span[0], span[1])})
+        when = (dates[0].isoformat() if dates[0] == dates[-1] else f"{dates[0].isoformat()} to {dates[-1].isoformat()}")
         assert period is not None
         if len(group) == 1:
             what = f"{first.label} is dated {when}"
@@ -645,7 +645,7 @@ def _cutoff(records: list[EvidenceRecord], period: tuple[date, date] | None) -> 
                    f"{'this record belongs' if len(group) == 1 else 'these records belong'} to this engagement.")
         out.append(_finding("Q-005", "outside_period_counted", "warning", [r for r, _ in group], message,
                             days_inside=0, dated=True, records_outside=len(group),
-                            first_date=days[0].isoformat(), last_date=days[-1].isoformat(), **_counted_detail(first)))
+                            first_date=dates[0].isoformat(), last_date=dates[-1].isoformat(), **_counted_detail(first)))
     return out
 
 
