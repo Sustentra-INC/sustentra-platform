@@ -51,7 +51,7 @@ from backend.app.services.document_processing_service import (
     RunParams,
 )
 from backend.app.services.document_upload_service import DocumentUploadService
-from backend.app.services.halt_text import plain_halt, plain_note, plain_pipeline_result
+from backend.app.services.halt_text import document_halt, plain_halt, plain_note, plain_pipeline_result
 from backend.app.services.local_storage_service import LocalStorageService
 from backend.app.services.parser_service import IMAGE_EXTENSIONS, ParserService
 from backend.app.services.pipeline_orchestration_service import PipelineOrchestrationService
@@ -402,6 +402,36 @@ def with_ai_read(documents: list[dict]) -> list[dict]:
     return out
 
 
+def latest_pipeline_runs(engagement_id: str) -> dict[str, dict]:
+    """Each document's latest pipeline run of an engagement, by document id. Never raises: runs that cannot be read
+    leave the documents unmarked (they show as not halted)."""
+
+    reader = getattr(_pipeline_service, "latest_runs_by_document", None)
+    if reader is None:
+        return {}
+    try:
+        return reader(engagement_id)
+    except Exception as exc:
+        logger.warning("pipeline_runs_unavailable", extra={"error_type": type(exc).__name__})
+        return {}
+
+
+def with_halt(documents: list[dict]) -> list[dict]:
+    """Each document with ``halted``, ``halt_code`` and ``halt_reason`` (plain sentence): true when its latest read
+    stopped with nothing to review (a scan needing OCR, an unrecognised type, a type with no field list, a
+    password). ``processing_status`` is unchanged. Additive; the same words as ``GET .../document-batches/{id}``."""
+
+    runs: dict[str, dict[str, dict]] = {}
+    out: list[dict] = []
+    for document in documents:
+        engagement_id = str(document.get("engagement_id") or "")
+        if engagement_id not in runs:
+            runs[engagement_id] = latest_pipeline_runs(engagement_id) if engagement_id else {}
+        out.append({**document, **document_halt(runs[engagement_id].get(str(document.get("document_id"))),
+                                                document.get("processing_status"))})
+    return out
+
+
 def set_aside_states(decisions: dict[str, dict[str, Any]]) -> dict[str, str]:
     """document id -> why the reviewers' decisions leave it out (``withdrawn``, ``duplicate`` or ``superseded``),
     for the documents that are left out. The same rule the Evidence tree uses (``set_aside_reason``)."""
@@ -438,7 +468,7 @@ async def with_set_aside(db: AsyncSession, engagement_id: str, documents: list[d
 async def list_documents(engagement_id: str, user: CurrentUser = Depends(s1_reader),
                          db: AsyncSession = Depends(get_db_session, scope="function")) -> dict:
     items = await run_in_threadpool(
-        lambda: with_ai_read(visible(_upload_service.list_documents(engagement_id), user)))
+        lambda: with_halt(with_ai_read(visible(_upload_service.list_documents(engagement_id), user))))
     return {
         "engagement_id": engagement_id,
         "items": await with_set_aside(db, engagement_id, items),
@@ -447,7 +477,14 @@ async def list_documents(engagement_id: str, user: CurrentUser = Depends(s1_read
 
 @router.get("/documents/{document_id}")
 def get_document(document_id: str, user: CurrentUser = Depends(s1_reader)) -> dict:
-    return with_ai_read([require_visible(_upload_service.get_document(document_id), user, "Document not found.")])[0]
+    document = with_ai_read([require_visible(_upload_service.get_document(document_id), user, "Document not found.")])[0]
+    reader = getattr(_pipeline_service, "latest_run_for_document", None)
+    try:
+        run = reader(document) if reader is not None else None
+    except Exception as exc:
+        logger.warning("pipeline_runs_unavailable", extra={"error_type": type(exc).__name__})
+        run = None
+    return {**document, **document_halt(run, document.get("processing_status"))}
 
 
 @router.get("/documents/{document_id}/extraction-result/latest")

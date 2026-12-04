@@ -801,6 +801,26 @@ class PipelineOrchestrationService:
     def get_pipeline_run(self, pipeline_run_id: str) -> dict | None:
         return self._pipeline_repository.get_by_id(pipeline_run_id)
 
+    def latest_runs_by_document(self, engagement_id: str) -> dict[str, dict]:
+        """Each document's latest pipeline run of an engagement, by document id (one read)."""
+
+        latest: dict[str, dict] = {}
+        for record in self._pipeline_repository.list_by_engagement(engagement_id):
+            if record.get("document_id"):
+                latest[str(record["document_id"])] = record  # oldest first: the last one wins
+        return latest
+
+    def get_pipeline_runs(self, pipeline_run_ids: list[str]) -> dict[str, dict]:
+        """The pipeline runs with these ids, by id (one read)."""
+
+        return self._pipeline_repository.get_by_ids(pipeline_run_ids)
+
+    def latest_run_for_document(self, document: dict) -> dict | None:
+        """One document's latest pipeline run (by its document id, so a document with no evidence id is found too)."""
+
+        document_id = document.get("document_id")
+        return self._pipeline_repository.get_latest_by_document(str(document_id)) if document_id else None
+
     def list_runs_by_evidence(self, evidence_id: str) -> list[dict]:
         return self._pipeline_repository.list_by_evidence(evidence_id)
 
