@@ -273,7 +273,7 @@ Item fields are defined in `contracts/extraction_candidate.schema.json`. Optiona
 
 - Errors: `404 Document not found.`, `404 Extraction result not found.` (no read has completed).
 
-<!-- field-lists:start (generated from docs/document-type-fields.md's spec; do not edit by hand) -->
+<!-- field-lists:start -->
 **Document types read by field list.** `items[].field_name` is one of the fields below for a document of that type (`canonical_type_id`). A type not listed here and not one of the seven that always had a list (stationary fuel, mobile fuel, purchased electricity, steam/heat/cooling, refrigerant service, workbook, methodology statement) has no list: no value is read and `halt_reason` says so. Every value of these types is reviewed like any other (accept, edit, reject); none feeds a calculation yet. A field marked (AI) is only read by Sustentra's AI and is absent when it did not find it. The units a `quantity` may carry (`expected_units`) are in the seed rows of `reference-data/extraction-config/extraction_config_seed.json`. Claire's source for each field is in `docs/document-type-fields.md`.
 
 - `CT-S2-EAC` Energy attribute certificate: `instrument_id`, `instrument_registry_ref`, `instrument_type`, `instrument_quantity`, `conveyed_emission_rate`, `instrument_vintage`, `generation_period_start`, `generation_period_end`, `sourcing_market`, `generation_technology`, `generating_facility`, `replacement_instrument_ref` (AI)
