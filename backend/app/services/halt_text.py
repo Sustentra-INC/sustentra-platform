@@ -26,7 +26,10 @@ PLAIN_HALT: dict[str, str] = {
     "scan_limit_reached": SCAN_LIMIT_SENTENCE,
     "scan_limit_unchecked": SCAN_UNCHECKED_SENTENCE,
     "unsupported_document": "We couldn't tell what kind of document this is. Choose its type in Evidence.",
+    # Not a pipeline halt code: ``document_halt`` says it for a typed document whose type has no field list.
+    "no_extraction_targets": "No values could be read from this document type yet.",
 }
+NO_TARGETS = "no_extraction_targets"
 
 # Halts whose server sentence is already plain (no ids, scores or parser output).
 _OWN_SENTENCE = frozenset({"document_too_long"})
@@ -157,3 +160,37 @@ def plain_pipeline_result(result: dict[str, Any]) -> dict[str, Any]:
     if isinstance(extraction, dict) and extraction.get("halt_reason"):
         cleaned["extraction_result"] = {**extraction, "halt_reason": plain_halt_reason(extraction["halt_reason"])}
     return cleaned
+
+
+# --- a document's read state: did the read stop with nothing to review? ------------------------
+#
+# A pipeline run that halts (a scan with OCR off, an unrecognised type, a password) or reads a type that has
+# no field list ends ``partial`` with no values, and its processing run still ends ``completed``: the reader
+# finished its pass. ``document_halt`` says so for the documents list, the processing runs and the Evidence
+# tree, in the words ``document_batches`` already uses (``halt_code`` and the plain sentence ``halt_reason``).
+
+NOT_HALTED: dict[str, Any] = {"halted": False, "halt_code": None, "halt_reason": None}
+
+
+def document_halt(pipeline_run: dict[str, Any] | None) -> dict[str, Any]:
+    """``{halted, halt_code, halt_reason}`` for a document from its latest pipeline run (None: not halted).
+    ``halt_reason`` is the plain sentence for the code, never the pipeline's own text."""
+
+    if not pipeline_run:
+        return dict(NOT_HALTED)
+    halt = pipeline_run.get("halt_reason") or None
+    if halt:
+        plain = plain_halt_reason(halt)
+        assert plain is not None
+        return {"halted": True, "halt_code": plain["code"], "halt_reason": plain["message"]}
+    warnings = pipeline_run.get("warnings") or []
+    if (pipeline_run.get("status") == "partial" and pipeline_run.get("canonical_type_id")
+            and any(str(w).startswith("No extraction targets") for w in warnings)):
+        return {"halted": True, "halt_code": NO_TARGETS, "halt_reason": PLAIN_HALT[NO_TARGETS]}
+    return dict(NOT_HALTED)
+
+
+def with_halt(row: dict[str, Any], pipeline_run: dict[str, Any] | None) -> dict[str, Any]:
+    """``row`` with the three halt fields added (it is not changed)."""
+
+    return {**row, **document_halt(pipeline_run)}

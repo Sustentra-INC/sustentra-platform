@@ -1,5 +1,11 @@
 # Changelog
 
+## A document whose read halted says so everywhere (halted, halt_code, halt_reason)
+
+No route is new or renamed, and no migration. Additive: `GET .../documents`, `GET /documents/{id}`, `GET .../processing-runs`, `GET /processing-runs/{id}` (and the inline `POST .../processing-runs` answer) and every row of `GET .../evidence-tree` (including superseded rows) gain `halted` (boolean), `halt_code` (string or `null`) and `halt_reason` (the plain sentence, or `null`). They are set when the document's latest read stopped with nothing to review: a scan needing OCR (`ocr_required`), an unrecognised type (`unsupported_document`), a type with no field list yet (`no_extraction_targets`, "No values could be read from this document type yet."), a password (`password_protected`) or an unreadable file (`unreadable_document`). They are the words `GET .../document-batches/{id}` items already used. Contract: [supporting-documents.md](supporting-documents.md).
+
+- **One value changed.** A photo that needs OCR (`OCR-NG-002.png`) was a `failed` run (document `processing_status: "failed"`, run `error_code: "ocr_required"`, pipeline run `failed`) while a scanned PDF with the same halt was `completed`. A photo is now `completed` with `halted: true`, `halt_code: "ocr_required"`, its pipeline run `partial`, as the PDF. Frontend: treat `completed` + `halted: true` as "needs attention", not as "read"; a document that could not be opened at all (`unreadable_document`, `password_protected`) is still `failed`. Other status values are unchanged.
+
 ## Examination notes move to Notes (migration 0054)
 
 No route is new or renamed. Data migration `0054_exam_notes_to_comments` (the id is shorter than the file's working name: `alembic_version` holds 32 characters). The note typed into a Verification examination (`payload.note` of an `examination` workpaper item) and each note added to a row (`payload.notes[]`) become ordinary comments, so the UI can drop the separate field and keep one Notes. The examination state is unchanged, and the workpaper items are not touched (they keep the originals).

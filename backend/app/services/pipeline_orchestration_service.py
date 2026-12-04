@@ -344,7 +344,10 @@ class PipelineOrchestrationService:
                     evidence_id=resolved_evidence_id,
                     document_id=resolved_document_id,
                     processing_run_id=resolved_processing_run_id,
-                    status="failed" if parser_status == "failed" else "partial",
+                    # A scan that needs OCR is a halt (nothing to read yet), not a failure: a PDF scan already
+                    # ends partial, so a photo does too.
+                    status="failed" if parser_status == "failed" and halt_reason["code"] != HALT_OCR_REQUIRED
+                    else "partial",
                     stage_statuses=stage_statuses,
                     input_file_name=resolved_file_name,
                     canonical_type_id=None,
@@ -772,6 +775,15 @@ class PipelineOrchestrationService:
 
     def get_pipeline_run(self, pipeline_run_id: str) -> dict | None:
         return self._pipeline_repository.get_by_id(pipeline_run_id)
+
+    def latest_runs_by_document(self, engagement_id: str) -> dict[str, dict]:
+        """Each document's latest pipeline run of an engagement, by document id (one read)."""
+
+        latest: dict[str, dict] = {}
+        for record in self._pipeline_repository.list_by_engagement(engagement_id):
+            if record.get("document_id"):
+                latest[str(record["document_id"])] = record  # oldest first: the last one wins
+        return latest
 
     def list_runs_by_evidence(self, evidence_id: str) -> list[dict]:
         return self._pipeline_repository.list_by_evidence(evidence_id)
