@@ -4623,7 +4623,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S2-INS-010",
-    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 45 (S2-INS-010). Her level: Core.",
+    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 45 (S2-INS-010). Her Requirement_Level: Core.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -4656,7 +4656,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S2-INS-010",
-    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 45 (S2-INS-010). Her level: Core.",
+    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 45 (S2-INS-010). Her Requirement_Level: Core.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null
@@ -4688,7 +4688,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S2-INS-020",
-    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 46 (S2-INS-020). Her level: Core.",
+    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 46 (S2-INS-020). Her Requirement_Level: Core.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null
@@ -4704,7 +4704,7 @@
     "expected_units": ["MWh", "kWh", "GWh"],
     "source_reference_required": true,
     "anchor_labels": ["Quantity", "Certificate Volume", "Total MWh", "Volume", "MWh Retired", "Quantity (MWh)"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": [],
     "table_hints": [],
     "sheet_hints": [],
@@ -4720,7 +4720,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S2-INS-030",
-    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 47 (S2-INS-030). Her level: Core.",
+    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 47 (S2-INS-030). Her Requirement_Level: Core.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -4737,7 +4737,7 @@
     "expected_units": ["lb/MWh", "kg/MWh", "t/MWh", "g/kWh", "lb CO2/MWh", "kg CO2/MWh", "t CO2/MWh"],
     "source_reference_required": true,
     "anchor_labels": ["Emission Rate", "CO2 Rate", "Conveyed Emission Rate", "Emissions Factor"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": [],
     "table_hints": [],
     "sheet_hints": [],
@@ -4753,7 +4753,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S2-INS-040",
-    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 48 (S2-INS-040). Her level: Core.",
+    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 48 (S2-INS-040). Her Requirement_Level: Core.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -4786,7 +4786,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S2-INS-050",
-    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 49 (S2-INS-050). Her level: Core.",
+    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 49 (S2-INS-050). Her Requirement_Level: Core.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null
@@ -4818,7 +4818,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S2-INS-050",
-    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 49 (S2-INS-050). Her level: Core.",
+    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 49 (S2-INS-050). Her Requirement_Level: Core.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -4851,7 +4851,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S2-INS-050",
-    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 49 (S2-INS-050). Her level: Core.",
+    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 49 (S2-INS-050). Her Requirement_Level: Core.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -4884,7 +4884,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S2-INS-060",
-    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 50 (S2-INS-060). Her level: Core.",
+    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 50 (S2-INS-060). Her Requirement_Level: Core.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null
@@ -4916,7 +4916,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S2-INS-090",
-    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 53 (S2-INS-090). Her level: Recommended or optional.",
+    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 53 (S2-INS-090). Her Requirement_Level: Recommended.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null
@@ -4948,7 +4948,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S2-INS-090",
-    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 53 (S2-INS-090). Her level: Recommended or optional.",
+    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 53 (S2-INS-090). Her Requirement_Level: Recommended.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null
@@ -4980,7 +4980,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S2-SGN-040",
-    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 75 (S2-SGN-040). Her level: Conditional. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
+    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 75 (S2-SGN-040). Her Requirement_Level: Core, with a Condition (SGN-030.attributes_sold_quantity > 0). Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -5013,7 +5013,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S2-INS-010",
-    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 45 (S2-INS-010). Her level: Core.",
+    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 45 (S2-INS-010). Her Requirement_Level: Core.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -5046,7 +5046,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S2-INS-010",
-    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 45 (S2-INS-010). Her level: Recommended or optional.",
+    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 45 (S2-INS-010). Her Requirement_Level: Core. Stored as optional: A power purchase agreement seldom prints a registry reference, so a missing one is not flagged.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null
@@ -5078,7 +5078,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S2-INS-020",
-    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 46 (S2-INS-020). Her level: Core.",
+    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 46 (S2-INS-020). Her Requirement_Level: Core.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null
@@ -5094,7 +5094,7 @@
     "expected_units": ["MWh", "kWh", "GWh"],
     "source_reference_required": true,
     "anchor_labels": ["Contract Quantity", "Contracted Volume", "Annual Quantity", "Contract Volume", "Quantity"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": [],
     "table_hints": [],
     "sheet_hints": [],
@@ -5110,7 +5110,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S2-INS-030",
-    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 47 (S2-INS-030). Her level: Core.",
+    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 47 (S2-INS-030). Her Requirement_Level: Core.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -5143,7 +5143,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S2-INS-060",
-    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 50 (S2-INS-060). Her level: Core.",
+    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 50 (S2-INS-060). Her Requirement_Level: Core.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null
@@ -5175,7 +5175,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S2-INS-010",
-    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 45 (S2-INS-010). Her level: Core.",
+    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 45 (S2-INS-010). Her Requirement_Level: Core.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -5208,7 +5208,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S2-INS-010",
-    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 45 (S2-INS-010). Her level: Recommended or optional.",
+    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 45 (S2-INS-010). Her Requirement_Level: Core. Stored as optional: A supplier disclosure seldom prints a registry reference, so a missing one is not flagged.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null
@@ -5240,7 +5240,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S2-INS-020",
-    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 46 (S2-INS-020). Her level: Core.",
+    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 46 (S2-INS-020). Her Requirement_Level: Core.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null
@@ -5256,7 +5256,7 @@
     "expected_units": ["lb/MWh", "kg/MWh", "t/MWh", "g/kWh", "lb CO2/MWh", "kg CO2/MWh", "t CO2/MWh"],
     "source_reference_required": true,
     "anchor_labels": ["Emission Rate", "CO2 Emission Rate", "Emission Factor", "Rate", "CO2 Rate"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": [],
     "table_hints": [],
     "sheet_hints": [],
@@ -5272,7 +5272,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S2-INS-040",
-    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 48 (S2-INS-040). Her level: Core.",
+    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 48 (S2-INS-040). Her Requirement_Level: Core.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -5305,7 +5305,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S2-EFS-150",
-    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 40 (S2-EFS-150). Her level: Conditional. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
+    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 40 (S2-EFS-150). Her Requirement_Level: Core, with a Condition (EFS-110 = 3_supplier_specific_rate). Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -5338,7 +5338,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S2-EFS-150",
-    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 40 (S2-EFS-150). Her level: Conditional. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
+    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 40 (S2-EFS-150). Her Requirement_Level: Core, with a Condition (EFS-110 = 3_supplier_specific_rate). Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -5371,7 +5371,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S2-INS-070",
-    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 51 (S2-INS-070). Her level: Core.",
+    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 51 (S2-INS-070). Her Requirement_Level: Core.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null
@@ -5403,7 +5403,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S2-INS-070",
-    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 51 (S2-INS-070). Her level: Core.",
+    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 51 (S2-INS-070). Her Requirement_Level: Core.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -5436,7 +5436,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S2-INS-070",
-    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 51 (S2-INS-070). Her level: Core.",
+    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 51 (S2-INS-070). Her Requirement_Level: Core.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null
@@ -5468,7 +5468,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S2-INS-080",
-    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 52 (S2-INS-080). Her level: Core. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
+    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 52 (S2-INS-080). Her Requirement_Level: Core. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -5501,7 +5501,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S2-QCR-100",
-    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 64 (S2-QCR-100). Her level: Recommended or optional.",
+    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 64 (S2-QCR-100). Her Requirement_Level: Recommended.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null
@@ -5533,7 +5533,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S2-MTR-047",
-    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 8 (S2-MTR-047). Her level: Core. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
+    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 8 (S2-MTR-047). Her Requirement_Level: Core, with a Condition (MTR-045 IN (owned_operated_onsite, mixed_onsite_and_grid)). Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -5546,11 +5546,11 @@
     "description": "Self-generated electricity consumed on site.",
     "canonical_type_id": "CT-S2-SELFGEN",
     "value_type": "quantity",
-    "required_status": "core",
+    "required_status": "conditional",
     "expected_units": ["MWh", "kWh", "GWh"],
     "source_reference_required": true,
     "anchor_labels": ["Self-Generated Consumed", "On-site Generation Consumed", "Self Consumed", "Consumed On-site", "Generation Consumed"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": [],
     "table_hints": [],
     "sheet_hints": [],
@@ -5566,7 +5566,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S2-SGN-020",
-    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 73 (S2-SGN-020). Her level: Core.",
+    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 73 (S2-SGN-020). Her Requirement_Level: Core, with a Condition (MTR-047 = TRUE). Stored as conditional (derived from her Condition column).",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -5579,11 +5579,11 @@
     "description": "Quantity of attributes sold or transferred.",
     "canonical_type_id": "CT-S2-SELFGEN",
     "value_type": "quantity",
-    "required_status": "core",
+    "required_status": "conditional",
     "expected_units": ["MWh", "kWh", "GWh"],
     "source_reference_required": true,
     "anchor_labels": ["Attributes Sold", "RECs Sold", "Quantity Sold", "Certificates Sold", "MWh Sold", "Transferred Quantity"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": [],
     "table_hints": [],
     "sheet_hints": [],
@@ -5599,7 +5599,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S2-SGN-030",
-    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 74 (S2-SGN-030). Her level: Core.",
+    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 74 (S2-SGN-030). Her Requirement_Level: Core, with a Condition (MTR-047 = TRUE). Stored as conditional (derived from her Condition column).",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -5612,7 +5612,7 @@
     "description": "Sale or transfer reference.",
     "canonical_type_id": "CT-S2-SELFGEN",
     "value_type": "string",
-    "required_status": "core",
+    "required_status": "conditional",
     "expected_units": [],
     "source_reference_required": true,
     "anchor_labels": ["Sale Reference", "Transaction ID", "Sale ID", "Confirmation Number", "Transfer ID", "Reference Number"],
@@ -5632,7 +5632,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S2-SGN-030",
-    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 74 (S2-SGN-030). Her level: Core.",
+    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 74 (S2-SGN-030). Her Requirement_Level: Core, with a Condition (MTR-047 = TRUE). Stored as conditional (derived from her Condition column).",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -5665,7 +5665,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-MOB-420",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 82 (S1-MOB-420). Her level: Core.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 82 (S1-MOB-420). Her Requirement_Level: Core.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -5678,11 +5678,11 @@
     "description": "Distance travelled.",
     "canonical_type_id": "CT-S1-TRANSACT",
     "value_type": "quantity",
-    "required_status": "core",
+    "required_status": "conditional",
     "expected_units": ["mi", "km"],
     "source_reference_required": true,
     "anchor_labels": ["Distance Traveled", "Distance Travelled", "Total Distance", "Trip Distance", "Miles Driven", "Total Miles", "Total Kilometres", "Total Kilometers"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": [],
     "table_hints": [],
     "sheet_hints": [],
@@ -5698,7 +5698,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S1-MOB-050",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 52 (S1-MOB-050); D4 Scope 1 schema, sheet 1_Schema, row 59 (S1-MOB-120). Her level: Core.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 52 (S1-MOB-050); D4 Scope 1 schema, sheet 1_Schema, row 59 (S1-MOB-120). Her Requirement_Level: Core, with a Condition (selected_nonco2_calculation_method = 'distance_based_onroad'). Stored as conditional (derived from her Condition column).",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -5715,7 +5715,7 @@
     "expected_units": ["mi", "km"],
     "source_reference_required": true,
     "anchor_labels": ["Odometer Start", "Start Odometer", "Beginning Odometer", "Opening Odometer", "Odometer Begin"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": [],
     "table_hints": [],
     "sheet_hints": [],
@@ -5731,7 +5731,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S1-MOB-120",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 59 (S1-MOB-120). Her level: Conditional.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 59 (S1-MOB-120). Her Requirement_Level: Core. Stored as conditional: A log prints distance, an odometer pair or hours; each is read as conditional.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -5748,7 +5748,7 @@
     "expected_units": ["mi", "km"],
     "source_reference_required": true,
     "anchor_labels": ["Odometer End", "End Odometer", "Ending Odometer", "Closing Odometer", "Odometer Finish"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": [],
     "table_hints": [],
     "sheet_hints": [],
@@ -5764,7 +5764,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S1-MOB-120",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 59 (S1-MOB-120). Her level: Conditional.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 59 (S1-MOB-120). Her Requirement_Level: Core. Stored as conditional: A log prints distance, an odometer pair or hours; each is read as conditional.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -5781,7 +5781,7 @@
     "expected_units": ["hr", "h", "hours", "min"],
     "source_reference_required": true,
     "anchor_labels": ["Operating Hours", "Engine Hours", "Hours of Operation", "Run Hours", "Hour Meter"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": [],
     "table_hints": [],
     "sheet_hints": [],
@@ -5797,7 +5797,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S1-MOB-120",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 59 (S1-MOB-120); D4 Scope 1 schema, sheet 1_Schema, row 70 (S1-MOB-280). Her level: Conditional.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 59 (S1-MOB-120); D4 Scope 1 schema, sheet 1_Schema, row 70 (S1-MOB-280). Her Requirement_Level: Core. Stored as conditional: A log prints distance, an odometer pair or hours; each is read as conditional.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -5830,7 +5830,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-MOB-120",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 59 (S1-MOB-120). Her level: Core.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 59 (S1-MOB-120). Her Requirement_Level: Core.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -5863,7 +5863,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-MOB-120",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 59 (S1-MOB-120). Her level: Core.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 59 (S1-MOB-120). Her Requirement_Level: Core.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -5880,7 +5880,7 @@
     "expected_units": ["hp-hr", "hp-h", "hphr"],
     "source_reference_required": true,
     "anchor_labels": ["Horsepower Hours", "HP Hours", "hp-hr", "Horsepower-hours"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": [],
     "table_hints": [],
     "sheet_hints": [],
@@ -5896,7 +5896,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S1-MOB-280",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 70 (S1-MOB-280). Her level: Conditional. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 70 (S1-MOB-280). Her Requirement_Level: Core, with a Condition (selected_activity_quantity_route = 'activity_estimation'). Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -5913,7 +5913,7 @@
     "expected_units": ["ton-mi", "ton-miles", "t-km", "tonne-km"],
     "source_reference_required": true,
     "anchor_labels": ["Ton Miles", "Ton-Miles", "ton-mi"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": [],
     "table_hints": [],
     "sheet_hints": [],
@@ -5929,7 +5929,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S1-MOB-280",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 70 (S1-MOB-280). Her level: Conditional. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 70 (S1-MOB-280). Her Requirement_Level: Core, with a Condition (selected_activity_quantity_route = 'activity_estimation'). Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -5946,7 +5946,7 @@
     "expected_units": ["gal/hr", "L/hr", "gal/h", "L/h", "scf/hr", "kg/hr", "lb/hr"],
     "source_reference_required": true,
     "anchor_labels": ["Fuel Consumption Rate", "Consumption Rate", "Fuel Burn"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": [],
     "table_hints": [],
     "sheet_hints": [],
@@ -5962,7 +5962,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S1-MOB-280",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 70 (S1-MOB-280). Her level: Conditional.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 70 (S1-MOB-280). Her Requirement_Level: Core, with a Condition (selected_activity_quantity_route = 'activity_estimation'). Stored as conditional (derived from her Condition column).",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -5979,7 +5979,7 @@
     "expected_units": ["hr", "h", "hours", "min"],
     "source_reference_required": true,
     "anchor_labels": ["Idling Duration", "Idle Time", "Idling Time", "Idle Hours"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": [],
     "table_hints": [],
     "sheet_hints": [],
@@ -5995,7 +5995,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S1-MOB-300",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 72 (S1-MOB-300). Her level: Recommended or optional.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 72 (S1-MOB-300). Her Requirement_Level: Recommended, with a Condition (fuel_quantity_is_estimated = true AND idling_included_flag = false). Stored as conditional (derived from her Condition column).",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -6012,7 +6012,7 @@
     "expected_units": ["gal/hr", "L/hr", "gal/h", "L/h", "scf/hr", "kg/hr", "lb/hr"],
     "source_reference_required": true,
     "anchor_labels": ["Idling Fuel Rate", "Idle Fuel Rate", "Idle Burn Rate"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": [],
     "table_hints": [],
     "sheet_hints": [],
@@ -6028,7 +6028,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S1-MOB-300",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 72 (S1-MOB-300). Her level: Recommended or optional. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 72 (S1-MOB-300). Her Requirement_Level: Recommended, with a Condition (fuel_quantity_is_estimated = true AND idling_included_flag = false). Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -6045,7 +6045,7 @@
     "expected_units": ["gal", "L", "kg"],
     "source_reference_required": true,
     "anchor_labels": ["Fuel Used Idling"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": [],
     "table_hints": [],
     "sheet_hints": [],
@@ -6061,7 +6061,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S1-MOB-300",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 72 (S1-MOB-300). Her level: Recommended or optional. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 72 (S1-MOB-300). Her Requirement_Level: Recommended, with a Condition (fuel_quantity_is_estimated = true AND idling_included_flag = false). Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -6094,7 +6094,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-MOB-100",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 57 (S1-MOB-100). Her level: Core.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 57 (S1-MOB-100). Her Requirement_Level: Core.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -6127,7 +6127,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-MOB-100",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 57 (S1-MOB-100). Her level: Recommended or optional. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 57 (S1-MOB-100). Her Requirement_Level: Core. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -6160,7 +6160,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-MOB-400",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 80 (S1-MOB-400). Her level: Core. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 80 (S1-MOB-400). Her Requirement_Level: Core. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -6193,7 +6193,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S1-MOB-400",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 80 (S1-MOB-400). Her level: Core.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 80 (S1-MOB-400). Her Requirement_Level: Core.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -6226,7 +6226,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-MOB-400",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 80 (S1-MOB-400). Her level: Core. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 80 (S1-MOB-400). Her Requirement_Level: Core. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -6259,7 +6259,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-MOB-400",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 80 (S1-MOB-400). Her level: Core. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 80 (S1-MOB-400). Her Requirement_Level: Core. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -6292,7 +6292,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-MOB-400",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 80 (S1-MOB-400). Her level: Core. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 80 (S1-MOB-400). Her Requirement_Level: Core. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -6325,7 +6325,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-MOB-400",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 80 (S1-MOB-400). Her level: Core. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 80 (S1-MOB-400). Her Requirement_Level: Core. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -6358,7 +6358,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-MOB-400",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 80 (S1-MOB-400). Her level: Core. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 80 (S1-MOB-400). Her Requirement_Level: Core. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -6375,7 +6375,7 @@
     "expected_units": ["mpg", "km/L", "L/100km", "mi/gal"],
     "source_reference_required": true,
     "anchor_labels": ["Fuel Economy", "MPG", "Miles per Gallon", "Fuel Efficiency", "L/100km"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": [],
     "table_hints": [],
     "sheet_hints": [],
@@ -6391,7 +6391,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S1-MOB-260",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 68 (S1-MOB-260). Her level: Conditional.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 68 (S1-MOB-260). Her Requirement_Level: Core, with a Condition (selected_activity_quantity_route = 'activity_estimation'). Stored as conditional (derived from her Condition column).",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -6424,7 +6424,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-MOB-260",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 68 (S1-MOB-260). Her level: Conditional. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 68 (S1-MOB-260). Her Requirement_Level: Core, with a Condition (selected_activity_quantity_route = 'activity_estimation'). Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -6457,7 +6457,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-FUG-100",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 98 (S1-FUG-100). Her level: Core.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 98 (S1-FUG-100). Her Requirement_Level: Core.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -6490,7 +6490,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-FUG-100",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 98 (S1-FUG-100). Her level: Recommended or optional. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 98 (S1-FUG-100). Her Requirement_Level: Core. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -6523,7 +6523,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-FUG-400",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 121 (S1-FUG-400); D4 Scope 1 schema, sheet 1_Schema, row 89 (S1-FUG-010); D4 Scope 1 schema, sheet 1_Schema, row 93 (S1-FUG-050). Her level: Core. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 121 (S1-FUG-400); D4 Scope 1 schema, sheet 1_Schema, row 89 (S1-FUG-010); D4 Scope 1 schema, sheet 1_Schema, row 93 (S1-FUG-050). Her Requirement_Level: Core. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -6556,7 +6556,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-FUG-400",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 121 (S1-FUG-400); D4 Scope 1 schema, sheet 1_Schema, row 89 (S1-FUG-010); D4 Scope 1 schema, sheet 1_Schema, row 93 (S1-FUG-050). Her level: Core. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 121 (S1-FUG-400); D4 Scope 1 schema, sheet 1_Schema, row 89 (S1-FUG-010); D4 Scope 1 schema, sheet 1_Schema, row 93 (S1-FUG-050). Her Requirement_Level: Core. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -6573,7 +6573,7 @@
     "expected_units": ["lb", "kg", "t"],
     "source_reference_required": true,
     "anchor_labels": ["Nameplate Charge", "Nameplate Capacity", "Full Charge"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": [],
     "table_hints": [],
     "sheet_hints": [],
@@ -6589,7 +6589,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S1-FUG-400",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 121 (S1-FUG-400). Her level: Core.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 121 (S1-FUG-400). Her Requirement_Level: Core.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -6622,7 +6622,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-FUG-400",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 121 (S1-FUG-400). Her level: Core. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 121 (S1-FUG-400). Her Requirement_Level: Core. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -6655,7 +6655,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-FUG-400",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 121 (S1-FUG-400). Her level: Core.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 121 (S1-FUG-400). Her Requirement_Level: Core.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -6688,7 +6688,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-FUG-400",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 121 (S1-FUG-400). Her level: Core.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 121 (S1-FUG-400). Her Requirement_Level: Core.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -6721,7 +6721,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-FUG-400",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 121 (S1-FUG-400). Her level: Core. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 121 (S1-FUG-400). Her Requirement_Level: Core. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -6738,7 +6738,7 @@
     "expected_units": [],
     "source_reference_required": true,
     "anchor_labels": ["Number of Units", "Equipment Count", "Unit Count", "No. of Units"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": [],
     "table_hints": [],
     "sheet_hints": [],
@@ -6754,7 +6754,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S1-FUG-010",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 89 (S1-FUG-010); D4 Scope 1 schema, sheet 1_Schema, row 93 (S1-FUG-050). Her level: Conditional.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 89 (S1-FUG-010); D4 Scope 1 schema, sheet 1_Schema, row 93 (S1-FUG-050). Her Requirement_Level: Core, with a Condition (selected_calculation_method = 'screening' AND selected_screening_source_type = 'refrigerat). Stored as conditional (derived from her Condition column).",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -6771,7 +6771,7 @@
     "expected_units": ["lb", "kg", "t"],
     "source_reference_required": true,
     "anchor_labels": ["Total Charge", "Total Capacity", "Total Charge Capacity"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": [],
     "table_hints": [],
     "sheet_hints": [],
@@ -6787,7 +6787,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S1-FUG-010",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 89 (S1-FUG-010); D4 Scope 1 schema, sheet 1_Schema, row 93 (S1-FUG-050). Her level: Conditional.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 89 (S1-FUG-010); D4 Scope 1 schema, sheet 1_Schema, row 93 (S1-FUG-050). Her Requirement_Level: Core, with a Condition (selected_calculation_method = 'screening' AND selected_screening_source_type = 'refrigerat). Stored as conditional (derived from her Condition column).",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -6820,7 +6820,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-FUG-050",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 93 (S1-FUG-050). Her level: Conditional. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 93 (S1-FUG-050). Her Requirement_Level: Core, with a Condition (selected_calculation_method = 'screening' AND selected_screening_source_type = 'fire_suppr). Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -6837,7 +6837,7 @@
     "expected_units": ["lb", "kg", "t"],
     "source_reference_required": true,
     "anchor_labels": ["New Equipment Charge", "Charge of New Equipment", "New Installations"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": [],
     "table_hints": [],
     "sheet_hints": [],
@@ -6853,7 +6853,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S1-FUG-010",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 89 (S1-FUG-010). Her level: Conditional. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 89 (S1-FUG-010). Her Requirement_Level: Core, with a Condition (selected_calculation_method = 'screening' AND selected_screening_source_type = 'refrigerat). Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -6870,7 +6870,7 @@
     "expected_units": ["years", "yr", "yrs"],
     "source_reference_required": true,
     "anchor_labels": ["Time in Service", "Age", "Years in Service"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": [],
     "table_hints": [],
     "sheet_hints": [],
@@ -6886,7 +6886,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S1-FUG-010",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 89 (S1-FUG-010). Her level: Conditional. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 89 (S1-FUG-010). Her Requirement_Level: Core, with a Condition (selected_calculation_method = 'screening' AND selected_screening_source_type = 'refrigerat). Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -6903,7 +6903,7 @@
     "expected_units": ["lb", "kg", "t"],
     "source_reference_required": true,
     "anchor_labels": ["Disposed Capacity", "Capacity Disposed", "Retired Capacity"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": [],
     "table_hints": [],
     "sheet_hints": [],
@@ -6919,7 +6919,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S1-FUG-010",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 89 (S1-FUG-010). Her level: Conditional. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 89 (S1-FUG-010). Her Requirement_Level: Core, with a Condition (selected_calculation_method = 'screening' AND selected_screening_source_type = 'refrigerat). Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -6936,7 +6936,7 @@
     "expected_units": ["lb", "kg", "t"],
     "source_reference_required": true,
     "anchor_labels": ["New Equipment Capacity", "Capacity Installed"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": [],
     "table_hints": [],
     "sheet_hints": [],
@@ -6952,7 +6952,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S1-FUG-270",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 115 (S1-FUG-270). Her level: Conditional. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 115 (S1-FUG-270). Her Requirement_Level: Core, with a Condition (selected_calculation_method = 'material_balance' AND (equipment_capacity_beginning IS NULL). Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -6969,7 +6969,7 @@
     "expected_units": ["lb", "kg", "t"],
     "source_reference_required": true,
     "anchor_labels": ["Retrofit to", "Capacity Retrofitted To"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": [],
     "table_hints": [],
     "sheet_hints": [],
@@ -6985,7 +6985,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S1-FUG-270",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 115 (S1-FUG-270). Her level: Conditional. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 115 (S1-FUG-270). Her Requirement_Level: Core, with a Condition (selected_calculation_method = 'material_balance' AND (equipment_capacity_beginning IS NULL). Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -7002,7 +7002,7 @@
     "expected_units": ["lb", "kg", "t"],
     "source_reference_required": true,
     "anchor_labels": ["Retiring Equipment Capacity", "Capacity Retired"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": [],
     "table_hints": [],
     "sheet_hints": [],
@@ -7018,7 +7018,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S1-FUG-270",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 115 (S1-FUG-270). Her level: Conditional. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 115 (S1-FUG-270). Her Requirement_Level: Core, with a Condition (selected_calculation_method = 'material_balance' AND (equipment_capacity_beginning IS NULL). Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -7035,7 +7035,7 @@
     "expected_units": ["lb", "kg", "t"],
     "source_reference_required": true,
     "anchor_labels": ["Retrofit Away", "Capacity Retrofitted Away"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": [],
     "table_hints": [],
     "sheet_hints": [],
@@ -7051,7 +7051,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S1-FUG-270",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 115 (S1-FUG-270). Her level: Conditional. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 115 (S1-FUG-270). Her Requirement_Level: Core, with a Condition (selected_calculation_method = 'material_balance' AND (equipment_capacity_beginning IS NULL). Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -7084,7 +7084,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-FUG-130",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 101 (S1-FUG-130). Her level: Recommended or optional.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 101 (S1-FUG-130). Her Requirement_Level: Recommended.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -7117,7 +7117,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-FUG-430",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 124 (S1-FUG-430). Her level: Recommended or optional.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 124 (S1-FUG-430). Her Requirement_Level: Recommended.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null
@@ -7149,7 +7149,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-FUG-430",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 124 (S1-FUG-430). Her level: Recommended or optional.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 124 (S1-FUG-430). Her Requirement_Level: Recommended.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null
@@ -7165,7 +7165,7 @@
     "expected_units": ["lb", "kg", "t"],
     "source_reference_required": true,
     "anchor_labels": ["SF6 Nameplate", "SF6 Capacity", "Nameplate Capacity", "SF6 Charge", "Rated SF6"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": [],
     "table_hints": [],
     "sheet_hints": [],
@@ -7181,7 +7181,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S1-FUG-430",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 124 (S1-FUG-430). Her level: Recommended or optional.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 124 (S1-FUG-430). Her Requirement_Level: Recommended.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -7214,7 +7214,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-FUG-430",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 124 (S1-FUG-430). Her level: Recommended or optional.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 124 (S1-FUG-430). Her Requirement_Level: Recommended.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null
@@ -7246,7 +7246,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-FUG-140",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 102 (S1-FUG-140). Her level: Recommended or optional.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 102 (S1-FUG-140). Her Requirement_Level: Recommended.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -7263,7 +7263,7 @@
     "expected_units": ["lb", "kg", "t"],
     "source_reference_required": true,
     "anchor_labels": ["SF6 Added", "Gas Added", "Added", "Topped Up", "Charged"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": [],
     "table_hints": [],
     "sheet_hints": [],
@@ -7279,7 +7279,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S1-FUG-140",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 102 (S1-FUG-140). Her level: Recommended or optional.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 102 (S1-FUG-140). Her Requirement_Level: Recommended.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -7296,7 +7296,7 @@
     "expected_units": ["lb", "kg", "t"],
     "source_reference_required": true,
     "anchor_labels": ["SF6 Removed", "Gas Removed", "Removed"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": [],
     "table_hints": [],
     "sheet_hints": [],
@@ -7312,7 +7312,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S1-FUG-140",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 102 (S1-FUG-140). Her level: Recommended or optional.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 102 (S1-FUG-140). Her Requirement_Level: Recommended.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -7329,7 +7329,7 @@
     "expected_units": ["lb", "kg", "t"],
     "source_reference_required": true,
     "anchor_labels": ["SF6 Recovered", "Gas Recovered", "Recovered", "Reclaimed"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": [],
     "table_hints": [],
     "sheet_hints": [],
@@ -7345,7 +7345,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S1-FUG-140",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 102 (S1-FUG-140). Her level: Recommended or optional.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 102 (S1-FUG-140). Her Requirement_Level: Recommended.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -7378,7 +7378,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-FUG-450",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 126 (S1-FUG-450). Her level: Recommended or optional.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 126 (S1-FUG-450). Her Requirement_Level: Recommended.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -7411,7 +7411,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-FUG-450",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 126 (S1-FUG-450). Her level: Recommended or optional.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 126 (S1-FUG-450). Her Requirement_Level: Recommended.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -7444,7 +7444,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-FUG-150",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 103 (S1-FUG-150). Her level: Recommended or optional. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 103 (S1-FUG-150). Her Requirement_Level: Recommended. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -7477,7 +7477,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-FUG-150",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 103 (S1-FUG-150). Her level: Recommended or optional.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 103 (S1-FUG-150). Her Requirement_Level: Recommended.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -7510,7 +7510,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-FUG-150",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 103 (S1-FUG-150). Her level: Recommended or optional. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 103 (S1-FUG-150). Her Requirement_Level: Recommended. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -7527,7 +7527,7 @@
     "expected_units": ["ppm", "ppmv", "scfh", "kg/h", "lb/h", "g/h"],
     "source_reference_required": true,
     "anchor_labels": ["Leak Rate", "Measured Leak Rate", "Screening Value"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": ["ppm", "ppmv"],
     "table_hints": [],
     "sheet_hints": [],
@@ -7543,7 +7543,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S1-FUG-150",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 103 (S1-FUG-150). Her level: Recommended or optional.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 103 (S1-FUG-150). Her Requirement_Level: Recommended.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -7576,7 +7576,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-FUG-150",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 103 (S1-FUG-150). Her level: Recommended or optional.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 103 (S1-FUG-150). Her Requirement_Level: Recommended.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -7609,7 +7609,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-FUG-150",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 103 (S1-FUG-150). Her level: Recommended or optional. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 103 (S1-FUG-150). Her Requirement_Level: Recommended. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -7642,7 +7642,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-FUG-180",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 106 (S1-FUG-180). Her level: Recommended or optional.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 106 (S1-FUG-180). Her Requirement_Level: Recommended.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -7675,7 +7675,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-FUG-190",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 107 (S1-FUG-190). Her level: Recommended or optional. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 107 (S1-FUG-190). Her Requirement_Level: Recommended. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -7708,7 +7708,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-FUG-190",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 107 (S1-FUG-190). Her level: Recommended or optional. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 107 (S1-FUG-190). Her Requirement_Level: Recommended. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -7741,7 +7741,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-FUG-190",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 107 (S1-FUG-190). Her level: Recommended or optional. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 107 (S1-FUG-190). Her Requirement_Level: Recommended. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -7774,7 +7774,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-FUG-190",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 107 (S1-FUG-190). Her level: Recommended or optional. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 107 (S1-FUG-190). Her Requirement_Level: Recommended. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -7807,7 +7807,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-STC-100",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 11 (S1-STC-100). Her level: Core.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 11 (S1-STC-100). Her Requirement_Level: Core.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -7840,7 +7840,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-STC-100",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 11 (S1-STC-100). Her level: Core. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 11 (S1-STC-100). Her Requirement_Level: Core. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -7873,7 +7873,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-STC-420",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 36 (S1-STC-420). Her level: Core. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 36 (S1-STC-420). Her Requirement_Level: Core. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -7906,7 +7906,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-STC-420",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 36 (S1-STC-420). Her level: Core. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 36 (S1-STC-420). Her Requirement_Level: Core. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -7939,7 +7939,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-STC-420",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 36 (S1-STC-420). Her level: Core. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 36 (S1-STC-420). Her Requirement_Level: Core. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -7956,7 +7956,7 @@
     "expected_units": ["MMBtu/hr", "Btu/hr", "kW", "MW", "hp", "lb/hr"],
     "source_reference_required": true,
     "anchor_labels": ["Rated Capacity", "Capacity", "Heat Input Capacity", "Rating", "Nameplate"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": [],
     "table_hints": [],
     "sheet_hints": [],
@@ -7972,7 +7972,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S1-STC-420",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 36 (S1-STC-420). Her level: Core.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 36 (S1-STC-420). Her Requirement_Level: Core.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -8005,7 +8005,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-STC-420",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 36 (S1-STC-420). Her level: Core. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 36 (S1-STC-420). Her Requirement_Level: Core. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -8038,7 +8038,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-STC-420",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 36 (S1-STC-420). Her level: Core. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 36 (S1-STC-420). Her Requirement_Level: Core. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -8051,11 +8051,11 @@
     "description": "CO2 emission factor.",
     "canonical_type_id": "CT-S1-EFREF",
     "value_type": "quantity",
-    "required_status": "core",
+    "required_status": "conditional",
     "expected_units": ["kg/MMBtu", "g/MMBtu", "kg/gal", "g/gal", "kg/scf", "g/scf", "g/mi", "g/kg", "kg/short_ton", "kg CO2/MMBtu", "kg CO2/gal"],
     "source_reference_required": true,
     "anchor_labels": ["CO2 Factor", "CO2 Emission Factor", "Emission Factor CO2", "EF CO2"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": [],
     "table_hints": [],
     "sheet_hints": [],
@@ -8071,7 +8071,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S1-STC-030",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 4 (S1-STC-030); D4 Scope 1 schema, sheet 1_Schema, row 16 (S1-STC-200); D4 Scope 1 schema, sheet 1_Schema, row 50 (S1-MOB-030); D4 Scope 1 schema, sheet 1_Schema, row 64 (S1-MOB-220). Her level: Core.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 4 (S1-STC-030); D4 Scope 1 schema, sheet 1_Schema, row 16 (S1-STC-200); D4 Scope 1 schema, sheet 1_Schema, row 50 (S1-MOB-030); D4 Scope 1 schema, sheet 1_Schema, row 64 (S1-MOB-220). Her Requirement_Level: Core, with a Condition ((selected_calculation_method = 'fuel_based_hhv') OR (selected_calculation_method = 'cems' ). Stored as conditional (derived from her Condition column).",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -8084,11 +8084,11 @@
     "description": "CH4 emission factor.",
     "canonical_type_id": "CT-S1-EFREF",
     "value_type": "quantity",
-    "required_status": "core",
+    "required_status": "conditional",
     "expected_units": ["kg/MMBtu", "g/MMBtu", "kg/gal", "g/gal", "kg/scf", "g/scf", "g/mi", "g/kg", "kg/short_ton", "kg CO2/MMBtu", "kg CO2/gal"],
     "source_reference_required": true,
     "anchor_labels": ["CH4 Factor", "CH4 Emission Factor", "Emission Factor CH4", "EF CH4"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": [],
     "table_hints": [],
     "sheet_hints": [],
@@ -8104,7 +8104,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S1-STC-030",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 4 (S1-STC-030); D4 Scope 1 schema, sheet 1_Schema, row 16 (S1-STC-200); D4 Scope 1 schema, sheet 1_Schema, row 53 (S1-MOB-060); D4 Scope 1 schema, sheet 1_Schema, row 55 (S1-MOB-080). Her level: Core.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 4 (S1-STC-030); D4 Scope 1 schema, sheet 1_Schema, row 16 (S1-STC-200); D4 Scope 1 schema, sheet 1_Schema, row 53 (S1-MOB-060); D4 Scope 1 schema, sheet 1_Schema, row 55 (S1-MOB-080). Her Requirement_Level: Core, with a Condition ((selected_calculation_method = 'fuel_based_hhv') OR (selected_calculation_method = 'cems' ). Stored as conditional (derived from her Condition column).",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -8117,11 +8117,11 @@
     "description": "N2O emission factor.",
     "canonical_type_id": "CT-S1-EFREF",
     "value_type": "quantity",
-    "required_status": "core",
+    "required_status": "conditional",
     "expected_units": ["kg/MMBtu", "g/MMBtu", "kg/gal", "g/gal", "kg/scf", "g/scf", "g/mi", "g/kg", "kg/short_ton", "kg CO2/MMBtu", "kg CO2/gal"],
     "source_reference_required": true,
     "anchor_labels": ["N2O Factor", "N2O Emission Factor", "Emission Factor N2O", "EF N2O"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": [],
     "table_hints": [],
     "sheet_hints": [],
@@ -8137,7 +8137,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S1-STC-030",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 4 (S1-STC-030); D4 Scope 1 schema, sheet 1_Schema, row 16 (S1-STC-200); D4 Scope 1 schema, sheet 1_Schema, row 53 (S1-MOB-060); D4 Scope 1 schema, sheet 1_Schema, row 55 (S1-MOB-080). Her level: Core.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 4 (S1-STC-030); D4 Scope 1 schema, sheet 1_Schema, row 16 (S1-STC-200); D4 Scope 1 schema, sheet 1_Schema, row 53 (S1-MOB-060); D4 Scope 1 schema, sheet 1_Schema, row 55 (S1-MOB-080). Her Requirement_Level: Core, with a Condition ((selected_calculation_method = 'fuel_based_hhv') OR (selected_calculation_method = 'cems' ). Stored as conditional (derived from her Condition column).",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -8150,7 +8150,7 @@
     "description": "Source of the emission factors.",
     "canonical_type_id": "CT-S1-EFREF",
     "value_type": "string",
-    "required_status": "core",
+    "required_status": "conditional",
     "expected_units": [],
     "source_reference_required": true,
     "anchor_labels": ["Emission Factor Source", "EF Source", "Database"],
@@ -8170,7 +8170,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-STC-030",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 4 (S1-STC-030); D4 Scope 1 schema, sheet 1_Schema, row 16 (S1-STC-200); D4 Scope 1 schema, sheet 1_Schema, row 50 (S1-MOB-030). Her level: Core.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 4 (S1-STC-030); D4 Scope 1 schema, sheet 1_Schema, row 16 (S1-STC-200); D4 Scope 1 schema, sheet 1_Schema, row 50 (S1-MOB-030). Her Requirement_Level: Core, with a Condition ((selected_calculation_method = 'fuel_based_hhv') OR (selected_calculation_method = 'cems' ). Stored as conditional (derived from her Condition column).",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null
@@ -8182,7 +8182,7 @@
     "description": "Edition or year of the factors.",
     "canonical_type_id": "CT-S1-EFREF",
     "value_type": "string",
-    "required_status": "core",
+    "required_status": "conditional",
     "expected_units": [],
     "source_reference_required": true,
     "anchor_labels": ["Vintage", "Edition", "Version", "Publication Year", "Factor Year"],
@@ -8202,7 +8202,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-STC-030",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 4 (S1-STC-030); D4 Scope 1 schema, sheet 1_Schema, row 16 (S1-STC-200); D4 Scope 1 schema, sheet 1_Schema, row 50 (S1-MOB-030). Her level: Core.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 4 (S1-STC-030); D4 Scope 1 schema, sheet 1_Schema, row 16 (S1-STC-200); D4 Scope 1 schema, sheet 1_Schema, row 50 (S1-MOB-030). Her Requirement_Level: Core, with a Condition ((selected_calculation_method = 'fuel_based_hhv') OR (selected_calculation_method = 'cems' ). Stored as conditional (derived from her Condition column).",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null
@@ -8234,7 +8234,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-MOB-060",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 53 (S1-MOB-060). Her level: Conditional.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 53 (S1-MOB-060). Her Requirement_Level: Core, with a Condition (selected_nonco2_calculation_method = 'distance_based_onroad'). Stored as conditional (derived from her Condition column).",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null
@@ -8266,7 +8266,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-MOB-060",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 53 (S1-MOB-060). Her level: Conditional.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 53 (S1-MOB-060). Her Requirement_Level: Core, with a Condition (selected_nonco2_calculation_method = 'distance_based_onroad'). Stored as conditional (derived from her Condition column).",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null
@@ -8298,7 +8298,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-MOB-080",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 55 (S1-MOB-080). Her level: Conditional.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 55 (S1-MOB-080). Her Requirement_Level: Core, with a Condition (selected_nonco2_calculation_method = 'fuel_based_nonroad'). Stored as conditional (derived from her Condition column).",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null
@@ -8330,7 +8330,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-MOB-080",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 55 (S1-MOB-080). Her level: Conditional.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 55 (S1-MOB-080). Her Requirement_Level: Core, with a Condition (selected_nonco2_calculation_method = 'fuel_based_nonroad'). Stored as conditional (derived from her Condition column).",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null
@@ -8346,7 +8346,7 @@
     "expected_units": ["%"],
     "source_reference_required": true,
     "anchor_labels": ["Assembly Loss", "Installation Loss", "Installation Emission Factor"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": ["%", "percent"],
     "table_hints": [],
     "sheet_hints": [],
@@ -8362,7 +8362,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S1-FUG-020",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 90 (S1-FUG-020). Her level: Conditional.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 90 (S1-FUG-020). Her Requirement_Level: Core, with a Condition (selected_calculation_method = 'screening' AND selected_screening_source_type = 'refrigerat). Stored as conditional (derived from her Condition column).",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -8379,7 +8379,7 @@
     "expected_units": ["%"],
     "source_reference_required": true,
     "anchor_labels": ["Annual Leak Rate", "Operating Emission Factor", "Leak Rate"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": ["%", "percent"],
     "table_hints": [],
     "sheet_hints": [],
@@ -8395,7 +8395,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S1-FUG-020",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 90 (S1-FUG-020). Her level: Conditional.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 90 (S1-FUG-020). Her Requirement_Level: Core, with a Condition (selected_calculation_method = 'screening' AND selected_screening_source_type = 'refrigerat). Stored as conditional (derived from her Condition column).",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -8412,7 +8412,7 @@
     "expected_units": ["%"],
     "source_reference_required": true,
     "anchor_labels": ["Remaining at Disposal", "Charge Remaining", "Disposal Remaining"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": ["%", "percent"],
     "table_hints": [],
     "sheet_hints": [],
@@ -8428,7 +8428,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S1-FUG-020",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 90 (S1-FUG-020). Her level: Conditional.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 90 (S1-FUG-020). Her Requirement_Level: Core, with a Condition (selected_calculation_method = 'screening' AND selected_screening_source_type = 'refrigerat). Stored as conditional (derived from her Condition column).",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -8445,7 +8445,7 @@
     "expected_units": ["%"],
     "source_reference_required": true,
     "anchor_labels": ["Recovery Efficiency", "Recovery Rate", "Recovered Fraction"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": ["%", "percent"],
     "table_hints": [],
     "sheet_hints": [],
@@ -8461,7 +8461,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S1-FUG-020",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 90 (S1-FUG-020). Her level: Conditional.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 90 (S1-FUG-020). Her Requirement_Level: Core, with a Condition (selected_calculation_method = 'screening' AND selected_screening_source_type = 'refrigerat). Stored as conditional (derived from her Condition column).",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -8478,7 +8478,7 @@
     "expected_units": ["%"],
     "source_reference_required": true,
     "anchor_labels": ["Fixed System", "Fixed Systems Factor", "Fixed System Emission Factor"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": ["%", "percent"],
     "table_hints": [],
     "sheet_hints": [],
@@ -8494,7 +8494,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S1-FUG-060",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 94 (S1-FUG-060). Her level: Conditional.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 94 (S1-FUG-060). Her Requirement_Level: Core, with a Condition (selected_calculation_method = 'screening' AND selected_screening_source_type = 'fire_suppr). Stored as conditional (derived from her Condition column).",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -8511,7 +8511,7 @@
     "expected_units": ["%"],
     "source_reference_required": true,
     "anchor_labels": ["Portable System", "Portable Systems Factor", "Portable System Emission Factor"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": ["%", "percent"],
     "table_hints": [],
     "sheet_hints": [],
@@ -8527,7 +8527,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S1-FUG-060",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 94 (S1-FUG-060). Her level: Conditional.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 94 (S1-FUG-060). Her Requirement_Level: Core, with a Condition (selected_calculation_method = 'screening' AND selected_screening_source_type = 'fire_suppr). Stored as conditional (derived from her Condition column).",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -8544,7 +8544,7 @@
     "expected_units": ["Btu/gal", "MMBtu/gal", "Btu/scf", "MMBtu/scf", "Btu/lb", "MMBtu/short_ton", "MMBtu/Mcf", "therm/ccf", "MJ/kg", "MJ/m3", "GJ/t"],
     "source_reference_required": true,
     "anchor_labels": ["Higher Heating Value", "Gross Calorific Value", "Heat Content"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": [],
     "table_hints": [],
     "sheet_hints": [],
@@ -8560,7 +8560,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S1-STC-020",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 3 (S1-STC-020); D4 Scope 1 schema, sheet 1_Schema, row 49 (S1-MOB-020). Her level: Conditional.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 3 (S1-STC-020); D4 Scope 1 schema, sheet 1_Schema, row 49 (S1-MOB-020). Her Requirement_Level: Core, with a Condition ((selected_calculation_method = 'fuel_based_hhv') OR (selected_calculation_method = 'cems' ). Stored as conditional (derived from her Condition column).",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -8593,7 +8593,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-STC-020",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 3 (S1-STC-020); D4 Scope 1 schema, sheet 1_Schema, row 49 (S1-MOB-020). Her level: Conditional.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 3 (S1-STC-020); D4 Scope 1 schema, sheet 1_Schema, row 49 (S1-MOB-020). Her Requirement_Level: Core, with a Condition ((selected_calculation_method = 'fuel_based_hhv') OR (selected_calculation_method = 'cems' ). Stored as conditional (derived from her Condition column).",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null
@@ -8609,7 +8609,7 @@
     "expected_units": ["kg C/kg", "kg C/gal", "lb C/gal", "wt %", "%", "kg/kg"],
     "source_reference_required": true,
     "anchor_labels": ["Carbon Content", "Carbon Fraction", "Carbon Weight"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": ["wt %", "%"],
     "table_hints": [],
     "sheet_hints": [],
@@ -8625,7 +8625,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S1-STC-240",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 20 (S1-STC-240); D4 Scope 1 schema, sheet 1_Schema, row 66 (S1-MOB-240). Her level: Conditional.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 20 (S1-STC-240); D4 Scope 1 schema, sheet 1_Schema, row 66 (S1-MOB-240). Her Requirement_Level: Core, with a Condition (selected_calculation_method = 'fuel_based_carbon_content' AND selected_carbon_content_rout). Stored as conditional (derived from her Condition column).",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -8658,7 +8658,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-STC-240",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 20 (S1-STC-240); D4 Scope 1 schema, sheet 1_Schema, row 66 (S1-MOB-240). Her level: Conditional.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 20 (S1-STC-240); D4 Scope 1 schema, sheet 1_Schema, row 66 (S1-MOB-240). Her Requirement_Level: Core, with a Condition (selected_calculation_method = 'fuel_based_carbon_content' AND selected_carbon_content_rout). Stored as conditional (derived from her Condition column).",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null
@@ -8690,7 +8690,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-STC-020",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 3 (S1-STC-020); D4 Scope 1 schema, sheet 1_Schema, row 20 (S1-STC-240). Her level: Recommended or optional. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 3 (S1-STC-020); D4 Scope 1 schema, sheet 1_Schema, row 20 (S1-STC-240). Her Requirement_Level: Core, with a Condition ((selected_calculation_method = 'fuel_based_hhv') OR (selected_calculation_method = 'cems' ). Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -8707,7 +8707,7 @@
     "expected_units": ["%"],
     "source_reference_required": true,
     "anchor_labels": ["Biogenic Fraction", "Biogenic Share", "Biomass Fraction", "Biomass Share", "Renewable Content"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": ["%", "percent"],
     "table_hints": [],
     "sheet_hints": [],
@@ -8723,7 +8723,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S1-STC-300",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 26 (S1-STC-300). Her level: Conditional.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 26 (S1-STC-300). Her Requirement_Level: Core, with a Condition (fuel_biogenic_fraction > 0). Stored as conditional (derived from her Condition column).",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -8740,7 +8740,7 @@
     "expected_units": ["%"],
     "source_reference_required": true,
     "anchor_labels": ["Fossil Fraction", "Fossil Share", "Fossil Content"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": ["%", "percent"],
     "table_hints": [],
     "sheet_hints": [],
@@ -8756,7 +8756,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S1-STC-300",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 26 (S1-STC-300). Her level: Conditional.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 26 (S1-STC-300). Her Requirement_Level: Core, with a Condition (fuel_biogenic_fraction > 0). Stored as conditional (derived from her Condition column).",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -8773,7 +8773,7 @@
     "expected_units": ["%"],
     "source_reference_required": true,
     "anchor_labels": ["Biofuel Blend", "Blend", "Ethanol Content", "Biodiesel Content", "Blend Percentage", "Blend %"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": ["%", "percent"],
     "table_hints": [],
     "sheet_hints": [],
@@ -8789,7 +8789,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S1-MOB-310",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 73 (S1-MOB-310). Her level: Conditional.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 73 (S1-MOB-310). Her Requirement_Level: Core, with a Condition (biogenic_fraction > 0). Stored as conditional (derived from her Condition column).",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -8822,7 +8822,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-MOB-310",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 73 (S1-MOB-310). Her level: Conditional. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 73 (S1-MOB-310). Her Requirement_Level: Core, with a Condition (biogenic_fraction > 0). Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -8855,7 +8855,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-STC-280",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 24 (S1-STC-280). Her level: Conditional. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 24 (S1-STC-280). Her Requirement_Level: Core, with a Condition (selected_calculation_method = 'fuel_based_carbon_content' AND selected_carbon_content_rout). Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -8872,7 +8872,7 @@
     "expected_units": [],
     "source_reference_required": true,
     "anchor_labels": ["Mole Fraction", "Mol Fraction", "Mole %"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": [],
     "table_hints": [],
     "sheet_hints": [],
@@ -8888,7 +8888,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S1-STC-280",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 24 (S1-STC-280). Her level: Conditional. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 24 (S1-STC-280). Her Requirement_Level: Core, with a Condition (selected_calculation_method = 'fuel_based_carbon_content' AND selected_carbon_content_rout). Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -8905,7 +8905,7 @@
     "expected_units": ["g/mol", "kg/kmol", "lb/lbmol"],
     "source_reference_required": true,
     "anchor_labels": ["Molecular Weight", "MW"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": [],
     "table_hints": [],
     "sheet_hints": [],
@@ -8921,7 +8921,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S1-STC-280",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 24 (S1-STC-280). Her level: Conditional. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 24 (S1-STC-280). Her Requirement_Level: Core, with a Condition (selected_calculation_method = 'fuel_based_carbon_content' AND selected_carbon_content_rout). Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -8938,7 +8938,7 @@
     "expected_units": [],
     "source_reference_required": true,
     "anchor_labels": ["Carbon Fraction", "Carbon Atoms", "Carbon Number"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": [],
     "table_hints": [],
     "sheet_hints": [],
@@ -8954,7 +8954,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S1-STC-280",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 24 (S1-STC-280). Her level: Conditional. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 24 (S1-STC-280). Her Requirement_Level: Core, with a Condition (selected_calculation_method = 'fuel_based_carbon_content' AND selected_carbon_content_rout). Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -8971,7 +8971,7 @@
     "expected_units": ["scf/lbmol", "m3/kmol", "L/mol"],
     "source_reference_required": true,
     "anchor_labels": ["Molar Conversion Factor", "Molar Volume", "Molar Conversion"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": [],
     "table_hints": [],
     "sheet_hints": [],
@@ -8987,7 +8987,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S1-STC-280",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 24 (S1-STC-280). Her level: Conditional. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 24 (S1-STC-280). Her Requirement_Level: Core, with a Condition (selected_calculation_method = 'fuel_based_carbon_content' AND selected_carbon_content_rout). Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -9004,7 +9004,7 @@
     "expected_units": ["C", "F", "K", "degC", "degF"],
     "source_reference_required": true,
     "anchor_labels": ["Gas Temperature", "Temperature", "Standard Temperature"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": [],
     "table_hints": [],
     "sheet_hints": [],
@@ -9020,7 +9020,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S1-STC-280",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 24 (S1-STC-280). Her level: Conditional. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 24 (S1-STC-280). Her Requirement_Level: Core, with a Condition (selected_calculation_method = 'fuel_based_carbon_content' AND selected_carbon_content_rout). Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -9037,7 +9037,7 @@
     "expected_units": ["kPa", "psi", "psia", "atm", "bar", "Pa"],
     "source_reference_required": true,
     "anchor_labels": ["Gas Pressure", "Pressure", "Standard Pressure"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": [],
     "table_hints": [],
     "sheet_hints": [],
@@ -9053,7 +9053,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S1-STC-280",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 24 (S1-STC-280). Her level: Conditional. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 24 (S1-STC-280). Her Requirement_Level: Core, with a Condition (selected_calculation_method = 'fuel_based_carbon_content' AND selected_carbon_content_rout). Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -9066,7 +9066,7 @@
     "description": "Monitor ID.",
     "canonical_type_id": "CT-S1-DIRMON",
     "value_type": "string",
-    "required_status": "core",
+    "required_status": "conditional",
     "expected_units": [],
     "source_reference_required": true,
     "anchor_labels": ["Monitor ID", "CEMS ID", "Analyzer ID", "Stack ID", "Monitor Number"],
@@ -9086,7 +9086,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-STC-400",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 34 (S1-STC-400). Her level: Core.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 34 (S1-STC-400). Her Requirement_Level: Core, with a Condition (selected_calculation_method = 'cems'). Stored as conditional (derived from her Condition column).",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -9099,7 +9099,7 @@
     "description": "Equipment ID.",
     "canonical_type_id": "CT-S1-DIRMON",
     "value_type": "string",
-    "required_status": "core",
+    "required_status": "conditional",
     "expected_units": [],
     "source_reference_required": true,
     "anchor_labels": ["Equipment ID", "Unit ID", "Source ID", "Unit"],
@@ -9119,7 +9119,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-STC-400",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 34 (S1-STC-400). Her level: Core.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 34 (S1-STC-400). Her Requirement_Level: Core, with a Condition (selected_calculation_method = 'cems'). Stored as conditional (derived from her Condition column).",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -9152,7 +9152,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-STC-050",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 6 (S1-STC-050). Her level: Core. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 6 (S1-STC-050). Her Requirement_Level: Core, with a Condition (selected_calculation_method = 'cems'). Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -9165,11 +9165,11 @@
     "description": "CO2 concentration.",
     "canonical_type_id": "CT-S1-DIRMON",
     "value_type": "quantity",
-    "required_status": "core",
+    "required_status": "conditional",
     "expected_units": ["%", "ppm", "ppmv"],
     "source_reference_required": true,
     "anchor_labels": ["CO2 Concentration", "CO2", "CO2 %", "CO2 (%)"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": ["%", "ppm", "ppmv"],
     "table_hints": [],
     "sheet_hints": [],
@@ -9185,7 +9185,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S1-STC-050",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 6 (S1-STC-050). Her level: Core.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 6 (S1-STC-050). Her Requirement_Level: Core, with a Condition (selected_calculation_method = 'cems'). Stored as conditional (derived from her Condition column).",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -9198,11 +9198,11 @@
     "description": "O2 concentration.",
     "canonical_type_id": "CT-S1-DIRMON",
     "value_type": "quantity",
-    "required_status": "core",
+    "required_status": "conditional",
     "expected_units": ["%", "ppm", "ppmv"],
     "source_reference_required": true,
     "anchor_labels": ["Oxygen Concentration", "Oxygen", "Oxygen (O2)", "Flue Gas O2"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": ["%", "ppm", "ppmv"],
     "table_hints": [],
     "sheet_hints": [],
@@ -9218,7 +9218,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S1-STC-050",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 6 (S1-STC-050). Her level: Core.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 6 (S1-STC-050). Her Requirement_Level: Core, with a Condition (selected_calculation_method = 'cems'). Stored as conditional (derived from her Condition column).",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -9231,11 +9231,11 @@
     "description": "Flue gas flow rate.",
     "canonical_type_id": "CT-S1-DIRMON",
     "value_type": "quantity",
-    "required_status": "core",
+    "required_status": "conditional",
     "expected_units": ["scfh", "scfm", "dscfh", "dscfm", "acfm", "m3/h", "Nm3/h"],
     "source_reference_required": true,
     "anchor_labels": ["Flue Gas Flow", "Flow Rate", "Stack Flow", "Volumetric Flow", "Gas Flow"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": [],
     "table_hints": [],
     "sheet_hints": [],
@@ -9251,7 +9251,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S1-STC-050",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 6 (S1-STC-050). Her level: Core.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 6 (S1-STC-050). Her Requirement_Level: Core, with a Condition (selected_calculation_method = 'cems'). Stored as conditional (derived from her Condition column).",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -9264,11 +9264,11 @@
     "description": "Operating time.",
     "canonical_type_id": "CT-S1-DIRMON",
     "value_type": "quantity",
-    "required_status": "core",
+    "required_status": "conditional",
     "expected_units": ["hr", "h", "hours", "min"],
     "source_reference_required": true,
     "anchor_labels": ["Operating Time", "Operating Hours", "Run Time", "Hours of Operation"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": [],
     "table_hints": [],
     "sheet_hints": [],
@@ -9284,7 +9284,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S1-STC-050",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 6 (S1-STC-050). Her level: Core.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 6 (S1-STC-050). Her Requirement_Level: Core, with a Condition (selected_calculation_method = 'cems'). Stored as conditional (derived from her Condition column).",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -9301,7 +9301,7 @@
     "expected_units": ["hr", "h", "hours", "min"],
     "source_reference_required": true,
     "anchor_labels": ["Operating Hours", "Run Hours", "Hours of Operation", "Engine Hours", "Hours Run", "Hour Meter"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": [],
     "table_hints": [],
     "sheet_hints": [],
@@ -9317,7 +9317,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S1-STC-220",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 18 (S1-STC-220). Her level: Conditional.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 18 (S1-STC-220). Her Requirement_Level: Core, with a Condition (selected_activity_quantity_route = 'activity_estimation'). Stored as conditional (derived from her Condition column).",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -9334,7 +9334,7 @@
     "expected_units": ["gal/hr", "L/hr", "gal/h", "L/h", "scf/hr", "kg/hr", "lb/hr"],
     "source_reference_required": true,
     "anchor_labels": ["Fuel Consumption Rate", "Fuel Rate", "Fuel per Hour", "Burn Rate", "Consumption per Hour"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": [],
     "table_hints": [],
     "sheet_hints": [],
@@ -9350,7 +9350,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S1-STC-220",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 18 (S1-STC-220). Her level: Conditional.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 18 (S1-STC-220). Her Requirement_Level: Core, with a Condition (selected_activity_quantity_route = 'activity_estimation'). Stored as conditional (derived from her Condition column).",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -9383,7 +9383,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-STC-440",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 38 (S1-STC-440). Her level: Recommended or optional.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 38 (S1-STC-440). Her Requirement_Level: Recommended.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -9416,7 +9416,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-STC-440",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 38 (S1-STC-440). Her level: Recommended or optional.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 38 (S1-STC-440). Her Requirement_Level: Recommended.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -9449,7 +9449,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-STC-440",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 38 (S1-STC-440). Her level: Recommended or optional.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 38 (S1-STC-440). Her Requirement_Level: Recommended.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -9482,7 +9482,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-STC-120",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 13 (S1-STC-120). Her level: Recommended or optional.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 13 (S1-STC-120). Her Requirement_Level: Recommended.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null
@@ -9514,7 +9514,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-STC-120",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 13 (S1-STC-120). Her level: Recommended or optional.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 13 (S1-STC-120). Her Requirement_Level: Recommended.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -9547,7 +9547,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-STC-120",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 13 (S1-STC-120). Her level: Recommended or optional.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 13 (S1-STC-120). Her Requirement_Level: Recommended.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null
@@ -9579,7 +9579,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-STC-120",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 13 (S1-STC-120). Her level: Recommended or optional.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 13 (S1-STC-120). Her Requirement_Level: Recommended.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null
@@ -9611,7 +9611,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-PRC-010",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 136 (S1-PRC-010). Her level: Core.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 136 (S1-PRC-010). Her Requirement_Level: Core.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -9644,7 +9644,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-PRC-010",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 136 (S1-PRC-010). Her level: Core.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 136 (S1-PRC-010). Her Requirement_Level: Core.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null
@@ -9676,7 +9676,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-PRC-010",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 136 (S1-PRC-010). Her level: Core.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 136 (S1-PRC-010). Her Requirement_Level: Core.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -9709,7 +9709,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-PRC-020",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 137 (S1-PRC-020). Her level: Core.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 137 (S1-PRC-020). Her Requirement_Level: Core.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null
@@ -9741,7 +9741,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-PRC-020",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 137 (S1-PRC-020). Her level: Core.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 137 (S1-PRC-020). Her Requirement_Level: Core.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null
@@ -9773,7 +9773,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-PRC-020",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 137 (S1-PRC-020). Her level: Core. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 137 (S1-PRC-020). Her Requirement_Level: Core. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -9806,7 +9806,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-PRC-020",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 137 (S1-PRC-020). Her level: Core.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 137 (S1-PRC-020). Her Requirement_Level: Core.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null
@@ -9838,7 +9838,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S1-PRC-020",
-    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 137 (S1-PRC-020). Her level: Core.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 137 (S1-PRC-020). Her Requirement_Level: Core.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null

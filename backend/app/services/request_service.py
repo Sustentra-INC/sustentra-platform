@@ -44,6 +44,7 @@ _ALLOWED = {
     "edit": (NOT_YET_SENT,),
     "send": (NOT_YET_SENT,),
     "resolve": (REQUESTED,),
+    "reopen": (RESOLVED,),
     "withdraw": (NOT_YET_SENT, REQUESTED),
 }
 
@@ -60,6 +61,9 @@ _REFUSALS = {
     ("resolve", NOT_YET_SENT): "{name} hasn't been sent yet, so it can't be resolved. Send it first, or withdraw it.",
     ("resolve", RESOLVED): "{name} is already resolved. Raise a follow-up if the problem came back.",
     ("resolve", WITHDRAWN): "{name} is withdrawn and can't be resolved.",
+    ("reopen", NOT_YET_SENT): "{name} hasn't been sent yet, so there is nothing to reopen.",
+    ("reopen", REQUESTED): "{name} is already open.",
+    ("reopen", WITHDRAWN): "{name} is withdrawn and can't be reopened. Add a new request instead.",
     ("withdraw", RESOLVED): "{name} is resolved and can't be withdrawn. Raise a follow-up if the problem came back.",
     ("withdraw", WITHDRAWN): "{name} is already withdrawn.",
 }
@@ -118,6 +122,12 @@ def _label(ask: Mapping[str, Any]) -> str:
 def _name(ask: Mapping[str, Any]) -> str:
     number = request_number(ask)
     return f"Request {number}" if number is not None else f"The request for '{_label(ask)}'"
+
+
+def display_name(ask: Mapping[str, Any]) -> str:
+    """"Request 3", or "The request for '<item>'" before it is sent: how a refusal names the request."""
+
+    return _name(ask)
 
 
 def _check(ask: Mapping[str, Any], action: str) -> None:
@@ -263,6 +273,15 @@ def resolve(
     )
 
 
+def reopen(ask: Mapping[str, Any], actor: Actor, at: datetime) -> dict[str, Any]:
+    """A resolved request goes back to ``requested``. Its status is not stored: ``derive_status`` shows
+    ``awaiting_review`` when the client wrote last, else ``awaiting_client``. The resolution is cleared; the history
+    keeps the ``resolved`` event."""
+
+    _check(ask, "reopen")
+    return _appended(ask, _event("reopened", actor, at), state=REQUESTED, resolution=None)
+
+
 def withdraw(ask: Mapping[str, Any], reason: str, actor: Actor, at: datetime) -> dict[str, Any]:
     _check(ask, "withdraw")
     return _appended(ask, _event("withdrawn", actor, at, reason), state=WITHDRAWN, withdrawReason=reason)
@@ -297,6 +316,29 @@ def derive_status(state: Any, last_reply_kind: str | None) -> str:
     if state == REQUESTED:
         return AWAITING_REVIEW if last_reply_kind == CLIENT else AWAITING_CLIENT
     return CLOSED
+
+
+def _reopened_at(ask: Mapping[str, Any]) -> str | None:
+    history = ask.get("history")
+    if not isinstance(history, list):
+        return None
+    for event in reversed(history):
+        if isinstance(event, Mapping) and event.get("kind") == "reopened" and isinstance(event.get("at"), str):
+            return str(event["at"])
+    return None
+
+
+def status_of(ask: Mapping[str, Any], activity: Activity | None) -> str:
+    """``derive_status`` for an ask: after a reopen only a reply written after the ``reopened`` event counts, so a client
+    reply the team had already resolved does not make a reopened request ``awaiting_review``. (``stamp`` strings sort
+    as times.)"""
+
+    act = activity or NO_ACTIVITY
+    kind = act.last_reply_kind
+    reopened = _reopened_at(ask)
+    if kind is not None and reopened is not None and (act.last_reply_at or "") <= reopened:
+        kind = None
+    return derive_status(ask.get("state"), kind)
 
 
 @dataclass(frozen=True)

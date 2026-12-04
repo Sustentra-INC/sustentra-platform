@@ -442,6 +442,37 @@ _SLASH_DATE_RE = re.compile(r"(?<!\d)(\d{1,2})/(\d{1,2})/(\d{2}|\d{4})(?!\d)")
 # =========================================================================================
 # Layout model
 # =========================================================================================
+# Where each reference id first appears in a parser output's references (as a scan from the top finds it). A large
+# workbook has hundreds of thousands of references and a candidate per value: finding each by a scan made a
+# 25,000-row export take about an hour (RD-2). Only positions are kept, never the output; the index belongs to one
+# list (its identity, length and end items), and every hit is checked against the list in hand.
+_REFERENCE_INDEX: dict[str, Any] = {"of": None, "positions": {}}
+
+
+def _first_reference(parser_output: dict, reference_id: Any) -> dict | None:
+    references = parser_output.get("source_references", []) or []
+    if not isinstance(reference_id, str):  # not what the parsers give: a plain scan, as before
+        return next((r for r in references if isinstance(r, dict) and r.get("source_reference_id") == reference_id),
+                    None)
+    of = (id(references), len(references), id(references[0]) if references else 0,
+          id(references[-1]) if references else 0)
+    if _REFERENCE_INDEX["of"] != of:
+        positions: dict[str, int] = {}
+        for index, reference in enumerate(references):
+            key = reference.get("source_reference_id") if isinstance(reference, dict) else None
+            if isinstance(key, str) and key not in positions:
+                positions[key] = index
+        _REFERENCE_INDEX.update(of=of, positions=positions)
+    position = _REFERENCE_INDEX["positions"].get(reference_id)
+    if position is None:
+        return None
+    found = references[position]
+    if isinstance(found, dict) and found.get("source_reference_id") == reference_id:
+        return found
+    _REFERENCE_INDEX["of"] = None  # the list changed under the index: scan, and index again next time
+    return next((r for r in references if isinstance(r, dict) and r.get("source_reference_id") == reference_id), None)
+
+
 def _column_letters(column: int) -> str:
     letters = ""
     while column > 0:
@@ -3130,10 +3161,9 @@ class StationaryCombustionExtractor:
         cell = located.cells[0] if located.cells else None
         resolved = None
         if cell is not None and cell.source_reference_id:
-            for reference in parser_output.get("source_references", []) or []:
-                if isinstance(reference, dict) and reference.get("source_reference_id") == cell.source_reference_id:
-                    resolved = copy.deepcopy(reference)
-                    break
+            found = _first_reference(parser_output, cell.source_reference_id)
+            if found is not None:
+                resolved = copy.deepcopy(found)
         boxes = [c.box for c in located.cells if c.box]
         block_ids = [c.block_id for c in located.cells if c.block_id]
         if located.label_cell is not None and located.label_cell.block_id and located.label_cell.block_id not in block_ids:

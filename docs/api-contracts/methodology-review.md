@@ -204,3 +204,21 @@ Why Sustentra's AI suggested something. Read-only; no AI is called.
 - Who: readers. Query: `document` (text matched against file names, max 200, optional).
 - Response `200`: `{ "suggestions": [ { "field_key": "gwp", "group": "GWP factors source", "field": "GWP set", "suggested_value": "AR5, 100-year", "review_status": "pending", "ref": "doc:document::…", "file": "ghg_report_2024.pdf", "location": "p. 12", "reason_recorded": true } ], "count": 12, "read_at": "…" }` (at most 80 listed; `count` is the full number). When none, a `note` is added.
 - UI notes: both assistant routes feed the Assistant panel; see [assistant.md](assistant.md).
+
+## GET /api/v1/engagements/{engagement_id}/consolidation-mapping  `[merging: BE-11b]`
+
+Which consolidation entity each Setup facility belongs to, so its consolidated share is known (see the changelog entry BE-11b).
+
+- Who: readers. Another organization's engagement is `404`.
+- Response `200`: `{ "approach": "Equity Share" | "Financial Control" | "Operational Control" | null, "entities": [ { "entity_field": "entity:ab12cd", "entity": "Acme Midwest JV", "facilities": ["St. Louis Plant, MO"] } ], "facilities": [ { "facility_id": "fac-stl2", "name": "St Louis Plant", "state": "mapped_by_name" | "mapped_by_reviewer" | "unmapped" | "no_approach", "share_pct": 50.0, "source": { "kind": "methodology", "approach": "Equity Share", "entity": "Acme Midwest JV", "entity_field": "entity:bbbb", "basis": "equity_share_pct", "matched_by": "name" }, "reason": "facility_in_no_entity", "candidates": [ { "entity_field": "entity:bbbb", "entity": "Acme Midwest JV" } ] } ] }`. Only confirmed (accepted or edited) approach and entities count. `reason` and `candidates` appear only when `state` is `unmapped`; `share_pct` is then `null`. `reason` is one of `facility_in_no_entity`, `facility_in_several_entities`, `entity_has_no_equity_share`, `entity_inclusion_not_stated`.
+- UI notes: an unmapped facility counts 0 in every total and the recalculation carries a `consolidated_share_unmapped` open item until it is mapped. With no approach confirmed, every facility is `no_approach` and Setup's shares apply.
+
+## PUT /api/v1/engagements/{engagement_id}/consolidation-mapping/{facility_id}  `[merging: BE-11b]`
+
+The reviewer's decision: this Setup facility belongs to this entity. Add-only (every decision is a new row; the latest wins) and audited (`consolidation_mapping_decision`, with the facility, the entity and the sequence number). It wins over the name match.
+
+- Who: writers of an open engagement. Another organization's engagement is `404`.
+- Request: `{ "entity_field": "entity:ab12cd" }`; `null` takes the mapping back (the name decides again).
+- Response `200`: `{ "seq": 1, "facility_id": "…", "name": "…", "state": "mapped_by_reviewer", "share_pct": 50.0, "source": { … } }` (the same facility object as the GET).
+- Errors: `404 unknown_facility` (not a Setup facility), `409 no_approach_confirmed`, `409 nothing_to_change` (the same entity again, also a double submit), `409 state_changed` (someone decided at the same moment), `422 unknown_entity` (not a confirmed entity row), `422` for a body that is not `{entity_field}`.
+- Side effects: the audit event above. Nothing else; the next recalculation reads the mapping.

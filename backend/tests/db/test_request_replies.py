@@ -679,3 +679,22 @@ def test_audit_events_carry_ids_and_counts_never_text() -> None:
     assert "Confidential" not in everything and "secret name" not in everything and "invoice" not in everything
     refused = post_reply(engagement, files=[("virus.pdf", b"MZ" + b"\x00" * 50, "application/pdf")])
     assert refused.status_code == 415 and len(audit("request_reply_added")) == 1  # nothing recorded for a refusal
+
+
+def test_reply_delete_and_file_download_show_in_the_activity_feed() -> None:
+    """DA-4: the events the routes write are in the engagement's Activity log, with their sentences."""
+
+    engagement = engagement_with_request()
+    reply = reply_ok(engagement, files=[pdf_file()])
+    assert call("GET", file_url(engagement, reply), "a_member").status_code == 200
+    assert call("DELETE", f"{BASE}/{engagement}/requests/ASK-1/replies/{reply['id']}", "a_member").status_code == 200
+    feed = call("GET", f"{BASE}/{engagement}/activity", "a_member").json()["items"]
+    by_type = {i["event_type"]: i for i in feed}
+    for event in ("request_reply_added", "request_reply_deleted", "request_file_downloaded"):
+        assert event in by_type, event
+        assert by_type[event]["target"]["type"] == "request"
+    assert by_type["request_reply_added"]["summary"].endswith("replied to the request for 'August gap'")
+    assert by_type["request_reply_deleted"]["summary"].endswith("deleted a reply on the request for 'August gap'")
+    assert by_type["request_file_downloaded"]["summary"].endswith("downloaded a file from the request for 'August gap'")
+    assert "Portal copy attached" not in json.dumps(feed)  # never the reply's text
+    assert call("GET", f"{BASE}/{engagement}/activity", "b_member").status_code == 404
