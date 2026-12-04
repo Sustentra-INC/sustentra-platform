@@ -10,6 +10,7 @@ import pytest
 from backend.app.adapters.parsers.excel_parser import parser_output_from_sheets
 from backend.app.services.extraction_target_service import ExtractionTargetService
 from backend.app.services.stationary_combustion_extractor import StationaryCombustionExtractor
+from backend.app.services.stationary_combustion_extractor import StationaryCombustionExtractor
 
 
 @pytest.fixture(scope="module")
@@ -70,6 +71,52 @@ def test_fuel_quantity_gal(targets: list[dict]) -> None:
     [["Item", "Quantity"], ["Total", 140]],  # a totals-only summary
     [["Product", "Unit"], ["Diesel", "gal"]],
     [["Item", "Notes"], ["Diesel", 100], ["Propane", 40]],
+    [["Fuel", "kg CO2 per gallon"], ["Diesel", 10.21], ["Propane", 5.72]],  # an emission-factor table
+    [["Fuel", "MMBtu per Mcf"], ["Natural Gas", 1.026]],  # a conversion table
+    [["Fuel", "HHV (Btu/gal)"], ["Diesel", 138000]],
+    [["Fuel", "Emissions (kg CO2)"], ["Diesel", 1021]],
 ])
 def test_two_column_tables_that_are_not_usage_are_not_read(targets: list[dict], rows: list[list[Any]]) -> None:
     assert _quantities(_book(("Sheet1", rows)), targets) == []
+
+
+def test_a_two_column_summary_above_the_detail_does_not_replace_it(targets: list[dict]) -> None:
+    detail = [["Date", "Equipment", "Product", "Gallons"], ["2024-01-05", "G1", "Diesel", 100],
+              ["2024-02-05", "G1", "Diesel", 70]]
+    book = _book(("Log", [["Product", "Gallons"], ["Diesel", 170], [], *detail]))
+    q = _quantities(book, targets)
+    assert [float(c["normalized_value"]) for c in q] == [100, 70]  # the dated detail, not the 170 summary
+
+
+@pytest.mark.parametrize("month_cells, expected", [
+    (["2024-01", "2024-02"], [("2024-01-01", "2024-01-31"), ("2024-02-01", "2024-02-29")]),
+    (["January 2024", "Feb 2024"], [("2024-01-01", "2024-01-31"), ("2024-02-01", "2024-02-29")]),
+])
+def test_a_month_column_gives_each_record_its_period(targets: list[dict], month_cells: list[str],
+                                                     expected: list[tuple[str, str]]) -> None:
+    rows = [["Diesel deliveries"], ["Month", "Gallons"], [month_cells[0], 100], [month_cells[1], 80]]
+    outcome = StationaryCombustionExtractor().extract(_book(("Log", rows)), targets, "EV-1")
+    by = {(c["record_index"], c["field_name"]): c["normalized_value"] for c in outcome.candidates}
+    for index, (start, end) in enumerate(expected, start=1):
+        assert by[(index, "service_period_start")] == start
+        assert by[(index, "service_period_end")] == end
+
+
+def test_a_year_column_gives_the_whole_year(targets: list[dict]) -> None:
+    rows = [["Year", "Total gallons"], ["2023", 1500], ["2024", 1700]]
+    outcome = StationaryCombustionExtractor().extract(_book(("Summary", [["Diesel"], *rows])), targets, "EV-1")
+    by = {(c["record_index"], c["field_name"]): c["normalized_value"] for c in outcome.candidates}
+    assert (by[(1, "service_period_start")], by[(1, "service_period_end")]) == ("2023-01-01", "2023-12-31")
+    assert (by[(2, "service_period_start")], by[(2, "service_period_end")]) == ("2024-01-01", "2024-12-31")
+    assert [by[(1, "activity_quantity")], by[(2, "activity_quantity")]] == [1500, 1700]
+
+
+def test_electricity_stays_on_three_or_more_columns() -> None:
+    from backend.app.services.electricity_extractor import ElectricityExtractor
+
+    ct = ElectricityExtractor.CANONICAL_TYPE_ID
+    found = ExtractionTargetService().get_targets_for_canonical_type(ct)
+    book = _book(("Elec", [["Electricity usage"], ["Month", "kWh"], ["2024-01", 5000], ["2024-02", 4500]]))
+    outcome = ElectricityExtractor().extract(book, found, "EV-1")
+    assert not [c for c in outcome.candidates if c["field_name"] == "activity_quantity"
+                and c["normalized_value"] is not None and c.get("record_index")]

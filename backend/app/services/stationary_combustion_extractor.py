@@ -335,7 +335,8 @@ ELECTRIC_UNITS = frozenset({"kWh", "MWh"})
 # --- usage tables ----------------------------------------------------------------------
 _QTY_EXCLUDE = ("read", "factor", "heat value", "heat content", "price", "rate", "amount", "charge", "cost",
                 "$", "days", "multiplier", "pressure", "tax", "total amount", "balance",
-                "capacity", "tank", "size", "level", "efficiency")
+                "capacity", "tank", "size", "level", "efficiency",
+                "co2", "emission", "hhv", " per ")  # factors and conversions are not usage
 _ID_HEADERS = ("meter number", "meter id", "meter #", "meter no", "meter", "tank", "invoice", "ticket", "delivery no")
 _UNIT_HEADERS = ("unit", "units", "uom", "unit of measure")
 _PRODUCT_HEADERS = ("product", "description", "fuel", "commodity", "item")
@@ -357,6 +358,8 @@ _DATE_HEADERS = ("date", "delivery date", "read date", "invoice date", "date pos
 # "Year to date", which would double count the rows above it if read as one more record.
 _QUANTITY_WORDS = ("usage", "consumption", "consumed", "delivered", "billed", "used", "issued", "dispensed",
                    "pumped", "added", "fuel", "quantity", "qty", "volume")
+_PERIOD_LABEL_HEADERS = ("month", "period", "year", "billing month", "billing period", "reporting year",
+                         "calendar year", "fiscal year", "reporting period")
 _PER_HUNDRED_RE = re.compile(r"/\s*\d+\s*[a-z]+")
 # A "Description" column is the product column only when no column is headed by the fuel itself.
 _GENERIC_PRODUCT_HEADERS = ("description", "item")
@@ -859,6 +862,14 @@ def _whole_month(text: str) -> list[str]:
     """[first day, last day] when ``text`` is exactly a year and month ("2025-01"), as a report's Month
     column writes it; nothing otherwise."""
 
+    year_only = re.fullmatch(r"\s*(?:(?:calendar |fiscal |reporting )?year\s+)?((?:19|20)\d{2})\s*", text, re.I)
+    if year_only is not None:  # a Year column: the whole year
+        return [f"{int(year_only.group(1))}-01-01", f"{int(year_only.group(1))}-12-31"]
+    named = re.fullmatch(r"\s*([A-Za-z]{3,9})\.?[ -]+((?:19|20)\d{2})\s*", text)
+    if named is not None and named.group(1).lower() in _MONTHS:
+        year, month = int(named.group(2)), _MONTHS[named.group(1).lower()]
+        last = (date(year + month // 12, month % 12 + 1, 1) - timedelta(days=1))
+        return [date(year, month, 1).isoformat(), last.isoformat()]
     match = re.fullmatch(r"\s*(\d{4})-(0[1-9]|1[0-2])\s*", text)
     if match is None:
         return []
@@ -2660,9 +2671,17 @@ class StationaryCombustionExtractor:
     # =================================================================================
     # Quantities
     # =================================================================================
+    # A two-column table (a label and a quantity) on a spreadsheet is read as usage; the electricity extractor
+    # (and so the thermal one) stays on three or more columns.
+    TWO_COLUMN_USAGE = True
+
     def _usage_table_records(self, rows: Sequence[Row]) -> list[UsageRecord]:
+        # A two-column table is read only when the sheet has no usage table of three or more columns: a
+        # two-column summary above the detail must not replace it.
+        two = self.TWO_COLUMN_USAGE and not any(
+            len(r.cells) >= 3 and self._usage_header(r) is not None for r in rows)
         for row in rows:
-            header = self._usage_header(row)
+            header = self._usage_header(row, two_columns=two)
             if header is None:
                 continue
             records = self._table_records(rows, row, header)
@@ -2670,8 +2689,8 @@ class StationaryCombustionExtractor:
                 return records
         return []
 
-    def _usage_header(self, row: Row) -> dict[str, int] | None:
-        if len(row.cells) < 2:
+    def _usage_header(self, row: Row, two_columns: bool = False) -> dict[str, int] | None:
+        if len(row.cells) < (2 if two_columns else 3):
             return None
         texts = [_norm(c.text) for c in row.cells]
         # "Read on January 1, 2025" is a label that names a date, not a value: blank dates first.
@@ -2722,6 +2741,10 @@ class StationaryCombustionExtractor:
                 columns["date"] = index
             if "meter" not in columns and _METER_HEADER.fullmatch(bare):
                 columns["meter"] = index  # the row's own meter number, for a bill of several meters
+        if len(texts) == 2 and "date" not in columns:
+            other = texts[1 - columns["quantity"]].strip(" :#")
+            if other in _PERIOD_LABEL_HEADERS:
+                columns["date"] = 1 - columns["quantity"]  # the label column names the period
         if columns.get("product") is not None and texts[columns["product"]].strip(" :#") in _GENERIC_PRODUCT_HEADERS:
             taken = set(columns.values())
             better = next((i for i, t in enumerate(texts) if i not in taken
@@ -2738,6 +2761,8 @@ class StationaryCombustionExtractor:
 
         if len(scores) != 1 or scores[0][0] < 2:
             return False
+        if re.search(r"/|\bper\b|co2|emission|factor|hhv|heat (value|content)", texts[scores[0][1]]):
+            return False  # a rate, factor or conversion table, not usage
         other = texts[1 - scores[0][1]].strip(" :#")
         if other in ("row labels", "column labels") or texts[scores[0][1]].startswith(("sum of ", "count of ", "average of ")):
             return False  # a pivot table restates a table kept elsewhere
