@@ -321,8 +321,10 @@ class ElectricityExtractor(StationaryCombustionExtractor):
         header = (parts[-1].quantity.context or "").split(_HEADER_SEPARATOR, 1)[0]
         quantity = Located(number[1], [cell], under, parts[-1].quantity.confidence,
                            context=f"{header}{_HEADER_SEPARATOR}{under.text}")
+        # The total belongs to the meter its parts were read under, so it keeps that id and what the id is (a meter or not).
+        owner = next((r for r in parts if r.hint), None)
         return UsageRecord(quantity=quantity, unit_raw=parts[-1].unit_raw, unit_located=parts[-1].unit_located,
-                           hint=None)
+                           hint=owner.hint if owner else None, hint_kind=owner.hint_kind if owner else None)
 
     def _statement_bundle(self, rows: list[Row], parser_output: dict, targets: Sequence[dict], evidence_id: str,
                           document_id: str, unit_hint: Located | None, doc_energy: Located,
