@@ -122,3 +122,10 @@ def test_the_image_shape_reaches_the_textract_reader(tmp_path: Path) -> None:
     parser.parse(unreadable, document_id="DOC-2", processing_run_id="RUN-1")
 
     assert normalizer.page_aspects == [620 / 120, None]
+
+
+def test_image_aspect_opens_only_the_formats_textract_reads() -> None:
+    # A GIF (or WebP, BMP ...) is a valid image to Pillow but not to Textract: it is never opened here.
+    assert image_aspect(_image_bytes((620, 120), "GIF")) is None
+    assert image_aspect(_image_bytes((620, 120), "WEBP")) is None
+    assert image_aspect(_image_bytes((620, 120), "TIFF")) == 620 / 120

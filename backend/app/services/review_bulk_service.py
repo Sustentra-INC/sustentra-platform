@@ -35,7 +35,7 @@ ALREADY_DECIDED = "already_decided"
 AWAITING_EVIDENCE = "awaiting_evidence"  # needs_more_evidence: a request to the client is pending; bulk never overrides it
 FLAGGED = "flagged"
 AI_READING = "ai_reading"  # never lifted by include_flagged
-DATE_MISSING = "date_missing"  # BE-15d: the record has no accepted or present date; left for the user (include_flagged lifts it)
+DATE_MISSING = "date_missing"  # BE-15d: the record has no accepted date; left for the user (include_flagged lifts it)
 EMPTY = "empty"
 NOT_SELECTED = "not_selected"
 CATEGORY_LOCKED = "category_locked"  # BE-14: the document is placed in a locked emission category
@@ -140,7 +140,7 @@ def plan_accept_all(
     A value is left, with one reason, in this order: not in ``field_keys`` (when given), already decided
     (``awaiting_evidence`` when the decision asks the client for more), invalid (a click would refuse it), empty,
     an AI reading (never accepted in bulk), flagged (unless ``include_flagged``), date missing (its record has no
-    accepted or present date, BE-15d; unless ``include_flagged``). ``locked`` (the document is placed
+    accepted date, BE-15d; unless ``include_flagged``). ``locked`` (the document is placed
     in a locked emission category): every value with no decision yet is left, ``category_locked``, whatever else
     would have been said of it. ``field_keys`` name values by
     candidate id (the review screen's ``candidate:<id>`` key is accepted too)."""

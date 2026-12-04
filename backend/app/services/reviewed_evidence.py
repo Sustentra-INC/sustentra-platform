@@ -415,9 +415,10 @@ class ReviewedRecord:
         return item.value if item.status in REVIEWED else item.extracted
 
     def date_present(self, name: str) -> bool:
-        """Whether this date field has a date: an accepted or edited one, or one the rules read that nobody
-        rejected (BE-15d). A rejected date is no date, even though the rules read one. An AI reading awaiting
-        acceptance is not missing (it is awaiting, BE-15b), so it counts as present until it is decided."""
+        """Whether this date field has an accepted date: an accepted or edited one, or one the rules read that
+        nobody rejected. A rejected date is no date, even though the rules read one, and neither is an AI
+        suggestion nobody has decided: a suggestion is not an accepted date (one definition of ``date_missing``
+        for the Step 1 rows, the Evidence flag and accept-all)."""
 
         item = self.fields.get(name)
         if item is None:
@@ -426,7 +427,13 @@ class ReviewedRecord:
             return to_date(item.value) is not None
         if item.status == "rejected":
             return False
-        return item.ai_pending or to_date(item.extracted) is not None
+        return to_date(item.extracted) is not None
+
+    def dated(self, name: str) -> Any:
+        """The value of a date field that counts as a date (``date_present``), else None: a rejected date and an
+        undecided AI suggestion give nothing, so no reader works from a date nobody accepted."""
+
+        return self.best(name) if self.date_present(name) else None
 
     def missing_dates(self) -> list[str]:
         """The sides of this record's date with no date, ``"start"`` / ``"end"`` (BE-15d). A one-sided service
@@ -446,7 +453,8 @@ class ReviewedRecord:
 
     @property
     def date_missing(self) -> bool:
-        """The red-dot state of Data Point Review (BE-15d): no accepted or present service period. It is not a
+        """The ONE definition of "date missing": no accepted service period (no date, a rejected period, or one that
+        only exists as an undecided AI suggestion). Step 1 rows, the Evidence flag and accept-all all read this. It is not a
         warning and never changes what the recalculation counts (that is BE-11k's)."""
 
         return len(self.missing_dates()) == 2
@@ -971,22 +979,77 @@ def _one_field(same: list[ReviewedField]) -> ReviewedField:
                          source_reference=first.source_reference, candidate_id=first.candidate_id, conflict=True)
 
 
-def superseded_ids(decisions: dict[str, dict[str, Any]]) -> set[str]:
-    """Documents another document's decision says it supersedes."""
+def _own_set_aside(decision: Any) -> str | None:
+    """``withdrawn`` or ``duplicate`` when this decision alone leaves its document out, else None."""
 
-    return {
-        str(rel.get("otherDocumentId"))
-        for decision in decisions.values()
-        for rel in decision.get("relationships") or []
-        if isinstance(rel, dict) and rel.get("kind") == "supersedes"
-    }
+    if not isinstance(decision, dict):
+        return None
+    rels = decision.get("relationships")
+    if decision.get("disposition") == "withdrawn":
+        return "withdrawn"
+    if any(isinstance(r, dict) and r.get("kind") == "duplicate" for r in (rels if isinstance(rels, list) else [])):
+        return "duplicate"
+    return None
+
+
+def supersede_edges(decisions: dict[str, dict[str, Any]]) -> dict[str, str]:
+    """old document id -> the document that replaces it, from the reviewers' decisions.
+
+    A replacement is written from either side: the newer document's decision has ``supersedes`` the old one (what
+    save/replace from a request writes), or the old document's decision has ``superseded_by`` the newer one (a
+    reviewer marking it by hand). Both mean the same. A replacement that is itself withdrawn or marked a duplicate
+    replaces nothing (the old document counts again). A document naming itself, and a claim that would make two
+    documents replace each other (directly or round a longer loop), are ignored, so a bad save can never put
+    every document of a loop out of the totals. With two candidates the first newer id, in sorted order, is kept."""
+
+    pairs: set[tuple[str, str]] = set()  # (old, new)
+    for document_id, decision in decisions.items():
+        rels = decision.get("relationships") if isinstance(decision, dict) else None
+        for rel in rels if isinstance(rels, list) else []:
+            if not isinstance(rel, dict) or not rel.get("otherDocumentId"):
+                continue
+            other = str(rel["otherDocumentId"])
+            if rel.get("kind") == "supersedes":
+                pairs.add((other, str(document_id)))
+            elif rel.get("kind") == "superseded_by":
+                pairs.add((str(document_id), other))
+    # A replacement that is itself withdrawn or marked a duplicate replaces nothing: the old document still counts.
+    pairs = {(old, new) for old, new in pairs
+             if old != new and _own_set_aside(decisions.get(new)) is None}
+    successors: dict[str, set[str]] = {}
+    for old, new in pairs:
+        successors.setdefault(old, set()).add(new)
+
+    def reaches(start: str, goal: str) -> bool:
+        seen, stack = set(), [start]
+        while stack:
+            node = stack.pop()
+            if node == goal:
+                return True
+            if node not in seen:
+                seen.add(node)
+                stack.extend(successors.get(node, ()))
+        return False
+
+    found: dict[str, str] = {}
+    for old, new in sorted(pairs, key=lambda pair: (pair[0], pair[1])):
+        if not reaches(new, old):  # new, followed on, never comes back to old
+            found.setdefault(old, new)
+    return found
+
+
+def superseded_ids(decisions: dict[str, dict[str, Any]]) -> set[str]:
+    """Documents another document's decision says it supersedes, or whose own decision says it is superseded."""
+
+    return set(supersede_edges(decisions))
 
 
 def set_aside_reason(decisions: dict[str, dict[str, Any]], document_id: str, superseded: set[str]) -> str | None:
     """Why the reviewer's decisions leave a document out (withdrawn, duplicate, superseded), else None."""
 
     decision = decisions.get(document_id) or {}
-    relationships = [r for r in decision.get("relationships") or [] if isinstance(r, dict)]
+    rels = decision.get("relationships")
+    relationships = [r for r in (rels if isinstance(rels, list) else []) if isinstance(r, dict)]
     if decision.get("disposition") == "withdrawn":
         return "withdrawn"
     if any(r.get("kind") == "duplicate" for r in relationships):

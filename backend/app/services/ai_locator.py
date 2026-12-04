@@ -43,7 +43,8 @@ ROW_MAX_CHARS = 2_000  # a longer sheet row is shown as several lines, cut betwe
 _CELL = re.compile(r"\$?([A-Za-z]{1,3})\$?(\d+)")
 
 
-@dataclass(frozen=True)
+# Slots: a large workbook is hundreds of thousands of lines (RD-2), and a per-line __dict__ was a third of their memory.
+@dataclass(frozen=True, slots=True)
 class DocumentLine:
     """One parser text block, as the model is shown it."""
 
@@ -55,7 +56,7 @@ class DocumentLine:
     source_reference: dict[str, Any]
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class RowLine(DocumentLine):
     """A sheet row (or a piece of a long one) as one line: its cells, left to right, joined by
     ``ROW_SEPARATOR``. ``cells`` are the cell lines it was built from, each with its own reference."""
@@ -113,11 +114,14 @@ def document_lines(parser_output: Mapping[str, Any]) -> list[DocumentLine]:
     for block in parser_output.get("text_blocks") or []:
         if not isinstance(block, Mapping) or not block.get("block_id"):
             continue
-        text = " ".join(str(block.get("text") or "").split())
+        raw = str(block.get("text") or "")
+        text = " ".join(raw.split())
         if not text:
             continue
+        text = raw if text == raw else text  # the block's own string when it is already clean (kept once)
         reference = _contract_reference(block, references.get(block.get("source_reference_id") or ""), document_id)
-        reference["text_snippet"] = snippet(text)
+        cut = snippet(text)
+        reference["text_snippet"] = text if cut == text else cut
         page = block.get("page_number") or reference.get("page_number")
         lines.append(DocumentLine(alias=f"L{len(lines) + 1}", text=text, page_number=page,
                                   block_id=str(block["block_id"]), source_reference=reference))
@@ -256,7 +260,9 @@ def _contract_reference(block: Mapping[str, Any], parser_reference: Mapping[str,
     allows (it has additionalProperties: false, so e.g. the parser's source_kind is left out).
     A block without a reference gets an inline one, as ExtractionCandidateService does."""
     block_id = str(block["block_id"])
-    source = copy.deepcopy(dict(parser_reference)) if parser_reference else {}
+    # Every value below is a fresh object or an immutable one, so the parser's reference is read, not copied whole
+    # (a copy per cell of a large workbook); only a record key, which may be a list or dict, is copied.
+    source: Mapping[str, Any] = parser_reference or {}
     page = source.get("page_number")
     reference: dict[str, Any] = {
         "source_reference_id": source.get("source_reference_id") or f"inline::{document_id}::{block_id}",
@@ -270,5 +276,5 @@ def _contract_reference(block: Mapping[str, Any], parser_reference: Mapping[str,
         "parser_block_ids": list(source.get("parser_block_ids") or [block_id]),
     }
     if "record_key" in source:
-        reference["record_key"] = source["record_key"]
+        reference["record_key"] = copy.deepcopy(source["record_key"])
     return reference

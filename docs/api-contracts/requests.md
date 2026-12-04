@@ -8,7 +8,7 @@ Conventions:
 
 - Paths start with `/api/v1/engagements/{engagement_id}/...`. Reads: org_admin, org_member (if assigned), provider_admin. Writes: org_admin and org_member; provider_admin gets `403 {"detail": "Forbidden"}`; archived engagement is `409`; other org's engagement, or one an org_member is not on, is `404`.
 - Error shape: the request actions (`POST/PATCH .../requests...`) answer with **sentences**; the request categories and the thread and reply routes and everything marked `[merging]` answer with **codes** (`{"detail": "<code>"}`). Each route lists its own. See the [README](README.md#error-shapes).
-- Requests are stored as workpaper items of kind `ask`. They change only through the actions on this page. `PUT .../workpaper-items/ask/{key}` still exists but must not be used: it bypasses the state checks, numbering and history (an open PR, #192, will refuse it with `409`).
+- Requests are stored as workpaper items of kind `ask`. They change only through the actions on this page. `PUT .../workpaper-items/ask/{key}` is refused with `409` (`Requests are saved through their own actions now. Reload the page to continue.`): a request cannot be written there, so state checks, numbering and history cannot be bypassed.
 
 ## The request object (the "ask")
 
@@ -36,16 +36,16 @@ Returned by every action. Fields the client writes: `id`, `type`, `whatIsNeeded`
 | Field | Values |
 |---|---|
 | `type` | `missing_document`, `replace_document`, `missing_data`, `clarify`, `confirm_or_restate` |
-| `state` | `not_yet_sent` (draft) -> `requested` (sent) -> `resolved`; or `withdrawn` from `not_yet_sent` / `requested` |
+| `state` | `not_yet_sent` (draft) -> `requested` (sent) -> `resolved` -> (reopen) `requested`; or `withdrawn` from `not_yet_sent` / `requested` |
 | `source.origin` | `workspace_document`, `review_value`, `expected_item`, `data_point`, `methodology_row`; `requests_tab` `[live on staging]` |
 | `requestNumber`, `lineNumber` | `null` until sent. The number is shared by the requests sent together; the line number is their position in that request |
 | `resolution` | `null` or `{at, by, link, note}` |
 | `assignees`, `client_contacts` | BE-10: present once set (lists of ids; absent until the request was created with them or `PATCH .../people` ran). Never shown to a client |
-| `history[].kind` | `raised`, `edited`, `sent` (`detail: "request 3"`), `resolved`, `withdrawn` (`detail`: the reason) |
+| `history[].kind` | `raised`, `edited`, `sent` (`detail: "request 3"`), `resolved`, `reopened`, `withdrawn` (`detail`: the reason) |
 
 `category` is the Requests-tree node the request is filed under (see below); it is absent when none was given (it then shows under its default node, worked out when read). Times are `YYYY-MM-DDTHH:MM:SS.mmmZ`.
 
-Allowed moves (anything else is `409` with a sentence that names the request and why): edit: `not_yet_sent` only; send: `not_yet_sent` only; resolve: `requested` only; withdraw: `not_yet_sent` or `requested`.
+Allowed moves (anything else is `409` with a sentence that names the request and why): edit: `not_yet_sent` only; send: `not_yet_sent` only; resolve: `requested` only; reopen: `resolved` only; withdraw: `not_yet_sent` or `requested`.
 
 ## POST /api/v1/engagements/{engagement_id}/requests  `[live on staging]`
 
@@ -76,6 +76,20 @@ Raise a request (starts as a draft, `not_yet_sent`).
 | `assignees` | optional (BE-10 `[merging: PR #412]`): list of user ids, at most 50: team members of this engagement (or org admins). `422 not_a_member`, `422 too_many_people`. Each one (except you) is told. See [People on a request](#people-on-a-request-be-10--merging-pr-412) |
 | `client_contacts` | optional (BE-10): list of Setup client contact ids (`settings.clientContacts[].id`), at most 50. `422 unknown_contact`. They are told when the request is sent |
 
+- **Files on create (DA-2).** The same route also takes `multipart/form-data` (do **not** set `Content-Type` by hand), so a new request can carry its attachment(s):
+
+| Part | Rule |
+|---|---|
+| `payload` (text) | **required**: the JSON body above, as a string. Same validation; a bad field answers the same 422 validation array |
+| `files` (file, repeat the part name) | 0-10 files, the same limits and checks as a reply's: a type document upload accepts, not empty, at most the upload limit (25 MB), bytes must match the name. An empty file part (a browser's empty file input) is no file; with no file it is a plain create |
+| header `Idempotency-Key` | optional, 1-128 characters of `A-Za-z0-9._:-`. **Send one** (a UUID per submit attempt, reused on retry) |
+
+  Any other part is `422 unknown_form_field`; a text part named `files` is `422 invalid_files`. JSON create is unchanged (existing clients keep working; JSON takes no files).
+  The files are stored as the request's **opening message**: one entry at the top of `GET .../thread` `replies[]` with `opening: true`, `authorKind: "team"`, `body: ""` and `files[]`. It is not a reply: it is not in `replyCount`/`fileCount`, never changes the status, and cannot be deleted (`409 opening_files_locked`; withdraw the request instead). Serve its files with the **existing** reply-file routes (`GET .../replies/{opening.id}/files/{file_id}/download | preview | pages/{n}/image`), which work while the request is a draft. A client sees nothing of a draft (the portal list leaves it out; its thread and files are `404 request_not_found`); once the request is **sent**, the opening message is the first line of the client's thread, with its files (`kind: "team"`).
+  **Size.** A create body above about 26 MB (the 25 MB file limit plus 1 MB for the multipart envelope, counted over all files together) is refused before it is read: `413 file_too_large`. Each file is also checked against 25 MB on its own.
+  **Not placeable.** The opening files are the team's own attachment, not something the client sent: `placement-suggestions`, `save` and `replace` on one answer `409 opening_file_not_placeable`, and they never appear in `evidence/arrivals`.
+  **Idempotency.** A key belongs to this route: reused on the reply route (or the other way round) it is `409 idempotency_key_reused`; reused for another request (for a Methodology row: another row) the same. **Known limit** (as for replies): if the commit itself fails after the bytes were stored, those bytes stay unreferenced in the byte store; nothing visible is written.
+  Response with files: `201` and the request object plus `openingReply` (the reply object, as in the thread). With the same `Idempotency-Key` again: `200`, the same request and `openingReply`, nothing new. For a Methodology row that already has an open request, a create with files is `409 request_already_open` (nothing is stored; add the file as a reply once it is sent, or create without a file for the `200`).
 - Response `201`: the request object. For `source.origin: "methodology_row"` (with `source.fieldKey` = the row's field id) there is at most one open request per row: the server makes the id (`ASK-METH-<field id>`, ignoring yours); the id may carry a numeric suffix (`ASK-METH-<field id>-<n>`) for a later request, and also when the plain key is already held by another row's request (row `foo`'s second and row `foo-2`'s first would both be `ASK-METH-foo-2`): the server skips to the next free key. Ids already issued never change and a second call returns the open request with `200`, no new request; **the `assignees` and `client_contacts` sent on that second call are ignored** (use `PATCH .../people` to change them). A resolved or withdrawn one is closed: asking again creates a new one (`201`).
 - Errors:
 
@@ -89,9 +103,15 @@ Raise a request (starts as a draft, `not_yet_sent`).
 | 422 | sentence | `linkedFromAskId: there is no request with this id in this engagement.`; `Choose a Methodology row to follow up on.` |
 | 422 | validation array | blank text, bad type or origin, unknown field |
 | 422 | `request_too_large` | |
+| 422 | `payload_required`, `unknown_form_field`, `invalid_files`, `too_many_files`, `empty_file`, `invalid_file_name`, `invalid_idempotency_key` | multipart create (DA-2) |
+| 413 | `file_too_large` | a file, or the whole body, over the limit (multipart create) |
+| 415 | `unsupported_type` | a file type or its bytes (multipart create) |
+| 409 | `idempotency_key_reused` | the key was used for another request or for a reply |
+| 409 | `opening_file_not_placeable` | save, replace or suggestions on an opening file (see the reply-file routes) |
+| 409 | `request_already_open` | files sent for a Methodology row that already has an open request |
 | 422 | `not_a_member`, `unknown_contact`, `too_many_people` | `assignees` / `client_contacts` (BE-10) |
 
-- Side effects: audit `request_created` (`ask_id`, `type`, `origin`, `follow_up_of`, `category`; never the text). BE-10: a `request_assigned` notification (and email) to each assignee other than the caller.
+- Side effects: audit `request_created` (`ask_id`, `type`, `origin`, `follow_up_of`, `category`, and `has_files: true` for a create with files; never the text or file names). BE-10: a `request_assigned` notification (and email) to each assignee other than the caller.
 - Idempotency: the client-chosen `id` makes a double submit safe: the second call is `409`, treat it as "already created".
 - UI notes: "Add to requests" on a document, a value, an expected item or a Methodology row; and "New request" on the Requests tab `[live on staging]` with `origin: "requests_tab"` and `source.itemLabel` as the title.
 
@@ -125,6 +145,14 @@ Send drafts together as one numbered request. All or nothing.
 - Who: writers. Body (optional): `{ "link": "…", "note": "…" }` (each max 2000; blank becomes `null`). Response `200`: the request (`state: "resolved"`, `resolution` set).
 - Errors: `404 Request not found.`, `409` sentence (not yet sent / already resolved / withdrawn).
 - Side effects: audit `request_resolved`. Idempotency: a repeat is `409`.
+
+## POST /api/v1/engagements/{engagement_id}/requests/{ask_id}/reopen  `[merging]`
+
+- Who: writers (org_admin, org_member on the engagement). Other org's engagement or request: `404`; provider_admin: `403 {"detail": "Forbidden"}`; client users: `404` (a client is refused on every team route like a stranger); archived engagement: `409`. No body.
+- Response `200`: the request (`state: "requested"`, `resolution: null`, `history` gains `{ "kind": "reopened", ... }`; the earlier `resolved` event stays). `requestNumber`, `lineNumber`, replies and files are unchanged.
+- Status rule: the status is not stored, it is worked out when listed (tree, thread, portal): `awaiting_review` when the latest non-deleted reply is from a client **and was written after the latest `reopened` event**, else `awaiting_client` (a reply the team had already resolved does not count again). Do not compute it from this response.
+- Errors (sentences, like the other request actions): `404 Request not found.`; `409` not resolved: `Request 3 is already open.` (requested), `... hasn't been sent yet, so there is nothing to reopen.` (draft), `... is withdrawn and can't be reopened. Add a new request instead.` (withdrawn stays closed); `409` a Methodology-row request whose row already has a newer open request: `... can't be reopened: this Methodology row already has an open request. Resolve or withdraw that one first.`; `404 That Methodology row is not on this engagement.` when the request's Methodology row was removed. Reopen and "mark for follow-up" on one row are serialised by a per-row lock, so a row never has two open requests
+- Side effects: audit `request_reopened` (`ask_id`, `request_number`); notifications of kind `request_reopened` (new, migration 0050; also a valid `kind` filter on `GET .../requests/activity`) after the commit: each tagged contact with portal access gets an in-app notification ("Request reopened: <title>", link to the portal request) and one email ("Your audit team has reopened a request.", no title), and each assignee gets an in-app notification and email ("<Name> reopened a request in Sustentra."); never the person who reopened it; an email failure never fails the call; the activity feed shows "<name> reopened the request for '<label>'". The row is locked, so two reopens at once: one `200`, one `409`. Idempotency: a repeat is `409` (already open). Resolve works again afterwards.
 
 ## POST /api/v1/engagements/{engagement_id}/requests/{ask_id}/withdraw  `[live on staging]`
 
@@ -225,14 +253,14 @@ Each sent request has a thread: replies oldest first, each with 0-10 files. Repl
       "id": "b3c40000-0000-4000-8000-000000000001", "askId": "ASK-1",
       "authorUserId": "5d1c0000-0000-4000-8000-000000000001", "authorName": "Dana Ortiz", "authorKind": "team",
       "body": "Portal copy attached.", "createdAt": "2026-11-28T11:02:00.000Z", "editedAt": null,
-      "deleted": false, "deletedAt": null,
+      "opening": false, "deleted": false, "deletedAt": null,
       "files": [ { "id": "c4d50000-0000-4000-8000-000000000001", "name": "modesto_gas_aug_2025.pdf", "type": "application/pdf", "size": 290816, "pageCount": 2 } ]
     }
   ]
 }
 ```
 
-  A deleted reply stays as a tombstone: `deleted: true`, `deletedAt` set, `body: null`, `files: []`. `authorKind` is `team` or `client` (and `system` with `authorUserId: null` for the lines PR #397 adds, below; not deletable, not counted in `replyCount`). `editedAt` is always `null` (replies cannot be edited). `category` is the stored category or `null`.
+  A deleted reply stays as a tombstone: `deleted: true`, `deletedAt` set, `body: null`, `files: []`. `authorKind` is `team` or `client` (and `system` with `authorUserId: null` for the lines PR #397 adds, below; not deletable, not counted in `replyCount`). `editedAt` is always `null` (replies cannot be edited). `opening` (DA-2) is `true` for the files a request was created with (see POST .../requests): at most one per request, always first, `authorKind: "team"`; it is not counted in `replyCount` or `fileCount`. `category` is the stored category or `null`.
 - Errors: `404 engagement_not_found`, `404 request_not_found`.
 
 ### POST /api/v1/engagements/{engagement_id}/requests/{ask_id}/replies  `[live on staging]`
@@ -349,6 +377,7 @@ Documents saved or replaced from requests that still have values to accept: the 
 ```
 
   Newest first, after `since` and after this user's dismissal. A document still being read has `reading: true` and `values_to_accept: null`.
+- **`replaced_document` (documented, DA-7).** `null` when `action` is `"saved"`. When `action` is `"replaced"`: `{ "document_id": "<the old document's id>", "file_name": "<its file name, as uploaded>" }`: exactly these two keys. Show "Replaces <file_name>". `document_id` is always present for a replace. `file_name` is `null` only when the old document is no longer stored or no longer visible to the caller: show "Replaces a document" then. The old document is on record in the Evidence tree as superseded (`supersededDocuments`, `set_aside[]` with `reason: "superseded"`), so the name need not be taken from there. Same value as `fromRequest.replacedDocumentId` on the new document's tree row, which carries the id only.
 - Errors: `422 invalid_since`, `404`. No side effects.
 
 ### POST /api/v1/engagements/{engagement_id}/evidence/arrivals/dismiss  `[live on staging]`
@@ -363,6 +392,7 @@ Additive fields on `GET /api/v1/engagements/{engagement_id}/evidence-tree` (exis
 - Every document row: `valuesToAccept: n` and `fromRequest: { by, at, action, askId, replyId, fileId, replacedDocumentId } | null`.
 - Replaced documents stay on record where they sat: `supersededDocuments: [row]` on each line entry and each General; `blocks.summary_superseded`, `blocks.unassigned_superseded`, `blocks.supporting.unassigned_superseded`. Such a row has the usual fields plus `superseded: true` and `supersededBy: { document_id, file_name }`.
 - `set_aside[]` entries with `reason: "superseded"` gain `superseded_by: { document_id, file_name }`.
+- **Hand-marked supersede (DA-8).** A document is superseded however it was marked, not only by replace-from-request: the old document's decision with `relationships: [{ "kind": "superseded_by", "otherDocumentId": "<newer>" }]`, or the newer one's with `{ "kind": "supersedes", "otherDocumentId": "<old>" }` (saved with `PUT .../workpaper-items/document/{id}`; both mean the same). The old document then leaves the counts and shows in `supersededDocuments` (and `blocks.*_superseded`) and in `set_aside[]` exactly as a replaced one does; its row has `fromRequest: null`. A document naming itself, two documents naming each other (or a longer loop), and a relationship that is not a list are ignored: nothing is set aside because of them. Withdrawn and duplicate win over superseded when both are set. A replacement that is itself withdrawn or a duplicate replaces nothing (the old document counts). `otherDocumentId` must be a document of the engagement: otherwise `422 unknown_document` on the PUT.
 
 ---
 

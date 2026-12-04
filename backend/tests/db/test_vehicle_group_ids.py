@@ -53,7 +53,8 @@ def store(monkeypatch: pytest.MonkeyPatch) -> FakeStore:
 
 
 def make(groups: list[dict], token: str = "a_member") -> dict:
-    body = {"name": "FY2025", "settings": {"facilities": [KENT], "recalculation": {"vehicle_groups": groups}}}
+    body = {"name": "FY2025", "reporting_period_start": "2025-01-01", "reporting_period_end": "2025-12-31",
+            "settings": {"facilities": [KENT], "recalculation": {"vehicle_groups": groups}}}
     response = call("POST", BASE, token, body)
     assert response.status_code == 201, response.text
     return response.json()
@@ -252,7 +253,7 @@ def test_a_migrated_engagement_saves_and_keeps_its_ids(store: FakeStore) -> None
     """Groups with the ids the migration gave them are the stored data: a save sending them back keeps them."""
 
     migrated = [{**g, "group_id": a} for g, a in zip(LEGACY, legacy_group_anchors(LEGACY), strict=True)]
-    created = call("POST", BASE, "a_member", {"name": "Old", "settings": {"facilities": [KENT]}}).json()
+    created = call("POST", BASE, "a_member", {"name": "Old", "reporting_period_start": "2025-01-01", "reporting_period_end": "2025-12-31", "settings": {"facilities": [KENT]}}).json()
     asyncio.run(_admin("UPDATE engagements SET settings = $2::jsonb WHERE id = $1::uuid", created["id"],
                        json.dumps({"facilities": [KENT], "recalculation": {"vehicle_groups": migrated}})))
     assert ids(groups_of(created["id"])) == ["vg-none", "vg-none-2", "vg-lieferwagen-z-rich", "vg-pickups"]
