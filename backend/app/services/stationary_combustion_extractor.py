@@ -1340,9 +1340,9 @@ class StationaryCombustionExtractor:
 
         from backend.app.services.statement_segments import SPLIT_NOTE, split_statements  # it imports this module
 
-        sheets = self._sheet_parts(rows, unit_hint)
-        if sheets is not None:
-            return sheets, None
+        sheets, sheet_note = self._sheet_parts(rows, unit_hint)
+        if sheets is not None or sheet_note:
+            return sheets, sheet_note
         split = split_statements(rows)
         if split.parts is None:
             return None, split.note
@@ -1365,45 +1365,56 @@ class StationaryCombustionExtractor:
         return found, split.note
 
     def _sheet_parts(self, rows: Sequence[Row], unit_hint: Located | None,
-                     ) -> list[tuple[list[Row], Located | None, list[UsageRecord], list[str]]] | None:
+                     ) -> tuple[list[tuple[list[Row], Located | None, list[UsageRecord], list[str]]] | None, str | None]:
         """A workbook whose visible sheets each hold usage lines: every sheet is read on its own rows (hidden sheets
-        were never turned into rows), then reconciled so that no amount counts twice (``_reconcile_sheets``). None
-        when fewer than two sheets hold a reading: the workbook is read whole, as before. A sheet with a pivot, notes
-        or a chart and no usage lines adds nothing."""
+        were never turned into rows) and nothing is ever left out. A sheet that may repeat another is kept, its lines
+        flagged ``possible_double_count`` (``_flag_repeats``). The first ``MAX_SHEETS_READ`` sheets that hold usage
+        are read; the note says how many were not. ``(None, note)`` when fewer than two sheets hold a reading: the
+        workbook is read whole, as before. A sheet with a pivot, notes or a chart and no usage lines adds nothing."""
 
         names = list(dict.fromkeys(r.sheet for r in rows if r.sheet is not None))
         if len(names) < 2:
-            return None
+            return None, None
         found: list[tuple[list[Row], Located | None, list[UsageRecord], list[str]]] = []
-        unread = names[MAX_SHEETS_READ:]
-        for name in names[:MAX_SHEETS_READ]:
+        unread = 0
+        for name in names:
             part = [replace(row, index=n) for n, row in enumerate(r for r in rows if r.sheet == name)]
             part_hint = self._document_unit(part) or unit_hint
             records, more = self._part_records(part, part_hint)
-            if records:
-                found.append((part, part_hint, records, more))
+            if not records:
+                continue
+            if len(found) >= MAX_SHEETS_READ:
+                unread += 1
+                continue
+            found.append((part, part_hint, records, more))
+        note = (f"{unread} more sheet(s) with usage lines were not read (only the first {MAX_SHEETS_READ} are)."
+                if unread else None)
         if len(found) < 2:
-            return None
-        found = self._reconcile_sheets(found)
-        if unread and found:
-            found[0][3].append(f"{len(unread)} more sheet(s) were not read (only the first {MAX_SHEETS_READ} are).")
-        return found
+            return None, note
+        self._flag_repeats(found)
+        if note:
+            found[0][3].append(note)
+        return found, None
 
-    _SUMMARY_WORDS = re.compile(r"\b(?:totals?|summary|recap|annual|overall|ytd|year|grand)\b", re.IGNORECASE)
+    _SUMMARY_TAB = re.compile(r"\b(?:totals?|summary|recap|annual|overall|ytd|year|yearly|grand)\b", re.IGNORECASE)
 
-    def _summary_like(self, part: Sequence[Row]) -> bool:
-        """Whether a sheet calls itself a summary: its tab name or any of its lines says total, summary, recap or year."""
+    def _summary_like(self, part: Sequence[Row], records: Sequence[UsageRecord]) -> bool:
+        """Whether a sheet looks like a summary: its tab name says total, summary, recap or year, or none of its lines
+        carries a date. Judged on the tab and the dates, never on the words in the body."""
 
-        return any(self._SUMMARY_WORDS.search(part[0].sheet or "") or self._SUMMARY_WORDS.search(r.text) for r in part[:40])
+        return bool(self._SUMMARY_TAB.search(part[0].sheet or "")) or not any(r.start or r.end for r in records)
 
-    def _reconcile_sheets(self, found: list[tuple[list[Row], Located | None, list[UsageRecord], list[str]]],
-                          ) -> list[tuple[list[Row], Located | None, list[UsageRecord], list[str]]]:
-        """Sheets of one workbook often repeat each other: a summary sheet over the detail, a copied sheet ("Log (2)"),
-        a recap. A sheet is left out when every one of its lines (same dates, same amount) is on another sheet, when
-        every amount is on other sheets (two or more lines), or when its total equals the total of two or more other
-        sheets. It is kept and its lines are flagged ``possible_double_count`` when only some of its lines are
-        repeated, or, unless it calls itself a summary, its total equals that of the one other sheet (two sites can use the same amount). A sheet that
-        shares nothing is read as it is."""
+    def _flag_repeats(self, found: list[tuple[list[Row], Located | None, list[UsageRecord], list[str]]]) -> None:
+        """Sheets of one workbook often repeat each other: a summary over the detail, a copied sheet, a recap. Nothing
+        is dropped (two sites can print the same rows): a sheet that may repeat another keeps all its lines, each
+        flagged ``possible_double_count`` with the sheet it may repeat, and no quantity counts until a person accepts it.
+
+        Which sheet is flagged: for two sheets that repeat each other, the one that looks like a summary (tab name or no
+        dated line), else the smaller, else the later; the dated detail sheet is the primary. Rules, per pair: all the
+        lines of one (same dates, same amount) are on the other; or all its amounts are on the other(s) (two or more
+        lines): the whole sheet is flagged. Some lines in common: only those lines, on both sheets. And a sheet that
+        looks like a summary whose total equals the other sheets' total is flagged. Amounts alone count only for a sheet
+        with undated lines."""
 
         def sig(record: UsageRecord, hint: Located | None) -> tuple[Any, ...] | None:
             amount = self._amount(record, hint)
@@ -1412,6 +1423,7 @@ class StationaryCombustionExtractor:
             when = (_name_key(record.start.raw) if record.start else "", _name_key(record.end.raw) if record.end else "")
             return (when, round(amount[0], 6), amount[1])
 
+        count = len(found)
         sigs = [[sig(r, hint) for r in records] for _, hint, records, _ in found]
         counts = [Counter(x for x in row if x is not None) for row in sigs]
         amounts = [Counter(x[1:] for x in row if x is not None) for row in sigs]
@@ -1422,63 +1434,63 @@ class StationaryCombustionExtractor:
                 if x is not None:
                     total[x[2]] = total.get(x[2], 0.0) + x[1]
             totals.append(total)
-        dropped: set[int] = set()
-        flagged: dict[int, set[int]] = {}  # sheet -> positions of lines to flag; the whole sheet when it holds None
-        notes: list[str] = []
+        names = [str(f[0][0].sheet) for f in found]
+        like = [self._summary_like(f[0], f[2]) for f in found]
+        undated = [not any(r.start or r.end for r in f[2]) for f in found]
+        whole: dict[int, list[int]] = {}  # sheet -> the sheets it may repeat (all its lines flagged)
+        some: dict[int, dict[int, set[int]]] = {}  # sheet -> other sheet -> positions of its lines in common
 
-        def live(excluding: int) -> list[int]:
-            return [i for i in range(len(found)) if i != excluding and i not in dropped]
+        def secondary(i: int, j: int, i_in_j: bool, j_in_i: bool) -> int:
+            if like[i] != like[j]:
+                return i if like[i] else j
+            if i_in_j != j_in_i:
+                return i if i_in_j else j
+            return max(i, j)
 
-        for i in range(len(found)):
-            if not counts[i]:
-                continue
-            others = live(i)
-            name = found[i][0][0].sheet
-            same = next((j for j in others if not (counts[i] - counts[j]) and (counts[i] != counts[j] or j < i)), None)
-            if same is not None:
-                dropped.add(i)
-                notes.append(f"Sheet '{name}' repeats the lines of sheet '{found[same][0][0].sheet}', so it was not "
-                             "counted a second time.")
-                continue
-            if any(j > i and counts[i] == counts[j] for j in others):
-                continue  # the same lines as a later sheet: that one is the copy
-            pool = Counter[Any]()
-            for j in others:
-                pool.update(amounts[j])
-            n = sum(amounts[i].values())
-            if n >= 2 and not (amounts[i] - pool):
-                dropped.add(i)
-                notes.append(f"Sheet '{name}' holds only amounts that are on other sheets, so it was not counted a "
-                             "second time.")
-                continue
-            summary = self._summary_like(found[i][0])
-            if len(others) >= (1 if summary else 2) and len(totals[i]) == 1 and (n >= 2 or summary):
-                unit = next(iter(totals[i]))
-                other_total = sum(totals[j].get(unit, 0.0) for j in others)
-                if other_total > 0 and all(set(totals[j]) <= {unit} for j in others) \
-                        and abs(totals[i][unit] - other_total) <= SUMMARY_TOLERANCE * other_total:
-                    dropped.add(i)
-                    notes.append(f"Sheet '{name}' totals what the other sheets hold, so it was not counted as a "
-                                 "reading of its own.")
+        for i in range(count):
+            for j in range(i + 1, count):
+                if not counts[i] or not counts[j]:
                     continue
-            shared = {pos for pos, x in enumerate(sigs[i]) if x is not None and any(counts[j][x] for j in others)}
-            if shared:
-                flagged[i] = shared
-            elif len(others) == 1 and len(totals[i]) == 1 and totals[i] == totals[others[0]]:
-                flagged[i] = set(range(len(found[i][2])))  # the same total as the only other sheet: cannot tell
-        kept = []
-        for i, (part, hint, records, more) in enumerate(found):
-            if i in dropped:
+                i_in_j, j_in_i = not (counts[i] - counts[j]), not (counts[j] - counts[i])
+                # amounts alone say little when both sheets date their lines (fixed monthly deliveries repeat): only a
+                # sheet with undated lines (a recap) is judged on them
+                by_amount = undated[i] or undated[j]
+                a_in_b = by_amount and sum(amounts[i].values()) >= 2 and not (amounts[i] - amounts[j])
+                b_in_a = by_amount and sum(amounts[j].values()) >= 2 and not (amounts[j] - amounts[i])
+                if i_in_j or j_in_i or a_in_b or b_in_a:
+                    flagged = secondary(i, j, i_in_j or a_in_b, j_in_i or b_in_a)
+                    whole.setdefault(flagged, []).append(j if flagged == i else i)
+                    continue
+                for first, other in ((i, j), (j, i)):
+                    common = {pos for pos, x in enumerate(sigs[first]) if x is not None and counts[other][x]}
+                    if common:
+                        some.setdefault(first, {}).setdefault(other, set()).update(common)
+        for i in range(count):
+            others = [j for j in range(count) if j != i and counts[j]]
+            if i in whole or not counts[i] or not others or len(totals[i]) != 1:
                 continue
-            if i in flagged:
-                message = f"Sheet '{part[0].sheet}' may repeat lines of another sheet; check for double counting."
-                for pos in flagged[i]:
-                    records[pos].double_count = message
-                more = [*more, message]
-            kept.append((part, hint, records, more))
-        if kept and notes:
-            kept[0][3].extend(n for n in dict.fromkeys(notes) if n not in kept[0][3])
-        return kept
+            unit = next(iter(totals[i]))
+            other_total = sum(totals[j].get(unit, 0.0) for j in others)
+            if other_total <= 0 or not all(set(totals[j]) <= {unit} for j in others):
+                continue
+            equal = abs(totals[i][unit] - other_total) <= SUMMARY_TOLERANCE * other_total
+            if equal and like[i]:
+                whole[i] = others
+        for i, (part, _hint, records, more) in enumerate(found):
+            messages: dict[int, str] = {}
+            if i in whole:
+                label = ", ".join(f"'{names[j]}'" for j in dict.fromkeys(whole[i]))
+                text = f"may repeat sheet {label}: check before accepting"
+                messages = dict.fromkeys(range(len(records)), text)
+            else:
+                for other, positions in some.get(i, {}).items():
+                    for pos in positions:
+                        messages.setdefault(pos, f"may repeat sheet '{names[other]}': check before accepting")
+            for pos, text in messages.items():
+                records[pos].double_count = text
+            if messages:
+                note = f"Sheet '{names[i]}' " + next(iter(messages.values())) + "."
+                more.append(note)
 
     def _amount(self, record: UsageRecord, hint: Located | None) -> tuple[float, str | None] | None:
         number = parse_number(record.quantity.raw)
@@ -3346,7 +3358,8 @@ class StationaryCombustionExtractor:
             }
 
     _TAB_GENERIC = re.compile(r"^(?:sheet|page|tab)\s*\d*$|^(?:data|log|summary|detail|details|recap|total|totals|notes?|pivot|"
-                              r"report|fuel|usage|import|export|copy)\b|^\W*\d", re.IGNORECASE)
+                              r"report|fuel|usage|import|export|copy|annual|ytd|year|yearly|monthly|month|quarter|"
+                              r"quarterly|fy|q[1-4])\b|^\W*\d", re.IGNORECASE)
 
     def _tab_facility(self, rows: Sequence[Row], tab: str | None) -> Located | None:
         """The sheet's tab name as a weak candidate for the facility, when the sheet prints none: only a name that

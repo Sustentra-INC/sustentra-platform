@@ -307,6 +307,13 @@ def _number(value: Any) -> int | float:
 FilledCells = list[tuple[int, Any]]
 
 
+def hidden_sheet_names(book: Any) -> list[str]:
+    """The names of the hidden and very hidden sheets (BIFF BOUNDSHEET visibility 1 and 2)."""
+
+    visibility = list(getattr(book, "_sheet_visibility", None) or [])
+    return [str(name) for name, state in zip(book.sheet_names(), visibility) if state != 0]
+
+
 def xls_worksheets(book: Any, budget: XlsBudget, *, max_columns: int | None = None
                    ) -> Iterator[tuple[str, Iterator[FilledCells]]]:
     """Each worksheet's name and its rows, every row (empty ones too) as its filled cells,
@@ -407,6 +414,9 @@ class XlsParser:
                 max_cells=MAX_XLS_CELLS,
                 max_table_slots=MAX_XLS_TABLE_SLOTS,
             )
+            hidden = hidden_sheet_names(book)
+            if hidden:  # their cells stay in the output; the extractors do not read them
+                output["hidden_sheets"] = hidden
         except XlsError as exc:
             return self._failed(exc.code, exc.message, document_id, processing_run_id)
         except Exception as exc:  # noqa: BLE001 - a damaged sheet stream

@@ -43,57 +43,89 @@ def _total(quantities: list[dict]) -> float:
 DETAIL = [HEAD, ["2024-01-05", "Diesel", 100], ["2024-02-05", "Diesel", 50], ["2024-03-05", "Diesel", 30]]  # 180
 
 
-def test_a_summary_sheet_over_the_detail_is_not_counted_again(targets: list[dict]) -> None:
-    summary = [["Month", "Product", "Gallons"], ["Total", "Diesel", 180]]
-    summary_months = [["Facility", "North Plant"], [], ["Date", "Product", "Gallons"], ["2024-01-05", "Diesel", 100],
-                      ["2024-02-05", "Diesel", 50], ["2024-03-05", "Diesel", 30]]
-    outcome, quantities = _read(_book(("Detail", DETAIL), ("Summary", summary_months)), targets)
-    assert _total(quantities) == 180  # was 360 when both sheets were read
-    assert any("repeats the lines" in n for n in outcome.notes)
-    outcome, quantities = _read(_book(("Summary", summary_months), ("Detail", DETAIL)), targets)
-    assert _total(quantities) == 180
-    outcome, quantities = _read(_book(("Detail", DETAIL), ("Summary", summary)), targets)
-    assert _total(quantities) == 180 and len(quantities) == 3  # a one-line "Total" sheet restates the detail
+def _flagged(outcome: Any) -> list[dict]:
+    return [c for c in outcome.candidates if c["field_name"] == "activity_quantity"
+            and "possible_double_count" in c["validation_flags"]]
 
 
-def test_a_sheet_that_totals_the_others_is_left_out(targets: list[dict]) -> None:
-    a = [HEAD, ["2024-01-05", "Diesel", 100], ["2024-02-05", "Diesel", 50]]
-    b = [HEAD, ["2024-03-05", "Diesel", 30]]
-    total = [HEAD, ["2024-Q1", "Diesel", 180]]
-    outcome, quantities = _read(_book(("Jan-Feb", a), ("Mar", b), ("Q1 total", total)), targets)
-    assert _total(quantities) == 180 and len(quantities) == 3
-    assert any("totals what the other sheets hold" in n for n in outcome.notes)
+def test_a_summary_sheet_over_the_detail_is_kept_and_flagged_not_dropped(targets: list[dict]) -> None:
+    undated = [["Site", "Product", "Gallons"], ["North Plant", "Diesel", 180]]
+    for order in ((("Detail", DETAIL), ("Summary", undated)), (("Summary", undated), ("Detail", DETAIL))):
+        outcome, quantities = _read(_book(*order), targets)
+        assert len(quantities) == 4  # nothing is dropped
+        flagged = _flagged(outcome)
+        assert [c["normalized_value"] for c in flagged] == [180]  # the undated summary, whichever comes first
+        assert any("Sheet 'Summary' may repeat sheet 'Detail': check before accepting" in n for n in outcome.notes)
 
 
-def test_a_copied_sheet_is_not_counted_twice(targets: list[dict]) -> None:
-    log = [HEAD, ["2024-01-05", "Diesel", 60], ["2024-02-05", "Diesel", 40]]  # 100
+def test_a_copied_sheet_is_kept_with_its_lines_flagged(targets: list[dict]) -> None:
+    log = [HEAD, ["2024-01-05", "Diesel", 60], ["2024-02-05", "Diesel", 40]]
     outcome, quantities = _read(_book(("Log", log), ("Log (2)", [list(r) for r in log])), targets)
-    assert _total(quantities) == 100 and len(quantities) == 2  # was 200
+    assert len(quantities) == 4 and len(_flagged(outcome)) == 2  # the later sheet's lines
+    assert any("Sheet 'Log (2)' may repeat sheet 'Log'" in n for n in outcome.notes)
+    assert {c["record_index"] for c in _flagged(outcome)} == {3, 4}
 
 
-def test_a_recap_sheet_with_other_labels_but_the_same_amounts_is_not_counted_twice(targets: list[dict]) -> None:
-    detail = [HEAD, ["2024-01-05", "Diesel", 90], ["2024-02-05", "Diesel", 80]]  # 170
+def test_a_recap_is_flagged_and_the_dated_detail_stays_primary(targets: list[dict]) -> None:
+    detail = [HEAD, ["2024-01-05", "Diesel", 90], ["2024-02-05", "Diesel", 80]]
     recap = [["Period", "Fuel", "Gallons"], ["Jan", "Diesel", 90], ["Feb", "Diesel", 80]]
-    outcome, quantities = _read(_book(("Detail", detail), ("Recap", recap)), targets)
-    assert _total(quantities) == 170  # was 340
+    outcome, quantities = _read(_book(("Detail", detail), ("Annual", recap)), targets)
+    assert len(quantities) == 4
+    assert {c["record_index"] for c in _flagged(outcome)} == {3, 4}
+    facility = [c for c in outcome.candidates if c["field_name"] == "facility_name" and c["record_index"] == 3]
+    assert not facility or facility[0]["raw_value"] is None  # "Annual" is not a facility
 
 
-def test_partly_repeated_lines_are_kept_and_flagged_so_bulk_accept_skips_them(targets: list[dict]) -> None:
+def test_partly_repeated_lines_are_kept_and_only_those_flagged(targets: list[dict]) -> None:
     one = [HEAD, ["2024-01-05", "Diesel", 100], ["2024-02-05", "Diesel", 50]]
     two = [HEAD, ["2024-02-05", "Diesel", 50], ["2024-03-05", "Diesel", 70]]
     outcome, quantities = _read(_book(("One", one), ("Two", two)), targets)
     assert len(quantities) == 4
-    flagged = [c["normalized_value"] for c in outcome.candidates if "possible_double_count" in c["validation_flags"]
-               and c["field_name"] == "activity_quantity"]
-    assert flagged == [50, 50]  # the repeated line on both sheets, not their other lines
+    assert [c["normalized_value"] for c in _flagged(outcome)] == [50, 50]
 
 
-def test_two_sheets_with_the_same_total_and_different_lines_are_kept_and_flagged(targets: list[dict]) -> None:
-    north = [HEAD, ["2024-01-05", "Diesel", 60], ["2024-02-05", "Diesel", 40]]
-    south = [HEAD, ["2024-01-09", "Diesel", 55], ["2024-02-09", "Diesel", 45]]
-    outcome, quantities = _read(_book(("North", north), ("South", south)), targets)
-    assert _total(quantities) == 200  # two sites may use the same amount: kept
-    assert all("possible_double_count" in c["validation_flags"] for c in quantities[2:])
+def test_legitimate_sites_are_never_lost(targets: list[dict]) -> None:
+    n = [["Facility", "North Plant"], [], HEAD]
+    sites = {
+        "same amounts, different dates": ([*n, ["2024-01-05", "Diesel", 100], ["2024-02-05", "Diesel", 100]],
+                                          [["Facility", "South Plant"], [], HEAD, ["2024-03-05", "Diesel", 100],
+                                           ["2024-04-05", "Diesel", 100]], 400),
+        "total rows and equal totals": ([*n, ["2024-01-05", "Diesel", 60], ["2024-02-05", "Diesel", 40], ["Total", "", 100]],
+                                        [["Facility", "South Plant"], [], HEAD, ["2024-01-09", "Diesel", 30],
+                                         ["2024-02-09", "Diesel", 70], ["Total", "", 100]], 200),
+        "fiscal year title": ([["Fiscal Year 2024 Diesel Log"], *n, ["2024-01-05", "Diesel", 60]],
+                              [["Fiscal Year 2024 Diesel Log"], ["Facility", "South Plant"], [], HEAD,
+                               ["2024-01-09", "Diesel", 30]], 90),
+        "identical rows": ([*n, ["2024-01-05", "Diesel", 300]], [["Facility", "South Plant"], [], HEAD,
+                                                                  ["2024-01-05", "Diesel", 300]], 600),
+    }
+    for label, (north, south, total) in sites.items():
+        outcome, quantities = _read(_book(("North", north), ("South", south)), targets)
+        assert _total(quantities) == total, label  # every site counts when accepted; nothing is dropped
+        facilities = {c["normalized_value"] for c in outcome.candidates if c["field_name"] == "facility_name"}
+        assert {"North Plant", "South Plant"} <= facilities, label
+    third = [("A", [["Facility", "Alpha"], [], HEAD, ["2024-01-05", "Diesel", 60]]),
+             ("B", [["Facility", "Beta"], [], HEAD, ["2024-01-05", "Diesel", 40]]),
+             ("C", [["Facility", "Gamma"], [], HEAD, ["2024-01-05", "Diesel", 100]])]
+    outcome, quantities = _read(_book(*third), targets)
+    assert _total(quantities) == 200 and len(quantities) == 3  # a site whose total equals the others' is a site
+    assert not _flagged(outcome)
+
+
+def test_fixed_monthly_deliveries_on_dated_sheets_are_not_flagged(targets: list[dict]) -> None:
+    jan = [HEAD, ["2024-01-05", "Diesel", 500], ["2024-01-20", "Diesel", 500]]
+    feb = [HEAD, ["2024-02-05", "Diesel", 500], ["2024-02-20", "Diesel", 500]]
+    outcome, quantities = _read(_book(("Jan", jan), ("Feb", feb)), targets)
+    assert _total(quantities) == 2000 and not _flagged(outcome)
+
+
+def test_a_sheet_that_calls_itself_a_total_and_matches_the_others_is_flagged(targets: list[dict]) -> None:
+    a = [HEAD, ["2024-01-05", "Diesel", 100], ["2024-02-05", "Diesel", 50]]
+    b = [HEAD, ["2024-03-05", "Diesel", 30]]
+    total = [["Quarter", "Fuel", "Gallons"], ["Q1", "Diesel", 180]]
+    outcome, quantities = _read(_book(("Jan-Feb", a), ("Mar", b), ("Q1 total", total)), targets)
+    assert len(quantities) == 4
+    assert [c["normalized_value"] for c in _flagged(outcome)] == [180]
 
 
 def test_monthly_sheets_and_two_sites_are_all_read(targets: list[dict]) -> None:
@@ -153,12 +185,45 @@ def test_a_tab_name_that_is_not_a_site_is_no_candidate(targets: list[dict], tab:
     assert candidate["raw_value"] is None and candidate["empty_reason"] in ("not_printed", "not_read")
 
 
-def test_the_sheets_read_are_capped(targets: list[dict]) -> None:
-    sheets = [(f"Site {i:02d}", [HEAD, [f"2024-01-{(i % 27) + 1:02d}", "Diesel", 100 + i]]) for i in range(60)]
+def test_the_sheets_read_are_capped_and_the_note_says_how_many_were_not(targets: list[dict]) -> None:
+    sheets = [(f"Site {i:02d}", [["Facility", f"Plant {i}"], [], HEAD, [f"2024-01-{(i % 27) + 1:02d}", "Diesel", 100 + i]])
+              for i in range(60)]
     outcome, quantities = _read(_book(*sheets), targets)
-    assert len(quantities) == 50 and any("10 more sheet(s) were not read" in n for n in outcome.notes)
+    assert len(quantities) == 50 and any("10 more sheet(s) with usage lines were not read" in n for n in outcome.notes)
+
+
+def test_the_cap_counts_sheets_that_hold_usage_and_says_so_on_every_path(targets: list[dict]) -> None:
+    notes_first = [(f"Notes {k}", [["note", k]]) for k in range(50)]
+    sites = [("Site A", [["Facility", "Plant A"], [], HEAD, ["2024-01-05", "Diesel", 10]]),
+             ("Site B", [["Facility", "Plant B"], [], HEAD, ["2024-01-06", "Diesel", 20]])]
+    outcome, quantities = _read(_book(*notes_first, *sites), targets)
+    assert [c["normalized_value"] for c in quantities] == [10, 20]  # not lost behind 50 empty sheets
+    many = [(f"S{i}", [["Facility", f"P{i}"], [], HEAD, [f"2024-02-{i % 27 + 1:02d}", "Diesel", 5 + i]]) for i in range(51)]
+    outcome, quantities = _read(_book(*many), targets)
+    assert len(quantities) == 50 and any("1 more sheet(s) with usage lines were not read" in n for n in outcome.notes)
+
+
+def test_a_hidden_sheet_of_an_xls_is_named_from_its_biff_visibility() -> None:
+    from backend.app.adapters.parsers.xls_parser import hidden_sheet_names
+
+    class Book:
+        _sheet_visibility = [0, 1, 0, 2]
+
+        @staticmethod
+        def sheet_names() -> list[str]:
+            return ["2024", "old", "Log", "vh"]
+
+    assert hidden_sheet_names(Book()) == ["old", "vh"]
+    assert hidden_sheet_names(type('B', (), {'sheet_names': staticmethod(lambda: ['a'])})()) == []
 
 
 def test_a_workbook_with_one_usage_sheet_is_read_whole_as_before(targets: list[dict]) -> None:
     outcome, quantities = _read(_book(("Log", DETAIL), ("Notes", [["Notes"], ["x"]])), targets)
     assert _total(quantities) == 180
+
+
+@pytest.mark.parametrize("flag", ["possible_double_count", "facility_from_tab_name"])
+def test_bulk_accept_skips_the_new_flags(flag: str) -> None:
+    from backend.app.services import review_bulk_service as bulk
+
+    assert flag not in bulk.INFORMATIONAL_FLAGS  # a flagged value needs its own accept
