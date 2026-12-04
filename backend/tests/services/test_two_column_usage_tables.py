@@ -185,3 +185,14 @@ def test_a_quarter_subtotal_under_its_months_is_not_counted(targets: list[dict])
             ["March", 80], ["Q1", 270]]
     q = _quantities(_book(("Gas", rows)), targets)
     assert sum(float(c["raw_value"]) for c in q) == 270  # the three months, not 540
+
+
+@pytest.mark.parametrize("label, start, end", [
+    ("2024-01-05 to 2024-02-04", "2024-01-05", "2024-02-04"),
+    ("01/05/2024 - 02/04/2024", "2024-01-05", "2024-02-04"),
+    ("2024-01-31", "2024-01-31", "2024-01-31"),
+])
+def test_a_period_column_of_real_dates_is_dated(targets: list[dict], label: str, start: str, end: str) -> None:
+    rows = [["Diesel deliveries"], ["Billing Period", "Gallons"], [label, 100], ["2024-02-05 to 2024-03-04", 80]]
+    out = _periods(_book(("Diesel", rows)), targets)
+    assert out[0] == (100, start, end)

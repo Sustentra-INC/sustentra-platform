@@ -2961,6 +2961,9 @@ class StationaryCombustionExtractor:
             if period is not None:
                 record.start = Located(period[0], [cell], row, CONF_TABLE, context=context)
                 record.end = Located(period[1], [cell], row, CONF_TABLE, context=context)
+                return
+            if parse_date(cell.text):  # real dates ("01/05/2024 - 02/04/2024", "2024-01-31"): read as any date cell
+                record.start = record.end = Located(cell.text, [cell], row, CONF_TABLE, context=context)
             return
         if "range" in columns and (cell := assigned.get(columns["range"])) is not None and len(parse_dates(cell.text)) >= 2:
             record.start = record.end = Located(cell.text, [cell], row, CONF_TABLE, context=context)
