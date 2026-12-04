@@ -488,7 +488,7 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
 
     # ---------------------------------------------------------------------------------
     def _mobile_candidate(self, target: dict, field_id: str, record: UsageRecord | None, values: dict[str, Any],
-                          document: dict[str, Located | None], normalized_fuel: tuple[str, int | None, str] | None,
+                          document: dict[str, Located | None], normalized_fuel: tuple[str, int | float | None, str] | None,
                           fuel_loc: Located, document_id: str, evidence_id: str, record_key: str | None,
                           record_index: int | None, parser_output: dict) -> dict:
         args = (document_id, evidence_id, record_key, record_index)
