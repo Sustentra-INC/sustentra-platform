@@ -138,3 +138,50 @@ def test_a_fiscal_year_label_stays_undated(targets: list[dict]) -> None:
     rows = [["Diesel"], ["Fiscal Year", "Gallons"], ["FY2024", 1700], ["2023-24", 1500]]
     outcome = StationaryCombustionExtractor().extract(_book(("Summary", rows)), targets, "EV-1")
     assert not [c for c in outcome.candidates if c["field_name"] == "service_period_start" and c["normalized_value"]]
+
+
+def _periods(book: dict[str, Any], targets: list[dict]) -> list[tuple[Any, Any, Any]]:
+    outcome = StationaryCombustionExtractor().extract(book, targets, "EV-1")
+    by = {(c["record_index"], c["field_name"]): c["normalized_value"] for c in outcome.candidates}
+    count = max((i for i, _ in by if i), default=0)
+    return [(by.get((i, "activity_quantity")), by.get((i, "service_period_start")), by.get((i, "service_period_end")))
+            for i in range(1, count + 1)]
+
+
+def test_month_names_take_the_year_the_document_names(targets: list[dict]) -> None:
+    rows = [["Diesel deliveries"], ["Reporting Period: 2024"], ["Month", "Gallons"], ["January", 100],
+            ["February", 80], ["Total", 180]]
+    assert _periods(_book(("Diesel", rows)), targets) == [
+        (100, "2024-01-01", "2024-01-31"), (80, "2024-02-01", "2024-02-29")]
+
+
+def test_quarters_take_the_year_the_document_names(targets: list[dict]) -> None:
+    rows = [["Propane deliveries"], ["Reporting Period: 2023"], ["Quarter", "Gallons"], ["Q1", 25200], ["Q2", 26400],
+            ["Q3", 27000], ["Q4", 28000], ["Annual", 106600]]
+    assert _periods(_book(("Propane", rows)), targets) == [
+        (25200, "2023-01-01", "2023-03-31"), (26400, "2023-04-01", "2023-06-30"),
+        (27000, "2023-07-01", "2023-09-30"), (28000, "2023-10-01", "2023-12-31")]
+
+
+def test_dryer_quarters_with_their_own_year_and_the_unit_in_the_header(targets: list[dict]) -> None:
+    rows = [["Propane Malt/Grain Dryer DRY-001"], ["Reporting Period: 2023 Annual"], ["Quarter", "Propane (gal)"],
+            ["Q1 2023", 25200], ["Q2 2023", 26400], ["Q3 2023", 27000], ["Q4 2023", 28000], ["Annual", 106600]]
+    out = _periods(_book(("DRY-001", rows)), targets)
+    assert [q for q, _, _ in out] == [25200, 26400, 27000, 28000]
+    assert out[0][1:] == ("2023-01-01", "2023-03-31") and out[3][1:] == ("2023-10-01", "2023-12-31")
+
+
+def test_a_second_sheet_of_month_names_is_dated(targets: list[dict]) -> None:
+    head = ["Date", "Equipment", "Product", "Gallons"]
+    north = [["Facility", "North Plant"], [], head, ["2024-01-05", "G1", "Diesel", 100], ["2024-02-05", "G1", "Diesel", 50]]
+    south = [["Facility", "South Plant"], ["Reporting Period: 2024"], ["Diesel"], ["Month", "Gallons"],
+             ["January", 30], ["February", 20]]
+    out = _periods(_book(("North", north), ("South", south)), targets)
+    assert out[2:] == [(30, "2024-01-01", "2024-01-31"), (20, "2024-02-01", "2024-02-29")]
+
+
+def test_a_quarter_subtotal_under_its_months_is_not_counted(targets: list[dict]) -> None:
+    rows = [["Natural gas"], ["Reporting Period: 2024"], ["Period", "Therms"], ["January", 100], ["February", 90],
+            ["March", 80], ["Q1", 270]]
+    q = _quantities(_book(("Gas", rows)), targets)
+    assert sum(float(c["raw_value"]) for c in q) == 270  # the three months, not 540

@@ -363,7 +363,7 @@ _DATE_HEADERS = ("date", "delivery date", "read date", "invoice date", "date pos
 # "Year to date", which would double count the rows above it if read as one more record.
 _QUANTITY_WORDS = ("usage", "consumption", "consumed", "delivered", "billed", "used", "issued", "dispensed",
                    "pumped", "added", "fuel", "quantity", "qty", "volume")
-_PERIOD_LABEL_HEADERS = ("month", "period", "year", "billing month", "billing period", "reporting year",
+_PERIOD_LABEL_HEADERS = ("month", "quarter", "period", "year", "billing month", "billing period", "reporting year",
                          "calendar year", "reporting period")  # not "fiscal year": its start month is the company's
 _PER_HUNDRED_RE = re.compile(r"/\s*\d+\s*[a-z]+")
 # A "Description" column is the product column only when no column is headed by the fuel itself.
@@ -2757,7 +2757,7 @@ class StationaryCombustionExtractor:
         if len(texts) == 2 and "date" not in columns:
             other = texts[1 - columns["quantity"]].strip(" :#")
             if other in _PERIOD_LABEL_HEADERS:
-                columns["date"] = 1 - columns["quantity"]  # the label column names the period
+                columns["label_period"] = 1 - columns["quantity"]  # the label column names the period
         if columns.get("product") is not None and texts[columns["product"]].strip(" :#") in _GENERIC_PRODUCT_HEADERS:
             taken = set(columns.values())
             better = next((i for i, t in enumerate(texts) if i not in taken
@@ -2829,6 +2829,8 @@ class StationaryCombustionExtractor:
         run_log = self.RUN_LOG_WITHOUT_FUEL and any(
             _RUN_HOURS_RE.search(_norm(c.text).replace("_", " ")) for c in header_cells)
         records: list[UsageRecord] = []
+        labels: dict[int, str] = {}  # a two-column table's period label, by record
+        document_year = self._document_year(rows) if "label_period" in columns else None
         last_top = header_row.top
         header_texts = [_norm(c.text) for c in header_cells]
         current_page = header_row.page
@@ -2906,8 +2908,14 @@ class StationaryCombustionExtractor:
             if meter_cell is not None and (meter := meter_value(meter_cell.text)) is not None:
                 record.extra["meter"] = Located(meter, [meter_cell], row, CONF_TABLE,
                                                 context=self._row_context(header_row, row))
-            self._row_dates(record, row, assigned, columns, header_row)
+            self._row_dates(record, row, assigned, columns, header_row, document_year)
             records.append(record)
+            if "label_period" in columns and (label := assigned.get(columns["label_period"])) is not None:
+                labels[id(record)] = " ".join(label.text.split())
+        if labels and any(self._MONTH_LABEL.match(t) for t in labels.values()):
+            # months and quarters together: the quarters are subtotals of the months (as in the period-row read)
+            records = [r for r in records
+                       if not self._QUARTER_LABEL.match(labels.get(id(r), "")) or self._MONTH_LABEL.match(labels[id(r)])]
         return records
 
     def _product_column(self, rows: Sequence[Row], header_row: Row, columns: dict[str, int]) -> dict[str, int]:
@@ -2942,8 +2950,18 @@ class StationaryCombustionExtractor:
         return True
 
     def _row_dates(self, record: UsageRecord, row: Row, assigned: dict[int, Cell], columns: dict[str, int],
-                   header_row: Row) -> None:
+                   header_row: Row, document_year: int | None = None) -> None:
         context = self._row_context(header_row, row)
+        if "label_period" in columns and (cell := assigned.get(columns["label_period"])) is not None:
+            # A Month, Quarter, Period or Year column: its own year, else the year the document says it covers
+            period = self._period_of_label(cell.text, document_year)
+            if not isinstance(period, tuple):
+                dates = _whole_month(cell.text)
+                period = (dates[0], dates[1]) if dates else None
+            if period is not None:
+                record.start = Located(period[0], [cell], row, CONF_TABLE, context=context)
+                record.end = Located(period[1], [cell], row, CONF_TABLE, context=context)
+            return
         if "range" in columns and (cell := assigned.get(columns["range"])) is not None and len(parse_dates(cell.text)) >= 2:
             record.start = record.end = Located(cell.text, [cell], row, CONF_TABLE, context=context)
             return
