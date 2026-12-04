@@ -90,11 +90,23 @@ def test_a_hand_worked_total_through_a_conversion() -> None:
 
 def test_switching_a_conversion_and_back_is_bit_identical() -> None:
     base = run(store("natural_gas", 1000, "ccf"))
-    trace = line_of(base, GAS)["trace"]
-    decided = run(store("natural_gas", 1000, "ccf"), line_decisions=[decide(trace, "ccf_to_scf")])
-    back = run(store("natural_gas", 1000, "ccf"), line_decisions=[])
-    assert back == base
+    pick = choice_of(base, GAS)
+    chosen = review.decide_choice(review.new_record(STREAM), pick, "choose", option_id="ccf_to_scf", actor=ACTOR, now=NOW,
+                                  basis=review.basis_of(line_of(base, GAS)["trace"], choice=pick))
+    reverted = review.decide_choice(chosen, pick, "revert", actor=ACTOR, now=NOW)
+
+    def stored(record: dict) -> dict:
+        return {"line_key": GAS, "stream": STREAM, "target": "choice", "target_id": "unit_conversion", "side": None,
+                "seq": 1, "record": record}
+
+    decided = run(store("natural_gas", 1000, "ccf"), line_decisions=[stored(chosen)])
+    assert choice_of(decided, GAS)["chosen_by"] == "reviewer"
     assert line_of(decided, GAS)["results"] == line_of(base, GAS)["results"]
+    back = run(store("natural_gas", 1000, "ccf"), line_decisions=[stored(reverted)])  # the revert's own record
+    assert back["categories"] == base["categories"] and back["scope_totals"] == base["scope_totals"]
+    assert line_of(back, GAS)["results"] == line_of(base, GAS)["results"]
+    assert line_of(back, GAS)["step2"] == line_of(base, GAS)["step2"]
+    assert choice_of(back, GAS)["chosen_by"] == "default"
 
 
 def test_the_rules_refuse_what_does_not_apply_or_has_no_factor() -> None:
@@ -105,15 +117,14 @@ def test_the_rules_refuse_what_does_not_apply_or_has_no_factor() -> None:
         review.decide_choice(new, pick, "choose", option_id="therm_to_mmbtu", actor=ACTOR, now=NOW)
     with pytest.raises(review.ReviewInvalid, match="not one of this line's options"):
         review.decide_choice(new, pick, "choose", option_id="stone_to_kilo", actor=ACTOR, now=NOW)
-    # the line's source has no per-gallon factor for the result unit: refused with its code, never computed
-    oil = "Distillate Fuel Oil No. 2"
-    on_cfr = run(store(oil, 1000, "gal"), line_decisions=[])
-    key = next(ln["key"] for ln in on_cfr["calculation_lines"] if "distillate" in ln["key"])
-    on_cfr = run(store(oil, 1000, "gal"), line_decisions=[event(key, "choice|ef_source|", "edited", CFR)])
-    blocked = choice_of(on_cfr, key)
+    # the line's source has no per-scf factor for the result unit: refused with its code, never computed
+    on_cfr = run(store("natural_gas", 1000, "ccf"), line_decisions=[event(GAS, "choice|ef_source|", "edited", CFR)])
+    blocked = choice_of(on_cfr, GAS)
+    assert [o["id"] for o in blocked["options"]] == ["ccf_to_scf"]
     assert not blocked["options"][0]["available"] and blocked["options"][0]["code"] == "no_factor_in_source"
+    assert blocked.get("chosen") is None  # no option can be used: nothing is claimed as chosen
     with pytest.raises(review.Refused) as caught:
-        review.decide_choice(new, blocked, "choose", option_id="none", actor=ACTOR, now=NOW)
+        review.decide_choice(new, blocked, "choose", option_id="ccf_to_scf", actor=ACTOR, now=NOW)
     assert caught.value.code == "no_factor_in_source"
     # a line in therms on the same source is fine: its result unit has a (per-energy) factor
     ok = choice_of(run(store("natural_gas", 650000, "therm"),

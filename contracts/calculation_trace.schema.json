@@ -182,7 +182,11 @@
           }
         },
         "chosen": {
-          "type": "string"
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The option in use. Null only for a unit conversion none of whose options can be used (the line could not be calculated in its source)."
         },
         "chosen_by": {
           "enum": [

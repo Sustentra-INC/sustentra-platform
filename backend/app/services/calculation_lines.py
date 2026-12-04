@@ -38,6 +38,7 @@ from backend.app.services.reviewed_evidence import (
     REVIEWED,
     STATIONARY,
     THERMAL,
+    FacilityPlacement,
     ReviewedRecord,
     place_on_facility,
     resolve_fuel_name,
@@ -601,6 +602,9 @@ class RecordPlacement:
     anchor_kind: str | None = None
     anchor_id: str | None = None
     facility: dict[str, Any] | None = None
+    # How the facility was decided (by, reason, the note, the facilities an ambiguous number points at): the one
+    # decision, so nobody places the record a second time to ask.
+    facility_placement: FacilityPlacement | None = None
 
     @property
     def line_key(self) -> str | None:
@@ -612,6 +616,13 @@ class RecordPlacement:
 def place_record(record: ReviewedRecord, *, ref: EmissionFactorReference, facilities: list[dict[str, Any]],
                  decisions: dict[str, dict[str, Any]], vehicle_groups: list[dict[str, Any]],
                  fuel_choices: dict[str, str], company: str | None = None) -> RecordPlacement:
+    placement = place_on_facility(facilities, decisions, record.document_id, record, company)
+    return replace(_place_record(record, ref, placement.facility, vehicle_groups, fuel_choices),
+                   facility_placement=placement)
+
+
+def _place_record(record: ReviewedRecord, ref: EmissionFactorReference, facility: dict[str, Any] | None,
+                  vehicle_groups: list[dict[str, Any]], fuel_choices: dict[str, str]) -> RecordPlacement:
     """The line a record belongs on, from what the backend already knows of it.
 
     The fuel is the EPA name the recalculation resolves (``fuel_choices`` included); a biomass
@@ -620,7 +631,6 @@ def place_record(record: ReviewedRecord, *, ref: EmissionFactorReference, facili
     """
 
     kind = record.canonical_type_id
-    facility = place_on_facility(facilities, decisions, record.document_id, record, company).facility
     facility_anchor = facility_anchor_id(facility) if facility else None
     if kind in (STATIONARY, MOBILE):
         source = "stationary" if kind == STATIONARY else "mobile"

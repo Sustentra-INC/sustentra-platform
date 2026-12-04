@@ -151,7 +151,7 @@ class Choice:
     id: str
     label: str
     options: list[ChoiceOption]
-    chosen: str
+    chosen: str | None  # None: nothing is chosen (a unit conversion no option of which can be used: BE-11g)
     chosen_by: str = "default"  # default | reviewer; an AI suggestion never sets it
     company: str | None = None
     suggestion: Suggestion | None = None
@@ -258,7 +258,7 @@ class LineTrace:
 
 # (class name, field) pairs whose null is meaningful and so is kept on the wire.
 _KEEP_NULL = {("Term", "op"), ("TraceStep", "n"), ("Operand", "value"), ("Side", "value"), ("TraceResult", "company"),
-              ("TraceResult", "recomputed"), ("TraceResult", "difference")}
+              ("TraceResult", "recomputed"), ("TraceResult", "difference"), ("Choice", "chosen")}
 
 
 def to_plain(value: Any) -> Any:

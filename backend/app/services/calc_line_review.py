@@ -322,7 +322,8 @@ def _seeded(record: Mapping[str, Any], offered: Mapping[str, Any] | None) -> dic
 def default_option(choice: Mapping[str, Any]) -> str | None:
     """The option used with no decision: ``chosen`` while nobody has decided (``chosen_by`` default)."""
 
-    return str(choice["chosen"]) if choice.get("chosen_by") in ("default", "company") else None
+    return str(choice["chosen"]) if choice.get("chosen") is not None and choice.get("chosen_by") in (
+        "default", "company") else None
 
 
 def decide_choice(record: Mapping[str, Any], choice: Mapping[str, Any], action: str, *, option_id: Any = None,

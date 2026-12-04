@@ -10,6 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend.app.main import app
+from backend.app.services import ef_source
 from backend.tests.api.conftest import ORG_A
 from backend.tests.api.test_calculation_line_review import BASE, Rows, rows  # noqa: F401 - the fixtures
 from backend.tests.api.test_recalculation import ENGAGEMENT, wired  # noqa: F401 - the fixture
@@ -59,19 +60,22 @@ def test_choose_the_conversion_audit_it_and_nothing_moves(act_as, rows: Rows, wi
     assert all(a["metadata"]["id"] == "unit_conversion" for a in rows.audit)
 
 
-def test_a_source_with_no_factor_for_the_result_unit_is_a_coded_409_and_writes_nothing(act_as, rows: Rows,  # noqa: ANN001, F811
-                                                                                      wired: FakeStore) -> None:  # noqa: F811
-    add(wired, "Distillate Fuel Oil No. 2", 1000, "gal")
+def test_a_source_with_no_factor_for_the_result_unit_is_a_coded_409_and_writes_nothing(  # noqa: ANN001
+        act_as, rows: Rows, wired: FakeStore, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    async def methodology(db: Any, engagement_id: Any) -> dict[str, Any]:  # noqa: ANN401
+        return {"s1": {"source_id": CFR, "origin": "methodology", "flag": None}, "s2": ef_source.default_scope("s2")}
+
+    monkeypatch.setattr(ef_source, "load_choice", methodology)  # the scope's source is 40 CFR 98: no per-scf factor
+    add(wired, "natural_gas", 1000, "ccf")
     act_as("org_member", ORG_A)
     with TestClient(app) as client:
-        key = line_of(client, "distillate")["key"]
-        pinned = client.post(f"{BASE}/{key}/choices/ef_source",
-                             json={"action": "choose", "option_id": CFR, "reason": "company database"})
-        assert pinned.status_code == 409  # no per-gallon factor in Subpart C: the source itself is refused
-        # a line left on the Hub keeps "No conversion" available; on a source without the factor it would be refused
-        pick = next(c for c in client.get(f"{RUN}/lines/{key}/trace").json()["trace"]["choices"] if c["id"] == "unit_conversion")
-        assert pick["options"][0]["available"] and pick["options"][0]["label"] == "No conversion × 1"
-    assert len(rows.events) == 0 or all(e["stream"] != "choice|unit_conversion|" for e in rows.events)
+        key = line_of(client, "natural-gas")["key"]
+        pick = next(c for c in client.get(f"{RUN}/lines/{key}/trace").json()["trace"]["choices"]
+                    if c["id"] == "unit_conversion")
+        assert not pick["options"][0]["available"] and "chosen" not in pick or pick.get("chosen") is None
+        refused = client.post(f"{BASE}/{key}/choices/unit_conversion", json={"action": "choose", "option_id": "ccf_to_scf"})
+        assert refused.status_code == 409 and refused.json()["code"] == "no_factor_in_source", refused.text
+    assert rows.events == [] and rows.audit == []
 
 
 def test_a_locked_category_takes_no_conversion(act_as, rows: Rows, wired: FakeStore,  # noqa: ANN001, F811

@@ -95,6 +95,8 @@ def choice(line: dict[str, Any], context: dict[str, Any], theirs: company.Compan
     ids = [o.id for o in options]
     wanted = theirs.conversion() if theirs is not None else None
     auto = automatic(from_unit, to_unit)
-    pick = wanted if wanted in ids else auto if auto in ids else ids[0]
+    # a line that could not be calculated has no automatic conversion: it claims none unless an option can be used
+    usable = next((o.id for o in options if o.available), None)
+    pick = wanted if wanted in ids else auto if auto in ids else usable
     return Choice(CHOICE_ID, "Unit conversion", options, chosen=pick,
                   chosen_by="company" if wanted in ids and pick == wanted else "default", company=wanted)
