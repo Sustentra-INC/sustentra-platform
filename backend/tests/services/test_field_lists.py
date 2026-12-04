@@ -437,3 +437,57 @@ def test_the_stored_status_follows_claires_requirement_level_and_condition(type_
             assert config.required_status != derived  # a documented deviation says why
         else:
             assert config.required_status == derived, (type_id, config.field_id)
+
+
+class _Multi:
+    def __init__(self, primary: str, candidates: list[str]) -> None:
+        self.primary, self.candidates = primary, candidates
+
+    def classify(self, payload: dict[str, Any]) -> dict[str, Any]:
+        return {"status": "multi_type_candidate", "primary_canonical_type_id": self.primary, "confidence": 0.9,
+                "candidate_matches": [{"canonical_type_id": c} for c in self.candidates]}
+
+
+def _multi_read(path: Path, primary: str, candidates: list[str], spy: Any = None) -> dict[str, Any]:
+    service = PipelineOrchestrationService(
+        pipeline_repository=InMemoryPipelineRunRepository(),
+        extraction_result_repository=InMemoryExtractionResultRepository(),
+        classification_service=_Multi(primary, candidates), **({"ai_extraction": spy} if spy else {}))
+    return service.process_local_document(str(path), engagement_id="ENG", persist_run=False,
+                                          org_id="00000000-0000-0000-0000-000000000001")
+
+
+def test_a_narrowed_read_that_halts_keeps_the_classifiers_first_match() -> None:
+    # EV-RFO-2023-001 says "no fuel use": the electricity read halts, so the run must not be re-typed as electricity.
+    fixture = ROOT / "s1-test-suite" / "s1-test-suite-converted-inputs" / "production_inputs" / "text" / "EV-RFO-2023-001.txt"
+    run = _multi_read(fixture, "CT-S2-EAC", ["CT-S2-ELEC"])["pipeline_run"]
+    assert run["canonical_type_id"] == "CT-S2-EAC"
+    assert run["halt_reason"] is not None and "not purchased-electricity evidence" in run["halt_reason"]["message"]
+
+
+def test_with_two_planned_layout_types_the_ai_is_not_offered_the_primarys_extra_fields(tmp_path: Path) -> None:
+    path = tmp_path / "log.txt"
+    path.write_text("Fuel Log\nUnit ID: TRK-1\nFuel Type: Diesel\nTotal Usage: 120 gal\nDate: 2025-01-04\n")
+    spy = _SpyAi()
+    _multi_read(path, "CT-S2-EAC", ["CT-S1-FUELQTY", "CT-S1-MOBFUEL"], spy)
+    assert spy.type_id is None or not spy.gap_fields & FIELDS["CT-S2-EAC"]
+
+
+def test_workbooks_still_complete_and_a_workbook_with_nothing_read_is_not_made_partial(tmp_path: Path) -> None:
+    demo = ROOT / "frontend" / "public" / "demo" / "cascade-provisions-2025-workpaper.xlsx"
+    assert _read_file(demo, "CT-GHG-WORKBOOK")["pipeline_run"]["status"] == "completed"
+    empty = tmp_path / "w.txt"
+    empty.write_text("Nothing of a workbook here.\n")
+    run = _read_file(empty, "CT-GHG-WORKBOOK")["pipeline_run"]
+    assert run["status"] == "completed" and not any("No values were read" in w for w in run["warnings"])
+
+
+def _read_file(path: Path, type_id: str) -> dict[str, Any]:
+    return _service().process_local_document(str(path), engagement_id="ENG", persist_run=False,
+                                             canonical_type_id_override=type_id)
+
+
+@pytest.mark.parametrize("text", ["Quantity: pending\nVintage: 2024\n", "Quantity:\nVintage: 2024\n"])
+def test_a_value_on_the_next_line_is_not_the_labels_value(tmp_path: Path, text: str) -> None:
+    found = _values(_read(tmp_path, f"Certificate\n{text}", "CT-S2-EAC"))
+    assert "instrument_quantity" not in found and found["instrument_vintage"] == ("2024", None)

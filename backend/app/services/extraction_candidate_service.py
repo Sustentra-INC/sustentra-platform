@@ -941,7 +941,7 @@ class ExtractionCandidateService:
         if patterns:
             # A pattern_required field takes its value from the text after the label only, never from elsewhere on the line
             # (an id such as "DRY-001" or "REC-2024-77" before the label holds numbers that are not the value).
-            corpora = (remainder,) if target.get("pattern_required") else (remainder, text)
+            corpora = (remainder.split("\n", 1)[0],) if target.get("pattern_required") else (remainder, text)
             for pattern in patterns:
                 for corpus in corpora:
                     for match in pattern.finditer(corpus):
