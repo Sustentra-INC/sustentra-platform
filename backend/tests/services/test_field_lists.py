@@ -547,15 +547,6 @@ def test_the_stored_status_follows_claires_requirement_level_and_condition(type_
             assert config.required_status == derived, (type_id, config.field_id)
 
 
-<<<<<<< HEAD
-@pytest.mark.parametrize(("line", "type_id", "field"), [
-    ("Breaker CB-12 SF6 Nameplate Capacity: see label", "CT-S1-ELECSF6", "sf6_nameplate_capacity"),
-    ("Component V-2231 Leak Rate: below threshold", "CT-S1-EQUIPLEAK", "measured_leak_rate"),
-    ("Dryer DRY-001 nameplate capacity.", "CT-S1-FGASINV", "nameplate_capacity"),
-])
-def test_a_number_in_an_id_or_a_label_is_not_the_value(tmp_path: Path, line: str, type_id: str, field: str) -> None:
-    assert field not in _values(_read(tmp_path, f"Record\n{line}\n", type_id))
-=======
 class _Multi:
     def __init__(self, primary: str, candidates: list[str]) -> None:
         self.primary, self.candidates = primary, candidates
@@ -608,7 +599,15 @@ def _read_file(path: Path, type_id: str) -> dict[str, Any]:
 def test_a_value_on_the_next_line_is_not_the_labels_value(tmp_path: Path, text: str) -> None:
     found = _values(_read(tmp_path, f"Certificate\n{text}", "CT-S2-EAC"))
     assert "instrument_quantity" not in found and found["instrument_vintage"] == ("2024", None)
->>>>>>> feat/field-lists-s2-instruments
+
+
+@pytest.mark.parametrize(("line", "type_id", "field"), [
+    ("Breaker CB-12 SF6 Nameplate Capacity: see label", "CT-S1-ELECSF6", "sf6_nameplate_capacity"),
+    ("Component V-2231 Leak Rate: below threshold", "CT-S1-EQUIPLEAK", "measured_leak_rate"),
+    ("Dryer DRY-001 nameplate capacity.", "CT-S1-FGASINV", "nameplate_capacity"),
+])
+def test_a_number_in_an_id_or_a_label_is_not_the_value(tmp_path: Path, line: str, type_id: str, field: str) -> None:
+    assert field not in _values(_read(tmp_path, f"Record\n{line}\n", type_id))
 
 
 def test_a_primary_register_type_with_two_layout_types_is_not_offered_its_extra_fields(tmp_path: Path) -> None:
