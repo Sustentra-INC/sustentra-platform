@@ -140,6 +140,48 @@ def looks_like_a_contract(parser_output: dict[str, Any]) -> bool:
         _QUANTITY_WITH_UNIT, _QUANTITY_LABEL, _BILL_ROW_LABEL, _INVOICE_WORDS))
 
 
+# --- an index is not a bill --------------------------------------------------------------------
+INDEX_MESSAGE = (
+    "This reads as an index, table of contents or cover sheet that lists other documents, not a bill, a log or a "
+    "record, so no values are read from it and it is not used as evidence. If it is one of those, set the document type."
+)
+# A heading that names a listing of documents: "Evidence Pack Index and OCR Routing Map", "Table of Contents",
+# "Document Register", "Cover Sheet". Only the first lines count, and a bare "index" (a gas price index in a bill's
+# terms) is not one: it must be a title, with the table below.
+_INDEX_TITLE = re.compile(
+    r"\b(?:(?:evidence\s+(?:pack|package|binder)\s+)?index|table\s+of\s+contents|document\s+(?:register|list|index|log)|"
+    r"cover\s+(?:sheet|page)|routing\s+map|packing\s+list|transmittal)\b", re.I)
+# A listed document's own id: letters and digits in three or more dash-joined parts ("EV-NG-2023-001", "DOC-0042-A").
+_LISTED_DOCUMENT_ID = re.compile(r"^[A-Z][A-Z0-9]+(?:-[A-Z0-9]+){2,}$")
+_MIN_LISTED_DOCUMENTS = 5
+
+
+def looks_like_an_index(parser_output: dict[str, Any]) -> bool:
+    """Whether the document is an index or cover sheet: a title that names a listing of documents, and at least five
+    rows that each begin with another document's id. Such a list names bills and logs (their types, periods and
+    fields) without stating any of their values, so it is never read as one. A bill or log has no such rows, even
+    when its text says "index"."""
+
+    lines: list[str] = []
+    for block in parser_output.get("text_blocks") or []:
+        if isinstance(block, dict):
+            lines.extend(line.strip() for line in str(block.get("text") or "").splitlines())
+    if not any(lines):
+        for page in parser_output.get("pages") or []:
+            if isinstance(page, dict):
+                lines.extend(line.strip() for line in str(page.get("text") or "").splitlines())
+    lines = [line for line in lines if line]
+    if not any(_INDEX_TITLE.search(line) for line in lines[:8]):
+        return False
+    first_cells = [re.split(r"\t|\s{2,}", line)[0].strip() for line in lines]
+    for table in parser_output.get("tables") or []:
+        for row in (table.get("rows") or []) if isinstance(table, dict) else []:
+            if isinstance(row, list) and row and row[0] is not None:
+                first_cells.append(str(row[0]).strip())
+    listed = {cell for cell in first_cells if _LISTED_DOCUMENT_ID.match(cell)}
+    return len(listed) >= _MIN_LISTED_DOCUMENTS
+
+
 # --- a company's own narrative GHG document ----------------------------------------------------
 # A published GHG statement, a management assertion, an inventory management plan, a basis of reporting or an
 # accountants' review report is prose about the inventory, not source evidence. It always says kWh, MWh and

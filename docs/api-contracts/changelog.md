@@ -1,5 +1,13 @@
 # Changelog
 
+## An evidence-pack index, table of contents or cover sheet is not a bill
+
+No route is new or renamed, and no migration. Only what a document read returns changes.
+
+- **Rule.** A document whose title (one of its first lines) names a listing of documents (`index`, `table of contents`, `document register`/`list`/`log`, `cover sheet`/`page`, `routing map`, `packing list`, `transmittal`) and that has at least five rows beginning with another document's id (`EV-NG-2023-001`) is set aside: `canonical_type_id` `null`, `halt_reason` `{code: "unsupported_document", message: "This reads as an index, table of contents or cover sheet ..."}`, no candidates, no values to review. It waits with the unassigned documents, like a note or a contract, and is not listed as a bill in Evidence, Results or the workpaper export.
+- **Not affected.** A bill, log or ticket that mentions "index" in its text or title has no such list of documents and is read as before. A reviewer can still set the type by hand (`POST /documents/{id}/pipeline/process` with a type): the rule applies only when the type was not set by a person.
+- **Changed output.** `s1-test-suite` `EV-PACK-INDEX-2023-000.docx`: before `CT-S1-FUELQTY` with 9 candidates to review (facility "Annual", fuel natural gas); after no type, halted, 0 candidates. No other document of the repo's fictional sets changes.
+
 ## Examination notes move to Notes (migration 0054)
 
 No route is new or renamed. Data migration `0054_exam_notes_to_comments` (the id is shorter than the file's working name: `alembic_version` holds 32 characters). The note typed into a Verification examination (`payload.note` of an `examination` workpaper item) and each note added to a row (`payload.notes[]`) become ordinary comments, so the UI can drop the separate field and keep one Notes. The examination state is unchanged, and the workpaper items are not touched (they keep the originals).
