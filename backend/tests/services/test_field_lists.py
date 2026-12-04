@@ -545,3 +545,12 @@ def test_the_stored_status_follows_claires_requirement_level_and_condition(type_
             assert config.required_status != derived  # a documented deviation says why
         else:
             assert config.required_status == derived, (type_id, config.field_id)
+
+
+@pytest.mark.parametrize(("line", "type_id", "field"), [
+    ("Breaker CB-12 SF6 Nameplate Capacity: see label", "CT-S1-ELECSF6", "sf6_nameplate_capacity"),
+    ("Component V-2231 Leak Rate: below threshold", "CT-S1-EQUIPLEAK", "measured_leak_rate"),
+    ("Dryer DRY-001 nameplate capacity.", "CT-S1-FGASINV", "nameplate_capacity"),
+])
+def test_a_number_in_an_id_or_a_label_is_not_the_value(tmp_path: Path, line: str, type_id: str, field: str) -> None:
+    assert field not in _values(_read(tmp_path, f"Record\n{line}\n", type_id))
