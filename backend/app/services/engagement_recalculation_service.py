@@ -2169,7 +2169,9 @@ class EngagementRecalculationService:
                               total_check=str(record.best("statement_total_check") or "") or None,
                               record_key=record_key_of(record),
                               count_state=("rejected" if counted_field in record.fields
-                                           and record.fields[counted_field].status in NOT_FOR_PLACEMENT
+                                           and record.fields[counted_field].status == "rejected"
+                                           else "needs_evidence" if counted_field in record.fields
+                                           and record.fields[counted_field].status == "needs_more_evidence"
                                            else "in_full" if counted_field in record.fields
                                            and record.fields[counted_field].status in REVIEWED else "not_accepted"),
                               rejected=(counted_field in record.fields

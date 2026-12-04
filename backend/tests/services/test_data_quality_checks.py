@@ -221,3 +221,10 @@ def test_an_overlap_of_records_not_counted_does_not_say_days_are_counted_twice()
     assert "are counted twice" in f["message"]
     [f] = [f for f in run_checks([_state(a, "not_accepted"), b], YEAR) if f["check"] == "Q-004"]
     assert "would be counted twice once both are counted" in f["message"]
+
+
+def test_a_record_that_needs_more_evidence_says_so() -> None:
+    old = bill("OLD", "2024-01-03", "2024-02-01")
+    found = _only(run_checks([_state(old, "needs_evidence")], YEAR), "outside_period_counted")
+    assert "It needs more evidence, so it is not counted." in found["message"]
+    assert found["detail"]["counted"] == "needs_evidence"

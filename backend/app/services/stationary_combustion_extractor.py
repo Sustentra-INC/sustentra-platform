@@ -320,6 +320,10 @@ ELECTRIC_UNITS = frozenset({"kWh", "MWh"})
 _QTY_EXCLUDE = ("read", "factor", "heat value", "heat content", "price", "rate", "amount", "charge", "cost",
                 "$", "days", "multiplier", "pressure", "tax", "total amount", "balance",
                 "capacity", "tank", "size", "level", "efficiency")
+# "Meter Read Date", "Meter Reading": a reading or its date, never the id of the meter.
+_READ_HEADER = re.compile(r"meter\s+read")
+# The headers that name the meter itself: only an id under one of these is tagged a meter (``record_id_kind``).
+_METER_ID_HEADERS = ("meter", "meter number", "meter id", "meter #", "meter no")
 _ID_HEADERS = ("meter number", "meter id", "meter #", "meter no", "meter", "tank", "invoice", "ticket", "delivery no")
 _UNIT_HEADERS = ("unit", "units", "uom", "unit of measure")
 _PRODUCT_HEADERS = ("product", "description", "fuel", "commodity", "item")
@@ -2522,7 +2526,8 @@ class StationaryCombustionExtractor:
                 columns[extra] = index
             elif "unit" not in columns and bare in self.UNIT_HEADERS:
                 columns["unit"] = index
-            elif "id" not in columns and any(bare == h or bare.startswith(h + " ") for h in self.ID_HEADERS):
+            elif "id" not in columns and not _READ_HEADER.match(bare) and any(
+                    bare == h or bare.startswith(h + " ") for h in self.ID_HEADERS):
                 columns["id"] = index
             elif "product" not in columns and bare in self.PRODUCT_HEADERS:
                 columns["product"] = index
@@ -2652,7 +2657,8 @@ class StationaryCombustionExtractor:
                 unit_located=unit_located,
                 hint=hint_cell.text if hint_cell is not None else None,
                 hint_kind=(None if hint_cell is None else "meter"
-                           if _norm(header_cells[columns["id"]].text).strip(" :#").startswith("meter") else "other"),
+                           if _norm(header_cells[columns["id"]].text).strip(" :#") in _METER_ID_HEADERS
+                           and parse_date(hint_cell.text) is None else "other"),
                 fuel=fuel,
                 # A row with fewer cells than the header, placed by order only, may have shifted: its quantity
                 # column is then not certain, so the whole header row judges it (as before).

@@ -451,10 +451,11 @@ def test_warnings_names_a_record_the_totals_do_not_count_as_not_counted() -> Non
         return _finding(trigger="outside_period_counted", check="Q-005", severity="warning",
                         message="old.pdf ...", detail={"counted": state})
 
-    states = ["not_accepted", "not_counted", "rejected", "in_full"]
+    states = ["not_accepted", "not_counted", "rejected", "needs_evidence", "in_full"]
     rows = _rows(_book(recalculation={"quality_checks": [outside(s) for s in states]}), "Warnings", header_row=2)
     assert [r["Check"] for r in rows] == [
         "Bill is outside the reporting period (not accepted, not counted)",
         "Bill is outside the reporting period (accepted, not counted)",
         "Bill is outside the reporting period (rejected, not counted)",
+        "Bill is outside the reporting period (needs more evidence, not counted)",
         "Bill is outside the reporting period (counted)"]

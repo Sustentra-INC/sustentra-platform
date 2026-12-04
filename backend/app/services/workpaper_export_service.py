@@ -282,7 +282,7 @@ _NOT_COUNTED_NAMES = {
 }
 _NOT_COUNTED_SUFFIX = {
     "not_accepted": "not accepted, not counted", "not_counted": "accepted, not counted",
-    "rejected": "rejected, not counted",
+    "rejected": "rejected, not counted", "needs_evidence": "needs more evidence, not counted",
 }
 _SEVERITY = {"warning": "Warning", "review": "Needs review", "info": "For information"}
 

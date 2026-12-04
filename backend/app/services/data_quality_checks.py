@@ -80,7 +80,7 @@ class EvidenceRecord:
     date_missing: bool = False  # ``ReviewedRecord.date_missing``: no accepted service period (the one definition)
     meter_kind: str | None = None  # "meter": ``meter`` was read from a meter column; "other": an invoice, ticket or tank id
     # What the totals do with this record: "in_full" (it contributed to one), "not_counted" (accepted, but not on a
-    # line / held / its line has no figure: ``not_counted_reason``), "not_accepted", "rejected".
+    # line / held / its line has no figure: ``not_counted_reason``), "not_accepted", "rejected", "needs_evidence".
     count_state: str = "in_full"
     not_counted_reason: str | None = None  # "off_line" | "held" | "no_figure" | "other"
 
@@ -568,6 +568,8 @@ def _counting(record: EvidenceRecord) -> str:
         return "It is counted in full because it was accepted."
     if record.count_state == "rejected":
         return "It is rejected, so it is not counted."
+    if record.count_state == "needs_evidence":
+        return "It needs more evidence, so it is not counted."
     if record.count_state == "not_counted":
         why = _NOT_COUNTED_WHY.get(record.not_counted_reason or "", "it is in no total")
         return f"It is accepted but not counted: {why}."
