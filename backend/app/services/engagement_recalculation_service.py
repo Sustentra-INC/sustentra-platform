@@ -827,8 +827,12 @@ class EngagementRecalculationService:
                 reasons[record_key_of(r)] = "off_line"
             elif filing is not None and getattr(filing.slot_of.get(id(r)), "target", None) in no_figure:
                 reasons[record_key_of(r)] = "no_figure"
+            if r.canonical_type_id == REFRIGERANT and (gas := find_refrigerant(str(r.reviewed("refrigerant_type") or ""))) \
+                    is not None and gas.montreal:
+                reasons[record_key_of(r)] = "montreal_gas"  # a CFC or HCFC: reported outside Scope 1, never counted
         evidence_records = [
-            e if e.count_state != "in_full" or e.record_key in contributed
+            replace(e, count_state="in_full") if e.count_state == "not_accepted" and e.record_key in contributed
+            else e if e.count_state != "in_full" or e.record_key in contributed
             else replace(e, count_state="not_counted", not_counted_reason=reasons.get(e.record_key, "other"))
             for e in evidence_records]
         findings = run_checks(evidence_records, period, {k: dict(v) for k, v in (quality_resolutions or {}).items()})
@@ -2144,7 +2148,11 @@ class EngagementRecalculationService:
             amounts = tuple(_number(record.best(n)) for n in
                             ("refrigerant_added", "refrigerant_recovered", "equipment_capacity"))
             unit = record.unit_of("refrigerant_added")
-            counted_field = "refrigerant_added"
+            # The field the service type counts: a disposal has no refrigerant added (capacity and recovered count).
+            kind = service_type_of(record.best("service_type"))
+            wanted = {INSTALLATION: ("refrigerant_added", "equipment_capacity"),
+                      DISPOSAL: ("equipment_capacity", "refrigerant_recovered")}.get(kind, ("refrigerant_added",))
+            counted_field = next((n for n in wanted if n in record.fields), wanted[0])
         else:
             if record.canonical_type_id == MOBILE:
                 start = end = _date(record.best("transaction_date"))

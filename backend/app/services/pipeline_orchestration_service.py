@@ -28,8 +28,10 @@ from backend.app.services.document_parts import READ_IN_PART
 from backend.app.services.calculation_lines import SUMMARY_TYPES
 from backend.app.services.document_shape import (
     CONTRACT_MESSAGE,
+    INDEX_MESSAGE,
     NOT_EVIDENCE_MESSAGE,
     looks_like_a_contract,
+    looks_like_an_index,
     looks_like_a_note,
 )
 from backend.app.services.approved_evidence_service import ApprovedEvidenceService
@@ -602,6 +604,19 @@ class PipelineOrchestrationService:
                         warnings[:] = [w for w in warnings if w != halt_reason["message"]]
                     halt_reason = {"code": HALT_UNSUPPORTED, "message": CONTRACT_MESSAGE}
                     warnings.append(CONTRACT_MESSAGE)
+
+                # An evidence-pack index, table of contents or cover sheet lists other documents: it names their types
+                # and periods but states none of their values, so it is never a bill. It waits unassigned.
+                if (not type_pending and (canonical_type_id is None or canonical_type_id in LAYOUT_EXTRACTOR_TYPE_IDS)
+                        and looks_like_an_index(parser_output)):
+                    canonical_type_id = None
+                    canonical_type_source = "none"
+                    extraction_targets = []
+                    ai_routing = None
+                    if halt_reason is not None:
+                        warnings[:] = [w for w in warnings if w != halt_reason["message"]]
+                    halt_reason = {"code": HALT_UNSUPPORTED, "message": INDEX_MESSAGE}
+                    warnings.append(INDEX_MESSAGE)
 
                 if canonical_type_source in ("classifier", "content_check") and self._ai_routing.shadow:
                     # Shadow mode: Claude reads the document too, and may only disagree in a warning.
