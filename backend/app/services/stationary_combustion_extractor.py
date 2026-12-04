@@ -2873,6 +2873,13 @@ class StationaryCombustionExtractor:
 
     _METER_TOKEN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9#_/.\-]*$")
 
+    @staticmethod
+    def _id_shape(text: str) -> tuple[tuple[str, ...], tuple[int, ...]]:
+        """The letter runs (upper-cased) and digit-run lengths of an id: G-1 and G-2 share one, 55012 and 55013 too."""
+
+        return (tuple(r.upper() for r in re.findall(r"[A-Za-z]+", text)),
+                tuple(len(r) for r in re.findall(r"\d+", text)))
+
     def _starts_new_meter(self, row: Row, assigned: dict[int, Cell], columns: dict[str, int],
                           records: Sequence[UsageRecord]) -> bool:
         """Whether ``row``, right after a Total row, begins another meter of the table: its id cell looks like an id
@@ -2887,6 +2894,13 @@ class StationaryCombustionExtractor:
                 or _whole_month(text) or re.fullmatch(r"\d+\.\d+", text)
                 or not (re.search(r"[A-Za-z\-]", text) or len(text) >= 5)):
             return False
+        if not any(r.hint and self._id_shape(r.hint) == self._id_shape(text) for r in records):
+            return False  # an account, invoice or rate code: not the shape of the meters already read (G-1 -> G-2)
+        qty = assigned.get(columns["quantity"]) if "quantity" in columns else None
+        if qty is not None:
+            places = lambda t: len(t.strip().rsplit(".", 1)[1]) if re.search(r"\.\d", t) else 0  # noqa: E731
+            if "$" in qty.text or places(qty.text) > max((places(r.quantity.raw) for r in records), default=0):
+                return False  # an amount, or a figure finer than any usage read before
         key = re.sub(r"[\s\-_]", "", text).upper()
         if any(r.hint and re.sub(r"[\s\-_]", "", r.hint).upper() == key for r in records):
             return False

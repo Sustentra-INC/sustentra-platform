@@ -1692,3 +1692,34 @@ def test_two_gas_meters_with_subtotals_a_grand_total_and_an_annual_row_read_both
 def test_a_product_summary_after_a_total_is_not_read_again(targets: list[dict]) -> None:
     text = "Product\tDate\tGallons\nDiesel\t03/02/2025\t40\nTotal\t\t40\nDiesel\t\t40\n"
     assert _gas_quantities(text, targets) == [40]
+
+
+@pytest.mark.parametrize("text", [
+    # an account number and an amount under a Total (no date columns)
+    "Natural Gas Service\nMeter\tUsage (CCF)\tCharges\nG-1\t300\t250.00\nTotal\t300\t250.00\n4471009211\t412.10\t\n",
+    # an invoice row with dates
+    _METER_HEAD + "INV-20250131\t01/31/2025\t02/28/2025\t412.10\n",
+    # a rate-code row with the bill's dates
+    _METER_HEAD + "Rate-2B\t01/01/2025\t01/31/2025\t0.4521\n",
+], ids=["account-number", "invoice-row", "rate-code"])
+def test_an_account_invoice_or_rate_row_under_a_total_is_not_another_meter(targets: list[dict], text: str) -> None:
+    assert _gas_quantities(text, targets) == [300]
+
+
+def test_meters_of_the_same_shape_are_read_after_each_total(targets: list[dict]) -> None:
+    head = "Natural Gas Service\nMeter\tFrom\tTo\tUsage (CCF)\n"
+    two = head + "G-1\t01/01/2025\t01/31/2025\t300\nTotal\t\t\t300\nG-2\t01/01/2025\t01/31/2025\t120\nTotal\t\t\t120\n"
+    assert _gas_quantities(two, targets) == [300, 120]
+    other_bill = head + "G-1\t01/01/2025\t01/31/2025\t300\nTotal\t\t\t300\nG-9\t12/01/2024\t12/31/2024\t310\nTotal\t\t\t310\n"
+    assert _gas_quantities(other_bill, targets) == [300, 310]
+    three = (head + "G-1\t01/01/2025\t01/31/2025\t300\nSubtotal\t\t\t300\nG-2\t01/01/2025\t01/31/2025\t120\nSubtotal\t\t\t120\n"
+             "G-3\t01/01/2025\t01/31/2025\t80\nTotal\t\t\t80\nGrand Total\t\t\t500\nPrevious balance\t\t\t125.40\n")
+    assert _gas_quantities(three, targets) == [300, 120, 80]  # 500 CCF; the balance is not usage
+    five_digit = head + "55012\t01/01/2025\t01/31/2025\t300\nTotal\t\t\t300\n55013\t01/01/2025\t01/31/2025\t120\nTotal\t\t\t120\n"
+    assert _gas_quantities(five_digit, targets) == [300, 120]
+
+
+def test_a_label_line_between_meters_ends_the_table_rather_than_guessing(targets: list[dict]) -> None:
+    text = ("Natural Gas Service\nMeter\tFrom\tTo\tUsage (CCF)\nG-1\t01/01/2025\t01/31/2025\t300\nTotal\t\t\t300\n"
+            "Meter 2 - estimated\t\t\t\nG-2\t01/01/2025\t01/31/2025\t120\nTotal\t\t\t120\n")
+    assert _gas_quantities(text, targets) == [300]  # stops as before: a label is not an id
