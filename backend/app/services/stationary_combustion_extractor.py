@@ -2780,6 +2780,7 @@ class StationaryCombustionExtractor:
         run_log = self.RUN_LOG_WITHOUT_FUEL and any(
             _RUN_HOURS_RE.search(_norm(c.text).replace("_", " ")) for c in header_cells)
         records: list[UsageRecord] = []
+        after_total = False
         last_top = header_row.top
         header_texts = [_norm(c.text) for c in header_cells]
         current_page = header_row.page
@@ -2806,8 +2807,15 @@ class StationaryCombustionExtractor:
             first = _norm(row.cells[0].text)
             if any(first == w or first.startswith(w + " ") for w in _TOTAL_ROW_WORDS):
                 if first.split(" ")[0] in ("total", "totals", "subtotal"):
-                    continue  # a meter's own total (or the grand total): never a record here, and the next meter's lines follow
+                    after_total = True  # a meter's own total (or the grand total): never a record here
+                    continue
                 break
+            if after_total:
+                # Past a Total row, reading goes on only when this row starts a new meter. A balance, payment, rate,
+                # fee, history or summary line under a total is not usage.
+                if not self._starts_new_meter(row, assigned, columns, records):
+                    break
+                after_total = False
             if (run_log and any(first == w or first.startswith(w + " ") for w in _CARRIED_ROW_PHRASES)
                     and not any(parse_date(c.text) for c in row.cells)):
                 continue
@@ -2862,6 +2870,31 @@ class StationaryCombustionExtractor:
             self._row_dates(record, row, assigned, columns, header_row)
             records.append(record)
         return records
+
+    _METER_TOKEN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9#_/.\-]*$")
+
+    def _starts_new_meter(self, row: Row, assigned: dict[int, Cell], columns: dict[str, int],
+                          records: Sequence[UsageRecord]) -> bool:
+        """Whether ``row``, right after a Total row, begins another meter of the table: its id cell looks like an id
+        (one token with a digit and a letter or hyphen, or a long number; not a date, not a plain amount), is not one
+        already read, and, when the table has date columns, the row's dates read."""
+
+        cell = assigned.get(columns["id"]) if "id" in columns else None
+        if cell is None:
+            return False
+        text = cell.text.strip()
+        if (not self._METER_TOKEN.match(text) or not re.search(r"\d", text) or parse_date(text) is not None
+                or _whole_month(text) or re.fullmatch(r"\d+\.\d+", text)
+                or not (re.search(r"[A-Za-z\-]", text) or len(text) >= 5)):
+            return False
+        key = re.sub(r"[\s\-_]", "", text).upper()
+        if any(r.hint and re.sub(r"[\s\-_]", "", r.hint).upper() == key for r in records):
+            return False
+        dated = [columns[k] for k in ("range", "start", "end", "date") if k in columns]
+        if dated and not any((c := assigned.get(i)) is not None and (parse_date(c.text) or _whole_month(c.text))
+                             for i in dated):
+            return False
+        return True
 
     def _product_column(self, rows: Sequence[Row], header_row: Row, columns: dict[str, int]) -> dict[str, int]:
         """A "Description" column is the product column unless a column headed by the fuel itself ("Fuel Type")
