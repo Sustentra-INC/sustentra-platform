@@ -1645,3 +1645,81 @@ def test_a_meter_read_date_or_meter_reading_column_is_never_the_id(targets: list
         found = _id_kind_run(targets, header, "01/31/2025", "02/05/2025")
         assert all("record_id_kind" not in c["source_reference"] for c in found), header
         assert all(":01/31/2025" not in str(c.get("record_key")) for c in found), header
+
+
+def test_gas_meters_each_with_a_total_row_are_all_read_and_the_grand_total_is_not_added(targets: list[dict]) -> None:
+    text = ("Fuel: Natural Gas\nService Period\t03/01/2024 to 03/31/2024\nMeter ID\tUsage\tUnit\nM-1\t300\tCCF\n"
+            "Total\t300\tCCF\nM-2\t120\tCCF\nTotal\t120\tCCF\nM-3\t80\tCCF\nTotal\t80\tCCF\nGrand Total\t500\tCCF\n")
+    found = [c for c in StationaryCombustionExtractor().extract(_text_output(text), targets, "EV-1").candidates
+             if c["field_name"] == "activity_quantity"]
+    assert [(c["source_reference"]["record_key"].split(":")[1], c["normalized_value"]) for c in found] == [
+        ("M-1", 300), ("M-2", 120), ("M-3", 80)]  # 500 CCF in all, not 1,000
+
+
+# --- under a Total row, reading goes on only for another meter: balances, fees, rates, history are not usage ---------
+_METER_HEAD = "Natural Gas Service\nMeter\tFrom\tTo\tUsage (CCF)\nG-1\t01/01/2025\t01/31/2025\t300\nTotal\t\t\t300\n"
+
+
+def _gas_quantities(text: str, targets: list[dict]) -> list[float]:
+    found = StationaryCombustionExtractor().extract(_text_output(text), targets, "EV-1").candidates
+    return [c["normalized_value"] for c in found if c["field_name"] == "activity_quantity"]
+
+
+@pytest.mark.parametrize("tail", [
+    "Previous balance\t\t\t125.40\nPayment received\t\t\t-125.40\n",
+    "Jan 2024\t\t\t280\nFeb 2024\t\t\t260\nMar 2024\t\t\t240\n",
+    "Late fee\t\t\t15\n",
+    "Distribution charge\t\t\t0.4521\nGas supply charge\t\t\t0.6120\n",
+    "12-month history\t\t\t\n12/2024\t\t\t310\n11/2024\t\t\t290\n",
+    "G-1\t12/01/2024\t12/31/2024\t310\n",  # the same meter again: a prior period, not another meter
+], ids=["balance-payment", "unlabelled-history", "late-fee", "rates", "history-heading", "same-meter-again"])
+def test_rows_under_a_total_that_are_not_a_new_meter_are_not_usage(targets: list[dict], tail: str) -> None:
+    assert _gas_quantities(_METER_HEAD + tail, targets) == [300]
+
+
+def test_a_total_amount_due_line_and_a_fee_under_it_are_not_usage(targets: list[dict]) -> None:
+    text = ("Natural Gas Service\nMeter\tFrom\tTo\tUsage (CCF)\nG-1\t01/01/2025\t01/31/2025\t300\n"
+            "Total amount due\t\t\t$412.10\nLate fee\t\t\t15\n")
+    assert _gas_quantities(text, targets) == [300]
+
+
+def test_two_gas_meters_with_subtotals_a_grand_total_and_an_annual_row_read_both_meters(targets: list[dict]) -> None:
+    text = ("Natural Gas Service\nMeter\tFrom\tTo\tUsage (CCF)\nG-1\t01/01/2025\t01/31/2025\t300\nSubtotal\t\t\t300\n"
+            "G-2\t01/01/2025\t01/31/2025\t120\nSubtotal\t\t\t120\nGrand Total\t\t\t420\nAnnual\t\t\t5000\n")
+    assert _gas_quantities(text, targets) == [300, 120]  # 420 CCF, not 840 and not 5,420
+
+
+def test_a_product_summary_after_a_total_is_not_read_again(targets: list[dict]) -> None:
+    text = "Product\tDate\tGallons\nDiesel\t03/02/2025\t40\nTotal\t\t40\nDiesel\t\t40\n"
+    assert _gas_quantities(text, targets) == [40]
+
+
+@pytest.mark.parametrize("text", [
+    # an account number and an amount under a Total (no date columns)
+    "Natural Gas Service\nMeter\tUsage (CCF)\tCharges\nG-1\t300\t250.00\nTotal\t300\t250.00\n4471009211\t412.10\t\n",
+    # an invoice row with dates
+    _METER_HEAD + "INV-20250131\t01/31/2025\t02/28/2025\t412.10\n",
+    # a rate-code row with the bill's dates
+    _METER_HEAD + "Rate-2B\t01/01/2025\t01/31/2025\t0.4521\n",
+], ids=["account-number", "invoice-row", "rate-code"])
+def test_an_account_invoice_or_rate_row_under_a_total_is_not_another_meter(targets: list[dict], text: str) -> None:
+    assert _gas_quantities(text, targets) == [300]
+
+
+def test_meters_of_the_same_shape_are_read_after_each_total(targets: list[dict]) -> None:
+    head = "Natural Gas Service\nMeter\tFrom\tTo\tUsage (CCF)\n"
+    two = head + "G-1\t01/01/2025\t01/31/2025\t300\nTotal\t\t\t300\nG-2\t01/01/2025\t01/31/2025\t120\nTotal\t\t\t120\n"
+    assert _gas_quantities(two, targets) == [300, 120]
+    other_bill = head + "G-1\t01/01/2025\t01/31/2025\t300\nTotal\t\t\t300\nG-9\t12/01/2024\t12/31/2024\t310\nTotal\t\t\t310\n"
+    assert _gas_quantities(other_bill, targets) == [300, 310]
+    three = (head + "G-1\t01/01/2025\t01/31/2025\t300\nSubtotal\t\t\t300\nG-2\t01/01/2025\t01/31/2025\t120\nSubtotal\t\t\t120\n"
+             "G-3\t01/01/2025\t01/31/2025\t80\nTotal\t\t\t80\nGrand Total\t\t\t500\nPrevious balance\t\t\t125.40\n")
+    assert _gas_quantities(three, targets) == [300, 120, 80]  # 500 CCF; the balance is not usage
+    five_digit = head + "55012\t01/01/2025\t01/31/2025\t300\nTotal\t\t\t300\n55013\t01/01/2025\t01/31/2025\t120\nTotal\t\t\t120\n"
+    assert _gas_quantities(five_digit, targets) == [300, 120]
+
+
+def test_a_label_line_between_meters_ends_the_table_rather_than_guessing(targets: list[dict]) -> None:
+    text = ("Natural Gas Service\nMeter\tFrom\tTo\tUsage (CCF)\nG-1\t01/01/2025\t01/31/2025\t300\nTotal\t\t\t300\n"
+            "Meter 2 - estimated\t\t\t\nG-2\t01/01/2025\t01/31/2025\t120\nTotal\t\t\t120\n")
+    assert _gas_quantities(text, targets) == [300]  # stops as before: a label is not an id
