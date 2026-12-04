@@ -19,7 +19,7 @@ from typing import Any, Iterable
 
 from backend.app.domain import fuel_units
 from backend.app.reference.emission_factor_loader import EmissionFactorReference
-from backend.app.services.facility_identifiers import clean_account, match_by_identifier, matches_sentence
+from backend.app.services.facility_identifiers import clean_account, chosen_sentence, match_by_identifier, matches_sentence, name_matches_sentence
 
 STATIONARY = "CT-S1-FUELQTY"
 MOBILE = "CT-S1-MOBFUEL"
@@ -335,7 +335,7 @@ def place_on_facility(facilities: list[dict[str, Any]], decisions: dict[str, dic
         for facility in facilities:
             if facility.get("facilityId") == chosen:
                 return FacilityPlacement(facility, "Chosen by the reviewer", by="reviewer",
-                                         reason=f"Chosen by the reviewer: {facility.get('name')}")
+                                         reason=chosen_sentence(facility.get("name")))
     name, address = record.for_placement("facility_name"), record.for_placement("service_address")
     found, ambiguous = match_facility_state(name, address, facilities, company)
     if found is not None:
@@ -343,7 +343,7 @@ def place_on_facility(facilities: list[dict[str, Any]], decisions: dict[str, dic
         return FacilityPlacement(
             found, "Facility name in Setup" if by_name else "Service address in Setup",
             by="facility_name" if by_name else "service_address",
-            reason=f"{'Facility name' if by_name else 'Service address'} matches {found.get('name')}")
+            reason=name_matches_sentence("Facility name" if by_name else "Service address", found.get("name")))
     if ambiguous:
         return FacilityPlacement()
     account = record.for_placement("account_number")  # a bill saved before the label was dropped still matches

@@ -112,4 +112,40 @@ def test_the_calculation_still_uses_the_same_placement() -> None:
     record = loaded.docs[0].records[0]
     found = cl.facility_match(loaded.facilities, {}, "D1", record, DEFAULT_COMPANY)
     assert found is not None and found[0]["facilityId"] == "fac-tac"
-    assert cl.facility_placement(loaded.facilities, {}, "D1", record, DEFAULT_COMPANY).facility is found[0]
+    from backend.app.services.reviewed_evidence import place_on_facility
+
+    carried = place_on_facility(loaded.facilities, {}, "D1", record, DEFAULT_COMPANY)
+    assert carried.facility is found[0] and carried.by == "account_number"
+
+
+def test_a_document_moved_by_hand_to_another_facility_is_the_reviewers_choice() -> None:
+    from backend.app.services.evidence_tree_service import DocState, EvidenceTreeService
+
+    doc = DocState(document={}, document_id="D1", canonical_type_id=None, extracted_at=None, records=[])
+    doc.facility_ids = ["fac-tac"]
+    doc.facility_basis = [{"by": "account_number", "reason": "Account number matches Tacoma Plant", "confirmed": False}]
+    slot = cl.Slot(target="x", records={0})
+    basis = EvidenceTreeService._basis
+    assert basis(doc, slot, "fac-tac", "Tacoma Plant")["by"] == "account_number"  # still where the number put it
+    assert basis(doc, slot, "fac-kent", "Kent Cannery") == {
+        "by": "reviewer", "reason": "Moved by the reviewer to Kent Cannery", "confirmed": True}
+    assert basis(doc, slot, None, None) is None
+
+
+def test_candidates_without_a_facility_id_are_not_offered() -> None:
+    nameless = [{"name": "Spokane North", "accountNumbers": ["7700-1234"]},
+                {"facilityId": "fac-sps", "name": "Spokane South", "accountNumbers": ["7700 1234"]}]
+    store = _store({"records": [{"account_number": ["7700-1234", "rule"]}]})
+    engagement = {**_engagement(facilities=nameless), "client_name": DEFAULT_COMPANY}
+    tree = _tree_service(store).tree(engagement, _own, {})
+    rows = _rows(tree)
+    assert rows and all(r["facility_candidates"] == [{"facility_id": "fac-sps", "facility_name": "Spokane South"}]
+                        for r in rows)
+
+
+def test_a_sentence_never_says_none_for_a_missing_name() -> None:
+    from backend.app.services.facility_identifiers import chosen_sentence, name_matches_sentence
+
+    assert chosen_sentence(None) == "Chosen by the reviewer: a facility"
+    assert chosen_sentence("  Kent \n Cannery ") == "Chosen by the reviewer: Kent Cannery"
+    assert name_matches_sentence("Facility name", "") == "Facility name matches a facility"

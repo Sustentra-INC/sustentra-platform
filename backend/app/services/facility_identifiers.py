@@ -228,4 +228,20 @@ def matches_sentence(kind: str | None, facility_name: Any) -> str:
     """Why a bill is suggested on a facility, for the reviewer: "Account number matches Tacoma Plant"."""
 
     label = "Meter" if kind == METER else "Account"
-    return f"{label} number matches {' '.join(str(facility_name or 'a facility').split())}"
+    return f"{label} number matches {_shown(facility_name)}"
+
+
+def _shown(name: Any) -> str:
+    return " ".join(str(name or "").split()) or "a facility"
+
+
+def name_matches_sentence(what: str, facility_name: Any) -> str:
+    """"Facility name matches Tacoma Plant" / "Service address matches Tacoma Plant"."""
+
+    return f"{what} matches {_shown(facility_name)}"
+
+
+def chosen_sentence(facility_name: Any) -> str:
+    """"Chosen by the reviewer: Tacoma Plant", never "...: None"."""
+
+    return f"Chosen by the reviewer: {_shown(facility_name)}"
