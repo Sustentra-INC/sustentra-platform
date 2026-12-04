@@ -201,3 +201,96 @@ def test_statement_letterhead_address_is_not_a_fuelling_location(targets: list[d
 def test_quantities_never_change(targets: list[dict]) -> None:
     rec = read(targets, _text(STATEMENT_A))
     assert [round(r["activity_quantity"]["normalized_value"], 3) for r in rec.values()] == [42.31, 15.88, 10.0]
+
+
+# --- review fixes ----------------------------------------------------------------------------
+@pytest.mark.parametrize(
+    "line",
+    ["Equipment: Forklift fleet FL-1 to FL-6", "FLEET CO", "Merchant ID: 000123456", "Store ID", "Transaction ID 9981",
+     "Cashier: Pat OK", "Approval OK", "Paid IN Full", "Fuel Stop ON"],
+)
+def test_receipt_line_that_is_not_an_address_is_not_a_location(targets: list[dict], line: str) -> None:
+    rec = read(targets, _text(f"CORNER GAS\n{line}\nDate: 03/02/2024\nProduct: Unleaded Regular\n"
+                              "12.457 G @ $3.459/G\nOdometer 128455\n"))
+    assert values(rec[None])["fueling_location"] is None
+
+
+@pytest.mark.parametrize("line", ["1201 Main St", "1201 MAIN ST", "55 Elm Rd, Utica NY", "Akron, OH 44301"])
+def test_real_address_lines_are_a_location(targets: list[dict], line: str) -> None:
+    rec = read(targets, _text(f"CORNER GAS\n{line}\nDate: 03/02/2024\nProduct: Unleaded Regular\n"
+                              "12.457 G @ $3.459/G\nOdometer 128455\n"))
+    assert values(rec[None])["fueling_location"] == line
+
+
+def test_mf05_golden_has_no_fuelling_location() -> None:
+    from backend.tests.golden_s1 import stationary_combustion_golden as golden
+
+    root = golden.suite_root("mobile_combustion")
+    expected = __import__("json").loads((root / "expected" / "MF-05.expected.json").read_text())
+    items = golden._process(root, expected, expected.get("reviewer_override"))["extraction_result"]["items"]
+    assert all(i["normalized_value"] is None for i in items if i["field_name"] == "fueling_location")
+
+
+def test_one_transaction_statement_does_not_take_the_letterhead_as_location(targets: list[dict]) -> None:
+    rec = read(targets, _text(
+        "Harbor Fleet Cards\n500 Market Street, Cleveland OH 44101\nAccount Number: HF-1\n"
+        "Date\tCard\tUnit #\tProduct\tGallons\n03/02/2024\t7083051234567890\tT-1\tDiesel\t10\n"))
+    assert all(values(r)["fueling_location"] is None for r in rec.values())
+
+
+@pytest.mark.parametrize(
+    ("text", "fuel", "blend"),
+    [("B-20 Biodiesel", "diesel", 20), ("BD20 Biodiesel", "diesel", 20), ("Unleaded E-85", "gasoline", 85),
+     ("Diesel Bay B-12", "diesel", None), ("Diesel pump B12", "diesel", None)],
+)
+def test_fuel_type_is_what_it_was_before_blend_reading(text: str, fuel: str, blend: int | None) -> None:
+    # the type is read from the plain text exactly as before the blend work
+    from backend.app.services import mobile_combustion_extractor as m
+
+    core = m._normalize_core(text)
+    assert core is not None
+    assert normalize_mobile_fuel(text) is not None
+    assert normalize_mobile_fuel(text)[0] == core[0]  # type: ignore[index]
+    assert core[0] in ("diesel", "gasoline", "biodiesel", "e85")
+    assert normalize_mobile_fuel(text)[1] == blend  # type: ignore[index]
+
+
+def test_bare_bd20_is_not_a_fuel_line() -> None:
+    assert normalize_mobile_fuel("BD20") is None
+
+
+def test_txn_date_is_not_the_transaction_id(targets: list[dict]) -> None:
+    rec = read(targets, _text(
+        "Fleet Fuel Card Statement\nTxn Date\tTxn ID\tUnit #\tProduct\tGallons\n"
+        "03/04/2024\tT-77\tV-1\tDiesel\t10\n03/05/2024\tT-78\tV-2\tDiesel\t11\n"))
+    assert values(rec[1])["transaction_id"] == "T-77"
+    rec = read(targets, _text(
+        "Fleet Fuel Card Statement\nInvoice Date\tUnit #\tProduct\tGallons\n"
+        "03/04/2024\tV-1\tDiesel\t10\n03/05/2024\tV-2\tDiesel\t11\n"))
+    assert all(values(r)["transaction_id"] is None for r in rec.values())
+
+
+@pytest.mark.parametrize("value", ["R-4111111111111111", "4111111111111111/1225", "4111 1111 1111 1111"])
+def test_card_number_is_never_a_transaction_id_and_is_masked(targets: list[dict], value: str) -> None:
+    text = ("Fleet Fuel Card Statement\nRef #\tUnit #\tProduct\tGallons\n"
+            f"{value}\tV-1\tDiesel\t10\nR-9\tV-2\tDiesel\t11\n")
+    outcome = MobileCombustionExtractor().extract(_text(text), targets, "EV")
+    for c in outcome.candidates:
+        blob = repr((c["raw_value"], c["normalized_value"], c["display_label"], c["source_reference"]))
+        assert "4111111111111111" not in blob and "4111 1111 1111 1111" not in blob
+    first = {c["field_name"]: c for c in outcome.candidates if c["record_index"] == 1}
+    assert first["transaction_id"]["normalized_value"] is None
+    receipt = MobileCombustionExtractor().extract(_text(
+        f"CORNER GAS\nTxn ID: {value}\nVehicle: T-5\nDate: 03/02/2024\nProduct: Diesel\n12.457 G @ $3.459/G\n"),
+        targets, "EV")
+    for c in receipt.candidates:
+        assert "4111111111111111" not in repr((c["raw_value"], c["normalized_value"], c["source_reference"]))
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["1020% biodiesel", "Gasoline 10% ethanol free", "Gasoline ethanol-free", "No ethanol unleaded", "E0 unleaded",
+     "Diesel pump B12", "Bay B-12 diesel", "B6-B20 diesel", "B2B diesel", "10-B12 diesel"],
+)
+def test_blend_false_positives(text: str) -> None:
+    assert parse_biofuel_blend(text) is None

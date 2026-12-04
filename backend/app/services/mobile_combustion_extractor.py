@@ -186,7 +186,7 @@ EXTRA_COLUMNS: dict[str, tuple[str, ...]] = {
                  "merchant address", "station city", "station location", "station address", "city", "city/state",
                  "city, st", "location", "address", "state"),
     "transaction": ("transaction #", "trans #", "transaction id", "trans id", "transaction no", "transaction number",
-                    "trans no", "trans ref", "txn", "txn #", "txn id", "txn no", "receipt #", "receipt no",
+                    "trans no", "trans ref", "txn #", "txn id", "txn no", "receipt #", "receipt no",
                     "invoice", "invoice #", "ticket #", "ticket no", "ref #", "ref no", "reference",
                     "reference no", "reference number", "auth code", "authorization code", "approval code",
                     "slip #", "slip no", "sale #", "sale no"),
@@ -210,11 +210,13 @@ _RECEIPT_QTY_RE = re.compile(
 )
 
 
+_NOT_A_FUEL_CODE = re.compile(r"\b(?:bay|pump|lane|gate|stall|dock|door|bus|route|rte|hwy|room|suite|ste|apt|bldg|building)\s*#?$")
 _CODE_RE = re.compile(r"\b(?:bd|b|e)-(\d{1,3})\b|\bbd(\d{1,3})\b")
-_PCT = r"(\d{1,3}(?:\.\d+)?)\s*(?:%|percent|pct)"
+_PCT = r"(?<![\d.])(\d{1,3}(?:\.\d+)?)\s*(?:%|percent|pct)"
 _BIODIESEL_PCT_RE = (re.compile(_PCT + r"\s*(?:bio ?diesel|biodiesel|bio\b)"),
                      re.compile(r"bio ?diesel(?: blend)?\s*[:@(-]?\s*" + _PCT))
-_ETHANOL_PCT_RE = (re.compile(_PCT + r"\s*(?:ethanol|etoh)"), re.compile(r"ethanol(?: blend)?\s*[:@(-]?\s*" + _PCT))
+_ETHANOL_PCT_RE = (re.compile(_PCT + r"\s*(?:ethanol|etoh)(?![\s-]*free)"),
+                    re.compile(r"ethanol(?: blend)?\s*[:@(-]?\s*" + _PCT))
 
 
 def _spaced_codes(low: str) -> str:
@@ -247,7 +249,13 @@ def parse_biofuel_blend(text: str, fuel: str | None = None) -> dict[str, Any] | 
     for regex in _ETHANOL_PCT_RE:
         if found := regex.search(low):
             candidates.append(("ethanol", _num(found.group(1))))
-    for letter, digits in _BLEND_RE.findall(low):
+    if re.search(r"ethanol[- ]free|\bno ethanol|non[- ]ethanol", low):
+        candidates = [c for c in candidates if c[0] != "ethanol"]
+    for found in _BLEND_RE.finditer(low):
+        letter, digits = found.group(1), found.group(2)
+        before, after = low[:found.start()], low[found.end():]
+        if _NOT_A_FUEL_CODE.search(before) or re.match(r"-\s*[be]?\d", after) or re.search(r"[\d.]-$", before):
+            continue  # "Bay B12", "Pump B-12", a range "B6-B20" or "10-B12" is not a blend
         if letter == "b" and (re.search(r"diesel|ulsd|\bdsl\b|\bbio", low) or re.fullmatch(r"b\d{1,3}", low)):
             candidates.append(("biodiesel", int(digits)))
         elif letter == "e" and (re.search(_GRADE_CONTEXT, low) or re.fullmatch(r"e\d{1,3}", low)):
@@ -272,8 +280,8 @@ def normalize_mobile_fuel(text: str) -> tuple[str, int | float | None, str] | No
     if hit is None:
         return None
     blend = parse_biofuel_blend(text, hit[0])
-    if blend is None:
-        return hit
+    if blend is None:  # only a bare "biodiesel" / "B100" keeps the blend the core read; a guarded code is no blend
+        return hit if hit[1] == 100 else (hit[0], None, hit[2])
     return hit[0], blend["blend_pct"], hit[2]
 
 
@@ -287,7 +295,7 @@ def _normalize_core(text: str) -> tuple[str, int | None, str] | None:
 
     if NON_FUEL_PATTERNS.search(str(text)):
         return None
-    low = _spaced_codes(_norm(str(text)))
+    low = _norm(str(text))
     # A stated biodiesel blend below B100 is diesel with a blend share, even when the
     # product says "biodiesel" ("B20 Biodiesel").
     for letter, digits in _BLEND_RE.findall(low):
@@ -322,7 +330,28 @@ def mask_card_numbers(text: Any) -> Any:
 
     if not isinstance(text, str):
         return text
-    return _PAN_RE.sub(lambda m: "****" + _last4(m), text)
+    text = _PAN_RE.sub(lambda m: "****" + _last4(m), text)
+    # a Luhn-valid 13-19 digit run is a card whatever sits next to it ("R-4111111111111111", "4111111111111111/1225")
+    return _DIGIT_RUN.sub(lambda m: "****" + m.group(0)[-4:] if _luhn(m.group(0)) else m.group(0), text)
+
+
+_DIGIT_RUN = re.compile(r"(?<!\d)\d{13,19}(?!\d)")
+
+
+def _luhn(digits: str) -> bool:
+    total = 0
+    for position, char in enumerate(reversed(digits)):
+        n = int(char)
+        if position % 2:
+            n = n * 2 - 9 if n > 4 else n * 2
+        total += n
+    return total % 10 == 0
+
+
+def has_card_number(text: str) -> bool:
+    """True when the text holds a card-number shape or a Luhn-valid 13-19 digit run."""
+
+    return bool(_PAN_RE.search(text)) or any(_luhn(m.group(0)) for m in _DIGIT_RUN.finditer(text))
 
 
 def _last4(match: re.Match[str]) -> str:
@@ -427,10 +456,15 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
                 "jet fuel) is named in the document, so it is not mobile-combustion evidence.",
             })
 
+        issuer = self._issuer(rows)
+        # a single pump receipt's own address; never a statement's (the letterhead is the issuer's, and a card or
+        # location column means a statement)
+        single_receipt = len(records) <= 1 and issuer is None and not any(
+            "card" in r.extra or "location" in r.extra for r in records)
         document = {
             "merchant_or_supplier": self._merchant(rows),
             "fueling_location": (self._find_labeled(rows, LOCATION_LABELS, accept=lambda v: len(v) > 2)
-                                 or (self._receipt_location(rows) if len(records) <= 1 else None)),
+                                 or (self._receipt_location(rows) if single_receipt else None)),
             "blend": self._find_labeled(rows, BLEND_LABELS, accept=lambda v: self._blend_text(v) is not None),
             "vehicle_or_equipment_id": (
                 self._find_labeled(rows, VEHICLE_LABELS, accept=lambda v: bool(re.search(r"\d", v)),
@@ -444,7 +478,7 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
                                                  accept_bare=self._looks_like_id),
             "statement_date": self._statement_date(rows),
             # A card statement: the issuer on the letterhead and the account printed on it
-            "issuer": self._issuer(rows),
+            "issuer": issuer,
             "statement_account": self._statement_account(rows),
         }
         doc_date = self._find_labeled(rows, DATE_LABELS, accept=lambda v: parse_date(v) is not None)
@@ -532,6 +566,9 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
             located = document["statement_account"]
         if located is None:
             located = document.get(field_id)
+        if field_id == "transaction_id" and located is not None and (
+                parse_date(located.raw) is not None or has_card_number(located.raw)):
+            return self._missing(target, *args)  # a date or a card is not a transaction id
         masked: list[str] = []
         if located is not None and field_id == "card_number":
             card = masked_card(located.raw)  # always "****" and the card's own last four digits
@@ -603,11 +640,14 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
                                                     "bio": blend["bio"]}
         return candidate
 
-    _ADDRESS_LINE = re.compile(
-        r"(?:\b\d{1,6}\s+[A-Za-z0-9 .'-]{2,40}\s(?:st|street|rd|road|ave|avenue|blvd|boulevard|dr|drive|ln|lane|"
-        r"hwy|highway|pkwy|parkway|way|pike|route|rte)\b\.?|\b[A-Z][A-Za-z .'-]{2,30},?\s+"
+    _STREET_LINE = re.compile(
+        r"\b\d{1,6}\s+(?:[A-Za-z0-9.'-]+\s+){1,4}(?:st|street|rd|road|ave|avenue|blvd|boulevard|dr|drive|ln|lane|"
+        r"hwy|highway|pkwy|parkway|ct|court|pl|place)\b\.?(?!\w)|\b\d{1,6}\s+(?:route|rte|hwy|highway)\s+\d{1,3}\b",
+        re.IGNORECASE)
+    _CITY_STATE_ZIP = re.compile(
+        r"\b[A-Z][A-Za-z.'-]+(?: [A-Za-z.'-]+){0,3},\s*"
         r"(?:A[LKZR]|C[AOT]|D[EC]|FL|GA|HI|I[ADLN]|K[SY]|LA|M[ADEINOST]|N[CDEHJMVY]|O[HKR]|P[AR]|RI|S[CD]|"
-        r"T[NX]|UT|V[AT]|W[AIVY]|ON|QC|BC|AB|MB|NS|NB)\b(?:\s+\d{5}(?:-\d{4})?|\s+[A-Z]\d[A-Z] ?\d[A-Z]\d)?)")
+        r"T[NX]|UT|V[AT]|W[AIVY]|ON|QC|BC|AB|MB|NS|NB)\s+(?:\d{5}(?:-\d{4})?|[A-Z]\d[A-Z] ?\d[A-Z]\d)\b")
 
     def _receipt_location(self, rows: Sequence[Row]) -> Located | None:
         """Where a single pump receipt was printed: its street or "City, ST" line, from the top of the first page.
@@ -617,9 +657,11 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
             if len(row.cells) != 1 or (row.page or 1) != 1:
                 continue
             text = row.cells[0].text.strip()
-            if len(text) > 90 or _PAN_RE.search(text) or parse_date(text) is not None or "@" in text:
-                continue
-            if self._ADDRESS_LINE.search(text):
+            if (len(text) > 90 or has_card_number(text) or parse_date(text) is not None or "@" in text
+                    or "$" in text or re.match(r"[A-Za-z #/]{2,25}:", text)
+                    or re.search(r"\b(?:id|co)$", text, re.IGNORECASE)):
+                continue  # a "Label: value" line, a company or an id is not an address
+            if self._STREET_LINE.search(text) or self._CITY_STATE_ZIP.search(text):
                 return Located(text, [row.cells[0]], row, CONF_DOCUMENT_SCAN, context=text)
         return None
 
