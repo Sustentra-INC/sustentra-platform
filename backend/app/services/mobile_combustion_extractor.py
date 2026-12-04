@@ -457,10 +457,12 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
             })
 
         issuer = self._issuer(rows)
-        # a single pump receipt's own address; never a statement's (the letterhead is the issuer's, and a card or
-        # location column means a statement)
-        single_receipt = len(records) <= 1 and issuer is None and not any(
-            "card" in r.extra or "location" in r.extra for r in records)
+        # a single pump receipt's own address; never a statement's (a card or location column, or the word
+        # "statement" / "account summary", means a statement: its letterhead is the issuer's)
+        single_receipt = len(records) <= 1 and not any(
+            "card" in r.extra or "location" in r.extra for r in records) and not any(
+            re.search(r"\bstatement\b|account summary", cell.text, re.IGNORECASE)
+            for row in rows for cell in row.cells)
         document = {
             "merchant_or_supplier": self._merchant(rows),
             "fueling_location": (self._find_labeled(rows, LOCATION_LABELS, accept=lambda v: len(v) > 2)
@@ -640,14 +642,21 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
                                                     "bio": blend["bio"]}
         return candidate
 
+    _STATES = (r"(?:A[LKZR]|C[AOT]|D[EC]|FL|GA|HI|I[ADLN]|K[SY]|LA|M[ADEINOST]|N[CDEHJMVY]|O[HKR]|P[AR]|RI|S[CD]|"
+               r"T[NX]|UT|V[AT]|W[AIVY]|ON|QC|BC|AB|MB|NS|NB)")
+    # a street name never holds a fuel, pump or quantity word ("12 Gallons Diesel Dr", "Pump 4 Self Serve Ln")
+    _NAME_WORD = (r"(?:(?!(?:gal|gals|gallons?|litres?|liters?|diesel|unleaded|regular|premium|pump|self|serve|"
+                  r"fuel|total|unit|product|sale|price|ppg|amount|qty)\b)[A-Za-z0-9.'-]+\s+)")
     _STREET_LINE = re.compile(
-        r"\b\d{1,6}\s+(?:[A-Za-z0-9.'-]+\s+){1,4}(?:st|street|rd|road|ave|avenue|blvd|boulevard|dr|drive|ln|lane|"
-        r"hwy|highway|pkwy|parkway|ct|court|pl|place)\b\.?(?!\w)|\b\d{1,6}\s+(?:route|rte|hwy|highway)\s+\d{1,3}\b",
+        r"\b\d{1,6}\s+" + _NAME_WORD + r"{1,4}(?:st|street|rd|road|ave|avenue|blvd|boulevard|dr|drive|ln|lane|"
+        r"pkwy|parkway|ct|court|pl|place)\b\.?(?!\w)"
+        r"|\b\d{1,6}\s+" + _NAME_WORD + r"{0,3}(?:route|rte|hwy|highway)\s+\d{1,3}\b"
+        r"|^(?:route|rte|hwy|highway)\s+\d{1,3}(?:,\s*[A-Z][A-Za-z .'-]+\s+" + _STATES + r")?$",
         re.IGNORECASE)
     _CITY_STATE_ZIP = re.compile(
-        r"\b[A-Z][A-Za-z.'-]+(?: [A-Za-z.'-]+){0,3},\s*"
-        r"(?:A[LKZR]|C[AOT]|D[EC]|FL|GA|HI|I[ADLN]|K[SY]|LA|M[ADEINOST]|N[CDEHJMVY]|O[HKR]|P[AR]|RI|S[CD]|"
-        r"T[NX]|UT|V[AT]|W[AIVY]|ON|QC|BC|AB|MB|NS|NB)\s+(?:\d{5}(?:-\d{4})?|[A-Z]\d[A-Z] ?\d[A-Z]\d)\b")
+        r"\b[A-Z][A-Za-z.'-]+(?: [A-Za-z.'-]+){0,3},\s*" + _STATES + r"\s+(?:\d{5}(?:-\d{4})?|[A-Z]\d[A-Z] ?\d[A-Z]\d)\b")
+    # directly under a street line: "Plattsburgh NY" / "Plattsburgh, NY"
+    _CITY_STATE = re.compile(r"[A-Z][A-Za-z.'-]+(?: [A-Za-z.'-]+){0,3},?\s+" + _STATES + r"$")
 
     def _receipt_location(self, rows: Sequence[Row]) -> Located | None:
         """Where a single pump receipt was printed: its street or "City, ST" line, from the top of the first page.
@@ -662,6 +671,14 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
                     or re.search(r"\b(?:id|co)$", text, re.IGNORECASE)):
                 continue  # a "Label: value" line, a company or an id is not an address
             if self._STREET_LINE.search(text) or self._CITY_STATE_ZIP.search(text):
+                following = rows[row.index + 1] if row.index + 1 < len(rows) else None
+                if (following is not None and len(following.cells) == 1 and following.page == row.page
+                        and self._STREET_LINE.search(text) and not self._CITY_STATE_ZIP.search(text)
+                        and not re.search(rf"{self._STATES}$", text)
+                        and self._CITY_STATE.fullmatch(following.cells[0].text.strip())):
+                    place = following.cells[0]
+                    return Located(f"{text}, {place.text.strip()}", [row.cells[0], place], row, CONF_DOCUMENT_SCAN,
+                                   context=f"{text} {place.text.strip()}")
                 return Located(text, [row.cells[0]], row, CONF_DOCUMENT_SCAN, context=text)
         return None
 

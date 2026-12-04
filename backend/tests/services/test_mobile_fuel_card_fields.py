@@ -294,3 +294,33 @@ def test_card_number_is_never_a_transaction_id_and_is_masked(targets: list[dict]
 )
 def test_blend_false_positives(text: str) -> None:
     assert parse_biofuel_blend(text) is None
+
+
+# --- round 3: highway and rural addresses, statements ---------------------------------------------
+def _receipt(line: str, after: str = "") -> str:
+    return (f"CORNER GAS\n{line}\n{after}Date: 03/02/2024\nProduct: Unleaded Regular\n"
+            "12.457 G @ $3.459/G\nOdometer 128455\n")
+
+
+@pytest.mark.parametrize(
+    ("line", "after", "expected"),
+    [("1201 State Rte 9, Plattsburgh NY", "", "1201 State Rte 9, Plattsburgh NY"),
+     ("Hwy 17, Mattawa ON", "", "Hwy 17, Mattawa ON"),
+     ("1201 Main St", "Plattsburgh, NY\n", "1201 Main St, Plattsburgh, NY"),
+     ("1201 Main St", "Plattsburgh NY\n", "1201 Main St, Plattsburgh NY"),
+     ("22 Route 9", "", "22 Route 9")],
+)
+def test_highway_and_rural_receipt_addresses(targets: list[dict], line: str, after: str, expected: str) -> None:
+    assert values(read(targets, _text(_receipt(line, after)))[None])["fueling_location"] == expected
+
+
+@pytest.mark.parametrize("line", ["12 Gallons Diesel Dr", "Pump 4 Self Serve Ln", "Route 9 Fuel Stop", "Hwy 17 Fuel"])
+def test_pump_words_are_not_a_street(targets: list[dict], line: str) -> None:
+    assert values(read(targets, _text(_receipt(line)))[None])["fueling_location"] is None
+
+
+def test_statement_text_skips_the_address_fallback(targets: list[dict]) -> None:
+    text = ("Harbor Fuel Statement\n1201 Main St\nDate: 03/02/2024\nVehicle: T-1\nProduct: Diesel\n"
+            "12.457 G @ $3.459/G\n")
+    assert values(read(targets, _text(text))[None])["fueling_location"] is None
+    assert values(read(targets, _text(text.replace("Statement", "Account Summary")))[None])["fueling_location"] is None
