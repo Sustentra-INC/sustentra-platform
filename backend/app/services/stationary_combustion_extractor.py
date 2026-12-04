@@ -1034,6 +1034,7 @@ class StationaryCombustionExtractor:
                 self._note_estimated_reads(rows, outcome)
                 self._note_two_units(rows, outcome)
                 self._note_bill_ids(rows, outcome)
+                self._note_unplaced_period_rows(rows, outcome)
                 self._note_revised_bill(rows, outcome, parser_output, evidence_id, document_id)
             return outcome
         finally:
@@ -2748,7 +2749,163 @@ class StationaryCombustionExtractor:
     def _quantity_records(self, rows: Sequence[Row]) -> list[UsageRecord]:
         """Usage table rows, else a labeled quantity (subclasses add more layouts)."""
 
-        return self._usage_table_records(rows) or self._labeled_quantity_records(rows)
+        return (self._usage_table_records(rows) or self._period_rows_records(rows)
+                or self._labeled_quantity_records(rows))
+
+    # --- quarters and months listed one per row: "Q1  25,200", or inline "Q1 25,200; Q2 26,400" ---------------
+    PERIOD_ROWS_FLAG = "period_rows_not_read"
+    _QUARTER_LABEL = re.compile(
+        r"^(?:q\s?(?P<a>[1-4])|(?:quarter|qtr\.?)\s*(?P<b>[1-4])|(?P<c>[1-4])(?:st|nd|rd|th)\s+quarter)"
+        r"(?:\s*,?\s*(?P<y>(?:19|20)\d{2}))?$", re.IGNORECASE)
+    _MONTH_LABEL = re.compile(
+        rf"^(?P<m>{'|'.join(sorted(_MONTHS, key=len, reverse=True))})\.?(?:\s*,?\s*(?P<y>(?:19|20)\d{{2}}))?$",
+        re.IGNORECASE)
+    _TOTAL_LABEL = re.compile(r"^(?:annual|year|yearly|total|annual total|grand total|total for (?:the )?year)\b", re.I)
+    _INLINE_QUARTER = re.compile(
+        r"(?<![\w.])(?P<q>Q[1-4])\s*[:=\-]?\s*(?P<num>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)(?![\d,]*[\w%])",
+        re.IGNORECASE)
+
+    def _period_of_label(self, label: str, year: int | None) -> tuple[str, str] | None | bool:
+        """(first day, last day) of a quarter or month label (its own year, else ``year``); None when the label
+        names a period but its year is unknown; False when the label is not a period at all."""
+
+        text = " ".join(label.split())
+        quarter = self._QUARTER_LABEL.match(text)
+        if quarter is not None:
+            number = int(quarter.group("a") or quarter.group("b") or quarter.group("c"))
+            y = int(quarter.group("y")) if quarter.group("y") else year
+            if y is None:
+                return None
+            first_month = 3 * number - 2
+            last = date(y + (first_month + 2) // 12, (first_month + 2) % 12 + 1, 1) - timedelta(days=1)
+            return date(y, first_month, 1).isoformat(), last.isoformat()
+        month = self._MONTH_LABEL.match(text)
+        if month is not None:
+            number = _MONTHS[month.group("m").lower().rstrip(".")]
+            y = int(month.group("y")) if month.group("y") else year
+            if y is None:
+                return None
+            last = date(y + number // 12, number % 12 + 1, 1) - timedelta(days=1)
+            return date(y, number, 1).isoformat(), last.isoformat()
+        return False
+
+    def _document_year(self, rows: Sequence[Row]) -> int | None:
+        """The one year the document says it covers ("Reporting Period: 2023 Annual"); None when it names none or
+        several."""
+
+        years: set[int] = set()
+        for row in rows:
+            for cell in row.cells:
+                if re.search(r"\b(?:reporting|calendar|fiscal)?\s*(?:period|year)\b", cell.text, re.I):
+                    years.update(int(y) for y in re.findall(r"\b((?:19|20)\d{2})\b", cell.text))
+        return next(iter(years)) if len(years) == 1 else None
+
+    def _period_rows(self, rows: Sequence[Row]) -> tuple[list[tuple[Row, Cell, str, Cell | None, str | None]], list[str]]:
+        """Period-labelled rows of a document: (row, label cell, label, value cell, value text) in file order,
+        and the text of every total row ("Annual 106,600"). A row whose value is not a number keeps its label:
+        the caller must say it was not read. The row's table (the rows of the two-cell lines in a run) is the
+        one read; when the document has none, the inline lists ("Delivery Summary: Q1 25,200; Q2 26,400")."""
+
+        table: list[tuple[Row, Cell, str, Cell | None, str | None]] = []
+        totals: list[str] = []
+        for row in rows:
+            cells = [c for c in row.cells if c.text.strip()]
+            if len(cells) != 2 or self._period_of_label(cells[0].text, 2000) is False:
+                if len(cells) == 2 and self._TOTAL_LABEL.match(cells[0].text.strip()):
+                    totals.append(cells[1].text)
+                continue
+            value = cells[1].text.strip()
+            table.append((row, cells[0], cells[0].text.strip(), cells[1], value))
+        if table:
+            return table, totals
+        inline: list[tuple[Row, Cell, str, Cell | None, str | None]] = []
+        for row in rows:
+            for cell in row.cells:
+                for match in self._INLINE_QUARTER.finditer(cell.text):
+                    num = match.group("num")
+                    if "," not in num and "." not in num and 1900 <= float(num) <= 2100:
+                        continue  # "Q1 2023" names a year, it does not state a quantity
+                    inline.append((row, cell, match.group("q"), cell, match.group("num")))
+        return inline, totals
+
+    def _period_rows_records(self, rows: Sequence[Row]) -> list[UsageRecord]:
+        """One record per quarter (or month) of a table that lists them, one per row, with the period each covers.
+        At least two rows must read: a lone labelled number is left to the labelled-quantity read. A row whose
+        value is not a number is not read here; ``_note_unplaced_period_rows`` says so."""
+
+        listed, totals = self._period_rows(rows)
+        if len(listed) < 2:
+            return []
+        year = self._document_year(rows)
+        unit_text: str | None = None
+        unit_cell: Cell | None = None
+        header: Row | None = None
+        position = {id(row): i for i, row in enumerate(rows)}
+        first = position.get(id(listed[0][0]), 0)
+        if first > 0:
+            header = rows[first - 1]
+            for cell in header.cells:
+                if self._canonical_unit(cell.text):
+                    unit_text, unit_cell = cell.text.strip(), cell
+        records: list[UsageRecord] = []
+        for row, label_cell, label, value_cell, value in listed:
+            number = parse_number(value or "")
+            if number is None or value_cell is None or (value or "").strip().startswith("$"):
+                continue
+            quantity = Located(number[1], [value_cell], row, CONF_TABLE, label_cell, context=row.text)
+            unit_raw = None
+            if value_cell is label_cell:  # inline list: the unit follows the last quarter ("... 27,900 gallons")
+                last = value_cell.text.strip().split()[-1].strip(".,;:")
+                unit_raw = last if self._canonical_unit(last) else None
+            period = self._period_of_label(label, year)
+            start = end = None
+            if isinstance(period, tuple):
+                start = Located(period[0], [label_cell], row, CONF_INHERITED, label_cell, context=row.text)
+                end = Located(period[1], [label_cell], row, CONF_INHERITED, label_cell, context=row.text)
+            unit_located = (Located(unit_text, [unit_cell], header, CONF_NEXT_CELL)
+                            if unit_text and unit_cell is not None and header is not None else None)
+            records.append(UsageRecord(quantity=quantity, unit_raw=unit_raw or unit_text, unit_located=unit_located,
+                                       hint=label, start=start, end=end))
+        if len(records) < 2:
+            return []
+        stated_numbers = [n[0] for n in (parse_number(t) for t in totals) if n is not None]
+        stated = stated_numbers[0] if stated_numbers else None
+        added = sum(n[0] for n in (parse_number(r.quantity.raw) for r in records) if n is not None)
+        if stated is not None and abs(stated - added) > max(0.5, abs(stated) * 1e-6) and len(records) == len(listed):
+            records[0].total_check = (f"The {len(records)} periods add up to {added:,.0f}, but the document's own "
+                                      f"total is {stated:,.0f}. Check the rows against the document.")
+        return records
+
+    def _note_unplaced_period_rows(self, rows: Sequence[Row], outcome: ExtractionOutcome) -> None:
+        """Never lose a period silently: when the document lists quarters or months and some of them did not become a
+        record (a value that is not a number, a row the read did not take), say which, in a note and a flag on every
+        quantity, so the reviewer sees a gap before accepting a partial year."""
+
+        listed, _ = self._period_rows(rows)
+        if len(listed) < 2:
+            return
+        placed: list[float] = []
+        for candidate in outcome.candidates:
+            if candidate.get("field_name") == "activity_quantity" and candidate.get("raw_value") is not None:
+                number = parse_number(str(candidate["raw_value"]))
+                if number is not None:
+                    placed.append(number[0])
+        missing: list[str] = []
+        for _row, _label_cell, label, _value_cell, value in listed:
+            number = parse_number(value or "")
+            if number is not None and number[0] in placed and not (value or "").strip().startswith("$"):
+                placed.remove(number[0])
+                continue
+            missing.append(f"{label} ({value})" if value else label)
+        if not missing:
+            return
+        outcome.notes.append(
+            f"{len(missing)} of {len(listed)} period rows were not read as records: {', '.join(missing)}. "
+            "Check them against the document before accepting.")
+        quantities = [c for c in outcome.candidates if c.get("field_name") == "activity_quantity"]
+        for candidate in quantities or outcome.candidates[:1]:
+            if self.PERIOD_ROWS_FLAG not in candidate["validation_flags"]:
+                candidate["validation_flags"].append(self.PERIOD_ROWS_FLAG)
 
     # "TOTAL 1,273.1 THERMS" in the middle of a line: TOTAL directly before the number, the unit directly after
     # it. "TOTAL AMOUNT DUE $1,474.33" and "TOTAL CHARGES 1,474.33" have a word where the number should be, a

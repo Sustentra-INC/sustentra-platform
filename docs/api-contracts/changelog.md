@@ -1,5 +1,14 @@
 # Changelog
 
+## A stationary propane record is read as stationary, with every quarter; unread period rows are flagged
+
+No route is new or renamed, and no migration. Only what a document read returns changes.
+
+- **Classification.** A propane record with no vehicle, fuel-card, odometer or distance in it, and either stationary equipment (dryer, boiler, furnace, oven, kiln, heater, burner) or two of "delivery", "supplier account", "storage tank", "purchase record", "annual quantity", is `CT-S1-FUELQTY` (stationary combustion), no longer `CT-S1-MOBFUEL`. Diesel, fuel oil and any record with a vehicle cue are unchanged.
+- **Quarters and months.** A document that lists quarters (`Q1`..`Q4`, `Quarter 2`) or months, one per row of a two-column table or in an inline list ("Delivery Summary: Q1 25,200; Q2 26,400; ..."), is read as one record per period, with that period's `service_period_start` and `service_period_end` (the year comes from the label, else the one year the document names). A total row ("Annual", "Total") is not a record; if it differs from the sum of the periods, the first record carries the existing `statement_total_check` item.
+- **Nothing vanishes.** When a document lists periods and one does not become a record (its value is not a number, or the row was not taken), the read result has a note naming it (`extraction_result.notes`, shown as a pipeline warning) and every `activity_quantity` candidate carries the validation flag `period_rows_not_read`. It is not in `INFORMATIONAL_FLAGS`, so accept-all still stops on it.
+- **Changed output.** `parser_reliability_test_set` `PDF-PROP-001.pdf` and `TXT-PROP-001.txt`: before `CT-S1-MOBFUEL`, one record (25,200 gal); after `CT-S1-FUELQTY`, four records (25,200 + 26,400 + 27,100 + 27,900 = 106,600 gal). No other document of the repo's fictional sets changes.
+
 ## Examination notes move to Notes (migration 0054)
 
 No route is new or renamed. Data migration `0054_exam_notes_to_comments` (the id is shorter than the file's working name: `alembic_version` holds 32 characters). The note typed into a Verification examination (`payload.note` of an `examination` workpaper item) and each note added to a row (`payload.notes[]`) become ordinary comments, so the UI can drop the separate field and keep one Notes. The examination state is unchanged, and the workpaper items are not touched (they keep the originals).

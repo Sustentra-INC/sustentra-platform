@@ -35,6 +35,17 @@ REFRIGERANT_RE = re.compile(
     r"438a|448a|449a|452a|454b|507a?|508b|600a?|717|744)\b|\bhfc-?\d{3}|\bhcfc-?\d{2,3}|\brefrigerants?\b"
 )
 MASS_RE = re.compile(r"\d\s*(?:lbs?|pounds?|kg|kilograms?)\b|\bcylinders?\b|\blbs?\b")
+# Stationary equipment (a dryer, boiler, furnace, oven, kiln, heater, burner) and supply words (deliveries to a
+# site, a supplier account, a storage tank) mark fuel burned on site. Without any vehicle cue, a propane record
+# with the equipment, or with two of the supply words, is stationary, not a vehicle's fuel. Propane only: diesel
+# is genuinely either (a generator or a truck) and stays with the reviewer.
+STATIONARY_EQUIPMENT_RE = re.compile(r"\b(?:dryers?|boilers?|furnaces?|ovens?|kilns?|heaters?|burners?)\b")
+STATIONARY_SUPPLY_RE = re.compile(
+    r"\bdeliver(?:y|ies|ed)\b|\bsupplier account\b|\bstorage tanks?\b|\bbulk (?:delivery|propane|fuel)\b|"
+    r"\bpurchase record\b|\bannual quantity\b")
+MOBILE_USE_RE = re.compile(
+    r"\bfuel ?cards?\b|\bodometer\b|\bmpg\b|\blicense plate\b|\bforklifts?\b|\bdriver\b|\bpump\b|\bvin\b")
+FUEL_WORD_RE = re.compile(r"\bpropane\b|\blpg\b")
 CUE_BONUS = 0.3
 # A company's own GHG inventory summary: a title that names it, Scope 1 and Scope 2 totals, a tonnes-CO2e unit
 # (with or without the subscript) and a reporting year. Together they are a summary document (Block 1), whatever
@@ -291,6 +302,9 @@ class ClassificationService:
             credits[STATIONARY_TYPE] = "cue: gas quantity (therms/CCF) with charges"
         if DISTANCE_RE.search(search_text) and FUEL_VOLUME_RE.search(search_text) and VEHICLE_RE.search(search_text):
             credits[MOBILE_TYPE] = "cue: vehicle distance and fuel volume"
+        stationary_site_use = self._reads_as_site_fuel(search_text)
+        if stationary_site_use:
+            credits[STATIONARY_TYPE] = "cue: fuel burned on site (equipment or deliveries to a site, no vehicle)"
         if REFRIGERANT_RE.search(search_text) and MASS_RE.search(search_text):
             credits[REFRIGERANT_TYPE] = "cue: refrigerant name with a mass or cylinders"
         if (GHG_SUMMARY_TITLE_RE.search(search_text) and GHG_SCOPE_1_RE.search(search_text)
@@ -318,6 +332,9 @@ class ClassificationService:
                 candidates.append(target)
             target["matched_signals"]["key_phrases"].append(label)
             target["confidence"] = round(min(target["confidence"] + CUE_BONUS, 1.0), 4)
+            if type_id == STATIONARY_TYPE and stationary_site_use:
+                # Equipment or deliveries with no vehicle is a decision, not a hint: it must clear the threshold.
+                target["confidence"] = round(max(target["confidence"], target["threshold"] + 0.05), 4)
             target["reason"] = self._build_reason(target["matched_signals"])
             target["review_required"] = target["confidence"] < target["threshold"]
 
@@ -327,6 +344,10 @@ class ClassificationService:
             type_id = candidate["canonical_type_id"]
             if type_id == ELECTRICITY_TYPE and not electricity_named and STATIONARY_TYPE in credits:
                 continue  # gas units and no kWh: not an electricity bill
+            if type_id == MOBILE_TYPE and stationary_site_use:
+                # Fuel burned on site (a dryer, a boiler, deliveries to a tank) is not a vehicle's fuel.
+                candidate["confidence"] = round(min(candidate["confidence"], candidate["threshold"] - 0.01), 4)
+                candidate["review_required"] = True
             if type_id == DISTANCE_TYPE and MOBILE_TYPE in credits:
                 # A log with fuel volume next to the distance is fuel activity (mobile combustion):
                 # the distance-only type no longer outranks it.
@@ -334,6 +355,18 @@ class ClassificationService:
                 candidate["review_required"] = True
             kept.append(candidate)
         return kept
+
+    @staticmethod
+    def _reads_as_site_fuel(search_text: str) -> bool:
+        """Propane in gallons or litres, burned in named equipment or delivered to
+        a site, with no vehicle, fuel-card, odometer or distance in the text."""
+
+        if not (FUEL_WORD_RE.search(search_text) and FUEL_VOLUME_RE.search(search_text)):
+            return False
+        if MOBILE_USE_RE.search(search_text) or VEHICLE_RE.search(search_text) or DISTANCE_RE.search(search_text):
+            return False
+        supply = {m.group(0) for m in STATIONARY_SUPPLY_RE.finditer(search_text)}
+        return bool(STATIONARY_EQUIPMENT_RE.search(search_text)) or len(supply) >= 2
 
     def _credit_narrative(
         self,
