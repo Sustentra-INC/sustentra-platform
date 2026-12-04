@@ -731,6 +731,9 @@ class ExcelParser:
             )
             if progress.stopped_sheet is not None:
                 mark_partial_read(output, progress, _skipped_counts(workbook, progress))
+            hidden = [str(ws.title) for ws in workbook.worksheets if getattr(ws, "sheet_state", "visible") != "visible"]
+            if hidden:  # a hidden sheet is not what the client saw: the extractors leave it out
+                output["hidden_sheets"] = hidden
             return output
         finally:
             workbook.close()

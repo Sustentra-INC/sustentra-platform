@@ -58,7 +58,7 @@ class AcceptAllRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     # Also accept the values a warning flagged (unit unclear, estimated read, ...): the preparer chose to.
-    # Sustentra's AI readings are never accepted in bulk, whatever this says.
+    # Sustentra's AI readings and values flagged possible_double_count are never accepted in bulk, whatever this says.
     include_flagged: bool = False
     # Only these values (candidate ids, as listed by GET /documents/{id}/extraction-result/latest; the review
     # screen's ``candidate:<id>`` key works too). Null: every value of the document.

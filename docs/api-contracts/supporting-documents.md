@@ -106,6 +106,8 @@ Item `status`: `queued`, `reading`, `done`, `partial` (read, but some pages fail
 - Who: readers. Response `200`: `{ "engagement_id": "…", "items": [ <document, as above without processing_run> ] }`, all the engagement's documents the caller can see.
 - **`withdrawn` and `set_aside` (additive, DA-5).** Every item also has `withdrawn` (boolean: a reviewer withdrew the document) and `set_aside` (`null`, or why the reviewers' decisions leave the document out of the Evidence tree and its counts: `"withdrawn"`, `"duplicate"` or `"superseded"`). `withdrawn` is `true` exactly when `set_aside` is `"withdrawn"`. A list that counts documents (Dashboard intake) leaves out every item whose `set_aside` is not `null`. The state comes from the same decisions as `set_aside` in `GET .../evidence-tree`, so the two always agree; a decision for a document that is not in the list is ignored. A document a reviewer marked superseded by hand (`superseded_by` on its own decision) is set aside too (`"superseded"`) once DA-8 lands. `GET /documents/{id}` and `GET /evidence/{id}/documents` do not carry the two fields.
 
+- **`halted`, `halt_code`, `halt_reason` (additive).** Every item (and `GET /documents/{id}`) says whether the document's latest read stopped with nothing to review: `halted` (boolean), `halt_code` (`null`, or one of the 8 codes `ocr_required`, `unsupported_document`, `no_extraction_targets`, `password_protected`, `unreadable_document`, `scan_limit_reached`, `scan_limit_unchecked`, `document_too_long`) and `halt_reason` (the plain sentence for the code, e.g. "Photo or scan: its text is read once OCR is switched on. Ask for a text PDF meanwhile." or "No values could be read from this document type yet."; never the pipeline's own text). `processing_status` is **not** changed by it (a scanned PDF or a typeless document still ends `completed`, an OCR-needing photo still `failed`): **treat `halted: true` as blocked / needs attention whatever the status says**, and count by `halted` as well as `processing_status`. A document being read right now (`queued`, `in_progress`) is `halted: false`. `no_extraction_targets` is a document whose type is known but has no field list yet. Not set on `POST .../documents/upload` (a new document has not been read); the same three fields are on the run, the Evidence tree rows and `GET .../document-batches/{id}` items (there as `halt_code` and `halt_reason`).
+
 ### GET /api/v1/documents/{document_id}  `[live on staging]`
 
 - Who: readers. Response `200`: one document (same fields as above). Errors: `404 Document not found.`
@@ -186,11 +188,14 @@ Run object (also on the upload response as `processing_run`; field list in `cont
   "attempt": 0, "max_attempts": 3,
   "canonical_type_id_override": null, "pipeline_run_id": null,
   "error_code": null, "error": null,
+  "halted": false, "halt_code": null, "halt_reason": null,
   "chunks": { "total": 5, "completed": 2, "failed": 0, "failed_pages": [] }
 }
 ```
 
 `status`: `queued`, `in_progress`, `waiting_on_chunks`, `completed`, `failed`. `chunks` appears only for a large PDF read in page chunks. `error` is a plain sentence for the user when `failed`.
+
+**`halted`, `halt_code`, `halt_reason` (additive).** A read that stopped with nothing to review (a scan needing OCR, an unrecognised type, a type with no field list yet, a password) says `halted: true`, the `halt_code` (the 8 codes listed under the documents list) and the plain sentence `halt_reason` to show ("Needs attention"). `status`, `error_code` and `error` are unchanged: a scanned PDF run is `completed`, a photo needing OCR is still `failed` with `error_code: "ocr_required"` (the two will be unified later, together with the frontend). Queued and running runs say `halted: false`. The reason is also on `GET /pipeline/runs/{id}` as `halt_reason: {code, message}` (unchanged).
 
 **`ai_read` (additive, RD-1).** A very long document is read by Sustentra's AI in parts across several reader passes, and nothing already read is read or paid for again. A run, and the document it reads (`GET /documents/{id}`, the document lists), carry `ai_read` once Sustentra's AI has started reading it; it is absent for a document whose reads kept no progress (older reads, a short document read inline, AI off). Between passes the run is `queued` again (it does not use up an attempt), so keep polling.
 
@@ -280,7 +285,7 @@ The values found in the document's latest read.
 }
 ```
 
-Item fields are defined in `contracts/extraction_candidate.schema.json`. Optional extras on an item: `ai_alternative`, `review_reread_changed: true` (an earlier decision no longer applies after a re-read: show "Review it again"). `validation_flags` is an open list of strings (for example `ai_suggested`, `ai_disagrees`, `ai_conflict`, `estimated_read`, `unit_converted`); show unknown flags as plain text, do not fail. `facility_suggestion` is added at the top level when Sustentra's AI suggests a facility for a bill that names none: `{facility_id, quote, page_number, source, ...}` (a suggestion, not a placement).
+Item fields are defined in `contracts/extraction_candidate.schema.json`. Optional extras on an item: `ai_alternative`, `carried_from` (`{scope: "document" | "sheet", label: "From the document header" | "From the sheet header" | "From the header of sheet <name>" (read on another sheet than the record's), page_number, sheet_name, cell_or_range}`: on a record of a file with several records, a facility, address, supplier, account, meter or single fuel the file printed once in its header or a sheet's title rows and the record does not print itself; the item's `source_reference` is the header's own page, cell or box, so "Show in document" opens the header; it is not accepted by this and waits for a person like any value), `header_alternative` (`{value, unit, source_reference}`, with the flag `differs_from_header`: the record printed its own value and the header another; the record's value is kept and the flag blocks bulk accept), `empty_reason` (`"not_printed"`: no label or column for this facility, address, account or meter anywhere in the file; `"not_read"`: a label is printed and no value was read), `review_reread_changed: true` (an earlier decision no longer applies after a re-read: show "Review it again"). `validation_flags` is an open list of strings (for example `possible_double_count`: another sheet of the workbook may repeat this line, bulk accept skips it; `facility_from_tab_name`: the facility is only the sheet's tab name; `ai_suggested`, `ai_disagrees`, `ai_conflict`, `estimated_read`, `unit_converted`); show unknown flags as plain text, do not fail. `facility_suggestion` is added at the top level when Sustentra's AI suggests a facility for a bill that names none: `{facility_id, quote, page_number, source, ...}` (a suggestion, not a placement).
 
 - Errors: `404 Document not found.`, `404 Extraction result not found.` (no read has completed).
 
@@ -455,13 +460,16 @@ scope {scope: "s1"|"s2"|"biogenic", label, counts, categories: [
   "facility_basis": {"by": "account_number", "reason": "Account number matches Kent Cannery", "confirmed": false},
   "facility_candidates": [],
   "facility_suggestion": null,
-  "processing_status": "completed", "detected_type": "Stationary fuel consumption record",
+  "processing_status": "completed", "halted": false, "halt_code": null, "halt_reason": null,
+  "detected_type": "Stationary fuel consumption record",
   "also_in": [], "values": 6, "accepted": 4, "flags": [],
   "value_family": "stationary",
   "placement_from": "s1:stationary:natural-gas:fac-kc01",
   "reread": null
 }
 ```
+
+`halted`, `halt_code` and `halt_reason` (additive) say a document's read stopped with nothing to review, as on the documents list (`processing_status` is unchanged). Tree rows also carry `values_from_earlier_read` (bool, always present): `true` when the latest read halted but the row still shows values from an earlier read (a re-read that stopped saves no new values); `halt_reason` then says "The latest read stopped: …. The values shown are from an earlier read." They are on superseded rows too.
 
 `placement_from` is what to send as `from` when moving this row. `also_in` lists other lines the document is on. `reread` is `null` or `{canonical_type_id, type_name, status: "pending"|"failed", error}`. `facility_suggestion` is `null` or `{facility_id, facility_name, quote, where, label: "Suggested by Sustentra's AI", explanation}`. `facility_basis` (placed rows; `null` otherwise) says how the Setup facility was found: `by` is `reviewer`, `facility_name`, `service_address`, `account_number` or `meter_number`, `reason` is a sentence ("Account number matches Kent Cannery"), and `confirmed` is true only for the reviewer's own choice (`POST /documents/{id}/facility`, or a document the reviewer moved by hand to another facility: `{by: "reviewer", reason: "Moved by the reviewer to <name>", confirmed: true}`): every other `by` is a suggestion to confirm. `facility_candidates` (unplaced rows; `[]` otherwise) lists `[{facility_id, facility_name}]` when the bill's account or meter number is listed on two or more facilities (or on different ones), with `facility_note` giving the sentence: the reviewer picks one.
 
