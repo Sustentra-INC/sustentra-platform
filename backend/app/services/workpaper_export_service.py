@@ -316,7 +316,10 @@ def _warning_rows(recalculation: Mapping[str, Any]) -> list[list[Any]]:
         detail = finding.get("detail")
         state = detail.get("counted") if isinstance(detail, Mapping) else None
         name = None
-        if state in _NOT_COUNTED_SUFFIX and trigger in _NOT_COUNTED_NAMES:
+        if isinstance(detail, Mapping) and detail.get("dated") and trigger == "outside_period_counted":
+            name = "Record is outside the reporting period" + (
+                f" ({_NOT_COUNTED_SUFFIX[state]})" if state in _NOT_COUNTED_SUFFIX else " (counted)")
+        elif state in _NOT_COUNTED_SUFFIX and trigger in _NOT_COUNTED_NAMES:
             name = f"{_NOT_COUNTED_NAMES[trigger]} ({_NOT_COUNTED_SUFFIX[state]})"
         rows.append([
             name or _CHECK_NAMES.get(trigger) or trigger.replace("_", " ").capitalize() or "Check",

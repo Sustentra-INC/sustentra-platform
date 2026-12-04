@@ -1,5 +1,19 @@
 # Changelog
 
+## Bills with several meters, each followed by its own Total row (2 Dec 2026)
+
+No route is new or renamed, no migration. **Totals rise for such documents; that is the fix.**
+
+- **Fixed: silent data loss.** The usage-table reader (stationary fuel, electricity and thermal share it) stopped at the first row starting "Total" or "Subtotal", so a table of several meters each followed by its own Total row (or a Grand Total at the end) read only the first meter and silently dropped the rest. It now skips a Total, Subtotal or Grand Total row (never a record of its own) and carries on only when the next row starts another meter: its id cell is one token with a digit and a letter or hyphen (or a long number), is not a date or plain amount, is not a meter already read, and, when the table has date columns, its dates read. A balance, payment, late fee, rate, month-history or product-summary line under a Total ends the table, as before. Other end-of-table rows ("Annual", "YTD") still end the table. A meter's Total row only annotates its own time-of-use parts as before; a grand total is never added on top of the meters.
+- **Before to after** (fictional bill, three meters of 8,000, 3,000 and 1,200 kWh, each with a Total row and a Grand Total of 12,200 kWh): 1 record, 8.0 MWh (M-1 only) before; 3 records, 12.2 MWh after. Gas, three meters of 300, 120 and 80 CCF with Totals and a Grand Total of 500: 1 record, 300 CCF before; 3 records, 500 CCF after. A single meter with a Total row is unchanged.
+
+## Q-005 on deliveries, fuel-card transactions and other dated records (2 Dec 2026)
+
+No route is new or renamed, no migration, and no total changes (the checks are signals only).
+
+- **Changed: `outside_period_counted` (Q-005) now also covers a dated record**: a fuel delivery, a fuel-card transaction or a service event on one day. Before, only bills for a service period got the finding; a counted delivery or transaction dated outside the reporting period was in `outside_period_items` and flagged on its Step 1 row, but had no data quality finding, so it was missing from the quality findings list and the workpaper's Warnings sheet. After, it gets the finding (`warning`, `detail.days_inside` 0, `days_total` 1, `detail.counted` as for a bill) with the same counted-state wording ("It is counted in full because it was accepted.", "It is not accepted, so it is not counted; ...", and so on). The message says "is dated <day>" instead of "runs <start> to <end>". A one-day record cannot cross the period's edge, so `cross_year_counted_in_full` does not apply, and a dated record with no date raises nothing (N-003 stays a bill-only check).
+- **Review changes.** One finding per document and counted state (not one per transaction): `detail` gains `dated: true`, `records_outside`, `first_date`, `last_date` (a single record keeps its own wording; `days_total` is not set for dated records). A counted refrigerant disposal (no refrigerant added) is now `counted: "in_full"`, not "not accepted" (the counted field follows the service type; an accepted record that contributed is never worded "not accepted"). A CFC/HCFC (R-22 etc.) outside the period is `not_counted` with new `not_counted_reason: "montreal_gas"` ("reported outside Scope 1"). The workpaper's Warnings name for dated records is "Record is outside the reporting period (counted)" (or the not-counted variants), not "Bill is ...".
+
 ## An evidence-pack index, table of contents or cover sheet is not a bill
 
 No route is new or renamed, and no migration. Only what a document read returns changes.
