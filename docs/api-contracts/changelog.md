@@ -1,5 +1,13 @@
 # Changelog
 
+## A two-column usage table on a spreadsheet is read
+
+No route is new or renamed, and no migration. A usage table needed three header cells, so a sheet of only "Product | Gallons", "Month | Therms" or "Fuel | Quantity (gal)" yielded no records and, in a multi-sheet workbook, the site on that sheet was lost. The stationary-fuel and steam/heat readers now accept a **two-column table on a spreadsheet** when one header is clearly a quantity (it names a unit or a quantity word) and the other is a label, period or fuel column. Still refused: "Item | Notes", "Name | Phone", "Product | Unit", a pivot ("Row Labels | Sum of ..."), and a totals-only table (the first data row is a total). A total row ends the table, so it is never counted. PDF and text documents are read as before.
+
+- **Same review as any other record**: nothing is auto-accepted. Extraction items are suggestions, and quantity counts only once a person accepts it.
+- **Totals, before → after on a re-read** (invented two-site workbook, two sheets each "Product | Gallons" with Diesel 100 and 70): 1 record, 0 gal before; **4 records, 340 gal** after, of which the later sheet's two lines (170 gal) are flagged `possible_double_count` because the two sheets print identical rows. Counted once accepted: 170 gal unflagged plus whatever a person accepts of the flagged 170. Every other case in the reviewer's scripts is unchanged (pivot sheet: still 170 gal; its restated line is flagged).
+- When two undated sheets print the same lines, only the later sheet is flagged; the earlier one is no longer flagged as well (it used to be, as a "summary-like" sheet whose total equals the other's).
+
 ## A workbook's every visible sheet is read; a sheet that may repeat another is flagged, never dropped
 
 No route is new or renamed, and no migration. **Totals change for multi-sheet workbooks on re-read, but only once a person accepts**: a workbook used to be read from its first usage table only (stacked on #452, which changes no totals). Real fixture `XLSX-MULTI-002.xlsx` (a gas sheet of ten months and a biomass sheet of two): 10 records before, **12** after, the two added being 460 and 490 short tons of solid biomass residue. A single-usage-sheet workbook is read exactly as before.

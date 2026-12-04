@@ -1469,6 +1469,8 @@ class StationaryCombustionExtractor:
             others = [j for j in range(count) if j != i and counts[j]]
             if i in whole or not counts[i] or not others or len(totals[i]) != 1:
                 continue
+            if all(j in whole for j in others):
+                continue  # the others are already flagged as repeats of this one: flagging it too would leave nothing
             unit = next(iter(totals[i]))
             other_total = sum(totals[j].get(unit, 0.0) for j in others)
             if other_total <= 0 or not all(set(totals[j]) <= {unit} for j in others):
@@ -2669,7 +2671,7 @@ class StationaryCombustionExtractor:
         return []
 
     def _usage_header(self, row: Row) -> dict[str, int] | None:
-        if len(row.cells) < 3:
+        if len(row.cells) < 2:
             return None
         texts = [_norm(c.text) for c in row.cells]
         # "Read on January 1, 2025" is a label that names a date, not a value: blank dates first.
@@ -2684,6 +2686,9 @@ class StationaryCombustionExtractor:
                 scores.append((score, index))
         if not scores:
             return None
+        if len(row.cells) == 2 and not (all(c.column is not None for c in row.cells)
+                                        and self._two_column_header_is_usage(texts, scores)):
+            return None  # two columns are only read from a spreadsheet, where a table is a block of columns
         columns: dict[str, int] = {"quantity": max(scores)[1]}
         if self.RUN_LOG_WITHOUT_FUEL and any(_RUN_HOURS_RE.search(t.replace("_", " ")) for t in texts):
             added = self._fuel_added_index(texts)
@@ -2725,6 +2730,20 @@ class StationaryCombustionExtractor:
             if better is not None:
                 columns["product_alt"] = better  # taken only if its cells really name a fuel (_table_records)
         return columns
+
+    def _two_column_header_is_usage(self, texts: list[str], scores: list[tuple[int, int]]) -> bool:
+        """On a spreadsheet, a two-column table is usage only when one column is plainly a quantity (its header names a unit or a
+        quantity word, score 2+) and the other is a label/period/fuel column: it has letters and is not itself
+        a quantity or a unit. "Item | Notes", "Name | Phone" and "Product | Unit" are not."""
+
+        if len(scores) != 1 or scores[0][0] < 2:
+            return False
+        other = texts[1 - scores[0][1]].strip(" :#")
+        if other in ("row labels", "column labels") or texts[scores[0][1]].startswith(("sum of ", "count of ", "average of ")):
+            return False  # a pivot table restates a table kept elsewhere
+        if not _has_letters(other) or other in self.UNIT_HEADERS or other.endswith(" unit"):
+            return False
+        return not any(w in other for w in self.QTY_EXCLUDE)
 
     # Unit lookups, so a subclass can know units the others must not (the thermal
     # extractor's kBtu, ton-hours and Mlb of steam).
