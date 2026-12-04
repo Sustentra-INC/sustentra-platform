@@ -38,6 +38,9 @@ No route is new or renamed, no response shape changes, and no migration. Five do
 - **Multi-type matches.** When a multi-type match is narrowed to the types with their own layout reader, the run's `canonical_type_id` (and the AI's extra fields, and the placement) follow the type actually read, with a warning naming the classifier's first match.
 - **Requirement.** `required_status` of each row follows Claire's Requirement_Level and Condition (Core with no Condition is `core`, Core with a Condition `conditional`, Recommended `optional`); a field only Sustentra's AI reads is stored `optional`. Differences are stated in the row's `notes`.
 - **Rule reader, all types.** A numeric or date field whose label is on a line with no digit after it (a title such as "Supplier Emission Rate Disclosure") is no longer read as the title's text; the reader goes on to the next line. The extraction config row has a new optional boolean `pattern_required` (`contracts/extraction_config.schema.json`): the reader takes a value after the label only if it has the expected shape (a number, a date, an id), so a header row or a title is never read as a value. A multi-type match that includes one of the seven types that always had a list is planned as those types only, as before (the new lists do not add fields to a bill's plan).
+## Activity wording: a resolved request reads "closed"
+
+No route or event type changes. The `request_resolved` event keeps its type; its label is now "Request closed" and its summary "<name> closed the request for …" (Claire uses Closed everywhere).
 
 ## Examination notes move to Notes (migration 0054)
 
