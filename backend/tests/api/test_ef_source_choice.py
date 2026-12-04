@@ -73,7 +73,7 @@ def test_choose_a_source_for_a_line_then_switch_back_restores_every_total(act_as
         gas = stationary(client, "natural-gas")  # another line of the scope is untouched
         assert gas["ef_source"]["id"] == HUB25
         shown = client.get(f"{LINES}/lines/{key}/trace").json()
-        assert shown["trace"]["choices"][-1]["decision"]["value"] == CFR  # the decision shows on the choice
+        assert next(c for c in shown["trace"]["choices"] if c["id"] == "ef_source")["decision"]["value"] == CFR  # the decision shows on the choice
         assert shown["decisions"]["applied"][0]["id"] == "ef_source"
 
         # and back: the same request with the scope's source (no reason is needed to return to the default)

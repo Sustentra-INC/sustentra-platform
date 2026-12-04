@@ -555,6 +555,39 @@
         "null"
       ],
       "description": "Optional object-storage URI for raw parser/OCR output."
+    },
+    "hidden_sheets": {
+      "description": "Present only on a workbook with hidden or very hidden sheets: their names. Their cells are still in text_blocks, tables and source_references (nothing is removed from the output); the rule extractors do not read them. Anything else reading the output's text (for example the AI value read) sees them unless it filters on this list.",
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "partial": {
+      "type": "boolean",
+      "const": true,
+      "description": "Present (true) only when a size limit stopped the read before the end of the document (an .xlsx past its cell, table-slot or text cap). The output then holds what was read; read_counts and skipped_counts say how much. Absent on an output read whole."
+    },
+    "read_counts": {
+      "$ref": "#/$defs/partialReadCounts",
+      "description": "With partial: the filled cells read, the rows holding at least one of them and the sheets holding at least one of them."
+    },
+    "skipped_counts": {
+      "oneOf": [
+        { "$ref": "#/$defs/partialReadCounts" },
+        { "type": "null" }
+      ],
+      "description": "With partial: the filled cells, rows holding one and sheets holding one that were not read (a sheet counts when none of its cells was read). Null when the rest could not be counted."
+    }
+  },
+  "$defs": {
+    "partialReadCounts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sheets", "rows", "cells"],
+      "properties": {
+        "sheets": { "type": "integer", "minimum": 0 },
+        "rows": { "type": "integer", "minimum": 0 },
+        "cells": { "type": "integer", "minimum": 0 }
+      }
     }
   },
   "examples": [

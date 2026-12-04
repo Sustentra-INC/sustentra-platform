@@ -29,11 +29,15 @@ import secrets
 from functools import lru_cache
 from pathlib import Path
 
+import anyio
 import bcrypt
 
 from .config import get_settings
 
 BCRYPT_COST = 12
+# bcrypt runs in worker threads (never on the event loop). Its own limiter keeps a burst of logins from using up the
+# shared thread pool that other requests also need: at most 8 checks at once, the rest wait.
+BCRYPT_LIMITER = anyio.CapacityLimiter(8)
 # bcrypt only uses the first 72 bytes (bcrypt>=5 raises beyond that). Longer
 # passwords (allowed up to 128 chars) are pre-hashed to a fixed 44-byte value.
 _BCRYPT_MAX_BYTES = 72

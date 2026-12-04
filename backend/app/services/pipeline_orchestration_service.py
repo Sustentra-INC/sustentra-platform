@@ -28,8 +28,10 @@ from backend.app.services.document_parts import READ_IN_PART
 from backend.app.services.calculation_lines import SUMMARY_TYPES
 from backend.app.services.document_shape import (
     CONTRACT_MESSAGE,
+    INDEX_MESSAGE,
     NOT_EVIDENCE_MESSAGE,
     looks_like_a_contract,
+    looks_like_an_index,
     looks_like_a_note,
 )
 from backend.app.services.approved_evidence_service import ApprovedEvidenceService
@@ -43,7 +45,11 @@ from backend.app.services.electricity_extractor import (
 from backend.app.services.extraction_service import ExtractionService
 from backend.app.services.thermal_extractor import CANONICAL_TYPE_ID as THERMAL_TYPE_ID
 from backend.app.services.thermal_extractor import ThermalExtractor
-from backend.app.services.extraction_target_service import DISPLAY_ONLY_FIELDS, ExtractionTargetService
+from backend.app.services.extraction_target_service import (
+    DISPLAY_ONLY_FIELDS,
+    LAYOUT_READ_TYPE_IDS,
+    ExtractionTargetService,
+)
 from backend.app.adapters.parsers.email_parser import PARSER_NAME as EMAIL_PARSER_NAME
 from backend.app.adapters.parsers.email_reader import ENCRYPTED_EMAIL
 from backend.app.adapters.parsers.xls_parser import PASSWORD_PROTECTED
@@ -321,6 +327,9 @@ class PipelineOrchestrationService:
                     "pages_unread: " + pages_unread_message(unread_pages)
                 )
             parser_codes = {w.get("code") for w in parser_output.get("warnings") or [] if isinstance(w, dict)}
+            workbook_cut = dp.workbook_read_in_part(parser_output)
+            if workbook_cut:  # a workbook past the parser's size limit: never shown as read whole
+                warnings.append(workbook_cut)
             if SCAN_CAP_REACHED in parser_codes:
                 warnings.append(f"{SCAN_CAP_REACHED}: {SCAN_LIMIT_SENTENCE}")
             if SCAN_UNCHECKED in parser_codes:
@@ -365,6 +374,8 @@ class PipelineOrchestrationService:
                     "extraction_result": extraction_result,
                 }
 
+            planned_types: set[str] = set()
+            narrowed_to: str | None = None
             classification_result = self._classification_service.classify(
                 {
                     "document_id": resolved_document_id,
@@ -488,6 +499,11 @@ class PipelineOrchestrationService:
                                 include_deprecated=include_deprecated,
                             )
                         )
+                        # A multi-type match narrowed to the types with their own layout reader. The run is re-typed
+                        # only if that read does not halt (below); until then the classifier's first match stands.
+                        planned_types = {t["canonical_type_id"] for t in extraction_targets}
+                        if len(planned_types) == 1 and canonical_type_id not in planned_types:
+                            narrowed_to = next(iter(planned_types))
                 elif canonical_type_id is not None and canonical_type_source == "content_check":
                     pass  # read as the other fuel type above; its targets are already planned
                 elif (
@@ -589,6 +605,19 @@ class PipelineOrchestrationService:
                     halt_reason = {"code": HALT_UNSUPPORTED, "message": CONTRACT_MESSAGE}
                     warnings.append(CONTRACT_MESSAGE)
 
+                # An evidence-pack index, table of contents or cover sheet lists other documents: it names their types
+                # and periods but states none of their values, so it is never a bill. It waits unassigned.
+                if (not type_pending and (canonical_type_id is None or canonical_type_id in LAYOUT_EXTRACTOR_TYPE_IDS)
+                        and looks_like_an_index(parser_output)):
+                    canonical_type_id = None
+                    canonical_type_source = "none"
+                    extraction_targets = []
+                    ai_routing = None
+                    if halt_reason is not None:
+                        warnings[:] = [w for w in warnings if w != halt_reason["message"]]
+                    halt_reason = {"code": HALT_UNSUPPORTED, "message": INDEX_MESSAGE}
+                    warnings.append(INDEX_MESSAGE)
+
                 if canonical_type_source in ("classifier", "content_check") and self._ai_routing.shadow:
                     # Shadow mode: Claude reads the document too, and may only disagree in a warning.
                     shadow = self._route(parser_output, org_id, engagement_id, include_optional, include_deprecated,
@@ -663,6 +692,12 @@ class PipelineOrchestrationService:
                     overall_status = "partial"
                     warnings.append(halt_reason["message"])
                 else:
+                    if narrowed_to is not None:
+                        warnings.append(
+                            f"The classifier's first match was {canonical_type_id}; the document is read as "
+                            f"{narrowed_to}, the match with its own reader."
+                        )
+                        canonical_type_id = narrowed_to
                     assist = self._ai_extraction.assist(
                         parser_output=parser_output,
                         extraction_result=extraction_result,
@@ -672,9 +707,11 @@ class PipelineOrchestrationService:
                         org_id=org_id,
                         engagement_id=engagement_id,
                         started=started,
-                        gap_targets=lambda: self._get_target_service().get_targets_for_canonical_type(
-                            canonical_type_id, include_deprecated=include_deprecated, include_ai_only=True
-                        ),
+                        gap_targets=lambda: (
+                            self._get_target_service().get_targets_for_canonical_type(
+                                canonical_type_id, include_deprecated=include_deprecated, include_ai_only=True)
+                            if not planned_types or canonical_type_id in planned_types else []
+                        ),  # a primary that is not among the planned types has no extra fields on this document
                         progress=read_scope,
                     )
                     extraction_result = assist.result
@@ -692,6 +729,15 @@ class PipelineOrchestrationService:
             else:
                 stage_statuses.candidate_generation = "skipped"
                 overall_status = "partial"
+            if (overall_status == "completed" and extraction_targets and canonical_type_id not in LAYOUT_READ_TYPE_IDS
+                    and not any(str(w).startswith(dp.READING) for w in warnings)
+                    and not any(i.get("raw_value") is not None or i.get("normalized_value") is not None
+                                for i in extraction_result.get("items") or [])):
+                # A type read by its field list (no layout reader of its own) where nothing at all was found, a
+                # register or a scan the label reader cannot use: it stays partial, with a plain reason.
+                overall_status = "partial"
+                warnings.append(f"No values were read from this document as {canonical_type_id}. Check the document type, "
+                                "or enter the values yourself.")
             if overall_status == "completed" and any(str(w).startswith((READ_IN_PART, dp.READING)) for w in warnings):
                 overall_status = "partial"  # an AI read (type, values, facility) stopped in the document, or goes on
 
@@ -769,6 +815,26 @@ class PipelineOrchestrationService:
 
     def get_pipeline_run(self, pipeline_run_id: str) -> dict | None:
         return self._pipeline_repository.get_by_id(pipeline_run_id)
+
+    def latest_runs_by_document(self, engagement_id: str) -> dict[str, dict]:
+        """Each document's latest pipeline run of an engagement, by document id (one read)."""
+
+        latest: dict[str, dict] = {}
+        for record in self._pipeline_repository.list_by_engagement(engagement_id):
+            if record.get("document_id"):
+                latest[str(record["document_id"])] = record  # oldest first: the last one wins
+        return latest
+
+    def get_pipeline_runs(self, pipeline_run_ids: list[str]) -> dict[str, dict]:
+        """The pipeline runs with these ids, by id (one read)."""
+
+        return self._pipeline_repository.get_by_ids(pipeline_run_ids)
+
+    def latest_run_for_document(self, document: dict) -> dict | None:
+        """One document's latest pipeline run (by its document id, so a document with no evidence id is found too)."""
+
+        document_id = document.get("document_id")
+        return self._pipeline_repository.get_latest_by_document(str(document_id)) if document_id else None
 
     def list_runs_by_evidence(self, evidence_id: str) -> list[dict]:
         return self._pipeline_repository.list_by_evidence(evidence_id)

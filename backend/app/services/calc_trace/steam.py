@@ -39,6 +39,7 @@ from backend.app.reference.emission_factor_loader import EmissionFactorReference
 from backend.app.services.calc_trace import _thermal_ef as ef
 from backend.app.services.calc_trace import ops
 from backend.app.services.calc_trace._line import GAS_LABEL, GASES, _annotate, reference_source, row_facts
+from backend.app.services.calc_trace._share import share_input
 from backend.app.services.calc_trace.model import (
     Blocking, Choice, ChoiceOption, Column, InputRow, LineTrace, Operand, Operation, Side, SourceRef, Term, TraceBlock,
     TraceInput, TraceResult, TraceStep,
@@ -359,7 +360,10 @@ def rework(trace: LineTrace, line_context: tuple[dict[str, Any], dict[str, Any]]
     out: dict[str, Any] = {"mass_t": {}, "gas_co2e_t": {}, "rows": {}}
     mmbtu = _num(blocks["mmbtu"].recomputed)
     assert mmbtu is not None
-    chosen = next(c.chosen for c in again.choices if c.id == ef.CHOICE_ID)
+    picked = next(c.chosen for c in again.choices if c.id == ef.CHOICE_ID)
+    if picked is None:  # a steam emission factor choice always names an option; refuse rather than assume one
+        raise ops.TraceError("The steam emission factor choice has no option chosen.")
+    chosen = picked
     for gas in GASES:
         emitted = blocks[f"emissions.{gas}"].recomputed
         co2e = _num(blocks[f"gwp.{gas}"].recomputed)
@@ -751,9 +755,7 @@ def _build(line: dict[str, Any], context: dict[str, Any], decided: Decided, pick
     if their_summed is not None and not open_sum:
         _annotate(summed, their_summed)
     share = float(line.get("consolidated_share_pct", 100.0))
-    inputs["share"] = TraceInput("share", "Consolidated share", "methodology", symbol="share", recomputed=Side(
-        share, "%", "accepted" if share != 100.0 else "derived",
-        SourceRef("methodology", field="consolidated_share", label="Consolidated share")))
+    inputs["share"] = share_input(line)  # BE-11b
 
     def total_terms(value: float | None) -> list[Term]:
         return [Term(None, Operand("sum", value, "t CO2e", step_ref="results.sum")),

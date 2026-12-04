@@ -10,6 +10,7 @@ from typing import Any
 import jsonschema
 import pytest
 
+from backend.tests.services.calc_trace.panel_shape_snapshot import restore_share_source
 from backend.tests.services.calc_trace.recalc_scenarios import GROUP_ROAD, REGIONS, mixed_store, run, scenarios
 from backend.tests.services.calc_trace.test_calc_trace_decisions import DIESEL, SCHEMA, block, event, gas_store, line_of
 from backend.tests.services.calc_trace.test_line_totals import _assert_lines_add_up
@@ -279,7 +280,7 @@ def test_the_frontend_fixture_is_the_backends_current_trace() -> None:
 
     live = trace_of(run(diesel_store(), vehicle_groups=[GROUP_7MPG], reported_activity=COMPANY))
     path = Path(__file__).parents[4] / "frontend" / "features" / "s1" / "api" / "__fixtures__" / "calcTraceMobile.json"
-    assert json.loads(path.read_text()) == live
+    assert json.loads(path.read_text()) == restore_share_source(live)  # the recorded fixture words the share's source as before BE-11b
 
 
 # --- the summary fields, the Excel Working sheet, the message and the stale rule --------------------------------------

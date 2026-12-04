@@ -24,6 +24,8 @@ from backend.tests.services.calc_trace.test_stationary_equations import (
 from backend.tests.services.test_calculation_lines import KC, STL
 from backend.tests.services.test_engagement_recalculation_service import _own
 
+# Written from the engine before BE-11a. BE-11b changed only the entries whose facility is below 100%
+# (coal_eq2_share_50, coal_eq3_share_0 and share): their category, scope and comparison figures are now share-adjusted.
 GOLDEN = Path(__file__).parent / "golden" / "stationary_recalculation_before_be11a.json"
 ORDER = ["CH4", "N2O", "CO2"]
 HUB_GWP = {"CH4": 28, "N2O": 265, "CO2": 1}  # AR5, the engagement default
@@ -187,14 +189,15 @@ def test_values_that_follow_a_methodology_decision_are_marked() -> None:
         assert marks[f"ef.{gas}"] is None
         assert marks[f"ef2.{gas}"] is None
         assert marks[f"gwp.{gas}"] == ["gwp_set"]
-    assert marks["share"] == ["share"]
+    assert marks["share"] is None  # BE-11b: this share is Setup's (no approach confirmed): no Methodology decision
     for plain in ("activity.total", "unit_conversion", "hhv", "cc", "co2_per_c", "fuel_to_kg"):
         assert marks[plain] is None  # not a Methodology value
     # only the calculation method is a Methodology decision; the equation of a gas is a per-line choice
     assert {c["id"]: c.get("depends_on") for c in trace["choices"]} == {
         "method": ["method"], "equation:CO2": None, "equation:CH4": None, "equation:N2O": None,
-        "ef_source": None}  # unconfirmed source (BE-11e): see test_ef_source for the confirmed case
-    assert {c["id"] for c in trace["choices"]} == {"method", "equation:CO2", "equation:CH4", "equation:N2O", "ef_source"}
+        "ef_source": None, "unit_conversion": None}  # unconfirmed source (BE-11e): see test_ef_source for the confirmed case
+    assert {c["id"] for c in trace["choices"]} == {"method", "equation:CO2", "equation:CH4", "equation:N2O", "ef_source",
+                                              "unit_conversion"}
     jsonschema.validate(trace, SCHEMA)
 
 
@@ -312,13 +315,18 @@ def test_other_panels_are_untouched() -> None:
         assert "display_unit" not in text and "depends_on" not in text and "display_name" not in text
 
 
-def test_the_category_and_scope_totals_still_add_the_pre_share_figures() -> None:
-    """BE-11b is not this ticket: a facility at 50% still counts 100% in its category and scope."""
+def test_the_category_and_scope_totals_add_the_share_adjusted_lines() -> None:
+    """BE-11b: a facility at 50% counts 50% in its category and scope (the arithmetic is in ``test_share_totals``)."""
 
     half = run(propane_store(), consolidated_shares={"fac-kc01": 50.0})
     full = run(propane_store(), consolidated_shares={"fac-kc01": 100.0})
-    assert half["categories"] == full["categories"]
-    assert half["scope_totals"] == full["scope_totals"]
+    # propane 2,350 gal: 13.4909035 t CO2e (see EQ1 above); half of it at 50%
+    assert full["categories"]["stationary_combustion"]["total_co2e"] == pytest.approx(13.4909035, rel=1e-12)
+    assert half["categories"]["stationary_combustion"]["total_co2e"] == pytest.approx(13.4909035 / 2, rel=1e-12)
+    assert half["scope_totals"]["scope1"]["total_co2e"] == pytest.approx(13.4909035 / 2, rel=1e-12)
+    for gas in ORDER:
+        assert half["categories"]["stationary_combustion"]["total_mass_t"][gas] == pytest.approx(
+            full["categories"]["stationary_combustion"]["total_mass_t"][gas] / 2, rel=1e-12)
 
 
 # --- a locked category (BE-14) ---------------------------------------------------------------------------------------

@@ -22,7 +22,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.core.auth import CurrentUser
-from backend.app.services import evidence_cache
+from backend.app.services import evidence_cache, workpaper_item_service
 from backend.app.services.audit_log import write_audit_event
 from backend.app.services.request_service import actor_of
 
@@ -35,6 +35,7 @@ TARGET_TYPES = (
     "data_point",
     "page",
     "calc_box",
+    "request",  # DA-1: a team-only note on a request (target_key = the request's ask id)
 )
 MAX_BODY = 5000
 MAX_KEY = 200
@@ -218,6 +219,15 @@ async def _box_in_engagement(db: AsyncSession, engagement: Mapping[str, Any], ke
         raise CommentError(404, "calc_box_not_found")
 
 
+async def _request_in_engagement(db: AsyncSession, engagement: Mapping[str, Any], key: str) -> None:
+    """A ``request`` key must be the id of a request (ask) of THIS engagement (404 ``request_not_found`` otherwise,
+    another engagement's or org's included). Any state counts: notes on a draft, a closed or a withdrawn request are fine."""
+
+    if not workpaper_item_service.ITEM_KEY.match(key) or not await workpaper_item_service.get_items(
+            db, engagement["id"], "ask", [key]):
+        raise CommentError(404, "request_not_found")
+
+
 async def _throttle(db: AsyncSession, engagement: Mapping[str, Any], user: CurrentUser) -> None:
     """At most ``CREATE_PER_HOUR`` new comments an hour per person (429 ``too_many_comments``)."""
 
@@ -399,6 +409,8 @@ async def create(
     await _throttle(db, engagement, user)
     if kind == "calc_box":  # after the double-submit check and the lock: a repeat never costs a lookup
         await _box_in_engagement(db, engagement, key, user)
+    elif kind == "request":
+        await _request_in_engagement(db, engagement, key)
     row = dict((await db.execute(
         text("INSERT INTO engagement_comments (org_id, engagement_id, target_type, target_key, body, "
              f"author_user_id, author_name) VALUES (:org, :eid, :tt, :tk, :body, :uid, :name) RETURNING {_COLUMNS}"),
