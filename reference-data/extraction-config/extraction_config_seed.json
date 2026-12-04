@@ -4623,7 +4623,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S2-INS-010",
-    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 45 (S2-INS-010). Her level: Core.",
+    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 45 (S2-INS-010). Her Requirement_Level: Core.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -4656,7 +4656,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S2-INS-010",
-    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 45 (S2-INS-010). Her level: Core.",
+    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 45 (S2-INS-010). Her Requirement_Level: Core.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null
@@ -4688,7 +4688,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S2-INS-020",
-    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 46 (S2-INS-020). Her level: Core.",
+    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 46 (S2-INS-020). Her Requirement_Level: Core.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null
@@ -4704,7 +4704,7 @@
     "expected_units": ["MWh", "kWh", "GWh"],
     "source_reference_required": true,
     "anchor_labels": ["Quantity", "Certificate Volume", "Total MWh", "Volume", "MWh Retired", "Quantity (MWh)"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": [],
     "table_hints": [],
     "sheet_hints": [],
@@ -4720,7 +4720,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S2-INS-030",
-    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 47 (S2-INS-030). Her level: Core.",
+    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 47 (S2-INS-030). Her Requirement_Level: Core.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -4737,7 +4737,7 @@
     "expected_units": ["lb/MWh", "kg/MWh", "t/MWh", "g/kWh", "lb CO2/MWh", "kg CO2/MWh", "t CO2/MWh"],
     "source_reference_required": true,
     "anchor_labels": ["Emission Rate", "CO2 Rate", "Conveyed Emission Rate", "Emissions Factor"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": [],
     "table_hints": [],
     "sheet_hints": [],
@@ -4753,7 +4753,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S2-INS-040",
-    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 48 (S2-INS-040). Her level: Core.",
+    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 48 (S2-INS-040). Her Requirement_Level: Core.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -4786,7 +4786,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S2-INS-050",
-    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 49 (S2-INS-050). Her level: Core.",
+    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 49 (S2-INS-050). Her Requirement_Level: Core.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null
@@ -4818,7 +4818,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S2-INS-050",
-    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 49 (S2-INS-050). Her level: Core.",
+    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 49 (S2-INS-050). Her Requirement_Level: Core.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -4851,7 +4851,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S2-INS-050",
-    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 49 (S2-INS-050). Her level: Core.",
+    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 49 (S2-INS-050). Her Requirement_Level: Core.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -4884,7 +4884,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S2-INS-060",
-    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 50 (S2-INS-060). Her level: Core.",
+    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 50 (S2-INS-060). Her Requirement_Level: Core.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null
@@ -4916,7 +4916,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S2-INS-090",
-    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 53 (S2-INS-090). Her level: Recommended or optional.",
+    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 53 (S2-INS-090). Her Requirement_Level: Recommended.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null
@@ -4948,7 +4948,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S2-INS-090",
-    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 53 (S2-INS-090). Her level: Recommended or optional.",
+    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 53 (S2-INS-090). Her Requirement_Level: Recommended.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null
@@ -4980,7 +4980,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S2-SGN-040",
-    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 75 (S2-SGN-040). Her level: Conditional. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
+    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 75 (S2-SGN-040). Her Requirement_Level: Core, with a Condition (SGN-030.attributes_sold_quantity > 0). Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -5013,7 +5013,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S2-INS-010",
-    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 45 (S2-INS-010). Her level: Core.",
+    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 45 (S2-INS-010). Her Requirement_Level: Core.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -5046,7 +5046,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S2-INS-010",
-    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 45 (S2-INS-010). Her level: Recommended or optional.",
+    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 45 (S2-INS-010). Her Requirement_Level: Core. Stored as optional: A power purchase agreement seldom prints a registry reference, so a missing one is not flagged.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null
@@ -5078,7 +5078,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S2-INS-020",
-    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 46 (S2-INS-020). Her level: Core.",
+    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 46 (S2-INS-020). Her Requirement_Level: Core.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null
@@ -5094,7 +5094,7 @@
     "expected_units": ["MWh", "kWh", "GWh"],
     "source_reference_required": true,
     "anchor_labels": ["Contract Quantity", "Contracted Volume", "Annual Quantity", "Contract Volume", "Quantity"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": [],
     "table_hints": [],
     "sheet_hints": [],
@@ -5110,7 +5110,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S2-INS-030",
-    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 47 (S2-INS-030). Her level: Core.",
+    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 47 (S2-INS-030). Her Requirement_Level: Core.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -5143,7 +5143,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S2-INS-060",
-    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 50 (S2-INS-060). Her level: Core.",
+    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 50 (S2-INS-060). Her Requirement_Level: Core.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null
@@ -5175,7 +5175,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S2-INS-010",
-    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 45 (S2-INS-010). Her level: Core.",
+    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 45 (S2-INS-010). Her Requirement_Level: Core.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -5208,7 +5208,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S2-INS-010",
-    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 45 (S2-INS-010). Her level: Recommended or optional.",
+    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 45 (S2-INS-010). Her Requirement_Level: Core. Stored as optional: A supplier disclosure seldom prints a registry reference, so a missing one is not flagged.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null
@@ -5240,7 +5240,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S2-INS-020",
-    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 46 (S2-INS-020). Her level: Core.",
+    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 46 (S2-INS-020). Her Requirement_Level: Core.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null
@@ -5256,7 +5256,7 @@
     "expected_units": ["lb/MWh", "kg/MWh", "t/MWh", "g/kWh", "lb CO2/MWh", "kg CO2/MWh", "t CO2/MWh"],
     "source_reference_required": true,
     "anchor_labels": ["Emission Rate", "CO2 Emission Rate", "Emission Factor", "Rate", "CO2 Rate"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": [],
     "table_hints": [],
     "sheet_hints": [],
@@ -5272,7 +5272,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S2-INS-040",
-    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 48 (S2-INS-040). Her level: Core.",
+    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 48 (S2-INS-040). Her Requirement_Level: Core.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -5305,7 +5305,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S2-EFS-150",
-    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 40 (S2-EFS-150). Her level: Conditional. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
+    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 40 (S2-EFS-150). Her Requirement_Level: Core, with a Condition (EFS-110 = 3_supplier_specific_rate). Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -5338,7 +5338,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S2-EFS-150",
-    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 40 (S2-EFS-150). Her level: Conditional. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
+    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 40 (S2-EFS-150). Her Requirement_Level: Core, with a Condition (EFS-110 = 3_supplier_specific_rate). Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -5371,7 +5371,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S2-INS-070",
-    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 51 (S2-INS-070). Her level: Core.",
+    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 51 (S2-INS-070). Her Requirement_Level: Core.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null
@@ -5403,7 +5403,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S2-INS-070",
-    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 51 (S2-INS-070). Her level: Core.",
+    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 51 (S2-INS-070). Her Requirement_Level: Core.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -5436,7 +5436,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S2-INS-070",
-    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 51 (S2-INS-070). Her level: Core.",
+    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 51 (S2-INS-070). Her Requirement_Level: Core.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null
@@ -5468,7 +5468,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S2-INS-080",
-    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 52 (S2-INS-080). Her level: Core. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
+    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 52 (S2-INS-080). Her Requirement_Level: Core. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -5501,7 +5501,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S2-QCR-100",
-    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 64 (S2-QCR-100). Her level: Recommended or optional.",
+    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 64 (S2-QCR-100). Her Requirement_Level: Recommended.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null
@@ -5533,7 +5533,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S2-MTR-047",
-    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 8 (S2-MTR-047). Her level: Core. Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
+    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 8 (S2-MTR-047). Her Requirement_Level: Core, with a Condition (MTR-045 IN (owned_operated_onsite, mixed_onsite_and_grid)). Read by Sustentra's AI only (a judgement or a register layout the rules do not read); stored as optional because no placeholder is planned for it; it never reads a value the document does not state, and a reviewer must accept it.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -5546,11 +5546,11 @@
     "description": "Self-generated electricity consumed on site.",
     "canonical_type_id": "CT-S2-SELFGEN",
     "value_type": "quantity",
-    "required_status": "core",
+    "required_status": "conditional",
     "expected_units": ["MWh", "kWh", "GWh"],
     "source_reference_required": true,
     "anchor_labels": ["Self-Generated Consumed", "On-site Generation Consumed", "Self Consumed", "Consumed On-site", "Generation Consumed"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": [],
     "table_hints": [],
     "sheet_hints": [],
@@ -5566,7 +5566,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S2-SGN-020",
-    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 73 (S2-SGN-020). Her level: Core.",
+    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 73 (S2-SGN-020). Her Requirement_Level: Core, with a Condition (MTR-047 = TRUE). Stored as conditional (derived from her Condition column).",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -5579,11 +5579,11 @@
     "description": "Quantity of attributes sold or transferred.",
     "canonical_type_id": "CT-S2-SELFGEN",
     "value_type": "quantity",
-    "required_status": "core",
+    "required_status": "conditional",
     "expected_units": ["MWh", "kWh", "GWh"],
     "source_reference_required": true,
     "anchor_labels": ["Attributes Sold", "RECs Sold", "Quantity Sold", "Certificates Sold", "MWh Sold", "Transferred Quantity"],
-    "value_patterns": ["(?<![A-Za-z0-9_.])\\d[\\d,]*(?:\\.\\d+)?"],
+    "value_patterns": ["(?<![A-Za-z0-9_.-])\\d[\\d,]*(?:\\.\\d+)?"],
     "unit_patterns": [],
     "table_hints": [],
     "sheet_hints": [],
@@ -5599,7 +5599,7 @@
       "remove_thousands_separators": true
     },
     "regulatory_field_id": "S2-SGN-030",
-    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 74 (S2-SGN-030). Her level: Core.",
+    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 74 (S2-SGN-030). Her Requirement_Level: Core, with a Condition (MTR-047 = TRUE). Stored as conditional (derived from her Condition column).",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,
@@ -5612,7 +5612,7 @@
     "description": "Sale or transfer reference.",
     "canonical_type_id": "CT-S2-SELFGEN",
     "value_type": "string",
-    "required_status": "core",
+    "required_status": "conditional",
     "expected_units": [],
     "source_reference_required": true,
     "anchor_labels": ["Sale Reference", "Transaction ID", "Sale ID", "Confirmation Number", "Transfer ID", "Reference Number"],
@@ -5632,7 +5632,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": "S2-SGN-030",
-    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 74 (S2-SGN-030). Her level: Core.",
+    "notes": "Claire's basis: D5 Scope 2 schema, sheet S2_Schema, row 74 (S2-SGN-030). Her Requirement_Level: Core, with a Condition (MTR-047 = TRUE). Stored as conditional (derived from her Condition column).",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null,

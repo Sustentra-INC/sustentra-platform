@@ -321,6 +321,9 @@ class PipelineOrchestrationService:
                     "pages_unread: " + pages_unread_message(unread_pages)
                 )
             parser_codes = {w.get("code") for w in parser_output.get("warnings") or [] if isinstance(w, dict)}
+            workbook_cut = dp.workbook_read_in_part(parser_output)
+            if workbook_cut:  # a workbook past the parser's size limit: never shown as read whole
+                warnings.append(workbook_cut)
             if SCAN_CAP_REACHED in parser_codes:
                 warnings.append(f"{SCAN_CAP_REACHED}: {SCAN_LIMIT_SENTENCE}")
             if SCAN_UNCHECKED in parser_codes:
@@ -488,6 +491,16 @@ class PipelineOrchestrationService:
                                 include_deprecated=include_deprecated,
                             )
                         )
+                        # A multi-type match narrowed to the types with their own layout reader: the document is read as
+                        # that type, so the run, the AI's extra fields and the placement follow it, not the primary.
+                        planned = {t["canonical_type_id"] for t in extraction_targets}
+                        if len(planned) == 1 and canonical_type_id not in planned:
+                            narrowed = next(iter(planned))
+                            warnings.append(
+                                f"The classifier's first match was {canonical_type_id}; the document is read as "
+                                f"{narrowed}, the match with its own reader."
+                            )
+                            canonical_type_id = narrowed
                 elif canonical_type_id is not None and canonical_type_source == "content_check":
                     pass  # read as the other fuel type above; its targets are already planned
                 elif (
@@ -692,6 +705,15 @@ class PipelineOrchestrationService:
             else:
                 stage_statuses.candidate_generation = "skipped"
                 overall_status = "partial"
+            if (overall_status == "completed" and extraction_targets and canonical_type_id not in LAYOUT_EXTRACTOR_TYPE_IDS
+                    and not any(str(w).startswith(dp.READING) for w in warnings)
+                    and not any(i.get("raw_value") is not None or i.get("normalized_value") is not None
+                                for i in extraction_result.get("items") or [])):
+                # A type read by its field list (no layout reader of its own) where nothing at all was found, a
+                # register or a scan the label reader cannot use: it stays partial, with a plain reason.
+                overall_status = "partial"
+                warnings.append(f"No values were read from this document as {canonical_type_id}. Check the document type, "
+                                "or enter the values yourself.")
             if overall_status == "completed" and any(str(w).startswith((READ_IN_PART, dp.READING)) for w in warnings):
                 overall_status = "partial"  # an AI read (type, values, facility) stopped in the document, or goes on
 

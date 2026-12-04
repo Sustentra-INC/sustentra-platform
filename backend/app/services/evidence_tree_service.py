@@ -34,6 +34,7 @@ from backend.app.services.reviewed_evidence import (
     group_reviewed_records,
     reviews_for_latest_type,
     set_aside_reason,
+    supersede_edges,
     superseded_ids,
     to_date,
     to_number,
@@ -113,14 +114,10 @@ def _iso(value: Any) -> str | None:
 
 
 def superseded_by(decisions: dict[str, dict[str, Any]]) -> dict[str, str]:
-    """document id -> the document whose decision says it supersedes it (the first, in a stable order)."""
+    """document id -> the document that replaces it (the first, in a stable order), whichever side the reviewer
+    wrote it from (``reviewed_evidence.supersede_edges``)."""
 
-    found: dict[str, str] = {}
-    for new_id in sorted(decisions):
-        for rel in decisions[new_id].get("relationships") or []:
-            if isinstance(rel, dict) and rel.get("kind") == "supersedes" and rel.get("otherDocumentId"):
-                found.setdefault(str(rel["otherDocumentId"]), new_id)
-    return found
+    return supersede_edges(decisions)
 
 
 class EvidenceTreeService:
@@ -656,7 +653,7 @@ class EvidenceTreeService:
             "line": line.to_dict(),
             "calculated": calculated,
             # why nothing is calculated when Methodology review chose a GWP set the data cannot calculate
-            "calculation_blocked": recalculation.get("gwp_blocked"),
+            "calculation_blocked": recalculation.get("gwp_blocked") or recalculation.get("period_blocked"),
             "reporting_period": {"start": _iso(loaded.period[0]), "end": _iso(loaded.period[1])},
             "coverage": cl.month_coverage(loaded.period, covered),
             "identifiers": self._identifiers(line, on_line),
@@ -691,7 +688,7 @@ class EvidenceTreeService:
         return {
             "record_key": f"{doc.document_id}:{0 if index is None else index}", "record_index": index,
             "accepted": accepted,
-            # BE-15d: no accepted or present date. A red dot, never a warning; it holds nothing back from counting
+            # BE-15d: no accepted service period. A red dot, never a warning; it holds nothing back from counting
             # (TODO(BE-11k): the calculation-line records carry the same name).
             "date_missing": record.date_missing,
             "decision": ("awaiting_other_fields" if waiting or rejected else

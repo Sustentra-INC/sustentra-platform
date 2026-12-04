@@ -47,7 +47,13 @@ def _scenarios() -> dict[str, Any]:
 
 
 NEW_BLOCKS = ("results.gas.", "results.gas_total")
-NEW_KEYS = {"depends_on", "display_unit", "display_name", "ef_source"}  # "ef_source": a stationary line's source (BE-11e)
+NEW_KEYS = {"depends_on", "display_unit", "display_name", "ef_source",  # "ef_source": a stationary line's source (BE-11e)
+            # BE-11b: where each line's share comes from, and whether it is outside the boundary
+            "consolidated_share_source", "excluded_from_boundary", "share_unmapped", "share_basis",
+            "consolidation_approach"}
+# What the share input said before BE-11b named its real source (Methodology review's approach, or Setup).
+OLD_SHARE_SOURCE = {"kind": "methodology", "field": "consolidated_share", "label": "Consolidated share"}
+
 
 
 # BE-11k: a Step 1 row says whether it is negative, has no date or crosses the period. Left at its usual value the row
@@ -60,22 +66,44 @@ def be11k_usual(key: str, value: Any) -> bool:
     return key in BE11K_USUAL and value == BE11K_USUAL[key] and type(value) is type(BE11K_USUAL[key])
 
 
-def without_new(value: Any) -> Any:
-    """``value`` as the engine gave it before BE-11a: the new fields, blocks and the share-adjusted results taken out."""
+def restore_share_source(value: Any) -> Any:
+    """``value`` with every trace share input's source worded as it was before BE-11b (the figure is untouched)."""
+
+    if isinstance(value, dict):
+        if value.get("id") == "share" and isinstance(value.get("recomputed"), dict):
+            value = {**value, "kind": "methodology", "recomputed": {**value["recomputed"], "source": OLD_SHARE_SOURCE}}
+            if "why_not" in value:
+                value["why_not"] = "the consolidated share is set under Recalculation inputs"
+        return {k: restore_share_source(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [restore_share_source(v) for v in value]
+    return value
+
+
+def _strip(value: Any) -> Any:
+    """``value`` as the engine gave it before BE-11a (and BE-11b's source fields): the new fields, blocks and the
+    share-adjusted results taken out."""
 
     if isinstance(value, dict):
         out = {}
         for k, v in value.items():
             if k in NEW_KEYS or be11k_usual(k, v) or (k == "share_adjusted" and isinstance(v, dict) and "mass_t" in v):
                 continue
-            out[k] = without_new(v)
+            out[k] = _strip(v)
         return out
     if isinstance(value, list):
-        return [without_new(v) for v in value if v not in ("ef_source_unconfirmed", "ef_source_ambiguous")
+        return [_strip(v) for v in value if v not in ("ef_source_unconfirmed", "ef_source_ambiguous")
                 and not (isinstance(v, dict) and str(v.get("id", "")).startswith(
             NEW_BLOCKS) and "columns" in v) and not (isinstance(v, dict) and v.get("id") == "ef_source"
                                                      and "options" in v)]  # the line's source choice (BE-11e)
     return value
+
+
+def without_new(value: Any) -> Any:
+    """``value`` as the engine gave it before BE-11a (and BE-11b's source fields): the new fields, blocks and the
+    share-adjusted results taken out, the share's source worded as it was."""
+
+    return _strip(restore_share_source(value))
 
 
 if __name__ == "__main__":

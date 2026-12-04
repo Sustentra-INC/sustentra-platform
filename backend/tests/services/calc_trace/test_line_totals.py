@@ -36,7 +36,8 @@ def _every_line(response: dict) -> list[dict]:
 
 
 def _assert_lines_add_up(response: dict) -> int:
-    """Σ lines + unplaced = each family's category (mass by gas and biogenic CO2, and CO2e from the line traces)."""
+    """Σ lines + unplaced, each after its consolidated share, = each family's category (mass by gas and biogenic CO2, and
+    CO2e from the line traces)."""
 
     checked = 0
     for counts_toward, name in FAMILIES.items():
@@ -45,9 +46,9 @@ def _assert_lines_add_up(response: dict) -> int:
         assert line_totals.adds_up(sums, category), (name, sums, category and category["total_mass_t"])
         traced = [ln for ln in response["calculation_lines"] if ln["counts_toward"] == counts_toward]
         if category is not None and all(ln.get("trace") for ln in traced):
-            from_traces = sum(next(b for s in ln["trace"]["steps"] for b in s["blocks"]
-                                   if b["id"] == "results.sum")["recomputed"]["result"]["value"] for ln in traced)
-            unplaced = sum(u["results"]["sum_co2e_t"] for u in response["calculation_unplaced"]
+            # each line's trace total, after its consolidated share (BE-11b: a category adds up the share-adjusted lines)
+            from_traces = sum(ln["trace"]["result"]["recomputed"] for ln in traced)
+            unplaced = sum(u["results"]["total_co2e_t"] for u in response["calculation_unplaced"]
                            if u["counts_toward"] == counts_toward)
             assert math.isclose(from_traces + unplaced, category["total_co2e"], rel_tol=TOL, abs_tol=TOL), name
         checked += category is not None
@@ -172,7 +173,7 @@ def test_an_edit_moves_line_category_scope_comparison_rollup_and_excel_by_the_re
     assert line_of(reverted, GAS_KC)["results"] == old_line["results"]
 
 
-def test_a_consolidated_share_scales_the_line_total_never_the_category() -> None:
+def test_a_decision_on_a_line_below_100_percent_moves_its_category_by_the_share_adjusted_difference() -> None:
     settings: dict[str, Any] = {"grid_regions": REGIONS, "vehicle_groups": [GROUP_ROAD],
                                 "consolidated_shares": {"fac-kc01": 60.0}}
     before = run(mixed_store(), **settings)
@@ -184,8 +185,9 @@ def test_a_consolidated_share_scales_the_line_total_never_the_category() -> None
     assert line_of(after, GAS_KC)["results"]["sum_co2e_t"] - old["results"]["sum_co2e_t"] == pytest.approx(delta)
     assert line_of(after, GAS_KC)["results"]["total_co2e_t"] - old["results"]["total_co2e_t"] == pytest.approx(
         0.6 * delta)
+    # BE-11b: the category adds up the share-adjusted lines, so a decided +1,000 MMBtu at a 60% facility moves it by 60%
     assert after["categories"]["stationary_combustion"]["total_co2e"] - \
-        before["categories"]["stationary_combustion"]["total_co2e"] == pytest.approx(delta, rel=1e-9)
+        before["categories"]["stationary_combustion"]["total_co2e"] == pytest.approx(0.6 * delta, rel=1e-9)
     _assert_lines_add_up(after)
 
 

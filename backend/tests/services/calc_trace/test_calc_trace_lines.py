@@ -41,16 +41,23 @@ def _settled(value: Any) -> Any:
         return float(format(value, ".12g"))
     if isinstance(value, dict):  # "locked": every calculation line says (BE-14, added since); the rest is as before
         # "share_adjusted": a stationary line's figures after the consolidated share (BE-11a, added since)
+        # "period_blocked": null on every engagement that has a period (BE-15a, added since)
         # the Step 1 row keys of BE-11k, at their usual value
         # "ef_source" / "ef_sources": the emission factor source of a stationary line and of the engagement (BE-11e)
         # "id", "record_refs": every data quality finding names itself and its records (BE-15c, added since)
+        # BE-11b, added since: where each line's share comes from, whether it is outside the boundary, and which
+        # basis the totals add up (``share_basis``, ``consolidation_approach``)
         finding = "check" in value and "trigger" in value
         return {k: _settled(v) for k, v in value.items()
-                if not (k == "locked" and v is False) and not be11k_usual(k, v)
+                if not (k == "locked" and v is False) and not be11k_usual(k, v) and not (k == "period_blocked" and v is None)
                 and not (k == "share_adjusted" and isinstance(v, dict) and "mass_t" in v)
                 and not (k == "ef_source" and isinstance(v, dict) and "scope_default" in v)
                 and not (k == "ef_sources" and isinstance(v, dict) and "scopes" in v)
-                and not (finding and k in ("id", "record_refs"))}
+                and not (finding and k in ("id", "record_refs"))
+                and not (k == "consolidated_share_source" and isinstance(v, dict))
+                and not (k == "excluded_from_boundary" and v is False)
+                and not (k == "share_unmapped" and v is False)
+                and k not in ("share_basis", "consolidation_approach")}
     if isinstance(value, list):
         return [_settled(v) for v in value if v not in ("ef_source_unconfirmed", "ef_source_ambiguous")]
     return value
@@ -66,6 +73,8 @@ def test_the_default_response_is_byte_identical_to_before_traces_existed(name: s
     """``recalculation_before_trace.json`` was produced by the code before traces were added (same scenarios).
     The default recalculation response, with nothing stripped, hashes the same, every total included."""
 
+    # BE-11b changed only the "share" entry (Kansas City at 60%: its category totals are now share-adjusted, worked by
+    # hand in test_share_totals); every other scenario is unchanged.
     response = scenarios(with_traces=False)[name]
     assert "trace" not in json.dumps(response)
     assert _digest(response) == BEFORE[name]["sha256"]

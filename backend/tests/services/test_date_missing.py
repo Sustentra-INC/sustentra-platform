@@ -1,8 +1,8 @@
 """BE-15d: the red dot (``date_missing``) on Data Point Review, and the rule that nothing is accepted without a user.
 
-A record with no accepted or present service period is ``date_missing``: a red dot, never a warning. Claire's rule:
+A record with no accepted service period is ``date_missing``: a red dot, never a warning. Claire's rule:
 no date is saved for that row, and whether to accept the quantity is the user's call. A rejected period counts as no
-period. A period Sustentra's AI read and nobody has decided yet is awaiting, not missing.
+period. A period Sustentra's AI read and nobody has decided yet is not an accepted date, so it is missing too.
 """
 
 from __future__ import annotations
@@ -36,7 +36,7 @@ def _decide(store: FakeStore, doc: str, field_name: str, decision: str | None, i
         item = next(i for i in store.results[doc][0]["items"] if i["candidate_id"] == candidate)
         store.reviews[doc].append({
             "candidate_id": candidate, "decision": decision, "org_id": ORG, "document_id": doc,
-            "field_name": field_name, "reviewed_value": value if decision == "accepted" else None,
+            "field_name": field_name, "reviewed_value": value if decision in ("accepted", "edited") else None,
             "reviewed_unit": None, "reviewer_note": "no" if decision == "rejected" else None,
             "candidate_snapshot": {k: v for k, v in item.items() if k != "record_index"}})
 
@@ -112,7 +112,7 @@ def test_an_accepted_empty_period_is_still_missing_and_an_edited_one_is_present(
     assert _flags(_schedule(store)) == {"EMPTY": (False, False)}
 
 
-def test_an_ai_period_awaiting_acceptance_is_not_missing() -> None:
+def test_an_undecided_ai_period_is_not_an_accepted_date_so_it_is_missing() -> None:
     store = FakeStore()
     store.add_document("AI", "CT-S1-FUELQTY", [_gas(10, "2025-01-01", "2025-01-31")])
     for item in store.results["AI"][0]["items"]:
@@ -120,13 +120,109 @@ def test_an_ai_period_awaiting_acceptance_is_not_missing() -> None:
             item["validation_flags"] = ["ai_suggested"]
     for name in PERIOD:
         _decide(store, "AI", name, None)
-    assert _flags(_schedule(store)) == {"AI": (False, False)}
+    assert _flags(_schedule(store)) == {"AI": (True, True)}
     # ... and it is still hidden from every reader: no date is shown for the row
     assert _schedule(store)["rows"][0]["date"]["start"] is None
-    # rejecting the AI reading makes the record undated
-    for name in PERIOD:
-        _decide(store, "AI", name, "rejected")
-    assert _flags(_schedule(store)) == {"AI": (True, True)}
+    # accepting the AI reading makes the record dated
+    for name, value in zip(PERIOD, ("2025-01-01", "2025-01-31")):
+        _decide(store, "AI", name, "accepted", value=value)
+    assert _flags(_schedule(store)) == {"AI": (False, False)}
+
+
+def _case_store(case: str, quantity_decided: bool, start: str = "2025-01-01", end: str = "2025-01-31") -> FakeStore:
+    """One bill whose period is, by ``case``: none (no date), rejected, ai (suggested, undecided), ai_then_rejected,
+    rule_read (read by the rules, undecided), accepted, edited, or half (start accepted, end an undecided AI one)."""
+
+    store = FakeStore()
+    store.add_document("D", "CT-S1-FUELQTY", [_gas(10, None, None) if case == "none" else  # type: ignore[arg-type]
+                                              _gas(10, start, end)])
+    values = dict(zip(PERIOD, (start, end)))
+
+    def suggest(*names: str) -> None:
+        for item in store.results["D"][0]["items"]:
+            if item["field_name"] in names:
+                item["validation_flags"] = ["ai_suggested"]
+
+    for name in PERIOD:  # the fixture accepts everything: start from "nobody has decided the period"
+        _decide(store, "D", name, None)
+    if case == "rejected":
+        for name in PERIOD:
+            _decide(store, "D", name, "rejected")
+    elif case in ("ai", "ai_then_rejected"):
+        suggest(*PERIOD)
+        for name in PERIOD:
+            _decide(store, "D", name, "rejected" if case == "ai_then_rejected" else None)
+    elif case in ("accepted", "edited"):
+        for name in PERIOD:
+            _decide(store, "D", name, case, value=values[name])
+    elif case == "half":
+        suggest("service_period_end")
+        _decide(store, "D", "service_period_start", "accepted", value=start)
+    if not quantity_decided:
+        _decide(store, "D", "activity_quantity", None)
+    return store
+
+
+CASES = [("none", True), ("rejected", True), ("ai", True), ("ai_then_rejected", True),
+         ("rule_read", False), ("accepted", False), ("edited", False), ("half", False)]
+
+
+def _accept_all_held(case: str, include_flagged: bool = False) -> set[str]:
+    from backend.app.services.review_bulk_service import DATE_MISSING, plan_accept_all
+
+    store = _case_store(case, quantity_decided=False)
+    for item in store.results["D"][0]["items"]:  # ids as the review screen builds them
+        old = item["candidate_id"]
+        item.update(evidence_id="EV-1", document_id="D", display_label=item["field_name"],
+                    candidate_id=f"candidate::EV-1::D::{item['field_name']}::r1")
+        for review in store.reviews["D"]:
+            if review["candidate_id"] == old:
+                review["candidate_id"] = item["candidate_id"]
+    plan = plan_accept_all(store.results["D"], store.reviews["D"], document_id="D", include_flagged=include_flagged)
+    return {s["field"].split("::")[-2] for s in plan.skipped if s["reason"] == DATE_MISSING}
+
+
+@pytest.mark.parametrize(("case", "missing"), CASES)
+def test_one_definition_of_date_missing_across_step1_evidence_and_accept_all(case: str, missing: bool) -> None:
+    from backend.tests.services.test_engagement_recalculation_service import _service
+
+    store = _case_store(case, quantity_decided=True)
+    # the Evidence tree: the row and the value flags
+    assert _flags(_schedule(store)) == {"D": (missing, missing)}
+    # the Step 1 row of the calculation line
+    (line,) = _service(store).recalculate(_engagement(), _own)["calculation_lines"]
+    (row,) = line["step1"]["rows"]
+    assert row["date_missing"] is missing
+    # accept-all holds the quantity of an undated record, and only that
+    assert _accept_all_held(case) == ({"activity_quantity"} if missing else set())
+    # and the data-quality check N-003 says the same
+    quality = _service(store).recalculate(_engagement(), _own)["quality_checks"]
+    assert any(f["check"] == "N-003" and "no accepted service period" in f["message"] for f in quality) is missing
+
+
+@pytest.mark.parametrize("case", ["ai", "ai_then_rejected", "none"])
+def test_include_flagged_releases_the_hold(case: str) -> None:
+    assert _accept_all_held(case) == {"activity_quantity"}
+    assert _accept_all_held(case, include_flagged=True) == set()
+
+
+@pytest.mark.parametrize("case", ["rejected", "ai"])
+def test_a_period_nobody_accepted_carries_no_crossing_facts_on_step1(case: str) -> None:
+    from backend.tests.services.test_engagement_recalculation_service import _service
+
+    # 15 Dec 2024 to 15 Jan 2025 crosses the reporting year when the dates are accepted ...
+    crossing = _case_store("accepted", True, "2024-12-15", "2025-01-15")
+    (line,) = _service(crossing).recalculate(_engagement(), _own)["calculation_lines"]
+    (row,) = line["step1"]["rows"]
+    assert row["crosses_period"] is True and row["date_missing"] is False
+    # ... but a rejected or undecided-AI period is no date: no crossing, no boundary, and no proration flag
+    store = _case_store(case, True, "2024-12-15", "2025-01-15")
+    result = _service(store).recalculate(_engagement(), _own)
+    (line,) = result["calculation_lines"]
+    (row,) = line["step1"]["rows"]
+    assert row["date_missing"] is True and row["crosses_period"] is False and row["outside_period"] is False
+    assert row["period_boundary"] is None and "crosses_reporting_period" not in str(line["step1"])
+    assert row["counted_quantity"] == pytest.approx(10.0, rel=1e-12)  # the quantity counts as before
 
 
 def test_an_accepted_undated_quantity_counts_in_full() -> None:

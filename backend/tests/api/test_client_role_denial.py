@@ -85,6 +85,16 @@ def test_every_route_that_is_not_the_portals_is_the_client_denial(client: TestCl
     assert called > 150  # the walk saw the app
 
 
+def test_the_multipart_request_create_is_the_client_denial_too(client: TestClient) -> None:
+    """DA-2: the multipart create is a second route on POST .../requests that the OpenAPI walk does not list."""
+
+    url = "/api/v1/engagements/ENG-1/requests"
+    files = {"files": ("a.pdf", b"%PDF-1.4", "application/pdf")}
+    multipart = client.post(url, data={"payload": "{}"}, files=files, headers=ORIGIN)
+    as_json = client.post(url, json={}, headers=ORIGIN)
+    assert (multipart.status_code, multipart.json()) == (404, DENIED) == (as_json.status_code, as_json.json())
+
+
 def test_the_walk_flags_a_route_that_forgets_the_denial(act_as: Callable[..., Any]) -> None:
     """Run the same walk on a probe app: a route on the bare session dependency lets the injected client in and
     is flagged; one behind ``require_role`` answers the denial and is not. So the walk above passes only because

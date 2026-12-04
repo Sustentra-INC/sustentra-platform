@@ -667,3 +667,27 @@ def test_a_failed_notification_write_never_fails_the_action(monkeypatch: Any) ->
     monkeypatch.setattr(notifications, "engagement_team", boom)
     up2 = req("POST", f"{PORTAL}/engagements/{engagement}/uploads", dana, files=[pdf_file("v.pdf")])
     assert up2.status_code == 201, up2.text
+
+
+def test_reopening_a_resolved_request_tells_the_tagged_client_and_the_assignee_but_not_the_actor() -> None:
+    engagement, ids, dana = scene()
+    assert dana is not None
+    assert req("POST", f"{BASE}/{engagement}/requests/ASK-1/resolve", "a_member", body={}).status_code == 200
+    MAILS.clear()
+    rows("DELETE FROM notifications")
+    reopened = req("POST", f"{BASE}/{engagement}/requests/ASK-1/reopen", "a_member")
+    assert reopened.status_code == 200, reopened.text
+    assert portal_kinds(dana) == ["request_reopened"]
+    assert kinds("colleague") == ["request_reopened"]
+    assert "request_reopened" not in kinds("a_member")  # the person who reopened it
+    (mail,) = emails_to(DANA["email"])
+    assert mail["headline"] == "Your audit team has reopened a request." and mail["detail"] == ""
+    assert "Please send" not in str(mail) and len(emails_to("colleague@acme.test")) == 1
+    assert req("GET", f"{BASE}/{engagement}/requests/activity?kind=request_reopened", "a_member").json()["total"] == 2
+
+
+def test_reopening_a_request_with_nobody_tagged_writes_no_notification() -> None:
+    engagement, _, _ = scene(client=False, tag=(), assign=False)
+    req("POST", f"{BASE}/{engagement}/requests/ASK-1/resolve", "a_member", body={})
+    assert req("POST", f"{BASE}/{engagement}/requests/ASK-1/reopen", "a_member").status_code == 200
+    assert rows("SELECT count(*) AS n FROM notifications WHERE kind = 'request_reopened'")[0]["n"] == 0

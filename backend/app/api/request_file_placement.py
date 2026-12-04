@@ -77,6 +77,8 @@ async def _context(db: AsyncSession, request: Request, engagement_id: str, ask_i
     engagement = await _engagement(db, engagement_id, user, write=write)
     ask = await replies.load_ask(db, engagement, ask_id)
     file = await replies.file_of(db, engagement, ask_id, reply_id, file_id)
+    if file["opening"]:  # DA-2: the team's own attachment to the request, not something the client sent
+        raise ReplyError(409, "opening_file_not_placeable")
     return engagement, ask, file
 
 
