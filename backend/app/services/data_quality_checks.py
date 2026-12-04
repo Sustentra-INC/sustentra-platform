@@ -78,6 +78,7 @@ class EvidenceRecord:
     record_key: str = ""  # "<document id>:<record index>", as the Evidence schedule keys the record; "" = by label
     rejected: bool = False  # the reviewer rejected this record's quantity: it counts nowhere
     date_missing: bool = False  # ``ReviewedRecord.date_missing``: no accepted service period (the one definition)
+    accepted: bool = True  # the reviewer accepted (or edited) this record's quantity; False: read, not yet counted
 
 
 def _key(record: EvidenceRecord) -> str:
@@ -357,6 +358,22 @@ def _later_candidates(spans: list[tuple[EvidenceRecord, tuple[date, date]]]
         yield i, entry, [spans[j] for j in sorted(k for k in order[low:high] if k > i)]
 
 
+def _twice(a: EvidenceRecord, b: EvidenceRecord, counted: str) -> str:
+    """``counted`` as is when both records are accepted; otherwise what would happen once they are."""
+
+    if a.accepted and b.accepted:
+        return counted
+    return "would be counted twice if both were accepted" if counted.startswith("are") else \
+        "may be counted twice once both are accepted"
+
+
+def _different_meters(a: EvidenceRecord, b: EvidenceRecord) -> bool:
+    """Both records name a meter, and the two differ: separate usage on one bill, never a repeat. A record with no
+    meter id is not told apart this way, so a repeated line is still flagged."""
+
+    return bool(a.meter and b.meter and a.meter.strip().lower() != b.meter.strip().lower())
+
+
 def _overlaps(groups: dict[tuple[str, str, str | None], list[EvidenceRecord]],
               duplicate_pairs: set[frozenset[str]]) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
@@ -371,12 +388,14 @@ def _overlaps(groups: dict[tuple[str, str, str | None], list[EvidenceRecord]],
                     continue  # already reported as a duplicate
                 if a.document_id == b.document_id and _duplicate_key(a) == _duplicate_key(b) and _repeat_in_file(a, b):
                     continue  # the same statement twice in one file: reported as a duplicate
+                if a.document_id == b.document_id and _different_meters(a, b):
+                    continue  # two meters on one bill: separate usage, not the same days counted twice
                 start = max(span_a[0], span_b[0]).isoformat()
                 end = min(span_a[1], span_b[1]).isoformat()
                 if a.document_id == b.document_id:
                     trigger, severity = "overlapping_period", "warning"
                     message = (f"{a.label} and {b.label} both cover {start} to {end} ({days} days) for "
-                               f"{_source_name(a)}: those days may be counted twice.")
+                               f"{_source_name(a)}: those days {_twice(a, b, 'may be counted twice')}.")
                 elif a.account and b.account and not same_number(a.account, b.account):
                     trigger, severity = "overlapping_period", "review"
                     message = (f"{a.label} and {b.label} both cover {start} to {end} ({days} days) for "
@@ -385,7 +404,7 @@ def _overlaps(groups: dict[tuple[str, str, str | None], list[EvidenceRecord]],
                 else:
                     trigger, severity = "overlap_same_source_different_document_id", "warning"
                     message = (f"{a.label} and {b.label} both cover {start} to {end} ({days} days) for "
-                               f"{_source_name(a)}: those days are counted twice. If one bill replaces or repeats "
+                               f"{_source_name(a)}: those days {_twice(a, b, 'are counted twice')}. If one bill replaces or repeats "
                                "the other, mark it as superseded or a duplicate.")
                 out.append(_finding("Q-004", trigger, severity, [a, b], message, pairs=[(a, b)], overlap_days=days,
                                     overlap_start=start, overlap_end=end))
@@ -534,9 +553,11 @@ def _cutoff(records: list[EvidenceRecord], period: tuple[date, date] | None) -> 
         if not record.periodic:
             continue
         if record.date_missing or (record.start is None and record.end is None):
-            message = (f"{record.label}: the bill has no accepted service period, so it is counted in full. Check the "
-                       "dates it covers.")
-            out.append(_finding("N-003", "date_missing", "review", [record], message))
+            counted = ("so it is counted in full" if record.accepted
+                       else "and it is not accepted or counted yet; if accepted it would be counted in full")
+            message = f"{record.label}: the bill has no accepted service period, {counted}. Check the dates it covers."
+            out.append(_finding("N-003", "date_missing", "review", [record], message,
+                                counted="in_full" if record.accepted else "not_accepted"))
             continue
         span = _span(record)
         if period is None or span is None:
@@ -544,21 +565,26 @@ def _cutoff(records: list[EvidenceRecord], period: tuple[date, date] | None) -> 
         crosses = span[0] < period[0] <= span[1] or span[0] <= period[1] < span[1]
         days = (span[1] - span[0]).days + 1
         inside = _overlap_days(span, period)
+        counted = "in_full" if record.accepted else "not_accepted"
         if inside == 0:
+            counted_text = ("It is counted in full because it was accepted." if record.accepted else
+                            "It is not accepted or counted yet; if accepted it would be counted in full.")
             message = (f"{record.label} runs {span[0].isoformat()} to {span[1].isoformat()}, outside the reporting "
-                       f"period ({period[0].isoformat()} to {period[1].isoformat()}). It is counted in full because "
-                       "it was accepted. Check that this bill belongs to this engagement.")
+                       f"period ({period[0].isoformat()} to {period[1].isoformat()}). {counted_text} "
+                       "Check that this bill belongs to this engagement.")
             out.append(_finding("Q-005", "outside_period_counted", "warning", [record], message,
-                                days_inside=0, days_total=days, counted="in_full"))
+                                days_inside=0, days_total=days, counted=counted))
             continue
         if not crosses:
             continue
         share = round(100 * inside / days, 1)
         message = (f"{record.label} runs {span[0].isoformat()} to {span[1].isoformat()} ({days} days); "
-                   f"{inside} days ({share}%) fall in the reporting period. The accepted amount is counted in full, "
-                   "not split by days. Confirm that is right for this bill.")
+                   f"{inside} days ({share}%) fall in the reporting period. "
+                   + ("The accepted amount is counted in full, not split by days." if record.accepted else
+                      "It is not accepted or counted yet; if accepted, the amount would be counted in full, not split "
+                      "by days.") + " Confirm that is right for this bill.")
         out.append(_finding("Q-005", "cross_year_counted_in_full", "info", [record], message,
-                            days_inside=inside, days_total=days, share_percent=share, counted="in_full"))
+                            days_inside=inside, days_total=days, share_percent=share, counted=counted))
     return out
 
 

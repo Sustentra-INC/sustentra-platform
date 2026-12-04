@@ -275,6 +275,11 @@ _CHECK_NAMES = {
     "outside_period_counted": "Bill is outside the reporting period (counted)",
     "date_missing": "No accepted service period on the bill",
 }
+# The same checks on a bill nobody has accepted: it is not in the total, so the name must not say it is counted.
+_NOT_ACCEPTED_NAMES = {
+    "cross_year_counted_in_full": "Bill runs across the reporting period (not accepted, not counted)",
+    "outside_period_counted": "Bill is outside the reporting period (not accepted, not counted)",
+}
 _SEVERITY = {"warning": "Warning", "review": "Needs review", "info": "For information"}
 
 
@@ -304,8 +309,10 @@ def _warning_rows(recalculation: Mapping[str, Any]) -> list[list[Any]]:
             continue
         trigger = str(finding.get("trigger") or "")
         records = finding.get("records")
+        detail = finding.get("detail")
+        not_accepted = isinstance(detail, Mapping) and detail.get("counted") == "not_accepted"
         rows.append([
-            _CHECK_NAMES.get(trigger) or trigger.replace("_", " ").capitalize() or "Check",
+            (_NOT_ACCEPTED_NAMES.get(trigger) if not_accepted else None) or _CHECK_NAMES.get(trigger) or trigger.replace("_", " ").capitalize() or "Check",
             _SEVERITY.get(str(finding.get("severity")), ""), finding.get("message"), finding.get("facility"),
             "; ".join(str(r) for r in records) if isinstance(records, list) else None,
             _finding_dates(finding.get("detail")) or None,

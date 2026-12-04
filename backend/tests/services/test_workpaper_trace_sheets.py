@@ -444,3 +444,13 @@ def test_an_entity_saved_before_included_had_its_own_key_still_shows_what_it_hel
                                                 "at": "2026-11-02T10:30:00Z"})]
     answer = _rows(_book(items=items), "Method")[0]["Answer"]
     assert "Acme West" in answer and "Operational control (as quoted): Yes" in answer and "Included" not in answer
+
+
+def test_warnings_names_a_not_accepted_bill_as_not_counted() -> None:
+    outside = _finding(trigger="outside_period_counted", check="Q-005", severity="warning",
+                       message="old.pdf is not accepted or counted yet; if accepted it would be counted in full.",
+                       detail={"counted": "not_accepted"})
+    counted = _finding(trigger="outside_period_counted", check="Q-005", detail={"counted": "in_full"})
+    rows = _rows(_book(recalculation={"quality_checks": [outside, counted]}), "Warnings", header_row=2)
+    assert rows[0]["Check"] == "Bill is outside the reporting period (not accepted, not counted)"
+    assert rows[1]["Check"] == "Bill is outside the reporting period (counted)"

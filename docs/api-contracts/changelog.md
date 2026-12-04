@@ -1,5 +1,14 @@
 # Changelog
 
+## Data quality: two meters on one bill, and wording for records nobody accepted
+
+No route is new or renamed, and no migration. Totals never change (the checks are signals only); what changes is which findings appear and what they say.
+
+- **Changed: Q-004 on one document.** Before: two records of the same document covering the same days raised `overlapping_period` (warning) even when they were read under two different meter ids (a multi-meter bill), and the open item `possible_double_count` kept the category from showing as complete until a user resolved it as separate meters. After: two records of one document that both name a meter, and the meters differ (compared trimmed, ignoring case), raise nothing. A repeated line on the same meter, or a line with no meter id beside a metered one, is flagged as before.
+- **Changed: Q-005 and N-003 wording.** Before: `outside_period_counted`, `cross_year_counted_in_full` and `date_missing` always said the bill "is counted in full because it was accepted", also for a record nobody accepted (not in the total). After: the wording follows the record. Accepted (or edited) quantity: unchanged text. Not accepted: "It is not accepted or counted yet; if accepted it would be counted in full." (N-003: "...and it is not accepted or counted yet; if accepted it would be counted in full"). Q-004 overlap messages say "would be counted twice if both were accepted" when either record is not accepted.
+- **New: `detail.counted`** on `Q-005` (existing field) and `N-003` (new there): `in_full` when the record's quantity is accepted or edited, `not_accepted` otherwise. Additive; read it instead of parsing the message.
+- **Workpaper export, Warnings sheet:** the message is the API's, so it follows the above. The Check column for `outside_period_counted` / `cross_year_counted_in_full` reads "(not accepted, not counted)" when `detail.counted` is `not_accepted`; unchanged otherwise.
+
 ## Examination notes move to Notes (migration 0054)
 
 No route is new or renamed. Data migration `0054_exam_notes_to_comments` (the id is shorter than the file's working name: `alembic_version` holds 32 characters). The note typed into a Verification examination (`payload.note` of an `examination` workpaper item) and each note added to a row (`payload.notes[]`) become ordinary comments, so the UI can drop the separate field and keep one Notes. The examination state is unchanged, and the workpaper items are not touched (they keep the originals).

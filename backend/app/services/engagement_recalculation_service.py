@@ -2149,6 +2149,7 @@ class EngagementRecalculationService:
                               meter=meter, page=page,
                               total_check=str(record.best("statement_total_check") or "") or None,
                               record_key=record_key_of(record),
+                              accepted=counted_field in record.fields and record.fields[counted_field].status in REVIEWED,
                               rejected=(counted_field in record.fields
                                         and record.fields[counted_field].status in NOT_FOR_PLACEMENT))
 
