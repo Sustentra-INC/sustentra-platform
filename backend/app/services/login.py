@@ -5,6 +5,8 @@ Step 2  verify_login(challenge_id, code)         -> session (cookie)
         resend_code(challenge_id)                 -> new code, old one invalid (410 if expired/used/unknown)
 
 Security properties
+- bcrypt (about 0.25 s each) runs in a worker thread, never on the event loop, so a few
+  logins cannot stall every other request.
 - Every password-step failure (unknown org, unknown user, wrong password,
   inactive user/org, user without a password) returns the SAME 401 body and
   runs a full bcrypt check, so responses look and take alike.
@@ -31,11 +33,12 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import anyio.to_thread
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.db import set_provider, set_tenant
-from ..core.security_primitives import hash_otp, new_otp, verify_otp, verify_password
+from ..core.security_primitives import BCRYPT_LIMITER, hash_otp, new_otp, verify_otp, verify_password
 from . import login_throttle as throttle
 from .audit_log import write_audit_event
 from .sessions import SessionUser, create_session
@@ -145,7 +148,7 @@ async def _password_step(db: AsyncSession, email: str, password: str, org_slug: 
             text("SELECT id, status FROM organizations WHERE slug = :slug"), {"slug": org_slug.strip().lower()}
         )).mappings().first() or {}) or None
         if org is None:
-            verify_password(password, None)  # timing equalization
+            await anyio.to_thread.run_sync(verify_password, password, None, limiter=BCRYPT_LIMITER)  # timing equalization
             await _audit(db, "login_fail", meta, org_id=None, reason="unknown_org")
             return _fail()
         await set_tenant(db, org["id"])
@@ -160,11 +163,11 @@ async def _password_step(db: AsyncSession, email: str, password: str, org_slug: 
     user = dict(user_row) if user_row else None
 
     if user is None:
-        verify_password(password, None)
+        await anyio.to_thread.run_sync(verify_password, password, None, limiter=BCRYPT_LIMITER)
         await _audit(db, "login_fail", meta, org_id=org["id"] if org else None, reason="unknown_user")
         return _fail()
 
-    password_ok = verify_password(password, user["password_hash"])  # None hash -> dummy verify
+    password_ok = await anyio.to_thread.run_sync(verify_password, password, user["password_hash"], limiter=BCRYPT_LIMITER)  # None hash -> dummy
     org_active = org is None or org["status"] == "active"
     if not (password_ok and user["status"] == "active" and org_active and user["password_hash"]):
         reason = (

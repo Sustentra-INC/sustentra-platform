@@ -25,6 +25,16 @@ MAX_LISTED = 200  # a list longer than any real one (7 keys) is refused before i
 
 KEYS: tuple[str, ...] = tuple(key for key, _, _ in cl.CATEGORIES)
 _KEY_SET = frozenset(KEYS)
+LABELS: dict[str, str] = {key: label for key, label, _ in cl.CATEGORIES}
+NAMES_FIELD = "excludes_locked_names"
+
+
+def _with_names(target: dict[str, Any], keys: Iterable[str]) -> None:
+    """Set ``excludes_locked`` (keys) and ``excludes_locked_names`` (display labels, same order, same length)."""
+
+    listed = list(keys)
+    target["excludes_locked"] = listed
+    target[NAMES_FIELD] = [LABELS[k] for k in listed]
 
 
 class EnabledCategoriesError(ValueError):
@@ -189,14 +199,14 @@ def annotate(response: dict[str, Any], locked: frozenset[str]) -> None:
             item["locked"] = False
             left_out = _excluded_from_total(key, locked)
             if left_out:
-                item["excludes_locked"] = left_out
+                _with_names(item, left_out)
                 if item.get("status") in JUDGED:
                     item["status"], item["reason"] = "incomplete", "locked_categories_excluded"
     totals = response.get("scope_totals") or {}
     for key, part in totals.items():
         if isinstance(part, dict):
-            part["excludes_locked"] = _excluded_from_total(
-                "scope2_market" if key == "scope2_market" else key.replace("_location", ""), locked)
+            _with_names(part, _excluded_from_total(
+                "scope2_market" if key == "scope2_market" else key.replace("_location", ""), locked))
     rollup_part = response.get("rollup") or {}
     nodes = rollup_part.get("nodes") or {}
     _annotate_nodes(nodes, locked)
@@ -255,7 +265,7 @@ def _annotate_nodes(nodes: dict[str, Any], locked: frozenset[str]) -> None:
                 node["mass_t"] = None
             node["reason"] = CODE_LOCKED
         else:
-            node["excludes_locked"] = left_out
+            _with_names(node, left_out)
             if node.get("status") == "complete":
                 node["status"] = "partial"
 
@@ -274,7 +284,7 @@ def _annotate_outputs(outputs: list[Any], nodes: Mapping[str, Any]) -> None:
             if "candidates" in item:
                 item["candidates"] = {k: None for k in item["candidates"]}
         elif node.get("excludes_locked"):
-            item["excludes_locked"] = list(node["excludes_locked"])
+            _with_names(item, node["excludes_locked"])
             if item.get("completeness") == "complete":
                 item["completeness"] = "partial"
             if item.get("status") in JUDGED:
@@ -295,7 +305,7 @@ def _annotate_terms(nodes: Mapping[str, Any], locked: frozenset[str]) -> None:
                 if target.get("locked"):
                     term["status"], term["co2e_t"] = "locked", None
                 elif target.get("excludes_locked"):
-                    term["excludes_locked"] = list(target["excludes_locked"])
+                    _with_names(term, target["excludes_locked"])
                     if term.get("status") == "complete":
                         term["status"] = "partial"
             elif kind == "category" and _LEAF_CATEGORY.get(name) in locked:

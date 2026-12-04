@@ -430,7 +430,6 @@ def _sent_at(ask: Mapping[str, Any]) -> str | None:
 def _request_view(ask: Mapping[str, Any], activity: rs.Activity | None) -> dict[str, Any]:
     source = rts.source_of(ask)
     act = activity or rs.NO_ACTIVITY
-    state = ask.get("state")
     number = ask.get("requestNumber")
     return {
         "id": ask.get("id"),
@@ -438,7 +437,7 @@ def _request_view(ask: Mapping[str, Any], activity: rs.Activity | None) -> dict[
         "title": source.get("itemLabel"),
         "text": ask.get("whatIsNeeded"),
         "type": ask.get("type"),
-        "status": rs.derive_status(state, act.last_reply_kind),
+        "status": rs.status_of(ask, act),
         "createdAt": ask.get("raisedAt"),
         "sentAt": _sent_at(ask),
         "lastActivityAt": rs.last_activity_at(ask, act),

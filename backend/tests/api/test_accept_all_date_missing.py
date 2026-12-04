@@ -114,13 +114,14 @@ def test_a_rejected_period_counts_as_undated_but_the_quantity_can_still_be_accep
     assert _preview(env, "D")["held"] == {"date_missing": 1, "already_decided": 3}
 
 
-def test_an_ai_period_not_yet_accepted_is_awaiting_not_missing(env: dict[str, Any]) -> None:
+def test_an_ai_period_not_yet_accepted_is_missing(env: dict[str, Any]) -> None:
     items = [i for i in _dated("D") if not i["field_name"].startswith("service_period")]
     items += [_item("D", "service_period_start", "2025-01-01", flags=["ai_suggested"]),
               _item("D", "service_period_end", "2025-01-31", flags=["ai_suggested"])]
     env["add"]("D", items)
     preview = _preview(env, "D")
-    assert preview["held"] == {"ai_reading": 2} and preview["would_accept"] == 2  # fuel and quantity are taken
+    # an AI suggestion is not an accepted date: the record is date_missing, so fuel and quantity wait for the user
+    assert preview["held"] == {"ai_reading": 2, "date_missing": 2} and preview["would_accept"] == 0
 
 
 def test_only_the_undated_record_of_a_multi_record_file_is_held(env: dict[str, Any]) -> None:

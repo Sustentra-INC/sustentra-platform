@@ -101,7 +101,8 @@ def test_the_feed_is_newest_first_with_plain_english_items(documents: dict[str, 
     bulk = got[1]
     assert bulk["summary"] == "Claire Q. accepted 14 values on modesto_gas_aug_2025.pdf"
     assert bulk["label"] == "Values accepted in bulk"
-    assert bulk["actor"] == {"name": "Claire Quinn", "initials": "CQ", "role": "org_member", "kind": "team"}
+    assert bulk["actor"] == {"name": "Claire Quinn", "initials": "CQ", "role": "org_member", "kind": "team",
+                              "user_id": str(A_MEMBER)}
     assert bulk["target"] == {"type": "document", "id": doc, "name": "modesto_gas_aug_2025.pdf"}
     assert set(bulk) == {"id", "at", "actor", "event_type", "label", "target", "summary"}
     assert bulk["at"].startswith("2030-08-20T12:00:00")
@@ -154,6 +155,28 @@ def test_requests_fields_lines_comments_and_setup_are_named(documents: dict[str,
     assert got["workpaper_exported"]["target"] == {"type": "workpaper", "id": "copy-1"}
 
 
+def test_a_note_on_a_request_is_named_by_the_request_and_found_by_the_request_filter() -> None:
+    eng = create()["id"]
+    asyncio.run(_admin(
+        "INSERT INTO workpaper_items (org_id, engagement_id, kind, item_key, payload, created_by, updated_by) "
+        "VALUES ($1, $2::uuid, 'ask', 'ask-1', $3::jsonb, $4, $4)", ORG_A, eng,
+        json.dumps({"id": "ask-1", "source": {"itemLabel": "Kent Cannery electricity Aug 2025"}}), A_MEMBER))
+    for key, minutes in (("ask-1", 0), ("ask-gone", 1)):
+        ev(eng, "comment_added", {"engagement_id": eng, "comment_id": "c" + key, "target_type": "request",
+                                  "target_key": key}, target_type="engagement_comment", target="c" + key,
+           at=T0 - timedelta(minutes=minutes))
+    ev(eng, "comment_added", {"engagement_id": eng, "comment_id": "cx", "target_type": "calc_line",
+                              "target_key": "s1:stationary:natural-gas:fac-kc01"},
+       target_type="engagement_comment", target="cx", at=T0 - timedelta(minutes=2))
+    found = items(eng, "?target_type=request")
+    assert [i["summary"] for i in found] == [
+        "Claire Q. added a comment on the request for 'Kent Cannery electricity Aug 2025'",
+        "Claire Q. added a comment on (deleted)"]
+    assert found[0]["target"] == {"type": "request", "id": "ask-1", "name": "Kent Cannery electricity Aug 2025"}
+    one = items(eng, "?target_type=request&target_id=ask-1")
+    assert [i["target"]["id"] for i in one] == ["ask-1"]
+
+
 def test_automatic_events_name_sustentras_ai_never_a_model() -> None:
     eng = create()["id"]
     ev(eng, "methodology_prefill", {"outcome": "ok", "suggested": 7, "documents": 3, "cost_usd": 0.4,
@@ -161,7 +184,8 @@ def test_automatic_events_name_sustentras_ai_never_a_model() -> None:
                                     "model": "claude-opus-4"})
     ev(eng, "methodology_prefill", {"outcome": "ok", "suggested": 2}, at=T0 - timedelta(minutes=1))
     got = [i for i in items(eng) if i["event_type"] == "methodology_prefill"]
-    assert got[0]["actor"] == {"name": "Sustentra's AI", "initials": "AI", "role": "system", "kind": "system"}
+    assert got[0]["actor"] == {"name": "Sustentra's AI", "initials": "AI", "role": "system", "kind": "system",
+                              "user_id": None}
     assert got[0]["summary"] == "Sustentra's AI suggested methodology answers automatically: 7 suggestions"
     assert got[1]["summary"] == "Claire Q. asked Sustentra's AI to suggest methodology answers: 2 suggestions"
     assert "claude" not in json.dumps(got).lower()
@@ -563,3 +587,37 @@ def test_events_from_signoffs_replies_members_and_request_files_resolve(document
     assert [i["event_type"] for i in items(eng, f"?target_type=user&target_id={A_MEMBER_2}")] == [
         "engagement_member_added", "engagement_member_removed"]
     assert [i["event_type"] for i in items(eng, "?target_type=verification_block&target_id=b1")] == ["signoff_signed"]
+
+
+def test_every_actor_carries_a_user_id_that_the_user_filter_accepts() -> None:
+    """DA-3: ``actor.user_id`` is the id ``?user_id=`` filters by; an automatic event has none; it outlives a name."""
+
+    eng = create()["id"]
+    ev(eng, "evidence_folder_deleted", {"folder_name": "B"}, at=T0, actor=A_ADMIN, role="org_admin")
+    ev(eng, "methodology_prefill", {"automatic": True}, actor=None, role=None, at=T0 + timedelta(hours=1))
+    got = items(eng)
+    by_type = {i["event_type"]: i for i in got}
+    assert by_type["evidence_folder_deleted"]["actor"]["user_id"] == str(A_ADMIN)
+    assert by_type["methodology_prefill"]["actor"]["user_id"] is None
+    only = items(eng, f"?user_id={by_type['evidence_folder_deleted']['actor']['user_id']}")
+    assert [i["event_type"] for i in only] == ["evidence_folder_deleted"]
+    asyncio.run(_admin("UPDATE users SET full_name = NULL, first_name = NULL, last_name = NULL, email = 'x@y.test' "
+                       "WHERE id = $1", A_ADMIN))
+    assert items(eng, "?types=evidence_folder_deleted")[0]["actor"]["user_id"] == str(A_ADMIN)
+    assert feed(eng, token="b_member").status_code == 404  # another org still gets nothing
+
+
+def test_user_filter_agrees_with_actor_user_id_for_automatic_and_masked_actors() -> None:
+    """An automatic event with a stored actor shows user_id null, so ?user_id= must not return it either; a provider
+    admin with no stored name is masked as "Sustentra support" with no user id."""
+
+    eng = create()["id"]
+    ev(eng, "methodology_prefill", {"automatic": True}, actor=A_MEMBER, role="org_member", at=T0)
+    ev(eng, "evidence_folder_deleted", {"folder_name": "B"}, actor=A_MEMBER, role="org_member", at=T0 + timedelta(hours=1))
+    got = items(eng, f"?user_id={A_MEMBER}&types=methodology_prefill,evidence_folder_deleted")
+    assert [i["event_type"] for i in got] == ["evidence_folder_deleted"]
+    assert items(eng, "?types=methodology_prefill")[0]["actor"]["user_id"] is None
+    asyncio.run(_admin("UPDATE users SET full_name = NULL, first_name = NULL, last_name = NULL WHERE id = $1", PROVIDER))
+    ev(eng, "evidence_folder_deleted", {"folder_name": "C"}, actor=PROVIDER, role="provider_admin", at=T0 + timedelta(hours=2))
+    masked = items(eng, "?types=evidence_folder_deleted")[0]
+    assert masked["actor"]["name"] == "Sustentra support" and masked["actor"]["user_id"] is None
