@@ -243,7 +243,8 @@ def test_a_counted_delivery_dated_outside_the_period_is_flagged_with_the_counted
     assert finding["trigger"] == "outside_period_counted" and finding["severity"] == "warning"
     assert "is dated 2024-12-14, outside the reporting period (2025-01-01 to 2025-12-31)" in finding["message"]
     assert "It is counted in full because it was accepted." in finding["message"]
-    assert finding["detail"] == {"days_inside": 0, "days_total": 1, "counted": "in_full"}
+    assert finding["detail"] == {"days_inside": 0, "dated": True, "records_outside": 1, "first_date": "2024-12-14",
+                                 "last_date": "2024-12-14", "counted": "in_full"}
 
 
 def test_a_dated_record_not_counted_says_so_and_one_inside_the_period_or_undated_raises_nothing() -> None:
@@ -256,3 +257,27 @@ def test_a_dated_record_not_counted_says_so_and_one_inside_the_period_or_undated
     assert [f for f in run_checks([_dated("2025-06-01"), _dated("2025-01-01"), _dated("2025-12-31")], YEAR)
             if f["check"] == "Q-005"] == []
     assert [f for f in run_checks([_dated(None)], YEAR) if f["check"] in ("Q-005", "N-003")] == []
+
+
+def test_a_documents_out_of_period_transactions_are_one_finding_with_a_count_and_date_range() -> None:
+    from dataclasses import replace
+
+    inside = _dated("2025-03-01")
+    outs = [replace(_dated(d), label=f"CARD.pdf (record {n})", record_key=f"DEL:{n}")
+            for n, d in enumerate(["2024-03-14", "2024-02-02", "2024-07-01"], start=1)]
+    other = replace(_dated("2023-05-05"), document_id="OTHER", label="OTHER.pdf", record_key="OTHER:0")
+    found = [f for f in run_checks([inside, *outs, other], YEAR) if f["check"] == "Q-005"]
+    assert len(found) == 2  # one per document, not one per transaction
+    [card] = [f for f in found if f["documents"] == ["DEL"]]
+    assert card["detail"]["records_outside"] == 3 and (card["detail"]["first_date"], card["detail"]["last_date"]) == (
+        "2024-02-02", "2024-07-01")
+    assert "3 records are dated 2024-02-02 to 2024-07-01, outside the reporting period" in card["message"]
+    assert len(card["record_refs"]) == 3
+
+
+def test_a_montreal_gas_outside_the_period_says_it_is_reported_outside_scope_1() -> None:
+    from dataclasses import replace
+
+    record = replace(_dated("2024-05-01"), count_state="not_counted", not_counted_reason="montreal_gas")
+    [finding] = [f for f in run_checks([record], YEAR) if f["check"] == "Q-005"]
+    assert "reported outside Scope 1" in finding["message"] and finding["detail"]["not_counted_reason"] == "montreal_gas"

@@ -559,6 +559,7 @@ _NOT_COUNTED_WHY = {
     "off_line": "it is not on a calculation line",
     "held": "it is held until a reviewer decides",
     "no_figure": "its calculation line has no figure",
+    "montreal_gas": "it is a CFC or HCFC (Montreal Protocol gas), reported outside Scope 1",
 }
 
 
@@ -586,6 +587,7 @@ def _counted_detail(record: EvidenceRecord) -> dict[str, Any]:
 
 def _cutoff(records: list[EvidenceRecord], period: tuple[date, date] | None) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
+    dated: dict[tuple[str, str, str | None], list[tuple[EvidenceRecord, tuple[date, date]]]] = {}
     for record in records:
         counting = _counting(record)
         detail = _counted_detail(record)
@@ -594,11 +596,8 @@ def _cutoff(records: list[EvidenceRecord], period: tuple[date, date] | None) -> 
             # outside the reporting period (a day cannot cross its edge), and it counts as accepted all the same.
             span = _span(record)
             if period is not None and span is not None and not record.date_missing and _overlap_days(span, period) == 0:
-                when = span[0].isoformat() if span[0] == span[1] else f"{span[0].isoformat()} to {span[1].isoformat()}"
-                message = (f"{record.label} is dated {when}, outside the reporting period ({period[0].isoformat()} "
-                           f"to {period[1].isoformat()}). {counting} Check that this record belongs to this engagement.")
-                out.append(_finding("Q-005", "outside_period_counted", "warning", [record], message,
-                                    days_inside=0, days_total=(span[1] - span[0]).days + 1, **detail))
+                dated.setdefault((record.document_id, record.count_state, record.not_counted_reason), []).append(
+                    (record, span))
             continue
         if record.date_missing or (record.start is None and record.end is None):
             tail = "so it is counted in full" if record.count_state == "in_full" else None
@@ -630,6 +629,23 @@ def _cutoff(records: list[EvidenceRecord], period: tuple[date, date] | None) -> 
                    "Confirm that is right for this bill.")
         out.append(_finding("Q-005", "cross_year_counted_in_full", "info", [record], message,
                             days_inside=inside, days_total=days, share_percent=share, **detail))
+    assert period is not None or not dated
+    for group in dated.values():  # one finding per document (and counted state), not one per transaction
+        first = group[0][0]
+        counting = _counting(first)
+        days = sorted({d for _, span in group for d in (span[0], span[1])})
+        when = (days[0].isoformat() if days[0] == days[-1] else f"{days[0].isoformat()} to {days[-1].isoformat()}")
+        assert period is not None
+        if len(group) == 1:
+            what = f"{first.label} is dated {when}"
+        else:
+            what = f"{first.file_name}: {len(group)} records are dated {when}"
+        message = (f"{what}, outside the reporting period ({period[0].isoformat()} to {period[1].isoformat()}). "
+                   f"{counting} Check that "
+                   f"{'this record belongs' if len(group) == 1 else 'these records belong'} to this engagement.")
+        out.append(_finding("Q-005", "outside_period_counted", "warning", [r for r, _ in group], message,
+                            days_inside=0, dated=True, records_outside=len(group),
+                            first_date=days[0].isoformat(), last_date=days[-1].isoformat(), **_counted_detail(first)))
     return out
 
 
