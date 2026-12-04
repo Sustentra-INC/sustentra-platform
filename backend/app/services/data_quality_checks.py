@@ -629,13 +629,13 @@ def _cutoff(records: list[EvidenceRecord], period: tuple[date, date] | None) -> 
                    "Confirm that is right for this bill.")
         out.append(_finding("Q-005", "cross_year_counted_in_full", "info", [record], message,
                             days_inside=inside, days_total=days, share_percent=share, **detail))
-    assert period is not None or not dated
+    if period is None:
+        return out  # nothing is outside a period that is not set
     for group in dated.values():  # one finding per document (and counted state), not one per transaction
         first = group[0][0]
         counting = _counting(first)
         dates = sorted({d for _, span in group for d in (span[0], span[1])})
         when = (dates[0].isoformat() if dates[0] == dates[-1] else f"{dates[0].isoformat()} to {dates[-1].isoformat()}")
-        assert period is not None
         if len(group) == 1:
             what = f"{first.label} is dated {when}"
         else:
