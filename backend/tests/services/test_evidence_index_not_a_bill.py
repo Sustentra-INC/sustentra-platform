@@ -101,3 +101,11 @@ def test_a_pack_whose_bills_follow_the_index_is_read_as_before() -> None:
     run = output["pipeline_run"]
     assert run["halt_reason"] is None or run["halt_reason"]["message"] != INDEX_MESSAGE
     assert output["extraction_result"]["items"], "the pack's quantities must not be dropped"
+
+
+def test_a_pack_whose_quantities_are_only_in_table_cells_is_not_an_index() -> None:
+    rows = "\n".join(f"EV-NG-2023-00{n}\tNatural Gas Utility Bill\tMeter\tJan 2023" for n in range(1, 7))
+    output = _output("Evidence Pack Index\n" + rows)
+    assert looks_like_an_index(output) is True
+    output["tables"] = [{"rows": [["EV-NG-2023-001", "Usage", "1,240 therms"]]}]
+    assert looks_like_an_index(output) is False

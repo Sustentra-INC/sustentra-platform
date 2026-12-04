@@ -180,6 +180,10 @@ def looks_like_an_index(parser_output: dict[str, Any]) -> bool:
         return False
     if any(_STATES_A_VALUE.search(line) for line in lines):
         return False
+    for table in parser_output.get("tables") or []:
+        for row in (table.get("rows") or []) if isinstance(table, dict) else []:
+            if isinstance(row, list) and _STATES_A_VALUE.search(" ".join(str(c) for c in row if c is not None)):
+                return False
     first_cells = [re.split(r"\t|\s{2,}", line)[0].strip() for line in lines]
     for table in parser_output.get("tables") or []:
         for row in (table.get("rows") or []) if isinstance(table, dict) else []:
