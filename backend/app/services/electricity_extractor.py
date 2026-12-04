@@ -158,6 +158,7 @@ class ElectricityExtractor(StationaryCombustionExtractor):
     CANONICAL_TYPE_ID = CANONICAL_TYPE_ID
     RUN_LOG_WITHOUT_FUEL = False  # a run log with no fuel named is stationary fuel use only
     HEADLINE_QUANTITY = False  # only the natural gas reader reads a number in large type over a unit
+    PERIOD_ROWS = False  # quarters and months listed one per row are read only for stationary fuel
     INLINE_TOTAL_QUANTITY = False  # ... or "TOTAL 1,273.1 THERMS" inside a line of a statement
     FUEL_LABEL_GROUPS = ENERGY_TYPE_LABELS
     QUANTITY_LABEL_GROUPS = QUANTITY_LABELS
@@ -321,8 +322,11 @@ class ElectricityExtractor(StationaryCombustionExtractor):
         header = (parts[-1].quantity.context or "").split(_HEADER_SEPARATOR, 1)[0]
         quantity = Located(number[1], [cell], under, parts[-1].quantity.confidence,
                            context=f"{header}{_HEADER_SEPARATOR}{under.text}")
+        # The total belongs to the meter its parts were read under, so it keeps that id and what the id is (a meter or not).
+        owner = next((r for r in parts if r.hint and not _COMPONENT_RE.search(_norm(r.hint))
+                      and _TOTAL_RE.match(_norm(r.hint)) is None), None)
         return UsageRecord(quantity=quantity, unit_raw=parts[-1].unit_raw, unit_located=parts[-1].unit_located,
-                           hint=None)
+                           hint=owner.hint if owner else None, hint_kind=owner.hint_kind if owner else None)
 
     def _statement_bundle(self, rows: list[Row], parser_output: dict, targets: Sequence[dict], evidence_id: str,
                           document_id: str, unit_hint: Located | None, doc_energy: Located,

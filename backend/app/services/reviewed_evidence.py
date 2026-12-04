@@ -19,7 +19,7 @@ from typing import Any, Iterable
 
 from backend.app.domain import fuel_units
 from backend.app.reference.emission_factor_loader import EmissionFactorReference
-from backend.app.services.facility_identifiers import clean_account, match_by_identifier
+from backend.app.services.facility_identifiers import clean_account, chosen_sentence, match_by_identifier, matches_sentence, name_matches_sentence
 
 STATIONARY = "CT-S1-FUELQTY"
 MOBILE = "CT-S1-MOBFUEL"
@@ -311,6 +311,12 @@ class FacilityPlacement:
     how: str | None = None
     note: str | None = None
     ambiguous: bool = False
+    # What a reviewer is told about the placement (the Evidence tree row's ``facility_basis``): ``by`` is
+    # ``reviewer``, ``facility_name``, ``service_address``, ``account_number`` or ``meter_number``; ``reason`` is a
+    # plain sentence. ``candidates`` are the facilities an ambiguous number points at.
+    by: str | None = None
+    reason: str | None = None
+    candidates: tuple[dict[str, Any], ...] = ()
 
 
 def place_on_facility(facilities: list[dict[str, Any]], decisions: dict[str, dict[str, Any]], document_id: str,
@@ -328,24 +334,30 @@ def place_on_facility(facilities: list[dict[str, Any]], decisions: dict[str, dic
     if chosen:
         for facility in facilities:
             if facility.get("facilityId") == chosen:
-                return FacilityPlacement(facility, "Chosen by the reviewer")
+                return FacilityPlacement(facility, "Chosen by the reviewer", by="reviewer",
+                                         reason=chosen_sentence(facility.get("name")))
     name, address = record.for_placement("facility_name"), record.for_placement("service_address")
     found, ambiguous = match_facility_state(name, address, facilities, company)
     if found is not None:
         by_name = match_facility(name, None, facilities, company) is found
-        return FacilityPlacement(found, "Facility name in Setup" if by_name else "Service address in Setup")
+        return FacilityPlacement(
+            found, "Facility name in Setup" if by_name else "Service address in Setup",
+            by="facility_name" if by_name else "service_address",
+            reason=name_matches_sentence("Facility name" if by_name else "Service address", found.get("name")))
     if ambiguous:
         return FacilityPlacement()
     account = record.for_placement("account_number")  # a bill saved before the label was dropped still matches
     by_number = match_by_identifier(clean_account(account) if account is not None else None,
                                     record.for_placement("meter_number"), facilities)
     if by_number.ambiguous:
-        return FacilityPlacement(note=by_number.ambiguous + ". Choose the facility.", ambiguous=True)
+        return FacilityPlacement(note=by_number.ambiguous + ". Choose the facility.", ambiguous=True,
+                                 candidates=by_number.candidates)
     if by_number.facility is None:
         return FacilityPlacement()
     given = _norm_text(address) and ("address", address) or _norm_text(name) and ("facility name", name) or None
     if given is None:
-        return FacilityPlacement(by_number.facility, by_number.reason)
+        return FacilityPlacement(by_number.facility, by_number.reason, by=f"{by_number.kind}_number",
+                                 reason=matches_sentence(by_number.kind, by_number.facility.get("name")))
     shown = " ".join(str(given[1]).split())
     return FacilityPlacement(note=f"{by_number.what} is listed on {by_number.facility.get('name')}, but this bill's "
                                   f"{given[0]} ({shown}) is not in Setup. Choose the facility.")
