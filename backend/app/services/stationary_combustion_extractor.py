@@ -1396,7 +1396,7 @@ class StationaryCombustionExtractor:
             found[0][3].append(note)
         return found, None
 
-    _SUMMARY_TAB = re.compile(r"\b(?:totals?|summary|recap|annual|overall|ytd|year|yearly|grand)\b", re.IGNORECASE)
+    _SUMMARY_TAB = re.compile(r"\b(?:totals?|summary|recap|annual|overall|ytd|year|yearly|grand|all|combined|consolidated|company|portfolio)\b", re.IGNORECASE)
 
     def _summary_like(self, part: Sequence[Row], records: Sequence[UsageRecord]) -> bool:
         """Whether a sheet looks like a summary: its tab name says total, summary, recap or year, or none of its lines
@@ -1476,6 +1476,22 @@ class StationaryCombustionExtractor:
             equal = abs(totals[i][unit] - other_total) <= SUMMARY_TOLERANCE * other_total
             if equal and like[i]:
                 whole[i] = others
+        for i in range(count):  # a sheet whose every period equals the same period summed over two or more other sheets
+            if i in whole or not counts[i]:
+                continue
+            by_period: list[dict[Any, float]] = []
+            for k in range(count):
+                period_sums: dict[Any, float] = {}
+                for x in sigs[k]:
+                    if x is not None and x[0] != ("", ""):
+                        period_sums[(x[0], x[2])] = period_sums.get((x[0], x[2]), 0.0) + x[1]
+                by_period.append(period_sums)
+            mine = by_period[i]
+            others = [k for k in range(count) if k != i and by_period[k]]
+            if len(mine) >= 2 and len(others) >= 2 and all(
+                    abs(value - sum(by_period[k].get(key, 0.0) for k in others)) <= SUMMARY_TOLERANCE * value
+                    for key, value in mine.items() if value > 0):
+                whole[i] = [k for k in others if any(key in by_period[k] for key in mine)]
         for i, (part, _hint, records, more) in enumerate(found):
             messages: dict[int, str] = {}
             if i in whole:

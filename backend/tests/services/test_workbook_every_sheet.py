@@ -227,3 +227,54 @@ def test_bulk_accept_skips_the_new_flags(flag: str) -> None:
     from backend.app.services import review_bulk_service as bulk
 
     assert flag not in bulk.INFORMATIONAL_FLAGS  # a flagged value needs its own accept
+
+
+def test_include_flagged_never_lifts_possible_double_count() -> None:
+    from backend.app.services import review_bulk_service as bulk
+
+    def item(name: str, value: Any, flags: list[str]) -> dict[str, Any]:
+        return {"candidate_id": f"candidate::EV-1::D1::{name}::r1", "evidence_id": "EV-1", "document_id": "D1",
+                "field_name": name, "display_label": name, "raw_value": None, "normalized_value": value, "unit": None,
+                "confidence": 0.9, "validation_flags": flags, "record_index": None,
+                "source_reference": {"document_id": "D1", "page_number": 1, "text_snippet": f"{name} {value}"}}
+
+    result = {"document_id": "D1", "evidence_id": "EV-1", "canonical_type_id": "CT-S1-FUELQTY",
+              "items": [item("facility_name", "North", []), item("activity_quantity", 180, ["possible_double_count"]),
+                        item("activity_unit", "gal", ["unit_converted"])]}
+    for include in (False, True):
+        plan = bulk.plan_accept_all([result], [], include_flagged=include, document_id="D1", evidence_id="EV-1")
+        held = [s for s in plan.skipped if s["field"].endswith("activity_quantity::r1")]
+        assert held and held[0]["warning_codes"] == ["possible_double_count"], include
+        assert not any(c["candidate_id"].endswith("activity_quantity::r1") for c in plan.accept), include
+
+
+def test_a_consolidated_sheet_with_dated_lines_is_flagged_by_its_periods(targets: list[dict]) -> None:
+    north = [HEAD, ["2024-01-05", "Diesel", 100], ["2024-02-05", "Diesel", 50]]
+    south = [HEAD, ["2024-01-05", "Diesel", 30], ["2024-02-05", "Diesel", 20]]
+    for tab in ("All Sites", "Combined", "Consolidated", "Portfolio", "Sheet9"):
+        every = [HEAD, ["2024-01-05", "Diesel", 130], ["2024-02-05", "Diesel", 70]]
+        outcome, quantities = _read(_book(("North", north), ("South", south), (tab, every)), targets)
+        assert len(quantities) == 6, tab  # nothing dropped
+        assert {c["record_index"] for c in _flagged(outcome)} == {5, 6}, tab
+        assert any(f"Sheet '{tab}' may repeat sheet" in n for n in outcome.notes), tab
+
+
+def test_a_site_with_dated_lines_that_does_not_equal_the_others_is_not_flagged(targets: list[dict]) -> None:
+    a = [HEAD, ["2024-01-05", "Diesel", 100], ["2024-02-05", "Diesel", 50]]
+    b = [HEAD, ["2024-01-05", "Diesel", 30], ["2024-02-05", "Diesel", 20]]
+    c = [HEAD, ["2024-01-05", "Diesel", 131], ["2024-02-05", "Diesel", 70]]
+    outcome, _ = _read(_book(("North", a), ("South", b), ("East", c)), targets)
+    assert not _flagged(outcome)
+
+
+def test_an_xls_sheet_is_hidden_by_the_visibility_bits_only() -> None:
+    from backend.app.adapters.parsers.xls_parser import hidden_sheet_names
+
+    class Book:
+        _sheet_visibility = [0x00, 0x04, 0x01, 0x02, 0x06]  # 0x04 and a high bit alone are no visibility
+
+        @staticmethod
+        def sheet_names() -> list[str]:
+            return ["a", "b", "c", "d", "e"]
+
+    assert hidden_sheet_names(Book()) == ["c", "d", "e"]

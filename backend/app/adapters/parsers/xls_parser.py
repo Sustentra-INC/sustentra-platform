@@ -311,7 +311,7 @@ def hidden_sheet_names(book: Any) -> list[str]:
     """The names of the hidden and very hidden sheets (BIFF BOUNDSHEET visibility 1 and 2)."""
 
     visibility = list(getattr(book, "_sheet_visibility", None) or [])
-    return [str(name) for name, state in zip(book.sheet_names(), visibility) if state != 0]
+    return [str(name) for name, state in zip(book.sheet_names(), visibility) if (state & 0x03) != 0]  # only the visibility bits: 1 hidden, 2 very hidden
 
 
 def xls_worksheets(book: Any, budget: XlsBudget, *, max_columns: int | None = None
