@@ -289,6 +289,29 @@ Item fields are defined in `contracts/extraction_candidate.schema.json`. Optiona
 
 - Errors: `404 Document not found.`, `404 Extraction result not found.` (no read has completed).
 
+<!-- field-lists:start -->
+**Document types read by field list.** `items[].field_name` is one of the fields below for a document of that type (`canonical_type_id`). A type not listed here and not one of the seven that always had a list (stationary fuel, mobile fuel, purchased electricity, steam/heat/cooling, refrigerant service, workbook, methodology statement) has no list: no value is read and `halt_reason` says so. Every value of these types is reviewed like any other (accept, edit, reject); none feeds a calculation yet. A field marked (AI) is only read by Sustentra's AI and is absent when it did not find it. The units a `quantity` may carry (`expected_units`) are in the seed rows of `reference-data/extraction-config/extraction_config_seed.json`. Claire's source for each field is in `docs/document-type-fields.md`.
+
+- `CT-S2-EAC` Energy attribute certificate: `instrument_id`, `instrument_registry_ref`, `instrument_type`, `instrument_quantity`, `conveyed_emission_rate`, `instrument_vintage`, `generation_period_start`, `generation_period_end`, `sourcing_market`, `generation_technology`, `generating_facility`, `replacement_instrument_ref` (AI)
+- `CT-S2-PPA` Power purchase agreement: `instrument_id`, `instrument_registry_ref`, `instrument_type`, `instrument_quantity`, `sourcing_market`
+- `CT-S2-SUPPFACTOR` Supplier-specific emission rate: `instrument_id`, `instrument_registry_ref`, `instrument_type`, `conveyed_emission_rate`, `supplier_factor_delivered_basis` (AI), `supplier_factor_offsets_excluded` (AI)
+- `CT-S2-COC` Chain-of-custody attestation: `retirement_status`, `retirement_date`, `retired_on_behalf_of`, `exclusive_claim_attested` (AI), `assurance_reference`
+- `CT-S2-SELFGEN` Self-generation certificate sale: `selfgen_attributes_sold` (AI), `selfgen_consumed_quantity`, `attributes_sold_quantity`, `attribute_sale_ref`
+- `CT-S1-TRANSACT` Mobile transport activity record: `vehicle_or_equipment_id`, `distance_traveled`, `odometer_start`, `odometer_end`, `operating_hours`, `activity_period_start`, `activity_period_end`, `horsepower_hours` (AI), `ton_miles` (AI), `fuel_consumption_rate`, `idling_duration`, `idling_fuel_rate` (AI), `idling_fuel_quantity` (AI)
+- `CT-S1-MOBASSET` Owned or controlled mobile asset register: `vehicle_or_equipment_id`, `facility_name` (AI), `vehicle_type` (AI), `model_year`, `fuel_type` (AI), `location` (AI), `operating_status` (AI), `fleet_group` (AI), `mobile_source_class` (AI), `fuel_economy_value`, `fuel_economy_source` (AI)
+- `CT-S1-FGASINV` Fluorinated gas equipment inventory: `equipment_id`, `facility_name` (AI), `equipment_type` (AI), `gas_type` (AI), `nameplate_capacity`, `location` (AI), `installation_date`, `retirement_date`, `operating_status` (AI), `equipment_count`, `total_charge_capacity`, `fixed_or_portable` (AI), `new_equipment_charge` (AI), `time_in_service_years` (AI), `disposed_equipment_capacity` (AI), `new_equipment_capacity` (AI), `retrofit_to_gas_capacity` (AI), `retiring_equipment_capacity` (AI), `retrofit_away_capacity` (AI)
+- `CT-S1-ELECSF6` Electrical equipment SF6 record: `equipment_id`, `equipment_type`, `location`, `sf6_nameplate_capacity`, `operating_status`, `event_date`, `sf6_added`, `sf6_removed`, `sf6_recovered`
+- `CT-S1-EQUIPLEAK` Equipment leak inspection or repair record: `component_id`, `equipment_id`, `gas_stream` (AI), `inspection_date`, `leak_detection_method` (AI), `measured_leak_rate`, `repair_date`, `repair_status` (AI)
+- `CT-S1-GASFUG` Gas transport, storage or processing fugitives record: `equipment_id`, `equipment_type` (AI), `location` (AI), `gas_stream` (AI), `operating_status` (AI)
+- `CT-GHG-FACSRCLIST` Facility and site inventory: `equipment_id`, `facility_name` (AI), `equipment_type` (AI), `source_name` (AI), `fuel_type` (AI), `rated_capacity`, `location` (AI), `operating_status` (AI)
+- `CT-S1-EFREF` Emission factor selection record: `emission_factor_co2`, `emission_factor_ch4`, `emission_factor_n2o`, `ef_source`, `ef_vintage`, `factor_vehicle_type`, `factor_model_year`, `factor_equipment_type`, `factor_fuel_type`, `assembly_loss_factor`, `annual_leak_rate`, `disposal_remaining_pct`, `recovery_efficiency`, `fixed_system_emission_factor`, `portable_system_emission_factor`
+- `CT-S1-FUELPROP` Fuel property or analysis record: `hhv_value`, `hhv_source`, `carbon_content_value`, `carbon_content_source`, `sampling_frequency` (AI), `fuel_biogenic_fraction`, `fuel_fossil_fraction`, `biofuel_blend_pct`, `blend_source` (AI), `gas_component` (AI), `mole_fraction` (AI), `molecular_weight` (AI), `carbon_fraction` (AI), `molar_conversion_factor` (AI), `gas_temperature` (AI), `gas_pressure` (AI)
+- `CT-S1-DIRMON` Direct emissions monitoring (CEMS) record: `monitor_id`, `equipment_id`, `measurement_timestamp` (AI), `co2_concentration`, `o2_concentration`, `flue_gas_flow_rate`, `operating_time`
+- `CT-S1-ONSGEN` On-site generation operations record: `operating_hours`, `hourly_fuel_consumption_rate`
+- `CT-S1-MEASCAL` Measurement calibration record: `instrument_id`, `equipment_id`, `certificate_id`, `instrument_type`, `calibration_date`, `calibration_result`, `calibration_status`
+- `CT-S1-PROCACT` Process production or activity record: `process_source_id`, `facility_name`, `equipment_id`, `process_type`, `product_or_material`, `expected_gases` (AI), `location`, `operating_status`
+<!-- field-lists:end -->
+
 ---
 
 ## Value review
