@@ -228,3 +228,31 @@ def test_a_record_that_needs_more_evidence_says_so() -> None:
     found = _only(run_checks([_state(old, "needs_evidence")], YEAR), "outside_period_counted")
     assert "It needs more evidence, so it is not counted." in found["message"]
     assert found["detail"]["counted"] == "needs_evidence"
+
+
+# --- Q-005 on a dated record (a delivery or fuel-card transaction), not a bill for a period -------------------------
+def _dated(day: str | None, **kwargs) -> EvidenceRecord:
+    return bill("DEL", day, day, 100.0, periodic=False, **kwargs)
+
+
+def test_a_counted_delivery_dated_outside_the_period_is_flagged_with_the_counted_wording() -> None:
+    from dataclasses import replace
+
+    record = replace(_dated("2024-12-14"), count_state="in_full")
+    [finding] = [f for f in run_checks([record], YEAR) if f["check"] == "Q-005"]
+    assert finding["trigger"] == "outside_period_counted" and finding["severity"] == "warning"
+    assert "is dated 2024-12-14, outside the reporting period (2025-01-01 to 2025-12-31)" in finding["message"]
+    assert "It is counted in full because it was accepted." in finding["message"]
+    assert finding["detail"] == {"days_inside": 0, "days_total": 1, "counted": "in_full"}
+
+
+def test_a_dated_record_not_counted_says_so_and_one_inside_the_period_or_undated_raises_nothing() -> None:
+    from dataclasses import replace
+
+    [finding] = [f for f in run_checks([replace(_dated("2024-12-14"), count_state="not_accepted")], YEAR)
+                 if f["check"] == "Q-005"]
+    assert "not accepted, so it is not counted" in finding["message"]
+    assert finding["detail"]["counted"] == "not_accepted"
+    assert [f for f in run_checks([_dated("2025-06-01"), _dated("2025-01-01"), _dated("2025-12-31")], YEAR)
+            if f["check"] == "Q-005"] == []
+    assert [f for f in run_checks([_dated(None)], YEAR) if f["check"] in ("Q-005", "N-003")] == []

@@ -1,5 +1,11 @@
 # Changelog
 
+## Q-005 on deliveries, fuel-card transactions and other dated records (2 Dec 2026)
+
+No route is new or renamed, no migration, and no total changes (the checks are signals only).
+
+- **Changed: `outside_period_counted` (Q-005) now also covers a dated record**: a fuel delivery, a fuel-card transaction or a service event on one day. Before, only bills for a service period got the finding; a counted delivery or transaction dated outside the reporting period was in `outside_period_items` and flagged on its Step 1 row, but had no data quality finding, so it was missing from the quality findings list and the workpaper's Warnings sheet. After, it gets the finding (`warning`, `detail.days_inside` 0, `days_total` 1, `detail.counted` as for a bill) with the same counted-state wording ("It is counted in full because it was accepted.", "It is not accepted, so it is not counted; ...", and so on). The message says "is dated <day>" instead of "runs <start> to <end>". A one-day record cannot cross the period's edge, so `cross_year_counted_in_full` does not apply, and a dated record with no date raises nothing (N-003 stays a bill-only check).
+
 ## Data quality: two meters on one bill, and wording for records the totals do not count
 
 No route is new or renamed, and no migration. Totals never change (the checks are signals only); what changes is which findings appear and what they say.

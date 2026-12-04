@@ -15,7 +15,8 @@ the documents and says what to look at. The numbers are unchanged by it.
   days (``overlap_same_source_different_document_id`` / ``overlapping_period``).
 - Q-005 Bills across or outside the reporting period (BE-11k: counted in full as accepted, never split by days
   or left out; the user decides): a bill running across the period's start or end
-  (``cross_year_counted_in_full``), and a bill wholly outside it (``outside_period_counted``).
+  (``cross_year_counted_in_full``), and a bill wholly outside it (``outside_period_counted``). A dated record
+  (delivery, fuel-card transaction, service event) outside the period gets the same ``outside_period_counted``.
 - Q-003 Revised bill: a bill that says it replaces an earlier one (its reference is on the record),
   while that earlier bill is also in the evidence (``revised_bill_replaces_earlier``). The finding
   suggests marking the earlier bill as superseded; the reviewer decides, nothing is marked here.
@@ -586,10 +587,19 @@ def _counted_detail(record: EvidenceRecord) -> dict[str, Any]:
 def _cutoff(records: list[EvidenceRecord], period: tuple[date, date] | None) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for record in records:
-        if not record.periodic:
-            continue
         counting = _counting(record)
         detail = _counted_detail(record)
+        if not record.periodic:
+            # A delivery, fuel-card transaction or service event is dated, not a bill for a period: it can only lie
+            # outside the reporting period (a day cannot cross its edge), and it counts as accepted all the same.
+            span = _span(record)
+            if period is not None and span is not None and not record.date_missing and _overlap_days(span, period) == 0:
+                when = span[0].isoformat() if span[0] == span[1] else f"{span[0].isoformat()} to {span[1].isoformat()}"
+                message = (f"{record.label} is dated {when}, outside the reporting period ({period[0].isoformat()} "
+                           f"to {period[1].isoformat()}). {counting} Check that this record belongs to this engagement.")
+                out.append(_finding("Q-005", "outside_period_counted", "warning", [record], message,
+                                    days_inside=0, days_total=(span[1] - span[0]).days + 1, **detail))
+            continue
         if record.date_missing or (record.start is None and record.end is None):
             tail = "so it is counted in full" if record.count_state == "in_full" else None
             message = (f"{record.label}: the bill has no accepted service period, {tail}. Check the dates it covers."
