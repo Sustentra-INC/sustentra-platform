@@ -34,6 +34,7 @@ AI_FLAGS = frozenset({"ai_suggested", "ai_conflict"})
 ALREADY_DECIDED = "already_decided"
 AWAITING_EVIDENCE = "awaiting_evidence"  # needs_more_evidence: a request to the client is pending; bulk never overrides it
 FLAGGED = "flagged"
+NEVER_BULK_FLAGS = frozenset({"possible_double_count"})  # another sheet may repeat it: never lifted by include_flagged
 AI_READING = "ai_reading"  # never lifted by include_flagged
 DATE_MISSING = "date_missing"  # BE-15d: the record has no accepted date; left for the user (include_flagged lifts it)
 EMPTY = "empty"
@@ -180,6 +181,8 @@ def plan_accept_all(
         elif any(f in AI_FLAGS for f in flags):
             plan.skipped.append({"field": key, "reason": AI_READING,
                                  "warning_codes": [f for f in flags if f in AI_FLAGS]})
+        elif any(f in NEVER_BULK_FLAGS for f in flags):
+            plan.skipped.append({"field": key, "reason": FLAGGED, "warning_codes": [f for f in flags if f in NEVER_BULK_FLAGS]})
         elif warning_codes(flags) and not include_flagged:
             plan.skipped.append({"field": key, "reason": FLAGGED, "warning_codes": warning_codes(flags)})
         elif item.get("record_index") in undated and item.get("field_name") not in PERIOD_FIELDS \
