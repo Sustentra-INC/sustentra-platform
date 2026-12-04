@@ -336,6 +336,10 @@ ELECTRIC_UNITS = frozenset({"kWh", "MWh"})
 _QTY_EXCLUDE = ("read", "factor", "heat value", "heat content", "price", "rate", "amount", "charge", "cost",
                 "$", "days", "multiplier", "pressure", "tax", "total amount", "balance",
                 "capacity", "tank", "size", "level", "efficiency")
+# "Meter Read Date", "Meter Reading": a reading or its date, never the id of the meter.
+_READ_HEADER = re.compile(r"meter\s+read")
+# The headers that name the meter itself: only an id under one of these is tagged a meter (``record_id_kind``).
+_METER_ID_HEADERS = ("meter", "meter number", "meter id", "meter #", "meter no")
 _ID_HEADERS = ("meter number", "meter id", "meter #", "meter no", "meter", "tank", "invoice", "ticket", "delivery no")
 _UNIT_HEADERS = ("unit", "units", "uom", "unit of measure")
 _PRODUCT_HEADERS = ("product", "description", "fuel", "commodity", "item")
@@ -571,6 +575,7 @@ class UsageRecord:
     extra: dict[str, Located] = field(default_factory=dict)  # subclass EXTRA_COLUMNS values
     energy: str | None = None  # thermal bills: the energy type told from this line (steam / hot_water / chilled_water)
     quantity_header: str | None = None  # table lines: the header of the quantity's own column (not the whole header row)
+    hint_kind: str | None = None  # "meter" when ``hint`` came from a meter column, "other" for an invoice, ticket or tank id
     total_check: str | None = None  # a statement of account whose total differs from its invoices': kept, and flagged
     double_count: str | None = None  # a sheet's line that another sheet may repeat: kept, flagged possible_double_count
 
@@ -1653,6 +1658,8 @@ class StationaryCombustionExtractor:
                     candidate["display_label"] = f"{candidate['display_label']} ({label})"
                     # Downstream (approved evidence, methodology values) groups by source_reference.record_key.
                     candidate["source_reference"]["record_key"] = record_key
+                    if record is not None and record.hint_kind:  # what the id in the key is: a meter, or not
+                        candidate["source_reference"]["record_id_kind"] = record.hint_kind
             candidates.extend(record_candidates)
         return candidates
 
@@ -2703,7 +2710,8 @@ class StationaryCombustionExtractor:
                 columns[extra] = index
             elif "unit" not in columns and bare in self.UNIT_HEADERS:
                 columns["unit"] = index
-            elif "id" not in columns and any(bare == h or bare.startswith(h + " ") for h in self.ID_HEADERS):
+            elif "id" not in columns and not _READ_HEADER.match(bare) and any(
+                    bare == h or bare.startswith(h + " ") for h in self.ID_HEADERS):
                 columns["id"] = index
             elif "product" not in columns and bare in self.PRODUCT_HEADERS:
                 columns["product"] = index
@@ -2832,6 +2840,9 @@ class StationaryCombustionExtractor:
                 unit_raw=unit_raw,
                 unit_located=unit_located,
                 hint=hint_cell.text if hint_cell is not None else None,
+                hint_kind=(None if hint_cell is None else "meter"
+                           if _norm(header_cells[columns["id"]].text).strip(" :#") in _METER_ID_HEADERS
+                           and parse_date(hint_cell.text) is None else "other"),
                 fuel=fuel,
                 # A row with fewer cells than the header, placed by order only, may have shifted: its quantity
                 # column is then not certain, so the whole header row judges it (as before).

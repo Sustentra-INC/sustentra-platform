@@ -414,6 +414,8 @@ class ElectricityExtractor(StationaryCombustionExtractor):
                 for candidate in record_candidates:
                     candidate["display_label"] = f"{candidate['display_label']} ({label})"
                     candidate["source_reference"]["record_key"] = record_key
+                    if record.hint_kind:  # what the id in the key is: a meter, or not
+                        candidate["source_reference"]["record_id_kind"] = record.hint_kind
             candidates.extend(record_candidates)
         return ExtractionOutcome(candidates=candidates, records=len(records))
 
