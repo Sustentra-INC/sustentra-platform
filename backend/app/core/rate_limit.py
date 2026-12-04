@@ -41,3 +41,6 @@ def session_key(request: Request) -> str:
 
 session_rate_limit = limiter.limit(lambda: get_settings().session_rate_limit, key_func=session_key)
 
+
+# BE-11n: the calculation line preview runs the engine and writes nothing; limited per session, well under a click-through.
+preview_rate_limit = limiter.limit(lambda: get_settings().preview_rate_limit, key_func=session_key)

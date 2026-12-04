@@ -1,5 +1,14 @@
 # Changelog
 
+## BE-11n: a "try it out" preview on a calculation line (nothing saved until Accept)
+
+New route `POST /v1/engagements/{engagement_id}/recalculation/lines/{line_key}/preview`, no migration, and **no number changes** (the decision routes are refactored to share their move-building code, with identical output). Claire (30 Nov): whatever a user tries on the panel before Accept is not saved; only the actions that shape a cell's final value are, and users see those.
+
+- Body `{changes: [...]}` (1 to 20), each change in the shape of the decision route it stands for (a choice: `action`, `option_id`, `reason`; an input side: `action`, `value`, `unit`, `reason`, `document_id`). Response: the line's `trace` and `decisions` as if the changes were accepted, plus `before`, `after` and `difference` for the line, its categories and the scope totals.
+- **Persists nothing**: no decision row, no audit event, no evidence-cache entry, no lock. Same engine as the real recalculation (the changes are made one after the other as separate decision POSTs would be, then the line is worked once with all of them in place as if stored), so accepting the same changes gives the same numbers bit for bit (tests: input edit, record edit, `ef_source` switch, Eq. 2 with its heat content).
+- Same checks and coded errors as the decision routes (409 `{detail, code}`, `category_locked` for a locked category, 404, 422). Readers may preview; another org and clients get 404; an archived engagement may be tried out. Limited per session: `preview_rate_limit` (default 30 a minute), 429 with `Retry-After`.
+- Contract: [verification.md](verification.md#preview-post), [screens.md](screens.md), [flows.md](flows.md).
+
 ## A workbook's every visible sheet is read; a sheet that may repeat another is flagged, never dropped
 
 No route is new or renamed, and no migration. **Totals change for multi-sheet workbooks on re-read, but only once a person accepts**: a workbook used to be read from its first usage table only (stacked on #452, which changes no totals). Real fixture `XLSX-MULTI-002.xlsx` (a gas sheet of ten months and a biomass sheet of two): 10 records before, **12** after, the two added being 460 and 490 short tons of solid biomass residue. A single-usage-sheet workbook is read exactly as before.

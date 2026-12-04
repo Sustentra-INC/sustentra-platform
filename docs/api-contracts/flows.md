@@ -61,6 +61,7 @@ Password reset: `POST /auth/password-reset/request` (always `200`), then `POST /
 1. `GET /engagements/{E}/recalculation` (Results; check `gwp_blocked` first).
 2. Open a line: `GET /engagements/{E}/recalculation/lines/{line_key}/trace` (working) and `GET /engagements/{E}/calculation-lines/{line_key}/schedule` (values by month).
 3. Decide on a choice: `POST /engagements/{E}/calculation-lines/{line_key}/choices/{choice_id}` with `{action: "choose", option_id}`. Decide on an input: `POST .../inputs/{input_id}/{side}` with `{action: "edit", value, unit}` (or `accept`, `reject`, `revert`). A `409` with `code` means the working would not take it: show the sentence; `state_changed`: reload step 2.
+   To let the reviewer try values first, `POST /engagements/{E}/recalculation/lines/{line_key}/preview` with `{changes: [...]}` (the same bodies, as a list) returns the line's trace and the category and scope totals as they would be, and saves nothing; Accept then posts the same changes through the routes above and gets the same numbers.
 4. Reload step 1 and step 2: totals changed.
 5. Findings and examinations: `PUT /engagements/{E}/workpaper-items/finding/{key}` with the full payload ([workpaper-and-output.md](workpaper-and-output.md)).
 6. Sign off a line (`calc_line`), a block (`verification_block`) or the page (`verification`): `POST /engagements/{E}/signoffs`.

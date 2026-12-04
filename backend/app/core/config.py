@@ -91,6 +91,10 @@ class Settings(BaseSettings):
     # render, so it is kept out of the brute-force bucket below.
     session_rate_limit: str = "600/minute"
 
+    # Per-session limit for the calculation line "try it out" preview (BE-11n): every call runs the engine
+    # (several times when it carries several changes) but saves nothing.
+    preview_rate_limit: str = "30/minute"
+
     # Task limits, counted from the database in the last hour (so every process shares them):
     # tasks one person may create; task emails one person may send to one assignee; task completions
     # and cancellations one person may make.

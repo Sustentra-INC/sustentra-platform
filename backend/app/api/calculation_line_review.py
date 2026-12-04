@@ -22,30 +22,41 @@ pending suggestion never is.
 No ``from __future__ import annotations``: FastAPI resolves these at runtime.
 """
 
-from collections.abc import Awaitable, Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.api import recalculation as recalculation_api
-from backend.app.api.engagement_access import body_guard
+from backend.app.api.engagement_access import body_guard, enforce
 from backend.app.api.engagements import _visible, require_open_engagement
 from backend.app.api.s1_access import s1_reader, s1_writer
 from backend.app.core.auth import CurrentUser
 from backend.app.core.db import get_db_session
+from backend.app.core.rate_limit import preview_rate_limit
 from backend.app.services import calc_line_review as rules
-from backend.app.services import category_lock
+from backend.app.services import category_lock, comment_service, recalculation_lines
 from backend.app.services.audit_log import write_audit_event
 from backend.app.services.calculation_lines import LINE_KEY
 from backend.app.services.request_service import actor_of
 from backend.app.services.review_field import ReviewConflict, ReviewInvalid, status_of
 
 router = APIRouter(prefix="/v1", tags=["calculation-line-review"])
+
+
+async def _visible_engagement(
+    engagement_id: str,
+    user: CurrentUser = Depends(s1_reader),
+    db: AsyncSession = Depends(get_db_session, scope="function"),
+) -> dict[str, Any]:
+    """The engagement as the caller may see it (another org's is 404), archived or not: a preview saves nothing."""
+
+    return await _visible(db, engagement_id, user)
 
 
 class _Body(BaseModel):
@@ -121,23 +132,11 @@ async def _audit(db: AsyncSession, request: Request, user: CurrentUser, engageme
     )
 
 
-async def _act(request: Request, user: CurrentUser, engagement: dict[str, Any], db: AsyncSession, *, line_key: str,
-               target: str, target_id: str, side: str | None, action: str, **inputs: Any) -> dict[str, Any]:
-    """One engine run per POST, off the event loop and with no lock held: the run offers the line's automatic trace,
-    the move is made on it (``rules.Proposal``) and worked in by the rules the totals use; a move the working would
-    not take is refused with a code. Only then the line's lock, a cheap check that the stream has not moved since
-    (409 ``state_changed``), and the add-only write."""
-
-    line_key = _line_key(line_key)
-    # BE-14: a decision would change a number; a locked category's lines take none (409 category_locked)
-    category_lock.require_unlocked(engagement.get("settings"), category_lock.category_of_target(line_key))
-    with _rules():
-        target_id = rules.clean_id(target_id, "choice id" if target == rules.CHOICE else "input id")
-    stream = rules.stream_of(target, target_id, side)
-    events = await rules.current(db, engagement["id"])
-    stored = next((e for e in events if e.get("line_key") == line_key and e.get("stream") == stream), None)
-    record = stored["record"] if stored else rules.new_record(stream)
-    now, actor = datetime.now(UTC), actor_of(user)
+def _mover(*, target: str, target_id: str, side: str | None, action: str, inputs: dict[str, Any],
+           record: dict[str, Any], actor: Any, now: datetime) -> Callable[..., dict[str, Any]]:
+    """The move on a stream, as ``make(trace, record)`` for ``rules.Proposal``: the stream's new record, made from
+    the line's automatic trace and the stream's current record (``record``, or the one passed in). Shared by the
+    decision POSTs and the preview (BE-11n), so both make exactly the same record."""
 
     def make(trace: dict[str, Any], record: dict[str, Any] = record) -> dict[str, Any]:
         if target == rules.CHOICE:
@@ -156,6 +155,29 @@ async def _act(request: Request, user: CurrentUser, engagement: dict[str, Any], 
                                   unit=inputs.get("unit"), reason=inputs.get("reason"),
                                   document_id=inputs.get("document_id"), actor=actor, now=now,
                                   basis=rules.basis_of(trace, row if row is not None else item))
+
+    return make
+
+
+async def _act(request: Request, user: CurrentUser, engagement: dict[str, Any], db: AsyncSession, *, line_key: str,
+               target: str, target_id: str, side: str | None, action: str, **inputs: Any) -> dict[str, Any]:
+    """One engine run per POST, off the event loop and with no lock held: the run offers the line's automatic trace,
+    the move is made on it (``rules.Proposal``) and worked in by the rules the totals use; a move the working would
+    not take is refused with a code. Only then the line's lock, a cheap check that the stream has not moved since
+    (409 ``state_changed``), and the add-only write."""
+
+    line_key = _line_key(line_key)
+    # BE-14: a decision would change a number; a locked category's lines take none (409 category_locked)
+    category_lock.require_unlocked(engagement.get("settings"), category_lock.category_of_target(line_key))
+    with _rules():
+        target_id = rules.clean_id(target_id, "choice id" if target == rules.CHOICE else "input id")
+    stream = rules.stream_of(target, target_id, side)
+    events = await rules.current(db, engagement["id"])
+    stored = next((e for e in events if e.get("line_key") == line_key and e.get("stream") == stream), None)
+    record = stored["record"] if stored else rules.new_record(stream)
+    now, actor = datetime.now(UTC), actor_of(user)
+    make = _mover(target=target, target_id=target_id, side=side, action=action, inputs=inputs, record=record,
+                  actor=actor, now=now)
 
     proposal = rules.Proposal(line_key, stream, make)
     others = [e for e in events if not (e.get("line_key") == line_key and e.get("stream") == stream)]
@@ -262,3 +284,183 @@ async def list_decisions(
     keys += [str(e["line_key"]) for e in events if category_lock.category_of_target(str(e["line_key"])) in locked]
     placed, orphaned = rules.split_orphans(events, keys)
     return {"decisions": placed, "orphaned_decisions": orphaned}
+
+
+# --- BE-11n: "try it out" ------------------------------------------------------------------------------------------
+
+MAX_PREVIEW_CHANGES = 20
+
+
+class PreviewChange(_Body):
+    """One proposed change, in the shape of the decision route it stands for: a choice (``choices/{id}``: action,
+    option_id, reason) or one side of an input (``inputs/{id}/{side}``: action, value, unit, reason, document_id)."""
+
+    target: Literal["choice", "input"]
+    id: str = Field(max_length=rules.MAX_TEXT)
+    side: Literal["company", "recomputed"] | None = None
+    action: Literal["accept", "choose", "edit", "reject", "revert"]
+    option_id: str | None = Field(None, max_length=rules.MAX_TEXT)
+    value: Any = None
+    unit: str | None = Field(None, max_length=rules.MAX_TEXT)
+    reason: str | None = Field(None, max_length=2000)
+    document_id: str | None = Field(None, max_length=rules.MAX_TEXT)
+
+
+class PreviewBody(_Body):
+    changes: list[PreviewChange] = Field(min_length=1, max_length=MAX_PREVIEW_CHANGES)
+
+
+def _invalid(detail: str) -> HTTPException:
+    return HTTPException(status_code=422, detail=detail)
+
+
+def _check_change(change: PreviewChange) -> tuple[str, str | None]:
+    """The same shape rules the two decision routes impose with their paths and bodies: (target id, side)."""
+
+    if change.target == rules.CHOICE:
+        if change.action not in rules.CHOICE_ACTIONS:
+            raise _invalid(f"A choice takes one of: {', '.join(rules.CHOICE_ACTIONS)}.")
+        if change.side is not None:
+            raise _invalid("A choice has no side.")
+        if any(v is not None for v in (change.value, change.unit, change.document_id)):
+            raise _invalid("A choice takes an option, not a value, unit or document.")
+        return change.id, None
+    if change.action not in rules.INPUT_ACTIONS:
+        raise _invalid(f"An input takes one of: {', '.join(rules.INPUT_ACTIONS)}.")
+    if change.side is None:
+        raise _invalid("An input change names its side: company or recomputed.")
+    if change.option_id is not None:
+        raise _invalid("An input takes a value, not an option.")
+    return change.id, change.side
+
+
+def _totals_of(result: dict[str, Any], line_key: str) -> dict[str, Any]:
+    """What a later step would count: the line's own total, the totals of the categories it counts toward (an
+    electricity line counts toward both bases) and the scope totals."""
+
+    line = next((ln for ln in result.get("calculation_lines", []) if ln.get("key") == line_key), None) or {}
+    family = next((f for f, counted in recalculation_lines.COUNTS_TOWARD.items()
+                   if counted == line.get("counts_toward")), None)
+    source = recalculation_lines.ROLLUP_SOURCE.get(family or "")
+    categories = {name: (part["total_co2e"] if part else None) for name, part in (result.get("categories") or {}).items()
+                  if source is not None and (name == source or name.startswith(f"{source}_"))}
+    return {
+        "line_total_co2e_t": (line.get("results") or {}).get("total_co2e_t"),
+        "categories": categories,
+        "scope_totals": {name: (part["total_co2e"] if part else None)
+                         for name, part in (result.get("scope_totals") or {}).items()},
+    }
+
+
+def _difference(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]:
+    def delta(a: Any, b: Any) -> float | None:
+        return None if a is None or b is None else b - a
+
+    return {"line_total_co2e_t": delta(before["line_total_co2e_t"], after["line_total_co2e_t"]),
+            "categories": {name: delta(before["categories"].get(name), part)
+                           for name, part in after["categories"].items()},
+            "scope_totals": {name: delta(before["scope_totals"].get(name), part)
+                             for name, part in after["scope_totals"].items()}}
+
+
+async def _preview(request: Request, user: CurrentUser, engagement: dict[str, Any], db: AsyncSession, *,
+                   line_key: str, body: PreviewBody) -> dict[str, Any]:
+    """What a line would be if these changes were accepted, and nothing saved. The changes are made one after the
+    other as the decision POSTs would be (each on the line as the ones before it leave it), by the same engine run
+    (``rules.Proposal``), and the line is then worked once more with all of them in place as if stored. Nothing is
+    written: no decision row, no audit event, no cache entry, no lock."""
+
+    line_key = _line_key(line_key)
+    category_lock.require_unlocked(engagement.get("settings"), category_lock.category_of_target(line_key))
+    moves: list[tuple[PreviewChange, str, str | None, str]] = []
+    seen: set[str] = set()
+    for change in body.changes:
+        target_id, side = _check_change(change)
+        with _rules():
+            target_id = rules.clean_id(target_id, "choice id" if change.target == rules.CHOICE else "input id")
+        stream = rules.stream_of(change.target, target_id, side)
+        if stream in seen:
+            raise _invalid("Each choice or input side may be changed once in a preview.")
+        seen.add(stream)
+        if change.document_id:  # the same check the input route's body guard makes
+            await enforce(db, user, "document_id", change.document_id)
+        moves.append((change, target_id, side, stream))
+
+    before = _totals_of(await recalculation_api.run_recalculation(db, engagement, user), line_key)
+    now, actor = datetime.now(UTC), actor_of(user)
+    current: dict[tuple[str, str], dict[str, Any]] = {
+        (str(e["line_key"]), str(e["stream"])): e for e in await rules.current(db, engagement["id"])}
+    for change, target_id, side, stream in moves:
+        stored = current.get((line_key, stream))
+        record = stored["record"] if stored else rules.new_record(stream)
+        inputs = {"option_id": change.option_id, "value": change.value, "unit": change.unit,
+                  "reason": change.reason, "document_id": change.document_id}
+        make = _mover(target=change.target, target_id=target_id, side=side, action=change.action, inputs=inputs,
+                      record=record, actor=actor, now=now)
+        proposal = rules.Proposal(line_key, stream, make)
+        others = [e for k, e in current.items() if k != (line_key, stream)]
+        result = await recalculation_api.run_recalculation(db, engagement, user, line_decisions=others,
+                                                           proposal=proposal)
+        if not proposal.seen:
+            raise HTTPException(status_code=404, detail="No such calculation line. Reload the page to see the "
+                                                        "current lines.")
+        if not proposal.trace:
+            raise HTTPException(status_code=409, detail="This line has no working to decide on yet.")
+        if proposal.error is not None:
+            with _rules():
+                raise proposal.error
+        updated = proposal.record
+        assert updated is not None
+        if change.action in ("accept", "edit", "choose") and side != "company":
+            line = next((ln for ln in result.get("calculation_lines", []) if ln.get("key") == line_key), None)
+            refused = next((n for n in ((line or {}).get("decisions") or {}).get("not_applied", [])
+                            if n.get("target") == change.target and n.get("id") == target_id
+                            and n.get("side") == side), None)
+            if refused is not None:
+                raise _Refused(CODES.get(str(refused.get("reason")), "not_counted"), str(refused.get("message")))
+        current[(line_key, stream)] = {
+            "line_key": line_key, "stream": stream, "target": change.target, "target_id": target_id, "side": side,
+            "seq": (int(stored["seq"]) if stored else 0) + 1, "record": updated}
+
+    # the line worked once more with every change in place, as if stored: the numbers Accept would give
+    working = list(current.values())
+    result = await recalculation_api.traced_recalculation(db, engagement, user, line_decisions=working)
+    line = next((ln for ln in result.get("calculation_lines", []) if ln.get("key") == line_key), None)
+    if line is None:
+        raise HTTPException(status_code=404, detail="No such calculation line. Reload the page to see the current "
+                                                    "lines.")
+    trace = line.get("trace")
+    if trace:
+        trace = rules.with_decisions(trace, rules.records_of(e for e in working if e["line_key"] == line_key))
+        # as the trace endpoint shows it: how many live notes each box has (a read; counts only, never a note's text)
+        trace = comment_service.with_note_counts(
+            trace, line_key, await comment_service.box_note_counts(db, engagement["id"], line_key))
+    after = _totals_of(result, line_key)
+    out: dict[str, Any] = {
+        "line_key": line_key, "preview": True, "persisted": False,
+        "changes": [{"target": c.target, "id": tid, "side": side, "action": c.action,
+                     "status": status_of(current[(line_key, stream)]["record"])}
+                    for c, tid, side, stream in moves],
+        "trace": trace, "before": before, "after": after, "difference": _difference(before, after),
+    }
+    if line.get("decisions"):
+        out["decisions"] = line["decisions"]
+    return out
+
+
+@router.post("/engagements/{engagement_id}/recalculation/lines/{line_key}/preview", response_model=dict[str, Any])
+@preview_rate_limit
+async def preview_line(
+    line_key: str,
+    body: PreviewBody,
+    request: Request,
+    response: Response,
+    user: CurrentUser = Depends(s1_reader),
+    engagement: dict[str, Any] = Depends(_visible_engagement),
+    db: AsyncSession = Depends(get_db_session, scope="function"),
+) -> dict[str, Any] | JSONResponse:
+    """BE-11n: what the line (its trace, results, category and scope totals) would be with these changes accepted.
+    Read-only: nothing is saved until the changes are accepted through the decision routes. Refusals are the
+    decision routes' own (409 ``{detail, code}``, 422)."""
+
+    return await _answer(_preview(request, user, engagement, db, line_key=line_key, body=body))
