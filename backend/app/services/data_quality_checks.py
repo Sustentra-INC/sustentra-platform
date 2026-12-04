@@ -15,7 +15,8 @@ the documents and says what to look at. The numbers are unchanged by it.
   days (``overlap_same_source_different_document_id`` / ``overlapping_period``).
 - Q-005 Bills across or outside the reporting period (BE-11k: counted in full as accepted, never split by days
   or left out; the user decides): a bill running across the period's start or end
-  (``cross_year_counted_in_full``), and a bill wholly outside it (``outside_period_counted``).
+  (``cross_year_counted_in_full``), and a bill wholly outside it (``outside_period_counted``). A dated record
+  (delivery, fuel-card transaction, service event) outside the period gets the same ``outside_period_counted``.
 - Q-003 Revised bill: a bill that says it replaces an earlier one (its reference is on the record),
   while that earlier bill is also in the evidence (``revised_bill_replaces_earlier``). The finding
   suggests marking the earlier bill as superseded; the reviewer decides, nothing is marked here.
@@ -558,6 +559,7 @@ _NOT_COUNTED_WHY = {
     "off_line": "it is not on a calculation line",
     "held": "it is held until a reviewer decides",
     "no_figure": "its calculation line has no figure",
+    "montreal_gas": "it is a CFC or HCFC (Montreal Protocol gas), reported outside Scope 1",
 }
 
 
@@ -585,11 +587,18 @@ def _counted_detail(record: EvidenceRecord) -> dict[str, Any]:
 
 def _cutoff(records: list[EvidenceRecord], period: tuple[date, date] | None) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
+    dated: dict[tuple[str, str, str | None], list[tuple[EvidenceRecord, tuple[date, date]]]] = {}
     for record in records:
-        if not record.periodic:
-            continue
         counting = _counting(record)
         detail = _counted_detail(record)
+        if not record.periodic:
+            # A delivery, fuel-card transaction or service event is dated, not a bill for a period: it can only lie
+            # outside the reporting period (a day cannot cross its edge), and it counts as accepted all the same.
+            span = _span(record)
+            if period is not None and span is not None and not record.date_missing and _overlap_days(span, period) == 0:
+                dated.setdefault((record.document_id, record.count_state, record.not_counted_reason), []).append(
+                    (record, span))
+            continue
         if record.date_missing or (record.start is None and record.end is None):
             tail = "so it is counted in full" if record.count_state == "in_full" else None
             message = (f"{record.label}: the bill has no accepted service period, {tail}. Check the dates it covers."
@@ -620,6 +629,23 @@ def _cutoff(records: list[EvidenceRecord], period: tuple[date, date] | None) -> 
                    "Confirm that is right for this bill.")
         out.append(_finding("Q-005", "cross_year_counted_in_full", "info", [record], message,
                             days_inside=inside, days_total=days, share_percent=share, **detail))
+    if period is None:
+        return out  # nothing is outside a period that is not set
+    for group in dated.values():  # one finding per document (and counted state), not one per transaction
+        first = group[0][0]
+        counting = _counting(first)
+        dates = sorted({d for _, span in group for d in (span[0], span[1])})
+        when = (dates[0].isoformat() if dates[0] == dates[-1] else f"{dates[0].isoformat()} to {dates[-1].isoformat()}")
+        if len(group) == 1:
+            what = f"{first.label} is dated {when}"
+        else:
+            what = f"{first.file_name}: {len(group)} records are dated {when}"
+        message = (f"{what}, outside the reporting period ({period[0].isoformat()} to {period[1].isoformat()}). "
+                   f"{counting} Check that "
+                   f"{'this record belongs' if len(group) == 1 else 'these records belong'} to this engagement.")
+        out.append(_finding("Q-005", "outside_period_counted", "warning", [r for r, _ in group], message,
+                            days_inside=0, dated=True, records_outside=len(group),
+                            first_date=dates[0].isoformat(), last_date=dates[-1].isoformat(), **_counted_detail(first)))
     return out
 
 
