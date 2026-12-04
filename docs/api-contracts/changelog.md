@@ -1,5 +1,12 @@
 # Changelog
 
+## Bills with several meters, each followed by its own Total row (2 Dec 2026)
+
+No route is new or renamed, no migration. **Totals rise for such documents; that is the fix.**
+
+- **Fixed: silent data loss.** The usage-table reader (stationary fuel, electricity and thermal share it) stopped at the first row starting "Total" or "Subtotal", so a table of several meters each followed by its own Total row (or a Grand Total at the end) read only the first meter and silently dropped the rest. It now skips a Total, Subtotal or Grand Total row (never a record of its own) and carries on only when the next row starts another meter: its id cell is one token with a digit and a letter or hyphen (or a long number), is not a date or plain amount, is not a meter already read, and, when the table has date columns, its dates read. A balance, payment, late fee, rate, month-history or product-summary line under a Total ends the table, as before. Other end-of-table rows ("Annual", "YTD") still end the table. A meter's Total row only annotates its own time-of-use parts as before; a grand total is never added on top of the meters.
+- **Before to after** (fictional bill, three meters of 8,000, 3,000 and 1,200 kWh, each with a Total row and a Grand Total of 12,200 kWh): 1 record, 8.0 MWh (M-1 only) before; 3 records, 12.2 MWh after. Gas, three meters of 300, 120 and 80 CCF with Totals and a Grand Total of 500: 1 record, 300 CCF before; 3 records, 500 CCF after. A single meter with a Total row is unchanged.
+
 ## BE-11n: a "try it out" preview on a calculation line (nothing saved until Accept)
 
 New route `POST /v1/engagements/{engagement_id}/recalculation/lines/{line_key}/preview`, no migration, and **no number changes** (the decision routes are refactored to share their move-building code, with identical output). Claire (30 Nov): whatever a user tries on the panel before Accept is not saved; only the actions that shape a cell's final value are, and users see those.

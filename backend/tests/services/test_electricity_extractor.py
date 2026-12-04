@@ -433,6 +433,39 @@ def test_invoice_ids_on_an_electricity_bill_do_not_tell_the_lines_apart(targets:
     assert _overlap_flagged(text, targets)
 
 
+# --- several meters, each followed by its own Total row: every meter is read, no Total is a record ---------------
+_TOTALS_HEADER = ("Coastal Electric Cooperative\nAccount Number\tCEC-77\nService Period\tFeb 1, 2025 to Feb 28, 2025\n")
+
+
+def _mwh(text: str, targets: list[dict]) -> list[tuple[str | None, float]]:
+    candidates = ElectricityExtractor().extract(_text_output(text), targets, "EV-1").candidates
+    return [(c["source_reference"].get("record_key"), c["normalized_value"])
+            for c in candidates if c["field_name"] == "activity_quantity"]
+
+
+def test_three_meters_each_with_a_total_row_are_all_read_and_the_grand_total_is_not_added(targets: list[dict]) -> None:
+    text = (_TOTALS_HEADER + "Meter Number\tUsage\tUnit\nM-1\t8,000\tkWh\nTotal\t8,000\tkWh\nM-2\t3,000\tkWh\n"
+            "Total\t3,000\tkWh\nM-3\t1,200\tkWh\nTotal\t1,200\tkWh\nGrand Total\t12,200\tkWh\n")
+    found = _mwh(text, targets)
+    assert [(k.split(":")[1], v) for k, v in found if k] == [("M-1", 8.0), ("M-2", 3.0), ("M-3", 1.2)]
+    assert sum(v for _, v in found) == pytest.approx(12.2, rel=1e-12)  # 8 + 3 + 1.2 MWh, not 24.4
+
+
+def test_three_time_of_use_meters_each_with_a_total_row_give_each_meters_total(targets: list[dict]) -> None:
+    def meter(name: str, on: int, off: int) -> str:
+        return f"{name}\tOn-Peak\t{on:,}\n{name}\tOff-Peak\t{off:,}\nTotal\t\t{on + off:,}\n"
+
+    text = (_TOTALS_HEADER + "Meter Number\tRegister\tkWh\n" + meter("M-1", 3000, 5000) + meter("M-2", 1000, 2000)
+            + meter("M-3", 500, 700))
+    found = _mwh(text, targets)
+    assert [(k.split(":")[1], v) for k, v in found if k] == [("M-1", 8.0), ("M-2", 3.0), ("M-3", 1.2)]
+
+
+def test_a_single_meter_with_a_total_row_is_unchanged(targets: list[dict]) -> None:
+    text = _TOTALS_HEADER + "Meter Number\tUsage\tUnit\nM-1\t8,000\tkWh\nTotal\t8,000\tkWh\n"
+    assert [v for _, v in _mwh(text, targets)] == [pytest.approx(8.0)]
+
+
 def test_a_peak_label_in_the_meter_column_is_not_the_totals_meter(targets: list[dict]) -> None:
     text = ("Coastal Electric Cooperative\nAccount Number\tCEC-77\nService Period\tFeb 1, 2025 to Feb 28, 2025\n"
             "Meter Number\tRegister\tkWh\nOn-Peak\tOn-Peak\t3,000\nOff-Peak\tOff-Peak\t5,000\nTotal\t\t8,000\n")
