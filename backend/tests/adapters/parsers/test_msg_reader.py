@@ -717,7 +717,9 @@ def test_a_string_is_cut_as_bytes_before_it_is_decoded(codec: str, unit: int) ->
         peak = tracemalloc.get_traced_memory()[1]
     finally:
         tracemalloc.stop()
-    assert (len(text), cut) == (8_000, True) and peak < 200_000, peak
+    # 20 MB in, 8,000 characters out: decoding the whole string would peak in the tens of MB. The bound only has to
+    # tell those apart; a fixed 200 KB was flaky on CI (224 KB seen with cp1252 depending on what ran before).
+    assert (len(text), cut) == (8_000, True) and peak < 1_000_000, peak
 
 
 def test_the_text_and_html_budgets_are_shared_with_forwarded_messages() -> None:

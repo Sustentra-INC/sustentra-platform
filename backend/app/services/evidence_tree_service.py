@@ -19,6 +19,7 @@ from backend.app.services import ai_facility
 from backend.app.services import calculation_lines as cl
 from backend.app.services import category_lock, data_quality_checks, evidence_cache, request_origin
 from backend.app.services.document_reads import DocumentReads, gc_paused
+from backend.app.services.halt_text import NOT_HALTED, document_halt, earlier_values
 from backend.app.services.engagement_recalculation_service import (
     EngagementRecalculationService,
     parse_inputs,
@@ -90,6 +91,9 @@ class DocState:
     default_slots: list[cl.Slot] = field(default_factory=list)  # where it is filed before the reviewer's moves
     # Claude's suggested facility for a bill that names none (a suggestion, not a placement: services/ai_facility.py)
     facility_suggestion: dict[str, Any] | None = None
+    # the document's latest pipeline run says its read stopped with nothing to review (``halted``, ``halt_code``,
+    # ``halt_reason``: services/halt_text.document_halt)
+    halt: dict[str, Any] = field(default_factory=lambda: {**NOT_HALTED, "values_from_earlier_read": False})
 
 
 @dataclass
@@ -183,6 +187,7 @@ class EvidenceTreeService:
         set_aside: list[dict[str, Any]] = []
         aside: list[DocState] = []
         superseded = superseded_ids(decisions)
+        runs = self._latest_runs(engagement_id)
         # one bulk read of every document's results and decisions: the queries do not grow with the documents
         for read in DocumentReads(self._upload, self._pipeline, self._reviews, engagement_id, can_see):
             document, results = read.document, read.results
@@ -194,7 +199,8 @@ class EvidenceTreeService:
             records = group_reviewed_records(document, canonical or "", latest.get("items") or [], reviews,
                                              with_history=True)
             state = DocState(document, document_id, canonical, _iso(latest.get("created_at")), records,
-                             facility_suggestion=latest.get("facility_suggestion") or None)
+                             facility_suggestion=latest.get("facility_suggestion") or None,
+                             halt=self._halt(runs.get(document_id), document, latest))
             if reason is not None:
                 set_aside.append({"document_id": document_id, "file_name": document.get("file_name"),
                                   "reason": reason})
@@ -235,6 +241,30 @@ class EvidenceTreeService:
         period = (to_date(engagement.get("reporting_period_start")), to_date(engagement.get("reporting_period_end")))
         return Loaded(docs, set_aside, system, lines, facilities, period, inputs.vehicle_groups,
                       company=engagement.get("client_name"), aside=aside)
+
+    @staticmethod
+    def _halt(run: dict[str, Any] | None, document: dict[str, Any], latest: dict[str, Any]) -> dict[str, Any]:
+        """The row's halt fields. A halted read newer than the values the row still shows (a re-read that stopped
+        leaves no new values) says ``values_from_earlier_read``."""
+
+        halt = document_halt(run, document.get("processing_status"))
+        newer = (isinstance(run, dict) and latest.get("pipeline_run_id") and run.get("pipeline_run_id")
+                 and run["pipeline_run_id"] != latest["pipeline_run_id"])
+        if halt["halted"] and newer and (latest.get("items") or []):
+            return earlier_values(halt)
+        return {**halt, "values_from_earlier_read": False}
+
+    def _latest_runs(self, engagement_id: str) -> dict[str, dict[str, Any]]:
+        """Each document's latest pipeline run (one read). A seam without it, or one that cannot be read, leaves every
+        document unmarked: the tree never fails for it."""
+
+        reader = getattr(self._pipeline, "latest_runs_by_document", None)
+        if reader is None:
+            return {}
+        try:
+            return reader(engagement_id)
+        except Exception:
+            return {}
 
     def system_line_keys(self, engagement: dict[str, Any], can_see: Callable[[dict], bool],
                          decisions: dict[str, dict[str, Any]] | None = None) -> set[str]:
@@ -473,6 +503,7 @@ class EvidenceTreeService:
             "facility_suggestion": (self._suggestion(doc, setup_names or {}, decisions or {})
                                     if facility_id is None and not facility_note else None),
             "processing_status": doc.document.get("processing_status"),
+            **doc.halt,
             "detected_type": cl.type_name(doc.canonical_type_id),
             "also_in": [s.target for s in doc.slots if s.target != slot.target and s.target in lines],
             "values": counts["values"], "accepted": counts["accepted"], "flags": list(slot.flags),
@@ -534,6 +565,7 @@ class EvidenceTreeService:
                     "facility_id": anchor,
                     "facility_name": facility_names.get(anchor) if anchor else (" ".join(str(name).split()) if name else None),
                     "processing_status": doc.document.get("processing_status"),
+                    **doc.halt,
                     "detected_type": cl.type_name(doc.canonical_type_id),
                     "values": counts["values"], "accepted": counts["accepted"],
                     "placement_from": slot.target,

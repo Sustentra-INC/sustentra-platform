@@ -271,6 +271,10 @@
         "null"
       ]
     },
+    "pattern_required": {
+      "description": "Optional. True when a rule reader must find a value that matches value_patterns after the label; text that does not match is not taken as the value (a title, a header row), and the reader goes on.",
+      "type": "boolean"
+    },
     "ai_only": {
       "description": "Optional. True for a known-gap field only Claude reading (services/ai_extraction.py) is asked for; rule extraction never plans it and the calculation does not use it.",
       "type": "boolean"
