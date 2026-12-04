@@ -19,6 +19,8 @@ cookie's hash (or the IP when there is no cookie).
 
 from __future__ import annotations
 
+import time
+
 from slowapi import Limiter
 from slowapi.util import get_remote_address
 from starlette.requests import Request
@@ -41,3 +43,19 @@ def session_key(request: Request) -> str:
 
 session_rate_limit = limiter.limit(lambda: get_settings().session_rate_limit, key_func=session_key)
 
+
+# BE-11n: the calculation line preview runs the engine and writes nothing. Each change in a request costs one hit, so a
+# request of five costs five (``charge_preview``), per session.
+PREVIEW_SCOPE = "calc-line-preview"
+
+
+def charge_preview(request: Request, changes: int) -> int | None:
+    """Charge ``changes`` hits to this session's preview budget. None when allowed, else the seconds to wait."""
+
+    from limits import parse
+
+    item = parse(get_settings().preview_rate_limit)
+    if limiter.limiter.hit(item, session_key(request), PREVIEW_SCOPE, cost=max(1, changes)):
+        return None
+    stats = limiter.limiter.get_window_stats(item, session_key(request), PREVIEW_SCOPE)
+    return max(1, int(stats[0] - time.time()) + 1)
