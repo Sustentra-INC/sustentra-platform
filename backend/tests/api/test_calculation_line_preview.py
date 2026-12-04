@@ -184,7 +184,7 @@ def test_a_source_switch_previews_and_accepts_to_the_same_numbers(act_as, rows: 
         drop = (0.032 - 0.003) * 28 + (0.0042 - 0.0006) * 265  # Hub 2025 -> 40 CFR 98: the CH4 and N2O factors
         assert body["difference"]["line_total_co2e_t"] == pytest.approx(-drop, rel=1e-12)
         assert body["difference"]["scope_totals"]["scope1"] == pytest.approx(-drop, rel=1e-12)
-        assert body["trace"]["choices"][-1]["decision"]["value"] == CFR
+        assert next(c for c in body["trace"]["choices"] if c["id"] == "ef_source")["decision"]["value"] == CFR
         assert rows.events == [] and totals(client) == original
         accept(client, key, change)
         same_numbers(body, client, key, "petroleum-coke")
