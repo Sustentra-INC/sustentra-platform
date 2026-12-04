@@ -1,5 +1,13 @@
 # Changelog
 
+## An evidence-pack index, table of contents or cover sheet is not a bill
+
+No route is new or renamed, and no migration. Only what a document read returns changes.
+
+- **Rule.** A document is set aside only when all three hold: (1) one of its first lines STARTS with a heading that names a listing of documents (`Evidence Pack Index`, `Document Index`/`Register`/`List`/`Log`, `Table of Contents`, `Cover Sheet`/`Page`, `Routing Map`, `Packing List`, `Transmittal`; a bare "index", as in "OPIS Rack Price Index applied", or a title that only ends in "Document Index" does not count); (2) at least five rows begin with another document's id (`EV-NG-2023-001`); (3) nothing in the document states a value: no quantity with a unit and no amount. Then `canonical_type_id` is `null`, `halt_reason` is `{code: "unsupported_document", message: "This reads as an index, table of contents or cover sheet ..."}`, and there are no candidates. It waits with the unassigned documents, like a note or a contract, and is not listed as a bill.
+- **Not affected.** A fuel card statement with ticket ids, a gas bill that starts with a table of contents and lists meters, a refrigerant log, and a pack whose real bills follow the index (it states quantities) are read as before. A reviewer can still set the type by hand.
+- **Changed output.** `s1-test-suite` `EV-PACK-INDEX-2023-000.docx`: before `CT-S1-FUELQTY` with 9 candidates to review (facility "Annual", fuel natural gas); after no type, halted, 0 candidates. No other document of the repo's fictional sets changes.
+
 ## A stationary propane record is read as stationary, with every quarter; unread period rows are flagged
 
 No route is new or renamed, and no migration. Only what a document read returns changes.

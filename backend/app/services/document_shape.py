@@ -140,6 +140,59 @@ def looks_like_a_contract(parser_output: dict[str, Any]) -> bool:
         _QUANTITY_WITH_UNIT, _QUANTITY_LABEL, _BILL_ROW_LABEL, _INVOICE_WORDS))
 
 
+# --- an index is not a bill --------------------------------------------------------------------
+INDEX_MESSAGE = (
+    "This reads as an index, table of contents or cover sheet that lists other documents, not a bill, a log or a "
+    "record, so no values are read from it and it is not used as evidence. If it is one of those, set the document type."
+)
+# A heading that names a listing of documents: a line that STARTS with "Evidence Pack Index", "Table of Contents",
+# "Document Register", "Cover Sheet" ... A bare "index" is not one ("OPIS Rack Price Index applied", "Index Rate Gas Bill"),
+# and a title that merely ends with the word ("Refrigerant Log Document Index") is not a heading of this kind.
+_INDEX_TITLE = re.compile(
+    r"^\W*(?:(?:evidence|document|file)\s+(?:pack|package|binder)\s+index|document\s+(?:register|list|index|log)|"
+    r"table\s+of\s+contents|cover\s+(?:sheet|page)|routing\s+map|packing\s+list|transmittal)\b", re.I)
+# A listed document's own id: letters and digits in three or more dash-joined parts ("EV-NG-2023-001", "DOC-0042-A").
+_LISTED_DOCUMENT_ID = re.compile(r"^[A-Z][A-Z0-9]+(?:-[A-Z0-9]+){2,}$")
+_MIN_LISTED_DOCUMENTS = 5
+# An index names bills and logs without stating a value. Any quantity with a unit or an amount anywhere in the document
+# means it states values (a fuel card with ticket ids, a gas bill with meter rows, a pack whose bills follow the list):
+# it is read as before, never set aside.
+_STATES_A_VALUE = re.compile(rf"\d[\d,.]*\s*{_UNITS}\b|\$\s?\d|\bamount\s+due\b", re.I)
+
+
+def looks_like_an_index(parser_output: dict[str, Any]) -> bool:
+    """Whether the document is an index or cover sheet: a heading (a line that starts with it) that names a listing of
+    documents, at least five rows that each begin with another document's id, and no quantity with a unit and no
+    amount anywhere. Such a list names bills and logs (their types, periods and fields) without stating any of
+    their values, so it is never read as one. A bill or log, a log whose title ends in "Document Index", and a pack
+    whose real bills follow the listing all state values and are read as before."""
+
+    lines: list[str] = []
+    for block in parser_output.get("text_blocks") or []:
+        if isinstance(block, dict):
+            lines.extend(line.strip() for line in str(block.get("text") or "").splitlines())
+    if not any(lines):
+        for page in parser_output.get("pages") or []:
+            if isinstance(page, dict):
+                lines.extend(line.strip() for line in str(page.get("text") or "").splitlines())
+    lines = [line for line in lines if line]
+    if not any(_INDEX_TITLE.search(line) for line in lines[:8]):
+        return False
+    if any(_STATES_A_VALUE.search(line) for line in lines):
+        return False
+    for table in parser_output.get("tables") or []:
+        for row in (table.get("rows") or []) if isinstance(table, dict) else []:
+            if isinstance(row, list) and _STATES_A_VALUE.search(" ".join(str(c) for c in row if c is not None)):
+                return False
+    first_cells = [re.split(r"\t|\s{2,}", line)[0].strip() for line in lines]
+    for table in parser_output.get("tables") or []:
+        for row in (table.get("rows") or []) if isinstance(table, dict) else []:
+            if isinstance(row, list) and row and row[0] is not None:
+                first_cells.append(str(row[0]).strip())
+    listed = {cell for cell in first_cells if _LISTED_DOCUMENT_ID.match(cell)}
+    return len(listed) >= _MIN_LISTED_DOCUMENTS
+
+
 # --- a company's own narrative GHG document ----------------------------------------------------
 # A published GHG statement, a management assertion, an inventory management plan, a basis of reporting or an
 # accountants' review report is prose about the inventory, not source evidence. It always says kWh, MWh and
