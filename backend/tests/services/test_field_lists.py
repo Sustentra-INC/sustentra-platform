@@ -651,3 +651,27 @@ def test_the_stored_status_follows_claires_requirement_level_and_condition(type_
 ])
 def test_a_number_in_an_id_or_a_label_is_not_the_value(tmp_path: Path, line: str, type_id: str, field: str) -> None:
     assert field not in _values(_read(tmp_path, f"Record\n{line}\n", type_id))
+
+
+def _fixture_read(type_id: str, path: Path) -> dict[str, Any]:
+    return _service().process_local_document(str(path), engagement_id="ENG", persist_run=False,
+                                             canonical_type_id_override=type_id)
+
+
+def test_the_combustion_equipment_inventory_is_not_read_by_the_numbers_in_its_ids() -> None:
+    # EV-INV-2023-001: "BLR-001", "DRY-001" hold numbers; "... max rated nameplate capacity." has none after it.
+    fixture = ROOT / "s1-test-suite" / "s1-test-suite-converted-inputs" / "production_inputs" / "text" / "EV-INV-2023-001.txt"
+    out = _fixture_read("CT-GHG-FACSRCLIST", fixture)
+    assert "rated_capacity" not in _values(out)
+
+
+def test_a_register_csv_where_nothing_is_read_stays_partial_with_a_warning() -> None:
+    fixture = ROOT / "parser_reliability_test_set" / "raw_documents" / "csv" / "CSV-INV-001.csv"
+    run = _fixture_read("CT-GHG-FACSRCLIST", fixture)["pipeline_run"]
+    assert run["status"] == "partial"
+    assert any("No values were read from this document as CT-GHG-FACSRCLIST" in w for w in run["warnings"])
+
+
+def test_a_capacity_sentence_with_an_id_is_not_a_capacity(tmp_path: Path) -> None:
+    text = "Register\nDryer DRY-001 nameplate capacity.\nRated Capacity: see nameplate\n"
+    assert "rated_capacity" not in _values(_read(tmp_path, text, "CT-GHG-FACSRCLIST"))

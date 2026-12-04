@@ -225,113 +225,113 @@ Claire's rows: D4 S1-FUG-180/190 (both Recommended).
 
 Claire's rows: D4 S1-STC-100/420.
 
-| Field | Value | Claire's level | Claire's source (sheet, row, Field_ID) | Read by |
-|---|---|---|---|---|
-| `equipment_id` | string | core | D4 1_Schema r11 S1-STC-100 | Rules (Label: value), then Sustentra's AI if empty |
-| `facility_name` | string | core | D4 1_Schema r11 S1-STC-100 | Sustentra's AI (a register is read row by row by the AI, not by label) |
-| `equipment_type` | string | core | D4 1_Schema r36 S1-STC-420 | Sustentra's AI (a register is read row by row by the AI, not by label) |
-| `source_name` | string | core | D4 1_Schema r36 S1-STC-420 | Sustentra's AI (a register is read row by row by the AI, not by label) |
-| `fuel_type` | string | core | D4 1_Schema r36 S1-STC-420 | Sustentra's AI (a register is read row by row by the AI, not by label) |
-| `rated_capacity` | quantity (MMBtu/hr, Btu/hr, kW, MW…) | core | D4 1_Schema r36 S1-STC-420 | Rules (Label: value), then Sustentra's AI if empty |
-| `location` | string | core | D4 1_Schema r36 S1-STC-420 | Sustentra's AI (a register is read row by row by the AI, not by label) |
-| `operating_status` | string | core | D4 1_Schema r36 S1-STC-420 | Sustentra's AI (a register is read row by row by the AI, not by label) |
+| Field | Value | Claire's level (Condition) | Stored status | Claire's source (sheet, row, Field_ID) | Read by |
+|---|---|---|---|---|---|
+| `equipment_id` | string | Core | core | D4 1_Schema r11 S1-STC-100 | Rules (Label: value), then Sustentra's AI if empty |
+| `facility_name` | string | Core | optional | D4 1_Schema r11 S1-STC-100 | Sustentra's AI (a register is read row by row by the AI, not by label) |
+| `equipment_type` | string | Core | optional | D4 1_Schema r36 S1-STC-420 | Sustentra's AI (a register is read row by row by the AI, not by label) |
+| `source_name` | string | Core | optional | D4 1_Schema r36 S1-STC-420 | Sustentra's AI (a register is read row by row by the AI, not by label) |
+| `fuel_type` | string | Core | optional | D4 1_Schema r36 S1-STC-420 | Sustentra's AI (a register is read row by row by the AI, not by label) |
+| `rated_capacity` | quantity (MMBtu/hr, Btu/hr, kW, MW…) | Core | core | D4 1_Schema r36 S1-STC-420 | Rules (Label: value), then Sustentra's AI if empty |
+| `location` | string | Core | optional | D4 1_Schema r36 S1-STC-420 | Sustentra's AI (a register is read row by row by the AI, not by label) |
+| `operating_status` | string | Core | optional | D4 1_Schema r36 S1-STC-420 | Sustentra's AI (a register is read row by row by the AI, not by label) |
 
 ### Emission factor selection record (`CT-S1-EFREF`)
 
 Claire's rows: D4 S1-STC-030/200, S1-MOB-030/060/080/220, S1-FUG-020/060 (S1-STC-260 is deprecated; ids S1-STC-530, MOB-480, FUG-540 are system keys).
 
-| Field | Value | Claire's level | Claire's source (sheet, row, Field_ID) | Read by |
-|---|---|---|---|---|
-| `emission_factor_co2` | quantity (kg/MMBtu, g/MMBtu, kg/gal, g/gal…) | core | D4 1_Schema r4 S1-STC-030; D4 1_Schema r16 S1-STC-200; D4 1_Schema r50 S1-MOB-030; D4 1_Schema r64 S1-MOB-220 | Rules (Label: value), then Sustentra's AI if empty |
-| `emission_factor_ch4` | quantity (kg/MMBtu, g/MMBtu, kg/gal, g/gal…) | core | D4 1_Schema r4 S1-STC-030; D4 1_Schema r16 S1-STC-200; D4 1_Schema r53 S1-MOB-060; D4 1_Schema r55 S1-MOB-080 | Rules (Label: value), then Sustentra's AI if empty |
-| `emission_factor_n2o` | quantity (kg/MMBtu, g/MMBtu, kg/gal, g/gal…) | core | D4 1_Schema r4 S1-STC-030; D4 1_Schema r16 S1-STC-200; D4 1_Schema r53 S1-MOB-060; D4 1_Schema r55 S1-MOB-080 | Rules (Label: value), then Sustentra's AI if empty |
-| `ef_source` | string | core | D4 1_Schema r4 S1-STC-030; D4 1_Schema r16 S1-STC-200; D4 1_Schema r50 S1-MOB-030 | Rules (Label: value), then Sustentra's AI if empty |
-| `ef_vintage` | string | core | D4 1_Schema r4 S1-STC-030; D4 1_Schema r16 S1-STC-200; D4 1_Schema r50 S1-MOB-030 | Rules (Label: value), then Sustentra's AI if empty |
-| `factor_vehicle_type` | string | conditional | D4 1_Schema r53 S1-MOB-060 | Rules (Label: value), then Sustentra's AI if empty |
-| `factor_model_year` | string | conditional | D4 1_Schema r53 S1-MOB-060 | Rules (Label: value), then Sustentra's AI if empty |
-| `factor_equipment_type` | string | conditional | D4 1_Schema r55 S1-MOB-080 | Rules (Label: value), then Sustentra's AI if empty |
-| `factor_fuel_type` | string | conditional | D4 1_Schema r55 S1-MOB-080 | Rules (Label: value), then Sustentra's AI if empty |
-| `assembly_loss_factor` | percentage (%) | conditional | D4 1_Schema r90 S1-FUG-020 | Rules (Label: value), then Sustentra's AI if empty |
-| `annual_leak_rate` | percentage (%) | conditional | D4 1_Schema r90 S1-FUG-020 | Rules (Label: value), then Sustentra's AI if empty |
-| `disposal_remaining_pct` | percentage (%) | conditional | D4 1_Schema r90 S1-FUG-020 | Rules (Label: value), then Sustentra's AI if empty |
-| `recovery_efficiency` | percentage (%) | conditional | D4 1_Schema r90 S1-FUG-020 | Rules (Label: value), then Sustentra's AI if empty |
-| `fixed_system_emission_factor` | percentage (%) | conditional | D4 1_Schema r94 S1-FUG-060 | Rules (Label: value), then Sustentra's AI if empty |
-| `portable_system_emission_factor` | percentage (%) | conditional | D4 1_Schema r94 S1-FUG-060 | Rules (Label: value), then Sustentra's AI if empty |
+| Field | Value | Claire's level (Condition) | Stored status | Claire's source (sheet, row, Field_ID) | Read by |
+|---|---|---|---|---|---|
+| `emission_factor_co2` | quantity (kg/MMBtu, g/MMBtu, kg/gal, g/gal…) | Core (conditional) | conditional | D4 1_Schema r4 S1-STC-030; D4 1_Schema r16 S1-STC-200; D4 1_Schema r50 S1-MOB-030; D4 1_Schema r64 S1-MOB-220 | Rules (Label: value), then Sustentra's AI if empty |
+| `emission_factor_ch4` | quantity (kg/MMBtu, g/MMBtu, kg/gal, g/gal…) | Core (conditional) | conditional | D4 1_Schema r4 S1-STC-030; D4 1_Schema r16 S1-STC-200; D4 1_Schema r53 S1-MOB-060; D4 1_Schema r55 S1-MOB-080 | Rules (Label: value), then Sustentra's AI if empty |
+| `emission_factor_n2o` | quantity (kg/MMBtu, g/MMBtu, kg/gal, g/gal…) | Core (conditional) | conditional | D4 1_Schema r4 S1-STC-030; D4 1_Schema r16 S1-STC-200; D4 1_Schema r53 S1-MOB-060; D4 1_Schema r55 S1-MOB-080 | Rules (Label: value), then Sustentra's AI if empty |
+| `ef_source` | string | Core (conditional) | conditional | D4 1_Schema r4 S1-STC-030; D4 1_Schema r16 S1-STC-200; D4 1_Schema r50 S1-MOB-030 | Rules (Label: value), then Sustentra's AI if empty |
+| `ef_vintage` | string | Core (conditional) | conditional | D4 1_Schema r4 S1-STC-030; D4 1_Schema r16 S1-STC-200; D4 1_Schema r50 S1-MOB-030 | Rules (Label: value), then Sustentra's AI if empty |
+| `factor_vehicle_type` | string | Core (conditional) | conditional | D4 1_Schema r53 S1-MOB-060 | Rules (Label: value), then Sustentra's AI if empty |
+| `factor_model_year` | string | Core (conditional) | conditional | D4 1_Schema r53 S1-MOB-060 | Rules (Label: value), then Sustentra's AI if empty |
+| `factor_equipment_type` | string | Core (conditional) | conditional | D4 1_Schema r55 S1-MOB-080 | Rules (Label: value), then Sustentra's AI if empty |
+| `factor_fuel_type` | string | Core (conditional) | conditional | D4 1_Schema r55 S1-MOB-080 | Rules (Label: value), then Sustentra's AI if empty |
+| `assembly_loss_factor` | percentage (%) | Core (conditional) | conditional | D4 1_Schema r90 S1-FUG-020 | Rules (Label: value), then Sustentra's AI if empty |
+| `annual_leak_rate` | percentage (%) | Core (conditional) | conditional | D4 1_Schema r90 S1-FUG-020 | Rules (Label: value), then Sustentra's AI if empty |
+| `disposal_remaining_pct` | percentage (%) | Core (conditional) | conditional | D4 1_Schema r90 S1-FUG-020 | Rules (Label: value), then Sustentra's AI if empty |
+| `recovery_efficiency` | percentage (%) | Core (conditional) | conditional | D4 1_Schema r90 S1-FUG-020 | Rules (Label: value), then Sustentra's AI if empty |
+| `fixed_system_emission_factor` | percentage (%) | Core (conditional) | conditional | D4 1_Schema r94 S1-FUG-060 | Rules (Label: value), then Sustentra's AI if empty |
+| `portable_system_emission_factor` | percentage (%) | Core (conditional) | conditional | D4 1_Schema r94 S1-FUG-060 | Rules (Label: value), then Sustentra's AI if empty |
 
 ### Fuel property or analysis record (`CT-S1-FUELPROP`)
 
 Claire's rows: D4 S1-STC-020/240/280/300, S1-MOB-020/240/310 (S1-STC-510 ids are system keys).
 
-| Field | Value | Claire's level | Claire's source (sheet, row, Field_ID) | Read by |
-|---|---|---|---|---|
-| `hhv_value` | quantity (Btu/gal, MMBtu/gal, Btu/scf, MMBtu/scf…) | conditional | D4 1_Schema r3 S1-STC-020; D4 1_Schema r49 S1-MOB-020 | Rules (Label: value), then Sustentra's AI if empty |
-| `hhv_source` | string | conditional | D4 1_Schema r3 S1-STC-020; D4 1_Schema r49 S1-MOB-020 | Rules (Label: value), then Sustentra's AI if empty |
-| `carbon_content_value` | quantity (kg C/kg, kg C/gal, lb C/gal, wt %…) | conditional | D4 1_Schema r20 S1-STC-240; D4 1_Schema r66 S1-MOB-240 | Rules (Label: value), then Sustentra's AI if empty |
-| `carbon_content_source` | string | conditional | D4 1_Schema r20 S1-STC-240; D4 1_Schema r66 S1-MOB-240 | Rules (Label: value), then Sustentra's AI if empty |
-| `sampling_frequency` | string | optional | D4 1_Schema r3 S1-STC-020; D4 1_Schema r20 S1-STC-240 | Sustentra's AI |
-| `fuel_biogenic_fraction` | percentage (%) | conditional | D4 1_Schema r26 S1-STC-300 | Rules (Label: value), then Sustentra's AI if empty |
-| `fuel_fossil_fraction` | percentage (%) | conditional | D4 1_Schema r26 S1-STC-300 | Rules (Label: value), then Sustentra's AI if empty |
-| `biofuel_blend_pct` | percentage (%) | conditional | D4 1_Schema r73 S1-MOB-310 | Rules (Label: value), then Sustentra's AI if empty |
-| `blend_source` | string | conditional | D4 1_Schema r73 S1-MOB-310 | Sustentra's AI |
-| `gas_component` | string | conditional | D4 1_Schema r24 S1-STC-280 | Sustentra's AI |
-| `mole_fraction` | number | conditional | D4 1_Schema r24 S1-STC-280 | Sustentra's AI |
-| `molecular_weight` | quantity (g/mol, kg/kmol, lb/lbmol) | conditional | D4 1_Schema r24 S1-STC-280 | Sustentra's AI |
-| `carbon_fraction` | number | conditional | D4 1_Schema r24 S1-STC-280 | Sustentra's AI |
-| `molar_conversion_factor` | quantity (scf/lbmol, m3/kmol, L/mol) | conditional | D4 1_Schema r24 S1-STC-280 | Sustentra's AI |
-| `gas_temperature` | quantity (C, F, K, degC…) | conditional | D4 1_Schema r24 S1-STC-280 | Sustentra's AI |
-| `gas_pressure` | quantity (kPa, psi, psia, atm…) | conditional | D4 1_Schema r24 S1-STC-280 | Sustentra's AI |
+| Field | Value | Claire's level (Condition) | Stored status | Claire's source (sheet, row, Field_ID) | Read by |
+|---|---|---|---|---|---|
+| `hhv_value` | quantity (Btu/gal, MMBtu/gal, Btu/scf, MMBtu/scf…) | Core (conditional) | conditional | D4 1_Schema r3 S1-STC-020; D4 1_Schema r49 S1-MOB-020 | Rules (Label: value), then Sustentra's AI if empty |
+| `hhv_source` | string | Core (conditional) | conditional | D4 1_Schema r3 S1-STC-020; D4 1_Schema r49 S1-MOB-020 | Rules (Label: value), then Sustentra's AI if empty |
+| `carbon_content_value` | quantity (kg C/kg, kg C/gal, lb C/gal, wt %…) | Core (conditional) | conditional | D4 1_Schema r20 S1-STC-240; D4 1_Schema r66 S1-MOB-240 | Rules (Label: value), then Sustentra's AI if empty |
+| `carbon_content_source` | string | Core (conditional) | conditional | D4 1_Schema r20 S1-STC-240; D4 1_Schema r66 S1-MOB-240 | Rules (Label: value), then Sustentra's AI if empty |
+| `sampling_frequency` | string | Core (conditional) | optional | D4 1_Schema r3 S1-STC-020; D4 1_Schema r20 S1-STC-240 | Sustentra's AI |
+| `fuel_biogenic_fraction` | percentage (%) | Core (conditional) | conditional | D4 1_Schema r26 S1-STC-300 | Rules (Label: value), then Sustentra's AI if empty |
+| `fuel_fossil_fraction` | percentage (%) | Core (conditional) | conditional | D4 1_Schema r26 S1-STC-300 | Rules (Label: value), then Sustentra's AI if empty |
+| `biofuel_blend_pct` | percentage (%) | Core (conditional) | conditional | D4 1_Schema r73 S1-MOB-310 | Rules (Label: value), then Sustentra's AI if empty |
+| `blend_source` | string | Core (conditional) | optional | D4 1_Schema r73 S1-MOB-310 | Sustentra's AI |
+| `gas_component` | string | Core (conditional) | optional | D4 1_Schema r24 S1-STC-280 | Sustentra's AI |
+| `mole_fraction` | number | Core (conditional) | optional | D4 1_Schema r24 S1-STC-280 | Sustentra's AI |
+| `molecular_weight` | quantity (g/mol, kg/kmol, lb/lbmol) | Core (conditional) | optional | D4 1_Schema r24 S1-STC-280 | Sustentra's AI |
+| `carbon_fraction` | number | Core (conditional) | optional | D4 1_Schema r24 S1-STC-280 | Sustentra's AI |
+| `molar_conversion_factor` | quantity (scf/lbmol, m3/kmol, L/mol) | Core (conditional) | optional | D4 1_Schema r24 S1-STC-280 | Sustentra's AI |
+| `gas_temperature` | quantity (C, F, K, degC…) | Core (conditional) | optional | D4 1_Schema r24 S1-STC-280 | Sustentra's AI |
+| `gas_pressure` | quantity (kPa, psi, psia, atm…) | Core (conditional) | optional | D4 1_Schema r24 S1-STC-280 | Sustentra's AI |
 
 ### Direct emissions monitoring (CEMS) record (`CT-S1-DIRMON`)
 
 Claire's rows: D4 S1-STC-050/400/470 (record, inventory, period and source-document ids are system keys).
 
-| Field | Value | Claire's level | Claire's source (sheet, row, Field_ID) | Read by |
-|---|---|---|---|---|
-| `monitor_id` | string | core | D4 1_Schema r34 S1-STC-400 | Rules (Label: value), then Sustentra's AI if empty |
-| `equipment_id` | string | core | D4 1_Schema r34 S1-STC-400 | Rules (Label: value), then Sustentra's AI if empty |
-| `measurement_timestamp` | string | core | D4 1_Schema r6 S1-STC-050 | Sustentra's AI (a register is read row by row by the AI, not by label) |
-| `co2_concentration` | quantity (%, ppm, ppmv) | core | D4 1_Schema r6 S1-STC-050 | Rules (Label: value), then Sustentra's AI if empty |
-| `o2_concentration` | quantity (%, ppm, ppmv) | core | D4 1_Schema r6 S1-STC-050 | Rules (Label: value), then Sustentra's AI if empty |
-| `flue_gas_flow_rate` | quantity (scfh, scfm, dscfh, dscfm…) | core | D4 1_Schema r6 S1-STC-050 | Rules (Label: value), then Sustentra's AI if empty |
-| `operating_time` | quantity (hr, h, hours, min) | core | D4 1_Schema r6 S1-STC-050 | Rules (Label: value), then Sustentra's AI if empty |
+| Field | Value | Claire's level (Condition) | Stored status | Claire's source (sheet, row, Field_ID) | Read by |
+|---|---|---|---|---|---|
+| `monitor_id` | string | Core (conditional) | conditional | D4 1_Schema r34 S1-STC-400 | Rules (Label: value), then Sustentra's AI if empty |
+| `equipment_id` | string | Core (conditional) | conditional | D4 1_Schema r34 S1-STC-400 | Rules (Label: value), then Sustentra's AI if empty |
+| `measurement_timestamp` | string | Core (conditional) | optional | D4 1_Schema r6 S1-STC-050 | Sustentra's AI (a register is read row by row by the AI, not by label) |
+| `co2_concentration` | quantity (%, ppm, ppmv) | Core (conditional) | conditional | D4 1_Schema r6 S1-STC-050 | Rules (Label: value), then Sustentra's AI if empty |
+| `o2_concentration` | quantity (%, ppm, ppmv) | Core (conditional) | conditional | D4 1_Schema r6 S1-STC-050 | Rules (Label: value), then Sustentra's AI if empty |
+| `flue_gas_flow_rate` | quantity (scfh, scfm, dscfh, dscfm…) | Core (conditional) | conditional | D4 1_Schema r6 S1-STC-050 | Rules (Label: value), then Sustentra's AI if empty |
+| `operating_time` | quantity (hr, h, hours, min) | Core (conditional) | conditional | D4 1_Schema r6 S1-STC-050 | Rules (Label: value), then Sustentra's AI if empty |
 
 ### On-site generation operations record (`CT-S1-ONSGEN`)
 
 Claire's rows: D4 S1-STC-220 only (fuel in and energy out have no source in Claire's documents: G-14).
 
-| Field | Value | Claire's level | Claire's source (sheet, row, Field_ID) | Read by |
-|---|---|---|---|---|
-| `operating_hours` | quantity (hr, h, hours, min) | conditional | D4 1_Schema r18 S1-STC-220 | Rules (Label: value), then Sustentra's AI if empty |
-| `hourly_fuel_consumption_rate` | quantity (gal/hr, L/hr, gal/h, L/h…) | conditional | D4 1_Schema r18 S1-STC-220 | Rules (Label: value), then Sustentra's AI if empty |
+| Field | Value | Claire's level (Condition) | Stored status | Claire's source (sheet, row, Field_ID) | Read by |
+|---|---|---|---|---|---|
+| `operating_hours` | quantity (hr, h, hours, min) | Core (conditional) | conditional | D4 1_Schema r18 S1-STC-220 | Rules (Label: value), then Sustentra's AI if empty |
+| `hourly_fuel_consumption_rate` | quantity (gal/hr, L/hr, gal/h, L/h…) | Core (conditional) | conditional | D4 1_Schema r18 S1-STC-220 | Rules (Label: value), then Sustentra's AI if empty |
 
 ### Measurement calibration record (`CT-S1-MEASCAL`)
 
 Claire's rows: D4 S1-STC-120/440 (both Recommended; inventory id is a system key).
 
-| Field | Value | Claire's level | Claire's source (sheet, row, Field_ID) | Read by |
-|---|---|---|---|---|
-| `instrument_id` | string | optional | D4 1_Schema r38 S1-STC-440 | Rules (Label: value), then Sustentra's AI if empty |
-| `equipment_id` | string | optional | D4 1_Schema r38 S1-STC-440 | Rules (Label: value), then Sustentra's AI if empty |
-| `certificate_id` | string | optional | D4 1_Schema r38 S1-STC-440 | Rules (Label: value), then Sustentra's AI if empty |
-| `instrument_type` | string | optional | D4 1_Schema r13 S1-STC-120 | Rules (Label: value), then Sustentra's AI if empty |
-| `calibration_date` | date | optional | D4 1_Schema r13 S1-STC-120 | Rules (Label: value), then Sustentra's AI if empty |
-| `calibration_result` | string | optional | D4 1_Schema r13 S1-STC-120 | Rules (Label: value), then Sustentra's AI if empty |
-| `calibration_status` | string | optional | D4 1_Schema r13 S1-STC-120 | Rules (Label: value), then Sustentra's AI if empty |
+| Field | Value | Claire's level (Condition) | Stored status | Claire's source (sheet, row, Field_ID) | Read by |
+|---|---|---|---|---|---|
+| `instrument_id` | string | Recommended | optional | D4 1_Schema r38 S1-STC-440 | Rules (Label: value), then Sustentra's AI if empty |
+| `equipment_id` | string | Recommended | optional | D4 1_Schema r38 S1-STC-440 | Rules (Label: value), then Sustentra's AI if empty |
+| `certificate_id` | string | Recommended | optional | D4 1_Schema r38 S1-STC-440 | Rules (Label: value), then Sustentra's AI if empty |
+| `instrument_type` | string | Recommended | optional | D4 1_Schema r13 S1-STC-120 | Rules (Label: value), then Sustentra's AI if empty |
+| `calibration_date` | date | Recommended | optional | D4 1_Schema r13 S1-STC-120 | Rules (Label: value), then Sustentra's AI if empty |
+| `calibration_result` | string | Recommended | optional | D4 1_Schema r13 S1-STC-120 | Rules (Label: value), then Sustentra's AI if empty |
+| `calibration_status` | string | Recommended | optional | D4 1_Schema r13 S1-STC-120 | Rules (Label: value), then Sustentra's AI if empty |
 
 ### Process production or activity record (`CT-S1-PROCACT`)
 
 Claire's rows: D4 S1-PRC-010/020 (identity only: no method and no inputs, G-13).
 
-| Field | Value | Claire's level | Claire's source (sheet, row, Field_ID) | Read by |
-|---|---|---|---|---|
-| `process_source_id` | string | core | D4 1_Schema r136 S1-PRC-010 | Rules (Label: value), then Sustentra's AI if empty |
-| `facility_name` | string | core | D4 1_Schema r136 S1-PRC-010 | Rules (Label: value), then Sustentra's AI if empty |
-| `equipment_id` | string | core | D4 1_Schema r136 S1-PRC-010 | Rules (Label: value), then Sustentra's AI if empty |
-| `process_type` | string | core | D4 1_Schema r137 S1-PRC-020 | Rules (Label: value), then Sustentra's AI if empty |
-| `product_or_material` | string | core | D4 1_Schema r137 S1-PRC-020 | Rules (Label: value), then Sustentra's AI if empty |
-| `expected_gases` | string | core | D4 1_Schema r137 S1-PRC-020 | Sustentra's AI |
-| `location` | string | core | D4 1_Schema r137 S1-PRC-020 | Rules (Label: value), then Sustentra's AI if empty |
-| `operating_status` | string | core | D4 1_Schema r137 S1-PRC-020 | Rules (Label: value), then Sustentra's AI if empty |
+| Field | Value | Claire's level (Condition) | Stored status | Claire's source (sheet, row, Field_ID) | Read by |
+|---|---|---|---|---|---|
+| `process_source_id` | string | Core | core | D4 1_Schema r136 S1-PRC-010 | Rules (Label: value), then Sustentra's AI if empty |
+| `facility_name` | string | Core | core | D4 1_Schema r136 S1-PRC-010 | Rules (Label: value), then Sustentra's AI if empty |
+| `equipment_id` | string | Core | core | D4 1_Schema r136 S1-PRC-010 | Rules (Label: value), then Sustentra's AI if empty |
+| `process_type` | string | Core | core | D4 1_Schema r137 S1-PRC-020 | Rules (Label: value), then Sustentra's AI if empty |
+| `product_or_material` | string | Core | core | D4 1_Schema r137 S1-PRC-020 | Rules (Label: value), then Sustentra's AI if empty |
+| `expected_gases` | string | Core | optional | D4 1_Schema r137 S1-PRC-020 | Sustentra's AI |
+| `location` | string | Core | core | D4 1_Schema r137 S1-PRC-020 | Rules (Label: value), then Sustentra's AI if empty |
+| `operating_status` | string | Core | core | D4 1_Schema r137 S1-PRC-020 | Rules (Label: value), then Sustentra's AI if empty |
 
 ## Types with no field of Claire's anywhere (left unread, for her rules document)
 
