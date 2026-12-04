@@ -40,6 +40,7 @@ from backend.app.services.stationary_combustion_extractor import (
     ELECTRIC_UNITS,
     HALT_UNREADABLE,
     HALT_UNSUPPORTED,
+    POSSIBLE_DOUBLE_COUNT,
     RECORD_FIELDS,
     ExtractionOutcome,
     Located,
@@ -157,6 +158,7 @@ class ElectricityExtractor(StationaryCombustionExtractor):
     CANONICAL_TYPE_ID = CANONICAL_TYPE_ID
     RUN_LOG_WITHOUT_FUEL = False  # a run log with no fuel named is stationary fuel use only
     HEADLINE_QUANTITY = False  # only the natural gas reader reads a number in large type over a unit
+    PERIOD_ROWS = False  # quarters and months listed one per row are read only for stationary fuel
     INLINE_TOTAL_QUANTITY = False  # ... or "TOTAL 1,273.1 THERMS" inside a line of a statement
     FUEL_LABEL_GROUPS = ENERGY_TYPE_LABELS
     QUANTITY_LABEL_GROUPS = QUANTITY_LABELS
@@ -372,6 +374,7 @@ class ElectricityExtractor(StationaryCombustionExtractor):
         period = self._document_period(rows)
 
         candidates: list[dict] = []
+        reasons: dict[str, str | None] = {}
         multi = len(records) > 1 if multi is None else multi
         for index, record in enumerate(records, start=first_index):
             values = self._record_values(record, self._record_period(rows, record, period), doc_energy, unit_hint)
@@ -381,23 +384,29 @@ class ElectricityExtractor(StationaryCombustionExtractor):
             for target in targets:
                 field_id = str(target.get("field_id") or "")
                 if field_id in DOCUMENT_FIELDS:
-                    located = document_values.get(field_id)
-                    if field_id == "service_address" and record.extra.get("address") is not None:
-                        located = record.extra["address"]  # a meter's own row: each meter keeps its address
-                    if (field_id == "facility_name" and located is not None and located.last_resort
-                            and record.extra.get("address") is not None):
-                        located = None  # the customer is not a site: a meter with its own address is placed by it
-                    if field_id == "meter_number" and record.extra.get("meter") is not None:
-                        located = record.extra["meter"]  # and its own meter number
-                    record_candidates.append(self._candidate_for_text(
-                        target, located, document_id, evidence_id, record_key, record_index, parser_output,
-                        field_id))
+                    header = document_values.get(field_id)
+                    own = self._record_own_value(field_id, record)
+                    if field_id == "facility_name" and header is not None and header.last_resort \
+                            and record.extra.get("address") is not None:
+                        header = None  # the customer is not a site: a meter with its own address is placed by it
+                    if field_id == "facility_name":
+                        own = None  # an electricity table has no site column of its own
+                    candidate = self._candidate_for_text(
+                        target, own or header, document_id, evidence_id, record_key, record_index, parser_output,
+                        field_id)
+                    self._annotate_document_value(candidate, field_id, header, own, record, multi, rows, reasons,
+                                                  parser_output)
+                    record_candidates.append(candidate)
                 elif field_id == "energy_type" or field_id in RECORD_FIELDS:
                     record_candidates.append(self._record_candidate(
                         target, values, document_id, evidence_id, record_key, record_index, parser_output))
                 else:
                     record_candidates.append(self._missing(target, document_id, evidence_id, record_key,
                                                            record_index, ["unsupported_extraction_method"]))
+            if record.double_count:
+                for candidate in record_candidates:
+                    if POSSIBLE_DOUBLE_COUNT not in candidate["validation_flags"]:
+                        candidate["validation_flags"] = [*candidate["validation_flags"], POSSIBLE_DOUBLE_COUNT]
             if record.total_check:
                 record_candidates.append(self._total_check_candidate(
                     record, document_id, evidence_id, record_key, record_index, parser_output))
@@ -406,6 +415,8 @@ class ElectricityExtractor(StationaryCombustionExtractor):
                 for candidate in record_candidates:
                     candidate["display_label"] = f"{candidate['display_label']} ({label})"
                     candidate["source_reference"]["record_key"] = record_key
+                    if record.hint_kind:  # what the id in the key is: a meter, or not
+                        candidate["source_reference"]["record_id_kind"] = record.hint_kind
             candidates.extend(record_candidates)
         return ExtractionOutcome(candidates=candidates, records=len(records))
 

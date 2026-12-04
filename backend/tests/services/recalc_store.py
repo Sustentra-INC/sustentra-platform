@@ -20,10 +20,11 @@ class RecalcStore:
 
     def add(self, document_id: str, records: list[dict[str, tuple]], canonical_type_id: str = "CT-S2-ELEC", *,
             pages: list[int] | None = None, meters: list[str | None] | None = None,
-            keys: list[str] | None = None) -> None:
+            keys: list[str] | None = None, id_kind: str = "meter") -> None:
         """``records``: one dict per record of field name -> (value, unit). ``pages`` and ``meters`` say where
         each record was read (default: its own page, no meter), as the extractor's source references do;
-        ``keys`` sets the record keys outright."""
+        ``keys`` sets the record keys outright. ``id_kind``: what the id in the key is
+        ("meter" when read from a meter column, else "other" for an invoice or ticket number)."""
 
         self.documents.append({"document_id": document_id, "engagement_id": "ENG-1", "org_id": ORG,
                                "file_name": f"{document_id}.pdf"})
@@ -36,7 +37,7 @@ class RecalcStore:
                               "source_reference": {"document_id": document_id,
                                                    "page_number": pages[index - 1] if pages else index,
                                                    **({"record_key": keys[index - 1]} if keys
-                                                      else self._key(index, meters, record))}})
+                                                      else self._key(index, meters, record, id_kind))}})
                 # a decision carries the snapshot of what it was made on, or it cannot apply to a multi-record read
                 reviews.append({"candidate_id": candidate_id, "decision": "accepted", "org_id": ORG,
                                 "reviewed_value": value, "reviewed_unit": unit,
@@ -48,10 +49,12 @@ class RecalcStore:
         self.reviews[document_id] = reviews
 
     @staticmethod
-    def _key(index: int, meters: list[str | None] | None, record: dict[str, tuple]) -> dict[str, str]:
+    def _key(index: int, meters: list[str | None] | None, record: dict[str, tuple], id_kind: str = "meter") -> dict[str, str]:
         meter = meters[index - 1] if meters else None
         period = f"{record.get('service_period_start', (None,))[0]}..{record.get('service_period_end', (None,))[0]}"
-        return {"record_key": f"r{index}:{meter}:{period}" if meter else f"r{index}:{period}"}
+        if not meter:
+            return {"record_key": f"r{index}:{period}"}
+        return {"record_key": f"r{index}:{meter}:{period}", "record_id_kind": id_kind}
 
     # the three service seams the recalculation reads
     def list_documents(self, engagement_id: str) -> list[dict]:
