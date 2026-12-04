@@ -27,7 +27,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -38,7 +38,7 @@ from backend.app.api.engagements import _visible, require_open_engagement
 from backend.app.api.s1_access import s1_reader, s1_writer
 from backend.app.core.auth import CurrentUser
 from backend.app.core.db import get_db_session
-from backend.app.core.rate_limit import preview_rate_limit
+from backend.app.core.rate_limit import charge_preview
 from backend.app.services import calc_line_review as rules
 from backend.app.services import category_lock, comment_service, recalculation_lines
 from backend.app.services.audit_log import write_audit_event
@@ -288,7 +288,7 @@ async def list_decisions(
 
 # --- BE-11n: "try it out" ------------------------------------------------------------------------------------------
 
-MAX_PREVIEW_CHANGES = 20
+MAX_PREVIEW_CHANGES = 5  # each change is one more engine run over the whole engagement
 
 
 class PreviewChange(_Body):
@@ -372,6 +372,10 @@ async def _preview(request: Request, user: CurrentUser, engagement: dict[str, An
 
     line_key = _line_key(line_key)
     category_lock.require_unlocked(engagement.get("settings"), category_lock.category_of_target(line_key))
+    wait = charge_preview(request, len(body.changes))
+    if wait is not None:
+        raise HTTPException(status_code=429, detail="Too many previews. Try again in a moment.",
+                            headers={"Retry-After": str(wait)})
     moves: list[tuple[PreviewChange, str, str | None, str]] = []
     seen: set[str] = set()
     for change in body.changes:
@@ -386,10 +390,11 @@ async def _preview(request: Request, user: CurrentUser, engagement: dict[str, An
             await enforce(db, user, "document_id", change.document_id)
         moves.append((change, target_id, side, stream))
 
-    before = _totals_of(await recalculation_api.run_recalculation(db, engagement, user), line_key)
+    stored_events = await rules.current(db, engagement["id"])  # read once: the "before" and every step start from it
+    before = _totals_of(await recalculation_api.run_recalculation(db, engagement, user, line_decisions=stored_events),
+                        line_key)
     now, actor = datetime.now(UTC), actor_of(user)
-    current: dict[tuple[str, str], dict[str, Any]] = {
-        (str(e["line_key"]), str(e["stream"])): e for e in await rules.current(db, engagement["id"])}
+    current: dict[tuple[str, str], dict[str, Any]] = {(str(e["line_key"]), str(e["stream"])): e for e in stored_events}
     for change, target_id, side, stream in moves:
         stored = current.get((line_key, stream))
         record = stored["record"] if stored else rules.new_record(stream)
@@ -418,12 +423,16 @@ async def _preview(request: Request, user: CurrentUser, engagement: dict[str, An
                             and n.get("side") == side), None)
             if refused is not None:
                 raise _Refused(CODES.get(str(refused.get("reason")), "not_counted"), str(refused.get("message")))
-        current[(line_key, stream)] = {
-            "line_key": line_key, "stream": stream, "target": change.target, "target_id": target_id, "side": side,
-            "seq": (int(stored["seq"]) if stored else 0) + 1, "record": updated}
+        event = {"line_key": line_key, "stream": stream, "target": change.target, "target_id": target_id, "side": side,
+                 "seq": (int(stored["seq"]) if stored else 0) + 1, "record": updated}
+        if rules.payload_size(event) > rules.MAX_PAYLOAD_BYTES:  # refused as Accept would refuse it
+            with _rules():
+                raise rules.RecordTooLarge("This decision's history is too long to record another change. Contact "
+                                           "support if you need more.")
+        current[(line_key, stream)] = event
 
     # the line worked once more with every change in place, as if stored: the numbers Accept would give
-    working = list(current.values())
+    working = [current[k] for k in sorted(current)]  # a fixed order, as the stored events are read
     result = await recalculation_api.traced_recalculation(db, engagement, user, line_decisions=working)
     line = next((ln for ln in result.get("calculation_lines", []) if ln.get("key") == line_key), None)
     if line is None:
@@ -449,12 +458,10 @@ async def _preview(request: Request, user: CurrentUser, engagement: dict[str, An
 
 
 @router.post("/engagements/{engagement_id}/recalculation/lines/{line_key}/preview", response_model=dict[str, Any])
-@preview_rate_limit
 async def preview_line(
     line_key: str,
     body: PreviewBody,
     request: Request,
-    response: Response,
     user: CurrentUser = Depends(s1_reader),
     engagement: dict[str, Any] = Depends(_visible_engagement),
     db: AsyncSession = Depends(get_db_session, scope="function"),

@@ -102,3 +102,29 @@ def test_a_preview_on_500_documents_saves_nothing_and_costs_a_few_recalculations
     assert data["after"]["line_total_co2e_t"] == pytest.approx(2 * data["before"]["line_total_co2e_t"], rel=1e-12)
     assert counts() == before  # no decision row, no audit event
     assert get(f"{base}/recalculation").json()["scope_totals"] == plain.json()["scope_totals"]  # nothing moved
+
+
+def test_a_five_change_preview_stays_within_its_budget(get: Callable[..., Any], engagement: str) -> None:
+    """Five changes (the most a request takes) is five engine runs plus the line worked once, over 500 documents."""
+
+    base = f"/api/v1/engagements/{engagement}"
+    line = f"{base}/recalculation/lines/{scale.GAS_LINE}"
+    shown = get(f"{line}/trace").json()["trace"]
+    activity = shown["inputs"]["activity.total"]
+    rows = activity.get("rows") or []
+    changes = [{"target": "input", "id": f"activity.total/{r['id']}", "side": "recomputed", "action": "edit",
+                "value": float(r["recomputed"]["value"]) * 2, "unit": activity["recomputed"]["unit"], "reason": "x"}
+               for r in rows[:5]]
+    assert len(changes) == 5
+    before = counts()
+    cold()
+    started = time.perf_counter()
+    plain = get(f"{base}/recalculation")
+    recalculation_s = time.perf_counter() - started
+    started = time.perf_counter()
+    answer = get(f"{line}/preview", scale.TOKEN, {"changes": changes})
+    five_s = time.perf_counter() - started
+    assert answer.status_code == 200, answer.text[:300]
+    print(f"500 documents: recalculation {recalculation_s:.2f}s, five-change preview {five_s:.2f}s")
+    assert five_s < 12 * recalculation_s, (five_s, recalculation_s)  # N + 2 runs, never more
+    assert counts() == before and plain.status_code == 200

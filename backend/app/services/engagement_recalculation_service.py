@@ -27,7 +27,7 @@ import math
 import re
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Any
 
@@ -525,7 +525,7 @@ def _suggested(item: dict[str, Any]) -> bool:
     return "ai_suggested" in (item.get("validation_flags") or [])
 
 
-def _meter_and_page(record: ReviewedRecord) -> tuple[str | None, int | None]:
+def _meter_and_page(record: ReviewedRecord) -> tuple[str | None, int | None, str | None]:
     """The meter id a record was read under (from its ``record_key``: "r3:WEC-1:2025-01-01..2025-01-31", or "r3:WEC-1" when it has no period)
     and the page its quantity was read from, for the duplicate check."""
 
@@ -536,7 +536,8 @@ def _meter_and_page(record: ReviewedRecord) -> tuple[str | None, int | None]:
         parts = parts[:-1]
     meter = ":".join(parts).replace("_", " ").strip() or None
     page = reference.get("page_number")
-    return (meter or None), (int(page) if isinstance(page, int) else None)
+    kind = reference.get("record_id_kind")  # "meter" when the id came from a meter column (else an invoice, ticket, tank)
+    return (meter or None), (int(page) if isinstance(page, int) else None), (str(kind) if kind and meter else None)
 
 
 def record_key_of(record: ReviewedRecord) -> str:
@@ -701,6 +702,7 @@ class EngagementRecalculationService:
         filing: recalculation_lines.Filing | None = None
         locked_documents: Counter[str] = Counter()  # BE-14: records filed on each locked line (for its stub line)
         placement_unread = False
+        held: list[ReviewedRecord] = []
         try:
             filing = recalculation_lines.file_records(self.reference, placed, inputs, settings, decisions,
                                                       self._facilities, self._company)
@@ -812,6 +814,27 @@ class EngagementRecalculationService:
         # not (a bill not on a line yet is not a missing month). Each one still open is an open item, so its category
         # is never shown as complete; nothing is set aside here, and totals still follow acceptance (BE-15c).
         evidence_records = [e for r in placed if (e := self._evidence_record(r)) is not None]
+        # "Counted in full" is said only of a record that contributed to a total: not of one nobody accepted, nor an
+        # accepted one that sits on no line, is held, or is on a line with no figure.
+        contributed = ({record_key_of(c.record) for c in self._ledger.contributions}
+                       - {record_key_of(c.record) for c in held_back})
+        off_line_ids, held_ids = {id(r) for r in off_line}, {id(r) for r in held}
+        reasons: dict[str, str] = {}
+        for r in placed:
+            if id(r) in held_ids:
+                reasons[record_key_of(r)] = "held"
+            elif id(r) in off_line_ids:
+                reasons[record_key_of(r)] = "off_line"
+            elif filing is not None and getattr(filing.slot_of.get(id(r)), "target", None) in no_figure:
+                reasons[record_key_of(r)] = "no_figure"
+            if r.canonical_type_id == REFRIGERANT and (gas := find_refrigerant(str(r.reviewed("refrigerant_type") or ""))) \
+                    is not None and gas.montreal:
+                reasons[record_key_of(r)] = "montreal_gas"  # a CFC or HCFC: reported outside Scope 1, never counted
+        evidence_records = [
+            replace(e, count_state="in_full") if e.count_state == "not_accepted" and e.record_key in contributed
+            else e if e.count_state != "in_full" or e.record_key in contributed
+            else replace(e, count_state="not_counted", not_counted_reason=reasons.get(e.record_key, "other"))
+            for e in evidence_records]
         findings = run_checks(evidence_records, period, {k: dict(v) for k, v in (quality_resolutions or {}).items()})
         needs_input.extend(quality.open_items(findings))
 
@@ -2125,7 +2148,11 @@ class EngagementRecalculationService:
             amounts = tuple(_number(record.best(n)) for n in
                             ("refrigerant_added", "refrigerant_recovered", "equipment_capacity"))
             unit = record.unit_of("refrigerant_added")
-            counted_field = "refrigerant_added"
+            # The field the service type counts: a disposal has no refrigerant added (capacity and recovered count).
+            kind = service_type_of(record.best("service_type"))
+            wanted = {INSTALLATION: ("refrigerant_added", "equipment_capacity"),
+                      DISPOSAL: ("equipment_capacity", "refrigerant_recovered")}.get(kind, ("refrigerant_added",))
+            counted_field = next((n for n in wanted if n in record.fields), wanted[0])
         else:
             if record.canonical_type_id == MOBILE:
                 start = end = _date(record.best("transaction_date"))
@@ -2138,7 +2165,7 @@ class EngagementRecalculationService:
         # A bill covers a service period; a delivery or purchase on one day is an event.
         periodic = record.canonical_type_id in (STATIONARY, ELECTRICITY, THERMAL) and not (start and end and start == end)
         account = record.best("account_number")
-        meter, page = _meter_and_page(record)
+        meter, page, meter_kind = _meter_and_page(record)
         return EvidenceRecord(category=category, document_id=record.document_id,
                               file_name=record.file_name or record.document_id, label=record.label,
                               facility=facility, item=item, account=clean_account(account) or None if account else None,
@@ -2146,9 +2173,15 @@ class EngagementRecalculationService:
                               revises=str(record.best("supersedes_reference") or "") or None,
                               revises_key=_source_value(record, "supersedes_reference", "reference_key"),
                               bill_ids=tuple(_source_value(record, "activity_quantity", "bill_ids") or ()),
-                              meter=meter, page=page,
+                              meter=meter, page=page, meter_kind=meter_kind,
                               total_check=str(record.best("statement_total_check") or "") or None,
                               record_key=record_key_of(record),
+                              count_state=("rejected" if counted_field in record.fields
+                                           and record.fields[counted_field].status == "rejected"
+                                           else "needs_evidence" if counted_field in record.fields
+                                           and record.fields[counted_field].status == "needs_more_evidence"
+                                           else "in_full" if counted_field in record.fields
+                                           and record.fields[counted_field].status in REVIEWED else "not_accepted"),
                               rejected=(counted_field in record.fields
                                         and record.fields[counted_field].status in NOT_FOR_PLACEMENT))
 

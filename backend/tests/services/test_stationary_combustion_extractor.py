@@ -1602,3 +1602,46 @@ def test_two_different_heat_contents_on_one_bill_are_not_guessed(targets: list[d
             "THERM FACTOR 1.030\nTHERM FACTOR 1.051\n")
     candidates = StationaryCombustionExtractor().extract(_text_output(text), targets, "EV-1").candidates
     assert "heat_content" not in _by_field(candidates)
+
+
+# --- what the id column is (``source_reference.record_id_kind``): only a meter id is a meter ---------------------
+def _id_kind_run(targets: list[dict], header: str, first: str, second: str) -> list[dict]:
+    payload = {"Blocks": [
+        _textract_line("l1", "Summit Natural Gas Co.", 0.08, 0.05, 0.4),
+        _textract_line("l2", "Customer:", 0.08, 0.12, 0.1),
+        _textract_line("l3", "Hilltop Brewery", 0.25, 0.12, 0.2),
+        _textract_line("l4", header, 0.08, 0.30, 0.12),
+        _textract_line("l5", "From", 0.25, 0.30, 0.06),
+        _textract_line("l6", "To", 0.40, 0.30, 0.04),
+        _textract_line("l7", "Usage (therms)", 0.62, 0.30, 0.12),
+        _textract_line("l8", first, 0.08, 0.33, 0.1),
+        _textract_line("l9", "01/01/2025", 0.25, 0.33, 0.1),
+        _textract_line("l10", "01/31/2025", 0.40, 0.33, 0.1),
+        _textract_line("l11", "500", 0.68, 0.33, 0.06),
+        _textract_line("l12", second, 0.08, 0.36, 0.1),
+        _textract_line("l13", "01/01/2025", 0.25, 0.36, 0.1),
+        _textract_line("l14", "01/31/2025", 0.40, 0.36, 0.1),
+        _textract_line("l15", "500", 0.68, 0.36, 0.06),
+    ]}
+    parser_output = TextractParser().parse(payload, document_id="TX-K", processing_run_id="RUN")
+    outcome = StationaryCombustionExtractor().extract(parser_output, targets, "EV-K")
+    return [c for c in outcome.candidates if c["field_name"] == "activity_quantity"]
+
+
+def test_a_meter_column_is_tagged_a_meter(targets: list[dict]) -> None:
+    for header in ("Meter", "Meter Number", "Meter ID", "Meter #", "Meter No"):
+        found = _id_kind_run(targets, header, "A-100", "A-200")
+        assert [c["source_reference"].get("record_id_kind") for c in found] == ["meter", "meter"], header
+
+
+def test_an_invoice_or_ticket_column_is_tagged_other(targets: list[dict]) -> None:
+    for header in ("Invoice", "Ticket", "Tank", "Delivery No"):
+        found = _id_kind_run(targets, header, "INV-1001", "INV-1002")
+        assert [c["source_reference"].get("record_id_kind") for c in found] == ["other", "other"], header
+
+
+def test_a_meter_read_date_or_meter_reading_column_is_never_the_id(targets: list[dict]) -> None:
+    for header in ("Meter Read Date", "Meter Reading Date", "Meter Reading"):
+        found = _id_kind_run(targets, header, "01/31/2025", "02/05/2025")
+        assert all("record_id_kind" not in c["source_reference"] for c in found), header
+        assert all(":01/31/2025" not in str(c.get("record_key")) for c in found), header

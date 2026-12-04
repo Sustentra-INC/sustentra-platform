@@ -275,6 +275,15 @@ _CHECK_NAMES = {
     "outside_period_counted": "Bill is outside the reporting period (counted)",
     "date_missing": "No accepted service period on the bill",
 }
+# The same checks on a record the totals do not count: the name must not say it is counted.
+_NOT_COUNTED_NAMES = {
+    "outside_period_counted": "Bill is outside the reporting period",
+    "cross_year_counted_in_full": "Bill runs across the reporting period",
+}
+_NOT_COUNTED_SUFFIX = {
+    "not_accepted": "not accepted, not counted", "not_counted": "accepted, not counted",
+    "rejected": "rejected, not counted", "needs_evidence": "needs more evidence, not counted",
+}
 _SEVERITY = {"warning": "Warning", "review": "Needs review", "info": "For information"}
 
 
@@ -304,8 +313,16 @@ def _warning_rows(recalculation: Mapping[str, Any]) -> list[list[Any]]:
             continue
         trigger = str(finding.get("trigger") or "")
         records = finding.get("records")
+        detail = finding.get("detail")
+        state = detail.get("counted") if isinstance(detail, Mapping) else None
+        name = None
+        if isinstance(detail, Mapping) and detail.get("dated") and trigger == "outside_period_counted":
+            name = "Record is outside the reporting period" + (
+                f" ({_NOT_COUNTED_SUFFIX[state]})" if state in _NOT_COUNTED_SUFFIX else " (counted)")
+        elif state in _NOT_COUNTED_SUFFIX and trigger in _NOT_COUNTED_NAMES:
+            name = f"{_NOT_COUNTED_NAMES[trigger]} ({_NOT_COUNTED_SUFFIX[state]})"
         rows.append([
-            _CHECK_NAMES.get(trigger) or trigger.replace("_", " ").capitalize() or "Check",
+            name or _CHECK_NAMES.get(trigger) or trigger.replace("_", " ").capitalize() or "Check",
             _SEVERITY.get(str(finding.get("severity")), ""), finding.get("message"), finding.get("facility"),
             "; ".join(str(r) for r in records) if isinstance(records, list) else None,
             _finding_dates(finding.get("detail")) or None,

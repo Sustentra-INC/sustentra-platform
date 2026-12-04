@@ -261,7 +261,7 @@ def test_invalid_proposals_answer_like_the_decision_routes_and_save_nothing(act_
         # the request itself: shapes the two routes could never receive, hostile ids, an unknown field, a repeat
         unit = "kWh"
         ok = edit("activity.total", 5, unit)
-        for body in ({"changes": []}, {"changes": [ok] * 21}, {"changes": [ok, ok]}, {}, {"changes": [ok], "x": 1},
+        for body in ({"changes": []}, {"changes": [ok] * 6}, {"changes": [ok, ok]}, {}, {"changes": [ok], "x": 1},
                      {"changes": [{**ok, "side": None}]}, {"changes": [{**ok, "option_id": "a"}]},
                      {"changes": [{**ok, "action": "choose"}]}, {"changes": [{**ok, "id": ""}]},
                      {"changes": [{**ok, "id": "a\x00b"}]}, {"changes": [{**ok, "id": "x" * 201}]},
@@ -329,13 +329,18 @@ def test_roles_orgs_clients_and_archived_engagements(act_as, rows: Rows, wired: 
     assert rows.events == [] and rows.audit == []
 
 
-def test_the_preview_is_rate_limited_per_session(act_as, rows: Rows, wired: FakeStore,  # noqa: ANN001, F811
-                                                 monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(get_settings(), "preview_rate_limit", "3/minute")
+def test_the_preview_is_rate_limited_per_session_and_charged_per_change(act_as, rows: Rows, wired: FakeStore,  # noqa: ANN001, F811
+                                                                         monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(get_settings(), "preview_rate_limit", "6/minute")
     add_fuel(wired, "natural_gas", 1000, "MMBtu", "GAS")
     act_as("org_member", ORG_A)
     with TestClient(app) as client:
         key = line_of(client, "natural-gas")["key"]
-        answers = [preview(client, key, edit("activity.total", 2000, "MMBtu")).status_code for _ in range(4)]
-        assert answers == [200, 200, 200, 429]
+        one = edit("activity.total", 2000, "MMBtu")
+        assert preview(client, key, one).status_code == 200  # 1 of 6
+        three = preview(client, key, choose("method", "epa_hub_per_unit_factor"), one, edit("activity.total/x", 1, "MMBtu"))
+        assert three.status_code != 429  # 3 more: 4 of 6 (whatever the answer, the changes were charged)
+        refused = preview(client, key, one, one, one)  # 3 more would be 7 of 6
+        assert refused.status_code == 429 and int(refused.headers["Retry-After"]) >= 1
+        assert preview(client, key, one).status_code == 429  # a refused request still counted: the window is spent
         assert client.get(RUN).status_code == 200  # reads are not counted

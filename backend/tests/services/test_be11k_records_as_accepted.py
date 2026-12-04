@@ -483,3 +483,48 @@ def test_a_line_that_fails_to_build_leaves_its_category_incomplete(monkeypatch: 
     assert next(c for c in result["comparisons"] if c["key"] == "scope1_total")["inputs_incomplete"] is True
     stationary = result["rollup"]["categories"]["stationary_combustion"]  # with every share at 100, too
     assert stationary["open_items"] >= 1 and stationary["status"] != "calculated"
+
+
+def test_a_counted_delivery_dated_outside_the_period_is_in_every_place_a_bill_would_be() -> None:
+    """A delivery (one day) accepted and counted: the Step 1 row flag, the open item, the Q-005 warning and the
+    workpaper's Warnings row, all in the counted wording. The totals are the same as before."""
+
+    from backend.app.services.workpaper_export_service import _warning_rows
+
+    store = _store(("DEL", _gas_record(200, "2023-12-14", "2023-12-14")),
+                   ("NOW", _gas_record(1000, "2025-01-01", "2025-01-31")))
+    result = _run(store)
+    line = _by_key(result)[GAS_KC]
+    row = next(r for r in line["step1"]["rows"] if r["outside_period"])
+    assert row["period_boundary"]["days_inside"] == 0 and line["step1"]["total"]["quantity"] == 1200
+    assert line["results"]["mass_t"]["CO2"] == pytest.approx(1200 * CO2_T_PER_MMBTU, rel=1e-12)
+    assert [i["document_id"] for i in result["outside_period_items"]] == ["DEL"]
+    (finding,) = [f for f in result["quality_checks"] if f["check"] == "Q-005"]
+    assert finding["trigger"] == "outside_period_counted" and finding["records"] == ["DEL.pdf"]
+    assert "It is counted in full because it was accepted." in finding["message"]
+    names = [r[0] for r in _warning_rows(result)]
+    assert "Record is outside the reporting period (counted)" in names and "Bill is outside the reporting period (counted)" not in names
+
+
+def _q005(store: FakeStore) -> list[dict]:
+    from backend.tests.services.test_engagement_recalculation_service import _engagement, _service
+
+    result = _service(store).recalculate(_engagement(), _own)
+    return [f for f in result["quality_checks"] if f["check"] == "Q-005"]
+
+
+def test_a_counted_refrigerant_disposal_and_a_montreal_gas_outside_the_period_are_worded_by_what_counts() -> None:
+    from backend.tests.services.test_engagement_recalculation_service import _refrigerant
+
+    store = FakeStore()
+    store.add_document("RET", "CT-S1-REFRSVC",
+                       [_refrigerant("R-410A", "2024-05-01", "disposal", recovered=9, capacity=12)])
+    (finding,) = _q005(store)
+    assert finding["detail"]["counted"] == "in_full"  # a disposal has no refrigerant added: still counted
+    assert "counted in full because it was accepted" in finding["message"]
+
+    store = FakeStore()
+    store.add_document("R22", "CT-S1-REFRSVC", [_refrigerant("R-22", "2024-05-01", added=10)])
+    (finding,) = _q005(store)
+    assert finding["detail"]["not_counted_reason"] == "montreal_gas"
+    assert "reported outside Scope 1" in finding["message"]
