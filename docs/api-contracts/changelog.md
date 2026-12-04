@@ -1,5 +1,13 @@
 # Changelog
 
+## Vehicle fuel cards: biofuel blend, transaction id, fuelling location
+
+No route is new or renamed, no response shape changes, and no migration. Stacked on the field-list PRs (merge after #453). `CT-S1-MOBFUEL` values for `biofuel_blend_pct`, `transaction_id` and `fueling_location` are now read from more card layouts (Trans ID, Txn, Reference No, Auth Code and Sale No columns or labels; Site City and Merchant City columns; a Blend column or a document-wide blend; "20% biodiesel", BD20, B-20, E-10, "10% ethanol"; the address line of a single pump receipt).
+
+- **Additive.** A `biofuel_blend_pct` item's `source_reference` gains `biofuel`: `{"blend_pct": 20, "base": "diesel", "bio": "biodiesel"}` (`base` is null for B100). Nothing else in the item shape changes.
+- **Nothing numeric changes.** Fuel quantities, units and fuel types are read as before; no calculation maps the blend (biofuel split for emissions is a later calculation decision for Claire).
+- Field rows now cite Claire's D4 `1_Schema` rows 58 (S1-MOB-110), 81 (S1-MOB-410) and 73 (S1-MOB-310, placed on `CT-S1-FUELPROP` by her).
+
 ## Field lists: facility list, factors, fuel properties, monitoring and process
 
 No route is new or renamed, no response shape changes, and no migration. Stacked on "Field lists: Scope 1 fleet and fugitive". The last seven document types that Claire's Scope 1 schema names fields for now have a field list, so `GET /documents/{id}/extraction-result/latest` returns values for them (`items[].field_name`, listed in [supporting-documents.md](supporting-documents.md)) instead of the halt `no_targets`.

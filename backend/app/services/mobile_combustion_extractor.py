@@ -143,16 +143,22 @@ MERCHANT_LABELS: tuple[tuple[str, ...], ...] = (
     ("merchant name", "merchant", "station name", "station", "sold by", "vendor", "supplier", "site name"),
 )
 LOCATION_LABELS: tuple[tuple[str, ...], ...] = (
-    ("station address", "merchant address", "site address", "fueling location", "location", "address",
-     "city/state", "city"),
+    ("station address", "merchant address", "site address", "fueling location", "fuelling location", "location",
+     "address", "city/state", "city"),
+)
+BLEND_LABELS: tuple[tuple[str, ...], ...] = (
+    ("biofuel blend", "biodiesel blend", "ethanol blend", "fuel blend", "blend", "biodiesel %", "ethanol %"),
 )
 VEHICLE_LABELS: tuple[tuple[str, ...], ...] = (
     ("vehicle id", "vehicle #", "vehicle no", "vehicle number", "vehicle", "unit #", "unit no", "unit number",
      "asset id", "asset #", "asset", "equipment id", "equipment", "truck #", "truck no", "fleet #"),
 )
 TRANSACTION_ID_LABELS: tuple[tuple[str, ...], ...] = (
-    ("transaction #", "transaction no", "transaction id", "trans #", "trans no", "receipt #", "receipt no",
-     "invoice #", "invoice no", "invoice number", "ticket #", "ticket no", "sale #", "reference #"),
+    ("transaction #", "transaction no", "transaction id", "transaction number", "trans #", "trans no", "trans id",
+     "txn #", "txn no", "txn id", "receipt #", "receipt no", "receipt number", "invoice #", "invoice no",
+     "invoice number", "ticket #", "ticket no", "ticket number", "sale #", "sale no", "sale number", "slip #",
+     "slip no", "reference #", "reference no", "reference number", "ref #", "ref no", "auth code",
+     "authorization code", "approval code"),
 )
 DATE_LABELS: tuple[tuple[str, ...], ...] = (
     ("transaction date", "purchase date", "sale date", "fueling date", "fill date", "date/time", "date"),
@@ -174,10 +180,19 @@ EXTRA_COLUMNS: dict[str, tuple[str, ...]] = {
     "vehicle": ("unit #", "unit no", "unit number", "unit", "vehicle", "vehicle #", "vehicle id", "veh #", "asset",
                 "asset #", "asset id", "equipment", "truck #", "truck"),
     "card": ("card", "card #", "card no", "card number", "card last 4"),
+    # location and transaction are matched before merchant: "site city" / "merchant city" / "site address" are
+    # a place, not the merchant's name, and a header is claimed by the first group that names it
+    "location": ("site city", "site location", "site address", "site state", "merchant city", "merchant location",
+                 "merchant address", "station city", "station location", "station address", "city", "city/state",
+                 "city, st", "location", "address", "state"),
+    "transaction": ("transaction #", "trans #", "transaction id", "trans id", "transaction no", "transaction number",
+                    "trans no", "trans ref", "txn", "txn #", "txn id", "txn no", "receipt #", "receipt no",
+                    "invoice", "invoice #", "ticket #", "ticket no", "ref #", "ref no", "reference",
+                    "reference no", "reference number", "auth code", "authorization code", "approval code",
+                    "slip #", "slip no", "sale #", "sale no"),
     "merchant": ("merchant", "merchant name", "station", "station name", "vendor", "site", "site name"),
-    "location": ("city", "city/state", "city, st", "location", "merchant city", "station city", "address", "state"),
-    "transaction": ("transaction #", "trans #", "transaction id", "trans id", "receipt #", "invoice",
-                    "invoice #", "ticket #", "ref #", "reference"),
+    "blend": ("blend", "blend %", "blend pct", "blend percent", "biodiesel %", "ethanol %", "bio %", "biofuel %",
+              "biofuel blend", "biodiesel blend", "ethanol blend", "bio blend"),
 }
 DATE_HEADERS = ("date", "transaction date", "trans date", "purchase date", "date/time", "posted", "post date",
                 "sale date", "fill date", "delivery date", "month")
@@ -195,7 +210,74 @@ _RECEIPT_QTY_RE = re.compile(
 )
 
 
-def normalize_mobile_fuel(text: str) -> tuple[str, int | None, str] | None:
+_CODE_RE = re.compile(r"\b(?:bd|b|e)-(\d{1,3})\b|\bbd(\d{1,3})\b")
+_PCT = r"(\d{1,3}(?:\.\d+)?)\s*(?:%|percent|pct)"
+_BIODIESEL_PCT_RE = (re.compile(_PCT + r"\s*(?:bio ?diesel|biodiesel|bio\b)"),
+                     re.compile(r"bio ?diesel(?: blend)?\s*[:@(-]?\s*" + _PCT))
+_ETHANOL_PCT_RE = (re.compile(_PCT + r"\s*(?:ethanol|etoh)"), re.compile(r"ethanol(?: blend)?\s*[:@(-]?\s*" + _PCT))
+
+
+def _spaced_codes(low: str) -> str:
+    """"b-20", "bd20", "e-10" -> "b20", "e10" (a code printed with a hyphen or as BD20)."""
+
+    def fix(match: re.Match[str]) -> str:
+        letter = "e" if match.group(0).startswith("e") else "b"
+        return f"{letter}{match.group(1) or match.group(2)}"
+
+    return _CODE_RE.sub(fix, low)
+
+
+def _num(text: str) -> int | float:
+    value = float(text)
+    return int(value) if value == int(value) else value
+
+
+def parse_biofuel_blend(text: str, fuel: str | None = None) -> dict[str, Any] | None:
+    """{"blend_pct": 20, "base": "diesel", "bio": "biodiesel"} for a stated blend ("B20", "BD20", "Diesel B5",
+    "20% biodiesel", "E10", "Unleaded 10% ethanol", "E85"), or None. A percent outside 1-100 (ethanol 1-85) or a
+    bare code that is not a fuel ("Bay B12") is not a blend. A fuel quantity is never read here."""
+
+    low = _spaced_codes(_norm(str(text)))
+    if NON_FUEL_PATTERNS.search(low):
+        return None
+    candidates: list[tuple[str, int | float]] = []
+    for regex in _BIODIESEL_PCT_RE:
+        if found := regex.search(low):
+            candidates.append(("biodiesel", _num(found.group(1))))
+    for regex in _ETHANOL_PCT_RE:
+        if found := regex.search(low):
+            candidates.append(("ethanol", _num(found.group(1))))
+    for letter, digits in _BLEND_RE.findall(low):
+        if letter == "b" and (re.search(r"diesel|ulsd|\bdsl\b|\bbio", low) or re.fullmatch(r"b\d{1,3}", low)):
+            candidates.append(("biodiesel", int(digits)))
+        elif letter == "e" and (re.search(_GRADE_CONTEXT, low) or re.fullmatch(r"e\d{1,3}", low)):
+            candidates.append(("ethanol", int(digits)))
+    for bio, pct in candidates:
+        if not 0 < pct <= (100 if bio == "biodiesel" else 85):
+            continue
+        if fuel is not None and (fuel in ("diesel", "biodiesel")) != (bio == "biodiesel"):
+            continue
+        base: str | None = "diesel" if bio == "biodiesel" else "gasoline"
+        if bio == "biodiesel" and pct == 100:
+            base = None
+        return {"blend_pct": pct, "base": base, "bio": bio}
+    return None
+
+
+def normalize_mobile_fuel(text: str) -> tuple[str, int | float | None, str] | None:
+    """The fuel as before, with the stated blend read by ``parse_biofuel_blend`` (the fuel type of a line is not
+    changed by it: a calculation never sees a different fuel because of this)."""
+
+    hit = _normalize_core(text)
+    if hit is None:
+        return None
+    blend = parse_biofuel_blend(text, hit[0])
+    if blend is None:
+        return hit
+    return hit[0], blend["blend_pct"], hit[2]
+
+
+def _normalize_core(text: str) -> tuple[str, int | None, str] | None:
     """(fuel_type, biofuel_blend_pct, matched text) for a product description, or None.
 
     B100 / "biodiesel" -> biodiesel (100); Bxx -> diesel with a xx% biodiesel blend;
@@ -205,7 +287,7 @@ def normalize_mobile_fuel(text: str) -> tuple[str, int | None, str] | None:
 
     if NON_FUEL_PATTERNS.search(str(text)):
         return None
-    low = _norm(str(text))
+    low = _spaced_codes(_norm(str(text)))
     # A stated biodiesel blend below B100 is diesel with a blend share, even when the
     # product says "biodiesel" ("B20 Biodiesel").
     for letter, digits in _BLEND_RE.findall(low):
@@ -347,7 +429,9 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
 
         document = {
             "merchant_or_supplier": self._merchant(rows),
-            "fueling_location": self._find_labeled(rows, LOCATION_LABELS, accept=lambda v: len(v) > 2),
+            "fueling_location": (self._find_labeled(rows, LOCATION_LABELS, accept=lambda v: len(v) > 2)
+                                 or (self._receipt_location(rows) if len(records) <= 1 else None)),
+            "blend": self._find_labeled(rows, BLEND_LABELS, accept=lambda v: self._blend_text(v) is not None),
             "vehicle_or_equipment_id": (
                 self._find_labeled(rows, VEHICLE_LABELS, accept=lambda v: bool(re.search(r"\d", v)),
                                    accept_bare=self._looks_like_id)
@@ -428,10 +512,7 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
             return self._candidate(target, fuel_loc, fuel_loc.raw, normalized_fuel[0], None, *args, parser_output,
                                    flags)
         if field_id == "biofuel_blend_pct":
-            if normalized_fuel is None or normalized_fuel[1] is None:
-                return self._missing(target, *args)
-            return self._candidate(target, fuel_loc, normalized_fuel[2], normalized_fuel[1], "%", *args,
-                                   parser_output, [])
+            return self._blend_candidate(target, record, normalized_fuel, fuel_loc, document, *args, parser_output)
         if field_id == "statement_date":  # the statement's own date (display only), never a transaction date
             return self._candidate_for_text(target, document.get("statement_date"), *args, parser_output, field_id)
         column = {"merchant_or_supplier": "merchant", "fueling_location": "location",
@@ -465,6 +546,82 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
         candidate = self._candidate_for_text(target, located, *args, parser_output, field_id)
         candidate["validation_flags"].extend(masked)
         return candidate
+
+    @staticmethod
+    def _blend_text(text: str) -> dict[str, Any] | None:
+        """A blend printed alone in a cell or after a label: "B20", "20%", "20", "20% biodiesel", "E10"."""
+
+        stated = parse_biofuel_blend(text)
+        if stated is not None:
+            return stated
+        bare = re.fullmatch(r"\s*(\d{1,3}(?:\.\d+)?)\s*(?:%|percent)?\s*", text)
+        if bare is not None and 0 < float(bare.group(1)) <= 100:
+            return {"blend_pct": _num(bare.group(1)), "base": None, "bio": None}
+        return None
+
+    def _blend_candidate(self, target: dict, record: UsageRecord | None,
+                         normalized_fuel: tuple[str, int | float | None, str] | None, fuel_loc: Located,
+                         document: dict[str, Located | None], document_id: str, evidence_id: str,
+                         record_key: str | None, record_index: int | None, parser_output: dict) -> dict:
+        """The share of biodiesel or ethanol a line states: in its product ("B20 Biodiesel", "20% biodiesel",
+        "Unleaded E10"), else in its own Blend column, else in a blend the document states once. The result is
+        a percent; the fuel component ({blend_pct, base, bio}) is kept on the source reference. It changes no
+        quantity and no fuel type."""
+
+        args = (document_id, evidence_id, record_key, record_index)
+        fuel = normalized_fuel[0] if normalized_fuel else None
+        located: Located | None = None
+        blend: dict[str, Any] | None = None
+        if normalized_fuel is not None and normalized_fuel[1] is not None:
+            blend = parse_biofuel_blend(fuel_loc.raw, fuel)
+            located = fuel_loc
+            if blend is None:  # a bare "biodiesel" (100%): the pre-existing reading
+                blend = {"blend_pct": normalized_fuel[1], "base": None, "bio": "biodiesel"}
+        if blend is None:
+            for source in ((record.extra.get("blend") if record is not None else None), document.get("blend")):
+                if source is None:
+                    continue
+                found = self._blend_text(source.raw)
+                if found is None:
+                    continue
+                if found["bio"] is None:  # a bare number: the bio component of this line's own fuel
+                    bio = {"diesel": "biodiesel", "biodiesel": "biodiesel", "gasoline": "ethanol",
+                           "e85": "ethanol"}.get(fuel or "")
+                    if bio is None:
+                        continue
+                    found = {**found, "bio": bio, "base": "diesel" if bio == "biodiesel" else "gasoline"}
+                elif fuel is not None and (fuel in ("diesel", "biodiesel")) != (found["bio"] == "biodiesel"):
+                    continue  # a diesel blend printed once is not the blend of a gasoline line
+                blend, located = found, source
+                break
+        if blend is None or located is None:
+            return self._missing(target, *args)
+        if blend["base"] is None and blend["bio"] == "biodiesel" and blend["blend_pct"] < 100:
+            blend = {**blend, "base": "diesel"}
+        candidate = self._candidate(target, located, located.raw, blend["blend_pct"], "%", *args, parser_output, [])
+        candidate["source_reference"]["biofuel"] = {"blend_pct": blend["blend_pct"], "base": blend["base"],
+                                                    "bio": blend["bio"]}
+        return candidate
+
+    _ADDRESS_LINE = re.compile(
+        r"(?:\b\d{1,6}\s+[A-Za-z0-9 .'-]{2,40}\s(?:st|street|rd|road|ave|avenue|blvd|boulevard|dr|drive|ln|lane|"
+        r"hwy|highway|pkwy|parkway|way|pike|route|rte)\b\.?|\b[A-Z][A-Za-z .'-]{2,30},?\s+"
+        r"(?:A[LKZR]|C[AOT]|D[EC]|FL|GA|HI|I[ADLN]|K[SY]|LA|M[ADEINOST]|N[CDEHJMVY]|O[HKR]|P[AR]|RI|S[CD]|"
+        r"T[NX]|UT|V[AT]|W[AIVY]|ON|QC|BC|AB|MB|NS|NB)\b(?:\s+\d{5}(?:-\d{4})?|\s+[A-Z]\d[A-Z] ?\d[A-Z]\d)?)")
+
+    def _receipt_location(self, rows: Sequence[Row]) -> Located | None:
+        """Where a single pump receipt was printed: its street or "City, ST" line, from the top of the first page.
+        Not used for a statement (the address on its letterhead is the issuer's)."""
+
+        for row in rows[:14]:
+            if len(row.cells) != 1 or (row.page or 1) != 1:
+                continue
+            text = row.cells[0].text.strip()
+            if len(text) > 90 or _PAN_RE.search(text) or parse_date(text) is not None or "@" in text:
+                continue
+            if self._ADDRESS_LINE.search(text):
+                return Located(text, [row.cells[0]], row, CONF_DOCUMENT_SCAN, context=text)
+        return None
 
     @staticmethod
     def _station(merchant: Located | None, place: Located | None) -> Located | None:

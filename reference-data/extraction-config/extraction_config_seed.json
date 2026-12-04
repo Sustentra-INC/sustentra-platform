@@ -441,8 +441,8 @@
       "trim_whitespace": true,
       "remove_thousands_separators": false
     },
-    "regulatory_field_id": null,
-    "notes": "EXT-002 proposal from Scope 1 schema S1-MOB-110 merchant_or_supplier; to confirm with Vivian.",
+    "regulatory_field_id": "S1-MOB-110",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 58 (S1-MOB-110, merchant_or_supplier). Her level: Core.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null
@@ -457,7 +457,7 @@
     "required_status": "conditional",
     "expected_units": [],
     "source_reference_required": true,
-    "anchor_labels": ["Location", "City", "Station Address", "Address"],
+    "anchor_labels": ["Location", "Fueling Location", "City", "Site City", "Merchant City", "Station Address", "Address"],
     "value_patterns": [],
     "unit_patterns": [],
     "table_hints": ["transaction detail", "fuel purchase summary"],
@@ -473,8 +473,8 @@
       "trim_whitespace": true,
       "remove_thousands_separators": false
     },
-    "regulatory_field_id": null,
-    "notes": "EXT-002 proposal from Scope 1 schema S1-MOB-110 fueling_location; to confirm with Vivian.",
+    "regulatory_field_id": "S1-MOB-110",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 58 (S1-MOB-110, fueling_location). Her level: Core. The station and city of a transaction, or the address printed on a single pump receipt; never the address of the card issuer on a statement.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null
@@ -521,12 +521,12 @@
     "required_status": "optional",
     "expected_units": [],
     "source_reference_required": true,
-    "anchor_labels": ["Transaction #", "Receipt #", "Invoice #", "Ticket #"],
+    "anchor_labels": ["Transaction #", "Transaction ID", "Txn ID", "Trans ID", "Receipt #", "Invoice #", "Ticket #", "Sale No", "Reference No", "Ref #", "Auth Code", "Slip #"],
     "value_patterns": [],
     "unit_patterns": [],
     "table_hints": ["transaction detail", "fuel purchase summary"],
     "sheet_hints": [],
-    "validation_hints": [],
+    "validation_hints": ["The id printed on the document for this fuelling (a card statement prints one per line), copied as printed; never a card number, an amount or a date. Sustentra's AI reads it when the rules do not."],
     "extraction_methods": ["anchor_text", "table_lookup", "key_value_pair", "llm_structured", "manual_entry"],
     "normalization": {
       "target_unit": null,
@@ -537,8 +537,8 @@
       "trim_whitespace": true,
       "remove_thousands_separators": false
     },
-    "regulatory_field_id": null,
-    "notes": "EXT-002 proposal from Scope 1 schema S1-MOB-410 transaction_id; to confirm with Vivian.",
+    "regulatory_field_id": "S1-MOB-410",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 81 (S1-MOB-410, transaction_id, Value_Origin assigned: Sustentra's own key). The number the document prints is kept per transaction as the reference to it; it feeds no number.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null
@@ -632,12 +632,12 @@
     "required_status": "optional",
     "expected_units": ["%"],
     "source_reference_required": true,
-    "anchor_labels": ["Blend", "Biodiesel %", "Ethanol %"],
+    "anchor_labels": ["Blend", "Blend %", "Biofuel Blend", "Biodiesel %", "Ethanol %"],
     "value_patterns": [],
     "unit_patterns": [],
     "table_hints": ["transaction detail", "fuel purchase summary"],
     "sheet_hints": [],
-    "validation_hints": ["B20 -> 20 with fuel_type diesel; B100 -> biodiesel 100."],
+    "validation_hints": ["A percent: B20, BD20, Diesel B5 and \"20% biodiesel\" are 20, 5 and 20; E10 and \"10% ethanol\" are 10; E85 is 85; B100 is 100. Only a blend the document prints; plain diesel or unleaded is empty, never 0. Never a quantity. The component (biodiesel or ethanol over diesel or gasoline) is kept on the source reference."],
     "extraction_methods": ["anchor_text", "table_lookup", "key_value_pair", "llm_structured", "manual_entry"],
     "normalization": {
       "target_unit": null,
@@ -649,7 +649,7 @@
       "remove_thousands_separators": false
     },
     "regulatory_field_id": null,
-    "notes": "EXT-002 proposal from Scope 1 schema S1-MOB-310 biofuel_blend_pct (CT-S1-FUELPROP); to confirm with Vivian.",
+    "notes": "Claire's basis: D4 Scope 1 schema, sheet 1_Schema, row 73 (S1-MOB-310, biofuel_blend_pct), which she places on the fuel property record (CT-S1-FUELPROP), not on the mobile fuel type: the same value is read here from a fuel card line as supporting detail. No row of hers puts it on CT-S1-MOBFUEL, so regulatory_field_id stays empty. It feeds no calculation; splitting biofuel for emissions is a later decision for Claire.",
     "population_status": "provisional",
     "version": "v0.1",
     "last_reviewed": null

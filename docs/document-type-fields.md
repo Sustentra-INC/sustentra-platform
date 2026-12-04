@@ -29,7 +29,7 @@ Known limits of this first version:
 | Type | Fields | Reader |
 |---|---|---|
 | `CT-S1-FUELQTY` stationary fuel | 12 | rules (own layout reader), then AI |
-| `CT-S1-MOBFUEL` mobile fuel | 17 | rules (own layout reader), then AI |
+| `CT-S1-MOBFUEL` mobile fuel | 17 | rules (own layout reader), then AI (see "Vehicle fuel cards" below) |
 | `CT-S2-ELEC` purchased electricity | 11 | rules (own layout reader), then AI |
 | `CT-S2-THERMAL` steam, heat, cooling | 11 | rules (own layout reader), then AI |
 | `CT-S1-REFRSVC` fluorinated gas service | 12 | rules (own layout reader), then AI |
@@ -344,3 +344,22 @@ Claire's rows: D4 S1-PRC-010/020 (identity only: no method and no inputs, G-13).
 | `CT-S1-WASTEWTR` Waste or wastewater process activity | G-16 |
 | `CT-S1-COALFUG` Coal mine or coal pile fugitives | G-16 |
 | `CT-S1-MINECOMB` Mine combustion or explosives | G-16 |
+
+## Vehicle fuel cards (`CT-S1-MOBFUEL`): blend, transaction id, fuelling location
+
+These fields were already on the list; the 25 Nov test found them missing on fuel cards because the rules did not read
+common card layouts. Rows are Claire's: D4 `1_Schema` r58 S1-MOB-110 (`merchant_or_supplier`, `fueling_location`),
+r81 S1-MOB-410 (`transaction_id`, Value_Origin assigned, so the id the document prints is kept as the reference to the
+transaction), r73 S1-MOB-310 (`biofuel_blend_pct`, which she places on the fuel property record `CT-S1-FUELPROP`; no row
+of hers puts it on the mobile fuel type, so its `regulatory_field_id` stays empty).
+
+| Field | Read by the rules from | Then |
+|---|---|---|
+| `biofuel_blend_pct` | the product ("B20 Biodiesel", "Diesel B5", "BD20", "B-20", "20% biodiesel", "Unleaded E10", "10% ethanol", "E85"), else the line's own Blend column, else a blend the document states once ("Biodiesel blend: B20") if it is the same fuel family | Sustentra's AI |
+| `transaction_id` | a column or label: Transaction / Trans / Txn ID or #, Reference or Ref No, Receipt, Ticket, Sale No, Slip, Auth or Approval Code | Sustentra's AI |
+| `fueling_location` | a Location, City, Site City, Merchant City or Address column (with the station name where the statement prints one); on a single pump receipt, its street or "City, ST" line. A statement letterhead address is never a location | Sustentra's AI |
+
+The blend is a percent (empty when the document prints none, never 0). The fuel component is kept on the candidate's
+`source_reference.biofuel` as `{"blend_pct": 20, "base": "diesel", "bio": "biodiesel"}`. The fuel type and the quantity
+of a line are not changed. A line like "20% biodiesel" keeps the fuel type it had (`biodiesel`); whether such a line is
+diesel with a blend share is a calculation decision for Claire (TODO), as is the biofuel split for emissions.
