@@ -11,6 +11,7 @@ from .services import auto_read
 from .api import (
     assistant,
     calculation_line_review,
+    consolidation_mapping,
     quality_findings,
     client_contacts,
     document_batches,
@@ -67,6 +68,7 @@ S1_ROUTERS = (
     review_bulk.router,
     recalculation.router,
     calculation_line_review.router,
+    consolidation_mapping.router,
     quality_findings.router,  # BE-15c: resolve a possible duplicate or overlap
     engagement_comments.router,
     engagement_signoffs.router,
@@ -74,6 +76,7 @@ S1_ROUTERS = (
     evidence_tree.router,
     evidence_actions.router,
     workpaper_items.router,
+    requests.files_router,  # DA-2: multipart create (matches only multipart; the JSON route follows)
     requests.router,
     request_replies.router,
     request_people.router,  # BE-10: assignees, tagged clients, follow-up, request notifications
@@ -117,6 +120,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Rate limiting (slowapi) - 429 with Retry-After.
     app.state.limiter = limiter
     app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)  # type: ignore[arg-type]
+    app.add_exception_handler(engagements.SetupEntryHTTPException, engagements.setup_entry_error_handler)
 
     # Middleware: the LAST added runs FIRST. Order of execution:
     #   request logging (observability) -> CORS (local only) -> origin check -> JSON content type

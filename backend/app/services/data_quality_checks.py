@@ -77,6 +77,7 @@ class EvidenceRecord:
     total_check: str | None = None  # a statement of account whose total differs from its invoices' (kept, flagged)
     record_key: str = ""  # "<document id>:<record index>", as the Evidence schedule keys the record; "" = by label
     rejected: bool = False  # the reviewer rejected this record's quantity: it counts nowhere
+    date_missing: bool = False  # ``ReviewedRecord.date_missing``: no accepted service period (the one definition)
 
 
 def _key(record: EvidenceRecord) -> str:
@@ -532,8 +533,8 @@ def _cutoff(records: list[EvidenceRecord], period: tuple[date, date] | None) -> 
     for record in records:
         if not record.periodic:
             continue
-        if record.start is None and record.end is None:
-            message = (f"{record.label}: the bill gives no service period, so it is counted in full. Check the "
+        if record.date_missing or (record.start is None and record.end is None):
+            message = (f"{record.label}: the bill has no accepted service period, so it is counted in full. Check the "
                        "dates it covers.")
             out.append(_finding("N-003", "date_missing", "review", [record], message))
             continue

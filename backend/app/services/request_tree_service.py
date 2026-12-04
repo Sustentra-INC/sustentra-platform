@@ -46,7 +46,7 @@ from backend.app.services.request_service import (
     STATUSES,
     WITHDRAWN,
     Activity,
-    derive_status,
+    status_of,
     last_activity_at,
 )
 
@@ -420,7 +420,7 @@ def request_summary(ask: Mapping[str, Any], key: str | None, context: DocumentCo
         "fileName": context.file_name(source.get("documentId")) if context is not None else None,
         "requestNumber": number if isinstance(number, int) and not isinstance(number, bool) else None,
         "category": key,
-        "status": derive_status(ask.get("state"), act.last_reply_kind),
+        "status": status_of(ask, act),
         "replyCount": act.reply_count,
         "fileCount": act.file_count,
         "lastActivityAt": last_activity_at(ask, act),

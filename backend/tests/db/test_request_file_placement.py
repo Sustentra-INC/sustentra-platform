@@ -605,6 +605,33 @@ def test_a_replace_arrival_names_the_document_it_replaced(world: FakeStore) -> N
     assert entry["action"] == "replaced" and entry["replaced_document"] == {"document_id": "D0", "file_name": "scan_0417.pdf"}
 
 
+def test_a_replace_arrival_keeps_a_unicode_name_and_a_saved_arrival_has_no_replaced_document(world: FakeStore) -> None:
+    engagement = engagement_with_gas(world)
+    name = "Müller Käserei \u2013 電気 CO\u2082 90\u00b0F.pdf"
+    world.documents[-1]["file_name"] = name
+    register(world, "D0", engagement, name)
+    raise_request(engagement)
+    reply, file_id = reply_file(engagement)
+    new_id = replace(engagement, reply, file_id, "D0").json()["document_id"]
+    give_values(world, new_id, engagement, None)
+    [entry] = tree(engagement, tail="evidence/arrivals")["arrivals"]
+    assert entry["replaced_document"] == {"document_id": "D0", "file_name": name}
+    assert set(entry["replaced_document"]) == {"document_id", "file_name"}  # the documented shape, no more
+
+
+def test_a_replace_arrival_whose_old_document_is_gone_still_gives_its_id_with_a_null_name(world: FakeStore) -> None:
+    engagement = engagement_with_gas(world)
+    raise_request(engagement)
+    reply, file_id = reply_file(engagement)
+    new_id = replace(engagement, reply, file_id, "D0").json()["document_id"]
+    give_values(world, new_id, engagement, None)
+    world.documents[:] = [d for d in world.documents if d["document_id"] != "D0"]  # the old document is no longer stored
+    store = world.uploads._document_repository._store  # type: ignore[attr-defined]
+    store[:] = [d for d in store if d["document_id"] != "D0"]
+    [entry] = tree(engagement, tail="evidence/arrivals")["arrivals"]
+    assert entry["action"] == "replaced" and entry["replaced_document"] == {"document_id": "D0", "file_name": None}
+
+
 def test_the_generic_document_save_keeps_the_origin_and_the_supersedes(world: FakeStore) -> None:
     engagement = engagement_with_gas(world)
     raise_request(engagement)

@@ -657,3 +657,19 @@ def test_the_app_role_cannot_update_or_delete_events_and_rls_hides_other_orgs() 
             asyncio.run(attempt(sql))
     assert len(asyncio.run(attempt("SELECT id FROM engagement_signoffs"))) == 1
     assert asyncio.run(attempt("SELECT id FROM engagement_signoffs", uuid.uuid4())) == []
+
+
+def test_sign_and_cancel_show_in_the_activity_feed() -> None:
+    """DA-4: the real routes write signoff_signed / signoff_cancelled where the Activity log finds them."""
+
+    engagement = create()["id"]
+    assert post(engagement).status_code == 201
+    assert post(engagement, action="cancel", token="a_member_2").status_code == 201
+    feed = call("GET", f"{BASE}/{engagement}/activity", "a_member")
+    assert feed.status_code == 200, feed.text
+    got = [i for i in feed.json()["items"] if i["event_type"].startswith("signoff_")]
+    assert [i["event_type"] for i in got] == ["signoff_cancelled", "signoff_signed"]
+    assert [i["label"] for i in got] == ["Sign-off cancelled", "Signed off"]
+    assert got[1]["target"] == {"type": "page", "id": "verification"}
+    assert got[1]["summary"].endswith("signed off the engagement")
+    assert call("GET", f"{BASE}/{engagement}/activity", "b_member").status_code == 404
