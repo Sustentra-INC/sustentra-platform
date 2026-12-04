@@ -10,7 +10,6 @@ import pytest
 from backend.app.adapters.parsers.excel_parser import parser_output_from_sheets
 from backend.app.services.extraction_target_service import ExtractionTargetService
 from backend.app.services.stationary_combustion_extractor import StationaryCombustionExtractor
-from backend.app.services.stationary_combustion_extractor import StationaryCombustionExtractor
 
 
 @pytest.fixture(scope="module")
