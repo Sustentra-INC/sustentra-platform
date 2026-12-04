@@ -87,7 +87,7 @@ def test_a_locked_category_takes_no_conversion(act_as, rows: Rows, wired: FakeSt
 
 
 def test_the_preview_takes_the_conversion_like_any_choice(act_as, rows: Rows, wired: FakeStore) -> None:  # noqa: ANN001, F811
-    if not any(r.path.endswith("/preview") for r in app.routes if hasattr(r, "path")):
+    if not any(p.endswith("/recalculation/lines/{line_key}/preview") for p in app.openapi()["paths"]):
         pytest.skip("BE-11n (the preview route) is not merged in this checkout")
     add(wired, "natural_gas", 1000, "ccf")
     act_as("org_member", ORG_A)
