@@ -2805,6 +2805,8 @@ class StationaryCombustionExtractor:
             assigned = self._assign_columns(row, header_cells)
             first = _norm(row.cells[0].text)
             if any(first == w or first.startswith(w + " ") for w in _TOTAL_ROW_WORDS):
+                if first.split(" ")[0] in ("total", "totals", "subtotal"):
+                    continue  # a meter's own total (or the grand total): never a record here, and the next meter's lines follow
                 break
             if (run_log and any(first == w or first.startswith(w + " ") for w in _CARRIED_ROW_PHRASES)
                     and not any(parse_date(c.text) for c in row.cells)):

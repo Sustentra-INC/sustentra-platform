@@ -1645,3 +1645,12 @@ def test_a_meter_read_date_or_meter_reading_column_is_never_the_id(targets: list
         found = _id_kind_run(targets, header, "01/31/2025", "02/05/2025")
         assert all("record_id_kind" not in c["source_reference"] for c in found), header
         assert all(":01/31/2025" not in str(c.get("record_key")) for c in found), header
+
+
+def test_gas_meters_each_with_a_total_row_are_all_read_and_the_grand_total_is_not_added(targets: list[dict]) -> None:
+    text = ("Fuel: Natural Gas\nService Period\t03/01/2024 to 03/31/2024\nMeter ID\tUsage\tUnit\nM-1\t300\tCCF\n"
+            "Total\t300\tCCF\nM-2\t120\tCCF\nTotal\t120\tCCF\nM-3\t80\tCCF\nTotal\t80\tCCF\nGrand Total\t500\tCCF\n")
+    found = [c for c in StationaryCombustionExtractor().extract(_text_output(text), targets, "EV-1").candidates
+             if c["field_name"] == "activity_quantity"]
+    assert [(c["source_reference"]["record_key"].split(":")[1], c["normalized_value"]) for c in found] == [
+        ("M-1", 300), ("M-2", 120), ("M-3", 80)]  # 500 CCF in all, not 1,000

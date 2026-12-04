@@ -1,5 +1,12 @@
 # Changelog
 
+## Bills with several meters, each followed by its own Total row (2 Dec 2026)
+
+No route is new or renamed, no migration. **Totals rise for such documents; that is the fix.**
+
+- **Fixed: silent data loss.** The usage-table reader (stationary fuel, electricity and thermal share it) stopped at the first row starting "Total" or "Subtotal", so a table of several meters each followed by its own Total row (or a Grand Total at the end) read only the first meter and silently dropped the rest. It now skips a Total, Subtotal or Grand Total row (never a record of its own) and carries on with the next meter's lines. Other end-of-table rows ("Annual", "YTD") still end the table. A meter's Total row only annotates its own time-of-use parts as before; a grand total is never added on top of the meters.
+- **Before to after** (fictional bill, three meters of 8,000, 3,000 and 1,200 kWh, each with a Total row and a Grand Total of 12,200 kWh): 1 record, 8.0 MWh (M-1 only) before; 3 records, 12.2 MWh after. Gas, three meters of 300, 120 and 80 CCF with Totals and a Grand Total of 500: 1 record, 300 CCF before; 3 records, 500 CCF after. A single meter with a Total row is unchanged.
+
 ## Data quality: two meters on one bill, and wording for records the totals do not count
 
 No route is new or renamed, and no migration. Totals never change (the checks are signals only); what changes is which findings appear and what they say.
