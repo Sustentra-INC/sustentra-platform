@@ -15,6 +15,7 @@ from __future__ import annotations
 import io
 import zipfile
 from collections.abc import Iterable, Iterator, Sequence
+from dataclasses import dataclass
 from datetime import date, datetime, time
 from pathlib import Path
 from typing import Any
@@ -49,6 +50,35 @@ SheetCell = tuple[str | None, Any]
 # One worksheet: its name, then its rows from the top.
 Sheet = tuple[str, Iterable[Sequence[SheetCell]]]
 
+# What one .xlsx read keeps (RD-2). The sheet is streamed, so the output is what takes memory, and it grows with the
+# cells read: about 1.05 KiB per filled cell (its text block, source reference and table slot). Measured at the cap
+# itself (a 60,000 x 12 utility export stopped there): 250,000 cells peak at 267 MiB over the process, 300,000 at
+# 319 MiB, 400,000 at 403 MiB; reading all 1.8M cells of a 150,000 x 12 export would take 1.4 GiB, past the API's
+# 896m and the reader's 768m. 300,000 keeps every workbook that read whole before RD-2 at its size class whole (a
+# 20,000 x 12 export is 240,012 cells; the EPA power-profiler tool 214,914) and one read under about 350 MiB. Past
+# any cap the read stops, the output is ``partial`` with ``read_counts`` and ``skipped_counts``, and the pipeline
+# marks it "Read in part".
+MAX_XLSX_CELLS = 300_000  # filled cells, the whole workbook
+MAX_XLSX_TABLE_SLOTS = 3_000_000  # table cells up to each row's last filled cell (10 per filled cell)
+# openpyxl pads every row to the sheet's declared width, and the table keeps that padding (as before RD-2): one stray
+# cell at XFD1 makes every row 16,384 wide. The padding costs 8 bytes a slot; 20,000,000 is about 160 MiB, which still
+# reads a 1,000-row sheet with a stray cell at XFD1 whole, and stops a sheet declared 16,384 x 1,048,576.
+MAX_XLSX_PADDED_SLOTS = 20_000_000
+MAX_XLSX_TEXT_CHARS = 20_000_000  # characters of cell text, the whole workbook (long notes cells)
+# Counting what a stopped read skipped parses the rest of the workbook; past this many cells parsed (empty ones
+# included: about 30 s) it stops and the rest is reported as not counted (``skipped_counts: null``).
+MAX_COUNTED_CELLS = 10_000_000
+
+
+def mark_partial_read(output: dict, progress: ReadProgress, skipped: dict[str, int] | None) -> None:
+    """Flag an output that a limit stopped: ``partial`` with what was read and what was not (filled cells, rows
+    holding one, sheets holding one); ``skipped_counts`` is None when the rest could not be counted. An output read
+    whole never carries these keys, so it is exactly what it was before RD-2."""
+
+    output["partial"] = True
+    output["read_counts"] = {"sheets": progress.sheets, "rows": progress.rows, "cells": progress.cells}
+    output["skipped_counts"] = skipped
+
 
 def _coerce_cell_value(value: Any) -> str | int | float | bool | None:
     """Coerce a workbook cell value into a JSON/table-safe scalar."""
@@ -66,6 +96,20 @@ def _is_blank(value: Any) -> bool:
     return value is None or (isinstance(value, str) and not value.strip())
 
 
+@dataclass
+class ReadProgress:
+    """How far ``parser_output_from_sheets`` read: the filled cells, rows holding one and sheets holding one that
+    became output, and, when a limit stopped the read, the sheet it stopped in (1-based) with what was read there.
+    Filled out as the read goes; the output itself does not depend on it."""
+
+    cells: int = 0
+    rows: int = 0
+    sheets: int = 0
+    stopped_sheet: int | None = None
+    stopped_sheet_cells: int = 0
+    stopped_sheet_rows: int = 0
+
+
 def parser_output_from_sheets(
     sheets: Iterable[Sheet],
     *,
@@ -77,14 +121,21 @@ def parser_output_from_sheets(
     max_rows_per_sheet: int | None = None,
     max_cells: int | None = None,
     max_table_slots: int | None = None,
+    max_content_slots: int | None = None,
+    max_text_chars: int | None = None,
+    progress: ReadProgress | None = None,
 ) -> dict:
     """Build a workbook's ``parser_output`` from its sheets.
 
     Every non-empty cell becomes a text block ``<parser>-<sheet>-<coordinate>`` with an
     ``excel_cell`` source reference (sheet name and coordinate), and each sheet with
     content becomes one table of its rows. With a limit on sheets, rows per sheet, filled
-    cells or table slots (every cell a table row holds, empty padding included), reading
-    stops there and the output is ``partial``, with a ``workbook_truncated`` warning saying where.
+    cells, table slots (every cell a table row holds, empty padding included), content slots (a
+    row's cells up to its last filled one) or the characters of
+    the cells' text, reading stops there and the output is ``partial``, with a ``workbook_truncated``
+    warning saying where. Rows are taken one at a time from ``sheets``, so only the output is held,
+    never a whole sheet. ``progress``, when given, is filled with what was read and, when a limit that
+    ends the read (sheets, cells, table slots, text) stopped it, the sheet it stopped in.
     """
 
     warnings = list(warnings or [])
@@ -93,16 +144,24 @@ def parser_output_from_sheets(
     tables: list[dict] = []
     cell_counter = 0
     slots_used = 0
+    content_slots_used = 0
+    text_chars = 0
     stopped: list[str] = []
+    progress = progress if progress is not None else ReadProgress()
 
     for sheet_index, (sheet_name, rows) in enumerate(sheets, start=1):
         if max_sheets is not None and sheet_index > max_sheets:
             stopped.append(f"after {max_sheets} sheets")
+            progress.stopped_sheet = sheet_index
             break
         table_rows: list[list[Any]] = []
         sheet_has_content = False
         cell_limit_reached = False
+        text_limit_reached = False
         slot_limit_reached = False
+        content_limit_reached = False
+        sheet_cells_before = cell_counter
+        sheet_rows = 0
 
         for row_index, row in enumerate(rows):
             if max_rows_per_sheet is not None and row_index >= max_rows_per_sheet:
@@ -113,7 +172,14 @@ def parser_output_from_sheets(
                 if slots_used > max_table_slots:
                     slot_limit_reached = True
                     break
+            if max_content_slots is not None:
+                content_slots_used += next(
+                    (len(row) - i for i, (coordinate, _) in enumerate(reversed(row)) if coordinate is not None), 0)
+                if content_slots_used > max_content_slots:
+                    content_limit_reached = True
+                    break
             table_row: list[Any] = []
+            row_cells_before = cell_counter
             for coordinate, value in row:
                 if coordinate is None or _is_blank(value):
                     table_row.append(value)
@@ -121,20 +187,27 @@ def parser_output_from_sheets(
                 if max_cells is not None and cell_counter >= max_cells:
                     cell_limit_reached = True
                     break
+                cell_text = str(value)
+                if max_text_chars is not None:
+                    text_chars += len(cell_text)
+                    if text_chars > max_text_chars:
+                        text_limit_reached = True
+                        break
                 table_row.append(value)
 
                 sheet_has_content = True
                 cell_counter += 1
                 block_id = f"{parser_name}-{sheet_name}-{coordinate}"
                 source_reference_id = f"SRC-{parser_name}-c{cell_counter}"
-                cell_text = str(value)
+                cell_snippet = snippet(cell_text)
                 source_references.append(
                     build_source_reference(
                         source_reference_id,
                         document_id,
                         sheet_name=sheet_name,
                         cell_or_range=coordinate,
-                        text_snippet=snippet(cell_text),
+                        # the same text kept once when the snippet is the whole cell (most cells)
+                        text_snippet=cell_text if cell_snippet == cell_text else cell_snippet,
                         parser_block_ids=[block_id],
                         source_kind="excel_cell",
                     )
@@ -148,8 +221,19 @@ def parser_output_from_sheets(
                 )
 
             table_rows.append(table_row)
-            if cell_limit_reached:
+            if cell_counter > row_cells_before:
+                sheet_rows += 1
+            if cell_limit_reached or text_limit_reached:
                 break
+
+        progress.cells = cell_counter
+        progress.rows += sheet_rows
+        progress.sheets += 1 if sheet_has_content else 0
+        if cell_limit_reached or text_limit_reached or slot_limit_reached or content_limit_reached:
+            progress.stopped_sheet = sheet_index
+        if progress.stopped_sheet == sheet_index:
+            progress.stopped_sheet_cells = cell_counter - sheet_cells_before
+            progress.stopped_sheet_rows = sheet_rows
 
         if sheet_has_content:
             tables.append(
@@ -166,8 +250,14 @@ def parser_output_from_sheets(
         if cell_limit_reached:
             stopped.append(f"after {max_cells} filled cells, in sheet '{sheet_name}'")
             break
+        if text_limit_reached:
+            stopped.append(f"after {max_text_chars} characters of cell text, in sheet '{sheet_name}'")
+            break
         if slot_limit_reached:
-            stopped.append(f"after {max_table_slots} table cells, in sheet '{sheet_name}'")
+            stopped.append(f"after {max_table_slots} table cells (empty padding included), in sheet '{sheet_name}'")
+            break
+        if content_limit_reached:
+            stopped.append(f"after {max_content_slots} table cells, in sheet '{sheet_name}'")
             break
 
     if stopped:
@@ -515,15 +605,88 @@ def read_only_workbook(path: Path) -> Any:
 
 def _openpyxl_sheets(workbook: Any) -> Iterator[Sheet]:
     for worksheet in workbook.worksheets:
-        yield worksheet.title, (_openpyxl_row(row) for row in worksheet.iter_rows())
+        yield worksheet.title, _openpyxl_rows(worksheet)
 
 
-def _openpyxl_row(row: Iterable[Any]) -> list[SheetCell]:
-    cells: list[SheetCell] = []
-    for cell in row:
-        value = _coerce_cell_value(cell.value)
-        cells.append((None if _is_blank(value) else cell.coordinate, value))
-    return cells
+def _openpyxl_rows(worksheet: Any) -> Iterator[list[SheetCell]]:
+    """A worksheet's rows from the top, streamed one at a time (openpyxl's read-only ``iter_rows``), each cell with
+    the coordinate openpyxl gives it: its own ``r`` ("A5") when the file has one, so a row written without a row
+    number still cites the cell where the file puts it. Empty padding cells are openpyxl's one shared empty cell."""
+
+    for row in worksheet.iter_rows():
+        cells: list[SheetCell] = []
+        for cell in row:
+            value = _coerce_cell_value(cell.value)
+            cells.append((None if _is_blank(value) else cell.coordinate, value))
+        yield cells
+
+
+class _NoRowDimensions(dict[str, Any]):
+    """openpyxl's worksheet parser keeps every row's height and style here; counting needs none of them."""
+
+    def __setitem__(self, key: Any, value: Any) -> None:
+        return None
+
+
+class _CountTooLong(RuntimeError):
+    """Counting the rest of a workbook went past ``MAX_COUNTED_CELLS``."""
+
+
+def _filled_in_sheet(workbook: Any, worksheet: Any, parsed: list[int]) -> tuple[int, int]:
+    """(filled cells, rows holding one) in a worksheet, every cell the sheet holds, by openpyxl's own parser.
+    Only counts are kept: no row is padded and nothing is held, whatever the sheet's size or declared width.
+    ``parsed`` is the cells parsed so far across the count (one item); past ``MAX_COUNTED_CELLS`` it stops."""
+
+    from openpyxl.worksheet._reader import WorkSheetParser
+
+    cells = rows = 0
+    with worksheet._get_source() as source:
+        parser = WorkSheetParser(source, worksheet._shared_strings, data_only=workbook.data_only,
+                                 epoch=workbook.epoch, date_formats=workbook._date_formats,
+                                 timedelta_formats=workbook._timedelta_formats)
+        parser.row_dimensions = _NoRowDimensions()
+        # A whole read stops at the declared last row and drops cells past the declared last column (openpyxl's
+        # read-only rows); the count does the same, so it never counts a cell a whole read would not have.
+        max_row, max_column = worksheet.max_row, worksheet.max_column
+        for number, row in parser.parse():
+            if max_row is not None and number > max_row:
+                break
+            parsed[0] += len(row)
+            if parsed[0] > MAX_COUNTED_CELLS:
+                raise _CountTooLong
+            filled = sum(1 for cell in row if not _is_blank(cell["value"])
+                         and (max_column is None or cell["column"] <= max_column))
+            if filled:
+                cells += filled
+                rows += 1
+    return cells, rows
+
+
+def _skipped_counts(workbook: Any, progress: ReadProgress) -> dict[str, int] | None:
+    """What a read that a limit stopped did not read: the filled cells, rows holding one and sheets holding one,
+    from where it stopped to the end of the workbook. None when the rest could not be counted (a damaged part, or
+    more than ``MAX_COUNTED_CELLS`` to parse)."""
+
+    try:
+        worksheets = workbook.worksheets
+        cells = rows = sheets = 0
+        parsed = [0]
+        for index, worksheet in enumerate(worksheets, start=1):
+            if progress.stopped_sheet is None or index < progress.stopped_sheet:
+                continue
+            sheet_cells, sheet_rows = _filled_in_sheet(workbook, worksheet, parsed)
+            if index == progress.stopped_sheet:
+                sheet_cells -= progress.stopped_sheet_cells
+                sheet_rows -= progress.stopped_sheet_rows
+                read_any = progress.stopped_sheet_cells > 0
+            else:
+                read_any = False
+            cells += max(sheet_cells, 0)
+            rows += max(sheet_rows, 0)
+            sheets += 1 if sheet_cells > 0 and not read_any else 0
+        return {"sheets": sheets, "rows": rows, "cells": cells}
+    except Exception:  # noqa: BLE001 - the read itself is done; an uncountable rest is reported as unknown
+        return None
 
 
 class ExcelParser:
@@ -553,13 +716,22 @@ class ExcelParser:
             return self._failed(document_id, processing_run_id, "workbook_load_failed",
                                 f"Could not open workbook: {type(exc).__name__}.")
 
+        progress = ReadProgress()
         try:
-            return parser_output_from_sheets(
+            output = parser_output_from_sheets(
                 _openpyxl_sheets(workbook),
                 parser_name=self.parser_name,
                 document_id=document_id,
                 processing_run_id=processing_run_id,
+                max_cells=MAX_XLSX_CELLS,
+                max_table_slots=MAX_XLSX_PADDED_SLOTS,
+                max_content_slots=MAX_XLSX_TABLE_SLOTS,
+                max_text_chars=MAX_XLSX_TEXT_CHARS,
+                progress=progress,
             )
+            if progress.stopped_sheet is not None:
+                mark_partial_read(output, progress, _skipped_counts(workbook, progress))
+            return output
         finally:
             workbook.close()
 

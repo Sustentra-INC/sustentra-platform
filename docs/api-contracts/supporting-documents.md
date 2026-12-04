@@ -104,6 +104,7 @@ Item `status`: `queued`, `reading`, `done`, `partial` (read, but some pages fail
 ### GET /api/v1/engagements/{engagement_id}/documents  `[live on staging]`
 
 - Who: readers. Response `200`: `{ "engagement_id": "…", "items": [ <document, as above without processing_run> ] }`, all the engagement's documents the caller can see.
+- **`withdrawn` and `set_aside` (additive, DA-5).** Every item also has `withdrawn` (boolean: a reviewer withdrew the document) and `set_aside` (`null`, or why the reviewers' decisions leave the document out of the Evidence tree and its counts: `"withdrawn"`, `"duplicate"` or `"superseded"`). `withdrawn` is `true` exactly when `set_aside` is `"withdrawn"`. A list that counts documents (Dashboard intake) leaves out every item whose `set_aside` is not `null`. The state comes from the same decisions as `set_aside` in `GET .../evidence-tree`, so the two always agree; a decision for a document that is not in the list is ignored. A document a reviewer marked superseded by hand (`superseded_by` on its own decision) is set aside too (`"superseded"`) once DA-8 lands. `GET /documents/{id}` and `GET /evidence/{id}/documents` do not carry the two fields.
 
 ### GET /api/v1/documents/{document_id}  `[live on staging]`
 
@@ -239,6 +240,16 @@ Each document's latest run. The one call the workspace polls while reads are in 
 
 Reads now and answers with the pipeline's result (always inline). Kept for local tools; **prefer `processing-runs`**. Body: `{ "canonical_type_id_override": null, "include_optional": true, "include_deprecated": false, "persist_run": true }`. Errors: `400`, `404 Document not found.`, `409` (still being read), `422` (the document could not be read: sentence for the user), `500`.
 
+A large workbook read in part `[merging: RD-2]`: an `.xlsx` past the reader's caps (300,000 filled cells, 3,000,000 table cells counted up to each row's last filled cell, 20,000,000 slots of the padded table, 20,000,000 characters of cell text) is read up to the cap. Its `parser_output` then has `"status": "partial"` and three additive keys, present only on such a read:
+
+```json
+{ "partial": true,
+  "read_counts": { "sheets": 1, "rows": 25000, "cells": 300000 },
+  "skipped_counts": { "sheets": 0, "rows": 125001, "cells": 1500012 } }
+```
+
+`cells` are filled cells, `rows` the rows holding at least one, `sheets` the sheets holding at least one (`skipped_counts.sheets` counts sheets none of whose cells was read). `skipped_counts` is `null` when the rest could not be counted (a damaged part, or more than 10,000,000 cells to count). The run's `status` is `partial` (never `completed`) and its `warnings` carry the existing "Read in part" note: `"ai_read_in_part: Read in part: 1,500,012 filled cells (125,001 rows) not read because the workbook is too large to read whole."` (without counts, as for an `.xls` past its own caps, the note says where reading stopped: `"ai_read_in_part: Read in part: the rows after row 50,000 of sheet 'Meter reads' not read because the workbook is too large to read whole."`, or "the rest of sheet 'X' and the sheets after it", or "the sheets after the first 100"). The same warning and `partial` status reach `processing-runs` through the stored pipeline run. A workbook under the caps reads exactly as before.
+
 ### GET /api/v1/documents/{document_id}/extraction-result/latest  `[live on staging]`
 
 The values found in the document's latest read.
@@ -356,7 +367,7 @@ What accept-all would do now; writes nothing. Its `would_accept` is the number i
 { "would_accept": 12, "fields": ["candidate::…"], "skipped": [ { "field": "candidate::…", "reason": "flagged" } ], "held": { "flagged": 1 }, "document_id": "document::…" }
 ```
 
-`skipped[].reason`: `already_decided`, `awaiting_evidence`, `flagged`, `ai_reading` (Sustentra's AI reads are never accepted in bulk), `date_missing` (the value's record has no accepted or present service period: left for the user, who can accept it one at a time; `include_flagged` lifts it), `empty`, `not_selected`, `invalid`, `category_locked`. `held`: the number of values left, by reason (`would_accept` excludes them). The POST returns `held` too.
+`skipped[].reason`: `already_decided`, `awaiting_evidence`, `flagged`, `ai_reading` (Sustentra's AI reads are never accepted in bulk), `date_missing` (the value's record has no accepted service period, which includes one only suggested by Sustentra's AI and not yet decided: left for the user, who can accept it one at a time; `include_flagged` lifts it), `empty`, `not_selected`, `invalid`, `category_locked`. `held`: the number of values left, by reason (`would_accept` excludes them). The POST returns `held` too.
 
 - Errors (codes): `404 engagement_not_found`, `404` (sentence `Document not found.`), `409 engagement_archived`, `409 document_set_aside`, `409 reference_document` (a Block 1 document), `409 document_processing` (still being read).
 

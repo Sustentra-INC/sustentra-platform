@@ -17,6 +17,7 @@ from datetime import date, datetime
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -108,6 +109,14 @@ def _check_period(start: date | None, end: date | None) -> None:
         raise ValueError("reporting_period_end must not be before reporting_period_start")
 
 
+PERIOD_REQUIRED_MESSAGE = "A reporting period (start and end date) is required."
+
+
+def _period_required() -> HTTPException:
+    return HTTPException(status_code=422, detail={"code": "reporting_period_required",
+                                                  "message": PERIOD_REQUIRED_MESSAGE})
+
+
 class EngagementCreate(BaseModel):
     name: str = Field(max_length=200)
     client_name: str | None = Field(default=None, max_length=200)
@@ -158,7 +167,9 @@ def _out(row: dict[str, Any]) -> "EngagementResponse":
     """The engagement as the API answers: old settings shapes read as the new ones (BE-1)."""
 
     settings = present_settings(row.get("settings"), row["id"])
-    return EngagementResponse(**{**row, "settings": settings, "enabledCategories": category_lock.enabled_categories(settings),
+    missing = row.get("reporting_period_start") is None or row.get("reporting_period_end") is None
+    open_items = [{"code": "reporting_period_missing", "message": PERIOD_REQUIRED_MESSAGE}] if missing else []
+    return EngagementResponse(**{**row, "settings": settings, "setup_open_items": open_items, "enabledCategories": category_lock.enabled_categories(settings),
                                  "categories": category_lock.categories_view(settings)})
 
 
@@ -182,6 +193,8 @@ class EngagementResponse(BaseModel):
     # BE-14: the emission category lock (null = every category enabled) and the derived list the page draws
     enabledCategories: list[str] | None = None
     categories: list[dict[str, Any]] = Field(default_factory=list)
+    # BE-15a: what Setup still needs ("reporting_period_missing" while either date is empty)
+    setup_open_items: list[dict[str, str]] = Field(default_factory=list)
     created_by: uuid.UUID | None
     created_at: datetime
     updated_at: datetime
@@ -191,11 +204,28 @@ class EngagementListResponse(BaseModel):
     items: list[EngagementResponse]
 
 
+class SetupEntryHTTPException(HTTPException):
+    """A 422 whose ``detail`` is the code, with the list entry it is about beside it (DA-9): the body is
+    ``{"detail": code, "entry": {"list", "index", "id"}}`` (see ``setup_entry_error_handler``)."""
+
+    def __init__(self, code: str, entry: dict[str, Any]) -> None:
+        super().__init__(status_code=422, detail=code)
+        self.entry = entry
+
+
+async def setup_entry_error_handler(request: Request, exc: Exception) -> JSONResponse:
+    assert isinstance(exc, SetupEntryHTTPException)
+    return JSONResponse(status_code=422, content={"detail": exc.detail, "entry": exc.entry},
+                        headers=getattr(exc, "headers", None))
+
+
 async def _prepare_settings(db: AsyncSession, settings: dict[str, Any], org_id: Any,
                             stored: dict[str, Any] | None = None, engagement_id: Any = "") -> dict[str, Any]:
     try:
         out = await prepare_setup_settings(db, settings, org_id, stored, engagement_id)
     except SetupSettingsError as exc:
+        if exc.entry is not None:
+            raise SetupEntryHTTPException(exc.code, exc.entry) from exc
         raise HTTPException(status_code=422, detail=exc.code) from exc
     # The 64 KB cap is checked on what will be stored (ids, mirrors and flags included).
     if len(json.dumps({k: v for k, v in out.items() if k not in ACTION_OWNED_SETTINGS})) > MAX_SETTINGS_BYTES:
@@ -383,6 +413,11 @@ async def update_engagement(
                 changes["settings"][kept_key] = kept
     start = changes.get("reporting_period_start", current["reporting_period_start"])
     end = changes.get("reporting_period_end", current["reporting_period_end"])
+    # BE-15a: legacy-tolerant, as BE-1. An old engagement with no period stays editable (an unchanged null passes);
+    # only clearing a period that is set is refused.
+    for field in ("reporting_period_start", "reporting_period_end"):
+        if field in changes and changes[field] is None and current[field] is not None:
+            raise _period_required()
     try:
         _check_period(start, end)
     except ValueError as exc:

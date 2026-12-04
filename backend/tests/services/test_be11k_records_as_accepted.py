@@ -481,3 +481,5 @@ def test_a_line_that_fails_to_build_leaves_its_category_incomplete(monkeypatch: 
     total = next(c for c in result["comparisons"] if c["key"] == "stationary_combustion_total")
     assert total["inputs_incomplete"] is True and total["status"] != "within_tolerance"
     assert next(c for c in result["comparisons"] if c["key"] == "scope1_total")["inputs_incomplete"] is True
+    stationary = result["rollup"]["categories"]["stationary_combustion"]  # with every share at 100, too
+    assert stationary["open_items"] >= 1 and stationary["status"] != "calculated"

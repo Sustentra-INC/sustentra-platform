@@ -321,6 +321,9 @@ class PipelineOrchestrationService:
                     "pages_unread: " + pages_unread_message(unread_pages)
                 )
             parser_codes = {w.get("code") for w in parser_output.get("warnings") or [] if isinstance(w, dict)}
+            workbook_cut = dp.workbook_read_in_part(parser_output)
+            if workbook_cut:  # a workbook past the parser's size limit: never shown as read whole
+                warnings.append(workbook_cut)
             if SCAN_CAP_REACHED in parser_codes:
                 warnings.append(f"{SCAN_CAP_REACHED}: {SCAN_LIMIT_SENTENCE}")
             if SCAN_UNCHECKED in parser_codes:
