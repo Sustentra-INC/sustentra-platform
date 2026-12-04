@@ -159,6 +159,7 @@ class ElectricityExtractor(StationaryCombustionExtractor):
     RUN_LOG_WITHOUT_FUEL = False  # a run log with no fuel named is stationary fuel use only
     TWO_COLUMN_USAGE = False  # "Month | kWh" stays unread here: Scope 2 reads tables of three or more columns
     HEADLINE_QUANTITY = False  # only the natural gas reader reads a number in large type over a unit
+    PERIOD_ROWS = False  # quarters and months listed one per row are read only for stationary fuel
     INLINE_TOTAL_QUANTITY = False  # ... or "TOTAL 1,273.1 THERMS" inside a line of a statement
     FUEL_LABEL_GROUPS = ENERGY_TYPE_LABELS
     QUANTITY_LABEL_GROUPS = QUANTITY_LABELS
@@ -415,6 +416,8 @@ class ElectricityExtractor(StationaryCombustionExtractor):
                 for candidate in record_candidates:
                     candidate["display_label"] = f"{candidate['display_label']} ({label})"
                     candidate["source_reference"]["record_key"] = record_key
+                    if record.hint_kind:  # what the id in the key is: a meter, or not
+                        candidate["source_reference"]["record_id_kind"] = record.hint_kind
             candidates.extend(record_candidates)
         return ExtractionOutcome(candidates=candidates, records=len(records))
 

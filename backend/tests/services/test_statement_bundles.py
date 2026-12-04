@@ -677,14 +677,14 @@ def test_a_month_printed_twice_inside_one_bundle_is_flagged_as_a_possible_duplic
 
 def test_two_meters_on_one_bill_with_the_same_reading_are_not_a_repeated_statement() -> None:
     """Meter A and meter B share the bill's account and period and both read 50 MWh: two meters, not a repeat.
-    The overlap check still sees them, as it did before."""
+    Nor are they an overlap: different meters on one bill are separate usage (they were flagged before)."""
 
     store = RecalcStore()
     reading = _electric("2025-01-16", "2025-02-15", 50.0)
     store.add("ONE-BILL", [dict(reading), dict(reading)], pages=[3, 3], meters=["A-111", "B-222"])
     findings = recalculate(store)["quality_checks"]
     assert not [c for c in findings if c["check"] == "Q-003"]
-    assert [c["trigger"] for c in findings if c["check"] == "Q-004"] == ["overlapping_period"]
+    assert not [c for c in findings if c["check"] == "Q-004"]
 
 
 def test_two_meters_with_the_same_reading_and_no_account_are_not_flagged_as_a_repeat() -> None:
