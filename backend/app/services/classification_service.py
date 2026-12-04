@@ -46,6 +46,10 @@ STATIONARY_SUPPLY_RE = re.compile(
 MOBILE_USE_RE = re.compile(
     r"\bfuel ?cards?\b|\bodometer\b|\bmpg\b|\blicense plate\b|\bforklifts?\b|\bdriver\b|\bpump\b|\bvin\b")
 FUEL_WORD_RE = re.compile(r"\bpropane\b|\blpg\b")
+# Any other fuel named: a document that lists several fuels (a register, a template, a workbook) is not a propane record.
+OTHER_FUEL_RE = re.compile(
+    r"\bdiesel\b|\bnatural gas\b|\bfuel oil\b|\bheating oil\b|\bgasoline\b|\bpetrol\b|\bkerosene\b|\bcoal\b|"
+    r"\bbiogas\b|\bbiomass\b|\bcng\b|\blng\b|\bethanol\b|\bbiodiesel\b|\bresidual\b|\bwood\b|\bcoke\b")
 CUE_BONUS = 0.3
 # A company's own GHG inventory summary: a title that names it, Scope 1 and Scope 2 totals, a tonnes-CO2e unit
 # (with or without the subscript) and a reporting year. Together they are a summary document (Block 1), whatever
@@ -333,8 +337,7 @@ class ClassificationService:
             target["matched_signals"]["key_phrases"].append(label)
             target["confidence"] = round(min(target["confidence"] + CUE_BONUS, 1.0), 4)
             if type_id == STATIONARY_TYPE and stationary_site_use:
-                # Equipment or deliveries with no vehicle is a decision, not a hint: it must clear the threshold.
-                target["confidence"] = round(max(target["confidence"], target["threshold"] + 0.05), 4)
+                target["confidence"] = round(min(target["confidence"] + CUE_BONUS, 1.0), 4)  # a second bonus
             target["reason"] = self._build_reason(target["matched_signals"])
             target["review_required"] = target["confidence"] < target["threshold"]
 
@@ -362,6 +365,8 @@ class ClassificationService:
         a site, with no vehicle, fuel-card, odometer or distance in the text."""
 
         if not (FUEL_WORD_RE.search(search_text) and FUEL_VOLUME_RE.search(search_text)):
+            return False
+        if OTHER_FUEL_RE.search(search_text):
             return False
         if MOBILE_USE_RE.search(search_text) or VEHICLE_RE.search(search_text) or DISTANCE_RE.search(search_text):
             return False

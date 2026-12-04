@@ -96,3 +96,66 @@ def test_a_year_after_the_quarter_is_not_a_quantity() -> None:
 
     cell = Cell(text="Q1 2023 report", page=1, box=None, block_id="b", source_reference_id=None, confidence=None, order=0)
     assert StationaryCombustionExtractor()._period_rows([Row([cell], 1)])[0] == []
+
+
+# --- review fixes: period rows are only the stationary fuel reader's, and only without a quantity of its own ---------
+def _csv_lines(tmp_path: Path, lines: list[str], name: str = "doc.csv") -> Path:
+    path = tmp_path / name
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+
+def test_an_electricity_bill_with_a_usage_history_is_one_record(tmp_path: Path) -> None:
+    lines = ["Account Number,3301", "Total Usage,1240 kWh", "Usage History,", "Month,kWh",
+             *[f"{m},{1000 + 20 * i}" for i, m in enumerate(MONTHS)]]
+    for override in ("CT-S2-ELEC",):
+        output = _run(_csv_lines(tmp_path, lines), override)
+        quantities = [i for i in output["extraction_result"]["items"] if i["field_name"] == "activity_quantity"]
+        assert len(quantities) == 1, override
+        assert quantities[0]["raw_value"] in ("1,240", "1240", "1240.0"), override
+
+
+def test_a_gas_bill_with_a_therms_history_is_one_record(tmp_path: Path) -> None:
+    lines = ["Fuel Type,Natural Gas", "Total Usage,1240 therms", "12-Month Usage History,", "Month,Therms",
+             *[f"{m},{90 + i}" for i, m in enumerate(MONTHS)]]
+    output = _run(_csv_lines(tmp_path, lines), "CT-S1-FUELQTY")
+    quantities = [i for i in output["extraction_result"]["items"] if i["field_name"] == "activity_quantity"]
+    assert len(quantities) == 1 and quantities[0]["raw_value"] in ("1,240", "1240", "1240.0")
+    # history alone, with no quantity of its own, is still not read as the bill's usage
+    lines = ["Fuel Type,Natural Gas", "Usage History,", "Month,Therms", *[f"{m},{90 + i}" for i, m in enumerate(MONTHS)]]
+    output = _run(_csv_lines(tmp_path, lines, "history_only.csv"), "CT-S1-FUELQTY")
+    assert all(i["raw_value"] is None for i in output["extraction_result"]["items"] if i["field_name"] == "activity_quantity")
+
+
+def test_a_diesel_fleet_summary_is_not_split_into_period_records(tmp_path: Path) -> None:
+    lines = ["Fleet Fuel Summary 2024,", "Vehicle,Gallons", "Month,Gallons", "Jan,310", "Feb,295", "Mar,330"]
+    output = _run(_csv_lines(tmp_path, lines), "CT-S1-MOBFUEL")
+    quantities = [i for i in output["extraction_result"]["items"] if i["field_name"] == "activity_quantity"]
+    assert len(quantities) <= 1
+
+
+def test_quarter_subtotals_between_months_are_not_counted_twice(tmp_path: Path) -> None:
+    lines = ["Reporting Year,2023", "Fuel Type,Propane (LPG)", "Month,Gallons", "Jan,1000", "Feb,900", "Mar,800", "Q1,2700",
+             "Apr,700", "May,600", "Jun,500", "Q2,1800"]
+    output = _run(_csv_lines(tmp_path, lines), "CT-S1-FUELQTY")
+    values = [r["activity_quantity"]["normalized_value"] for r in _records(output).values()]
+    assert values == [1000, 900, 800, 700, 600, 500] and sum(values) == 4500
+    assert not output["extraction_result"].get("notes")
+
+
+def test_a_month_with_a_blank_value_is_listed_as_not_read(tmp_path: Path) -> None:
+    lines = ["Reporting Year,2023", "Fuel Type,Propane (LPG)", "Month,Gallons", "Jan,1000", "Feb,", "Mar,800"]
+    output = _run(_csv_lines(tmp_path, lines), "CT-S1-FUELQTY")
+    assert sorted(r["activity_quantity"]["normalized_value"] for r in _records(output).values()) == [800, 1000]
+    assert "1 of 3 period rows" in " ".join(output["extraction_result"]["notes"]) and "Feb" in " ".join(output["extraction_result"]["notes"])
+
+
+def test_the_results_template_is_classified_as_on_staging() -> None:
+    """A template or register that lists several fuels, deliveries and a dryer is not a propane record."""
+
+    path = REPO / "s1-test-suite" / "evaluation" / "pipeline_results_template.csv"
+    run = _run(path)["pipeline_run"]
+    assert run["canonical_type_id"] is None and run["halt_reason"]["code"] == "unsupported_document"  # staging's result

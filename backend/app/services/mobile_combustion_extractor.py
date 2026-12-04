@@ -272,6 +272,7 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
     # are kept per transaction and feed no number. False reads the station as the merchant and the card as the account.
     CARD_STATEMENT_AS_ISSUER = True
     HEADLINE_QUANTITY = False  # only the natural gas reader reads a number in large type over a unit
+    PERIOD_ROWS = False  # quarters and months listed one per row are read only for stationary fuel
     INLINE_TOTAL_QUANTITY = False  # ... or "TOTAL 1,273.1 THERMS" inside a line of a statement
     FUEL_LABEL_GROUPS = FUEL_LABELS
     QUANTITY_LABEL_GROUPS = QUANTITY_LABELS
