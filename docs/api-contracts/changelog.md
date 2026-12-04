@@ -1,13 +1,18 @@
 # Changelog
 
-## Data quality: two meters on one bill, and wording for records nobody accepted
+## Data quality: two meters on one bill, and wording for records the totals do not count
 
 No route is new or renamed, and no migration. Totals never change (the checks are signals only); what changes is which findings appear and what they say.
 
-- **Changed: Q-004 on one document.** Before: two records of the same document covering the same days raised `overlapping_period` (warning) even when they were read under two different meter ids (a multi-meter bill), and the open item `possible_double_count` kept the category from showing as complete until a user resolved it as separate meters. After: two records of one document that both name a meter, and the meters differ (compared trimmed, ignoring case), raise nothing. A repeated line on the same meter, or a line with no meter id beside a metered one, is flagged as before.
-- **Changed: Q-005 and N-003 wording.** Before: `outside_period_counted`, `cross_year_counted_in_full` and `date_missing` always said the bill "is counted in full because it was accepted", also for a record nobody accepted (not in the total). After: the wording follows the record. Accepted (or edited) quantity: unchanged text. Not accepted: "It is not accepted or counted yet; if accepted it would be counted in full." (N-003: "...and it is not accepted or counted yet; if accepted it would be counted in full"). Q-004 overlap messages say "would be counted twice if both were accepted" when either record is not accepted.
-- **New: `detail.counted`** on `Q-005` (existing field) and `N-003` (new there): `in_full` when the record's quantity is accepted or edited, `not_accepted` otherwise. Additive; read it instead of parsing the message.
-- **Workpaper export, Warnings sheet:** the message is the API's, so it follows the above. The Check column for `outside_period_counted` / `cross_year_counted_in_full` reads "(not accepted, not counted)" when `detail.counted` is `not_accepted`; unchanged otherwise.
+- **Changed: Q-004 on one document.** Before: two records of the same document covering the same days raised `overlapping_period` (warning) even when they were read under two different meter ids (a multi-meter bill), and the open item `possible_double_count` kept the category from showing as complete until a user resolved it as separate meters. After: two records of one document are skipped only when BOTH ids were read from a **meter column** and the two meters differ. Ids are compared like account numbers (`PR-A1173`, `PRA1173` and `PR A1173` are one meter). An invoice, ticket, tank or delivery number, a line with no id, and an id whose kind is unknown (data read before this change) never tell two lines apart, so those pairs are flagged as before. The Q-003 "same statement printed twice" and undated-duplicate checks compare meters the same way.
+- **New: `record_id_kind`** in a candidate's `source_reference` (`meter` when the record's id came from a meter column, `other` for an invoice, ticket or tank id), beside `record_key`. Additive; absent on data read earlier.
+- **Changed: Q-005 and N-003 wording and `detail.counted`.** Before: `outside_period_counted`, `cross_year_counted_in_full` and `date_missing` always said the bill "is counted in full because it was accepted", also for a record that is not in any total. After, `detail.counted` (Q-005 as before, N-003 new) has four values and the message follows it:
+  - `in_full`: the record contributed to a total. Wording unchanged.
+  - `not_counted`: accepted, but in no total. "It is accepted but not counted: <reason>." with `detail.not_counted_reason` `off_line` ("it is not on a calculation line"), `held` ("it is held until a reviewer decides"), `no_figure` ("its calculation line has no figure") or `other`.
+  - `not_accepted`: "It is not accepted, so it is not counted; once accepted and on a line it would be counted in full."
+  - `rejected`: (rejected or needs-more-evidence) "It is rejected, so it is not counted."
+  The Q-004 overlap messages say "would be counted twice once both are counted" unless both records are `in_full`. Totals are not touched: "counted" is read from the records the categories actually used.
+- **Workpaper export, Warnings sheet:** the message is the API's. The Check column for `outside_period_counted` / `cross_year_counted_in_full` reads "(counted)" or "(counted in full)" for `in_full` and "(not accepted, not counted)", "(accepted, not counted)" or "(rejected, not counted)" otherwise.
 
 ## Examination notes move to Notes (migration 0054)
 

@@ -554,6 +554,7 @@ class UsageRecord:
     extra: dict[str, Located] = field(default_factory=dict)  # subclass EXTRA_COLUMNS values
     energy: str | None = None  # thermal bills: the energy type told from this line (steam / hot_water / chilled_water)
     quantity_header: str | None = None  # table lines: the header of the quantity's own column (not the whole header row)
+    hint_kind: str | None = None  # "meter" when ``hint`` came from a meter column, "other" for an invoice, ticket or tank id
     total_check: str | None = None  # a statement of account whose total differs from its invoices': kept, and flagged
 
 
@@ -1470,6 +1471,8 @@ class StationaryCombustionExtractor:
                     candidate["display_label"] = f"{candidate['display_label']} ({label})"
                     # Downstream (approved evidence, methodology values) groups by source_reference.record_key.
                     candidate["source_reference"]["record_key"] = record_key
+                    if record is not None and record.hint_kind:  # what the id in the key is: a meter, or not
+                        candidate["source_reference"]["record_id_kind"] = record.hint_kind
             candidates.extend(record_candidates)
         return candidates
 
@@ -2648,6 +2651,8 @@ class StationaryCombustionExtractor:
                 unit_raw=unit_raw,
                 unit_located=unit_located,
                 hint=hint_cell.text if hint_cell is not None else None,
+                hint_kind=(None if hint_cell is None else "meter"
+                           if _norm(header_cells[columns["id"]].text).strip(" :#").startswith("meter") else "other"),
                 fuel=fuel,
                 # A row with fewer cells than the header, placed by order only, may have shifted: its quantity
                 # column is then not certain, so the whole header row judges it (as before).

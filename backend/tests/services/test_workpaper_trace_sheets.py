@@ -446,11 +446,15 @@ def test_an_entity_saved_before_included_had_its_own_key_still_shows_what_it_hel
     assert "Acme West" in answer and "Operational control (as quoted): Yes" in answer and "Included" not in answer
 
 
-def test_warnings_names_a_not_accepted_bill_as_not_counted() -> None:
-    outside = _finding(trigger="outside_period_counted", check="Q-005", severity="warning",
-                       message="old.pdf is not accepted or counted yet; if accepted it would be counted in full.",
-                       detail={"counted": "not_accepted"})
-    counted = _finding(trigger="outside_period_counted", check="Q-005", detail={"counted": "in_full"})
-    rows = _rows(_book(recalculation={"quality_checks": [outside, counted]}), "Warnings", header_row=2)
-    assert rows[0]["Check"] == "Bill is outside the reporting period (not accepted, not counted)"
-    assert rows[1]["Check"] == "Bill is outside the reporting period (counted)"
+def test_warnings_names_a_record_the_totals_do_not_count_as_not_counted() -> None:
+    def outside(state: str) -> dict[str, Any]:
+        return _finding(trigger="outside_period_counted", check="Q-005", severity="warning",
+                        message="old.pdf ...", detail={"counted": state})
+
+    states = ["not_accepted", "not_counted", "rejected", "in_full"]
+    rows = _rows(_book(recalculation={"quality_checks": [outside(s) for s in states]}), "Warnings", header_row=2)
+    assert [r["Check"] for r in rows] == [
+        "Bill is outside the reporting period (not accepted, not counted)",
+        "Bill is outside the reporting period (accepted, not counted)",
+        "Bill is outside the reporting period (rejected, not counted)",
+        "Bill is outside the reporting period (counted)"]

@@ -78,7 +78,11 @@ class EvidenceRecord:
     record_key: str = ""  # "<document id>:<record index>", as the Evidence schedule keys the record; "" = by label
     rejected: bool = False  # the reviewer rejected this record's quantity: it counts nowhere
     date_missing: bool = False  # ``ReviewedRecord.date_missing``: no accepted service period (the one definition)
-    accepted: bool = True  # the reviewer accepted (or edited) this record's quantity; False: read, not yet counted
+    meter_kind: str | None = None  # "meter": ``meter`` was read from a meter column; "other": an invoice, ticket or tank id
+    # What the totals do with this record: "in_full" (it contributed to one), "not_counted" (accepted, but not on a
+    # line / held / its line has no figure: ``not_counted_reason``), "not_accepted", "rejected".
+    count_state: str = "in_full"
+    not_counted_reason: str | None = None  # "off_line" | "held" | "no_figure" | "other"
 
 
 def _key(record: EvidenceRecord) -> str:
@@ -199,7 +203,7 @@ def _repeat_in_file(first: EvidenceRecord, other: EvidenceRecord) -> bool:
     if not first.account or not same_number(first.account, other.account):
         return False
     if first.meter and other.meter:
-        return first.meter == other.meter
+        return same_number(first.meter, other.meter) or first.meter.strip().lower() == other.meter.strip().lower()
     return first.page is not None and other.page is not None and first.page != other.page
 
 
@@ -359,19 +363,21 @@ def _later_candidates(spans: list[tuple[EvidenceRecord, tuple[date, date]]]
 
 
 def _twice(a: EvidenceRecord, b: EvidenceRecord, counted: str) -> str:
-    """``counted`` as is when both records are accepted; otherwise what would happen once they are."""
+    """``counted`` as is when both records are counted; otherwise what would happen once they are."""
 
-    if a.accepted and b.accepted:
+    if a.count_state == "in_full" and b.count_state == "in_full":
         return counted
-    return "would be counted twice if both were accepted" if counted.startswith("are") else \
-        "may be counted twice once both are accepted"
+    return ("would be counted twice once both are counted" if counted.startswith("are")
+            else "may be counted twice once both are counted")
 
 
 def _different_meters(a: EvidenceRecord, b: EvidenceRecord) -> bool:
-    """Both records name a meter, and the two differ: separate usage on one bill, never a repeat. A record with no
-    meter id is not told apart this way, so a repeated line is still flagged."""
+    """Both ids were read from a meter column and name different meters (compared like account numbers: ``PR-A1173``
+    and ``PRA1173`` are one meter): separate usage on one bill, never a repeat. An invoice, ticket or tank id, or a
+    line with no id, does not tell two lines apart this way, so those are still flagged."""
 
-    return bool(a.meter and b.meter and a.meter.strip().lower() != b.meter.strip().lower())
+    return bool(a.meter and b.meter and a.meter_kind == "meter" and b.meter_kind == "meter"
+                and not same_number(a.meter, b.meter))
 
 
 def _overlaps(groups: dict[tuple[str, str, str | None], list[EvidenceRecord]],
@@ -419,7 +425,8 @@ def _told_apart(a: EvidenceRecord, b: EvidenceRecord) -> bool:
         if not (a.account and b.account and same_number(a.account, b.account)):
             return True
     if a.meter or b.meter:
-        if not (a.meter and b.meter and a.meter.strip().lower() == b.meter.strip().lower()):
+        if not (a.meter and b.meter and (same_number(a.meter, b.meter)
+                                         or a.meter.strip().lower() == b.meter.strip().lower())):
             return True
     if a.bill_ids or b.bill_ids:
         return not (set(a.bill_ids) & set(b.bill_ids))
@@ -547,17 +554,46 @@ def open_items(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
 # =========================================================================================
 # Q-005 cross-year, N-003 missing service period
 # =========================================================================================
+_NOT_COUNTED_WHY = {
+    "off_line": "it is not on a calculation line",
+    "held": "it is held until a reviewer decides",
+    "no_figure": "its calculation line has no figure",
+}
+
+
+def _counting(record: EvidenceRecord) -> str:
+    """One sentence on what the totals do with this record."""
+
+    if record.count_state == "in_full":
+        return "It is counted in full because it was accepted."
+    if record.count_state == "rejected":
+        return "It is rejected, so it is not counted."
+    if record.count_state == "not_counted":
+        why = _NOT_COUNTED_WHY.get(record.not_counted_reason or "", "it is in no total")
+        return f"It is accepted but not counted: {why}."
+    return "It is not accepted, so it is not counted; once accepted and on a line it would be counted in full."
+
+
+def _counted_detail(record: EvidenceRecord) -> dict[str, Any]:
+    out: dict[str, Any] = {"counted": record.count_state}
+    if record.count_state == "not_counted":
+        out["not_counted_reason"] = record.not_counted_reason or "other"
+    return out
+
+
 def _cutoff(records: list[EvidenceRecord], period: tuple[date, date] | None) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for record in records:
         if not record.periodic:
             continue
+        counting = _counting(record)
+        detail = _counted_detail(record)
         if record.date_missing or (record.start is None and record.end is None):
-            counted = ("so it is counted in full" if record.accepted
-                       else "and it is not accepted or counted yet; if accepted it would be counted in full")
-            message = f"{record.label}: the bill has no accepted service period, {counted}. Check the dates it covers."
-            out.append(_finding("N-003", "date_missing", "review", [record], message,
-                                counted="in_full" if record.accepted else "not_accepted"))
+            tail = "so it is counted in full" if record.count_state == "in_full" else None
+            message = (f"{record.label}: the bill has no accepted service period, {tail}. Check the dates it covers."
+                       if tail else
+                       f"{record.label}: the bill has no accepted service period. {counting} Check the dates it covers.")
+            out.append(_finding("N-003", "date_missing", "review", [record], message, **detail))
             continue
         span = _span(record)
         if period is None or span is None:
@@ -565,26 +601,23 @@ def _cutoff(records: list[EvidenceRecord], period: tuple[date, date] | None) -> 
         crosses = span[0] < period[0] <= span[1] or span[0] <= period[1] < span[1]
         days = (span[1] - span[0]).days + 1
         inside = _overlap_days(span, period)
-        counted = "in_full" if record.accepted else "not_accepted"
         if inside == 0:
-            counted_text = ("It is counted in full because it was accepted." if record.accepted else
-                            "It is not accepted or counted yet; if accepted it would be counted in full.")
             message = (f"{record.label} runs {span[0].isoformat()} to {span[1].isoformat()}, outside the reporting "
-                       f"period ({period[0].isoformat()} to {period[1].isoformat()}). {counted_text} "
+                       f"period ({period[0].isoformat()} to {period[1].isoformat()}). {counting} "
                        "Check that this bill belongs to this engagement.")
             out.append(_finding("Q-005", "outside_period_counted", "warning", [record], message,
-                                days_inside=0, days_total=days, counted=counted))
+                                days_inside=0, days_total=days, **detail))
             continue
         if not crosses:
             continue
         share = round(100 * inside / days, 1)
+        how = ("The accepted amount is counted in full, not split by days." if record.count_state == "in_full"
+               else counting)
         message = (f"{record.label} runs {span[0].isoformat()} to {span[1].isoformat()} ({days} days); "
-                   f"{inside} days ({share}%) fall in the reporting period. "
-                   + ("The accepted amount is counted in full, not split by days." if record.accepted else
-                      "It is not accepted or counted yet; if accepted, the amount would be counted in full, not split "
-                      "by days.") + " Confirm that is right for this bill.")
+                   f"{inside} days ({share}%) fall in the reporting period. {how} "
+                   "Confirm that is right for this bill.")
         out.append(_finding("Q-005", "cross_year_counted_in_full", "info", [record], message,
-                            days_inside=inside, days_total=days, share_percent=share, counted=counted))
+                            days_inside=inside, days_total=days, share_percent=share, **detail))
     return out
 
 
