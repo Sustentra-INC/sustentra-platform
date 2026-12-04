@@ -145,22 +145,27 @@ INDEX_MESSAGE = (
     "This reads as an index, table of contents or cover sheet that lists other documents, not a bill, a log or a "
     "record, so no values are read from it and it is not used as evidence. If it is one of those, set the document type."
 )
-# A heading that names a listing of documents: "Evidence Pack Index and OCR Routing Map", "Table of Contents",
-# "Document Register", "Cover Sheet". Only the first lines count, and a bare "index" (a gas price index in a bill's
-# terms) is not one: it must be a title, with the table below.
+# A heading that names a listing of documents: a line that STARTS with "Evidence Pack Index", "Table of Contents",
+# "Document Register", "Cover Sheet" ... A bare "index" is not one ("OPIS Rack Price Index applied", "Index Rate Gas Bill"),
+# and a title that merely ends with the word ("Refrigerant Log Document Index") is not a heading of this kind.
 _INDEX_TITLE = re.compile(
-    r"\b(?:(?:evidence\s+(?:pack|package|binder)\s+)?index|table\s+of\s+contents|document\s+(?:register|list|index|log)|"
-    r"cover\s+(?:sheet|page)|routing\s+map|packing\s+list|transmittal)\b", re.I)
+    r"^\W*(?:(?:evidence|document|file)\s+(?:pack|package|binder)\s+index|document\s+(?:register|list|index|log)|"
+    r"table\s+of\s+contents|cover\s+(?:sheet|page)|routing\s+map|packing\s+list|transmittal)\b", re.I)
 # A listed document's own id: letters and digits in three or more dash-joined parts ("EV-NG-2023-001", "DOC-0042-A").
 _LISTED_DOCUMENT_ID = re.compile(r"^[A-Z][A-Z0-9]+(?:-[A-Z0-9]+){2,}$")
 _MIN_LISTED_DOCUMENTS = 5
+# An index names bills and logs without stating a value. Any quantity with a unit or an amount anywhere in the document
+# means it states values (a fuel card with ticket ids, a gas bill with meter rows, a pack whose bills follow the list):
+# it is read as before, never set aside.
+_STATES_A_VALUE = re.compile(rf"\d[\d,.]*\s*{_UNITS}\b|\$\s?\d|\bamount\s+due\b", re.I)
 
 
 def looks_like_an_index(parser_output: dict[str, Any]) -> bool:
-    """Whether the document is an index or cover sheet: a title that names a listing of documents, and at least five
-    rows that each begin with another document's id. Such a list names bills and logs (their types, periods and
-    fields) without stating any of their values, so it is never read as one. A bill or log has no such rows, even
-    when its text says "index"."""
+    """Whether the document is an index or cover sheet: a heading (a line that starts with it) that names a listing of
+    documents, at least five rows that each begin with another document's id, and no quantity with a unit and no
+    amount anywhere. Such a list names bills and logs (their types, periods and fields) without stating any of
+    their values, so it is never read as one. A bill or log, a log whose title ends in "Document Index", and a pack
+    whose real bills follow the listing all state values and are read as before."""
 
     lines: list[str] = []
     for block in parser_output.get("text_blocks") or []:
@@ -172,6 +177,8 @@ def looks_like_an_index(parser_output: dict[str, Any]) -> bool:
                 lines.extend(line.strip() for line in str(page.get("text") or "").splitlines())
     lines = [line for line in lines if line]
     if not any(_INDEX_TITLE.search(line) for line in lines[:8]):
+        return False
+    if any(_STATES_A_VALUE.search(line) for line in lines):
         return False
     first_cells = [re.split(r"\t|\s{2,}", line)[0].strip() for line in lines]
     for table in parser_output.get("tables") or []:

@@ -66,3 +66,38 @@ def test_the_shape_needs_the_title_and_five_listed_documents() -> None:
     assert looks_like_an_index(_output("Evidence Pack Index\n" + few)) is False  # four rows is not an index
     # a bill titled with the word, but with no list of documents
     assert looks_like_an_index(_output("Index Rate Natural Gas Bill\nUsage: 1,240 therms\nAmount Due: $12.00")) is False
+
+
+# --- review fixes: real evidence that happens to look like a listing is never set aside ------------------------------
+PACK_DOCX = REPO / "s1-test-suite" / "s1-test-suite-converted-inputs" / "source_docx" / "Evidence_Pack_Generated_Review_Pack_Nora.docx"
+
+
+def test_a_fuel_card_statement_with_ticket_ids_and_a_price_index_is_not_an_index() -> None:
+    rows = "\n".join(f"TX-2024-000{n}\t03/0{n}/2024\tUnleaded\t{10 + n}.5 gal\t$4{n}.20" for n in range(1, 7))
+    text = "OPIS Rack Price Index applied\nFleet Fuel Card Statement\nCard\tDate\tProduct\tQty\tAmount\n" + rows
+    assert looks_like_an_index(_output(text)) is False
+    # even with the index first: the rows state gallons and amounts
+    assert looks_like_an_index(_output("Document Index\n" + rows)) is False
+
+
+def test_a_gas_bill_that_starts_with_a_table_of_contents_and_lists_meters_is_not_an_index() -> None:
+    rows = "\n".join(f"MTR-RG-00{n}\tRegulator {n}\t{100 * n} therms\t01/2024" for n in range(1, 7))
+    assert looks_like_an_index(_output("Table of Contents\nGas Statement\n" + rows)) is False
+    # the same rows with no quantity are a listing; the heading is what makes it one
+    plain = "\n".join(f"MTR-RG-00{n}\tRegulator {n}\tNorth yard" for n in range(1, 7))
+    assert looks_like_an_index(_output("Table of Contents\n" + plain)) is True
+    assert looks_like_an_index(_output("Regulator Station Notes\n" + plain)) is False
+
+
+def test_a_refrigerant_log_titled_document_index_at_the_end_is_not_an_index() -> None:
+    rows = "\n".join(f"RF-2024-00{n}\tR-410A\t{n}.5 lbs\tAdded" for n in range(1, 7))
+    assert looks_like_an_index(_output("Refrigerant Service Log Document Index\n" + rows)) is False
+    assert looks_like_an_index(_output("Refrigerant Service Log Document Index\n" + "\n".join(
+        f"RF-2024-00{n}\tR-410A\tAdded" for n in range(1, 7)))) is False  # not a heading that starts the line
+
+
+def test_a_pack_whose_bills_follow_the_index_is_read_as_before() -> None:
+    output = _run(PACK_DOCX)
+    run = output["pipeline_run"]
+    assert run["halt_reason"] is None or run["halt_reason"]["message"] != INDEX_MESSAGE
+    assert output["extraction_result"]["items"], "the pack's quantities must not be dropped"
