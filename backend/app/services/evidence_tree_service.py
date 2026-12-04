@@ -88,6 +88,9 @@ class DocState:
     facility_ids: list[str | None] = field(default_factory=list)  # the Setup facility of each record
     # why a record's account or meter number could not place it ("Account 4417-2290-31 is listed on two facilities")
     facility_notes: list[str | None] = field(default_factory=list)
+    # how each record's Setup facility was found, and for an ambiguous number the facilities it points at
+    facility_basis: list[dict[str, Any] | None] = field(default_factory=list)
+    facility_candidates: list[list[dict[str, str]]] = field(default_factory=list)
     default_slots: list[cl.Slot] = field(default_factory=list)  # where it is filed before the reviewer's moves
     # Claude's suggested facility for a bill that names none (a suggestion, not a placement: services/ai_facility.py)
     facility_suggestion: dict[str, Any] | None = None
@@ -236,8 +239,18 @@ class EvidenceTreeService:
             doc.default_slots = cl.document_slots(doc.canonical_type_id, [placements[id(r)] for r in doc.records], locked)
             doc.facility_ids = [cl.facility_anchor_id(f) if (f := placements[id(r)].facility) else None
                                 for r in doc.records]
-            doc.facility_notes = [None if placements[id(r)].facility else
-                                  cl.unplaced_note(facilities, decisions, doc.document_id, r, engagement.get("client_name")) for r in doc.records]
+            decided = [placements[id(r)].facility_placement for r in doc.records]
+            doc.facility_notes = [None if placements[id(r)].facility or f is None else f.note
+                                  for r, f in zip(doc.records, decided)]
+            doc.facility_basis = [
+                {"by": f.by, "reason": f.reason, "confirmed": f.by == "reviewer"}
+                if f is not None and placements[id(r)].facility and f.by and f.reason else None
+                for r, f in zip(doc.records, decided)]
+            doc.facility_candidates = [  # only a facility the reviewer can be sent back as a facilityId
+                [{"facility_id": str(c["facilityId"]), "facility_name": " ".join(str(c.get("name") or "").split())}
+                 for c in f.candidates if c.get("facilityId")]
+                if f is not None and f.ambiguous and not placements[id(r)].facility else []
+                for r, f in zip(doc.records, decided)]
         period = (to_date(engagement.get("reporting_period_start")), to_date(engagement.get("reporting_period_end")))
         return Loaded(docs, set_aside, system, lines, facilities, period, inputs.vehicle_groups,
                       company=engagement.get("client_name"), aside=aside)
@@ -500,6 +513,13 @@ class EvidenceTreeService:
             "period_end": max(ends).isoformat() if ends else None,
             "facility_id": facility_id, "facility_name": facility_name,
             "facility_note": facility_note if facility_id is None else None,
+            # a placed row: how the facility was found ("Account number matches Tacoma Plant"; `confirmed` is true only
+            # for the reviewer's own choice, so the rest are suggestions to confirm). An unplaced row whose number
+            # points at several facilities lists them for the reviewer to choose from.
+            "facility_basis": self._basis(doc, slot, facility_id, facility_name),
+            "facility_candidates": (next((doc.facility_candidates[i] for i in sorted(slot.records)
+                                          if doc.facility_candidates[i]), [])
+                                    if facility_id is None else []),
             "facility_suggestion": (self._suggestion(doc, setup_names or {}, decisions or {})
                                     if facility_id is None and not facility_note else None),
             "processing_status": doc.document.get("processing_status"),
@@ -519,6 +539,19 @@ class EvidenceTreeService:
             "valuesToAccept": counts["to_review"],
             "fromRequest": self._from_request(doc.document_id, decisions),
         }
+
+    @staticmethod
+    def _basis(doc: DocState, slot: cl.Slot, facility_id: str | None, facility_name: str | None) -> dict[str, Any] | None:
+        """How the row's facility was found. Only a record placed on the very facility the row is on carries its
+        basis; a document the reviewer moved by hand to another one is the reviewer's own choice."""
+
+        if facility_id is None:
+            return None
+        for i in sorted(slot.records):
+            if doc.facility_ids[i] == facility_id and doc.facility_basis[i]:
+                return doc.facility_basis[i]
+        return {"by": "reviewer", "reason": f"Moved by the reviewer to {facility_name or 'another facility'}",
+                "confirmed": True}
 
     @staticmethod
     def _from_request(document_id: str, decisions: dict[str, dict[str, Any]] | None) -> dict[str, Any] | None:
