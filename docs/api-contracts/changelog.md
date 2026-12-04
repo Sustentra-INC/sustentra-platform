@@ -1,5 +1,9 @@
 # Changelog
 
+## Activity wording: a resolved request reads "closed"
+
+No route or event type changes. The `request_resolved` event keeps its type; its label is now "Request closed" and its summary "<name> closed the request for …" (Claire uses Closed everywhere).
+
 ## Examination notes move to Notes (migration 0054)
 
 No route is new or renamed. Data migration `0054_exam_notes_to_comments` (the id is shorter than the file's working name: `alembic_version` holds 32 characters). The note typed into a Verification examination (`payload.note` of an `examination` workpaper item) and each note added to a row (`payload.notes[]`) become ordinary comments, so the UI can drop the separate field and keep one Notes. The examination state is unchanged, and the workpaper items are not touched (they keep the originals).
