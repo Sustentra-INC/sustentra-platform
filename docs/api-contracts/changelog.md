@@ -8,6 +8,9 @@ No route is new or renamed, and no migration. Additive on the Evidence tree docu
 - **`facility_candidates`** on an unplaced row whose account or meter number is listed on two or more facilities, or on different facilities: `[{facility_id, facility_name}]`, with `facility_note` as before ("Account 7700-1234 is listed on two facilities. Choose the facility."). `[]` otherwise. A number that matches no facility leaves the row as it was.
 - **Normalisation (unchanged).** Spaces, dashes and dots separate groups; case, width and invisible characters are ignored; a whole number only; at least 4 digits. Leading zeros are not dropped ("0044" is not "44"), so the Setup duplicate warning and the frontend twin (`facilityNumbers.ts`, checked against `backend/tests/fixtures/facility_placement_cases.json`) stay in step.
 - **Per record.** On a bill of several records each record is matched on its own numbers (the row shows the first record's basis).
+## Activity wording: a resolved request reads "closed"
+
+No route or event type changes. The `request_resolved` event keeps its type; its label is now "Request closed" and its summary "<name> closed the request for …" (Claire uses Closed everywhere).
 
 ## Examination notes move to Notes (migration 0054)
 
