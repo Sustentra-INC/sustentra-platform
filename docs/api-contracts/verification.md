@@ -151,6 +151,8 @@ Audit: `calc_line_decision` with `line_key`, `target`, `id`, `side`, `action`, `
 - Body (unknown fields rejected): `{ "action": "choose", "option_id": "…", "reason": null }`; `action` is `accept`, `choose`, `reject` or `revert`; `option_id` (max 200) for `choose`; `reason` (max 2000).
 - Response `200`: as above.
 
+Choice `unit_conversion` (BE-11g): `option_id` is one of the trace's `unit_conversion` options (`none`, `therm_to_mmbtu`, `dth_to_mmbtu`, `ccf_to_scf`, `mcf_to_scf`, `lb_to_short_ton`, `metric_ton_to_short_ton`); only those valid for the line's unit are listed. `409 {detail, code: "no_factor_in_source"}` when its result unit has no factor in the line's source; `422` for a conversion of another unit.
+
 ### POST /api/v1/engagements/{engagement_id}/calculation-lines/{line_key}/inputs/{input_id}/{side}  `[live on staging]`
 
 - Who: writers. `side` is `company` or `recomputed`. `input_id` is the input's `id` from the trace; for an input's row it is `<input>/<row id>`, which contains a slash: put it in the path unescaped.

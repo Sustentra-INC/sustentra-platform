@@ -140,6 +140,10 @@ class ChoiceOption:
     # why an option is unavailable, as a code: ``no_factor_in_source`` (an emission factor source has no factor for the
     # line's fuel, gas or unit). Left out where None.
     code: str | None = None
+    # BE-11g, a unit conversion option: the factor Step 2 applies (exact, from the conversion table) and the unit it leaves
+    # the activity data in. Left out elsewhere.
+    factor: float | None = None
+    result_unit: str | None = None
 
 
 @dataclass

@@ -21,6 +21,7 @@ from __future__ import annotations
 from typing import Any
 
 from backend.app.services.calc_trace import ops
+from backend.app.services.calc_trace import stationary_unit as unit_source
 from backend.app.services.calc_trace._line import GAS_LABEL
 from backend.app.services.calc_trace.model import Column, LineTrace, Operand, Operation, Term, TraceBlock
 
@@ -74,6 +75,12 @@ def complete(trace: LineTrace, line: dict[str, Any]) -> None:
     a trace away)."""
 
     trace.result.display_unit = CO2E_UNIT
+    for step in trace.steps:  # BE-11g: Step 2's result is the activity data in the unit the factors are in
+        for block in step.blocks:
+            if block.id == "conversion":
+                block.display_name = unit_source.BLOCK_NAME
+                if any(c.id == unit_source.CHOICE_ID for c in trace.choices):
+                    block.choice_id = unit_source.CHOICE_ID
     # BE-11e: a factor follows a Methodology decision only when the scope's source is one (confirmed and mapped)
     unconfirmed = any(f in trace.flags for f in ("ef_source_unconfirmed", "ef_source_ambiguous"))
     for choice in trace.choices:

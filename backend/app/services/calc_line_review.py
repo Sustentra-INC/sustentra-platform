@@ -42,6 +42,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.app.services import review_field
 from backend.app.services.calc_trace import fugitive, steam
 from backend.app.services.calc_trace._line import normalise_unit
+from backend.app.services.calc_trace import stationary_unit as unit_choices
 from backend.app.services.calc_trace.decisions import not_decidable
 from backend.app.services.request_service import Actor
 from backend.app.services.review_field import ReviewConflict, ReviewInvalid
@@ -336,11 +337,19 @@ def decide_choice(record: Mapping[str, Any], choice: Mapping[str, Any], action: 
     def validate(value: Any) -> str:
         if follows and value == FOLLOW_SCOPE:
             return value
+        if str(choice.get("id")) == "unit_conversion" and isinstance(value, str) and value not in options \
+                and value in unit_choices.IDS:  # BE-11g: a conversion of another unit
+            raise ReviewInvalid(f"'{unit_choices.LABELS[value]}' does not apply to this line's activity data unit. "
+                                f"Pick one of: {', '.join(str(o.get('label')) for o in options.values())}.")
         if not isinstance(value, str) or value not in options:
             raise ReviewInvalid(f"'{label}': {_shown(value)} is not one of this line's options.")
         option = options[value]
         if not option.get("available", True):
             why = option.get("why_unavailable")
+            if str(choice.get("id")) == "unit_conversion":  # BE-11g: refused with its code, never computed
+                raise Refused(str(option.get("code") or "option_not_available"),
+                              f"'{option.get('label') or value}' can't be used for this line"
+                              + (f": {str(why).rstrip('.')}." if why else "."))
             raise ReviewConflict(f"'{option.get('label') or value}' can't be used for this line"
                                  + (f": {str(why).rstrip('.')}." if why else "."))
         return value

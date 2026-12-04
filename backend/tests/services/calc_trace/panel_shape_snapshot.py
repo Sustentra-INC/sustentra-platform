@@ -87,15 +87,15 @@ def _strip(value: Any) -> Any:
     if isinstance(value, dict):
         out = {}
         for k, v in value.items():
-            if k in NEW_KEYS or be11k_usual(k, v) or (k == "share_adjusted" and isinstance(v, dict) and "mass_t" in v):
+            if k in NEW_KEYS or (k == "choice_id" and v == "unit_conversion") or be11k_usual(k, v) or (k == "share_adjusted" and isinstance(v, dict) and "mass_t" in v):
                 continue
             out[k] = _strip(v)
         return out
     if isinstance(value, list):
         return [_strip(v) for v in value if v not in ("ef_source_unconfirmed", "ef_source_ambiguous")
                 and not (isinstance(v, dict) and str(v.get("id", "")).startswith(
-            NEW_BLOCKS) and "columns" in v) and not (isinstance(v, dict) and v.get("id") == "ef_source"
-                                                     and "options" in v)]  # the line's source choice (BE-11e)
+            NEW_BLOCKS) and "columns" in v) and not (isinstance(v, dict) and v.get("id") in ("ef_source", "unit_conversion")
+                                                     and "options" in v)]  # the line's source (BE-11e) and unit (BE-11g) choices
     return value
 
 

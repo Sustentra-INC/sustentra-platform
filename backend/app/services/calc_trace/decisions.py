@@ -687,7 +687,7 @@ def _choice(trace: LineTrace, choice_id: str, decision: Mapping[str, Any], outco
     # an equation a reviewer chose stands whatever the line's default (the company's) becomes: it is not stale
     explicit_equation = panel == "stationary" and choice_id.startswith("equation:")
     if not explicit_equation and then is not None and "chosen" in then and then["chosen"] != (
-            choice.chosen if choice.chosen_by == "default" else None):
+            choice.chosen if choice.chosen_by in ("default", "company") else None):
         outcome.not_applied.append(_entry("choice", choice_id, None, status=status, reason="stale",
                                           automatic_then=then["chosen"], automatic_now=choice.chosen,
                                           message="Not applied: the line's automatic method changed after this "

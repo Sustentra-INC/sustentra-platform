@@ -305,6 +305,20 @@
             "null"
           ],
           "description": "Why an option is unavailable, as a code: no_factor_in_source (an emission factor source has no factor for the line's fuel, gas or unit). Left out where null."
+        },
+        "factor": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "A unit conversion option (choice unit_conversion): the exact factor Step 2 applies. Left out elsewhere."
+        },
+        "result_unit": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "A unit conversion option: the unit it leaves the activity data in. Left out elsewhere."
         }
       }
     },

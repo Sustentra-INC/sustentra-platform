@@ -1,5 +1,14 @@
 # Changelog
 
+## BE-11g: Step 2 unit conversion is a per-line choice (Claire's seven, exactly)
+
+No route is new, no migration, and **no number changes**: with no decision every figure is what it was (a conversion's only valid option is the one the engine already applies). Additive on the stationary trace (`contracts/calculation_trace.schema.json`).
+
+- **New choice `unit_conversion`** on a stationary line's trace (last in `choices[]`). Options are only those valid for the line's activity data unit, with Claire's labels: `none` "No conversion × 1" (a unit the factors come in: MMBtu, scf, gal, short ton), `therm_to_mmbtu` "therms → mmBtu × 0.1", `dth_to_mmbtu` "dekatherms → mmBtu × 1", `ccf_to_scf` "CCF → scf × 100", `mcf_to_scf` "Mcf → scf × 1,000", `lb_to_short_ton` "pounds → short tons × 0.0005", `metric_ton_to_short_ton` "metric tons → short tons × 1.10231". A unit outside the list (kWh, GJ, m3, ...) and a line that mixes units or fuels have no such choice. Each option gains `factor` (the exact figure applied: metric tons to short tons is 1000 / 907.18474 = 1.1023113..., Claire's label rounds it) and `result_unit`.
+- **Default.** The company's conversion when known and valid for the line (`chosen_by: "company"`, `company` = its id; the hook is `company_method.CompanyMethod.unit_conversion`, filled by BE-11c), else today's automatic conversion (`chosen_by: "default"`).
+- **Decide it** through the existing `POST .../calculation-lines/{line_key}/choices/unit_conversion` (add-only, audited as before, `revert` as ever) and try it with BE-11n's preview. `409 {detail, code: "no_factor_in_source"}` when the result unit has no emission factor in the line's source (never computed); `422` for a conversion that is not valid for the line's unit; `409 category_locked` for a locked category. A decision goes stale (`stale`) if the line's unit later changes.
+- **Step 2 block** (`id: "conversion"`) gains `display_name: "Activity data (unit converted)"` and `choice_id: "unit_conversion"`; its result carries the resulting unit. Step 2 and an Eq. 2 heat content never act on the same quantity: energy has no Eq. 2, and where a source has no per-unit factor the heat content is Step 2's conversion, so no unit conversion is offered there.
+
 ## A workbook's every visible sheet is read; a sheet that may repeat another is flagged, never dropped
 
 No route is new or renamed, and no migration. **Totals change for multi-sheet workbooks on re-read, but only once a person accepts**: a workbook used to be read from its first usage table only (stacked on #452, which changes no totals). Real fixture `XLSX-MULTI-002.xlsx` (a gas sheet of ten months and a biomass sheet of two): 10 records before, **12** after, the two added being 460 and 490 short tons of solid biomass residue. A single-usage-sheet workbook is read exactly as before.
