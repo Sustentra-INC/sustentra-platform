@@ -788,14 +788,10 @@ class PipelineOrchestrationService:
         return self._pipeline_repository.get_by_ids(pipeline_run_ids)
 
     def latest_run_for_document(self, document: dict) -> dict | None:
-        """One document's latest pipeline run (read through its evidence id, so only its own runs are read)."""
+        """One document's latest pipeline run (by its document id, so a document with no evidence id is found too)."""
 
-        evidence_id = document.get("evidence_id")
-        if not evidence_id:
-            return None
-        mine = [r for r in self._pipeline_repository.list_by_evidence(str(evidence_id))
-                if r.get("document_id") == document.get("document_id")]
-        return mine[-1] if mine else None
+        document_id = document.get("document_id")
+        return self._pipeline_repository.get_latest_by_document(str(document_id)) if document_id else None
 
     def list_runs_by_evidence(self, evidence_id: str) -> list[dict]:
         return self._pipeline_repository.list_by_evidence(evidence_id)

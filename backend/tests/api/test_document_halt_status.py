@@ -158,3 +158,13 @@ def test_a_document_being_read_again_is_not_marked_halted(env: dict) -> None:
     assert listed(env)["SC-Y_scan.pdf"]["halted"] is True
     documents_api.current_upload_service().update_processing_status(document["document_id"], "in_progress")
     assert listed(env)["SC-Y_scan.pdf"]["halted"] is False
+
+
+def test_a_document_with_no_evidence_id_says_halted_on_its_own_route(env: dict) -> None:
+    scan = env["read"]("SC-Z_scan.pdf", b"%PDF-1.4\n%%EOF\n", "application/pdf", parser_service=ScanParser("pdf"))
+    document_id = scan["document"]["document_id"]
+    stored = documents_api.current_upload_service().get_document(document_id)
+    stored["evidence_id"] = None  # registered from metadata alone
+    assert listed(env)["SC-Z_scan.pdf"]["halted"] is True
+    assert env["client"].get(f"/v1/documents/{document_id}").json()["halted"] is True
+    assert documents_api._pipeline_service.latest_run_for_document({"document_id": document_id, "evidence_id": None})
