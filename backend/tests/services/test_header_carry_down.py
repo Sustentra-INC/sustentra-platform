@@ -193,17 +193,6 @@ def test_a_title_above_the_table_means_the_place_may_be_named_so_it_is_not_calle
     assert records[1]["facility_name"]["empty_reason"] == "not_read"
 
 
-def test_a_workbook_still_reads_the_first_table_only_so_no_total_changes(targets: list[dict]) -> None:
-    north = [["Facility", "North Plant"], ["Account #", "4417-2290-31"], [], ["Date", "Product", "Gallons"],
-             ["2024-03-01", "Diesel", 120], ["2024-03-09", "Diesel", 95]]
-    south = [["Facility", "South Yard"], ["Account #", "9000-1111"], [], ["Date", "Product", "Gallons"],
-             ["2024-04-01", "Diesel", 50]]
-    outcome, records = _read(_workbook(("North", north), ("South", south)), targets)
-    assert outcome.records == 2  # as on staging: the second sheet is not read here
-    assert [records[i]["activity_quantity"]["normalized_value"] for i in (1, 2)] == [120, 95]
-    assert {records[i]["facility_name"]["normalized_value"] for i in (1, 2)} == {"North Plant"}
-
-
 def test_a_header_read_on_another_sheet_says_so(targets: list[dict]) -> None:
     summary = [["Facility", "North Plant"], ["Account #", "4417-2290-31"]]
     log = [["Date", "Product", "Gallons"], ["2024-03-01", "Diesel", 120], ["2024-03-09", "Diesel", 95]]

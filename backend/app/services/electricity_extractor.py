@@ -40,6 +40,7 @@ from backend.app.services.stationary_combustion_extractor import (
     ELECTRIC_UNITS,
     HALT_UNREADABLE,
     HALT_UNSUPPORTED,
+    POSSIBLE_DOUBLE_COUNT,
     RECORD_FIELDS,
     ExtractionOutcome,
     Located,
@@ -401,6 +402,10 @@ class ElectricityExtractor(StationaryCombustionExtractor):
                 else:
                     record_candidates.append(self._missing(target, document_id, evidence_id, record_key,
                                                            record_index, ["unsupported_extraction_method"]))
+            if record.double_count:
+                for candidate in record_candidates:
+                    if POSSIBLE_DOUBLE_COUNT not in candidate["validation_flags"]:
+                        candidate["validation_flags"] = [*candidate["validation_flags"], POSSIBLE_DOUBLE_COUNT]
             if record.total_check:
                 record_candidates.append(self._total_check_candidate(
                     record, document_id, evidence_id, record_key, record_index, parser_output))

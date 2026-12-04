@@ -556,6 +556,11 @@
       ],
       "description": "Optional object-storage URI for raw parser/OCR output."
     },
+    "hidden_sheets": {
+      "description": "Present only on a workbook with hidden or very hidden sheets: their names. Their cells are in the output; the extractors do not read them.",
+      "type": "array",
+      "items": { "type": "string" }
+    },
     "partial": {
       "type": "boolean",
       "const": true,

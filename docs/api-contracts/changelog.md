@@ -1,5 +1,15 @@
 # Changelog
 
+## A workbook's every visible sheet is read, and no amount counts twice
+
+No route is new or renamed, and no migration. **Totals change for multi-sheet workbooks on re-read** (a workbook used to be read from its first usage table only; stacked on #452, which changes no totals). Real fixture `XLSX-MULTI-002.xlsx` (a gas sheet of ten months and a biomass sheet of two): 10 records before, **12** after, the two added being 460 and 490 short tons of solid biomass residue. A single-usage-sheet workbook is read exactly as before.
+
+- **Hidden sheets are not read.** The `.xlsx` parser output gains the optional top-level `hidden_sheets` (names; `contracts/parser_output.schema.json`); the extractors skip them and the extraction result `notes` says "Hidden sheet(s) not read: ...". (`.xls` is unchanged.)
+- **Each sheet is read on its own rows**, numbered on in sheet order. A sheet takes no facility, address, supplier, account or meter from another sheet. A sheet that prints no facility may offer its tab name as a weak candidate (only a name that reads as a site, not "Sheet1", "Summary", a fuel or a month), flagged `facility_from_tab_name` with confidence 0.3; otherwise the facility is empty with `empty_reason`.
+- **No amount counts twice.** A sheet is left out (with a note) when every one of its lines (same dates, same amount) is on another sheet (a copied sheet, a summary over the detail), when all its amounts (two or more lines) are on other sheets (a recap), or when its total equals the total of the other sheets (two or more of them, or one when the sheet calls itself a total/summary/recap). It is kept, with its repeated lines (or all its lines, when its total equals the one other sheet's) flagged `possible_double_count`, when only some lines repeat. The flag is not informational: bulk accept skips those values until a person decides. Pivot, notes and chart sheets hold no usage lines and add nothing.
+- **Cap.** At most 50 sheets are read as parts; the note says how many were not. The parser's cell and size caps already span the whole workbook.
+- Documented in `docs/api-contracts/supporting-documents.md` (flags). The `.xls` reader, the AI per-record fill, field lists, calculations and review decisions are untouched.
+
 ## Header values reach every record of a log, statement or workbook, with where they came from
 
 No route is new or renamed, no migration, and **no totals change**: the same records are read as before (a workbook is still read from its first usage table). Additive on extraction items (`contracts/extraction_candidate.schema.json`; `docs/api-contracts/supporting-documents.md`).

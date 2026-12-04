@@ -24,8 +24,9 @@ from __future__ import annotations
 
 import copy
 import re
+from collections import Counter
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from typing import Any, Callable, Sequence
 
@@ -53,6 +54,9 @@ KNOWN_FIELDS = RECORD_FIELDS + DOCUMENT_FIELDS
 NOT_PRINTED = "not_printed"
 NOT_READ = "not_read"
 DIFFERS_FROM_HEADER = "differs_from_header"
+POSSIBLE_DOUBLE_COUNT = "possible_double_count"  # not informational: bulk accept skips it
+FACILITY_FROM_TAB_NAME = "facility_from_tab_name"  # weak: the sheet's tab name, nothing printed on the sheet
+MAX_SHEETS_READ = 50  # sheets of one workbook read as parts of their own (the parser's cell caps already span all)
 
 # Confidence by how a value was located (then capped by the parser's own confidence).
 CONF_SAME_CELL = 0.92
@@ -568,6 +572,7 @@ class UsageRecord:
     energy: str | None = None  # thermal bills: the energy type told from this line (steam / hot_water / chilled_water)
     quantity_header: str | None = None  # table lines: the header of the quantity's own column (not the whole header row)
     total_check: str | None = None  # a statement of account whose total differs from its invoices': kept, and flagged
+    double_count: str | None = None  # a sheet's line that another sheet may repeat: kept, flagged possible_double_count
 
 
 @dataclass
@@ -1043,6 +1048,9 @@ class StationaryCombustionExtractor:
         token = _DAY_FIRST.set(slash_dates_are_day_first([c.text for r in rows for c in r.cells]))
         try:
             outcome = self._extract(rows, parser_output, targets, evidence_id, document_id)
+            hidden = [str(n) for n in parser_output.get("hidden_sheets") or []]
+            if outcome.candidates and hidden:
+                outcome.notes.append("Hidden sheet(s) not read: " + ", ".join(hidden[:10]) + ".")
             if outcome.candidates:
                 self._note_estimated_reads(rows, outcome)
                 self._note_two_units(rows, outcome)
@@ -1211,11 +1219,12 @@ class StationaryCombustionExtractor:
             part_notes = list(notes) + ([split_note] if split_note else [])
             first_index = 1
             inherited = self._inherited_values(rows, [part for part, *_ in parts])
+            by_sheet = bool(parts[0][0]) and parts[0][0][0].sheet is not None
             for part, part_hint, part_records, more in parts:
                 candidates.extend(self._statement_candidates(
                     part, parser_output, targets, evidence_id, document_id, self._part_energy(part) or doc_fuel,
                     list(part_records), part_hint, first_index=first_index, multi=True,
-                    inherited=inherited))
+                    inherited=inherited, tab=part[0].sheet if by_sheet else None))
                 first_index += len(part_records)
                 part_notes.extend(n for n in more if n not in part_notes)
             return ExtractionOutcome(candidates=candidates, records=first_index - 1, notes=part_notes)
@@ -1240,7 +1249,11 @@ class StationaryCombustionExtractor:
     def _inherited_values(self, rows: Sequence[Row], parts: Sequence[Sequence[Row]]) -> dict[str, Located | None]:
         """What a statement of a bundle that does not name its own takes from the bundle: its facility, address,
         supplier, account and meter. A value is taken only when the statements that do name one agree on it
-        (two accounts in one file are two accounts: a statement that names none is not given either)."""
+        (two accounts in one file are two accounts: a statement that names none is not given either).
+        Sheets of a workbook are never a bundle: a sheet takes nothing from another."""
+
+        if parts and parts[0] and parts[0][0].sheet is not None:
+            return {}
 
         def own(read: Callable[[Sequence[Row]], Located | None]) -> Located | None:
             found = {(v.raw or "").strip().lower(): v for part in parts if (v := read(part)) is not None}
@@ -1327,6 +1340,9 @@ class StationaryCombustionExtractor:
 
         from backend.app.services.statement_segments import SPLIT_NOTE, split_statements  # it imports this module
 
+        sheets = self._sheet_parts(rows, unit_hint)
+        if sheets is not None:
+            return sheets, None
         split = split_statements(rows)
         if split.parts is None:
             return None, split.note
@@ -1347,6 +1363,122 @@ class StationaryCombustionExtractor:
         if len(found) < 2:
             return None, SPLIT_NOTE
         return found, split.note
+
+    def _sheet_parts(self, rows: Sequence[Row], unit_hint: Located | None,
+                     ) -> list[tuple[list[Row], Located | None, list[UsageRecord], list[str]]] | None:
+        """A workbook whose visible sheets each hold usage lines: every sheet is read on its own rows (hidden sheets
+        were never turned into rows), then reconciled so that no amount counts twice (``_reconcile_sheets``). None
+        when fewer than two sheets hold a reading: the workbook is read whole, as before. A sheet with a pivot, notes
+        or a chart and no usage lines adds nothing."""
+
+        names = list(dict.fromkeys(r.sheet for r in rows if r.sheet is not None))
+        if len(names) < 2:
+            return None
+        found: list[tuple[list[Row], Located | None, list[UsageRecord], list[str]]] = []
+        unread = names[MAX_SHEETS_READ:]
+        for name in names[:MAX_SHEETS_READ]:
+            part = [replace(row, index=n) for n, row in enumerate(r for r in rows if r.sheet == name)]
+            part_hint = self._document_unit(part) or unit_hint
+            records, more = self._part_records(part, part_hint)
+            if records:
+                found.append((part, part_hint, records, more))
+        if len(found) < 2:
+            return None
+        found = self._reconcile_sheets(found)
+        if unread and found:
+            found[0][3].append(f"{len(unread)} more sheet(s) were not read (only the first {MAX_SHEETS_READ} are).")
+        return found
+
+    _SUMMARY_WORDS = re.compile(r"\b(?:totals?|summary|recap|annual|overall|ytd|year|grand)\b", re.IGNORECASE)
+
+    def _summary_like(self, part: Sequence[Row]) -> bool:
+        """Whether a sheet calls itself a summary: its tab name or any of its lines says total, summary, recap or year."""
+
+        return any(self._SUMMARY_WORDS.search(part[0].sheet or "") or self._SUMMARY_WORDS.search(r.text) for r in part[:40])
+
+    def _reconcile_sheets(self, found: list[tuple[list[Row], Located | None, list[UsageRecord], list[str]]],
+                          ) -> list[tuple[list[Row], Located | None, list[UsageRecord], list[str]]]:
+        """Sheets of one workbook often repeat each other: a summary sheet over the detail, a copied sheet ("Log (2)"),
+        a recap. A sheet is left out when every one of its lines (same dates, same amount) is on another sheet, when
+        every amount is on other sheets (two or more lines), or when its total equals the total of two or more other
+        sheets. It is kept and its lines are flagged ``possible_double_count`` when only some of its lines are
+        repeated, or, unless it calls itself a summary, its total equals that of the one other sheet (two sites can use the same amount). A sheet that
+        shares nothing is read as it is."""
+
+        def sig(record: UsageRecord, hint: Located | None) -> tuple[Any, ...] | None:
+            amount = self._amount(record, hint)
+            if amount is None:
+                return None
+            when = (_name_key(record.start.raw) if record.start else "", _name_key(record.end.raw) if record.end else "")
+            return (when, round(amount[0], 6), amount[1])
+
+        sigs = [[sig(r, hint) for r in records] for _, hint, records, _ in found]
+        counts = [Counter(x for x in row if x is not None) for row in sigs]
+        amounts = [Counter(x[1:] for x in row if x is not None) for row in sigs]
+        totals: list[dict[Any, float]] = []
+        for row in sigs:
+            total: dict[Any, float] = {}
+            for x in row:
+                if x is not None:
+                    total[x[2]] = total.get(x[2], 0.0) + x[1]
+            totals.append(total)
+        dropped: set[int] = set()
+        flagged: dict[int, set[int]] = {}  # sheet -> positions of lines to flag; the whole sheet when it holds None
+        notes: list[str] = []
+
+        def live(excluding: int) -> list[int]:
+            return [i for i in range(len(found)) if i != excluding and i not in dropped]
+
+        for i in range(len(found)):
+            if not counts[i]:
+                continue
+            others = live(i)
+            name = found[i][0][0].sheet
+            same = next((j for j in others if not (counts[i] - counts[j]) and (counts[i] != counts[j] or j < i)), None)
+            if same is not None:
+                dropped.add(i)
+                notes.append(f"Sheet '{name}' repeats the lines of sheet '{found[same][0][0].sheet}', so it was not "
+                             "counted a second time.")
+                continue
+            if any(j > i and counts[i] == counts[j] for j in others):
+                continue  # the same lines as a later sheet: that one is the copy
+            pool = Counter[Any]()
+            for j in others:
+                pool.update(amounts[j])
+            n = sum(amounts[i].values())
+            if n >= 2 and not (amounts[i] - pool):
+                dropped.add(i)
+                notes.append(f"Sheet '{name}' holds only amounts that are on other sheets, so it was not counted a "
+                             "second time.")
+                continue
+            summary = self._summary_like(found[i][0])
+            if len(others) >= (1 if summary else 2) and len(totals[i]) == 1 and (n >= 2 or summary):
+                unit = next(iter(totals[i]))
+                other_total = sum(totals[j].get(unit, 0.0) for j in others)
+                if other_total > 0 and all(set(totals[j]) <= {unit} for j in others) \
+                        and abs(totals[i][unit] - other_total) <= SUMMARY_TOLERANCE * other_total:
+                    dropped.add(i)
+                    notes.append(f"Sheet '{name}' totals what the other sheets hold, so it was not counted as a "
+                                 "reading of its own.")
+                    continue
+            shared = {pos for pos, x in enumerate(sigs[i]) if x is not None and any(counts[j][x] for j in others)}
+            if shared:
+                flagged[i] = shared
+            elif len(others) == 1 and len(totals[i]) == 1 and totals[i] == totals[others[0]]:
+                flagged[i] = set(range(len(found[i][2])))  # the same total as the only other sheet: cannot tell
+        kept = []
+        for i, (part, hint, records, more) in enumerate(found):
+            if i in dropped:
+                continue
+            if i in flagged:
+                message = f"Sheet '{part[0].sheet}' may repeat lines of another sheet; check for double counting."
+                for pos in flagged[i]:
+                    records[pos].double_count = message
+                more = [*more, message]
+            kept.append((part, hint, records, more))
+        if kept and notes:
+            kept[0][3].extend(n for n in dict.fromkeys(notes) if n not in kept[0][3])
+        return kept
 
     def _amount(self, record: UsageRecord, hint: Located | None) -> tuple[float, str | None] | None:
         number = parse_number(record.quantity.raw)
@@ -1418,7 +1550,8 @@ class StationaryCombustionExtractor:
                               document_id: str, doc_fuel: Located, record_list: Sequence[UsageRecord | None],
                               unit_hint: Located | None, *, first_index: int = 1,
                               multi: bool | None = None,
-                              inherited: dict[str, Located | None] | None = None) -> list[dict]:
+                              inherited: dict[str, Located | None] | None = None,
+                              tab: str | None = None) -> list[dict]:
         """One bill's (or one statement's) candidates: its own facility, address, supplier, account and
         period, and one set of fields per usage record, numbered from ``first_index``."""
 
@@ -1434,6 +1567,9 @@ class StationaryCombustionExtractor:
         document_values["facility_name"] = facility
         document_values["service_address"] = self._address(rows) or address_from_facility
         self._apply_inherited(document_values, rows, inherited)
+        tab_located = self._tab_facility(rows, tab) if document_values["facility_name"] is None else None
+        if tab_located is not None:
+            document_values["facility_name"] = tab_located
         period = self._document_period(rows)
         heat = self._heat_content(rows)
 
@@ -1457,6 +1593,9 @@ class StationaryCombustionExtractor:
                         target, own or header, document_id, evidence_id, record_key,
                         record_index, parser_output, field_id)
                     self._annotate_document_value(candidate, field_id, header, own, record, multi, rows, reasons, parser_output)
+                    if tab_located is not None and header is tab_located and own is None:
+                        candidate["validation_flags"] = [*candidate["validation_flags"], FACILITY_FROM_TAB_NAME]
+                        candidate["source_reference"]["sheet_name"] = tab
                     record_candidates.append(candidate)
                 elif field_id in RECORD_FIELDS:
                     candidate = self._record_candidate(
@@ -1473,6 +1612,10 @@ class StationaryCombustionExtractor:
                 record_candidates.append(self._candidate(
                     {"field_id": HEAT_CONTENT_FIELD, "field_label": HEAT_CONTENT_LABEL}, located, located.raw, value,
                     unit, document_id, evidence_id, record_key, record_index, parser_output, ["unit_converted"]))
+            if record is not None and record.double_count:
+                for candidate in record_candidates:
+                    if POSSIBLE_DOUBLE_COUNT not in candidate["validation_flags"]:
+                        candidate["validation_flags"] = [*candidate["validation_flags"], POSSIBLE_DOUBLE_COUNT]
             if record is not None and record.total_check:
                 record_candidates.append(self._total_check_candidate(
                     record, document_id, evidence_id, record_key, record_index, parser_output))
@@ -1492,6 +1635,7 @@ class StationaryCombustionExtractor:
         cells: list[Cell] = []
         order = 0
         sheet_positions = self._sheet_positions(parser_output)
+        hidden = {str(n) for n in parser_output.get("hidden_sheets") or []}  # a hidden sheet is not what was shown
         sheet_rows: dict[tuple[str | None, int], list[Cell]] = {}
         for block in parser_output.get("text_blocks", []) or []:
             if not isinstance(block, dict):
@@ -1500,7 +1644,7 @@ class StationaryCombustionExtractor:
             position = sheet_positions.get(str(block.get("source_reference_id") or ""))
             if position is not None:
                 # A spreadsheet cell: one visual row per sheet row, columns by letter.
-                if text.strip():
+                if text.strip() and position[0] not in hidden:
                     order += 1
                     sheet_rows.setdefault((position[0], position[1]), []).append(Cell(
                         text=" ".join(text.split()), page=block.get("page_number"), box=None,
@@ -3191,7 +3335,7 @@ class StationaryCombustionExtractor:
             return
         if not multi or record is None:
             return
-        if own is None and header is not None:
+        if own is None and header is not None and header.cells:
             self._mark_carried(candidate, header, record)
         elif own is not None and header is not None and not header.last_resort \
                 and not self._same_header_value(field_id, own.raw, header.raw):
@@ -3200,6 +3344,19 @@ class StationaryCombustionExtractor:
                 "value": " ".join(header.raw.split()), "unit": None,
                 "source_reference": self._source_reference(parser_output, header, str(candidate["document_id"])),
             }
+
+    _TAB_GENERIC = re.compile(r"^(?:sheet|page|tab)\s*\d*$|^(?:data|log|summary|detail|details|recap|total|totals|notes?|pivot|"
+                              r"report|fuel|usage|import|export|copy)\b|^\W*\d", re.IGNORECASE)
+
+    def _tab_facility(self, rows: Sequence[Row], tab: str | None) -> Located | None:
+        """The sheet's tab name as a weak candidate for the facility, when the sheet prints none: only a name that
+        reads as a site (not "Sheet1", "Summary", a fuel or a month). Flagged ``facility_from_tab_name``."""
+
+        name = " ".join((tab or "").split())
+        if not name or len(name) > 80 or not _has_letters(name) or self._TAB_GENERIC.match(name) \
+                or self._fuel(name) is not None or _names_a_month(name) or not _is_a_site_name(name):
+            return None
+        return Located(name, [], rows[0] if rows else None, 0.3, context=f"Sheet name: {name}")
 
     def _empty_reason(self, rows: Sequence[Row], field_id: str) -> str:
         """``not_printed`` when no cell of the document carries a label (or column header) for the field, else
