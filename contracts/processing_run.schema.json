@@ -108,7 +108,7 @@
       ]
     },
     "halted": {
-      "description": "True when the read stopped with nothing to review (a scan needing OCR, an unrecognised type, a type with no field list, a password). Such a run is still completed (the reader finished its pass); failed runs that halted say true too. Absent from older clients' view of the run only.",
+      "description": "True when the read stopped with nothing to review (a scan needing OCR, an unrecognised type, a type with no field list, a password). Always present: false when the read did not halt, and while the run is queued or running. A scan needing OCR is a completed run (PDF) or a failed one (photo, error_code ocr_required); both say true.",
       "type": "boolean"
     },
     "halt_code": {

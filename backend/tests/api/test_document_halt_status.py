@@ -98,21 +98,22 @@ def runs_listed(env: dict) -> dict[str, dict]:
 def test_a_scan_needing_ocr_is_the_same_halt_as_a_pdf_or_a_photo(env: dict) -> None:
     pdf = env["read"]("SC-X_scan_no_text.pdf", b"%PDF-1.4\n%%EOF\n", "application/pdf", parser_service=ScanParser("pdf"))
     png = env["read"]("PHOTO-X.png", PNG, "image/png", parser_service=ScanParser("png"))
+    # statuses are as before: the scanned PDF completes, the photo fails (error_code ocr_required); both say halted
+    assert (pdf["run"]["status"], pdf["run"]["error_code"]) == ("completed", None)
+    assert (png["run"]["status"], png["run"]["error_code"]) == ("failed", "ocr_required")
     for read in (pdf, png):
         run = read["run"]
-        assert (run["status"], run["error_code"], run["error"]) == ("completed", None, None)
         assert (run["halted"], run["halt_code"], run["halt_reason"]) == (True, "ocr_required", OCR_MESSAGE)
-        recorded = env["pipeline_runs"].get_by_id(run["pipeline_run_id"])
-        assert recorded["status"] == "partial" and recorded["halt_reason"]["code"] == "ocr_required"
     found = listed(env)
+    assert (found["SC-X_scan_no_text.pdf"]["processing_status"], found["PHOTO-X.png"]["processing_status"]) == (
+        "completed", "failed")
     for name in ("SC-X_scan_no_text.pdf", "PHOTO-X.png"):
         document = found[name]
-        assert document["processing_status"] == "completed"  # the reader finished: unchanged
         assert (document["halted"], document["halt_code"], document["halt_reason"]) == (True, "ocr_required", OCR_MESSAGE)
     runs = runs_listed(env)
-    for read in (pdf, png):
+    for read, status in ((pdf, "completed"), (png, "failed")):
         listed_run = runs[read["document"]["document_id"]]
-        assert (listed_run["status"], listed_run["halted"], listed_run["halt_code"]) == ("completed", True, "ocr_required")
+        assert (listed_run["status"], listed_run["halted"], listed_run["halt_code"]) == (status, True, "ocr_required")
     single = env["client"].get(f"/v1/documents/{png['document']['document_id']}").json()
     assert (single["halted"], single["halt_code"]) == (True, "ocr_required")
     fetched = env["client"].get(f"/v1/processing-runs/{png['run']['run_id']}").json()
@@ -137,3 +138,23 @@ def test_a_normal_completed_document_is_not_marked(env: dict) -> None:
     assert (document["processing_status"], document["halted"], document["halt_code"], document["halt_reason"]) == (
         "completed", False, None, None)
     assert runs_listed(env)[read["document"]["document_id"]]["halted"] is False
+
+
+def test_a_stored_run_that_is_not_as_expected_never_breaks_the_lists(env: dict) -> None:
+    read = env["read"]("ordinary-bill.txt", BILL, "text/plain")
+    stored = env["pipeline_runs"]._store[-1]
+    for bad in ("not a dict", ["x"], {"code": "", "message": "raw"}, {"code": None}):
+        stored["halt_reason"] = bad
+        assert listed(env)["ordinary-bill.txt"]["halted"] is False
+        assert runs_listed(env)[read["document"]["document_id"]]["halted"] is False
+        assert env["client"].get(f"/v1/documents/{read['document']['document_id']}").json()["halted"] is False
+    stored["halt_reason"] = {"code": "ocr_required", "message": "raw"}
+    assert env["client"].get(f"/v1/documents/{read['document']['document_id']}").json()["halt_code"] == "ocr_required"
+
+
+def test_a_document_being_read_again_is_not_marked_halted(env: dict) -> None:
+    scan = env["read"]("SC-Y_scan.pdf", b"%PDF-1.4\n%%EOF\n", "application/pdf", parser_service=ScanParser("pdf"))
+    document = documents_api.current_upload_service().get_document(scan["document"]["document_id"])
+    assert listed(env)["SC-Y_scan.pdf"]["halted"] is True
+    documents_api.current_upload_service().update_processing_status(document["document_id"], "in_progress")
+    assert listed(env)["SC-Y_scan.pdf"]["halted"] is False

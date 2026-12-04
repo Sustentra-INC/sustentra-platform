@@ -19,7 +19,7 @@ from backend.app.services import ai_facility
 from backend.app.services import calculation_lines as cl
 from backend.app.services import category_lock, data_quality_checks, evidence_cache, request_origin
 from backend.app.services.document_reads import DocumentReads, gc_paused
-from backend.app.services.halt_text import NOT_HALTED, document_halt
+from backend.app.services.halt_text import NOT_HALTED, document_halt, earlier_values
 from backend.app.services.engagement_recalculation_service import (
     EngagementRecalculationService,
     parse_inputs,
@@ -93,7 +93,7 @@ class DocState:
     facility_suggestion: dict[str, Any] | None = None
     # the document's latest pipeline run says its read stopped with nothing to review (``halted``, ``halt_code``,
     # ``halt_reason``: services/halt_text.document_halt)
-    halt: dict[str, Any] = field(default_factory=lambda: dict(NOT_HALTED))
+    halt: dict[str, Any] = field(default_factory=lambda: {**NOT_HALTED, "values_from_earlier_read": False})
 
 
 @dataclass
@@ -200,7 +200,7 @@ class EvidenceTreeService:
                                              with_history=True)
             state = DocState(document, document_id, canonical, _iso(latest.get("created_at")), records,
                              facility_suggestion=latest.get("facility_suggestion") or None,
-                             halt=document_halt(runs.get(document_id)))
+                             halt=self._halt(runs.get(document_id), document, latest))
             if reason is not None:
                 set_aside.append({"document_id": document_id, "file_name": document.get("file_name"),
                                   "reason": reason})
@@ -241,6 +241,18 @@ class EvidenceTreeService:
         period = (to_date(engagement.get("reporting_period_start")), to_date(engagement.get("reporting_period_end")))
         return Loaded(docs, set_aside, system, lines, facilities, period, inputs.vehicle_groups,
                       company=engagement.get("client_name"), aside=aside)
+
+    @staticmethod
+    def _halt(run: dict[str, Any] | None, document: dict[str, Any], latest: dict[str, Any]) -> dict[str, Any]:
+        """The row's halt fields. A halted read newer than the values the row still shows (a re-read that stopped
+        leaves no new values) says ``values_from_earlier_read``."""
+
+        halt = document_halt(run, document.get("processing_status"))
+        newer = (isinstance(run, dict) and latest.get("pipeline_run_id") and run.get("pipeline_run_id")
+                 and run["pipeline_run_id"] != latest["pipeline_run_id"])
+        if halt["halted"] and newer and (latest.get("items") or []):
+            return earlier_values(halt)
+        return {**halt, "values_from_earlier_read": False}
 
     def _latest_runs(self, engagement_id: str) -> dict[str, dict[str, Any]]:
         """Each document's latest pipeline run (one read). A seam without it, or one that cannot be read, leaves every

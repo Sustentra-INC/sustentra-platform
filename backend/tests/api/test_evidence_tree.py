@@ -89,7 +89,7 @@ def test_a_reader_gets_the_tree(act_as, wired: FakeStore) -> None:
     row = stationary["level2s"][0]["lines"][0]["documents"][0]
     assert row["document_id"] == "G1" and row["file_name"] == "G1.pdf" and row["facility_id"] == "fac-kc01"
     assert set(row) == {"document_id", "file_name", "period_start", "period_end", "facility_id", "facility_name",
-                        "facility_note", "facility_suggestion", "processing_status", "halted", "halt_code", "halt_reason",
+                        "facility_note", "facility_suggestion", "processing_status", "halted", "halt_code", "halt_reason", "values_from_earlier_read",
                         "detected_type", "also_in", "values", "accepted", "flags",
                         "placement_from", "value_family", "reread", "valuesToAccept", "fromRequest",
                         "uploaded_by_client"}
@@ -193,3 +193,19 @@ def test_a_row_says_when_its_read_halted_and_a_normal_one_does_not(act_as, wired
     assert (rows["NOFIELDS"]["halted"], rows["NOFIELDS"]["halt_code"], rows["NOFIELDS"]["halt_reason"]) == (
         True, "no_extraction_targets", "No values could be read from this document type yet.")
     assert (rows["G1"]["halted"], rows["G1"]["halt_code"], rows["G1"]["halt_reason"]) == (False, None, None)
+    assert [rows[k]["values_from_earlier_read"] for k in ("G1", "SCAN-PDF", "NOFIELDS")] == [False] * 3
+
+
+def test_a_halted_re_read_keeps_the_earlier_values_and_says_so(act_as, wired: FakeStore) -> None:
+    wired.results["G1"][0]["pipeline_run_id"] = "PR-OLD"
+    wired.documents[0]["processing_status"] = "completed"
+    wired.runs = {"G1": {"pipeline_run_id": "PR-NEW", "status": "partial", "warnings": [],
+                         "halt_reason": {"code": "unsupported_document", "message": "raw text, CT-S1-X 0.31"}}}
+    act_as("org_member", ORG_A)
+    with TestClient(app) as client:
+        row = next(r for r in _rows(client.get("/v1/engagements/ENG-1/evidence-tree").json())
+                   if r["document_id"] == "G1")
+    assert row["halted"] is True and row["values"] > 0 and row["values_from_earlier_read"] is True
+    assert row["halt_reason"] == ("The latest read stopped: We couldn't tell what kind of document this is. "
+                                  "Choose its type in Evidence. The values shown are from an earlier read.")
+    assert "CT-S1" not in row["halt_reason"]

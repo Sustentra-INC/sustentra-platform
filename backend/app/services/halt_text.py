@@ -172,25 +172,30 @@ def plain_pipeline_result(result: dict[str, Any]) -> dict[str, Any]:
 NOT_HALTED: dict[str, Any] = {"halted": False, "halt_code": None, "halt_reason": None}
 
 
-def document_halt(pipeline_run: dict[str, Any] | None) -> dict[str, Any]:
+def document_halt(pipeline_run: dict[str, Any] | None, processing_status: str | None = None) -> dict[str, Any]:
     """``{halted, halt_code, halt_reason}`` for a document from its latest pipeline run (None: not halted).
-    ``halt_reason`` is the plain sentence for the code, never the pipeline's own text."""
+    ``halt_reason`` is the plain sentence for the code, never the pipeline's own text. A document being read
+    right now (``queued``, ``in_progress``) is not halted: its last run is the one before. A stored run that
+    does not look as expected leaves the document unmarked; it never raises."""
 
-    if not pipeline_run:
+    if not isinstance(pipeline_run, dict) or processing_status in ("queued", "in_progress"):
         return dict(NOT_HALTED)
-    halt = pipeline_run.get("halt_reason") or None
-    if halt:
+    halt = pipeline_run.get("halt_reason")
+    if halt and isinstance(halt, dict):
         plain = plain_halt_reason(halt)
-        assert plain is not None
-        return {"halted": True, "halt_code": plain["code"], "halt_reason": plain["message"]}
-    warnings = pipeline_run.get("warnings") or []
+        if plain and plain["code"]:
+            return {"halted": True, "halt_code": plain["code"], "halt_reason": plain["message"]}
+    warnings = pipeline_run.get("warnings")
     if (pipeline_run.get("status") == "partial" and pipeline_run.get("canonical_type_id")
-            and any(str(w).startswith("No extraction targets") for w in warnings)):
+            and isinstance(warnings, list) and any(str(w).startswith("No extraction targets") for w in warnings)):
         return {"halted": True, "halt_code": NO_TARGETS, "halt_reason": PLAIN_HALT[NO_TARGETS]}
     return dict(NOT_HALTED)
 
 
-def with_halt(row: dict[str, Any], pipeline_run: dict[str, Any] | None) -> dict[str, Any]:
-    """``row`` with the three halt fields added (it is not changed)."""
+def earlier_values(halt: dict[str, Any]) -> dict[str, Any]:
+    """``halt`` for a document whose halted read is newer than the values it still shows: the values are from an
+    earlier read, and the sentence says so."""
 
-    return {**row, **document_halt(pipeline_run)}
+    sentence = str(halt["halt_reason"]).rstrip(".")
+    return {**halt, "values_from_earlier_read": True,
+            "halt_reason": f"The latest read stopped: {sentence}. The values shown are from an earlier read."}

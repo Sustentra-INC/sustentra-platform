@@ -107,16 +107,7 @@ def _pipeline_runs(runs: list[ProcessingRun]) -> dict[str, dict[str, Any]]:
         return {}
     service = documents_api.current_pipeline_service()
     try:
-        if len(done) == 1:
-            found = service.get_pipeline_run(str(done[0].pipeline_run_id))
-            return {str(done[0].pipeline_run_id): found} if found else {}
-        wanted = {str(r.pipeline_run_id) for r in done}
-        out: dict[str, dict[str, Any]] = {}
-        for engagement_id in {r.engagement_id for r in done}:
-            for found in service.latest_runs_by_document(engagement_id).values():
-                if str(found.get("pipeline_run_id")) in wanted:
-                    out[str(found["pipeline_run_id"])] = found
-        return out
+        return service.get_pipeline_runs([str(r.pipeline_run_id) for r in done])
     except Exception as exc:
         logger.warning("pipeline_runs_unavailable", extra={"error_type": type(exc).__name__})
         return {}

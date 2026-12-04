@@ -427,7 +427,8 @@ def with_halt(documents: list[dict]) -> list[dict]:
         engagement_id = str(document.get("engagement_id") or "")
         if engagement_id not in runs:
             runs[engagement_id] = latest_pipeline_runs(engagement_id) if engagement_id else {}
-        out.append({**document, **document_halt(runs[engagement_id].get(str(document.get("document_id"))))})
+        out.append({**document, **document_halt(runs[engagement_id].get(str(document.get("document_id"))),
+                                                document.get("processing_status"))})
     return out
 
 
@@ -476,8 +477,14 @@ async def list_documents(engagement_id: str, user: CurrentUser = Depends(s1_read
 
 @router.get("/documents/{document_id}")
 def get_document(document_id: str, user: CurrentUser = Depends(s1_reader)) -> dict:
-    return with_halt(
-        with_ai_read([require_visible(_upload_service.get_document(document_id), user, "Document not found.")]))[0]
+    document = with_ai_read([require_visible(_upload_service.get_document(document_id), user, "Document not found.")])[0]
+    reader = getattr(_pipeline_service, "latest_run_for_document", None)
+    try:
+        run = reader(document) if reader is not None else None
+    except Exception as exc:
+        logger.warning("pipeline_runs_unavailable", extra={"error_type": type(exc).__name__})
+        run = None
+    return {**document, **document_halt(run, document.get("processing_status"))}
 
 
 @router.get("/documents/{document_id}/extraction-result/latest")
