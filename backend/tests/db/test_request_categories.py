@@ -401,11 +401,13 @@ def test_a_stale_save_cannot_overwrite_a_requests_category_and_setup_cannot_touc
     engagement_id = make_engagement(store, docs=1)
     mine = made(engagement_id, "Questions for CFO")
     payload = doc_ask(engagement_id, "A1", category=mine).json()
+    # The generic save no longer takes requests at all (409), so a stale copy cannot move one either way.
     stale = call("PUT", path(engagement_id, "workpaper-items/ask/A1"), body={"payload": {**payload, "category": "root:documents"}})
-    assert stale.status_code == 200 and stale.json()["payload"]["category"] == mine
+    assert stale.status_code == 409
     plain = {k: v for k, v in payload.items() if k != "category"}
-    assert call("PUT", path(engagement_id, "workpaper-items/ask/A1"), body={"payload": plain}).json()["payload"][
-        "category"] == mine
+    assert call("PUT", path(engagement_id, "workpaper-items/ask/A1"), body={"payload": plain}).status_code == 409
+    kept = call("GET", path(engagement_id, "workpaper-items?kind=ask")).json()["items"]
+    assert [i["payload"]["category"] for i in kept if i["item_key"] == "A1"] == [mine]
     saved = call("PATCH", f"{BASE}/{engagement_id}", body={"settings": {
         "facilities": [{"facilityId": "F1", "name": "Kent Cannery"}],
         "requestCategories": [{"key": "cat-aaaaaaaaaaaa", "tab": "documents", "parent": None, "label": "Injected"}]}})

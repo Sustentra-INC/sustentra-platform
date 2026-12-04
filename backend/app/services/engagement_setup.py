@@ -39,9 +39,27 @@ _CONTACT_OPTIONAL = ("company", "title", "phone")
 
 
 class SetupSettingsError(ValueError):
-    def __init__(self, code: str) -> None:
+    """``entry`` (DA-9) says which list entry a ``contact_*`` / ``team_*`` problem is about:
+    ``{"list": "clientContacts" | "engagementTeam", "index": <position in the sent list>, "id": <the id the client
+    sent for it, else null>}``. None for a problem with the whole list or another setting."""
+
+    def __init__(self, code: str, entry: dict[str, Any] | None = None) -> None:
         super().__init__(code)
         self.code = code
+        self.entry = entry
+
+
+def _entry_ref(list_name: str, index: int, raw: Any) -> dict[str, Any]:
+    raw_id = raw.get("id") if isinstance(raw, dict) else None
+    return {"list": list_name, "index": index, "id": raw_id if isinstance(raw_id, str) and raw_id else None}
+
+
+def _at(exc: SetupSettingsError, list_name: str, index: int, raw: Any) -> SetupSettingsError:
+    """``exc`` with the entry it is about (kept if it already names one)."""
+
+    if exc.entry is None:
+        exc.entry = _entry_ref(list_name, index, raw)
+    return exc
 
 
 def _new_id() -> str:
@@ -142,22 +160,25 @@ def _contacts(value: Any, stored_view: list[dict[str, Any]]) -> list[dict[str, A
     out: list[dict[str, Any]] = []
     changed: list[bool] = []
     ids: set[str] = set()
-    for entry in value:
+    for index, entry in enumerate(value):
         before = _stored_match(entry, stored) if isinstance(entry, dict) else None
         if before is not None and _comparable(entry) == _comparable(before):
             if before["id"] in ids:
-                raise SetupSettingsError("contact_id_invalid")
+                raise SetupSettingsError("contact_id_invalid", _entry_ref("clientContacts", index, entry))
             ids.add(before["id"])
             out.append(dict(before))
             changed.append(False)
         else:
-            out.append(_validate_contact(entry, ids))
+            try:
+                out.append(_validate_contact(entry, ids))
+            except SetupSettingsError as exc:
+                raise _at(exc, "clientContacts", index, entry) from exc
             changed.append(True)
     for i, item in enumerate(out):  # a new or edited email must not repeat another contact's
         if changed[i]:
             mail = str(item["email"]).strip().lower()
             if any(j != i and str(o.get("email") or "").strip().lower() == mail for j, o in enumerate(out)):
-                raise SetupSettingsError("contact_email_duplicate")
+                raise SetupSettingsError("contact_email_duplicate", _entry_ref("clientContacts", i, value[i]))
     return out
 
 
@@ -183,7 +204,10 @@ def _apply_contacts(out: dict[str, Any], stored: dict[str, Any], engagement_id: 
     if contacts and isinstance(incoming, dict) and any(str(incoming.get(k) or "").strip() for k in ("name", "email")):
         first = contacts[0]
         if _comparable(incoming) != _comparable(_mirror(first)):
-            merged = _validate_contact({**_mirror(first), **incoming, "id": first["id"]}, set())
+            try:
+                merged = _validate_contact({**_mirror(first), **incoming, "id": first["id"]}, set())
+            except SetupSettingsError:
+                raise  # the old UI never sent a clientContacts list or an id: no entry to point at
             if any(str(c.get("email") or "").strip().lower() == merged["email"] for c in contacts[1:]):
                 raise SetupSettingsError("contact_email_duplicate")
             for key in _CONTACT_OPTIONAL:  # fields the old UI cleared are cleared
@@ -305,9 +329,10 @@ def _team(value: Any, stored_view: list[dict[str, Any]]) -> tuple[list[dict[str,
     out: list[dict[str, Any]] = []
     check_users: set[str] = set()
     ids: set[str] = set()
-    for entry in value:
+    for index, entry in enumerate(value):
         if not isinstance(entry, dict):
             raise SetupSettingsError("team_invalid")
+        sent = entry  # the entry as the client sent it (its id, for the error's reference)
         before = _stored_match(entry, stored)
         if before is None and not entry.get("id") and entry.get("login") is not None:
             # The old UI sends {name, login} with no id: the stored entry with the same pair is that one.
@@ -321,7 +346,10 @@ def _team(value: Any, stored_view: list[dict[str, Any]]) -> tuple[list[dict[str,
             ids.add(before["id"])
             out.append(dict(before))
             continue
-        item = _validate_team_member(entry, ids, before)
+        try:
+            item = _validate_team_member(entry, ids, before)
+        except SetupSettingsError as exc:
+            raise _at(exc, "engagementTeam", index, sent) from exc
         if before is not None:
             claimed.add(before["id"])
         if "userId" in item and (before is None or before.get("userId") != item["userId"]):
@@ -436,20 +464,36 @@ async def prepare_setup_settings(db: AsyncSession, settings: dict[str, Any], org
     of ``org_id``."""
 
     out, check_users = _normalize(settings, stored, engagement_id)
+    team = out.get("engagementTeam") or []
+    sent_team = settings.get("engagementTeam")  # the saved list keeps the sent order: same index, the sent id
+
+    stored_by_id = {m["id"]: m for m in _team_view(stored if isinstance(stored, dict) else {}, engagement_id) or []}
+
+    def _not_in_org(bad: set[str]) -> SetupSettingsError:
+        for index, member in enumerate(team):  # the first new or changed entry naming one of the bad users
+            before = stored_by_id.get(member.get("id"))
+            if before is not None and before.get("userId") == member.get("userId"):
+                continue  # unchanged: it was not checked
+            if member.get("userId") in bad:
+                sent = sent_team[index] if isinstance(sent_team, list) and index < len(sent_team) else None
+                return SetupSettingsError("team_user_not_in_org", _entry_ref("engagementTeam", index, sent))
+        return SetupSettingsError("team_user_not_in_org")
+
     wanted: set[uuid.UUID] = set()
-    for raw in check_users:
+    for raw in sorted(check_users):
         try:
             wanted.add(uuid.UUID(raw))
         except ValueError as exc:
-            raise SetupSettingsError("team_user_not_in_org") from exc
+            raise _not_in_org({raw}) from exc
     if wanted:
         rows = await db.execute(
             text("SELECT id FROM users WHERE id = ANY(:ids) AND org_id = :org AND status = 'active' "
                  "AND role <> 'client' AND deleted_at IS NULL"),
             {"ids": list(wanted), "org": org_id},
         )
-        if wanted - {r[0] for r in rows}:
-            raise SetupSettingsError("team_user_not_in_org")
+        missing = wanted - {r[0] for r in rows}
+        if missing:
+            raise _not_in_org({raw for raw in check_users if uuid.UUID(raw) in missing})
     for member in out.get("engagementTeam") or []:
         if member.get("userId") in check_users:
             member["userId"] = str(uuid.UUID(member["userId"]))

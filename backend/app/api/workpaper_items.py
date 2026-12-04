@@ -9,8 +9,8 @@ checks its shape and size, not its fields, so the screens can evolve without a
 migration. Another org's engagement answers 404, like every S1 route.
 
 Requests (asks) also have action endpoints that check their state, number them and
-record who acted (``requests.py``, MVP-86). The PUT below still accepts asks until the
-frontend has moved to those endpoints.
+record who acted (``requests.py``, MVP-86). Asks are refused here (409): they change
+only through the request actions.
 
 No ``from __future__ import annotations``: FastAPI resolves these at runtime.
 """
@@ -19,12 +19,13 @@ import uuid
 from datetime import datetime
 from typing import Any, Literal
 
+from fastapi.concurrency import run_in_threadpool
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, field_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.api.engagements import _visible, require_open_engagement
-from backend.app.api.s1_access import s1_reader, s1_writer
+from backend.app.api.s1_access import can_see, s1_reader, s1_writer
 from backend.app.core.auth import CurrentUser
 from backend.app.core.db import get_db_session
 from backend.app.services import engagement_service, methodology_review, workpaper_item_service
@@ -35,6 +36,39 @@ from backend.app.services.workpaper_item_service import ITEM_KEY, MAX_PAYLOAD_BY
 router = APIRouter(prefix="/v1", tags=["workpaper"])
 
 Kind = Literal["ask", "finding", "examination", "document", "methodology"]
+
+ASKS_HAVE_ACTIONS = "Requests are saved through their own actions now. Reload the page to continue."
+
+
+def _relationship_kinds(decision: dict[str, Any]) -> set[tuple[str, str]]:
+    found = decision.get("relationships")
+    return {(str(r.get("kind")), str(r.get("otherDocumentId"))) for r in found if isinstance(r, dict)} \
+        if isinstance(found, list) else set()
+
+
+def document_decision_kind(before: dict[str, Any], after: dict[str, Any]) -> str:
+    """What a save of a document's decision changed, as one fixed word (DA-6): ``withdraw``, ``restore`` (a withdrawn
+    document brought back), ``duplicate``, ``supersede`` (the document now replaces another), ``superseded`` (another now replaces it), ``unmark`` (a duplicate or
+    replaces mark removed), ``note``, ``relationship`` (another relationship added or removed) or ``update``. Only these words reach the audit log, never a value from the payload."""
+
+    was, now = before.get("disposition") == "withdrawn", after.get("disposition") == "withdrawn"
+    if now and not was:
+        return "withdraw"
+    if was and not now:
+        return "restore"
+    old_rel, new_rel = _relationship_kinds(before), _relationship_kinds(after)
+    added = {kind for kind, _ in new_rel - old_rel}
+    for kind, word in (("duplicate", "duplicate"), ("supersedes", "supersede"),
+                       ("superseded_by", "superseded")):
+        if kind in added:
+            return word
+    if {kind for kind, _ in old_rel - new_rel} & {"duplicate", "supersedes", "superseded_by"}:
+        return "unmark"
+    if new_rel != old_rel:
+        return "relationship"
+    if any(before.get(k) != after.get(k) for k in ("note", "notes")):
+        return "note"
+    return "update"
 
 
 class WorkpaperItemSave(BaseModel):
@@ -81,6 +115,27 @@ async def list_workpaper_items(
     return WorkpaperItemList(items=items)
 
 
+async def _require_known_replacements(engagement: dict[str, Any], user: CurrentUser, payload: dict[str, Any]) -> None:
+    """A ``supersedes`` / ``superseded_by`` relationship a reviewer writes must name a document of this engagement the
+    caller can see, or the old document would be left out of the totals for a replacement that does not exist."""
+
+    from backend.app.api import documents as documents_api  # imported late: documents imports engagements too
+
+    relationships = payload.get("relationships")
+    if not isinstance(relationships, list):
+        return
+    for rel in relationships:
+        if not isinstance(rel, dict) or rel.get("kind") not in ("supersedes", "superseded_by") \
+                or is_request_relationship(rel):
+            continue
+        other = rel.get("otherDocumentId")
+        found = None
+        if isinstance(other, str) and ITEM_KEY.match(other):
+            found = await run_in_threadpool(documents_api.current_upload_service().get_document, other)
+        if found is None or str(found.get("engagement_id")) != str(engagement["id"]) or not can_see(found, user):
+            raise HTTPException(status_code=422, detail="unknown_document")
+
+
 @router.put("/engagements/{engagement_id}/workpaper-items/{kind}/{item_key}", response_model=WorkpaperItem)
 async def save_workpaper_item(
     kind: Kind,
@@ -91,12 +146,15 @@ async def save_workpaper_item(
     engagement: dict[str, Any] = Depends(require_open_engagement),
     db: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> WorkpaperItem:
+    if kind == "ask":
+        raise HTTPException(status_code=409, detail=ASKS_HAVE_ACTIONS)
     if kind == "methodology":  # decisions are recorded by the review actions, which name who acted
         raise HTTPException(status_code=422, detail="Methodology decisions are changed through the methodology review actions.")
     if not ITEM_KEY.match(item_key):
         raise HTTPException(status_code=422, detail="item_key: letters, digits and : . _ - only (max 200).")
     assert user.org_id is not None  # s1_writer excludes provider_admin
     payload = body.payload
+    before_decision: dict[str, Any] = {}
     if kind == "document":
         # A document's placements change only through the Evidence actions (which log each move). This
         # save keeps whatever is stored, so a stale tab cannot put a document back where it was.
@@ -110,18 +168,14 @@ async def save_workpaper_item(
         for kept_key in ("placements", "folderId", "rereadPending", "origin"):
             if stored and kept_key in stored[0]["payload"]:
                 payload[kept_key] = stored[0]["payload"][kept_key]
+        await _require_known_replacements(engagement, user, payload)
+        before_decision = stored[0]["payload"] if stored and isinstance(stored[0]["payload"], dict) else {}
         before = stored[0]["payload"].get("relationships") if stored else None
         kept = [r for r in before if is_request_relationship(r)] if isinstance(before, list) else []
         if kept:
             sent = payload.get("relationships")
             payload["relationships"] = [*(r for r in sent if not is_request_relationship(r)), *kept] \
                 if isinstance(sent, list) else kept
-    elif kind == "ask":
-        # The category a request is filed under changes only through its move action: a stale save keeps what is stored.
-        stored = await workpaper_item_service.get_items(db, engagement["id"], "ask", [item_key], for_update=True)
-        payload = {k: v for k, v in payload.items() if k != "category"}
-        if stored and "category" in stored[0]["payload"]:
-            payload["category"] = stored[0]["payload"]["category"]
     row = await workpaper_item_service.save_item(
         db,
         org_id=engagement["org_id"],
@@ -131,9 +185,14 @@ async def save_workpaper_item(
         payload=payload,
         user_id=user.id,
     )
+    event = "workpaper_item_saved"
+    metadata: dict[str, Any] = {"kind": kind, "item_key": item_key}  # never the payload
+    if kind == "document":  # DA-6: a document's decision has its own event, so the feed can tell it from a finding
+        event = "document_decision_saved"
+        metadata = {**metadata, "document_id": item_key, "decision": document_decision_kind(before_decision, payload)}
     await write_audit_event(
         db,
-        "workpaper_item_saved",
+        event,
         org_id=engagement["org_id"],
         actor_user_id=user.id,
         actor_role=user.role,
@@ -142,6 +201,6 @@ async def save_workpaper_item(
         request_id=getattr(request.state, "request_id", None),
         ip_address=request.client.host if request.client else None,
         user_agent=request.headers.get("user-agent"),
-        metadata={"kind": kind, "item_key": item_key},  # never the payload
+        metadata=metadata,
     )
     return WorkpaperItem(**row)

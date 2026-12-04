@@ -516,3 +516,138 @@ def test_a_digit_in_a_label_is_not_read_as_the_value(tmp_path: Path) -> None:
     assert _values(_read(tmp_path, text, "CT-S2-SUPPFACTOR"))["conveyed_emission_rate"] == (400, "kg/MWh")
     title_only = "Supplier CO2 Emission Rate Disclosure\nDisclosure ID: D-9\n"
     assert "conveyed_emission_rate" not in _values(_read(tmp_path, title_only, "CT-S2-SUPPFACTOR"))
+
+
+@pytest.mark.parametrize(("line", "type_id", "field"), [
+    ("Certificate REC-2024-77 Quantity: pending", "CT-S2-EAC", "instrument_quantity"),
+    ("Certificate REC-2024-77 Quantity", "CT-S2-EAC", "instrument_quantity"),
+    ("Agreement PPA-12 Contract Quantity: see schedule", "CT-S2-PPA", "instrument_quantity"),
+])
+def test_a_number_in_an_id_before_the_label_is_not_the_value(tmp_path: Path, line: str, type_id: str, field: str) -> None:
+    # pattern_required reads after the label only: "2024" of REC-2024-77 and the 12 of PPA-12 are not quantities.
+    assert field not in _values(_read(tmp_path, f"Document\n{line}\n", type_id))
+
+
+def test_an_id_with_hyphenated_numbers_is_not_split_into_a_number(tmp_path: Path) -> None:
+    out = _values(_read(tmp_path, "Agreement\nAgreement Number: PPA-77-2023\nContract Quantity: 40,000 MWh\n", "CT-S2-PPA"))
+    assert out["instrument_quantity"] == (40000, "MWh") and out["instrument_id"] == ("PPA-77-2023", None)
+
+
+class _SpyAi:
+    """Stands in for Sustentra's AI reading: records the type it was asked about and the extra fields it would be offered."""
+
+    def __init__(self) -> None:
+        self.type_id: str | None = None
+        self.gap_fields: set[str] = set()
+
+    def assist(self, **kwargs: Any) -> Any:
+        self.type_id = kwargs["canonical_type_id"]
+        self.gap_fields = {t["field_id"] for t in kwargs["gap_targets"]() if t.get("ai_only")}
+
+        class Outcome:
+            result = kwargs["extraction_result"]
+            warnings: list[str] = []
+            reading = False
+
+        return Outcome()
+
+
+class _Classifier:
+    def classify(self, payload: dict[str, Any]) -> dict[str, Any]:
+        return {"status": "multi_type_candidate", "primary_canonical_type_id": "CT-S2-EAC", "confidence": 0.9,
+                "candidate_matches": [{"canonical_type_id": "CT-S2-ELEC"}]}
+
+
+def test_a_bill_matched_as_a_new_type_and_electricity_is_read_as_electricity(tmp_path: Path) -> None:
+    path = tmp_path / "bill.txt"
+    path.write_text("Metro Power\nElectric Bill\nAccount Number: MP-1\nService Period: 01/01/2025 to 01/31/2025\n"
+                    "Total Usage: 1,200 kWh\n")
+    spy = _SpyAi()
+    service = PipelineOrchestrationService(
+        pipeline_repository=InMemoryPipelineRunRepository(),
+        extraction_result_repository=InMemoryExtractionResultRepository(),
+        classification_service=_Classifier(), ai_extraction=spy)
+    out = service.process_local_document(str(path), engagement_id="ENG", persist_run=False, org_id="00000000-0000-0000-0000-000000000001")
+    run = out["pipeline_run"]
+    assert run["canonical_type_id"] == "CT-S2-ELEC"
+    assert {t["canonical_type_id"] for t in out["extraction_targets"]} == {"CT-S2-ELEC"}
+    assert spy.type_id == "CT-S2-ELEC"
+    assert not spy.gap_fields & FIELDS["CT-S2-EAC"], "the AI must not be asked for a certificate's fields on a bill"
+
+
+def test_a_multi_type_plan_does_not_read_header_text_as_a_date() -> None:
+    # EV-BLR003-2023-001: stationary and mobile fuel targets together take the generic path. The header row
+    # "Date Posted  Fuel Type  Quantity ..." must not become service_date or transaction_date; the date is on the row below.
+    from backend.app.services.parser_service import ParserService
+
+    fixture = ROOT / "s1-test-suite" / "s1-test-suite-converted-inputs" / "production_inputs" / "text" / "EV-BLR003-2023-001.txt"
+    parser_output = ParserService().parse_document(str(fixture), "DOC-1", "RUN-1")
+    service = ExtractionTargetService()
+    targets = (service.get_targets_for_canonical_type("CT-S1-FUELQTY")
+               + service.get_targets_for_canonical_type("CT-S1-MOBFUEL"))
+    items = ExtractionService().extract({"parser_output": parser_output, "extraction_targets": targets,
+                                         "evidence_id": "EV"})["items"]
+    dates = {t["field_id"] for t in targets if t["value_type"] in ("date", "date_range")}
+    assert "transaction_date" in dates and "service_period_start" in dates
+    for item in items:
+        if item["field_name"] in dates and item["raw_value"] is not None:
+            assert re.search(r"\d", str(item["raw_value"])), (item["field_name"], item["raw_value"])
+
+
+def _routed(tmp_path: Path, type_id: str) -> dict[str, Any]:
+    from backend.tests.services import test_ai_routing as ar
+
+    routing, _ = ar.router(ar.FakeClaude(ar.said(type_id, "Refrigerant charge log and top-up record")))
+    service = ar.pipeline(routing)
+    service._target_service = ExtractionTargetService()  # the real field lists, not a fake plan
+    return ar.read(service, tmp_path)
+
+
+def test_a_type_sustentras_ai_suggests_is_kept_now_that_it_has_a_field_list(tmp_path: Path) -> None:
+    # Before the lists, an unplaced document the AI named CT-S2-EAC was dropped as "no_targets". Now the suggestion
+    # stands (a reviewer confirms the type); a type with no list (CT-S1-PROCMASS) is still dropped.
+    kept = _routed(tmp_path, "CT-S2-EAC")
+    assert kept["canonical_type_source"] == "ai" and kept["canonical_type_id"] == "CT-S2-EAC"
+    dropped = _routed(tmp_path, "CT-S1-PROCMASS")
+    assert dropped["canonical_type_source"] == "none" and "ai_routing_ignored: no_targets" in dropped["warnings"]
+
+
+def test_the_layout_read_types_agree_with_the_pipeline_and_the_totals_reader() -> None:
+    from backend.app.services.extraction_target_service import LAYOUT_READ_TYPE_IDS
+    from backend.app.services.pipeline_orchestration_service import LAYOUT_EXTRACTOR_TYPE_IDS
+    from backend.app.services.reported_totals import REPORTED_TYPES
+
+    assert LAYOUT_READ_TYPE_IDS == set(LAYOUT_EXTRACTOR_TYPE_IDS) | set(REPORTED_TYPES)
+
+
+@pytest.mark.parametrize("type_id", TYPES)
+def test_a_document_where_nothing_was_read_stays_partial_with_a_reason(tmp_path: Path, type_id: str) -> None:
+    out = _read(tmp_path, GAS_BILL, type_id)
+    run = out["pipeline_run"]
+    assert run["status"] == "partial"
+    assert any(w.startswith(f"No values were read from this document as {type_id}") for w in run["warnings"])
+
+
+@pytest.mark.parametrize("type_id", TYPES)
+def test_the_stored_status_follows_claires_requirement_level_and_condition(type_id: str) -> None:
+    claire = _claire()
+    for config in (c for c in ExtractionTargetService().configs if c.canonical_type_id == type_id):
+        book, row_number, _ = re.findall(r"(D[45]) Scope [12] schema, sheet \S+, row (\d+) \(([\w-]+)\)", config.notes or "")[0]
+        row = claire[book][int(row_number)]
+        derived = "optional" if row[11] != "Core" else ("conditional" if str(row[12] or "").strip() else "core")
+        assert str(row[11]) in (config.notes or ""), "the notes cite her Requirement_Level"
+        if config.ai_only:
+            assert config.required_status == "optional"  # no placeholder is planned for a field only the AI reads
+        elif "Stored as" in (config.notes or "") and "derived from her Condition" not in (config.notes or ""):
+            assert config.required_status != derived  # a documented deviation says why
+        else:
+            assert config.required_status == derived, (type_id, config.field_id)
+
+
+@pytest.mark.parametrize(("line", "type_id", "field"), [
+    ("Breaker CB-12 SF6 Nameplate Capacity: see label", "CT-S1-ELECSF6", "sf6_nameplate_capacity"),
+    ("Component V-2231 Leak Rate: below threshold", "CT-S1-EQUIPLEAK", "measured_leak_rate"),
+    ("Dryer DRY-001 nameplate capacity.", "CT-S1-FGASINV", "nameplate_capacity"),
+])
+def test_a_number_in_an_id_or_a_label_is_not_the_value(tmp_path: Path, line: str, type_id: str, field: str) -> None:
+    assert field not in _values(_read(tmp_path, f"Record\n{line}\n", type_id))

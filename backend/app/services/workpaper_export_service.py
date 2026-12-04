@@ -273,7 +273,7 @@ _CHECK_NAMES = {
     "overlapping_period": "Overlapping bills",
     "cross_year_counted_in_full": "Bill runs across the reporting period (counted in full)",
     "outside_period_counted": "Bill is outside the reporting period (counted)",
-    "date_missing": "No service period on the bill",
+    "date_missing": "No accepted service period on the bill",
 }
 _SEVERITY = {"warning": "Warning", "review": "Needs review", "info": "For information"}
 
