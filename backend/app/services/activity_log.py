@@ -81,7 +81,7 @@ EVENT_LABELS: dict[str, str] = {
     "request_created": "Request created",
     "request_edited": "Request edited",
     "request_sent": "Request sent",
-    "request_resolved": "Request resolved",
+    "request_resolved": "Request closed",
     "request_withdrawn": "Request withdrawn",
     "request_moved": "Request moved",
     "request_reply_added": "Reply added",  # PR 395
@@ -584,7 +584,7 @@ def _summary(event: str, a: str, meta: Mapping[str, Any], ctx: Context, *, autom
         case "request_sent":
             return f"{a} sent {_count(meta.get('count'), 'request')}"
         case "request_resolved":
-            return f"{a} resolved {ask()}"
+            return f"{a} closed {ask()}"
         case "request_withdrawn":
             return f"{a} withdrew {ask()}"
         case "request_moved":

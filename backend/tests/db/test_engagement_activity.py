@@ -140,7 +140,7 @@ def test_requests_fields_lines_comments_and_setup_are_named(documents: dict[str,
        at=T0 - timedelta(minutes=5))
     ev(eng, "workpaper_exported", {"format": "xlsx", "copy_id": "copy-1", "sha256": "ab"}, at=T0 - timedelta(minutes=6))
     got = {i["event_type"]: i for i in items(eng)}
-    assert got["request_resolved"]["summary"] == "Claire Q. resolved the request for 'Kent Cannery electricity Aug 2025'"
+    assert got["request_resolved"]["summary"] == "Claire Q. closed the request for 'Kent Cannery electricity Aug 2025'"
     assert got["request_resolved"]["target"] == {"type": "request", "id": "ask-1",
                                                  "name": "Kent Cannery electricity Aug 2025"}
     assert got["request_withdrawn"]["summary"] == "Claire Q. withdrew (deleted)"
