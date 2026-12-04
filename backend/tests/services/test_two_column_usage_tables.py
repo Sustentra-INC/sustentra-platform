@@ -119,3 +119,22 @@ def test_electricity_stays_on_three_or_more_columns() -> None:
     outcome = ElectricityExtractor().extract(book, found, "EV-1")
     assert not [c for c in outcome.candidates if c["field_name"] == "activity_quantity"
                 and c["normalized_value"] is not None and c.get("record_index")]
+
+
+def test_a_per_delivery_or_hhv_basis_quantity_on_a_wider_table_is_still_read(targets: list[dict]) -> None:
+    per = [["Date", "Product", "Gallons per delivery"], ["2024-01-05", "Diesel", 100], ["2024-02-05", "Diesel", 70]]
+    assert [float(c["normalized_value"]) for c in _quantities(_book(("Log", per)), targets)] == [100, 70]
+    hhv = [["Date", "Fuel", "MMBtu (HHV basis)"], ["2024-01-05", "Natural Gas", 91], ["2024-02-05", "Natural Gas", 64]]
+    assert [float(c["normalized_value"]) for c in _quantities(_book(("Log", hhv)), targets)] == [91, 64]
+
+
+def test_a_rate_over_time_is_not_the_quantity(targets: list[dict]) -> None:
+    rows = [["Billing Period", "Therms", "Usage per day", "Days"], ["2024-01", 500, 16.1, 31], ["2024-02", 450, 15.5, 29]]
+    q = _quantities(_book(("Log", rows), ("x", [["Natural gas"]])), targets)
+    assert sum(float(c["raw_value"]) for c in q) == 950  # the therms, not the 16.1 + 15.5 rate
+
+
+def test_a_fiscal_year_label_stays_undated(targets: list[dict]) -> None:
+    rows = [["Diesel"], ["Fiscal Year", "Gallons"], ["FY2024", 1700], ["2023-24", 1500]]
+    outcome = StationaryCombustionExtractor().extract(_book(("Summary", rows)), targets, "EV-1")
+    assert not [c for c in outcome.candidates if c["field_name"] == "service_period_start" and c["normalized_value"]]

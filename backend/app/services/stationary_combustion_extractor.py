@@ -336,7 +336,8 @@ ELECTRIC_UNITS = frozenset({"kWh", "MWh"})
 _QTY_EXCLUDE = ("read", "factor", "heat value", "heat content", "price", "rate", "amount", "charge", "cost",
                 "$", "days", "multiplier", "pressure", "tax", "total amount", "balance",
                 "capacity", "tank", "size", "level", "efficiency",
-                "co2", "emission", "hhv", " per ")  # factors and conversions are not usage
+                "co2", "emission",  # an emissions column is not usage
+                " per day", " per month", " per hour", " per week", " per year")  # a rate over time is not usage
 _ID_HEADERS = ("meter number", "meter id", "meter #", "meter no", "meter", "tank", "invoice", "ticket", "delivery no")
 _UNIT_HEADERS = ("unit", "units", "uom", "unit of measure")
 _PRODUCT_HEADERS = ("product", "description", "fuel", "commodity", "item")
@@ -359,7 +360,7 @@ _DATE_HEADERS = ("date", "delivery date", "read date", "invoice date", "date pos
 _QUANTITY_WORDS = ("usage", "consumption", "consumed", "delivered", "billed", "used", "issued", "dispensed",
                    "pumped", "added", "fuel", "quantity", "qty", "volume")
 _PERIOD_LABEL_HEADERS = ("month", "period", "year", "billing month", "billing period", "reporting year",
-                         "calendar year", "fiscal year", "reporting period")
+                         "calendar year", "reporting period")  # not "fiscal year": its start month is the company's
 _PER_HUNDRED_RE = re.compile(r"/\s*\d+\s*[a-z]+")
 # A "Description" column is the product column only when no column is headed by the fuel itself.
 _GENERIC_PRODUCT_HEADERS = ("description", "item")
@@ -862,7 +863,7 @@ def _whole_month(text: str) -> list[str]:
     """[first day, last day] when ``text`` is exactly a year and month ("2025-01"), as a report's Month
     column writes it; nothing otherwise."""
 
-    year_only = re.fullmatch(r"\s*(?:(?:calendar |fiscal |reporting )?year\s+)?((?:19|20)\d{2})\s*", text, re.I)
+    year_only = re.fullmatch(r"\s*(?:(?:calendar |reporting )?year\s+)?((?:19|20)\d{2})\s*", text, re.I)
     if year_only is not None:  # a Year column: the whole year
         return [f"{int(year_only.group(1))}-01-01", f"{int(year_only.group(1))}-12-31"]
     named = re.fullmatch(r"\s*([A-Za-z]{3,9})\.?[ -]+((?:19|20)\d{2})\s*", text)
