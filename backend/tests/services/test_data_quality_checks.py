@@ -137,3 +137,94 @@ def test_a_bill_without_a_service_period_is_flagged_and_deliveries_are_events() 
 def test_without_a_reporting_period_only_the_document_checks_run() -> None:
     findings = run_checks(monthly("BILLS", [1, 2]) + [bill("COPY", "2025-01-01", "2025-01-31", 101.0)], (None, None))
     assert triggers(findings) == [("Q-003", "duplicate_counting_risk")]
+
+
+# --- Two meters on one bill; wording for records the totals do not count -------------------------------------------
+def _on(meter: str | None, record: int, kind: str | None = "meter", **kwargs) -> EvidenceRecord:
+    from dataclasses import replace
+
+    return replace(bill("BILL-1", "2025-03-01", "2025-03-30", 100.0 + record, record=record, **kwargs), meter=meter,
+                   meter_kind=kind)
+
+
+def _q004(a: EvidenceRecord, b: EvidenceRecord) -> bool:
+    return any(f["check"] == "Q-004" for f in run_checks([a, b], YEAR))
+
+
+def test_two_different_meter_columns_on_one_bill_are_not_counted_twice() -> None:
+    assert not _q004(_on("MTR-A1", 1), _on("MTR-A2", 2))
+
+
+def test_the_same_meter_written_two_ways_is_still_an_overlap() -> None:
+    assert _q004(_on("MTR-A1", 1), _on(" mtr-a1 ", 2))
+    assert _q004(_on("PR-A1173", 1), _on("PRA1173", 2))
+    assert _q004(_on("PR-A1173", 1), _on("PR A1173", 2))
+
+
+def test_a_line_with_no_meter_beside_a_metered_one_is_still_flagged() -> None:
+    assert _q004(_on("MTR-A1", 1), _on(None, 2, kind=None))
+
+
+def test_invoice_ticket_or_tank_ids_do_not_tell_lines_apart() -> None:
+    assert _q004(_on("INV-1001", 1, "other"), _on("INV-1002", 2, "other"))
+    assert _q004(_on("INV-1001", 1, "other"), _on("INV-1001R", 2, "other"))
+    assert _q004(_on("MTR-A1", 1, "meter"), _on("INV-1002", 2, "other"))
+    assert _q004(_on("MTR-A1", 1, None), _on("MTR-A2", 2, None))  # an id of unknown kind is not a meter
+
+
+def _state(record: EvidenceRecord, state: str, reason: str | None = None) -> EvidenceRecord:
+    from dataclasses import replace
+
+    return replace(record, count_state=state, not_counted_reason=reason)
+
+
+def _only(findings: list[dict], trigger: str) -> dict:
+    [found] = [f for f in findings if f["trigger"] == trigger]
+    return found
+
+
+def test_outside_period_wording_follows_what_the_totals_do() -> None:
+    old = bill("OLD", "2024-01-03", "2024-02-01")
+    counted = _only(run_checks([old], YEAR), "outside_period_counted")
+    assert "counted in full because it was accepted" in counted["message"]
+    assert counted["detail"]["counted"] == "in_full"
+    cases = {
+        ("not_accepted", None): "It is not accepted, so it is not counted; once accepted and on a line it would be counted in full.",
+        ("not_counted", "off_line"): "It is accepted but not counted: it is not on a calculation line.",
+        ("not_counted", "held"): "It is accepted but not counted: it is held until a reviewer decides.",
+        ("not_counted", "no_figure"): "It is accepted but not counted: its calculation line has no figure.",
+        ("rejected", None): "It is rejected, so it is not counted.",
+    }
+    for (state, reason), text in cases.items():
+        found = _only(run_checks([_state(old, state, reason)], YEAR), "outside_period_counted")
+        assert text in found["message"] and "because it was accepted" not in found["message"]
+        assert found["detail"]["counted"] == state
+        assert found["detail"].get("not_counted_reason") == reason
+
+
+def test_cross_year_and_missing_period_wording_follow_what_the_totals_do() -> None:
+    across = bill("X", "2024-12-20", "2025-01-20")
+    assert "accepted amount is counted in full" in _only(run_checks([across], YEAR), "cross_year_counted_in_full")["message"]
+    found = _only(run_checks([_state(across, "not_counted", "off_line")], YEAR), "cross_year_counted_in_full")
+    assert "accepted amount is counted in full" not in found["message"] and "not on a calculation line" in found["message"]
+    undated = bill("U", None, None)
+    said = _only(run_checks([undated], YEAR), "date_missing")
+    assert said["message"].endswith("so it is counted in full. Check the dates it covers.")
+    pending = _only(run_checks([_state(undated, "not_counted", "off_line")], YEAR), "date_missing")
+    assert "so it is counted in full" not in pending["message"] and "accepted but not counted" in pending["message"]
+    assert pending["detail"] == {"counted": "not_counted", "not_counted_reason": "off_line"}
+
+
+def test_an_overlap_of_records_not_counted_does_not_say_days_are_counted_twice() -> None:
+    a, b = bill("A", "2025-03-01", "2025-03-31"), bill("B", "2025-03-15", "2025-04-15")
+    [f] = [f for f in run_checks([a, b], YEAR) if f["check"] == "Q-004"]
+    assert "are counted twice" in f["message"]
+    [f] = [f for f in run_checks([_state(a, "not_accepted"), b], YEAR) if f["check"] == "Q-004"]
+    assert "would be counted twice once both are counted" in f["message"]
+
+
+def test_a_record_that_needs_more_evidence_says_so() -> None:
+    old = bill("OLD", "2024-01-03", "2024-02-01")
+    found = _only(run_checks([_state(old, "needs_evidence")], YEAR), "outside_period_counted")
+    assert "It needs more evidence, so it is not counted." in found["message"]
+    assert found["detail"]["counted"] == "needs_evidence"

@@ -61,6 +61,10 @@ class FakeStore:
     def list_by_document(self, document_id: str) -> list[dict]:
         return self.reviews.get(document_id, [])
 
+    def latest_runs_by_document(self, engagement_id: str) -> dict[str, dict]:
+        """Each document's latest pipeline run (a test sets ``runs`` by document id; none by default)."""
+        return dict(getattr(self, "runs", {}))
+
 
 class SetupFromStoreService(EngagementRecalculationService):
     """The service with every document placed on a calculation line, for tests of the arithmetic.

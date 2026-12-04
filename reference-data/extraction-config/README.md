@@ -25,6 +25,10 @@ The seed aligns `canonical_type_id` values to the real Vocabulary Library:
 - `CT-S1-FUELQTY` — Stationary Fuel Consumption Record
 - `CT-S1-MOBFUEL` — Mobile Fuel Consumption Record
 
+The seed has since grown to the types listed in `docs/document-type-fields.md` (type, fields, Claire's source row for
+each field, and which reader reads it). A field's `regulatory_field_id` is Claire's Field_ID. Rows are added by hand
+in a PR with a test that checks the cited row of her schema.
+
 ## Status and versioning
 
 - `population_status` is `provisional` for all seed rows.

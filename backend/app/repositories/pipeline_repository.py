@@ -47,6 +47,16 @@ class _BasePipelineRunRepository:
         matches = self.list_by_evidence(evidence_id)
         return matches[-1] if matches else None
 
+    def get_latest_by_document(self, document_id: str) -> dict | None:
+        mine = [r for r in self._records() if r.get("document_id") == document_id]
+        return mine[-1] if mine else None
+
+    def get_by_ids(self, pipeline_run_ids: list[str]) -> dict[str, dict]:
+        """The runs with these ids, by id (the last record of an id wins)."""
+
+        wanted = set(pipeline_run_ids)
+        return {str(r["pipeline_run_id"]): r for r in self._records() if r.get("pipeline_run_id") in wanted}
+
 
 class InMemoryPipelineRunRepository(_BasePipelineRunRepository):
     def __init__(self) -> None:
@@ -111,3 +121,9 @@ class PostgresPipelineRunRepository(_BasePipelineRunRepository):
 
     def get_latest_by_evidence(self, evidence_id: str) -> dict | None:
         return self._table.latest(evidence_id=evidence_id)
+
+    def get_latest_by_document(self, document_id: str) -> dict | None:
+        return self._table.latest(document_id=document_id)
+
+    def get_by_ids(self, pipeline_run_ids: list[str]) -> dict[str, dict]:
+        return {str(r["pipeline_run_id"]): r for r in self._table.select_in("pipeline_run_id", pipeline_run_ids)}
