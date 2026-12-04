@@ -360,7 +360,10 @@ def rework(trace: LineTrace, line_context: tuple[dict[str, Any], dict[str, Any]]
     out: dict[str, Any] = {"mass_t": {}, "gas_co2e_t": {}, "rows": {}}
     mmbtu = _num(blocks["mmbtu"].recomputed)
     assert mmbtu is not None
-    chosen = next(c.chosen for c in again.choices if c.id == ef.CHOICE_ID)
+    picked = next(c.chosen for c in again.choices if c.id == ef.CHOICE_ID)
+    if picked is None:  # a steam emission factor choice always names an option; refuse rather than assume one
+        raise ops.TraceError("The steam emission factor choice has no option chosen.")
+    chosen = picked
     for gas in GASES:
         emitted = blocks[f"emissions.{gas}"].recomputed
         co2e = _num(blocks[f"gwp.{gas}"].recomputed)

@@ -24,6 +24,13 @@ class CompanyMethod:
     known: bool = False
     equations: Mapping[str, str] = field(default_factory=dict)  # gas -> eq_1 | eq_2 | eq_3, where the company's is known
     hhv_basis: str | None = None
+    # BE-11g: the id of the Step 2 unit conversion the company used (``stationary_unit``), where known
+    unit_conversion: str | None = None
+
+    def conversion(self) -> str | None:
+        """The company's Step 2 conversion; None when the method is unknown or names none."""
+
+        return self.unit_conversion if self.known else None
 
     def equation(self, gas: str) -> str:
         """The company's equation for ``gas``; Eq. 1 when the method is unknown or the company named none (no HHV)."""
@@ -46,7 +53,7 @@ def company_method(line: Mapping[str, Any]) -> CompanyMethod:
     Today it is unknown: no equation and no HHV of the company's is stored on a line (its company side holds its
     activity and reported total only), so every line defaults to Eq. 1 and the numbers are as they were.
     TODO(BE-11c): read the company's equation per gas and its HHV basis from the accepted workbook cells, and return
-    ``CompanyMethod(known=True, equations={...}, hhv_basis=...)``; with no HHV in the workbook, known with no equations.
+    ``CompanyMethod(known=True, equations={...}, hhv_basis=..., unit_conversion=...)``; with no HHV in the workbook, known with no equations.
     """
 
     return UNKNOWN

@@ -440,8 +440,8 @@ def test_a_stale_hhv_after_the_unit_of_the_line_changed_is_not_applied() -> None
 
 def test_the_equation_choice_is_a_choice_with_a_stable_id_per_gas() -> None:
     trace = line_of(run(coal_store(), **COAL_KW), COAL)["trace"]
-    assert [c["id"] for c in trace["choices"]] == ["method", "equation:CO2", "equation:CH4", "equation:N2O", "ef_source"]
-    assert all([o["id"] for o in c["options"]] == ["eq_1", "eq_2", "eq_3"] for c in trace["choices"][1:-1])
+    assert [c["id"] for c in trace["choices"]] == ["method", "equation:CO2", "equation:CH4", "equation:N2O", "ef_source", "unit_conversion"]
+    assert all([o["id"] for o in c["options"]] == ["eq_1", "eq_2", "eq_3"] for c in trace["choices"][1:4])
     assert [b["choice_id"] for b in next(s for s in trace["steps"] if s["id"] == "emissions")["blocks"]] == [
         "equation:CO2", "equation:CH4", "equation:N2O"]
     assert math.isfinite(trace["result"]["recomputed"])

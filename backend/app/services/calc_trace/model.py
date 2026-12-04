@@ -140,6 +140,10 @@ class ChoiceOption:
     # why an option is unavailable, as a code: ``no_factor_in_source`` (an emission factor source has no factor for the
     # line's fuel, gas or unit). Left out where None.
     code: str | None = None
+    # BE-11g, a unit conversion option: the factor Step 2 applies (exact, from the conversion table) and the unit it leaves
+    # the activity data in. Left out elsewhere.
+    factor: float | None = None
+    result_unit: str | None = None
 
 
 @dataclass
@@ -147,7 +151,7 @@ class Choice:
     id: str
     label: str
     options: list[ChoiceOption]
-    chosen: str
+    chosen: str | None  # None: nothing is chosen (a unit conversion no option of which can be used: BE-11g)
     chosen_by: str = "default"  # default | reviewer; an AI suggestion never sets it
     company: str | None = None
     suggestion: Suggestion | None = None
@@ -254,7 +258,7 @@ class LineTrace:
 
 # (class name, field) pairs whose null is meaningful and so is kept on the wire.
 _KEEP_NULL = {("Term", "op"), ("TraceStep", "n"), ("Operand", "value"), ("Side", "value"), ("TraceResult", "company"),
-              ("TraceResult", "recomputed"), ("TraceResult", "difference")}
+              ("TraceResult", "recomputed"), ("TraceResult", "difference"), ("Choice", "chosen")}
 
 
 def to_plain(value: Any) -> Any:
