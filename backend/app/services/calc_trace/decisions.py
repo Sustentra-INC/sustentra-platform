@@ -700,7 +700,7 @@ def _choice(trace: LineTrace, choice_id: str, decision: Mapping[str, Any], outco
                                           message="Not applied: that option is not available for this line."))
         return None
     if panel == "fugitive" and choice_id in ("method", fugitive.EQUIPMENT_CHOICE) and option.id != choice.chosen:
-        outcome.routes[choice_id] = (choice.chosen, option.id)  # worked by ``fugitive.rework`` (``_fugitive``)
+        outcome.routes[choice_id] = (choice.chosen or "", option.id)  # worked by ``fugitive.rework`` (``_fugitive``)
         choice.chosen = option.id
     elif option.id != choice.chosen and choice_id == electricity.REGION_CHOICE and panel == "electricity":
         return option.id  # another subregion of the facility's ZIP code: worked as its factors (``_region_values``)
@@ -719,7 +719,7 @@ def _choice(trace: LineTrace, choice_id: str, decision: Mapping[str, Any], outco
         if panel == "stationary" and gas and option.id == stationary.EQ1:
             outcome.routes.pop(choice_id, None)  # back on the calculator's own equation, over the company's default
         else:
-            outcome.routes[choice_id] = (stationary.EQ1 if panel == "stationary" and gas else choice.chosen, option.id)
+            outcome.routes[choice_id] = (stationary.EQ1 if panel == "stationary" and gas else choice.chosen or "", option.id)
         choice.chosen = option.id
     choice.chosen_by = "reviewer"
     outcome.applied.append(_entry("choice", choice_id, None, status=status, value=option.id))

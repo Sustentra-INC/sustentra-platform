@@ -513,7 +513,7 @@ def line_hhv(trace: LineTrace, context: dict[str, Any] | None, theirs: company.C
     if offer is None:
         return None
     choice = next((c for c in trace.choices if c.id == hhv_source.CHOICE_ID), None)
-    basis = choice.chosen if choice is not None else hhv_source.DEFAULT
+    basis = choice.chosen if choice is not None and choice.chosen is not None else hhv_source.DEFAULT
     value = offer.value_of(basis)
     if value is None:
         basis, value = hhv_source.DEFAULT, offer.default

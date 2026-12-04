@@ -141,7 +141,7 @@ def _build(family: str, line: dict[str, Any], rows: list[dict[str, Any]], flags:
         **row_facts(r, float(r["counted_in_base"]))) for i, r in enumerate(parts)]
     given = company["activity"] if company else None
     inputs["activity.total"] = TraceInput(
-        "activity.total", "Activity data", "evidence_sum", required_for=[c.chosen for c in choices[:1]],
+        "activity.total", "Activity data", "evidence_sum", required_for=[c.chosen for c in choices[:1] if c.chosen is not None],
         recomputed=Side(total, total_unit, "accepted" if parts else "awaiting_review",
                         SourceRef("derived", from_=[ir.id for ir in input_rows]) if input_rows else None),
         company=Side(float(given["quantity"]), normalise_unit(str(given["unit"])), "accepted") if given else None,
