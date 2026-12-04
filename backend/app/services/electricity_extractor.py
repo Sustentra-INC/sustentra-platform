@@ -322,7 +322,8 @@ class ElectricityExtractor(StationaryCombustionExtractor):
         quantity = Located(number[1], [cell], under, parts[-1].quantity.confidence,
                            context=f"{header}{_HEADER_SEPARATOR}{under.text}")
         # The total belongs to the meter its parts were read under, so it keeps that id and what the id is (a meter or not).
-        owner = next((r for r in parts if r.hint), None)
+        owner = next((r for r in parts if r.hint and not _COMPONENT_RE.search(_norm(r.hint))
+                      and _TOTAL_RE.match(_norm(r.hint)) is None), None)
         return UsageRecord(quantity=quantity, unit_raw=parts[-1].unit_raw, unit_located=parts[-1].unit_located,
                            hint=owner.hint if owner else None, hint_kind=owner.hint_kind if owner else None)
 

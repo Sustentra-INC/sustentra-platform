@@ -464,3 +464,12 @@ def test_three_time_of_use_meters_each_with_a_total_row_give_each_meters_total(t
 def test_a_single_meter_with_a_total_row_is_unchanged(targets: list[dict]) -> None:
     text = _TOTALS_HEADER + "Meter Number\tUsage\tUnit\nM-1\t8,000\tkWh\nTotal\t8,000\tkWh\n"
     assert [v for _, v in _mwh(text, targets)] == [pytest.approx(8.0)]
+
+
+def test_a_peak_label_in_the_meter_column_is_not_the_totals_meter(targets: list[dict]) -> None:
+    text = ("Coastal Electric Cooperative\nAccount Number\tCEC-77\nService Period\tFeb 1, 2025 to Feb 28, 2025\n"
+            "Meter Number\tRegister\tkWh\nOn-Peak\tOn-Peak\t3,000\nOff-Peak\tOff-Peak\t5,000\nTotal\t\t8,000\n")
+    extractor = ElectricityExtractor()
+    records, _ = extractor._part_records(extractor._rows(_text_output(text)), None)
+    total = [r for r in records if r.quantity.raw.replace(",", "") == "8000"]
+    assert len(total) == 1 and (total[0].hint, total[0].hint_kind) == (None, None)
