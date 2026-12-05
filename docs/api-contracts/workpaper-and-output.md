@@ -27,6 +27,7 @@ Download the workpaper as an Excel file (`.xlsx`): the same numbers the screens 
 | 503 (`Retry-After: 5`) | `The workpaper could not be saved, so it was not downloaded. Please try again in a moment.` | the exact bytes could not be kept. **Nothing was sent**; retry |
 
 - Side effects: the exact bytes served are kept first (a saved copy, below), together with the download record and audit `workpaper_exported` (`format`, `copy_id`, `sha256`, `size_bytes`, `copy_reused`), in one transaction. A download is never served without its record. If the content has not changed since the last export the same copy is reused (`copy_reused: true`).
+- Links and the Monthly sheet (DB-11): in the file, the "Data point" cell of Final outputs and Data points and the "Line" cell of Roll-up link to the first Sources row of the same category, and each Sources row's "Document" cell links to its row on the Evidence sheet (links to a place in the same file, working on protected sheets; no link where there is nothing to point at). A Monthly sheet (per calculation line and month: quantity, unit, status counted / counted in part / not reviewed / no document) follows Sources once the route passes the line schedules; until then the file has no Monthly sheet. No figure changes.
 - Idempotency: safe to repeat.
 - UI notes: the Output screen's "Download workpaper". Build it from current data: call it after the user's last change.
 

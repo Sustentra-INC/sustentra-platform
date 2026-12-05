@@ -1,5 +1,14 @@
 # Changelog
 
+## DB-11: workpaper links back to the sources, and a Monthly sheet (5 Dec 2026)
+
+No route is new or changed, no migration. **Additive, in the Excel file only. No number moves** (nothing is computed or rounded in the export; with no schedules given the workbook's content fingerprint is identical to staging's).
+
+- **Links inside the workbook.** On Final outputs and Data points the "Data point" cell, and on Roll-up the "Line" cell, link to the first row of the Sources sheet for the same category (the first Sources row among the category results the output is built from; Scope 1 total links to the first row of any of its categories). Each Sources row's "Document" cell links to that document's row on the Evidence sheet. They are links to a place in the same file (not web addresses), they work on the protected sheets, and a row with nothing to point at (a category with no documents, a document not on the Evidence sheet) has no link rather than a wrong one.
+- **Monthly sheet.** `build_workbook` and `build_workbook_with_fingerprint` take an optional `monthly` (a line key to the `coverage` list of that line's schedule). When given, a Monthly sheet follows Sources: Category, Line, Month (`2025-01`), Quantity (as the schedule gives it), Unit, Status (Counted, Counted in part, Not reviewed, No document), Documents (a count) and Notes. When `monthly` is `None` there is no Monthly sheet and the workbook is unchanged.
+- **Route lines still to add** (`backend/app/api/recalculation.py`, `export_workpaper`; not part of this change): read the schedule of each calculation line and pass `monthly=` to `build_workbook_with_fingerprint`. Until then the downloaded workpaper has links and no Monthly sheet.
+- **Before -> after:** a bill from 15 Jan to 14 Feb of 310 therms reads 170 therms (17 of 31 days) in January and 140 (14 of 31) in February on the Monthly sheet; their sum is the bill's 310.
+
 ## Document-unit and sheet-note scope, tightened: unit lines below a table, another table between, hidden rows (4 Dec 2026)
 
 No route is new, no migration. **Additive: one optional parser-output key, `hidden_rows`. No value or unit of the repository corpus moves** (`parser_reliability_test_set` and `s1-test-suite`, every extractor, read before and after: identical). The only readings that change were wrong, and now read the number as printed with no unit (`unit_missing`); a missing unit is always acceptable, a wrong one is not.
