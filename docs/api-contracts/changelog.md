@@ -1,12 +1,14 @@
 # Changelog
 
-## Usage tables: a unit stated above a two-column table is read (4 Dec 2026)
+## Usage tables: a unit stated above a two-column table is read, and flagged (4 Dec 2026)
 
-No route is new or renamed, no migration. Additive to the stationary-fuel reader for `.xlsx`/`.xls`/CSV workbooks (the two-column and one-site-per-sheet reading itself shipped in the entry "A two-column usage table on a spreadsheet is read" below and is now covered by real `.xlsx` tests).
+No route is new or renamed, no migration. Additive to the stationary-fuel reader for `.xlsx`/`.xls` workbooks. Two-column tables ("A two-column usage table on a spreadsheet is read", below) and one site per sheet (the #452 line of work, 930b7f32, `test_workbook_every_sheet.py`) were already on staging; this adds real-`.xlsx` tests for them and one new reading. The two-column reader does not run on CSV, PDF or text.
 
-- A two-column table whose quantity header names no unit ("Fuel | Quantity") now takes a unit the sheet states in the rows just above it ("All quantities in gallons", "Quantities in litres", "Unit | gal"). Two different stated units mean none is taken. With no unit anywhere the quantity is still read with no unit and flagged `unit_missing`; a unit is never assumed.
-- Still not read as usage (each tested): `Fuel | kg CO2/gal`, `Account | Amount ($)` (including a GL line that names a fuel), and a totals block. Each sheet's site comes from that sheet; hidden sheets are skipped; a Summary sheet repeating the sites is flagged `possible_double_count`, not counted again.
-- **Totals, before -> after**: `Fuel | Quantity` with "All quantities in gallons" above, Diesel 100 and Propane 40: 140 with no unit (`unit_missing`) -> 140 gal. Every other total is unchanged: the stationary, thermal, golden and whole-document fixtures all pass untouched.
+- A two-column table whose quantity header names no unit ("Fuel | Quantity") takes a unit stated in the **one or two rows directly above its header, on the same sheet**, with no blank row and no other table row between. Taken only for a plain statement: "All quantities in gallons", "Units: gal" (subject word, then "in" and the unit, nothing else). Not taken: a qualifier (except, unless, but, and, or, per, for, a comma, parentheses, a second "in"), a factor or rate ("Usage factors in mmbtu", "Values in MMBtu per gallon"), a note on another sheet or further up, two different stated units.
+- **Review flags**: every quantity and unit candidate whose unit came from such a note carries `unit_from_sheet_note`, so a person confirms it. A note unit that cannot be the fuel's (natural gas in gallons; diesel, propane or any liquid in therms or MMBtu) is not taken: the quantity is read with no unit and flagged `unit_missing` and `sheet_note_unit_not_fit`.
+- With no unit anywhere the value is read with no unit (`unit_missing`); a unit is never assumed. Not read as usage (each tested): `Fuel | kg CO2/gal`, `Account | Amount ($)`, a totals block. Hidden sheets are skipped; a Summary sheet repeating the sites is flagged `possible_double_count`.
+- **Totals, before -> after**: `Fuel | Quantity` with "All quantities in gallons" directly above, Diesel 100: 100 with no unit (`unit_missing`) -> 100 gal (`unit_from_sheet_note`). No other total moves; stationary, thermal, golden_s1 and whole-document tests pass unchanged.
+- Follow-up, not changed here: a unit named in a table *header* is not checked against the fuel (natural gas under a "(gal)" header reads as gal), and an existing "Unit | therms" row reads its unit with no review flag.
 
 ## Sending a request with nobody to notify now warns (4 Dec 2026)
 

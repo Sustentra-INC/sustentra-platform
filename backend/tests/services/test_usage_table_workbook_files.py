@@ -48,15 +48,15 @@ def test_two_columns_with_the_unit_stated_above(tmp_path: Path, targets: list[di
     rows = [["Fuel use log"], ["All quantities in gallons"], ["Fuel", "Quantity"], ["Diesel", 100], ["Propane", 40]]
     q = _read(tmp_path, targets, {"Fuel": rows})
     assert [float(c["normalized_value"]) for c in q] == [100, 40]
-    assert all(c["validation_flags"] == [] for c in q)  # the unit was found, nothing is missing
-    assert all(u is not None for u in _units(q))
+    assert all(c["validation_flags"] == ["unit_from_sheet_note"] for c in q)  # found, and a person confirms it
+    assert _units(q) == ["gal", "gal"]
 
 
 def test_two_columns_with_a_unit_row(tmp_path: Path, targets: list[dict]) -> None:
     rows = [["Unit", "gal"], [], ["Fuel", "Quantity"], ["Diesel", 100]]
     q = _read(tmp_path, targets, {"Fuel": rows})
     assert [float(c["normalized_value"]) for c in q] == [100]
-    assert q[0]["validation_flags"] == []
+    assert q[0]["validation_flags"] == []  # a "Unit | gal" row is read by the older document-unit path
 
 
 def test_no_unit_anywhere_is_read_without_one(tmp_path: Path, targets: list[dict]) -> None:
@@ -117,3 +117,59 @@ def test_a_hidden_sheet_is_skipped(tmp_path: Path, targets: list[dict]) -> None:
     q = _read(tmp_path, targets, {"North": _site("North", "Diesel", 100), "South": _site("South", "Propane", 70)},
               hidden=("South",))
     assert [float(c["normalized_value"]) for c in q] == [100]
+
+
+# --- a unit stated by a note is taken only when the note is plain, next to the table, on the table's sheet ---
+
+_TABLE = [["Fuel", "Quantity"], ["Diesel", 100]]
+
+
+def _no_unit(q: list[dict]) -> None:
+    assert [float(c["normalized_value"]) for c in q] == [100]
+    assert _units(q) == [None] and "unit_missing" in q[0]["validation_flags"]
+
+
+def test_a_note_on_another_sheet_does_not_apply(tmp_path: Path, targets: list[dict]) -> None:  # F1
+    _no_unit(_read(tmp_path, targets, {"A": [["All quantities in gallons"]], "B": _TABLE}))
+
+
+def test_a_note_over_another_section_does_not_apply(tmp_path: Path, targets: list[dict]) -> None:  # F2
+    gas = [["Quantities in therms"], ["Natural gas to the boiler house"], [], ["Diesel"]]
+    _no_unit(_read(tmp_path, targets, {"S": gas + _TABLE}))
+    far = [["Quantities in gallons"], [], *_TABLE]  # a blank row between the note and the header
+    _no_unit(_read(tmp_path, targets, {"S": far}))
+    three = [["Quantities in gallons"], ["Prepared by Ada"], ["Plant 1"], *_TABLE]  # three rows up
+    _no_unit(_read(tmp_path, targets, {"S": three}))
+
+
+@pytest.mark.parametrize("note", [
+    "Quantities in gallons except propane in lbs",
+    "Quantities in gallons, natural gas in therms",
+    "Quantities in gallons (propane in lbs)",
+    "Quantities in US gallons unless noted",
+    "Quantities in gallons but gas in therms",
+])
+def test_a_note_with_a_qualifier_is_not_taken(tmp_path: Path, targets: list[dict], note: str) -> None:  # F3
+    _no_unit(_read(tmp_path, targets, {"S": [[note], *_TABLE]}))
+
+
+@pytest.mark.parametrize("note", ["Usage factors in mmbtu", "Values in MMBtu per gallon", "Quantities in gallons per hour"])
+def test_a_factor_or_rate_note_is_not_a_quantity_unit(tmp_path: Path, targets: list[dict], note: str) -> None:  # F4
+    _no_unit(_read(tmp_path, targets, {"S": [[note], *_TABLE]}))
+
+
+def test_a_unit_from_a_note_is_flagged_for_review(tmp_path: Path, targets: list[dict]) -> None:  # F5
+    q = _read(tmp_path, targets, {"S": [["All quantities in gallons"], *_TABLE]})
+    assert _units(q) == ["gal"] and q[0]["validation_flags"] == ["unit_from_sheet_note"]
+
+
+@pytest.mark.parametrize("note, row", [
+    ("Quantities in gallons", ["Natural gas", 100]),  # gas is not read in gallons
+    ("Quantities in therms", ["Diesel", 100]),  # a liquid is not read in therms
+    ("Quantities in MMBtu", ["Propane", 100]),
+])
+def test_a_note_unit_that_cannot_fit_the_fuel_is_not_taken(tmp_path: Path, targets: list[dict], note: str,
+                                                            row: list[Any]) -> None:  # F5
+    q = _read(tmp_path, targets, {"S": [[note], ["Fuel", "Quantity"], row]})
+    assert _units(q) == [None]
+    assert {"unit_missing", "sheet_note_unit_not_fit"} <= set(q[0]["validation_flags"])
