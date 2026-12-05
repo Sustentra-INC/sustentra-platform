@@ -156,6 +156,8 @@ class SentRequest(BaseModel):
     sentAt: str
     askIds: list[str]
     asks: list[dict[str, Any]]
+    unreached_ask_ids: list[str] = []  # sent, but nobody to notify (see ``warning``); empty when everyone is reachable
+    warning: str | None = None
 
 
 @contextmanager
@@ -557,7 +559,17 @@ async def send_requests(
     # BE-10: each tagged contact with portal access is told, one email however many requests.
     emails = await notifications.notify_sent(db, engagement, asks)
     notifications.schedule_emails(background, sessions, send_email, engagement["org_id"], emails)
-    return SentRequest(requestNumber=number, sentAt=request_service.stamp(now), askIds=body.askIds, asks=asks)
+    unreached = [
+        ask_id for ask_id, ask in zip(body.askIds, asks, strict=True)
+        if not await notifications.has_recipient(db, engagement, ask)
+    ]
+    warning = None
+    if unreached:
+        count = len(unreached)
+        warning = (f"{count} request{'s have' if count != 1 else ' has'} nobody to notify: "
+                   "no client contact with portal access and no assignee")
+    return SentRequest(requestNumber=number, sentAt=request_service.stamp(now), askIds=body.askIds, asks=asks,
+                       unreached_ask_ids=unreached, warning=warning)
 
 
 @router.patch("/engagements/{engagement_id}/requests/{ask_id}", response_model=dict[str, Any])
