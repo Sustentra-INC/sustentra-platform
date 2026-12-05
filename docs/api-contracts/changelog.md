@@ -1,5 +1,14 @@
 # Changelog
 
+## Q-003 now reads undated vehicle-fuel and refrigerant rows (4 Dec 2026)
+
+No route is new or renamed, no migration, and **no number changes** (a finding is a signal; nothing is dropped or set aside, every row keeps its counted state). Additive: no new field and no new trigger id.
+
+- **Checked first.** The same Scope 1 fuel log uploaded as a CSV and as an .xlsx was already caught: with no dates, one `Q-003 duplicate_counting_risk` (`detail.undated: true`, severity `review`) per row pair; with dates, one `same_document_reuploaded_with_different_file_name`. The gap was the undated rows of a **vehicle fuel log** (`mobile_combustion`) and of a **refrigerant service register** (`fugitive_refrigerants`): the undated check read only bills, so two copies of those were never flagged.
+- **Now** those rows are paired the same way as undated bills: same facility, fuel (or refrigerant and equipment), quantities and unit, in different documents, with no vehicle or meter id (or invoice number) telling them apart. Severity `review`, `detail.undated: true`; the message says "row" and "no date" instead of "bill" and "service period". Flags, open items, `not_duplicate` / `separate_meters` resolutions and the Evidence-row flags work as for bills.
+- **Not flagged:** a row repeated inside one document (equal quantities in one log are ordinary), another facility, quantity, unit, fuel or equipment, and any dated row (the dated check, unchanged, decides those: two different months are never paired).
+- Contract: [verification.md](verification.md).
+
 ## A scanned PDF and a photo with the same OCR halt say the same thing: `read_outcome` (4 Dec 2026)
 
 No route is new, no migration, and `status` / `processing_status` / `error_code` are **unchanged** (this is deliberately additive).

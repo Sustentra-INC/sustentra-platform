@@ -24,7 +24,9 @@ the documents and says what to look at. The numbers are unchanged by it.
   suggests marking the earlier bill as superseded; the reviewer decides, nothing is marked here.
 - Q-003 Undated duplicates (BE-15c): two bills in different documents with no service period at all, for the same
   facility and source, with the same quantity and unit and no account, meter or invoice number that tells them
-  apart (``duplicate_counting_risk`` with ``detail.undated``).
+  apart (``duplicate_counting_risk`` with ``detail.undated``). Since 4 Dec 2026 this also covers the rows of a
+  vehicle fuel log and a refrigerant service register that carry no date (same facility, fuel or refrigerant and
+  equipment, quantities and unit, in different documents); a row repeated inside one document is not compared.
 - N-003 Period normalization: a bill with no service period, counted in full
   (``date_missing``).
 
@@ -436,16 +438,23 @@ def _told_apart(a: EvidenceRecord, b: EvidenceRecord) -> bool:
     return False
 
 
+# Rows of a vehicle fuel log or a refrigerant service register: not bills, but with no date they cannot be compared
+# by their days either, so the undated check reads them too.
+UNDATED_ROW_CATEGORIES = frozenset({"mobile_combustion", "fugitive_refrigerants"})
+
+
 def _undated_duplicates(records: list[EvidenceRecord]) -> list[dict[str, Any]]:
     """Bills with no service period at all are never compared by their dates. Two of them, in different documents,
     for the same facility and source, with the same non-zero quantity and unit, and nothing (account, meter,
-    invoice or statement number) that tells them apart, may be one bill counted twice. Only bills (a dated purchase
-    or a log's rows are not): equal quantities in one log are ordinary. A run of three or more is chained in a
-    stable order (first-second, second-third), so the pairs stay few however many copies there are."""
+    invoice or statement number) that tells them apart, may be one bill counted twice. The rows of a vehicle fuel
+    log or a refrigerant register with no date are compared the same way (a dated row is never here: the dated check
+    has it; any other dated purchase or log row is not read here). Only across documents: equal quantities inside one log are ordinary, so a row repeated within one
+    document is not flagged. A run of three or more is chained in a stable order (first-second, second-third), so
+    the pairs stay few however many copies there are."""
 
     groups: dict[tuple[Any, ...], list[EvidenceRecord]] = defaultdict(list)
     for r in records:
-        if not r.periodic or r.start is not None or r.end is not None:
+        if (not r.periodic and r.category not in UNDATED_ROW_CATEGORIES) or r.start is not None or r.end is not None:
             continue
         if all(a is None or a == 0 for a in r.amounts):
             continue
@@ -458,9 +467,10 @@ def _undated_duplicates(records: list[EvidenceRecord]) -> list[dict[str, Any]]:
             b = next((x for x in ordered[i + 1:] if x.document_id != a.document_id and not _told_apart(a, x)), None)
             if b is None:
                 continue
-            message = (f"{a.label} and {b.label} give no service period, and have the same {_source_name(a)} "
-                       "quantity and unit: they may be one bill uploaded twice, counted twice. Mark one as a "
-                       "duplicate if so, or say they are separate bills.")
+            what, name = ("bill", "service period") if a.periodic else ("row", "date")
+            message = (f"{a.label} and {b.label} give no {name}, and have the same {_source_name(a)} "
+                       f"quantity and unit: they may be one {what} uploaded twice, counted twice. Mark one as a "
+                       f"duplicate if so, or say they are separate {what}s.")
             out.append(_finding("Q-003", "duplicate_counting_risk", "review", [a, b], message, pairs=[(a, b)],
                                 undated=True, matching_records=1))
     return out
