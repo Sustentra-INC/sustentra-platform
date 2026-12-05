@@ -75,7 +75,7 @@ def test_the_export_does_not_change_the_schedule_the_evidence_screen_shows(act_a
     assert coverage[0]["quantity"] == 160.0  # still rounded to 4 places, as the contract says
 
 
-def test_a_schedule_that_cannot_be_read_leaves_out_the_sheet_and_still_downloads(
+def test_a_schedule_that_cannot_be_read_says_so_on_the_monthly_sheet_and_still_downloads(
         act_as, exporting: FakeStore, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
     from backend.app.api import evidence_tree
 
@@ -87,7 +87,11 @@ def test_a_schedule_that_cannot_be_read_leaves_out_the_sheet_and_still_downloads
     with TestClient(app) as client:
         response = client.get(URL)
     assert response.status_code == 200
-    assert "Monthly" not in load_workbook(io.BytesIO(response.content)).sheetnames
+    book = load_workbook(io.BytesIO(response.content))
+    assert book["Monthly"]["A1"].value == ("Monthly breakdown could not be produced for this export. "
+                                           "Totals on the other sheets are unaffected.")
+    assert book["Monthly"].max_row == 2  # the note and the header, no rows
+    assert "Final outputs" in book.sheetnames and "Sources" in book.sheetnames
 
 
 def test_the_exact_coverage_is_not_rounded_to_four_places_and_the_default_still_is() -> None:

@@ -735,6 +735,8 @@ def _link_targets(entries: list[tuple[list[Any], str | None, str | None]], regis
     return to_sources, to_evidence
 
 
+MONTHLY_UNAVAILABLE = ("Monthly breakdown could not be produced for this export. "
+                      "Totals on the other sheets are unaffected.")
 _MONTH_STATUS = {"counted": "Counted", "counted_in_part": "Counted in part", "not_reviewed": "Not reviewed",
                  "no_document": "No document"}
 
@@ -791,10 +793,11 @@ def build_workbook(
     items: list[dict[str, Any]],
     exported_by: str,
     monthly: Mapping[str, list[dict[str, Any]]] | None = None,
+    monthly_unavailable: bool = False,
 ) -> bytes:
     return build_workbook_with_fingerprint(
         engagement=engagement, recalculation=recalculation, register=register, items=items, exported_by=exported_by,
-        monthly=monthly
+        monthly=monthly, monthly_unavailable=monthly_unavailable
     )[0]
 
 
@@ -806,6 +809,7 @@ def build_workbook_with_fingerprint(
     items: list[dict[str, Any]],
     exported_by: str,
     monthly: Mapping[str, list[dict[str, Any]]] | None = None,
+    monthly_unavailable: bool = False,
 ) -> tuple[bytes, str]:
     """The workbook's bytes and its ``content_fingerprint`` (what it says, without when it was prepared).
 
@@ -924,6 +928,9 @@ def build_workbook_with_fingerprint(
              "on a line, only the amount counted is known.",
         formats={"Share counted in the period": _fraction},
     )
+    if monthly is None and monthly_unavailable:  # the schedules could not be read: say so, never leave it out silently
+        _sheet(book, "Monthly", ["Category", "Line", "Month", "Quantity", "Unit", "Status", "Documents", "Notes"],
+               [], [30, 40, 10, 16, 10, 18, 11, 50], note=MONTHLY_UNAVAILABLE)
     if monthly is not None:
         _sheet(
             book, "Monthly",
