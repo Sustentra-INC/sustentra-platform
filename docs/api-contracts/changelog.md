@@ -1,5 +1,13 @@
 # Changelog
 
+## A scanned PDF and a photo with the same OCR halt say the same thing: `read_outcome` (4 Dec 2026)
+
+No route is new, no migration, and `status` / `processing_status` / `error_code` are **unchanged** (this is deliberately additive).
+
+- **The gap.** A scanned PDF that needs OCR ends `processing_status: "completed"` and a photo with the same halt ends `"failed"` (`error_code: "ocr_required"`), because the pipeline stops them at different stages. Both already said `halted: true` and `halt_code: "ocr_required"` (BE #458); only the status differed.
+- **New field `read_outcome` (always present)** on the documents list, `GET /documents/{id}`, the processing runs (list and single) and the Evidence tree rows: `halted` for every halted read whatever the file kind, else `read` (completed), `failed` (a real failure: the reader broke, the file is gone), `reading` (`in_progress`, `waiting_on_chunks`), `queued` or `not_started`; a failed status whose latest run's `error_code` is not a halt code (e.g. `file_missing` after an older halted read) is `failed`. The scan and the photo now both say `halted: true`, `halt_code: "ocr_required"`, `read_outcome: "halted"`. `contracts/processing_run.schema.json` gains the property.
+- **Why not unify the status.** The frontend still counts by it: `frontend/features/s1/api/dashboard.ts` counts `blockedDocuments` from `processing_status === "failed"` (or a failed run) and `documentsReadable` from `"completed"`, and `evidenceAdapter.ts` marks `blocked` on `failed` or a halt code. Making the photo `completed` would drop it from the "can't be read" count; making the scan `failed` would raise that count and add retry affordances. Frontend: count by `read_outcome` (or `halted`) when ready; the status can then be unified in a later change.
+
 ## Sending a request with nobody to notify now warns (4 Dec 2026)
 
 No route is new or renamed, no migration, no number changes. **Additive on `POST /v1/engagements/{id}/requests/send` (for Debo).**

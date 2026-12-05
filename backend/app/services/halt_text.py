@@ -192,6 +192,34 @@ def document_halt(pipeline_run: dict[str, Any] | None, processing_status: str | 
     return dict(NOT_HALTED)
 
 
+# One word for where a read ended, whatever the file kind. ``processing_status`` is not it: a scanned PDF that needs OCR
+# ends ``completed`` while a photo with the same halt ends ``failed`` (the pipeline stops them at different stages, and
+# the dashboard counts by status), so the status alone cannot be used to tell "needs attention" from "broke".
+READ_OUTCOMES = {"completed": "read", "failed": "failed", "queued": "queued", "waiting_on_chunks": "reading",
+                 "in_progress": "reading", "not_started": "not_started"}
+
+
+def read_outcome(status: str | None, halted: bool, error_code: str | None = None) -> str | None:
+    """``halted`` when the read stopped with nothing to review (a scan or photo needing OCR, an unrecognised type, a
+    password...), for every file kind alike (an unreadable or password-protected file included); else ``read``
+    (completed), ``failed`` (a real failure: the reader broke, the file is gone), ``reading`` (``in_progress``,
+    ``waiting_on_chunks``), ``queued`` or ``not_started``. A failed status whose latest run's ``error_code`` is not a
+    halt code (``file_missing`` after an older halted read) is ``failed``, not halted. ``None`` for a status this map
+    does not know."""
+
+    if halted and status == "failed" and error_code and not is_halt_code(error_code):
+        return "failed"
+    if halted:
+        return "halted"
+    return READ_OUTCOMES.get(str(status)) if status is not None else None
+
+
+def with_read_outcome(halt: dict[str, Any], status: str | None, error_code: str | None = None) -> dict[str, Any]:
+    """``halt`` (from ``document_halt`` or ``NOT_HALTED``) plus ``read_outcome`` for the document's or run's status."""
+
+    return {**halt, "read_outcome": read_outcome(status, bool(halt.get("halted")), error_code)}
+
+
 def earlier_values(halt: dict[str, Any]) -> dict[str, Any]:
     """``halt`` for a document whose halted read is newer than the values it still shows: the values are from an
     earlier read, and the sentence says so."""
