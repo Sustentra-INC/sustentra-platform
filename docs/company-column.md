@@ -27,12 +27,12 @@ One calculation line is one facility, one fuel, one scope (our line key). Per li
 | 3 | `hhv.<n>` | heat content, per record or for the line (Eq. 2) | MMBtu per unit, or as printed |
 | 3 | `carbon_content` | carbon content (Eq. 3, CO₂) | as printed |
 | 3 | `ef.<gas>` | emission factor per gas: CO2, CH4, N2O | kg or g per unit or per MMBtu |
-| 3 | `mass.<gas>` | mass per gas, before the share | t |
-| 3 | `co2e.<gas>` | mtCO₂e per gas, before the share | t CO2e |
-| Results | `sum_co2e` | the gases added, before the share | t CO2e |
+| 3 | `mass.<gas>` | mass per gas, before the share | as its header prints it (t, kg, g, lb, kt) |
+| 3 | `co2e.<gas>` | mtCO₂e per gas, before the share | as printed (t CO2e, kg CO2e, ...) |
+| Results | `sum_co2e` | the gases added, before the share | as printed |
 | Results | `share` | consolidated share | as read: 0.6 is kept with unit `fraction`, compared as 60 % |
-| Results | `mass_share.<gas>` | mass per gas after the share | t |
-| Results | `total` | line total after the share | t CO2e |
+| Results | `mass_share.<gas>` | mass per gas after the share | as printed |
+| Results | `total` | line total after the share | as printed |
 
 Once per engagement (shown on every line's panel, decided once): `gwp.<gas>`, `ef_source` (the text that names the
 database and edition), `category.stationary.co2e`, `category.stationary.<gas>` and `scope1.co2e`.
@@ -63,6 +63,25 @@ output. Nothing is guessed: a value is a cell or it is "not found".
 3. **The cell check** (as the Excel quote check, by cell reference): an answer is kept only when that cell exists, is
    in the sheet named, and holds a number equal to the value given (text values: the cell contains the text). The
    value kept is the cell's own, never the AI's. Anything else is dropped with a reason.
+
+**Never a wrong value or unit; a miss is better.**
+
+* **Units come from the workbook, never assumed.** An output's unit is read from its header or row label (t, mt,
+  tonnes, metric tons, kg, g, lb, kt; "tons" alone is not said to be metric). One printed in kg stays kg: it is shown
+  as the company's, and compared as `not_comparable`, never relabelled as t. An output whose header prints no unit is
+  not suggested. An activity's unit is the workbook's unit column or header, never our line's. Sustentra's AI's own
+  units are never taken.
+* **Other years and other kinds of table are not this year's figures.** Sheets for a prior year, a comparison, a
+  budget, forecast, plan or target, and sheets that name only a year other than the reporting year, are not read for
+  lines (factor and GWP tables still are: an edition year is not a reporting year). A line found in two totals tables
+  is ambiguous: nothing is suggested for it there.
+* A share needs share, ownership or equity wording and a value from 0 to 100; a bare "%" ("Change vs prior year (%)")
+  is not a share. Money columns (USD, cost, spend) are never activity.
+
+**How well it does.** On Claire's two samples the rules place 128 of 128 key values in each (0 wrong). That is an
+in-sample score: the rules were built while reading those two workbooks. On three invented workbooks laid out
+differently (a flat table with kg masses and a prior-year sheet, months as columns, facilities as columns) they place
+150 of 150 checked values with 0 wrong values and 0 wrong units; more unseen layouts are the real test.
 
 A formula cell that was never saved in Excel has no value: it is "formula with no saved value", never a link to a
 blank.
