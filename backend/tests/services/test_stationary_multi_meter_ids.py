@@ -58,14 +58,41 @@ def test_a_numeric_id_of_another_length_is_not_a_meter(tmp_path: Path) -> None:
     assert [q for _, q in _read(tmp_path, rows)] == [300.0]
 
 
-def test_another_prefix_is_read_under_a_meter_header(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "ident", ["GM-22", "TAX-1", "FEE-2", "GS-2", "G-9A", "G-09", "G-0009", "G-12", "G-2025", "LATEFEE-1", "P.O.-12345"]
+)
+def test_only_the_next_number_is_read_after_a_total(tmp_path: Path, ident: str) -> None:
+    rows = [HEADER, *_block("G-9", 300), *_block(ident, 120)]
+    assert _read(tmp_path, rows) == [("G-9", 300.0)]
+
+
+def test_a_different_prefix_stays_unread_under_a_meter_header(tmp_path: Path) -> None:
     rows = [HEADER, *_block("G-1", 300), *_block("GM-22", 120)]
-    assert _read(tmp_path, rows) == [("G-1", 300.0), ("GM-22", 120.0)]
+    assert _read(tmp_path, rows) == [("G-1", 300.0)]
 
 
-def test_another_prefix_is_not_read_without_a_meter_header(tmp_path: Path) -> None:
-    rows = [["Ticket", "From", "To", "Usage (CCF)"], *_block("G-1", 300), *_block("GM-22", 120)]
-    assert [q for _, q in _read(tmp_path, rows)] == [300.0]
+def test_a_jump_in_the_same_digit_length_class_is_not_read(tmp_path: Path) -> None:
+    rows = [HEADER, *_block("G-1", 300), *_block("G-10", 120)]
+    assert _read(tmp_path, rows) == [("G-1", 300.0)]
+
+
+def test_a_repeat_of_the_same_meter_written_differently_is_not_counted_twice(tmp_path: Path) -> None:
+    rows = [HEADER, *_block("G-9", 300), *_block("G-10", 120), *_block("G-010", 120)]
+    assert _read(tmp_path, rows) == [("G-9", 300.0), ("G-10", 120.0)]
+
+
+def test_the_next_number_read_is_flagged_for_review(tmp_path: Path) -> None:
+    path = tmp_path / "bill.xlsx"
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    for row in [["Natural Gas Service"], HEADER, *_block("G-9", 300), *_block("G-10", 120)]:
+        ws.append(row)
+    wb.save(path)
+    parsed = ExcelParser().parse(path, document_id="D", processing_run_id="R")
+    targets = ExtractionTargetService().get_targets_for_canonical_type("CT-S1-FUELQTY")
+    outcome = StationaryCombustionExtractor().extract(parsed, targets, "EV")
+    flagged = {c["record_index"] for c in outcome.candidates if "meter_id_length_differs" in c["validation_flags"]}
+    assert flagged == {2}  # G-10 only; G-9 is the first meter
 
 
 def test_an_account_row_after_a_total_is_not_a_meter(tmp_path: Path) -> None:

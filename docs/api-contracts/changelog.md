@@ -1,13 +1,13 @@
 # Changelog
 
-## Bills and logs of several meters: more meter ids are read after a Total (4 Dec 2026)
+## Bills and logs of several meters: the next meter number is read after a Total (4 Dec 2026)
 
-No route is new, no migration, no field changes. **More records can be read from a spreadsheet or PDF table of several meters; no existing fixture's total moves.**
+No route is new, no migration. **One new validation flag, `meter_id_length_differs`; no existing fixture's total moves.**
 
-- **The gap.** Each meter block ends in its own Total. After the first meter's Total, a second meter was not read when its id differed from the first only in digit-run length (G-9, then G-10) or in letter prefix (G-1, then GM-22). Nothing wrong was read; the second meter was missed.
-- **Now read:** the same letters with another digit-run length (G-9 -> G-10, MTR-99 -> MTR-100); and another prefix (G-1 -> GM-22) only when the id column is headed as a meter's ("Meter", "Meter No.", "Meter ID") and every id read so far came from such a column.
-- **Still not read:** a purely numeric id of another length (a 10-digit account number is not a meter), an id whose letters name something else (INV, ACCT, TICKET, TOTAL and so on), a different prefix under any other header (Ticket, Tank, Invoice), "Account 0012345678", an invoice number, a date, a Total row.
-- Not covered: a different prefix with a "Meter" label on the row but not in the header; it stays unread.
+- **The gap.** Each meter block ends in its own Total. After the first meter's Total, a second meter whose id grew a digit (G-9, then G-10) was not read.
+- **Now read:** only the next number: the same letters and one digit run that is exactly the previous meter's number plus one, with no leading zero (G-9 -> G-10, MTR-99 -> MTR-100). Such a record carries the flag `meter_id_length_differs` (not informational: a person confirms it before it counts; bulk accept leaves it).
+- **Duplicates:** the repeat check compares digit runs by value, so G-09 and G-0009 after G-9 are the same meter, not new ones.
+- **Still not read (same as before):** a different prefix (G-1 -> GM-22, also TAX-1, FEE-2, GS-2, ADJ-1, RIDER-3), a suffix (G-9A), a jump (G-12, G-2025, G-10 after G-1), a zero-padded run, a numeric-only id (a 10-digit account number), "Account 0012345678", an invoice number, a date, a Total row. A different prefix cannot be told from a fee, tax or rider code by shape alone; for the ids "Meter No" or "Meter #" headers, it stays unread.
 
 ## A scanned PDF and a photo with the same OCR halt say the same thing: `read_outcome` (4 Dec 2026)
 
