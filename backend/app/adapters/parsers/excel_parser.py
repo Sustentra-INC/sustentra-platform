@@ -663,6 +663,12 @@ def _hidden_row_ranges(worksheet: Any) -> list[list[int]]:
     return runs
 
 
+def _clip_runs(runs: list[list[int]], last_row: int) -> list[list[int]]:
+    """The hidden runs cut to the rows a read that stopped early actually read (rows 1..last_row)."""
+
+    return [[first, min(last, last_row)] for first, last in runs if first <= last_row]
+
+
 class _NoRowDimensions(dict[str, Any]):
     """openpyxl's worksheet parser keeps every row's height and style here; counting needs none of them."""
 
@@ -776,7 +782,12 @@ class ExcelParser:
             hidden = [str(ws.title) for ws in workbook.worksheets if getattr(ws, "sheet_state", "visible") != "visible"]
             if hidden:  # a hidden sheet is not what the client saw: the extractors leave it out
                 output["hidden_sheets"] = hidden
-            hidden_rows = {str(ws.title): runs for ws in workbook.worksheets if (runs := _hidden_row_ranges(ws))}
+            read_rows = {str(t.get("sheet_name")): len(t.get("rows") or []) for t in output.get("tables") or []}
+            hidden_rows = {
+                title: clipped for ws in workbook.worksheets
+                if (title := str(ws.title)) in read_rows  # a sheet a limit stopped before is not reported
+                and (clipped := _clip_runs(_hidden_row_ranges(ws), read_rows[title]))
+            }
             if hidden_rows:  # a hidden row is not what the client saw: no unit or note is taken from one
                 output["hidden_rows"] = hidden_rows
             return output

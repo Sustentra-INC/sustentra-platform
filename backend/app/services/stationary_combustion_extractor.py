@@ -2822,6 +2822,8 @@ class StationaryCombustionExtractor:
             return False
         if re.search(r"/|\bper\b|co2|emission|factor|hhv|heat (value|content)", texts[scores[0][1]]):
             return False  # a rate, factor or conversion table, not usage
+        if re.search(r"budget|ordered|planned|forecast|estimate", texts[scores[0][1]]):
+            return False  # a quantity that was not used: budgeted, ordered, planned, forecast or estimated
         other = texts[1 - scores[0][1]].strip(" :#")
         if other in ("row labels", "column labels") or texts[scores[0][1]].startswith(("sum of ", "count of ", "average of ")):
             return False  # a pivot table restates a table kept elsewhere
@@ -3736,19 +3738,31 @@ class StationaryCombustionExtractor:
 
     def _is_another_tables_data(self, between: Sequence[Row], rows: Sequence[Row]) -> bool:
         """Whether the rows between a unit line and the table hold another table: a row of text headings with the
-        next row filling those same columns with a figure, id or date (a "Meter | Reading" header and its
-        "M-1 | 2025-01-31" row; "Site | North Plant" then "Region | East" is a note block, not a table). It is a
-        boundary even when no fuel is named in it. A missing unit is acceptable, a wrong one is not."""
+        next row filling those same columns, and one more sign that it is a table and not a block of label and
+        value lines ("Customer | Example Corp", "Account | 0123-4567", "Period | 2025"): the headings are three or
+        more; or two or more rows in a run fill the columns, each with a plain figure; or the data row starts with
+        an id (a digit in its first cell: "Meter | Reading" then "M-1 | 2025-01-31", "Tank | Capacity" then
+        "T-1 | 9000"). It is a boundary even when no fuel is named in it. A missing unit is acceptable, a wrong one
+        is not."""
+
+        def fills(row: Row, columns: list[int], other: Row) -> bool:
+            filled = [c for cell in other.cells if (c := self._column_of(cell)) is not None]
+            return len(columns) == len(row.cells) and len(filled) == len(other.cells) and set(columns) <= set(filled)
 
         for position, row in enumerate(between[:-1]):
             if not self._is_heading_row(row):
                 continue
             columns = [c for cell in row.cells if (c := self._column_of(cell)) is not None]
             following = between[position + 1]
-            filled = [c for cell in following.cells if (c := self._column_of(cell)) is not None]
             # a data row carries a figure, an id or a date; a "Site | North Plant" / "Region | East" block does not
-            if (len(columns) == len(row.cells) and len(filled) == len(following.cells) and set(columns) <= set(filled)
-                    and any(re.search(r"\d", c.text) for c in following.cells)):
+            if not fills(row, columns, following) or not any(re.search(r"\d", c.text) for c in following.cells):
+                continue
+            run = 0
+            for other in between[position + 1:]:
+                if not (fills(row, columns, other) and any(self._is_numeric_cell(c.text) for c in other.cells[1:])):
+                    break
+                run += 1
+            if len(row.cells) >= 3 or run >= 2 or re.search(r"\d", following.cells[0].text):
                 return True
         return False
 
