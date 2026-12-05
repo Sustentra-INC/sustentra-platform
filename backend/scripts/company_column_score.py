@@ -343,6 +343,9 @@ def ai_locator(max_usd: float, documents: int = 0) -> tuple[Any, MemoryLedger]:
         worst = t1.worst_case_call_usd(settings, MAX_OUTPUT_TOKENS)
     except Exception as exc:  # e.g. UnknownModelError
         raise SystemExit(t1.user_wording(str(exc))) from None
+    too_small = t1.cap_too_small(max_usd, worst)
+    if too_small:
+        raise SystemExit(too_small)
     settings = settings.model_copy(update={"ai_monthly_cap_usd": max(0.0, max_usd - worst)})
     print(t1.plan_text(settings, worst, max_usd, documents, first_line=(
         f"Sustentra's AI will read {documents} workbooks, one call per workbook (at most {settings.ai_part_tokens:,} "
@@ -355,6 +358,15 @@ def ai_locator(max_usd: float, documents: int = 0) -> tuple[Any, MemoryLedger]:
     ledger = MemoryLedger()
     ledger.guard = guard
     return AiLocator(settings=settings, ledger=ledger, client_factory=lambda _s: guard), ledger
+
+
+def print_spend(ledger: MemoryLedger | None) -> None:
+    """The two spend numbers: what was counted against the cap, and the priced cost of the replies received."""
+
+    if ledger is None or ledger.guard is None:
+        return
+    print(f"\nAI spend this run: counted against the cap ${ledger.guard.spent_micro / 1_000_000:.4f}; "
+          f"priced cost of replies received ${ledger.guard.priced_micro / 1_000_000:.4f}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -383,18 +395,30 @@ def main(argv: list[str] | None = None) -> int:
     for handler in logging.getLogger().handlers:
         handler.addFilter(t1.UserWording())
     ai, ledger = ai_locator(args.max_usd, len(samples)) if args.ai else (None, None)
-    try:
-        for sheet_name, workbook in samples:
-            grid = locator.parse_workbook(workbook, f"score-{sheet_name}", None)
+    rejected: t1.KeyRejected | None = None
+    for position, (sheet_name, workbook) in enumerate(samples):
+        grid = locator.parse_workbook(workbook, f"score-{sheet_name}", None)
+        title = f"{sheet_name}: {workbook.name}"
+        try:
             located = locator.locate(grid, lines, ai=ai, org_id=str(uuid.uuid4()) if ai else None,
                                      document_id=f"score-{sheet_name}")
-            rows = read_key(key, sheet_name, lines, grid.sheets)
-            print_score(f"{sheet_name}: {workbook.name}", score(rows, located, SKIPPED.get(sheet_name, 0)), located)
-    except t1.KeyRejected as stop:
-        print(f"\n{stop}", file=sys.stderr)
+        except t1.KeyRejected as stop:
+            # The AI could not finish this workbook: keep its rules-only score, and leave the others unread.
+            rejected = stop
+            located = locator.locate(grid, lines, ai=None, org_id=None, document_id=f"score-{sheet_name}")
+            title += " (rules only: the AI was stopped by the rejected key)"
+        rows = read_key(key, sheet_name, lines, grid.sheets)
+        print_score(title, score(rows, located, SKIPPED.get(sheet_name, 0)), located)
+        if rejected is not None:
+            skipped = [name for name, _ in samples[position + 1:]]
+            if skipped:
+                print(f"\nNot read (the run stopped): {', '.join(skipped)}")
+            break
+    if rejected is not None:
+        print_spend(ledger)
+        print(f"\n{rejected}", file=sys.stderr)
         return 2
-    if ledger is not None:
-        print(f"\nAI spend this run: ${ledger.total_microusd() / 1_000_000:.4f}")
+    print_spend(ledger)
     return 0
 
 
