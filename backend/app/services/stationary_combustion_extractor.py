@@ -961,7 +961,8 @@ class StationaryCombustionExtractor:
     FUEL_LABEL_GROUPS: tuple[tuple[str, ...], ...] = FUEL_LABELS
     QUANTITY_LABEL_GROUPS: tuple[tuple[str, ...], ...] = QUANTITY_LABELS
     ID_HEADERS: tuple[str, ...] = _ID_HEADERS
-    PRODUCT_HEADERS: tuple[str, ...] = _PRODUCT_HEADERS
+    # a register's own "Fuel Type" column names each row's fuel (never the document's first fuel for every row)
+    PRODUCT_HEADERS: tuple[str, ...] = _PRODUCT_HEADERS + ("fuel type",)
     DATE_HEADERS: tuple[str, ...] = _DATE_HEADERS
     UNIT_HEADERS: tuple[str, ...] = _UNIT_HEADERS
     QTY_EXCLUDE: tuple[str, ...] = _QTY_EXCLUDE
@@ -2908,7 +2909,11 @@ class StationaryCombustionExtractor:
             fuel = None
             if product_cell is not None:
                 if self._fuel(product_cell.text) is None:
-                    continue  # non-fuel line item
+                    if (self.CANONICAL_TYPE_ID != CANONICAL_TYPE_ID  # fleet statements and thermal bills drop non-fuel lines
+                            or _norm(header_cells[columns["product"]].text).strip(" :#") not in _FUEL_PRODUCT_HEADERS):
+                        continue  # non-fuel line item
+                    # A fuel column whose cell names no fuel this reader knows: the row is kept with no fuel
+                    # (flagged below), never read as the document's first fuel.
                 fuel = Located(product_cell.text, [product_cell], row, CONF_TABLE)
             hint_cell = assigned.get(columns["id"]) if "id" in columns else None
             record = UsageRecord(
@@ -3646,7 +3651,10 @@ class StationaryCombustionExtractor:
             flags = []
             allowed = (target.get("normalization") or {}).get("allowed_values") or []
             if fuel is None:
-                return self._missing(target, document_id, evidence_id, record_key, record_index)
+                record = values.get("record")
+                own = record.fuel if record is not None else None
+                return self._missing(target, document_id, evidence_id, record_key, record_index,
+                                     ["fuel_not_recognised"] if own is not None else None)
             if allowed and fuel not in allowed:
                 flags.append("value_not_in_allowed_values")
             raw = located.raw
