@@ -1,0 +1,18 @@
+{
+  "about": "Setup for Claire's fictional 'Example Construction' sample workbooks: the facilities and the stationary calculation lines Sustentra would have. Fictional data only.",
+  "facilities": [
+    {"facilityId": "IRV", "name": "Irving Headquarters"},
+    {"facilityId": "HOU-W", "name": "Houston Westway Office"},
+    {"facilityId": "HOU-C", "name": "Houston City Centre Office"},
+    {"facilityId": "GVL", "name": "Greenville Office"}
+  ],
+  "lines": [
+    {"key": "s1:stationary:natural-gas:irv", "facility": "IRV", "fuel": "Natural Gas", "unit": "therm"},
+    {"key": "s1:stationary:distillate-fuel-oil-no-2:irv", "facility": "IRV", "fuel": "Distillate Fuel Oil No. 2", "unit": "gal"},
+    {"key": "s1:stationary:natural-gas:hou-w", "facility": "HOU-W", "fuel": "Natural Gas", "unit": "therm"},
+    {"key": "s1:stationary:natural-gas:hou-c", "facility": "HOU-C", "fuel": "Natural Gas", "unit": "therm"},
+    {"key": "s1:stationary:natural-gas:gvl", "facility": "GVL", "fuel": "Natural Gas", "unit": "therm"},
+    {"key": "s1:stationary:distillate-fuel-oil-no-2:gvl", "facility": "GVL", "fuel": "Distillate Fuel Oil No. 2", "unit": "gal"},
+    {"key": "s1:stationary:propane:gvl", "facility": "GVL", "fuel": "Propane", "unit": "gal"}
+  ]
+}

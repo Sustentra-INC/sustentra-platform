@@ -158,7 +158,9 @@ _BASIS = text(
         WHERE document_id IN (SELECT document_id FROM s1_documents WHERE engagement_id = CAST(:eid AS text))
       ) AS "values",
       (SELECT count(*) || ':' || md5(coalesce(string_agg(item_key, '|' ORDER BY item_key), ''))
-         FROM workpaper_items WHERE engagement_id = :eid AND kind = 'calc_line') AS lines,
+         FROM workpaper_items WHERE engagement_id = :eid AND kind = 'calc_line'
+          -- BE-11c: a locate run's suggestions are not a decision; a company value decided still counts
+          AND NOT (coalesce(payload ->> 'target', '') = 'company' AND coalesce(payload ->> 'target_id', '') = 'located')) AS lines,
       (SELECT count(*) || ':' || md5(coalesce(string_agg(
                 item_key || ':' || md5((payload - 'claim')::text), '|' ORDER BY item_key), ''))
          FROM workpaper_items WHERE engagement_id = :eid AND kind = 'document') AS documents
