@@ -176,15 +176,21 @@ def tally_by(rows: Iterable[tuple[Outcome, Outcome | None]], key: Callable[[Outc
 
 # --- the AI key and the budget -------------------------------------------------------------------------------------
 
-def obtain_key() -> None:
-    """ANTHROPIC_API_KEY for this process only: from the environment, else a hidden prompt. Never written or shown."""
+def obtain_key() -> str:
+    """The API key for this process only: ANTHROPIC_API_KEY from the environment, else a hidden prompt. It is returned
+    to the caller and handed to the client through the run's settings; a prompted key is never put in the environment
+    (child processes inherit it), written, logged or echoed."""
 
-    if (os.environ.get("ANTHROPIC_API_KEY") or "").strip():
-        return
-    key = getpass.getpass("ANTHROPIC_API_KEY (hidden): ").strip()
+    key = (os.environ.get("ANTHROPIC_API_KEY") or "").strip()
+    if key:
+        return key
+    try:
+        key = getpass.getpass("API key for Sustentra's AI (hidden): ").strip()
+    except (EOFError, KeyboardInterrupt):
+        raise SystemExit("no key given: nothing was run (use --dry-run for the rules alone)") from None
     if not key:
         raise SystemExit("no key given: nothing was run (use --dry-run for the rules alone)")
-    os.environ["ANTHROPIC_API_KEY"] = key
+    return key
 
 
 def worst_case_call_usd(settings: Settings) -> float:
@@ -197,6 +203,15 @@ def worst_case_call_usd(settings: Settings) -> float:
     out_tokens = max(ai_extraction.MAX_OUTPUT_TOKENS, ai_record_fill.MAX_OUTPUT_TOKENS)
     usd = (Decimal(settings.ai_part_tokens) * price.input + Decimal(out_tokens) * price.output) / MICRO
     return float(usd) * WORST_CASE_SAFETY
+
+
+class UserWording(logging.Filter):
+    """The app's own log lines name the model vendor; what this tool shows says "Sustentra's AI"."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        record.msg = str(record.getMessage()).replace("Claude", "Sustentra's AI")
+        record.args = None
+        return True
 
 
 class BudgetExceeded(RuntimeError):
@@ -322,19 +337,33 @@ def ai_reader(client: LlmClient, settings: Settings) -> Callable[[Path], dict[st
     return read
 
 
-def ai_settings(max_usd: float) -> tuple[Settings, float]:
+def ai_settings(max_usd: float, key: str = "") -> tuple[Settings, float]:
     """The run's settings: Anthropic, the configured model, AI on, whole documents (no short inline deadline), and the
     spend guard at the budget less one worst-case call. Returns (settings, worst case of one call in USD)."""
 
     from pydantic import SecretStr
 
     base = get_settings()
-    key = (os.environ.get("ANTHROPIC_API_KEY") or "").strip()  # set by obtain_key; settings may predate it
+    key = key.strip() or (os.environ.get("ANTHROPIC_API_KEY") or "").strip()
     settings = base.model_copy(update={
         **({"anthropic_api_key": SecretStr(key)} if key else {}), "ai_provider": "anthropic", "ai_suggestions_enabled": True, "s1_ai_routing_shadow": False,
         "ai_inline_budget_seconds": 600, "s1_reader_max_run_seconds": 7200})
     worst = worst_case_call_usd(settings)
     return settings.model_copy(update={"ai_monthly_cap_usd": max(0.0, max_usd - worst)}), worst
+
+
+def plan_text(settings: Settings, worst_call_usd: float, max_usd: float, documents: int) -> str:
+    """What the user sees before the first call: the ceiling, the price basis and the worst case of one call. The real
+    spend depends on the documents' length (most are one or two short parts); the ceiling is the only hard number."""
+
+    from backend.app.adapters.llm.pricing import price_for
+
+    price = price_for(settings.ai_provider, settings.ai_model, prompt_tokens=settings.ai_part_tokens)
+    return (f"Sustentra's AI will read {documents} keyed documents in parts of up to {settings.ai_part_tokens:,} tokens.\n"
+            f"  Price basis: ${price.input}/M input tokens, ${price.output}/M output tokens (the configured model).\n"
+            f"  Hard cap: ${max_usd:.2f}. One call can cost at most ${worst_call_usd:.4f}, so a call that could pass the "
+            f"cap is refused before it is made (at least {int(max_usd / worst_call_usd) if worst_call_usd else 0} calls fit).\n"
+            "  The actual cost is printed at the end; Ctrl-C stops the run (calls already made are paid).")
 
 
 # --- the report -----------------------------------------------------------------------------------------------------
@@ -510,6 +539,8 @@ def main(argv: list[str] | None = None) -> int:
         print("--max-usd must be above 0", file=sys.stderr)
         return 2
     logging.basicConfig(level=logging.WARNING)
+    for handler in logging.getLogger().handlers:
+        handler.addFilter(UserWording())
 
     meta: dict[str, str] = {"run": stamp}
     guard: BudgetGuard | None = None
@@ -518,9 +549,8 @@ def main(argv: list[str] | None = None) -> int:
         mode = "dry-run"
         read = rules_reader()
     else:
-        if args.replay is None:
-            obtain_key()
-        settings, worst = ai_settings(args.max_usd)
+        api_key = obtain_key() if args.replay is None else ""
+        settings, worst = ai_settings(args.max_usd, api_key)
         client: LlmClient
         if args.replay is not None:
             if not args.replay.is_dir():
@@ -532,12 +562,16 @@ def main(argv: list[str] | None = None) -> int:
             from backend.app.adapters.llm.factory import get_llm
             real = get_llm(settings)
             if real is None:
-                print("no Anthropic client could be built (no key in this process)", file=sys.stderr)
+                print("no client for Sustentra's AI could be built (no key in this process)", file=sys.stderr)
                 return 2
             guard = BudgetGuard(real, args.max_usd, worst)
             client = RecordingClaude(guard, args.save_replies) if args.save_replies is not None else guard
             mode = "ai"
-        meta.update({"provider": settings.ai_provider, "model": settings.ai_model, "effort": settings.ai_effort,
+            from backend.tools.accuracy.keys import read_key
+            keyed = sum(len({c.filename for c in read_key(k, n)} & {p.name for p in d.iterdir() if p.is_file()})
+                        for n, d, k in sets)
+            print(plan_text(settings, worst, args.max_usd, keyed), file=sys.stderr, flush=True)
+        meta.update({"effort": settings.ai_effort,
                      "part tokens": str(settings.ai_part_tokens), "budget": f"${args.max_usd:.2f}",
                      "worst case per call": f"${worst:.4f}"})
         read = ai_reader(client, settings)

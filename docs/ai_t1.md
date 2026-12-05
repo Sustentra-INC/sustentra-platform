@@ -22,7 +22,8 @@ Dry run (rules only: no key, no network, no cost):
 
 Real AI run: the same command without `--dry-run`, with a budget (`--max-usd`, default 15). If `ANTHROPIC_API_KEY`
 is not set, the script asks for it at a hidden prompt (`getpass`). The key stays in that process only: it is never
-written, logged or echoed. Never put the key on a command line.
+written, logged, echoed or put in the environment (a prompted key goes to the client through the run's settings). Before the first call the
+script prints the cap, the price basis and the worst case of one call. Never put the key on a command line.
 
 Options:
 

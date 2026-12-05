@@ -107,8 +107,33 @@ def test_key_comes_from_the_environment_or_a_hidden_prompt(monkeypatch: pytest.M
 
     monkeypatch.setattr(t1.getpass, "getpass", hidden_prompt)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "already-set")
-    t1.obtain_key()
+    assert t1.obtain_key() == "already-set"
     assert asked == []
     monkeypatch.delenv("ANTHROPIC_API_KEY")
-    t1.obtain_key()
-    assert len(asked) == 1 and t1.os.environ["ANTHROPIC_API_KEY"] == "fictional-key"
+    assert t1.obtain_key() == "fictional-key"
+    assert len(asked) == 1 and "ANTHROPIC_API_KEY" not in t1.os.environ  # never put in the environment
+    assert "Sustentra's AI" in asked[0]
+
+
+def test_plan_names_the_cap_and_never_the_model() -> None:
+    settings, worst = t1.ai_settings(5.0, "fictional-key")
+    text = t1.plan_text(settings, worst, 5.0, 72)
+    assert "Sustentra's AI" in text and "$5.00" in text and "72 keyed documents" in text
+    assert settings.ai_model not in text and "claude" not in text.lower()
+    assert settings.anthropic_api_key is not None and "fictional-key" not in text
+    assert settings.ai_monthly_cap_usd == pytest.approx(5.0 - worst, rel=1e-12)
+
+
+def test_a_missing_prompt_stops_cleanly_and_log_lines_say_sustentras_ai(monkeypatch: pytest.MonkeyPatch,
+                                                                       capsys: pytest.CaptureFixture[str]) -> None:
+    import logging
+
+    def no_terminal(prompt: str) -> str:
+        raise EOFError
+
+    monkeypatch.setattr(t1.getpass, "getpass", no_terminal)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    with pytest.raises(SystemExit, match="no key given"):
+        t1.obtain_key()
+    record = logging.LogRecord("x", logging.WARNING, "f", 1, "ai extraction: Claude call failed (%s)", ("LookupError",), None)
+    assert t1.UserWording().filter(record) and record.getMessage() == "ai extraction: Sustentra's AI call failed (LookupError)"
