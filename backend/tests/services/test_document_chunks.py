@@ -662,7 +662,11 @@ FIXTURES = Path(__file__).resolve().parents[3] / "parser_reliability_test_set" /
 def test_the_inline_pipeline_gives_what_it_gave_before_chunking_existed(name: str) -> None:
     """Golden: ``data/inline_golden.json`` was recorded by running the pipeline on these existing
     fixtures at origin/staging, before this change (ids and timestamps removed). Nothing in it
-    may move: parser output, the pipeline run and every extracted value."""
+    may move: parser output, the pipeline run and every extracted value.
+
+    Known gaps locked in the PDF-BLR-001 golden (a later fix must update them deliberately, not by accident):
+    ``supplier_name`` is the document's title ("BLR-003 Monthly Fuel Consumption Record", read as the supplier), and the
+    service period is null ("Reporting Month: September" has no year of its own; the year is only in the document id)."""
 
     import json
 
