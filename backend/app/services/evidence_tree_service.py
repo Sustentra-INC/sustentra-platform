@@ -165,7 +165,15 @@ class EvidenceTreeService:
         placements = [cl.place_record(r, ref=self.reference, facilities=facilities, decisions=decisions,
                                       vehicle_groups=inputs.vehicle_groups, fuel_choices=inputs.fuel_choices,
                                       company=engagement.get("client_name")) for r in records]
-        default = cl.document_slots(canonical, placements, category_lock.locked_set(settings))
+        not_evidence = False
+        if not canonical:  # an untyped document the pipeline recognised as not evidence is filed as supporting evidence
+            try:
+                reader = getattr(self._pipeline, "latest_run_for_document", None)
+                not_evidence = bool(reader is not None and document_halt(
+                    reader(document), document.get("processing_status")).get("not_evidence"))
+            except Exception:
+                not_evidence = False
+        default = cl.document_slots(canonical, placements, category_lock.locked_set(settings), not_evidence)
         moves = (decision or {}).get("placements")
         moves = moves if isinstance(moves, list) else []
         known = {s.target for s in default} | {
@@ -228,9 +236,10 @@ class EvidenceTreeService:
         lines = cl.merge_lines(system, cl.user_lines(settings), cl.stored_level2_names(settings))
         known = {line.key for line in lines}
         locked = category_lock.locked_set(settings)
+        not_evidence = frozenset(d.document_id for d in docs if d.halt.get("not_evidence") and not d.canonical_type_id)
         filed = cl.file_documents(
             [(doc.document_id, doc.canonical_type_id, [placements[id(r)] for r in doc.records]) for doc in docs],
-            decisions, known, locked)
+            decisions, known, locked, not_evidence)
         for doc in aside:  # never feeds the system lines: only where its records would go by default
             doc.default_slots = cl.document_slots(doc.canonical_type_id, [
                 cl.place_record(r, ref=self.reference, facilities=facilities, decisions=decisions,
@@ -238,7 +247,8 @@ class EvidenceTreeService:
                 for r in doc.records], locked)
         for doc in docs:
             doc.slots = filed[doc.document_id]
-            doc.default_slots = cl.document_slots(doc.canonical_type_id, [placements[id(r)] for r in doc.records], locked)
+            doc.default_slots = cl.document_slots(doc.canonical_type_id, [placements[id(r)] for r in doc.records], locked,
+                                                  doc.document_id in not_evidence)
             doc.facility_ids = [cl.facility_anchor_id(f) if (f := placements[id(r)].facility) else None
                                 for r in doc.records]
             decided = [placements[id(r)].facility_placement for r in doc.records]
