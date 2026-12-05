@@ -1,0 +1,79 @@
+"""The company column scoring script's pure parts, on invented key rows (the real answer key is never in the repo)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from backend.scripts import company_column_score as score_run
+from backend.app.services.company_column.values import ENGAGEMENT_KEY, Found, Located
+
+LINE = "s1:stationary:natural-gas:p1"
+
+
+def found(value_id: str, sheet: str, cell: str, parts: tuple[tuple[str, str, str], ...] = ()) -> Found:
+    return Found(value_id, 1.0, None, sheet, cell, "1", "rules", "test", (), parts)
+
+
+def located(*items: Found, engagement: tuple[Found, ...] = ()) -> Located:
+    out = Located()
+    for item in items:
+        out.line(LINE).found[item.value_id] = item
+    for item in engagement:
+        out.engagement.found[item.value_id] = item
+    return out
+
+
+def row(value_id: str, cells: str, *, sheet: str = "Calc", absent: bool = False, note: str = "",
+        line: str = LINE) -> score_run.KeyRow:
+    return score_run.KeyRow(line, value_id, value_id, absent, score_run.key_cells(sheet, cells),
+                            score_run.note_cells(sheet, note, ["Calc", "EF table", "Organizational Boundary"]))
+
+
+def test_key_cells_read_lists_ranges_and_sheet_qualified_cells() -> None:
+    assert score_run.key_cells("Calc", "I4:I6") == [("Calc", "I4"), ("Calc", "I5"), ("Calc", "I6")]
+    assert score_run.key_cells("monthly tabs", "'Jan-24'!D5, 'Feb-24'!D5") == [("Jan-24", "D5"), ("Feb-24", "D5")]
+    assert score_run.key_cells("Calc", "C25, E25, A25") == [("Calc", "C25"), ("Calc", "E25"), ("Calc", "A25")]
+    assert score_run.note_cells("Calc", "Also in U4:U5 and Organizational Boundary C4",
+                                ["Calc", "Organizational Boundary"]) == [
+        ("Calc", "U4"), ("Calc", "U5"), ("Organizational Boundary", "C4")]
+
+
+def test_each_outcome() -> None:
+    assert score_run.judge(row("activity.total", "G25"), located(found("activity.total", "Calc", "G25")))[0] == "correct"
+    assert score_run.judge(row("activity.total", "G25"), located(found("activity.total", "Calc", "G26")))[0] == "wrong"
+    assert score_run.judge(row("activity.total", "G25"), located())[0] == "missed"
+    assert score_run.judge(row("ef.CO2", "D5", sheet="EF table", note="Copied into Calc M4"),
+                           located(found("ef.CO2", "Calc", "M4")))[0] == "other copy"
+    assert score_run.judge(row("unit_conversion", "I4:I7"), located(found("unit_conversion", "Calc", "I6")))[0] == \
+        "correct"
+    absent = row("carbon_content", "", absent=True)
+    assert score_run.judge(absent, located())[0] == "correct"
+    assert score_run.judge(absent, located(found("carbon_content", "Calc", "Z1")))[0] == "wrong"
+
+
+def test_lists_must_be_exactly_the_keys_cells() -> None:
+    records = row("activity.record.*", "G4, G5")
+    both = located(found("activity.record.1", "Calc", "G4"), found("activity.record.2", "Calc", "G5"))
+    assert score_run.judge(records, both)[0] == "correct"
+    assert score_run.judge(records, located(found("activity.record.1", "Calc", "G4")))[0] == "wrong"
+    identity = row("identity", "C25, E25, A25")
+    parts = (("facility", "Calc", "C25"), ("fuel", "Calc", "E25"), ("scope", "Calc", "A25"))
+    assert score_run.judge(identity, located(found("identity", "Calc", "C25", parts)))[0] == "correct"
+    assert score_run.judge(identity, located(found("identity", "Calc", "C25", parts[:2])))[0] == "wrong"
+
+
+def test_engagement_rows_and_the_tally() -> None:
+    rows = [row("gwp.CH4", "B47", line=ENGAGEMENT_KEY), row("mass.CO2", "I25"), row("co2e.CO2", "", absent=True)]
+    result = score_run.score(rows, located(engagement=(found("gwp.CH4", "Calc", "B47"),)))
+    assert result.counts["gwp.CH4"]["correct"] == 1 and result.counts["mass.CO2"]["missed"] == 1
+    assert result.absent_ok["co2e.CO2"] == 1 and len(result.notes) == 1
+
+
+def test_an_answer_key_inside_the_repository_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(SystemExit, match="outside the repository"):
+        score_run.refuse_inside_repo(Path(__file__))
+    outside = tmp_path / "key.xlsx"
+    outside.write_bytes(b"x")
+    assert score_run.refuse_inside_repo(outside) == outside.resolve()
