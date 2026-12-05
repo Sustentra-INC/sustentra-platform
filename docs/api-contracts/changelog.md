@@ -1,5 +1,14 @@
 # Changelog
 
+## A bill placed by its number although its address differs now says so (4 Dec 2026)
+
+No route is new or renamed, no migration, no calculation change: **every total is identical.** Additive on the Evidence tree (`GET /v1/engagements/{id}/evidence-tree`), for Debo.
+
+- **`facility_note` can now be set on a placed row.** Until now it was `null` whenever `facility_id` was set. When a record's facility name matches a Setup facility, its printed service address plainly differs from that facility's address (same rule as the "name against address" conflict below), and its account or meter number points at that same facility, the record is placed there exactly as before (`facility_basis.by` is `account_number` or `meter_number`, `confirmed: false`) and the row's `facility_note` says: `"Placed by account number; the printed address (Seattle, WA) differs from this facility's address."` (`meter number` for a meter). The printed place is the city and state when the address ends in them, else the address line (cut at 120 characters).
+- **No note** when the addresses agree, when the bill or the facility has no address, or when the reviewer chose the facility. A row only carries the note of a record placed on the facility the row is on.
+- **Show it as a hint to check, not an error:** the row is placed and counted; the note tells the reviewer the address needs a look. `facility_candidates` stays `[]` and `facility_suggestion` stays `null` on a placed row.
+- **Before to after:** no total moves; placement, basis and calculation lines are identical (tested against the same bill without the conflicting address).
+
 ## Sending a request with nobody to notify now warns (4 Dec 2026)
 
 No route is new or renamed, no migration, no number changes. **Additive on `POST /v1/engagements/{id}/requests/send` (for Debo).**

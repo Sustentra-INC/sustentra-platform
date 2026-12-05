@@ -240,7 +240,7 @@ class EvidenceTreeService:
             doc.facility_ids = [cl.facility_anchor_id(f) if (f := placements[id(r)].facility) else None
                                 for r in doc.records]
             decided = [placements[id(r)].facility_placement for r in doc.records]
-            doc.facility_notes = [None if placements[id(r)].facility or f is None else f.note
+            doc.facility_notes = [None if f is None else f.note  # a placed record's note: its address differs
                                   for r, f in zip(doc.records, decided)]
             doc.facility_basis = [
                 {"by": f.by, "reason": f.reason, "confirmed": f.by == "reviewer"}
@@ -499,7 +499,9 @@ class EvidenceTreeService:
         if facility_id is None:  # blocks and unassigned: the Setup facility of the shown records, if any
             facility_id = next((doc.facility_ids[i] for i in sorted(slot.records) if doc.facility_ids[i]), None)
         facility_name = facility_names.get(facility_id) if facility_id else None
-        facility_note = next((doc.facility_notes[i] for i in sorted(slot.records) if doc.facility_notes[i]), None)
+        facility_note = next((doc.facility_notes[i] for i in sorted(slot.records)
+                              if doc.facility_notes[i] and (facility_id is None or doc.facility_ids[i] == facility_id)),
+                             None)  # a placed row: only the note of a record placed on the facility the row is on
         if facility_id is None and records:
             printed: dict[str, str] = {}  # the facility names the unplaced records print, first spelling of each
             for r in records:
@@ -519,7 +521,7 @@ class EvidenceTreeService:
             "period_start": min(starts).isoformat() if starts else None,
             "period_end": max(ends).isoformat() if ends else None,
             "facility_id": facility_id, "facility_name": facility_name,
-            "facility_note": facility_note if facility_id is None else None,
+            "facility_note": facility_note,
             # a placed row: how the facility was found ("Account number matches Tacoma Plant"; `confirmed` is true only
             # for the reviewer's own choice, so the rest are suggestions to confirm). An unplaced row whose number
             # points at several facilities lists them for the reviewer to choose from.

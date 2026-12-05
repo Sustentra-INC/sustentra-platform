@@ -286,6 +286,19 @@ def address_conflict(bill_address: Any, setup_address: Any) -> str | None:
     return None
 
 
+def printed_place(address: Any) -> str:
+    """How a printed address is named in a note to a reviewer: its city and state ("Seattle, WA") when it ends in
+    them, else the address line itself, whitespace-collapsed and cut at 120 characters."""
+
+    text = " ".join(_service_part(address).split())
+    parts = [p.strip() for p in text.split(",") if p.strip()]
+    if len(parts) >= 2:
+        state = re.sub(r"[\s\d-]+$", "", parts[-1]).strip()  # "WA 98104" -> "WA"
+        if state and state.casefold() in {*_US_STATES, *_STATE_BY_NAME} and not any(c.isdigit() for c in parts[-2]):
+            return f"{parts[-2]}, {state}"[:120]
+    return text if len(text) <= 120 else text[:117].rstrip() + "..."
+
+
 def near_names(name: Any, facilities: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Setup facilities whose name begins with the bill's whole name, or the other way round, word for word
     ("Facility A" and "Facility A - Albany"). Only ever a suggestion for a person: never a placement."""
@@ -396,6 +409,7 @@ class FacilityPlacement:
     by: str | None = None
     reason: str | None = None
     candidates: tuple[dict[str, Any], ...] = ()
+    # (A placed record may carry a ``note`` too: the number placed it although the printed address differs.)
     # The name matched a Setup facility but the printed address plainly is not its address: nothing is placed (a
     # person decides) and ``note`` says so. ``candidates`` are that facility and the one the address points at.
     conflict: bool = False
@@ -429,8 +443,11 @@ def place_on_facility(facilities: list[dict[str, Any]], decisions: dict[str, dic
                 if record.for_placement("account_number") is not None else None,
                 record.for_placement("meter_number"), facilities)
             if by_number.facility is found and not by_number.ambiguous:  # the number agrees with the name: place it
-                return FacilityPlacement(found, by_number.reason, by=f"{by_number.kind}_number",
-                                         reason=matches_sentence(by_number.kind, found.get("name")))
+                return FacilityPlacement(  # placed as before; the note only tells the reviewer about the address
+                    found, by_number.reason, by=f"{by_number.kind}_number",
+                    reason=matches_sentence(by_number.kind, found.get("name")),
+                    note=f"Placed by {by_number.kind} number; the printed address ({printed_place(address)}) "
+                         "differs from this facility's address.")
             other = match_facility(None, address, [f for f in facilities if f is not found], company)
             why = f"matches {other.get('name')}" if other is not None else f"is {where}"
             return FacilityPlacement(
