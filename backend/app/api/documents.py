@@ -51,7 +51,13 @@ from backend.app.services.document_processing_service import (
     RunParams,
 )
 from backend.app.services.document_upload_service import DocumentUploadService
-from backend.app.services.halt_text import document_halt, plain_halt, plain_note, plain_pipeline_result
+from backend.app.services.halt_text import (
+    document_halt,
+    plain_halt,
+    plain_note,
+    plain_pipeline_result,
+    with_read_outcome,
+)
 from backend.app.services.local_storage_service import LocalStorageService
 from backend.app.services.parser_service import IMAGE_EXTENSIONS, ParserService
 from backend.app.services.pipeline_orchestration_service import PipelineOrchestrationService
@@ -402,6 +408,15 @@ def with_ai_read(documents: list[dict]) -> list[dict]:
     return out
 
 
+def latest_error_codes(engagement_id: str) -> dict[str, str | None]:
+    """Each document's latest processing run's ``error_code`` (None when it has none). Never raises."""
+
+    try:
+        return {str(r.document_id): r.error_code for r in current_run_repository().latest_per_document(engagement_id)}
+    except Exception:
+        return {}
+
+
 def latest_pipeline_runs(engagement_id: str) -> dict[str, dict]:
     """Each document's latest pipeline run of an engagement, by document id. Never raises: runs that cannot be read
     leave the documents unmarked (they show as not halted)."""
@@ -422,13 +437,16 @@ def with_halt(documents: list[dict]) -> list[dict]:
     password). ``processing_status`` is unchanged. Additive; the same words as ``GET .../document-batches/{id}``."""
 
     runs: dict[str, dict[str, dict]] = {}
+    codes: dict[str, dict[str, str | None]] = {}
     out: list[dict] = []
     for document in documents:
         engagement_id = str(document.get("engagement_id") or "")
         if engagement_id not in runs:
             runs[engagement_id] = latest_pipeline_runs(engagement_id) if engagement_id else {}
-        out.append({**document, **document_halt(runs[engagement_id].get(str(document.get("document_id"))),
-                                                document.get("processing_status"))})
+            codes[engagement_id] = latest_error_codes(engagement_id) if engagement_id else {}
+        out.append({**document, **with_read_outcome(
+            document_halt(runs[engagement_id].get(str(document.get("document_id"))), document.get("processing_status")),
+            document.get("processing_status"), codes[engagement_id].get(str(document.get("document_id"))))})
     return out
 
 
@@ -484,7 +502,9 @@ def get_document(document_id: str, user: CurrentUser = Depends(s1_reader)) -> di
     except Exception as exc:
         logger.warning("pipeline_runs_unavailable", extra={"error_type": type(exc).__name__})
         run = None
-    return {**document, **document_halt(run, document.get("processing_status"))}
+    return {**document, **with_read_outcome(
+        document_halt(run, document.get("processing_status")), document.get("processing_status"),
+        latest_error_codes(str(document.get("engagement_id") or "")).get(str(document.get("document_id"))))}
 
 
 @router.get("/documents/{document_id}/extraction-result/latest")
