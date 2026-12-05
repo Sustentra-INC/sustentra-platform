@@ -1,7 +1,9 @@
 /* @vitest-environment jsdom */
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
+import { summaryKey } from "../api/comments";
+import { NotesContext, type NotesContextValue } from "../components/Notes";
 import { VerificationWorkspace } from "../components/VerificationWorkspace";
 import { engagementConfig } from "../fixtures/engagementConfig";
 import { verificationLines } from "../fixtures/verification/resultsDataset";
@@ -9,6 +11,7 @@ import type { FacilityResult, ResultLine, SourceRef } from "../types/verificatio
 import { fuelByEnergy } from "../utils/calculationChains";
 import {
   buildResultBoxes,
+  examinationKey,
   formatPercent,
   formatSignedTonnes,
   formatTonnes,
@@ -245,7 +248,8 @@ describe("the Verification results page", () => {
     fireEvent.click(within(calc).getByRole("button", { name: "Record examination" }));
     const box = within(calc).getByRole("group", { name: /Record examination · Kent Cannery · Natural gas/ });
     expect(within(box).getByRole("button", { name: /M\. Osei/ }).getAttribute("aria-pressed")).toBe("true");
-    fireEvent.change(within(box).getByRole("textbox"), { target: { value: "Traced to the March bill." } });
+    // No note field: notes are the Notes button's (S-17b).
+    expect(within(box).queryByRole("textbox")).toBeNull();
     fireEvent.click(within(box).getByRole("button", { name: "Save" }));
     expect(within(gasRow).getByText("1 of 3")).toBeTruthy();
     expect(within(calc).getByText(/^Examined by M\. Osei/)).toBeTruthy();
@@ -254,7 +258,6 @@ describe("the Verification results page", () => {
     fireEvent.click(within(calc).getByRole("button", { name: "Record examination" }));
     const again = within(calc).getByRole("group", { name: /Record examination/ });
     expect(within(again).getByText(/Examined by M\. Osei/)).toBeTruthy();
-    expect((within(again).getByRole("textbox") as HTMLTextAreaElement).value).toBe("Traced to the March bill.");
     fireEvent.click(within(again).getByRole("button", { name: "Clear examination" }));
     expect(within(gasRow).getByText("0 of 3")).toBeTruthy();
 
@@ -298,19 +301,25 @@ describe("the Verification results page", () => {
     expect(within(calc).queryByText("Consolidated")).toBeNull();
   });
 
-  it("saves a note only with text, and a note is not an examination", () => {
-    render(<Harness />);
+  it("has no examination note box: each facility card has a Notes button on its data point, with the summary's badge", () => {
+    const key = examinationKey("s1-stationary-natural-gas", "facility-tualatin");
+    const notes: NotesContextValue = {
+      api: { list: async () => ({ items: [] }), add: vi.fn(), edit: vi.fn(), remove: vi.fn(), versions: vi.fn() },
+      counts: new Map([[summaryKey({ type: "data_point", key }), 2]]),
+      me: { userId: "u-1", isAdmin: false },
+      onChanged: () => {},
+    };
+    render(
+      <NotesContext.Provider value={notes}>
+        <Harness />
+      </NotesContext.Provider>
+    );
     fireEvent.click(screen.getByRole("button", { name: "Natural gas" }));
     const calc = screen.getByRole("region", { name: "Calculation" });
+    // Kent's card (open first) has no notes yet; Tualatin's badge counts its data_point thread.
+    expect(within(calc).queryByRole("button", { name: "Add notes" })).toBeNull();
+    expect(within(calc).getByRole("button", { name: "Add a note on Kent Cannery · Natural gas" })).toBeTruthy();
     fireEvent.click(within(calc).getByRole("button", { name: /Tualatin Plant/ }));
-    fireEvent.click(within(calc).getByRole("button", { name: "Add notes" }));
-    const box = within(calc).getByRole("group", { name: /Add notes/ });
-    const save = within(box).getByRole("button", { name: "Save" }) as HTMLButtonElement;
-    expect(save.disabled).toBe(true);
-    fireEvent.change(within(box).getByRole("textbox"), { target: { value: "Ask for the meter photos." } });
-    fireEvent.click(save);
-    expect(within(calc).getByText("Ask for the meter photos.")).toBeTruthy();
-    const gasRow = screen.getByRole("button", { name: "Natural gas" }).closest("tr") as HTMLElement;
-    expect(within(gasRow).getByText("0 of 3")).toBeTruthy();
+    expect(within(calc).getByRole("button", { name: "2 notes on Tualatin Plant · Natural gas" })).toBeTruthy();
   });
 });

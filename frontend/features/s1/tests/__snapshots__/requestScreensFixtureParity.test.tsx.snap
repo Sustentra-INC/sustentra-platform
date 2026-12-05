@@ -2594,6 +2594,11 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
         Drag a request by its handle to move it. Use ⋯ on a category to rename, add a sub-category or delete it.
       </p>
     </section>
+    <div
+      aria-atomic="true"
+      aria-live="polite"
+      class="s1-toast-region"
+    />
   </section>
 </div>
 `;

@@ -47,6 +47,7 @@ from backend.app.services.stationary_combustion_extractor import (
     Located,
     Row,
     StationaryCombustionExtractor,
+    _PRODUCT_HEADERS,
     _norm,
     parse_date,
 )
@@ -251,6 +252,7 @@ class RefrigerantServiceExtractor(StationaryCombustionExtractor):
     """Builds CT-S1-REFRSVC candidates: one record per refrigerant service line."""
 
     CANONICAL_TYPE_ID = CANONICAL_TYPE_ID
+    PRODUCT_HEADERS: tuple[str, ...] = _PRODUCT_HEADERS  # exactly as before: a "Fuel Type" column is the stationary reader's alone
     RUN_LOG_WITHOUT_FUEL = False  # a run log with no fuel named is stationary fuel use only
     HEADLINE_QUANTITY = False  # only the natural gas reader reads a number in large type over a unit
     PERIOD_ROWS = False  # quarters and months listed one per row are read only for stationary fuel

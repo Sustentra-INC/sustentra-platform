@@ -46,6 +46,7 @@ from backend.app.services.stationary_combustion_extractor import (
     Located,
     Row,
     StationaryCombustionExtractor,
+    _PRODUCT_HEADERS,
     UsageRecord,
     _norm,
     parse_number,
@@ -156,6 +157,7 @@ class ElectricityExtractor(StationaryCombustionExtractor):
     """Builds CT-S2-ELEC candidates: one record per metered usage line (or one per bill)."""
 
     CANONICAL_TYPE_ID = CANONICAL_TYPE_ID
+    PRODUCT_HEADERS: tuple[str, ...] = _PRODUCT_HEADERS  # exactly as before: a "Fuel Type" column is the stationary reader's alone
     RUN_LOG_WITHOUT_FUEL = False  # a run log with no fuel named is stationary fuel use only
     TWO_COLUMN_USAGE = False  # "Month | kWh" stays unread here: Scope 2 reads tables of three or more columns
     HEADLINE_QUANTITY = False  # only the natural gas reader reads a number in large type over a unit

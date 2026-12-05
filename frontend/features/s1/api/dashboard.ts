@@ -7,7 +7,7 @@ import { dashboardFigures, type DashboardFigures } from "../utils/engagementActi
 import type { EvidenceTree, TreeCounts, TreeDocRow } from "./evidenceTree";
 import type { ProcessingRunView } from "./processingRuns";
 import { coverageFromRecalculation, missingReportedTotals, type Recalculation } from "./recalculation";
-import type { RequestTreeResponse } from "./requestTree";
+import type { StatusCounts } from "./requestTree";
 
 /**
  * The dashboard has no route of its own (dashboard.md): it is built in the browser from reads other screens use. This
@@ -40,8 +40,8 @@ export interface DashboardReads {
   tree?: EvidenceTree;
   recalculation?: Recalculation;
   examinations?: Record<string, Examination>;
-  /** The three Requests sub-tabs; a tab that failed is missing. */
-  requests?: RequestTreeResponse[];
+  /** The three Requests sub-tabs' counts, from one tree read's tabCounts. */
+  requests?: { statusCounts?: StatusCounts | null }[];
 }
 
 const EMPTY_COUNTS: Pick<TreeCounts, "accepted" | "to_review"> = { accepted: 0, to_review: 0 };

@@ -2,7 +2,7 @@
 
 import { ChevronRight, Send, StickyNote, Upload, UserPlus } from "lucide-react";
 import { IconActivity, IconBuilding, IconCheckCircle, IconCopy, IconDocument, IconLayoutSplit, IconNote, IconSend, IconTag, IconTrash } from "./icons";
-import { Fragment, useMemo, useRef, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 
 import { createAuditIntent, type AuditIntentAction, type SessionAuditEntry } from "../utils/auditIntent";
 import type {
@@ -31,6 +31,7 @@ import type { ArrivalsResponse } from "../api/arrivals";
 import { waitingFromRequest, type RequestRows, type TreeDocRow } from "../api/evidenceTree";
 import { ArrivalAction, ArrivalBanner, ArrivalMeta, NewDot, SupersededMeta, valuesText } from "./RequestArrivals";
 import { Dropdown } from "./Dropdown";
+import { useToast } from "./Toast";
 
 /**
  * Evidence Workspace (screen 2), built to the 09/16 revision. One table, one
@@ -217,17 +218,10 @@ export function EvidenceWorkspace({
   const [modalDoc, setModalDoc] = useState<EvidenceItem | null>(null);
   // The document whose Withdraw is waiting for the reviewer's yes (the app's own window, not the browser's).
   const [withdrawing, setWithdrawing] = useState<string | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
   // A change to a request that did not go through (resolving the request a file answers).
   const [actionProblem, setActionProblem] = useState<string | null>(null);
   const modalDocOpen = useStillOpen(modalDoc);
-  const toastTimer = useRef<number | null>(null);
-
-  function flash(message: string) {
-    setToast(message);
-    if (toastTimer.current) window.clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToast(null), 2400);
-  }
+  const { show: flash, toast } = useToast();
 
   // A document a from-request document replaced shows under it, and no longer counts.
   // Everything about documents from requests is the server's: the tree's rows and superseded rows, the arrivals.
@@ -393,7 +387,7 @@ export function EvidenceWorkspace({
       () => onResolveAsk?.(ask.id),
       () => {
         record("answers_request", documentId, `request ${ask.requestNumber}`, "resolved");
-        flash(`Resolved request ${ask.requestNumber}`);
+        flash("Status changed.");
       },
       (error) => setActionProblem(problemText(error))
     );
@@ -762,7 +756,7 @@ export function EvidenceWorkspace({
         />
       ) : null}
 
-      {toast ? <div className="s1-ws-toast">{toast}</div> : null}
+      {toast}
     </section>
   );
 }
@@ -1082,7 +1076,7 @@ function SupersededRow({ row, old, onOpenExtraction }: { row: TreeDocRow; old: E
 function askLabel(ask: Ask): string {
   if (ask.state === "not_yet_sent") return "In requests, not sent";
   if (ask.state === "requested") return `Requested · #${ask.requestNumber}`;
-  if (ask.state === "resolved") return "Request resolved";
+  if (ask.state === "resolved") return "Request closed";
   return "Request withdrawn";
 }
 
