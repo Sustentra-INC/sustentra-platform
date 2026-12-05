@@ -185,7 +185,7 @@ def _only(findings: list[dict], trigger: str) -> dict:
 
 def test_outside_period_wording_follows_what_the_totals_do() -> None:
     old = bill("OLD", "2024-01-03", "2024-02-01")
-    counted = _only(run_checks([old], YEAR), "outside_period_counted")
+    counted = _only(run_checks([old], YEAR), "outside_period")
     assert "counted in full because it was accepted" in counted["message"]
     assert counted["detail"]["counted"] == "in_full"
     cases = {
@@ -196,7 +196,7 @@ def test_outside_period_wording_follows_what_the_totals_do() -> None:
         ("rejected", None): "It is rejected, so it is not counted.",
     }
     for (state, reason), text in cases.items():
-        found = _only(run_checks([_state(old, state, reason)], YEAR), "outside_period_counted")
+        found = _only(run_checks([_state(old, state, reason)], YEAR), "outside_period")
         assert text in found["message"] and "because it was accepted" not in found["message"]
         assert found["detail"]["counted"] == state
         assert found["detail"].get("not_counted_reason") == reason
@@ -225,7 +225,7 @@ def test_an_overlap_of_records_not_counted_does_not_say_days_are_counted_twice()
 
 def test_a_record_that_needs_more_evidence_says_so() -> None:
     old = bill("OLD", "2024-01-03", "2024-02-01")
-    found = _only(run_checks([_state(old, "needs_evidence")], YEAR), "outside_period_counted")
+    found = _only(run_checks([_state(old, "needs_evidence")], YEAR), "outside_period")
     assert "It needs more evidence, so it is not counted." in found["message"]
     assert found["detail"]["counted"] == "needs_evidence"
 
@@ -240,7 +240,7 @@ def test_a_counted_delivery_dated_outside_the_period_is_flagged_with_the_counted
 
     record = replace(_dated("2024-12-14"), count_state="in_full")
     [finding] = [f for f in run_checks([record], YEAR) if f["check"] == "Q-005"]
-    assert finding["trigger"] == "outside_period_counted" and finding["severity"] == "warning"
+    assert finding["trigger"] == "outside_period" and finding["severity"] == "warning"
     assert "is dated 2024-12-14, outside the reporting period (2025-01-01 to 2025-12-31)" in finding["message"]
     assert "It is counted in full because it was accepted." in finding["message"]
     assert finding["detail"] == {"days_inside": 0, "dated": True, "records_outside": 1, "first_date": "2024-12-14",
@@ -281,3 +281,33 @@ def test_a_montreal_gas_outside_the_period_says_it_is_reported_outside_scope_1()
     record = replace(_dated("2024-05-01"), count_state="not_counted", not_counted_reason="montreal_gas")
     [finding] = [f for f in run_checks([record], YEAR) if f["check"] == "Q-005"]
     assert "reported outside Scope 1" in finding["message"] and finding["detail"]["not_counted_reason"] == "montreal_gas"
+
+
+# --- Q-005 is one finding per document and counted state, whether the records are bills or dated ------------------
+def test_a_documents_out_of_period_bills_are_one_finding_like_its_transactions() -> None:
+    inside = bill("TWO", "2025-03-01", "2025-03-31", record=0, account="M-0")
+    outs = [bill("TWO", "2024-01-01", "2024-01-31", record=1, account="M-1"),
+            bill("TWO", "2024-02-01", "2024-02-29", record=2, account="M-2")]
+    found = [f for f in run_checks([inside, *outs], YEAR) if f["trigger"] == "outside_period"]
+    [one] = found
+    assert one["detail"]["records_outside"] == 2
+    assert (one["detail"]["first_date"], one["detail"]["last_date"]) == ("2024-01-01", "2024-02-29")
+    assert "TWO.pdf: 2 records run 2024-01-01 to 2024-02-29, outside the reporting period" in one["message"]
+    assert "dated" not in one["detail"] and len(one["record_refs"]) == 2
+
+
+def test_grouping_is_per_counted_state_and_a_lone_bill_keeps_its_wording_and_days() -> None:
+    a = bill("DOC", "2024-01-01", "2024-01-31", record=1, account="M-1")
+    b = _state(bill("DOC", "2024-02-01", "2024-02-29", record=2, account="M-2"), "rejected")
+    found = sorted((f for f in run_checks([a, b], YEAR) if f["trigger"] == "outside_period"),
+                   key=lambda f: f["detail"]["counted"])
+    assert [f["detail"]["counted"] for f in found] == ["in_full", "rejected"]
+    assert all(f["detail"]["records_outside"] == 1 for f in found)
+    assert "runs 2024-01-01 to 2024-01-31, outside the reporting period (2025-01-01 to 2025-12-31)" in found[0]["message"]
+    assert "Check that this bill belongs to this engagement." in found[0]["message"]
+    assert found[0]["detail"]["days_total"] == 31 and found[0]["detail"]["days_inside"] == 0
+
+
+def test_the_old_trigger_id_is_gone_from_findings() -> None:
+    old = bill("OLD", "2024-01-03", "2024-02-01")
+    assert all(f["trigger"] != "outside_period_counted" for f in run_checks([old], YEAR))
