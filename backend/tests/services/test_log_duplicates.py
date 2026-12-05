@@ -9,6 +9,7 @@ Hand-worked: Diesel 100 gal, Propane 40 gal, Natural gas 500 therm at "Riverside
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 
@@ -195,7 +196,10 @@ def test_two_months_of_one_fleet_are_not_a_repeat() -> None:
     first = month("MAR")
     copy = [row("XLSX", "mobile_combustion", i, r.item or "", r.amounts[0] or 0, "gal") for i, r in enumerate(first, 1)]
     assert len(q003(first + copy)) == 200  # while a real copy is flagged row by row
-    assert not q003(first + list(reversed(copy)))  # a re-sorted copy is a known limit: the order must agree
+    assert len(q003(first + list(reversed(copy)))) == 200  # a re-sorted copy of 30 rows or more is flagged too
+    assert not q003(month("MAR2") + list(reversed(month("APR2"))))  # and two different months still are not
+    short = first[:29]
+    assert not q003(short + list(reversed([replace(r, document_id="S") for r in short])))  # under 30: a known limit
 
 
 def test_the_same_undated_row_twice_inside_one_log_is_not_flagged() -> None:
@@ -240,3 +244,35 @@ def test_the_vehicle_id_read_from_the_file_tells_receipts_and_logs_apart(tmp_pat
     assert not _fleet_findings(tmp_path, gallons[:1], other[:1])  # T-118 vs T-205, single rows
     assert not _fleet_findings(tmp_path, gallons, other)  # T-118/T-119 vs T-205/T-206
     assert len(_fleet_findings(tmp_path, gallons, gallons)) == 2  # the same log twice
+
+
+def test_three_copies_of_a_log_are_each_shown_against_the_first_only() -> None:
+    import random
+
+    rng = random.Random(7)
+    base = [(rng.choice(["diesel", "gasoline"]), rng.randint(8, 30)) for _ in range(200)]
+    copies = [row(d, "mobile_combustion", i, fuel, qty, "gal") for d in ("A", "B", "C")
+              for i, (fuel, qty) in enumerate(base, 1)]
+    found = q003(copies)
+    assert len(found) == 400  # B against A and C against A, not also C against B (600)
+    assert {f["record_pairs"][0][0].split(":")[0] for f in found} == {"A"}  # every pair names the first copy
+
+
+def _dated_receipts(tmp_path: Path) -> dict:
+    store = FakeStore()
+    for name in ("RCPT-1", "RCPT-2"):
+        path = tmp_path / f"{name}.csv"
+        path.write_text("Date,Vehicle,Fuel,Gallons,Unit\n2025-03-04,T-118,Diesel,15,gal\n")
+        from backend.app.services.mobile_combustion_extractor import MobileCombustionExtractor
+        targets = ExtractionTargetService().get_targets_for_canonical_type("CT-S1-MOBFUEL")
+        parsed = ParserService().parse_document(path, document_id=name, processing_run_id="RUN-1")
+        outcome = MobileCombustionExtractor().extract(parsed, targets, name)
+        store.add_document(name, "CT-S1-MOBFUEL", [{c["field_name"]: (c["normalized_value"], c.get("unit"))
+                                                    for c in outcome.candidates}])
+    (finding,) = _q003(_service(store).recalculate(_engagement(), _own))
+    return finding
+
+
+def test_a_dated_duplicate_keeps_the_id_and_signature_it_had_before_this_change(tmp_path: Path) -> None:
+    finding = _dated_receipts(tmp_path)
+    assert (finding["id"], finding["signature"]) == ("861bffcd91621ed76cbe", "361999e99b9e56a0c53a")  # worked on origin/staging (a stored resolution stays valid)

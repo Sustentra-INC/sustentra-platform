@@ -26,7 +26,7 @@ the documents and says what to look at. The numbers are unchanged by it.
   facility and source, with the same quantity and unit and no account, meter or invoice number that tells them
   apart (``duplicate_counting_risk`` with ``detail.undated``). Since 4 Dec 2026 the undated rows of a vehicle fuel
   log and of a refrigerant register (with an equipment id) are compared as whole documents: two documents are a
-  repeat only when at least 2 rows match one to one, in the same order, and the matches cover 80% of the smaller one's undated rows;
+  repeat only when at least 2 rows match one to one, in the same order, and the matches cover 80% of the smaller one's undated rows (or, for equal-length logs of 30 rows or more, every row matches in any order);
   then each matched row pair is a finding. A single receipt, or a row repeated inside one document, is not flagged.
 - N-003 Period normalization: a bill with no service period, counted in full
   (``date_missing``).
@@ -444,6 +444,7 @@ def _told_apart(a: EvidenceRecord, b: EvidenceRecord) -> bool:
 UNDATED_ROW_CATEGORIES = frozenset({"mobile_combustion", "fugitive_refrigerants"})
 LOG_MIN_MATCHED_ROWS = 2  # two documents are a repeat of each other only when at least this many rows match ...
 LOG_MIN_MATCHED_SHARE = 0.8  # ... and the matches cover this share of the smaller document's undated rows
+LOG_MIN_ROWS_ANY_ORDER = 30  # two logs this long with every row matching are a repeat even if sorted differently
 
 
 def _undated_duplicates(records: list[EvidenceRecord]) -> list[dict[str, Any]]:
@@ -500,14 +501,16 @@ def _longest_in_order(pairs: list[tuple[int, int]]) -> list[int]:
 def _undated_row_duplicates(records: list[EvidenceRecord]) -> list[dict[str, Any]]:
     """Two documents whose undated vehicle-fuel (or refrigerant register) rows repeat each other: the same facility,
     fuel (or refrigerant and equipment), quantity and unit, no vehicle, equipment, transaction or card id that
-    tells two rows apart, and the rows in the same order in both files. Rows are matched one to one (the i-th
+    tells two rows apart, and the rows in the same order in both files (or, for two logs of the same length of at
+    least ``LOG_MIN_ROWS_ANY_ORDER`` rows, every row matching in any order). Rows are matched one to one (the i-th
     unmatched row of one document with the i-th unmatched row of the other, in file order). The documents are
     paired only when at least ``LOG_MIN_MATCHED_ROWS`` rows match in order and the matches cover
     ``LOG_MIN_MATCHED_SHARE`` of the smaller document's undated rows (per facility and source): two months of one
     fleet, whose rows only share some ordinary quantities, are not a repeat. A finding is made for each matched
     pair of rows, nothing else. So a single undated receipt or register row is never flagged by this check (nothing
-    separates a repeat from two fill-ups of one size), nor is a row repeated inside one document, nor a copy whose
-    rows were sorted differently. Refrigerant rows with no equipment id, and rows with no quantity (or zero), are
+    separates a repeat from two fill-ups of one size), nor is a row repeated inside one document, nor a copy of fewer than
+    ``LOG_MIN_ROWS_ANY_ORDER`` rows whose rows were sorted differently. A later copy is paired with the first
+    document it repeats only. Refrigerant rows with no equipment id, and rows with no quantity (or zero), are
     left out."""
 
     parts: dict[tuple[str, str], dict[str, list[tuple[int, EvidenceRecord]]]] = defaultdict(lambda: defaultdict(list))
@@ -527,34 +530,46 @@ def _undated_row_duplicates(records: list[EvidenceRecord]) -> list[dict[str, Any
     out: list[dict[str, Any]] = []
     for by_document in parts.values():
         documents = sorted(by_document)
-        for n, first in enumerate(documents):
-            for second in documents[n + 1:]:
-                one, other = by_document[first], by_document[second]
-                keyed: dict[tuple[Any, ...], list[tuple[int, EvidenceRecord]]] = defaultdict(list)
-                for entry in other:
-                    keyed[match_key(entry[1])].append(entry)
-                taken: set[int] = set()
-                found: list[tuple[tuple[int, EvidenceRecord], tuple[int, EvidenceRecord]]] = []
-                for entry in one:
-                    mate = next((x for x in keyed.get(match_key(entry[1]), [])
-                                 if x[0] not in taken and not _told_apart(entry[1], x[1])), None)
-                    if mate is not None:
-                        taken.add(mate[0])
-                        found.append((entry, mate))
-                rank = {position: k for k, (position, _) in enumerate(other)}
-                order = [(a[0], rank[b[0]]) for a, b in found]
-                matches = [found[i] for i in _longest_in_order(order)]
-                smaller = min(len(one), len(other))
-                if len(matches) < LOG_MIN_MATCHED_ROWS or len(matches) < LOG_MIN_MATCHED_SHARE * smaller:
+        for n, later in enumerate(documents):
+            for earlier in documents[:n]:  # a copy is shown against the first document it repeats, not each copy
+                pairs = _repeat_of(by_document[earlier], by_document[later], match_key)
+                if pairs is None:
                     continue
-                for (_, a), (_, b) in matches:
+                smaller = min(len(by_document[earlier]), len(by_document[later]))
+                for a, b in pairs:
                     message = (f"{a.label} and {b.label} give no date, and have the same {_source_name(a)} "
-                               f"quantity and unit, like {len(matches)} of the {smaller} rows of the smaller file: "
+                               f"quantity and unit, like {len(pairs)} of the {smaller} rows of the smaller file: "
                                "they may be one log uploaded twice, counted twice. Mark one as a duplicate if so, "
                                "or say they are separate rows.")
                     out.append(_finding("Q-003", "duplicate_counting_risk", "review", [a, b], message,
-                                        pairs=[(a, b)], undated=True, matching_records=len(matches)))
+                                        pairs=[(a, b)], undated=True, matching_records=len(pairs)))
+                break
     return out
+
+
+def _repeat_of(one: list[tuple[int, EvidenceRecord]], other: list[tuple[int, EvidenceRecord]],
+               match_key: Any) -> list[tuple[EvidenceRecord, EvidenceRecord]] | None:
+    """The matched row pairs when ``other`` repeats ``one`` (see ``_undated_row_duplicates``), else None."""
+
+    keyed: dict[tuple[Any, ...], list[tuple[int, EvidenceRecord]]] = defaultdict(list)
+    for entry in other:
+        keyed[match_key(entry[1])].append(entry)
+    taken: set[int] = set()
+    found: list[tuple[tuple[int, EvidenceRecord], tuple[int, EvidenceRecord]]] = []
+    for entry in one:
+        mate = next((x for x in keyed.get(match_key(entry[1]), [])
+                     if x[0] not in taken and not _told_apart(entry[1], x[1])), None)
+        if mate is not None:
+            taken.add(mate[0])
+            found.append((entry, mate))
+    smaller = min(len(one), len(other))
+    if (len(one) == len(other) == len(found) and smaller >= LOG_MIN_ROWS_ANY_ORDER):
+        return [(a[1], b[1]) for a, b in found]  # every row matches, in any order, in two logs of this size
+    rank = {position: k for k, (position, _) in enumerate(other)}
+    matches = [found[i] for i in _longest_in_order([(a[0], rank[b[0]]) for a, b in found])]
+    if len(matches) < LOG_MIN_MATCHED_ROWS or len(matches) < LOG_MIN_MATCHED_SHARE * smaller:
+        return None
+    return [(a[1], b[1]) for a, b in matches]
 
 
 # =========================================================================================
