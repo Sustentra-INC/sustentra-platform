@@ -18,10 +18,12 @@ import { BackendVerificationResults } from "../components/BackendVerificationRes
 import { NoteButton, NotesContext, type NotesApi } from "../components/Notes";
 // The demo backend answers the comment routes as staging does (the api() mock above is for the other screens).
 import { demoApi } from "../demo-backend";
-import { demoCommentsSnapshot, setDemoComments } from "../demo-backend/comments";
+import { DEMO_MOVED_NOTE_KEY, demoCommentsSnapshot, setDemoComments } from "../demo-backend/comments";
 import { DEMO_USER_ID } from "../demo-backend/requestThreads";
 import { engagementConfig } from "../fixtures/engagementConfig";
+import { seedExaminations } from "../fixtures/verification/resultsDataset";
 import type { EngagementConfig } from "../types";
+import { examinationKey } from "../utils/verificationTable";
 import { useVerificationStore } from "../verification/verificationStore";
 import calcLines from "./fixtures/calculationLines.json";
 import liveExample from "./fixtures/recalculationLive.json";
@@ -92,6 +94,29 @@ describe("the comment routes (demo backend, comments-and-signoff.md)", () => {
     expect((await demoApi<{ items: unknown[] }>(`/engagements/${E}/comments/summary`)).items).toEqual([]);
   });
 
+  it("starts the demo with its one examination note as a data_point note on a facility card it shows (S-17b)", async () => {
+    setDemoComments(null);
+    const id = engagementConfig.engagementId;
+    const key = DEMO_MOVED_NOTE_KEY;
+    // R-404A's facility card, which the demo shows.
+    expect(key).toBe(examinationKey("s1-fugitive", "r-404a"));
+    expect((await demoApi<{ items: unknown[] }>(`/engagements/${id}/comments/summary`)).items).toEqual([
+      { target_type: "data_point", target_key: key, count: 1, latest_created_at: "2026-02-03T15:20:00.000Z" },
+    ]);
+    const { items } = await demoNotesApi(id).list({ type: "data_point", key });
+    // Same author and date; the contract has no "moved" mark, so none is added.
+    expect(items).toEqual([
+      expect.objectContaining({ author_name: "R. Iqbal", created_at: "2026-02-03T15:20:00.000Z", body: "Agreed the service log top-ups to the workbook.", edited: false }),
+    ]);
+    expect(Object.keys(items[0]).sort()).toEqual(
+      ["author_name", "author_user_id", "body", "created_at", "deleted", "deleted_at", "deleted_by", "edited", "edited_at", "engagement_id", "id", "target_key", "target_type"]
+    );
+    // The demo's seeded examination is on the same card, keeps its examiner and carries no note.
+    const seeded = seedExaminations[key];
+    expect(seeded).toMatchObject({ examinedBy: "R. Iqbal" });
+    expect(seeded).not.toHaveProperty("note");
+  });
+
   it("answers the contract's codes", async () => {
     const api = demoNotesApi();
     expect(await code(api.add(BOUNDARY, "   "))).toBe("422 invalid_body");
@@ -119,12 +144,13 @@ describe("the note icon and its popover", () => {
         <NoteButton target={BOUNDARY} name="Organizational boundary" />
       </WithNotes>
     );
-    const icon = screen.getByRole("button", { name: "Add an internal note on Organizational boundary" });
-    expect(icon).toHaveAttribute("title", "Add an internal note");
+    const icon = screen.getByRole("button", { name: "Add a note on Organizational boundary" });
+    expect(icon).toHaveAttribute("title", "Add a note");
     fireEvent.click(icon);
-    const pop = screen.getByRole("dialog", { name: "Internal notes · Organizational boundary" });
-    expect(pop).toHaveTextContent("Team only. Not included in the audit file.");
-    const box = within(pop).getByRole("textbox", { name: "Add an internal note on Organizational boundary" });
+    const pop = screen.getByRole("dialog", { name: "Notes · Organizational boundary" });
+    expect(pop).toHaveTextContent("Team only.");
+    expect(pop).not.toHaveTextContent("audit file");
+    const box = within(pop).getByRole("textbox", { name: "Add a note on Organizational boundary" });
     expect(box).toHaveFocus();
     expect(within(pop).getByRole("button", { name: "Add note" })).toBeDisabled();
 
@@ -135,8 +161,8 @@ describe("the note icon and its popover", () => {
     expect(await within(pop).findByText("Check the JV exclusion.", {}, SOON)).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole("dialog")).toHaveTextContent("M. Osei"), SOON);
     expect(box).toHaveValue("");
-    const counted = await screen.findByRole("button", { name: "1 internal note on Organizational boundary" }, SOON);
-    expect(counted).toHaveAttribute("title", "1 internal note");
+    const counted = await screen.findByRole("button", { name: "1 note on Organizational boundary" }, SOON);
+    expect(counted).toHaveAttribute("title", "1 note");
     expect(counted).toHaveClass("has-notes");
     expect(counted).toHaveTextContent("1");
 
@@ -154,7 +180,7 @@ describe("the note icon and its popover", () => {
         <NoteButton target={BOUNDARY} name="Organizational boundary" />
       </WithNotes>
     );
-    fireEvent.click(await screen.findByRole("button", { name: "2 internal notes on Organizational boundary" }, SOON));
+    fireEvent.click(await screen.findByRole("button", { name: "2 notes on Organizational boundary" }, SOON));
     const pop = screen.getByRole("dialog");
     await waitFor(() => expect(within(pop).getAllByRole("listitem")).toHaveLength(2), SOON);
     // Oldest first: the coworker's note was written before.
@@ -164,7 +190,7 @@ describe("the note icon and its popover", () => {
     expect(within(theirs).queryByRole("button", { name: "Delete" })).toBeNull();
 
     fireEvent.click(within(mine).getByRole("button", { name: "Edit" }));
-    fireEvent.change(within(mine).getByRole("textbox", { name: "Edit internal note" }), { target: { value: "Mine, corrected." } });
+    fireEvent.change(within(mine).getByRole("textbox", { name: "Edit note" }), { target: { value: "Mine, corrected." } });
     fireEvent.click(within(mine).getByRole("button", { name: "Save" }));
     expect(await within(mine).findByText("· edited", {}, SOON)).toBeInTheDocument();
     expect(within(mine).getByText("Mine, corrected.")).toBeInTheDocument();
@@ -178,7 +204,7 @@ describe("the note icon and its popover", () => {
     const confirm = within(mine).getByRole("group", { name: "Delete this note?" });
     fireEvent.click(within(confirm).getByRole("button", { name: "Delete" }));
     expect(await within(pop).findByText("Note deleted.", {}, SOON)).toBeInTheDocument();
-    expect(await screen.findByRole("button", { name: "1 internal note on Organizational boundary" }, SOON)).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "1 note on Organizational boundary" }, SOON)).toBeInTheDocument();
   }, 20000);
 
   it("shows Delete, not Edit, on another person's note to an org admin", async () => {
@@ -188,7 +214,7 @@ describe("the note icon and its popover", () => {
         <NoteButton target={BOUNDARY} name="Organizational boundary" />
       </WithNotes>
     );
-    fireEvent.click(await screen.findByRole("button", { name: "1 internal note on Organizational boundary" }, SOON));
+    fireEvent.click(await screen.findByRole("button", { name: "1 note on Organizational boundary" }, SOON));
     const note = await screen.findByRole("listitem", {}, SOON);
     expect(within(note).queryByRole("button", { name: "Edit" })).toBeNull();
     expect(within(note).getByRole("button", { name: "Delete" })).toBeInTheDocument();
@@ -202,7 +228,7 @@ describe("the note icon and its popover", () => {
         <NoteButton target={BOUNDARY} name="Organizational boundary" />
       </WithNotes>
     );
-    fireEvent.click(screen.getByRole("button", { name: "Add an internal note on Organizational boundary" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add a note on Organizational boundary" }));
     const pop = screen.getByRole("dialog");
     fireEvent.change(within(pop).getByRole("textbox"), { target: { value: "Keep me." } });
     fireEvent.click(within(pop).getByRole("button", { name: "Add note" }));
@@ -219,7 +245,7 @@ describe("the note icon and its popover", () => {
         <NoteButton target={BOUNDARY} name="Organizational boundary" />
       </WithNotes>
     );
-    fireEvent.click(screen.getByRole("button", { name: "Add an internal note on Organizational boundary" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add a note on Organizational boundary" }));
     const pop = screen.getByRole("dialog");
     fireEvent.change(within(pop).getByRole("textbox"), { target: { value: "Too long, say." } });
     fireEvent.click(within(pop).getByRole("button", { name: "Add note" }));
@@ -249,19 +275,19 @@ describe("notes on Verification", () => {
         <BackendVerificationResults engagement={ENGAGEMENT} store={store.current} onSaveInputs={async () => {}} onError={() => false} />
       </WithNotes>
     );
-    const scope1 = await screen.findByRole("button", { name: "Add an internal note on Scope 1" });
+    const scope1 = await screen.findByRole("button", { name: "Add a note on Scope 1" });
     for (const name of ["Scope 2, location-based", "Scope 2, market-based", "Biogenic CO₂", "Scope 1 › Stationary combustion"]) {
-      expect(screen.getByRole("button", { name: `Add an internal note on ${name}` })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: `Add a note on ${name}` })).toBeInTheDocument();
     }
     // The first panel is open: one icon per calculation line.
     const region = screen.getByRole("region", { name: "Calculation by line" });
-    const lineIcons = within(region).getAllByRole("button", { name: /^Add an internal note on (?!Scope)/ });
+    const lineIcons = within(region).getAllByRole("button", { name: /^Add a note on (?!Scope)/ });
     expect(lineIcons.length).toBeGreaterThan(0);
 
     const head = scope1.parentElement!.querySelector<HTMLButtonElement>(".s1-vw-box__head")!;
     const folded = head.getAttribute("aria-expanded");
     act(() => fireEvent.click(scope1));
     expect(head.getAttribute("aria-expanded")).toBe(folded);
-    expect(screen.getByRole("dialog", { name: "Internal notes · Scope 1" })).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Notes · Scope 1" })).toBeInTheDocument();
   });
 });

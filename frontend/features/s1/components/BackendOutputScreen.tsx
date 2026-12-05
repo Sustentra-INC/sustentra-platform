@@ -20,8 +20,8 @@ import { liveStatementFigures } from "../utils/outputStatement";
 import { OutputScreen, type LiveOutput } from "./OutputScreen";
 
 /**
- * Output in backend mode: the demo's statement (OutputScreen) on the engagement's real
- * results, from the same live results as Verification results, with the whole workpaper as
+ * Output, demo and live: the statement (OutputScreen) on the engagement's results, from the
+ * same live results as Verification results, with the whole workpaper as
  * an Excel download. Every figure is the recalculation's; nothing is illustrative. It is a
  * draft working paper, not an assurance opinion, and says so.
  */
@@ -96,7 +96,6 @@ export function BackendOutputScreen({
   return (
     <OutputScreen
       engagement={engagement}
-      lines={output.lines}
       figures={dashboardFigures({ evidence, values, asks, findings, coverage: coverageFromRecalculation(current) })}
       live={{ ...output.live, onError }}
     />

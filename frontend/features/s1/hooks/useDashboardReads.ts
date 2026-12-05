@@ -17,8 +17,8 @@ const READS: Record<DashboardRead, (id: string) => Promise<DashboardReads[keyof 
   tree: (id) => getEvidenceTree(id),
   recalculation: (id) => getRecalculation(id),
   examinations: (id) => getExaminations(id),
-  // One call per sub-tab, summed by the figures.
-  requests: (id) => Promise.all((["documents", "methodology", "verification"] as const).map((tab) => getRequestTree(id, tab))),
+  // One tree read: its tabCounts carry all three sub-tabs, summed by the figures (a server without them: that tab only).
+  requests: (id) => getRequestTree(id, "documents").then((tree) => (tree.tabCounts ? Object.values(tree.tabCounts) : [tree])),
 };
 
 const ALL = Object.keys(READS) as DashboardRead[];

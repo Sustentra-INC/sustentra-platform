@@ -193,6 +193,39 @@ def looks_like_an_index(parser_output: dict[str, Any]) -> bool:
     return len(listed) >= _MIN_LISTED_DOCUMENTS
 
 
+# --- a water bill is not a fuel bill -----------------------------------------------------------
+WATER_BILL_MESSAGE = (
+    "This reads as a water or sewer bill, not a fuel or energy record, so no values are read from it and it is "
+    "not used as evidence. If it is one of those, set the document type."
+)
+# A water utility's own wording. Steam, hot water and chilled water are energy (a thermal bill), so they are not it.
+_WATER_UTILITY = re.compile(
+    r"\b(?:water|sewer|sewage|wastewater)\s+(?:and\s+(?:sewer|sewage|water)\s+)?(?:service|authority|utility|utilities|"
+    r"district|department|usage|consumption|bill|charges?)\b|\bwater\s+and\s+sewer\b|\bsewer\b|\bwastewater\b", re.I)
+_THERMAL_WATER = re.compile(r"\b(?:hot|chilled)\s+water\b|\bsteam\b|\bboiler\b|\bhydronic\b", re.I)
+# Anything that makes it energy: a combusted fuel named, or electricity.
+_ENERGY_WORDS = re.compile(
+    r"\bnatural\s+gas\b|\bgas\b|\bfuel\b|\bpropane\b|\blpg\b|\bfuel\s+oil\b|\bheating\s+oil\b|\bdiesel\b|\bgasoline\b|\bcoal\b|"
+    r"\bbiomass\b|\bbiogas\b|\bkerosene\b|\bk?wh\b|\bmwh\b|\btherms?\b|\bmmbtu\b|\belectric", re.I)
+
+
+def looks_like_a_water_bill(parser_output: dict[str, Any]) -> bool:
+    """Whether the document is a water or sewer utility bill: it names water, sewer or wastewater service and no
+    combusted fuel, no electricity and no steam, hot or chilled water. Its meter, usage and account labels read like a
+    gas bill's, which is why the classifier takes it for one; it states no energy quantity."""
+
+    text = "\n".join(str(b.get("text") or "") for b in parser_output.get("text_blocks") or [] if isinstance(b, dict))
+    if not text.strip():
+        text = "\n".join(str(p.get("text") or "") for p in parser_output.get("pages") or [] if isinstance(p, dict))
+    for table in parser_output.get("tables") or []:
+        for row in (table.get("rows") or []) if isinstance(table, dict) else []:
+            if isinstance(row, list):
+                text += "\n" + " ".join(str(c) for c in row if c is not None)
+    if not text.strip():
+        return False
+    return bool(_WATER_UTILITY.search(text)) and not _ENERGY_WORDS.search(text) and not _THERMAL_WATER.search(text)
+
+
 # --- a company's own narrative GHG document ----------------------------------------------------
 # A published GHG statement, a management assertion, an inventory management plan, a basis of reporting or an
 # accountants' review report is prose about the inventory, not source evidence. It always says kWh, MWh and
