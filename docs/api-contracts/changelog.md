@@ -1,5 +1,13 @@
 # Changelog
 
+## Usage tables: a unit stated above a two-column table is read (4 Dec 2026)
+
+No route is new or renamed, no migration. Additive to the stationary-fuel reader for `.xlsx`/`.xls`/CSV workbooks (the two-column and one-site-per-sheet reading itself shipped in the entry "A two-column usage table on a spreadsheet is read" below and is now covered by real `.xlsx` tests).
+
+- A two-column table whose quantity header names no unit ("Fuel | Quantity") now takes a unit the sheet states in the rows just above it ("All quantities in gallons", "Quantities in litres", "Unit | gal"). Two different stated units mean none is taken. With no unit anywhere the quantity is still read with no unit and flagged `unit_missing`; a unit is never assumed.
+- Still not read as usage (each tested): `Fuel | kg CO2/gal`, `Account | Amount ($)` (including a GL line that names a fuel), and a totals block. Each sheet's site comes from that sheet; hidden sheets are skipped; a Summary sheet repeating the sites is flagged `possible_double_count`, not counted again.
+- **Totals, before -> after**: `Fuel | Quantity` with "All quantities in gallons" above, Diesel 100 and Propane 40: 140 with no unit (`unit_missing`) -> 140 gal. Every other total is unchanged: the stationary, thermal, golden and whole-document fixtures all pass untouched.
+
 ## Sending a request with nobody to notify now warns (4 Dec 2026)
 
 No route is new or renamed, no migration, no number changes. **Additive on `POST /v1/engagements/{id}/requests/send` (for Debo).**

@@ -2826,6 +2826,8 @@ class StationaryCombustionExtractor:
         header_unit_text = paren.group(1) if paren and self._canonical_unit(paren.group(1)) else header_text
         header_unit = self._canonical_unit(header_unit_text) or self._find_unit(header_text)
         columns = self._product_column(rows, header_row, columns)
+        sheet_unit = (self._sheet_stated_unit(rows, header_row)
+                      if header_unit is None and len(header_cells) == 2 and "unit" not in columns else None)
         run_log = self.RUN_LOG_WITHOUT_FUEL and any(
             _RUN_HOURS_RE.search(_norm(c.text).replace("_", " ")) for c in header_cells)
         records: list[UsageRecord] = []
@@ -2889,6 +2891,9 @@ class StationaryCombustionExtractor:
                 unit_raw = header_unit_text
                 unit_located = Located(header_cells[columns["quantity"]].text, [header_cells[columns["quantity"]]],
                                        header_row, CONF_TABLE)
+            elif sheet_unit is not None:
+                unit_raw = sheet_unit[0]
+                unit_located = Located(sheet_unit[0], [sheet_unit[1]], sheet_unit[2], CONF_TABLE)
             product_cell = assigned.get(columns["product"]) if "product" in columns else None
             fuel = None
             if product_cell is not None:
@@ -2927,6 +2932,34 @@ class StationaryCombustionExtractor:
             records = [r for r in records
                        if not self._QUARTER_LABEL.match(labels.get(id(r), "")) or self._MONTH_LABEL.match(labels[id(r)])]
         return records
+
+    _STATED_UNIT = re.compile(
+        r"^(?:all\s+)?(?:units?(?:\s+of\s+measure)?|uom)\s*[:=\-]\s*(?P<a>[^:=]{1,25})$"
+        r"|^(?:all\s+)?(?:quantit(?:y|ies)|volumes?|amounts?|usage|figures|values|readings)\b.{0,30}?"
+        r"\b(?:in|reported\s+in|measured\s+in|given\s+in)\s+(?P<b>[a-z][a-z .\-]{0,24})$")
+
+    def _sheet_stated_unit(self, rows: Sequence[Row], header_row: Row) -> tuple[str, Cell, Row] | None:
+        """The unit a sheet states above a two-column table whose quantity header names none ("All quantities in gallons",
+        "Units: gal", or a "Unit | gal" row). Only the rows just above the header, on its own sheet; two different units
+        stated mean none is taken."""
+
+        found: dict[str, tuple[str, Cell, Row]] = {}
+        for row in rows[max(0, header_row.index - 15):header_row.index]:
+            if row.page != header_row.page:
+                continue
+            cells = row.cells
+            candidates: list[tuple[str, Cell]] = []
+            if len(cells) == 1:
+                match = self._STATED_UNIT.match(" ".join(_norm(cells[0].text).split()).strip(" ."))
+                if match:
+                    candidates.append(((match.group("a") or match.group("b")).strip(" ."), cells[0]))
+            elif len(cells) == 2 and _norm(cells[0].text).strip(" :") in ("unit", "units", "unit of measure", "uom"):
+                candidates.append((cells[1].text.strip(), cells[1]))
+            for text, cell in candidates:
+                unit = self._canonical_unit(text)
+                if unit is not None and fuel_units.dimension_of(unit) is not None:
+                    found.setdefault(unit, (text, cell, row))
+        return next(iter(found.values())) if len(found) == 1 else None
 
     _METER_TOKEN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9#_/.\-]*$")
 
