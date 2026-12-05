@@ -395,16 +395,28 @@ def main(argv: list[str] | None = None) -> int:
     for handler in logging.getLogger().handlers:
         handler.addFilter(t1.UserWording())
     ai, ledger = ai_locator(args.max_usd, len(samples)) if args.ai else (None, None)
-    try:
-        for sheet_name, workbook in samples:
-            grid = locator.parse_workbook(workbook, f"score-{sheet_name}", None)
+    rejected: t1.KeyRejected | None = None
+    for position, (sheet_name, workbook) in enumerate(samples):
+        grid = locator.parse_workbook(workbook, f"score-{sheet_name}", None)
+        title = f"{sheet_name}: {workbook.name}"
+        try:
             located = locator.locate(grid, lines, ai=ai, org_id=str(uuid.uuid4()) if ai else None,
                                      document_id=f"score-{sheet_name}")
-            rows = read_key(key, sheet_name, lines, grid.sheets)
-            print_score(f"{sheet_name}: {workbook.name}", score(rows, located, SKIPPED.get(sheet_name, 0)), located)
-    except t1.KeyRejected as stop:
+        except t1.KeyRejected as stop:
+            # The AI could not finish this workbook: keep its rules-only score, and leave the others unread.
+            rejected = stop
+            located = locator.locate(grid, lines, ai=None, org_id=None, document_id=f"score-{sheet_name}")
+            title += " (rules only: the AI was stopped by the rejected key)"
+        rows = read_key(key, sheet_name, lines, grid.sheets)
+        print_score(title, score(rows, located, SKIPPED.get(sheet_name, 0)), located)
+        if rejected is not None:
+            skipped = [name for name, _ in samples[position + 1:]]
+            if skipped:
+                print(f"\nNot read (the run stopped): {', '.join(skipped)}")
+            break
+    if rejected is not None:
         print_spend(ledger)
-        print(f"\n{stop}", file=sys.stderr)
+        print(f"\n{rejected}", file=sys.stderr)
         return 2
     print_spend(ledger)
     return 0

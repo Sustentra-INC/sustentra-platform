@@ -28,8 +28,8 @@ the environment, written, logged or echoed. ``--max-usd`` stops the AI before th
 production spend guard is set to the budget less one worst-case call, and a wrapper refuses any call that could still
 cross it. A worst-case call is a declined attempt plus a full reply at the dearest rate among the model and its
 fallbacks, times the retries. A call that times out, drops the connection or comes back unpriced is counted at that
-worst case; a call the service refused before any work (a rate limit, a rejected key, a bad request: HTTP 4xx other
-than 408) is counted at 0. A cap below one worst-case call is refused up front. A rejected key stops the run at once
+worst case; a call the service refused before any work (400, 401, 403, 404, 413, 422, or another 4xx on the first
+attempt) is counted at 0. A cap not above one worst-case call is refused up front. A rejected key stops the run at once
 (what was read is still written, the rest is marked not read, exit 2). ``--dry-run`` reads with the rules only: no key, no network, no cost.
 """
 
@@ -226,29 +226,58 @@ def worst_case_call_usd(settings: Settings, out_tokens: int | None = None) -> fl
 
 
 def minimum_cap_usd(worst_case_usd: float) -> float:
-    """The smallest ``--max-usd`` that lets one call through: one worst-case call, rounded up to the cent."""
+    """The smallest ``--max-usd`` that lets a run make a call: one worst-case call rounded up to the cent, plus one
+    cent. The production spend limit is the cap less one worst-case call and it refuses at ``spent >= limit``, so the
+    cap must be above one worst-case call or the limit is 0 and no call is made."""
 
-    return math.ceil(round(worst_case_usd * 100, 9)) / 100
+    return (math.ceil(round(worst_case_usd * 100, 9)) + 1) / 100
 
 
 def cap_too_small(max_usd: float, worst_case_usd: float) -> str | None:
-    """The refusal when the cap is below one worst-case call (every call would be refused), else None. The test is the
-    guard's own: a call goes through only if its worst case fits under the cap."""
+    """The refusal when the cap does not leave room for a call (it must be above one worst-case call), else None."""
 
-    if round(max_usd * MICRO) >= round(worst_case_usd * MICRO):
+    if round(max_usd * MICRO) - round(worst_case_usd * MICRO) >= 1:
         return None
     minimum = minimum_cap_usd(worst_case_usd)
-    return (f"--max-usd ${max_usd:.2f} is below the cost of one worst-case call (${worst_case_usd:.4f}), so every call "
-            f"would be refused. The smallest cap that can make a call is ${minimum:.2f}: run again with "
+    return (f"--max-usd ${max_usd:.2f} is not above the cost of one worst-case call (${worst_case_usd:.4f}), so no call "
+            f"could be made. The smallest cap that can make a call is ${minimum:.2f}: run again with "
             f"--max-usd {minimum:.2f} or more.")
 
 
+# Statuses the SDK never retries: a request refused with one of these did no work, however many attempts came before.
+NEVER_RETRIED = frozenset({400, 401, 403, 404, 413, 422})
+
+
+def _retry_count(exc: BaseException) -> str | None:
+    """The ``x-stainless-retry-count`` header of the request that got the final answer, found on the error or its cause
+    (the adapter wraps the SDK's error). None when it is not there."""
+
+    seen: BaseException | None = exc
+    for _ in range(4):
+        if seen is None:
+            return None
+        try:
+            value = seen.request.headers.get("x-stainless-retry-count")  # type: ignore[attr-defined]
+        except Exception:  # no request on this error
+            value = None
+        if value is not None:
+            return str(value)
+        seen = seen.__cause__
+    return None
+
+
 def refused_before_work(exc: BaseException) -> bool:
-    """The service refused the request before doing any work, so nothing was billed: 429 (rate limit), 401 and the
-    other 4xx errors, except 408 (a timeout, which may have started work)."""
+    """The service refused the request before doing any work, so nothing was billed. True for a status the SDK never
+    retries (400, 401, 403, 404, 413, 422), and for any other 4xx except 408 (429, 409...) only when the final request
+    was the first attempt (retry count "0"): after a retry, an earlier attempt may have timed out after billed work.
+    A missing header counts as not known."""
 
     status = getattr(exc, "status_code", None)
-    return isinstance(status, int) and not isinstance(status, bool) and 400 <= status < 500 and status != 408
+    if not isinstance(status, int) or isinstance(status, bool):
+        return False
+    if status in NEVER_RETRIED:
+        return True
+    return 400 <= status < 500 and status != 408 and _retry_count(exc) == "0"
 
 
 def user_wording(text: str) -> str:
@@ -362,7 +391,7 @@ def run_set(name: str, docs_dir: Path, key_path: Path, read: Callable[[Path], di
     from backend.tools.accuracy.keys import read_key
     from backend.tools.accuracy.scorer import SetScorer
 
-    cells = read_key(key_path, name)
+    cells = all_cells = read_key(key_path, name)
     present = {p.name for p in docs_dir.iterdir() if p.is_file()}
     keyed = {c.filename for c in cells} & present
     docs = []
@@ -379,26 +408,31 @@ def run_set(name: str, docs_dir: Path, key_path: Path, read: Callable[[Path], di
                     raise
                 stopped = True  # this document and every one after it are marked not read
                 docs.append(unread(path))
-    rules_scorer = SetScorer(name, cells, {d["filename"]: d["extractor"] for d in docs})
+    # A document the run stopped before reading stays out of every comparison, so both readers cover the same documents.
+    unread_names = {d["filename"] for d in docs if d.get("not_read") == NOT_READ_REJECTED}
+    cells = [c for c in cells if c.filename not in unread_names]
+    docs_scored = [d for d in docs if d["filename"] not in unread_names]
+    rules_scorer = SetScorer(name, cells, {d["filename"]: d["extractor"] for d in docs_scored})
     rules_outcomes = rules_scorer.score()
     ai_outcomes: list[Outcome] | None = None
     ai_no_key = 0
     unmapped_ai: Counter[str] = Counter()
     if with_ai:
-        ai_scorer = SetScorer(name, cells, {d["filename"]: d["ai"] for d in docs})
+        ai_scorer = SetScorer(name, cells, {d["filename"]: d["ai"] for d in docs_scored})
         ai_outcomes = ai_scorer.score()
         ai_no_key = sum(ai_scorer.extracted_unscored.values())
-        for d in docs:
+        for d in docs_scored:
             for fname, n in (d.get("ai_values") or {}).items():
                 if fname not in MAPPED_FIELDS:
                     unmapped_ai[fname] += n
     key_types: dict[str, str] = {}
     for c in cells:
         key_types.setdefault(c.filename, c.document_type)
+    keyed_not_found = len({c.filename for c in all_cells} - present)
     return SetRun(name, docs, pair(rules_outcomes, ai_outcomes), {d["filename"]: _type_of(d["extractor"]) for d in docs},
                   key_types, dict(sorted(rules_scorer.unmapped_labels.items())),
                   sum(rules_scorer.extracted_unscored.values()), ai_no_key, dict(sorted(unmapped_ai.items())),
-                  len({c.filename for c in cells} - present), stopped)
+                  keyed_not_found, stopped)
 
 
 def rules_reader() -> Callable[[Path], dict[str, Any]]:
@@ -518,7 +552,14 @@ def _cost_line(c: dict[str, Any]) -> str:
 
 def render_summary(runs: list[SetRun], mode: str, meta: dict[str, str]) -> str:
     with_ai = mode != "dry-run"
-    lines = ["# AI-T1: Sustentra's AI (read in parts) vs the rule extractors", "",
+    unread = sum(1 for r in runs for d in r.docs if d.get("not_read") == NOT_READ_REJECTED)
+    lines = ["# AI-T1: Sustentra's AI (read in parts) vs the rule extractors", ""]
+    if unread:
+        total = sum(len(r.docs) for r in runs)
+        lines += [f"**The run stopped early because the service rejected the key: {unread} of {total} keyed documents "
+                  "were not read by Sustentra's AI. They are left out of every comparison below (cells, agreement, "
+                  "rules and AI precision and recall), so both readers cover the same documents.**", ""]
+    lines += [
              f"Mode: **{mode}**. " + " ".join(f"{k}: {v}." for k, v in meta.items()), "",
              "Textract (OCR) is off, as in the accuracy harness: a scan or photo halts `ocr_required` and neither "
              "reader sees its text (those cells count as misses for both).", ""]
