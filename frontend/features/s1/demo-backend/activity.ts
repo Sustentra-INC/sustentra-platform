@@ -185,7 +185,7 @@ export function demoActivity(engagementId: string): Event[] {
   for (const { comment: c, versions } of demoCommentsSnapshot()) {
     if (c.engagement_id !== engagementId) continue;
     const target = c.target_type === "methodology_field" || c.target_type === "calc_line" ? { type: c.target_type, id: c.target_key } : { type: "engagement", id: engagementId };
-    const on = c.target_type === "calc_line" ? "a calculation line" : c.target_type === "methodology_field" ? "a Methodology review item" : c.target_type === "methodology_section" ? "a Methodology review section" : "a Verification block";
+    const on = c.target_type === "calc_line" ? "a calculation line" : c.target_type === "methodology_field" ? "a Methodology review item" : c.target_type === "methodology_section" ? "a Methodology review section" : c.target_type === "request" ? "a request" : "a Verification block";
     add(c.created_at, c.author_name, "team", "comment_added", target, `added a comment on ${on}`);
     for (const v of versions.slice(1)) add(v.created_at, c.author_name, "team", "comment_edited", target, `edited a comment on ${on}`);
     if (c.deleted && c.deleted_at) add(c.deleted_at, c.author_name, "team", "comment_deleted", target, `deleted a comment on ${on}`);

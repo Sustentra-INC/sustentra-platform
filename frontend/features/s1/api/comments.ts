@@ -1,7 +1,8 @@
 import { ApiError, api } from "../../../lib/api";
 
 /**
- * Internal notes (comments-and-signoff.md, Comments): team-only notes on a Methodology review or Verification item.
+ * Internal notes (comments-and-signoff.md, Comments): team-only notes on a Methodology review or Verification item,
+ * a document, or a request.
  * An edit adds a version; a delete is a tombstone (the row stays, its text is hidden). Errors are codes.
  */
 
@@ -13,7 +14,9 @@ export type CommentTargetType =
   | "document"
   | "data_point"
   | "page"
-  | "calc_box";
+  | "calc_box"
+  /** A team-only note on a request (DA-1): the key is the request's id. A client never sees one. */
+  | "request";
 
 /** What a note is about: the contract's target. The key is never built here; it is the server's id for the item, or
  *  the stable key the contract lets the page choose (verification_block). */
@@ -112,6 +115,7 @@ const COMMENT_TEXT: Record<string, string> = {
   document_not_found: "This document is no longer in the engagement.",
   calc_line_not_found: "This calculation line is no longer in the engagement.",
   calc_box_not_found: "This box is no longer part of the line's calculation.",
+  request_not_found: "This request is no longer in the engagement.",
   category_locked: "This category is not in scope for this engagement.",
   too_many_comments: "Too many notes in the last hour. Try again in a minute.",
   engagement_not_found: "This engagement is no longer available.",
@@ -125,5 +129,14 @@ export function commentMessage(error: unknown): string {
 }
 
 /** The summary as a lookup: "<type>|<key>" → live count. */
+/** The first line of a note moved from a Verification examination (migration 0054), then a blank line, then the note. */
+export const MOVED_NOTE_PREFIX = "[Moved from the examination note]";
+
+/** A moved examination note's own text, without its first line; null for any other note. */
+export function movedNoteText(body: string | null): string | null {
+  if (!body?.startsWith(MOVED_NOTE_PREFIX)) return null;
+  return body.slice(MOVED_NOTE_PREFIX.length).trim();
+}
+
 export const summaryKey = (t: { type?: string; target_type?: string; key?: string; target_key?: string }) =>
   `${t.type ?? t.target_type}|${t.key ?? t.target_key}`;

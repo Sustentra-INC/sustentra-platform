@@ -419,8 +419,8 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     setDemoSignoffs(demoSignoffs);
   }
   // What the page keeps per request, per engagement. Replies, their files and where a file was placed are the server's
-  // (since S-06/S-07). This holds only the demo's page-only notes, a New request's files (demo) and the page's own
-  // record of a reply file it just filed (the line under that file). The demo saves it with its state.
+  // (since S-06/S-07), and notes on a request are Notes (comments API). This holds only a New request's files (demo)
+  // and the page's own record of a reply file it just filed (the line under that file). The demo saves it with its state.
   const [requestThreads, setRequestThreads] = useState<Record<string, RequestThreads>>(() => persisted?.requestThreads ?? {});
   const threadsHere = useMemo(() => requestThreads[engagement.engagementId] ?? {}, [requestThreads, engagement.engagementId]);
   // Internal notes (W-09) are the server's (comments API): the badge counts from one summary read per screen, read
@@ -1937,7 +1937,12 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     };
   }, [engagement.engagementId]);
   // Note badges: one summary read when a screen with note icons opens, and again after any note change.
-  const notesScreen = activeView.name === "methodology" || activeView.name === "results" || activeView.name === "schedule";
+  const notesScreen =
+    activeView.name === "methodology" ||
+    activeView.name === "results" ||
+    activeView.name === "schedule" ||
+    activeView.name === "requests" ||
+    activeView.name === "coverage";
   useEffect(() => {
     if (!notesScreen || !engagement.engagementId) return;
     let live = true;
@@ -2205,7 +2210,6 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             treeApi={requestTreeApi}
             threadApi={requestThreadApi}
             myUserId={dataMode === "fixture" ? DEMO_USER_ID : (user?.id ?? null)}
-            allowInternalNotes={dataMode === "fixture"}
             allowNewRequestFiles={dataMode === "fixture"}
             onTreeChanged={() => {
               setRequestsChanged((n) => n + 1);

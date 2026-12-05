@@ -68,13 +68,11 @@ function setup({
   asks = seedAsks,
   onResolve = vi.fn(),
   onReopen = vi.fn(),
-  notes = true,
   threadApi,
 }: {
   asks?: Ask[];
   onResolve?: (askId: string) => void;
   onReopen?: (askId: string) => void;
-  notes?: boolean;
   threadApi?: RequestThreadApi;
 } = {}) {
   const states: RequestThreads[] = [];
@@ -86,7 +84,6 @@ function setup({
         treeApi={demoTreeApi(() => ({ asks, threads: local })).api}
         threadApi={threadApi ?? threads.api}
         myUserId="demo-user-mosei"
-        allowInternalNotes={notes}
         engagement={engagementConfig}
         asks={asks}
         coverage={{ rules: [] }}
@@ -174,34 +171,19 @@ describe("Requests: the open request", () => {
     expect(keys[1]).toBe(keys[0]);
   });
 
-  it("keeps a demo internal note in the page: not a reply, no change to the status or the replies", () => {
-    const { last } = setup();
+  it("has no internal-note checkbox or chip: the composer sends a reply, and a request not yet sent explains it can't take one", () => {
+    setup();
     openThread("scan_0417.pdf");
-    type("scan_0417.pdf", "Check it against July.");
-    fireEvent.click(within(thread("scan_0417.pdf")).getByRole("checkbox", { name: "Internal note" }));
-    fireEvent.click(within(thread("scan_0417.pdf")).getByRole("button", { name: "Add note" }));
-    expect(last()[SCAN.id].messages.at(-1)).toMatchObject({ internal: true, text: "Check it against July." });
-    expect(row("scan_0417.pdf").querySelector(".s1-req-state__label")).toHaveTextContent("Awaiting your review");
-    expect(row("scan_0417.pdf").querySelector(".s1-reqtree-c-replies")).toHaveTextContent("2 · 1 file");
-  });
-
-  it("live has no internal notes: a reply only, and a request not yet sent explains it can't take one", () => {
-    setup({ notes: false });
-    openThread("scan_0417.pdf");
-    expect(within(thread("scan_0417.pdf")).queryByRole("checkbox", { name: "Internal note" })).toBeNull();
+    const t = thread("scan_0417.pdf");
+    expect(within(t).queryByRole("checkbox", { name: "Internal note" })).toBeNull();
+    expect(within(t).queryByRole("button", { name: "Add note" })).toBeNull();
+    expect(within(t).getByRole("textbox", { name: "Reply" })).toHaveAttribute("placeholder", "Reply to Dana");
+    expect(t).not.toHaveTextContent("Internal note");
     openThread("kent_gas_sep_2025.pdf");
     const kent = thread("kent_gas_sep_2025.pdf");
     expect(kent).toHaveTextContent("Send the request to the client first to reply to them.");
     expect(within(kent).queryByRole("textbox", { name: "Reply" })).toBeNull();
-  });
-
-  it("the demo takes only internal notes on a request not yet sent", () => {
-    setup();
-    openThread("kent_gas_sep_2025.pdf");
-    const t = within(thread("kent_gas_sep_2025.pdf"));
-    expect(t.getByRole("checkbox", { name: "Internal note" })).toBeChecked();
-    expect(t.getByRole("checkbox", { name: "Internal note" })).toBeDisabled();
-    expect(t.queryByRole("button", { name: "Close request" })).toBeNull();
+    expect(within(kent).queryByRole("button", { name: "Close request" })).toBeNull();
   });
 
   it("closes in one click: no dialog, only the request's id", () => {

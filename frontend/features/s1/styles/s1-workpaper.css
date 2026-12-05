@@ -3196,9 +3196,9 @@ html, body { margin: 0; padding: 0; }
 .s1-reqthread { display: flex; flex-direction: column; }
 .s1-reqthread__messages { list-style: none; margin: 0; padding: var(--sp-2-5) var(--sp-2-5) var(--sp-1); display: flex; flex-direction: column; gap: var(--sp-1); }
 .s1-reqthread__msg { display: flex; gap: var(--sp-3-5); padding: var(--sp-3-5) var(--sp-4-5); border-radius: var(--r-card); }
-.s1-reqthread__msg.is-internal { background: var(--state-open-bg); box-shadow: inset 0 0 0 var(--hairline-width) var(--state-open-line); }
 .s1-reqthread__body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--sp-1-5); }
 .s1-reqthread__who { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1-5) var(--sp-2-5); font-size: var(--text-sm); }
+.s1-reqthread__notes { margin-left: auto; }
 .s1-reqthread__who strong { font-size: var(--text-base); font-weight: var(--weight-strong); color: var(--ink); }
 .s1-reqthread__text { margin: 0; font-size: var(--text-md); line-height: var(--leading-prose); color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
 .s1-reqthread__raised { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1-5); align-self: flex-start; padding: var(--sp-1-5) var(--sp-2-5); border-radius: var(--r-md); background: var(--sf-sunken); box-shadow: inset 0 0 0 var(--hairline-width) var(--line); font-size: var(--text-sm); }
@@ -3211,7 +3211,6 @@ html, body { margin: 0; padding: 0; }
 .s1-reqthread__hint { margin: 0; font-size: var(--text-sm); }
 .s1-reqthread__bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2-5); }
 .s1-reqthread__bar-left, .s1-reqthread__bar-right { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2-5) var(--sp-3-5); }
-.s1-reqthread__note { display: inline-flex; align-items: center; gap: var(--sp-1-5); font-size: var(--text-base); color: var(--ink-2); cursor: pointer; }
 .s1-reqthread__closed { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2-5); padding: var(--sp-3-5) var(--sp-4-5); border-top: var(--hairline-width) solid var(--line); font-size: var(--text-base); }
 /* W-07: reply file actions, the Save to / Replace popovers and the preview panel. */
 .s1-reqthread__file.is-selected { box-shadow: inset 0 0 0 var(--ring-width) var(--accent); background: var(--accent-softer); }
@@ -4846,6 +4845,7 @@ button.s1-sch-bar:focus-visible { outline: var(--focus-ring); outline-offset: va
 .s1-notepop__body { display: flex; flex: 1; flex-direction: column; gap: var(--sp-1); min-width: 0; }
 .s1-notepop__who { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1-5); font-size: var(--text-sm); }
 .s1-notepop__textline { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); }
+.s1-notepop__moved { font-size: var(--text-xs); font-weight: var(--weight-medium); color: var(--ink-3); }
 .s1-notepop__add { display: flex; flex-direction: column; align-items: flex-end; gap: var(--sp-2); }
 .s1-notepop__text { width: 100%; resize: vertical; }
 .s1-notepop__versions { display: flex; flex-direction: column; gap: var(--sp-1-5); margin: 0; padding: var(--sp-2) var(--sp-2-5); list-style: none; border-radius: var(--r-card-sm); background: var(--sf-sunken); font-size: var(--text-sm); }

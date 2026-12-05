@@ -82,6 +82,7 @@ import { CountBadge } from "./CountBadge";
 import { CoveragePanel, type CoverageState } from "./CoveragePanel";
 import { Dialog } from "./Dialog";
 import { Dropdown } from "./Dropdown";
+import { NoteButton } from "./Notes";
 import { useToast } from "./Toast";
 
 /**
@@ -366,7 +367,6 @@ function RequestsView({
   onDeleteReply,
   replyFileUrl,
   myUserId,
-  allowInternalNotes = false,
   allowNewRequestFiles = false,
   threads: threadsProp,
   onThreadsChange,
@@ -412,15 +412,12 @@ function RequestsView({
   replyFileUrl: (askId: string, replyId: string, fileId: string) => string | null;
   /** The signed-in person's user id: their own replies can be deleted. */
   myUserId?: string | null;
-  /** The demo only: team notes the client can't see, kept in the page. Live has no route that keeps a note on a
-   *  request team-only (replies are client-visible, comments have no request target), so it doesn't offer them.
-   *  TODO(backend): a `request` target type on the comments API (target_key = the ask id) for team-only notes. */
-  allowInternalNotes?: boolean;
   /** The demo only: a New request can carry a file (kept in the page). Live has no route for it: a draft takes no
    *  replies, and creating a request takes no file.
    *  TODO(backend): accept files on create (POST .../requests), so a new request can carry its attachment. */
   allowNewRequestFiles?: boolean;
-  /** Replies, notes and their files, per request (W-05). Without onThreadsChange the page keeps its own. */
+  /** What the page keeps per request (W-05): a New request's file and the Save to / Replace records. Without
+   *  onThreadsChange the page keeps its own. */
   threads?: RequestThreads;
   onThreadsChange?: (next: RequestThreads) => void;
   /** The demo: attached files are kept in the browser so they survive a refresh. */
@@ -456,13 +453,15 @@ function RequestsView({
   const [ownThreads, setOwnThreads] = useState<RequestThreads>({});
   const threads = threadsProp ?? ownThreads;
   /**
-   * A request's thread as shown: the server's replies (team, client, system lines, tombstones), with what the page
-   * still keeps itself merged in by time (Save to / Replace lines until S-07, and the demo's team-only notes).
+   * A request's thread as shown: the server's replies (team, client, system lines, tombstones), with the Save to /
+   * Replace lines the page still keeps itself merged in by time. Notes on a request are never part of it.
    */
   const threadOf = (id: string): RequestThread | undefined => {
     const local = threads[id];
     const read = serverThread(id);
-    if (!read) return local;
+    // Only the page's own lines; anything else kept from before (a demo note in a saved state) is not shown.
+    const kept = (local?.messages ?? []).filter((m) => m.system);
+    if (!read) return local && { ...local, messages: kept };
     const raiser = (team: string | null) => (engagement.engagementTeam ?? []).find((m) => m.name === team);
     const fromServer: ThreadMessage[] = read.replies.map((r) => ({
       id: r.id,
@@ -474,13 +473,11 @@ function RequestsView({
       },
       at: r.createdAt,
       text: r.body ?? "",
-      internal: false,
       files: r.files.map((f) => ({ id: f.id, name: f.name, type: f.type, size: f.size, url: replyFileUrl(id, r.id, f.id), replyId: r.id, pageCount: f.pageCount ?? null })),
       ...(r.authorKind === "system" ? { system: true } : {}),
       ...(r.deleted ? { deleted: true } : {}),
       ...(myUserId && r.authorUserId === myUserId && r.authorKind === "team" ? { mine: true } : {}),
     }));
-    const kept = (local?.messages ?? []).filter((m) => m.internal || m.system);
     return { ...(local ?? EMPTY_THREAD), messages: [...fromServer, ...kept].sort((a, b) => a.at.localeCompare(b.at)) };
   };
   const patchThread = (id: string, patch: (t: RequestThread) => RequestThread) => {
@@ -997,16 +994,7 @@ function RequestsView({
                   document.querySelector<HTMLButtonElement>(`[data-thread-for="${CSS.escape(ask.id)}"]`)?.focus()
                 );
               }}
-              allowInternalNotes={allowInternalNotes}
-              onSend={(draft, key) => {
-                // The demo's team-only note stays in the page; a reply goes to the server.
-                if (draft.internal) {
-                  const note: ThreadMessage = { id: newMessageId(), author: teamAuthor(engagement), at: new Date().toISOString(), text: draft.text, internal: true, files: storeFiles(draft.files, keepFilesInBrowser) };
-                  patchThread(ask.id, (t) => ({ ...t, messages: [...t.messages, note] }));
-                  return undefined;
-                }
-                return onPostReply(ask.id, draft.text, draft.files, key).then(() => undefined);
-              }}
+              onSend={(draft, key) => onPostReply(ask.id, draft.text, draft.files, key).then(() => undefined)}
               onDeleteReply={(replyId) => onDeleteReply(ask.id, replyId).then(() => undefined)}
               onClose={() => closeRequest(ask)}
               onReopen={() => reopenRequest(ask)}
@@ -1114,8 +1102,6 @@ function RequestsView({
   }
 
   function fileRowFor(ask: Ask, thread: RequestThread | undefined, message: ThreadMessage, file: ThreadFile): ReactNode {
-    // Internal-note files stay in the thread; every other reply file can go to Supporting documents.
-    if (message.internal) return <FileRow file={file} />;
     return (
       <FileRow
         file={file}
@@ -2191,7 +2177,6 @@ function without<T>(cur: Record<string, T>, id: string): Record<string, T> {
 }
 
 let messageSeq = 0;
-const newMessageId = () => `MSG-${Date.now().toString(36)}-${(messageSeq += 1)}`;
 const fileExt = (name: string) => {
   const ext = (name.split(".").pop() ?? "file").toLowerCase();
   return ext === "jpeg" ? "jpg" : ext === "xls" ? "xlsx" : ext;
@@ -2215,7 +2200,6 @@ function RequestThreadPanel({
   onOpenSource,
   renderFile,
   onCollapse,
-  allowInternalNotes,
   onSend,
   onDeleteReply,
   onClose,
@@ -2233,8 +2217,7 @@ function RequestThreadPanel({
   /** A message's file row, with its actions. */
   renderFile: (message: ThreadMessage, file: ThreadFile) => ReactNode;
   onCollapse: () => void;
-  allowInternalNotes: boolean;
-  onSend: (draft: { text: string; files: File[]; internal: boolean }, idempotencyKey: string) => Promise<void> | undefined;
+  onSend: (draft: { text: string; files: File[] }, idempotencyKey: string) => Promise<void>;
   onDeleteReply: (replyId: string) => Promise<void>;
   onClose: () => void;
   onReopen: () => void;
@@ -2252,7 +2235,6 @@ function RequestThreadPanel({
     },
     at: ask.raisedAt,
     text: ask.whatIsNeeded,
-    internal: false,
     files: thread?.requestFiles ?? [],
   };
   const notSent = ask.state === "not_yet_sent";
@@ -2271,7 +2253,8 @@ function RequestThreadPanel({
       }}
     >
       <ol className="s1-reqthread__messages">
-        <Message message={original} renderFile={renderFile}>
+        {/* The request's own header carries its Notes: team only, kept beside the request, never in the thread. */}
+        <Message message={original} renderFile={renderFile} notes={<NoteButton target={{ type: "request", key: ask.id }} name={ask.whatIsNeeded} />}>
           {file ? (
             <span className="s1-reqthread__raised">
               <span aria-hidden className={`s1-et-doc-tag s1-batch__tag--${fileExt(file)}`}>{fileExt(file).toUpperCase()}</span>
@@ -2307,18 +2290,16 @@ function RequestThreadPanel({
             </p>
           ) : null}
         </div>
-      ) : notSent && !allowInternalNotes ? (
-        // Not sent yet: no reply can go to the client, and live has no team-only notes.
+      ) : notSent ? (
+        // Not sent yet: no reply can go to the client (team notes are in Notes on the request).
         <p className="s1-muted s1-reqthread__hint">Send the request to the client first to reply to them.</p>
       ) : (
         <Composer
           key={ask.id}
           firstName={firstName}
-          notesOnly={notSent}
-          allowInternalNotes={allowInternalNotes}
           pending={pending}
           onSend={onSend}
-          onClose={notSent ? null : onClose}
+          onClose={onClose}
         />
       )}
     </div>
@@ -2329,12 +2310,15 @@ function Message({
   message,
   renderFile,
   onDelete,
+  notes,
   children,
 }: {
   message: ThreadMessage;
   renderFile: (message: ThreadMessage, file: ThreadFile) => ReactNode;
   /** My own reply: it can be deleted (it stays on record as a tombstone). */
   onDelete?: () => Promise<void>;
+  /** The request's Notes button, at the right of the request's own header. */
+  notes?: ReactNode;
   children?: ReactNode;
 }) {
   const { author } = message;
@@ -2359,16 +2343,14 @@ function Message({
     );
   }
   return (
-    <li className={`s1-reqthread__msg${message.internal ? " is-internal" : ""}`}>
+    <li className="s1-reqthread__msg">
       <span className={`s1-team-avatar s1-team-avatar--md s1-team-avatar--${avatarTone(author.name)}`} aria-hidden="true">
         {author.initials}
       </span>
       <div className="s1-reqthread__body">
         <div className="s1-reqthread__who">
           <strong>{author.name}</strong>
-          {message.internal ? (
-            <span className="s1-chip">Internal note · client can&rsquo;t see</span>
-          ) : author.role === "client" ? (
+          {author.role === "client" ? (
             <>
               <span className="s1-chip">Client</span>
               {author.company ? <span className="s1-muted">{author.company}</span> : null}
@@ -2408,6 +2390,7 @@ function Message({
               </button>
             )
           ) : null}
+          {notes ? <span className="s1-reqthread__notes">{notes}</span> : null}
         </div>
         {problem ? <p className="s1-field-error" role="alert">{problem}</p> : null}
         {message.text ? <p className="s1-reqthread__text">{message.text}</p> : null}
@@ -3012,49 +2995,34 @@ function storeFiles(files: File[], keepFilesInBrowser: boolean): ThreadFile[] {
 
 function Composer({
   firstName,
-  notesOnly,
-  allowInternalNotes,
   pending,
   onSend,
   onClose,
 }: {
   firstName: string;
-  /** Not yet sent: only internal notes (the demo). */
-  notesOnly: boolean;
-  /** The demo only: an "Internal note" the client can't see. */
-  allowInternalNotes: boolean;
   pending: boolean;
-  /** A reply goes to the server (the promise); a demo note is kept at once (undefined). */
-  onSend: (draft: { text: string; files: File[]; internal: boolean }, idempotencyKey: string) => Promise<void> | undefined;
-  onClose: (() => void) | null;
+  /** A reply goes to the server. */
+  onSend: (draft: { text: string; files: File[] }, idempotencyKey: string) => Promise<void>;
+  onClose: () => void;
 }) {
   const [text, setText] = useState("");
-  const [internal, setInternal] = useState(notesOnly);
   const [sending, setSending] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   // One key per submit, reused when that same submit is tried again after a failure.
   const key = useRef<string | null>(null);
   const attach = useAttach();
-  const isNote = allowInternalNotes && (notesOnly || internal);
 
   const send = () => {
     if (sending || (!text.trim() && attach.files.length === 0)) return;
     key.current ??= newIdempotencyKey();
-    const done = () => {
-      key.current = null;
-      setText("");
-      attach.clear();
-      if (!notesOnly) setInternal(false);
-    };
-    const sent = onSend({ text: text.trim(), files: attach.files, internal: isNote }, key.current);
-    if (!sent) {
-      done();
-      return;
-    }
     setSending(true);
     setProblem(null);
-    sent
-      .then(done)
+    onSend({ text: text.trim(), files: attach.files }, key.current)
+      .then(() => {
+        key.current = null;
+        setText("");
+        attach.clear();
+      })
       // The text and the files stay, to send again.
       .catch((error: unknown) => setProblem(threadMessage(error)))
       .finally(() => setSending(false));
@@ -3066,7 +3034,7 @@ function Composer({
         className="s1-textarea"
         rows={3}
         aria-label="Reply"
-        placeholder={allowInternalNotes ? `Reply to ${firstName}, or write an internal note` : `Reply to ${firstName}`}
+        placeholder={`Reply to ${firstName}`}
         value={text}
         onChange={(e) => {
           key.current = null;
@@ -3076,43 +3044,22 @@ function Composer({
       {attach.list}
       {attach.error}
       {problem ? <p className="s1-field-error" role="alert">{problem}</p> : null}
-      {notesOnly ? <p className="s1-muted s1-reqthread__hint">Send the request to the client first to reply to them.</p> : null}
       <div className="s1-reqthread__bar">
         <div className="s1-reqthread__bar-left">
           {attach.input}
           {attach.button}
-          {allowInternalNotes ? (
-            <label className="s1-reqthread__note">
-              <input
-                className="s1-checkbox"
-                type="checkbox"
-                checked={isNote}
-                disabled={notesOnly}
-                onChange={(e) => setInternal(e.target.checked)}
-              />
-              Internal note
-            </label>
-          ) : null}
         </div>
         <div className="s1-reqthread__bar-right">
-          {onClose ? (
-            <button className="s1-button" type="button" disabled={pending} onClick={onClose}>
-              Close request
-            </button>
-          ) : null}
+          <button className="s1-button" type="button" disabled={pending} onClick={onClose}>
+            Close request
+          </button>
           <button
             className="s1-button s1-button--pri"
             type="button"
             disabled={sending || (!text.trim() && attach.files.length === 0)}
             onClick={send}
           >
-            {isNote ? (
-              "Add note"
-            ) : (
-              <>
-                <IconSend size={14} aria-hidden /> {sending ? "Sending…" : "Send reply"}
-              </>
-            )}
+            <IconSend size={14} aria-hidden /> {sending ? "Sending…" : "Send reply"}
           </button>
         </div>
       </div>
