@@ -125,3 +125,22 @@ def test_a_row_whose_fuel_cannot_be_read_gets_no_fuel_and_a_flag(tmp_path: Path)
     rows = _fuel_rows(path)
     assert [r[0] for r in rows] == ["fuel_oil", None, "propane"]
     assert "fuel_not_recognised" in rows[1][1]
+
+
+def test_an_electricity_bill_with_a_fuel_type_power_mix_table_reads_as_before(tmp_path: Path) -> None:
+    from backend.app.services.electricity_extractor import ElectricityExtractor
+    from backend.app.services.stationary_combustion_extractor import StationaryCombustionExtractor
+
+    assert "fuel type" not in ElectricityExtractor.PRODUCT_HEADERS
+    assert "fuel type" in StationaryCombustionExtractor.PRODUCT_HEADERS
+    path = tmp_path / "power_bill.csv"
+    path.write_text("Account Number,CE-1\nMeter,Billing Period,Usage (kWh)\nM-1,01/01/2024 - 01/31/2024,1200\n"
+                    "M-1,02/01/2024 - 02/29/2024,900\nM-1,03/01/2024 - 03/31/2024,800\n\n"
+                    "Fuel Type,Percent\nCoal,20\nNatural Gas,50\nWind,30\n", encoding="utf-8")
+    out = PipelineOrchestrationService(pipeline_repository=_NullRepository()).process_local_document(
+        local_file_path=str(path), engagement_id="e", evidence_id="ev", document_id="d", processing_run_id="r",
+        persist_run=False, canonical_type_id_override="CT-S2-ELEC")
+    items = out["extraction_result"]["items"]
+    # as on staging: three monthly records (MWh); the power-mix rows are not records
+    assert [i["normalized_value"] for i in items if i["field_name"] == "activity_quantity"] == [1.2, 0.9, 0.8]
+    assert {i["normalized_value"] for i in items if i["field_name"] == "energy_type"} == {"electricity"}
