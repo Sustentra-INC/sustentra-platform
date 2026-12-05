@@ -437,7 +437,7 @@ class ElectricityExtractor(StationaryCombustionExtractor):
         if record is None or quantity is None:
             return values
         located, number, _ = quantity
-        normalized = self._to_mwh(number, self._record_unit(record, unit_hint))
+        normalized = self._to_mwh(number, self._record_unit(record, values.get("unit_hint")))
         values["activity_quantity"] = (located, number, normalized)
         unit = values.get("activity_unit")
         if unit is not None:

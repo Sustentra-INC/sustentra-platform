@@ -1767,10 +1767,13 @@ class StationaryCombustionExtractor:
             else:
                 numbered = list(enumerate((" ".join(p.split()) for p in _LINE_PARTS_RE.split(cell.text)), start=1))
             parts = [(i, p) for i, p in numbered if p]
+            csv_row = re.search(r"-r(\d+)-b\d+$", str(cell.block_id or "")) \
+                if str(cell.block_id or "").startswith(_CSV_BLOCK_PREFIX) else None
             rows.append(Row(
                 cells=[Cell(p, cell.page, None, cell.block_id, cell.source_reference_id, cell.confidence, cell.order,
                             part=i) for i, p in parts] or [cell],
                 page=cell.page,
+                sheet_row=int(csv_row.group(1)) if csv_row else None,
             ))
         for (sheet_name, row_number), sheet_cells in sheet_rows.items():
             sheet_cells.sort(key=lambda c: c.column or 0)
@@ -3547,38 +3550,89 @@ class StationaryCombustionExtractor:
             return dimension in (fuel_units.ENERGY, fuel_units.GAS_VOLUME)
         return dimension not in (fuel_units.ENERGY, fuel_units.GAS_VOLUME)
 
+    _NUMERIC_CELL = re.compile(r"^[\s$(+\-]*\d[\d,]*(?:\.\d+)?\s*%?\)?\s*$")
+    MAX_SPACER_ROWS = 2  # blank rows allowed between a unit line and its table (an export's header block, then a gap)
+
+    def _is_numeric_cell(self, text: str) -> bool:
+        return bool(self._NUMERIC_CELL.match(text))
+
+    def _table_header_row(self, row: Row, rows: Sequence[Row]) -> Row:
+        """The header row of the table a quantity row belongs to: the nearest row above (or the row itself) with
+        no number in it and a quantity-like heading. The row itself when there is none (a label and its value)."""
+
+        for candidate in reversed([r for r in rows if r.sheet == row.sheet and r.page == row.page
+                                   and r.index <= row.index]):
+            if (len(candidate.cells) >= 2 and not any(self._is_numeric_cell(c.text) for c in candidate.cells)
+                    and any(self._quantity_header_score(_norm(c.text)) > 0 for c in candidate.cells)):
+                return candidate
+        return row
+
+    def _breaks_section(self, row: Row, fuel: str | None, *, above_table: bool) -> bool:
+        """Whether this row, between a unit line and its table, starts something else: a title row (one text cell)
+        that names any fuel (the record's own too), a line naming a different fuel, another table's header row,
+        or (above the table only) a data row that names a fuel."""
+
+        named = self._fuel(row.text)
+        numeric = any(self._is_numeric_cell(c.text) for c in row.cells)
+        if len(row.cells) == 1:
+            return named is not None
+        if named is not None and ((named[0] != fuel and not numeric) or (numeric and above_table)):
+            return True
+        return not numeric and any(self._quantity_header_score(_norm(c.text)) > 0 for c in row.cells)
+
+    @staticmethod
+    def _column_of(cell: Cell) -> int | None:
+        return cell.column if cell.column is not None else cell.part
+
+    def _table_columns(self, header: Row, record: UsageRecord) -> list[int]:
+        """The columns of the table's header row that the quantity column is part of: the run of columns around it
+        with no empty column between (a second table, or a note, beside it is not part of this one)."""
+
+        columns = sorted({c for cell in header.cells if (c := self._column_of(cell)) is not None})
+        quantity = next((c for cell in record.quantity.cells if (c := self._column_of(cell)) is not None), None)
+        if quantity is None or quantity not in columns:
+            return columns
+        group: list[int] = []
+        for column in columns:
+            if group and column - group[-1] > 1:
+                if quantity in group:
+                    break
+                group = []
+            group.append(column)
+        return group
+
     def _document_unit_applies(self, unit: Located, record: UsageRecord, rows: Sequence[Row] | None,
                                fuel: str | None) -> bool:
         """Whether a unit line of the document ("Unit | therms", "Units: gal") speaks for this record's table.
 
-        It does only on the same sheet and the same page, and in the same section: no blank sheet row between the
-        line and the record's row (a blank row ends a block), and no line between them that names another fuel and
-        holds no number (a section title such as "Natural gas meter", or "Fuel | Diesel") - that is where a new
-        table starts. When it cannot be told (a row with no place, rows that were not given), the line does
-        not apply: a missing unit is always acceptable, a wrong one is not."""
+        It does only on the same sheet and the same page; starting inside the table's columns; with at most two
+        blank rows between it and the table's header row; and with nothing between them that starts another
+        section (see ``_breaks_section``). Below or inside the table, the same holds up to the record's row.
+        When it cannot be told (a row with no place, rows that were not given), the line does not apply: a missing
+        unit is always acceptable, a wrong one is not."""
 
         unit_row, row = unit.row, record.quantity.row
-        if unit_row is None or row is None:
+        if unit_row is None or row is None or rows is None:
             return False
         if unit_row.sheet != row.sheet or unit_row.page != row.page:
             return False
-        if unit_row is row:
-            return True
-        if rows is None:
+        header = self._table_header_row(row, rows)
+        # the unit line must start within the table's own columns
+        table_columns = self._table_columns(header, record)
+        label = unit.label_cell or (unit.cells[0] if unit.cells else None)
+        label_column = self._column_of(label) if label is not None else None
+        if table_columns and label_column is not None and not min(table_columns) <= label_column <= max(table_columns):
             return False
-        low, high = sorted((unit_row.index, row.index))
+        above = unit_row.index < header.index
+        if unit_row is row or unit_row is header:
+            return True
+        far = header if above else row
+        low, high = sorted((unit_row.index, far.index))
         between = [r for r in rows if low < r.index < high and r.sheet == row.sheet and r.page == row.page]
-        if unit_row.sheet_row is not None and row.sheet_row is not None:
-            # every sheet row between them is there: none of them is blank
-            if len(between) != abs(unit_row.sheet_row - row.sheet_row) - 1:
+        if unit_row.sheet_row is not None and far.sheet_row is not None:
+            if abs(unit_row.sheet_row - far.sheet_row) - 1 - len(between) > self.MAX_SPACER_ROWS:
                 return False
-        for between_row in between:
-            if re.search(r"\d", between_row.text):
-                continue
-            named = self._fuel(between_row.text)
-            if named is not None and named[0] != fuel:
-                return False
-        return True
+        return not any(self._breaks_section(r, fuel, above_table=above) for r in between)
 
     # =================================================================================
     # Record assembly
@@ -3615,6 +3669,7 @@ class StationaryCombustionExtractor:
                 record.doc_unit = "applied"
         elif record.unit_raw and self.CHECKS_UNIT_FIT and not self._unit_fits_fuel(record.unit_raw, fuel):
             record.header_unit_not_fit = True
+        values["unit_hint"] = unit_hint  # the document line that was kept (None when out of scope or unfit)
         unit_text = record.unit_raw or (unit_hint.raw if unit_hint else None)
         unit_loc = record.unit_located or (unit_hint if unit_hint and not record.unit_raw else None)
         if unit_loc is None and record.unit_raw:
