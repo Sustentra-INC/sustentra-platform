@@ -578,7 +578,9 @@ def _document_counts(recalculation: Mapping[str, Any], register: Mapping[str, An
     uploaded = {str(d.get("document_id")) for d in documents}
     superseded = superseded_ids(decisions)
     set_aside = sum(1 for document_id in uploaded if set_aside_reason(decisions, document_id, superseded) is not None)
-    values = register.get("values") or []
+    all_values = register.get("values") or []
+    values = [v for v in all_values if not v.get("suggested_by_claude")]  # as the Evidence sheet's column counts
+    suggested = len(all_values) - len(values)
     decided = [str(v.get("decision")) for v in values]
     left_out = {d.get("document_id") for d in (recalculation.get("uncounted_values") or {}).get("documents") or []}
     return [
@@ -590,7 +592,8 @@ def _document_counts(recalculation: Mapping[str, Any], register: Mapping[str, An
         ["Documents counted in the totals (on a calculation line)", recalculation.get("documents_considered")],
         ["Documents counted in the totals and fully reviewed (nothing open)", recalculation.get("documents_reviewed")],
         ["Documents left out: not on a calculation line (see Left out)", len(left_out)],
-        ["Values extracted (latest read)", len(values)],
+        ["Values extracted (latest read, not counting suggestions)", len(values)],
+        ["Values suggested by Sustentra's AI (not reviewed)", suggested],
         ["Values accepted or corrected by a reviewer", sum(1 for d in decided if d in ("accepted", "edited"))],
         ["Values rejected by a reviewer", sum(1 for d in decided if d == "rejected")],
         ["Values marked as needing more evidence", sum(1 for d in decided if d == "needs_more_evidence")],

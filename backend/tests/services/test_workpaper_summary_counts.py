@@ -11,13 +11,17 @@ from backend.app.services.workpaper_export_service import build_workbook
 from backend.tests.services.test_engagement_recalculation_service import FakeStore, _elec, _engagement, _gas, _own, _service
 
 
-def _summary(store: FakeStore, items: list[dict[str, Any]], decisions: dict[str, Any]) -> dict[str, Any]:
+def _book(store: FakeStore, items: list[dict[str, Any]], decisions: dict[str, Any]) -> Any:
     service = _service(store)
     result = service.recalculate(_engagement(), _own, decisions)
     register = service.evidence_register("ENG-1", _own)
     book = load_workbook(io.BytesIO(build_workbook(engagement={"name": "E", "settings": {}}, recalculation=result,
                                                    register=register, items=items, exported_by="x")))
-    return dict(book["Summary"].iter_rows(min_row=2, values_only=True))
+    return book
+
+
+def _summary(store: FakeStore, items: list[dict[str, Any]], decisions: dict[str, Any]) -> dict[str, Any]:
+    return dict(_book(store, items, decisions)["Summary"].iter_rows(min_row=2, values_only=True))
 
 
 def test_summary_counts_are_labelled_and_match_the_documents() -> None:
@@ -42,9 +46,27 @@ def test_summary_counts_are_labelled_and_match_the_documents() -> None:
     # one has no accepted value and the withdrawn one is set aside
     assert summary["Documents counted in the totals (on a calculation line)"] == 3
     assert summary["Documents counted in the totals and fully reviewed (nothing open)"] == 2
-    assert summary["Values extracted (latest read)"] == 7 + 6 * 4
+    assert summary["Values extracted (latest read, not counting suggestions)"] == 7 + 6 * 4
     assert summary["Values accepted or corrected by a reviewer"] == 7 + 6 + 6
     assert summary["Values rejected by a reviewer"] == 6
     assert summary["Values not reviewed yet"] == 6
     assert summary["Values marked as needing more evidence"] == 0
     assert "Documents read" not in summary
+
+
+def test_values_the_ai_suggested_are_counted_apart_and_the_summary_matches_the_evidence_sheet() -> None:
+    store = FakeStore()
+    store.add_document("GAS-OK", "CT-S1-FUELQTY", [_gas(1000)])                  # 6 values, accepted
+    store.add_document("GAS-AI", "CT-S1-FUELQTY", [_gas(2000)], decision=None)   # 6 values, 2 suggested by the AI
+    for item in store.results["GAS-AI"][0]["items"][:2]:
+        item["validation_flags"] = ["ai_suggested"]
+
+    book = _book(store, [], {})
+    summary = dict(book["Summary"].iter_rows(min_row=2, values_only=True))
+    evidence = [r for r in book["Evidence"].iter_rows(min_row=2, values_only=True)]
+    assert summary["Values extracted (latest read, not counting suggestions)"] == 6 + 4
+    assert summary["Values suggested by Sustentra's AI (not reviewed)"] == 2
+    assert summary["Values not reviewed yet"] == 4  # the suggestions are not in it
+    assert summary["Values accepted or corrected by a reviewer"] == 6
+    assert sum(r[4] for r in evidence) == 10  # the Evidence sheet's "Values extracted" column
+    assert sum(r[5] for r in evidence) == 2   # and its suggested column
