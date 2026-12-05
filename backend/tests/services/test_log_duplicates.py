@@ -139,25 +139,26 @@ def q003(records: list[EvidenceRecord]) -> list[dict]:
 
 def fuel_log(document: str, **kwargs: object) -> list[EvidenceRecord]:
     return [row(document, "mobile_combustion", 1, "diesel", 100, "gal", **kwargs),
-            row(document, "mobile_combustion", 2, "gasoline", 40, "gal", **kwargs)]
+            row(document, "mobile_combustion", 2, "gasoline", 40, "gal", **kwargs),
+            row(document, "mobile_combustion", 3, "propane", 25, "gal", **kwargs)]
 
 
 def test_undated_vehicle_fuel_rows_in_two_documents_are_flagged_row_by_row() -> None:
     found = q003(fuel_log("A") + fuel_log("B"))
     assert [(f["trigger"], f["severity"], f["detail"]["undated"]) for f in found] == [
-        ("duplicate_counting_risk", "review", True)] * 2
-    assert sorted(tuple(f["record_pairs"][0]) for f in found) == [("A:1", "B:1"), ("A:2", "B:2")]
+        ("duplicate_counting_risk", "review", True)] * 3
+    assert sorted(tuple(f["record_pairs"][0]) for f in found) == [("A:1", "B:1"), ("A:2", "B:2"), ("A:3", "B:3")]
     assert "no date" in found[0]["message"] and "one log uploaded twice" in found[0]["message"]
 
 
-def register(document: str, equipment: str, n: int = 2, added: float = 10) -> list[EvidenceRecord]:
+def register(document: str, equipment: str, n: int = 3, added: float = 10) -> list[EvidenceRecord]:
     return [row(document, "fugitive_refrigerants", i, "R-410A", 0, "lb", amounts=(added + i, None, 12),
                 meter=f"{equipment}-{i}") for i in range(1, n + 1)]
 
 
 def test_a_refrigerant_register_uploaded_twice_is_flagged_row_by_row() -> None:
     found = q003(register("A", "RTU") + register("B", "RTU"))
-    assert sorted(tuple(f["record_pairs"][0]) for f in found) == [("A:1", "B:1"), ("A:2", "B:2")]
+    assert sorted(tuple(f["record_pairs"][0]) for f in found) == [("A:1", "B:1"), ("A:2", "B:2"), ("A:3", "B:3")]
     assert not q003(register("A", "RTU") + register("B", "AHU"))  # other equipment ids
     assert not q003(register("A", "RTU") + register("B", "RTU", added=11))  # other quantities
 
@@ -177,7 +178,7 @@ def test_a_single_undated_receipt_or_register_row_is_never_flagged() -> None:
 
 
 def test_equal_rows_match_one_to_one_so_rejecting_one_row_settles_one_finding() -> None:
-    copies = [row(d, "mobile_combustion", i, "diesel", 15, "gal") for d in ("A", "B") for i in range(1, 6)]
+    copies = [row(d, "mobile_combustion", i, "diesel", 15 + i % 3, "gal") for d in ("A", "B") for i in range(1, 6)]
     pairs = sorted(tuple(f["record_pairs"][0]) for f in q003(copies))
     assert pairs == [(f"A:{i}", f"B:{i}") for i in range(1, 6)]
     assert len({k for pair in pairs for k in pair}) == 10  # every row is in exactly one pair
@@ -239,11 +240,11 @@ def _fleet_findings(tmp_path: Path, first: list[tuple], second: list[tuple]) -> 
 
 
 def test_the_vehicle_id_read_from_the_file_tells_receipts_and_logs_apart(tmp_path: Path) -> None:
-    gallons = [("T-118", "Diesel", 15.0, "gal"), ("T-119", "Diesel", 9.0, "gal")]
-    other = [("T-205", "Diesel", 15.0, "gal"), ("T-206", "Diesel", 9.0, "gal")]
+    gallons = [("T-118", "Diesel", 15.0, "gal"), ("T-119", "Diesel", 9.0, "gal"), ("T-120", "Diesel", 12.5, "gal")]
+    other = [("T-205", "Diesel", 15.0, "gal"), ("T-206", "Diesel", 9.0, "gal"), ("T-207", "Diesel", 12.5, "gal")]
     assert not _fleet_findings(tmp_path, gallons[:1], other[:1])  # T-118 vs T-205, single rows
     assert not _fleet_findings(tmp_path, gallons, other)  # T-118/T-119 vs T-205/T-206
-    assert len(_fleet_findings(tmp_path, gallons, gallons)) == 2  # the same log twice
+    assert len(_fleet_findings(tmp_path, gallons, gallons)) == 3  # the same log twice
 
 
 def test_three_copies_of_a_log_are_each_shown_against_the_first_only() -> None:
@@ -276,3 +277,15 @@ def _dated_receipts(tmp_path: Path) -> dict:
 def test_a_dated_duplicate_keeps_the_id_and_signature_it_had_before_this_change(tmp_path: Path) -> None:
     finding = _dated_receipts(tmp_path)
     assert (finding["id"], finding["signature"]) == ("861bffcd91621ed76cbe", "361999e99b9e56a0c53a")  # worked on origin/staging (a stored resolution stays valid)
+
+
+def test_a_log_of_one_or_two_repeated_values_is_never_a_copy() -> None:
+    def cylinders(document: str, n: int, gallons: list[float]) -> list[EvidenceRecord]:
+        return [row(document, "mobile_combustion", i, "propane", gallons[i % len(gallons)], "gal")
+                for i in range(1, n + 1)]
+
+    for n, m in ((30, 30), (12, 10), (2, 2)):  # a cylinder log at 8 gal on every row, March against April
+        assert not q003(cylinders("MAR", n, [8]) + cylinders("APR", m, [8]))
+    assert not q003(cylinders("MAR", 40, [19, 20]) + cylinders("APR", 40, [19, 20]))  # two values only
+    assert not q003(cylinders("MAR", 40, [19, 20]) + list(reversed(cylinders("APR", 40, [19, 20]))))
+    assert len(q003(cylinders("MAR", 6, [19, 20, 21]) + cylinders("APR", 6, [19, 20, 21]))) == 6  # three values: a copy

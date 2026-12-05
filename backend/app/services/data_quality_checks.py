@@ -26,7 +26,7 @@ the documents and says what to look at. The numbers are unchanged by it.
   facility and source, with the same quantity and unit and no account, meter or invoice number that tells them
   apart (``duplicate_counting_risk`` with ``detail.undated``). Since 4 Dec 2026 the undated rows of a vehicle fuel
   log and of a refrigerant register (with an equipment id) are compared as whole documents: two documents are a
-  repeat only when at least 2 rows match one to one, in the same order, and the matches cover 80% of the smaller one's undated rows (or, for equal-length logs of 30 rows or more, every row matches in any order);
+  repeat only when at least 3 different rows match one to one, in the same order, and the matches cover 80% of the smaller one's undated rows (or, for equal-length logs of 30 rows or more, every row matches in any order);
   then each matched row pair is a finding. A single receipt, or a row repeated inside one document, is not flagged.
 - N-003 Period normalization: a bill with no service period, counted in full
   (``date_missing``).
@@ -444,6 +444,7 @@ def _told_apart(a: EvidenceRecord, b: EvidenceRecord) -> bool:
 UNDATED_ROW_CATEGORIES = frozenset({"mobile_combustion", "fugitive_refrigerants"})
 LOG_MIN_MATCHED_ROWS = 2  # two documents are a repeat of each other only when at least this many rows match ...
 LOG_MIN_MATCHED_SHARE = 0.8  # ... and the matches cover this share of the smaller document's undated rows
+LOG_MIN_DISTINCT_ROWS = 3  # ... and they span at least this many different rows (fuel or refrigerant, quantity, unit, id)
 LOG_MIN_ROWS_ANY_ORDER = 30  # two logs this long with every row matching are a repeat even if sorted differently
 
 
@@ -511,7 +512,8 @@ def _undated_row_duplicates(records: list[EvidenceRecord]) -> list[dict[str, Any
     separates a repeat from two fill-ups of one size), nor is a row repeated inside one document, nor a copy of fewer than
     ``LOG_MIN_ROWS_ANY_ORDER`` rows whose rows were sorted differently. A later copy is paired with the first
     document it repeats only. Refrigerant rows with no equipment id, and rows with no quantity (or zero), are
-    left out."""
+    left out. Matches that span fewer than ``LOG_MIN_DISTINCT_ROWS`` different rows (a log of one or two repeated
+    values, such as 8 gal on every row) are not a repeat."""
 
     parts: dict[tuple[str, str], dict[str, list[tuple[int, EvidenceRecord]]]] = defaultdict(lambda: defaultdict(list))
     for position, r in enumerate(records):
@@ -563,13 +565,20 @@ def _repeat_of(one: list[tuple[int, EvidenceRecord]], other: list[tuple[int, Evi
             taken.add(mate[0])
             found.append((entry, mate))
     smaller = min(len(one), len(other))
-    if (len(one) == len(other) == len(found) and smaller >= LOG_MIN_ROWS_ANY_ORDER):
-        return [(a[1], b[1]) for a, b in found]  # every row matches, in any order, in two logs of this size
+
+    def varied(pairs: list[tuple[EvidenceRecord, EvidenceRecord]]) -> bool:
+        # A log of one or two repeated values (a cylinder log of 8 gal a row) carries no sign that it is a copy.
+        return len({(match_key(a), (a.meter or "").lower()) for a, _ in pairs}) >= LOG_MIN_DISTINCT_ROWS
+
+    if len(one) == len(other) == len(found) and smaller >= LOG_MIN_ROWS_ANY_ORDER:
+        everything = [(a[1], b[1]) for a, b in found]  # every row matches, in any order, in two logs of this size
+        return everything if varied(everything) else None
     rank = {position: k for k, (position, _) in enumerate(other)}
     matches = [found[i] for i in _longest_in_order([(a[0], rank[b[0]]) for a, b in found])]
     if len(matches) < LOG_MIN_MATCHED_ROWS or len(matches) < LOG_MIN_MATCHED_SHARE * smaller:
         return None
-    return [(a[1], b[1]) for a, b in matches]
+    in_order = [(a[1], b[1]) for a, b in matches]
+    return in_order if varied(in_order) else None
 
 
 # =========================================================================================
