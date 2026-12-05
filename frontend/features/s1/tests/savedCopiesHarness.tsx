@@ -16,5 +16,5 @@ export function LiveOutputForTest({ demo = false, onError }: { demo?: boolean; o
     onError,
     gwpBasis: "AR5", findings: [], basisLines: [],
   };
-  return <OutputScreen lines={results.lines} live={live} />;
+  return <OutputScreen live={live} />;
 }

@@ -132,17 +132,9 @@ export function sendRequests(
   return api<SentRequest>(`${base(engagementId)}/requests/send`, { method: "POST", body, signal });
 }
 
-export function resolveRequest(
-  engagementId: string,
-  askId: string,
-  resolution?: { link?: string | null; note?: string | null },
-  signal?: AbortSignal
-): Promise<Ask> {
-  return api<Ask>(`${one(engagementId, askId)}/resolve`, {
-    method: "POST",
-    body: { link: resolution?.link || null, note: resolution?.note || null },
-    signal,
-  });
+/** Close a request in one click: the body is optional (requests.md) and none is sent. */
+export function resolveRequest(engagementId: string, askId: string, signal?: AbortSignal): Promise<Ask> {
+  return api<Ask>(`${one(engagementId, askId)}/resolve`, { method: "POST", signal });
 }
 
 export function withdrawRequest(

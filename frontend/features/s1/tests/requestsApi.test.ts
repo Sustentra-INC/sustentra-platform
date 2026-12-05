@@ -148,19 +148,13 @@ describe("request actions client", () => {
     expect(lastCall().init.body).toBe('{"askIds":["A"]}');
   });
 
-  it("resolves a request with the link and note, or with neither", async () => {
+  it("resolves a request in one call with no body (the body is optional)", async () => {
     fetchMock.mockImplementation(() => reply({ id: "ASK 1/x", state: "resolved" }));
 
-    await resolveRequest("ENG-1", "ASK 1/x", { note: "Got it" });
+    await resolveRequest("ENG-1", "ASK 1/x");
     expect(lastCall().url).toBe("/api/v1/engagements/ENG-1/requests/ASK_1_x/resolve");
     expect(lastCall().init.method).toBe("POST");
-    expect(lastCall().init.body).toBe('{"link":null,"note":"Got it"}');
-
-    await resolveRequest("ENG-1", "A", { link: "https://example.com/doc", note: "" });
-    expect(lastCall().init.body).toBe('{"link":"https://example.com/doc","note":null}');
-
-    await resolveRequest("ENG-1", "A");
-    expect(lastCall().init.body).toBe('{"link":null,"note":null}');
+    expect(lastCall().init.body).toBeUndefined();
   });
 
   it("withdraws a request with a reason", async () => {

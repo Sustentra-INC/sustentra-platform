@@ -239,11 +239,14 @@ describe("calculation panels in Verification results", () => {
     });
   });
 
-  it("records examinations and notes against the line key", async () => {
+  it("records examinations against the line key, with no examination note box", async () => {
     const { store, view } = renderScreen();
     await panel(/Scope 1 › Stationary combustion/);
     fireEvent.click(screen.getByRole("button", { name: "Kent Cannery · MMBtu" }));
+    // Notes are the row's calc_line Notes button (S-17b): no Add notes box, no note field in Record examination.
+    expect(screen.queryByRole("button", { name: "Add notes" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Record examination" }));
+    expect(within(screen.getByRole("group", { name: /Record examination/ })).queryByRole("textbox")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /Dana/ }));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     // The store lives in the test's hook: read it back by the line's key.
@@ -262,11 +265,6 @@ describe("calculation panels in Verification results", () => {
     );
     expect(screen.queryByText("Examined by Dana")).toBeNull();
     expect(screen.getByRole("button", { name: "Record examination" })).toBeTruthy();
-
-    fireEvent.click(screen.getByRole("button", { name: "Add notes" }));
-    fireEvent.change(screen.getByRole("textbox"), { target: { value: "Bills match the meter." } });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    expect(store.current.examinations[examinationKey("calc", STATIONARY)]?.notes?.[0]?.text).toBe("Bills match the meter.");
   });
 
   it("shows a mobile group's distance rows for CH₄ and N₂O", async () => {
