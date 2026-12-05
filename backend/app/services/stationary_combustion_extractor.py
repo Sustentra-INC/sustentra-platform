@@ -56,6 +56,7 @@ NOT_READ = "not_read"
 DIFFERS_FROM_HEADER = "differs_from_header"
 UNIT_FROM_DOCUMENT_LINE = "unit_from_document_line"  # the unit is a line of the sheet or page, not the table's own: not informational
 DOCUMENT_UNIT_NOT_FIT = "document_unit_not_fit"  # that line's unit cannot be this fuel's: no unit is taken
+ESTIMATED_QUANTITY = "estimated_quantity"  # a two-column table's quantity header says estimated: a person checks
 HEADER_UNIT_NOT_FIT = "header_unit_not_fit"  # the table's own unit cannot be this fuel's: kept as printed, a person checks
 METER_ID_LENGTH_DIFFERS = "meter_id_length_differs"  # a meter read after a Total only as the next number (G-9 -> G-10)
 POSSIBLE_DOUBLE_COUNT = "possible_double_count"  # not informational: bulk accept skips it
@@ -549,6 +550,7 @@ class Row:
     index: int = 0
     sheet: str | None = None  # the worksheet a spreadsheet row is on (None for every other source)
     sheet_row: int | None = None  # its row number on that sheet (a blank row is a gap between two numbers)
+    hidden: bool = False  # a spreadsheet row the sheet hides (or a filter hides): the client did not see it
 
     @property
     def text(self) -> str:
@@ -589,6 +591,7 @@ class UsageRecord:
     unit_note: str | None = None  # the unit came from a note on the sheet: "applied", or "not_fit" when it cannot fit the fuel
     id_length_differs: bool = False  # its id is the previous meter's number plus one in more digits: flagged for review
     doc_unit: str | None = None  # its unit came from a unit line of the sheet or page: "applied", or "not_fit" (none taken)
+    estimated: bool = False  # a two-column table whose quantity header says estimate(d): read, flagged
     header_unit_not_fit: bool = False  # its own unit (column header or cell) cannot be this fuel's: flagged, not changed
     double_count: str | None = None  # a sheet's line that another sheet may repeat: kept, flagged possible_double_count
 
@@ -1784,14 +1787,32 @@ class StationaryCombustionExtractor:
                 page=cell.page,
                 sheet_row=int(csv_row.group(1)) if csv_row else None,
             ))
+        hidden_rows = self._hidden_row_ranges(parser_output)
         for (sheet_name, row_number), sheet_cells in sheet_rows.items():
             sheet_cells.sort(key=lambda c: c.column or 0)
-            rows.append(Row(cells=sheet_cells, page=sheet_cells[0].page, sheet=sheet_name or "", sheet_row=row_number))
+            rows.append(Row(cells=sheet_cells, page=sheet_cells[0].page, sheet=sheet_name or "", sheet_row=row_number,
+                            hidden=any(a <= row_number <= b for a, b in hidden_rows.get(sheet_name or "", ()))))
         rows.extend(self._table_rows(parser_output, order))
         rows.sort(key=lambda r: (r.page or 0, r.top if r.cells[0].box else 0, r.cells[0].order))
         for index, row in enumerate(rows):
             row.index = index
         return rows
+
+    @staticmethod
+    def _hidden_row_ranges(parser_output: dict) -> dict[str, list[tuple[int, int]]]:
+        """sheet -> (first, last) row numbers the parser reported hidden. Rows are kept and read as before; only a
+        unit line or a note in one is not used as a unit source."""
+
+        found: dict[str, list[tuple[int, int]]] = {}
+        reported = parser_output.get("hidden_rows")
+        if not isinstance(reported, dict):
+            return found
+        for sheet, ranges in reported.items():
+            for pair in ranges if isinstance(ranges, list) else []:
+                if (isinstance(pair, (list, tuple)) and len(pair) == 2
+                        and all(isinstance(n, int) and not isinstance(n, bool) for n in pair)):
+                    found.setdefault(str(sheet), []).append((pair[0], pair[1]))
+        return found
 
     @staticmethod
     def _sheet_positions(parser_output: dict) -> dict[str, tuple[str | None, int, int]]:
@@ -2810,6 +2831,8 @@ class StationaryCombustionExtractor:
             return False
         if re.search(r"/|\bper\b|co2|emission|factor|hhv|heat (value|content)", texts[scores[0][1]]):
             return False  # a rate, factor or conversion table, not usage
+        if re.search(r"budget|ordered|planned|forecast", texts[scores[0][1]]):
+            return False  # a quantity that was not used: budgeted, ordered, planned or forecast
         other = texts[1 - scores[0][1]].strip(" :#")
         if other in ("row labels", "column labels") or texts[scores[0][1]].startswith(("sum of ", "count of ", "average of ")):
             return False  # a pivot table restates a table kept elsewhere
@@ -2959,6 +2982,7 @@ class StationaryCombustionExtractor:
                 # A row with fewer cells than the header, placed by order only, may have shifted: its quantity
                 # column is then not certain, so the whole header row judges it (as before).
                 quantity_header=None if self._shifted_row(row, header_cells) else header_text,
+                estimated=len(header_cells) == 2 and bool(re.search(r"\b(?:est|estimat\w*)\b", _norm(header_text))),
                 id_length_differs=widened or (hint_cell is not None and any(
                     r.id_length_differs and r.hint and self._meter_key(r.hint) == self._meter_key(hint_cell.text)
                     for r in records)),  # the whole block of a flagged meter, not its first row only
@@ -3003,6 +3027,8 @@ class StationaryCombustionExtractor:
             row = above.get(header_row.sheet_row - offset)
             if row is None:
                 break  # a blank row: nothing further up belongs to this table
+            if row.hidden:
+                continue  # a hidden row is not a note the client saw: never a unit, never a boundary
             cells = row.cells
             text = unit = cell = None
             if len(cells) == 1:
@@ -3601,7 +3627,8 @@ class StationaryCombustionExtractor:
         return [UsageRecord(quantity=quantity, unit_raw=unit_raw, unit_located=unit_located, hint=None)]
 
     def _document_unit(self, rows: Sequence[Row]) -> Located | None:
-        located = self._find_labeled(rows, (("usage unit", "unit of measure", "unit", "units", "uom"),),
+        visible = [r for r in rows if not r.hidden]  # a unit line in a hidden row is not what the client saw
+        located = self._find_labeled(visible, (("usage unit", "unit of measure", "unit", "units", "uom"),),
                                      accept=lambda v: self._canonical_unit(v) is not None)
         return located
 
@@ -3707,7 +3734,68 @@ class StationaryCombustionExtractor:
         if unit_row.sheet_row is not None and far.sheet_row is not None:
             if abs(unit_row.sheet_row - far.sheet_row) - 1 - len(between) > self.MAX_SPACER_ROWS:
                 return False
-        return not any(self._breaks_section(r, fuel, above_table=above) for r in between)
+        if any(self._breaks_section(r, fuel, above_table=above) for r in between):
+            return False
+        if self._is_another_tables_data(between, rows):
+            return False
+        if not above and self._starts_another_table_below(unit_row, rows):
+            return False
+        return True
+
+    def _is_heading_row(self, row: Row) -> bool:
+        """Two or more text headings: no number, no digit and no fuel in any cell, none a "label:" or a sentence."""
+
+        return (len(row.cells) >= 2 and not row.hidden
+                and all(re.search(r"[A-Za-z]", c.text) and not re.search(r"\d", c.text) and len(c.text) <= 40
+                        and not c.text.rstrip().endswith(":") and self._fuel(c.text) is None for c in row.cells))
+
+    def _is_another_tables_data(self, between: Sequence[Row], rows: Sequence[Row]) -> bool:
+        """Whether the rows between a unit line and the table hold another table: a row of text headings with the
+        next row filling those same columns, and one more sign that it is a table and not a block of label and
+        value lines ("Customer | Example Corp", "Account | 0123-4567", "Period | 2025"): the headings are three or
+        more; or two or more rows in a run fill the columns, each starting with a digit, date, month or quarter and holding a plain figure; or the data row starts with
+        an id (a digit in its first cell: "Meter | Reading" then "M-1 | 2025-01-31", "Tank | Capacity" then
+        "T-1 | 9000"). It is a boundary even when no fuel is named in it. A missing unit is acceptable, a wrong one
+        is not."""
+
+        def fills(row: Row, columns: list[int], other: Row) -> bool:
+            filled = [c for cell in other.cells if (c := self._column_of(cell)) is not None]
+            return len(columns) == len(row.cells) and len(filled) == len(other.cells) and set(columns) <= set(filled)
+
+        for position, row in enumerate(between[:-1]):
+            if not self._is_heading_row(row):
+                continue
+            columns = [c for cell in row.cells if (c := self._column_of(cell)) is not None]
+            following = between[position + 1]
+            # a data row carries a figure, an id or a date; a "Site | North Plant" / "Region | East" block does not
+            if not fills(row, columns, following) or not any(re.search(r"\d", c.text) for c in following.cells):
+                continue
+            run = 0
+            for other in between[position + 1:]:
+                label = other.cells[0].text.strip()
+                value_first = (re.search(r"\d", label) or self._MONTH_LABEL.match(label)
+                               or self._QUARTER_LABEL.match(label))  # a word label ("Account", "Meter") is no row
+                if not (value_first and fills(row, columns, other)
+                        and any(self._is_numeric_cell(c.text) for c in other.cells[1:])):
+                    break
+                run += 1
+            if len(row.cells) >= 3 or run >= 2 or re.search(r"\d", following.cells[0].text):
+                return True
+        return False
+
+    def _starts_another_table_below(self, unit_row: Row, rows: Sequence[Row]) -> bool:
+        """A unit line below the record and directly above another table's header row (at most the spacer rows
+        between) belongs to that table, not to the record above it."""
+
+        following = next((r for r in rows if r.index > unit_row.index and r.sheet == unit_row.sheet
+                          and r.page == unit_row.page), None)
+        if following is None or following.hidden:
+            return False
+        if (unit_row.sheet_row is not None and following.sheet_row is not None
+                and following.sheet_row - unit_row.sheet_row - 1 > self.MAX_SPACER_ROWS):
+            return False
+        return (len(following.cells) >= 2 and not any(self._is_numeric_cell(c.text) for c in following.cells)
+                and any(self._quantity_header_score(_norm(c.text)) > 0 for c in following.cells))
 
     # =================================================================================
     # Record assembly
@@ -3818,6 +3906,9 @@ class StationaryCombustionExtractor:
                     else HEADER_UNIT_NOT_FIT if record.header_unit_not_fit else None)
             if flag is not None and flag not in candidate["validation_flags"]:
                 candidate["validation_flags"] = [*candidate["validation_flags"], flag]
+            if (record.estimated and candidate.get("field_name") == "activity_quantity"
+                    and ESTIMATED_QUANTITY not in candidate["validation_flags"]):
+                candidate["validation_flags"] = [*candidate["validation_flags"], ESTIMATED_QUANTITY]
         return candidate
 
     def _record_candidate_core(self, target: dict, values: dict[str, Any], document_id: str, evidence_id: str,

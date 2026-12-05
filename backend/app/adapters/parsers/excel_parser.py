@@ -13,6 +13,7 @@ ids, ``excel_cell`` source references and tables.
 from __future__ import annotations
 
 import io
+import re
 import zipfile
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
@@ -621,6 +622,53 @@ def _openpyxl_rows(worksheet: Any) -> Iterator[list[SheetCell]]:
         yield cells
 
 
+_ROW_TAG = re.compile(rb"<row\b[^>]*>")
+_ROW_NUMBER = re.compile(rb"\br=\"(\d+)\"")
+_ROW_HIDDEN = re.compile(rb"\bhidden=\"(?:1|true)\"")
+
+
+def _hidden_row_ranges(worksheet: Any) -> list[list[int]]:
+    """The row numbers a worksheet hides (a hidden row, or one an autofilter hides), as sorted [first, last] runs.
+    Read from the sheet's row tags only, in chunks, so no row is parsed or held. A row written without its number
+    cannot be placed and is left out (read as visible, as every row was before). Any failure gives none."""
+
+    rows: list[int] = []
+    try:
+        with worksheet._get_source() as source:
+            tail = b""
+            while True:
+                chunk = source.read(1 << 16)
+                if not chunk:
+                    break
+                buffer = tail + chunk
+                end = 0
+                for tag in _ROW_TAG.finditer(buffer):
+                    end = tag.end()
+                    text = tag.group()
+                    numbered = _ROW_NUMBER.search(text)
+                    if numbered and _ROW_HIDDEN.search(text):
+                        rows.append(int(numbered.group(1)))
+                    if len(rows) > 1_100_000:
+                        return []
+                start = buffer.rfind(b"<row", end)
+                tail = buffer[start:] if start != -1 else buffer[max(end, len(buffer) - 3):]
+    except Exception:  # noqa: BLE001 - nothing known to be hidden is what every read did before
+        return []
+    runs: list[list[int]] = []
+    for number in sorted(set(rows)):
+        if runs and number == runs[-1][1] + 1:
+            runs[-1][1] = number
+        else:
+            runs.append([number, number])
+    return runs
+
+
+def _clip_runs(runs: list[list[int]], last_row: int) -> list[list[int]]:
+    """The hidden runs cut to the rows a read that stopped early actually read (rows 1..last_row)."""
+
+    return [[first, min(last, last_row)] for first, last in runs if first <= last_row]
+
+
 class _NoRowDimensions(dict[str, Any]):
     """openpyxl's worksheet parser keeps every row's height and style here; counting needs none of them."""
 
@@ -734,6 +782,14 @@ class ExcelParser:
             hidden = [str(ws.title) for ws in workbook.worksheets if getattr(ws, "sheet_state", "visible") != "visible"]
             if hidden:  # a hidden sheet is not what the client saw: the extractors leave it out
                 output["hidden_sheets"] = hidden
+            read_rows = {str(t.get("sheet_name")): len(t.get("rows") or []) for t in output.get("tables") or []}
+            hidden_rows = {
+                title: clipped for ws in workbook.worksheets
+                if (title := str(ws.title)) in read_rows  # a sheet a limit stopped before is not reported
+                and (clipped := _clip_runs(_hidden_row_ranges(ws), read_rows[title]))
+            }
+            if hidden_rows:  # a hidden row is not what the client saw: no unit or note is taken from one
+                output["hidden_rows"] = hidden_rows
             return output
         finally:
             workbook.close()
