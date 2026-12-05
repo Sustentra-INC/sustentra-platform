@@ -2864,7 +2864,7 @@ class StationaryCombustionExtractor:
             if after_total:
                 # Past a Total row, reading goes on only when this row starts a new meter. A balance, payment, rate,
                 # fee, history or summary line under a total is not usage.
-                if not self._starts_new_meter(row, assigned, columns, records):
+                if not self._starts_new_meter(row, assigned, columns, records, header_cells):
                     break
                 after_total = False
             if (run_log and any(first == w or first.startswith(w + " ") for w in _CARRIED_ROW_PHRASES)
@@ -2937,8 +2937,37 @@ class StationaryCombustionExtractor:
         return (tuple(r.upper() for r in re.findall(r"[A-Za-z]+", text)),
                 tuple(len(r) for r in re.findall(r"\d+", text)))
 
+    # Letter runs that name something other than a meter: never read as a meter id under a different prefix.
+    _NOT_A_METER_PREFIX = frozenset({
+        "ACCT", "ACCOUNT", "AC", "INV", "INVOICE", "BILL", "REF", "REFERENCE", "PO", "TKT", "TICKET", "TANK",
+        "TOTAL", "SUBTOTAL", "BAL", "BALANCE", "PMT", "PAYMENT", "RATE", "CODE", "ID", "NO", "NUM", "DUE",
+        "CUST", "CUSTOMER", "SVC", "SERVICE", "ORDER", "ORD", "DEL", "DELIVERY",
+    })
+
+    def _meter_like_id(self, text: str, columns: dict[str, int], records: Sequence[UsageRecord],
+                       header_cells: Sequence[Cell]) -> bool:
+        """Whether ``text`` has the shape of a meter id of this table: the same letters and digit-run lengths as one
+        already read (G-1 -> G-2); the same letters with other digit-run lengths (G-9 -> G-10, MTR-99 -> MTR-100),
+        never for a purely numeric id (an account number is long and numeric); or other letters (G-1 -> GM-22) only
+        when the id column is headed as a meter's and every id read so far came from such a column."""
+
+        letters, lengths = self._id_shape(text)
+        hints = [r for r in records if r.hint]
+        if any(self._id_shape(r.hint or "") == (letters, lengths) for r in hints):
+            return True
+        if not letters or any(not self._id_shape(r.hint or "")[0] for r in hints):
+            return False  # a purely numeric id keeps the exact-shape rule
+        if any(self._id_shape(r.hint or "")[0] == letters and len(self._id_shape(r.hint or "")[1]) == len(lengths)
+               for r in hints):
+            return True  # same letter prefix, another digit-run length
+        header = header_cells[columns["id"]] if header_cells and "id" in columns else None
+        if (header is None or _norm(header.text).strip(" :#") not in _METER_ID_HEADERS
+                or any(r.hint_kind != "meter" for r in hints) or not hints):
+            return False
+        return not any(word in self._NOT_A_METER_PREFIX for word in letters)
+
     def _starts_new_meter(self, row: Row, assigned: dict[int, Cell], columns: dict[str, int],
-                          records: Sequence[UsageRecord]) -> bool:
+                          records: Sequence[UsageRecord], header_cells: Sequence[Cell] = ()) -> bool:
         """Whether ``row``, right after a Total row, begins another meter of the table: its id cell looks like an id
         (one token with a digit and a letter or hyphen, or a long number; not a date, not a plain amount), is not one
         already read, and, when the table has date columns, the row's dates read."""
@@ -2951,7 +2980,7 @@ class StationaryCombustionExtractor:
                 or _whole_month(text) or re.fullmatch(r"\d+\.\d+", text)
                 or not (re.search(r"[A-Za-z\-]", text) or len(text) >= 5)):
             return False
-        if not any(r.hint and self._id_shape(r.hint) == self._id_shape(text) for r in records):
+        if not self._meter_like_id(text, columns, records, header_cells):
             return False  # an account, invoice or rate code: not the shape of the meters already read (G-1 -> G-2)
         qty = assigned.get(columns["quantity"]) if "quantity" in columns else None
         if qty is not None:

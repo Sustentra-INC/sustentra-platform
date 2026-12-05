@@ -1,5 +1,14 @@
 # Changelog
 
+## Bills and logs of several meters: more meter ids are read after a Total (4 Dec 2026)
+
+No route is new, no migration, no field changes. **More records can be read from a spreadsheet or PDF table of several meters; no existing fixture's total moves.**
+
+- **The gap.** Each meter block ends in its own Total. After the first meter's Total, a second meter was not read when its id differed from the first only in digit-run length (G-9, then G-10) or in letter prefix (G-1, then GM-22). Nothing wrong was read; the second meter was missed.
+- **Now read:** the same letters with another digit-run length (G-9 -> G-10, MTR-99 -> MTR-100); and another prefix (G-1 -> GM-22) only when the id column is headed as a meter's ("Meter", "Meter No.", "Meter ID") and every id read so far came from such a column.
+- **Still not read:** a purely numeric id of another length (a 10-digit account number is not a meter), an id whose letters name something else (INV, ACCT, TICKET, TOTAL and so on), a different prefix under any other header (Ticket, Tank, Invoice), "Account 0012345678", an invoice number, a date, a Total row.
+- Not covered: a different prefix with a "Meter" label on the row but not in the header; it stays unread.
+
 ## A scanned PDF and a photo with the same OCR halt say the same thing: `read_outcome` (4 Dec 2026)
 
 No route is new, no migration, and `status` / `processing_status` / `error_code` are **unchanged** (this is deliberately additive).

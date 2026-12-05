@@ -1,0 +1,89 @@
+"""A bill or log of several meters: which id after a meter's Total starts another meter (fictional workbooks)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+openpyxl = pytest.importorskip("openpyxl")
+
+from backend.app.adapters.parsers.excel_parser import ExcelParser  # noqa: E402
+from backend.app.services.extraction_target_service import ExtractionTargetService  # noqa: E402
+from backend.app.services.stationary_combustion_extractor import StationaryCombustionExtractor  # noqa: E402
+
+HEADER = ["Meter", "From", "To", "Usage (CCF)"]
+
+
+def _read(tmp_path: Path, rows: list[list[Any]]) -> list[tuple[str, float]]:
+    """(meter id, usage) of every record read, in order."""
+    path = tmp_path / "bill.xlsx"
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    for row in [["Natural Gas Service"], *rows]:
+        ws.append(row)
+    wb.save(path)
+    parsed = ExcelParser().parse(path, document_id="D", processing_run_id="R")
+    targets = ExtractionTargetService().get_targets_for_canonical_type("CT-S1-FUELQTY")
+    outcome = StationaryCombustionExtractor().extract(parsed, targets, "EV")
+    by_record: dict[Any, dict[str, Any]] = {}
+    for c in outcome.candidates:
+        by_record.setdefault(c["record_index"], {})[c["field_name"]] = c
+    out = []
+    for index in sorted(by_record, key=lambda i: (i is None, i or 0)):
+        fields = by_record[index]
+        if "activity_quantity" in fields:
+            meter = fields.get("meter_number")
+            out.append((str(meter["normalized_value"]) if meter else "", float(fields["activity_quantity"]["normalized_value"])))
+    return out
+
+
+def _block(meter: Any, usage: int) -> list[list[Any]]:
+    return [[meter, "01/01/2025", "01/31/2025", usage], ["Total", None, None, usage]]
+
+
+def test_digit_length_grows_with_the_same_prefix(tmp_path: Path) -> None:
+    rows = [HEADER, *_block("G-9", 300), *_block("G-10", 120)]
+    assert _read(tmp_path, rows) == [("G-9", 300.0), ("G-10", 120.0)]  # 300 + 120 = 420
+
+
+def test_digit_length_grows_with_a_longer_prefix(tmp_path: Path) -> None:
+    rows = [HEADER, *_block("MTR-99", 300), *_block("MTR-100", 120)]
+    assert _read(tmp_path, rows) == [("MTR-99", 300.0), ("MTR-100", 120.0)]
+
+
+def test_a_numeric_id_of_another_length_is_not_a_meter(tmp_path: Path) -> None:
+    rows = [HEADER, *_block(123456789, 300), *_block(1234567890, 120)]
+    assert [q for _, q in _read(tmp_path, rows)] == [300.0]
+
+
+def test_another_prefix_is_read_under_a_meter_header(tmp_path: Path) -> None:
+    rows = [HEADER, *_block("G-1", 300), *_block("GM-22", 120)]
+    assert _read(tmp_path, rows) == [("G-1", 300.0), ("GM-22", 120.0)]
+
+
+def test_another_prefix_is_not_read_without_a_meter_header(tmp_path: Path) -> None:
+    rows = [["Ticket", "From", "To", "Usage (CCF)"], *_block("G-1", 300), *_block("GM-22", 120)]
+    assert [q for _, q in _read(tmp_path, rows)] == [300.0]
+
+
+def test_an_account_row_after_a_total_is_not_a_meter(tmp_path: Path) -> None:
+    rows = [HEADER, *_block("G-1", 300), ["Account 0012345678", "01/01/2025", "01/31/2025", 120]]
+    assert [q for _, q in _read(tmp_path, rows)] == [300.0]
+
+
+def test_a_bare_account_number_after_a_total_is_not_a_meter(tmp_path: Path) -> None:
+    rows = [HEADER, *_block("G-1", 300), ["0012345678", "01/01/2025", "01/31/2025", 120]]
+    assert [q for _, q in _read(tmp_path, rows)] == [300.0]
+
+
+@pytest.mark.parametrize("ident", ["INV-20250101", "ACCT-0012345", "INV-9"])
+def test_an_invoice_or_account_id_is_not_a_meter(tmp_path: Path, ident: str) -> None:
+    rows = [HEADER, *_block("G-1", 300), [ident, "01/01/2025", "01/31/2025", 120]]
+    assert [q for _, q in _read(tmp_path, rows)] == [300.0]
+
+
+def test_a_total_row_is_never_a_meter(tmp_path: Path) -> None:
+    rows = [HEADER, *_block("G-1", 300), *_block("G-2", 120), ["Total", None, None, 420]]
+    assert _read(tmp_path, rows) == [("G-1", 300.0), ("G-2", 120.0)]
