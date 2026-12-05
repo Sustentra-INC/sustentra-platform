@@ -1,5 +1,17 @@
 # Changelog
 
+## A unit line of the document reaches only its own table (4 Dec 2026)
+
+No route is new, no migration. **Three new validation flags on `activity_quantity` / `activity_unit`: `unit_from_document_line`, `document_unit_not_fit`, `header_unit_not_fit`. None is informational, so bulk accept skips them. Units moved only where they were wrong (listed below); no total of an existing fixture moves.**
+
+- **The bug (live).** A unit line such as `Unit | therms` or `Units: gal` was applied to any usage table of the document that printed no unit of its own, whatever sheet or section it was in, with no flag. A `Unit | therms` row in a natural-gas block was applied to a diesel table below it (diesel 100 read as 10 MMBtu), or on another sheet.
+- **Now: same sheet, same page, same section.** The line applies only to a table on its own sheet (and its own PDF page), with no blank sheet row between the line and the table's row, and no line between them that names a different fuel and holds no number (a section title). When it cannot be told, no unit is taken (`unit_missing`).
+- **Now: fuel fit.** The line's unit must fit the record's fuel (the rule #483 uses for sheet notes: natural gas, and biogas, take energy or gas-volume units; any other fuel liquid-volume or mass). A unit that does not fit is not taken: the quantity keeps its printed number, `unit_missing` and `document_unit_not_fit` are set.
+- **Now: always flagged.** Every unit taken from a document-level line carries `unit_from_document_line` (on the quantity and the unit candidate).
+- **Table's own unit that cannot be the fuel's.** Natural gas under `Quantity (gal)` still reads 500 gal, unchanged, now with `header_unit_not_fit`.
+- **Before -> after** (invented workbooks): `Natural gas meter / Unit | therms / blank / Generator diesel / Fuel | Quantity / Diesel 100`: 10 MMBtu -> 100, no unit. `Unit | therms` on sheet A, `Fuel | Quantity / Diesel 100` on sheet B: 10 MMBtu -> 100, no unit. `Unit | therm`, blank, `Fuel | Quantity / Natural gas 100`: 10 MMBtu -> 100, no unit. `Unit | gal`, blank row, `Fuel | Quantity / Diesel 100`: 100 gal -> 100, no unit (a blank row ends the section). `Unit | gal` directly above `Diesel 100`: 100 gal, unchanged, now flagged. The 12 repository workbooks and the CSV/XLSX test-suite files are unchanged.
+- **Not done here:** a sheet note's column is not checked and a note in a hidden row is still used (`_sheet_stated_unit`, #483); it is not on staging yet.
+
 ## Not-evidence documents are set aside; the water bill is not a fuel record (4 Dec 2026)
 
 No route is new, no migration. Additive, with one placement change.

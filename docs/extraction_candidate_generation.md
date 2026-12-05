@@ -73,6 +73,9 @@ the target's `normalization.target_unit`, the candidate is flagged
 - `field_not_found` — no value for a `core`/`conditional` target;
 - `unit_missing` — numeric value found but no unit, when units are expected;
 - `unit_conversion_not_implemented` — unit differs from target unit;
+- `unit_from_document_line` — the unit is a line of the sheet or page ("Unit | therms", "Units: gal"), not the table's own (header or cell). Not informational: bulk accept skips it;
+- `document_unit_not_fit` — that line's unit cannot be this fuel's (gas takes energy or gas-volume units, other fuels liquid-volume or mass), so no unit is taken (`unit_missing` too). Not informational;
+- `header_unit_not_fit` — the table's own unit cannot be this fuel's (natural gas under `Quantity (gal)`): kept as printed, a person checks. Not informational;
 - `unsupported_extraction_method` — only unsupported methods were configured.
 
 ## Confidence scoring
