@@ -126,7 +126,7 @@
       ]
     },
     "not_evidence": {
-      "description": "True when the read halted because the pipeline recognised the document as not evidence (a note from a person, a contract, an index or cover sheet, a water or sewer bill). halt_code is still unsupported_document. Always present: false otherwise.",
+      "description": "True when the read halted because the pipeline recognised the document as not evidence (a note from a person, an index or cover sheet, a water or sewer bill). halt_code is still unsupported_document. Always present: false otherwise.",
       "type": "boolean"
     },
     "chunks": {

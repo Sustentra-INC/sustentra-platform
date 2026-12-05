@@ -205,7 +205,7 @@ _WATER_UTILITY = re.compile(
 _THERMAL_WATER = re.compile(r"\b(?:hot|chilled)\s+water\b|\bsteam\b|\bboiler\b|\bhydronic\b", re.I)
 # Anything that makes it energy: a combusted fuel named, or electricity.
 _ENERGY_WORDS = re.compile(
-    r"\bnatural\s+gas\b|\bpropane\b|\blpg\b|\bfuel\s+oil\b|\bheating\s+oil\b|\bdiesel\b|\bgasoline\b|\bcoal\b|"
+    r"\bnatural\s+gas\b|\bgas\b|\bfuel\b|\bpropane\b|\blpg\b|\bfuel\s+oil\b|\bheating\s+oil\b|\bdiesel\b|\bgasoline\b|\bcoal\b|"
     r"\bbiomass\b|\bbiogas\b|\bkerosene\b|\bk?wh\b|\bmwh\b|\btherms?\b|\bmmbtu\b|\belectric", re.I)
 
 

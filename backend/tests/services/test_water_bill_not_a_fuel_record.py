@@ -70,6 +70,7 @@ def test_water_and_sewer_bills_are_recognised(text: str) -> None:
     "Piedmont Ridge Gas\nNatural Gas Bill\nUsage: 1,240 therms\nWater heater rental $4.00\nAmount Due: $90",
     "Metro Power\nElectric service\nUsage 900 kWh\nWater and sewer pass-through $12",
     "District Energy\nChilled water service\nUsage 4,000 ton-hours\nAmount Due: $800",
+    "City Utilities: Gas service 118 CCF; Sewer charges $40",
     "Fuel delivery ticket\nPropane 300 gallons\nDelivered to tank; sewer line crossing noted",
 ])
 def test_energy_bills_that_mention_water_are_not_water_bills(text: str) -> None:
@@ -81,3 +82,19 @@ def test_a_reviewer_can_still_set_a_type_on_a_water_bill() -> None:
         local_file_path=str(WATER_PDF), engagement_id="e", evidence_id="ev", document_id="d", processing_run_id="r",
         persist_run=False, canonical_type_id_override="CT-S1-FUELQTY")["pipeline_run"]
     assert run["canonical_type_id"] == "CT-S1-FUELQTY" and run["canonical_type_source"] == "override"
+
+
+def test_a_combined_water_and_gas_bill_reads_the_gas_usage(tmp_path: Path) -> None:
+    path = tmp_path / "city_utilities_bill.txt"
+    path.write_text("City Utilities\nAccount Number: 4471\nBilling Period: 01/01/2024 - 01/31/2024\n"
+                    "Gas service\nUsage: 118 CCF\nSewer charges: $40.00\nAmount Due: $210.00\n", encoding="utf-8")
+    out = _run(path)
+    assert out["pipeline_run"]["halt_reason"] is None and out["pipeline_run"]["canonical_type_id"] is not None
+    assert any(i["field_name"] == "activity_quantity" and i["raw_value"] == "118" for i in out["extraction_result"]["items"])
+
+
+def test_a_contract_halt_is_not_flagged_not_evidence() -> None:
+    from backend.app.services.document_shape import CONTRACT_MESSAGE
+
+    halt = document_halt({"status": "partial", "halt_reason": {"code": "unsupported_document", "message": CONTRACT_MESSAGE}})
+    assert (halt["halted"], halt["not_evidence"]) == (True, False)

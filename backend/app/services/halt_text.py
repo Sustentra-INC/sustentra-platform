@@ -16,7 +16,6 @@ import re
 from typing import Any
 
 from backend.app.services.document_shape import (
-    CONTRACT_MESSAGE,
     INDEX_MESSAGE,
     NOT_EVIDENCE_MESSAGE,
     WATER_BILL_MESSAGE,
@@ -36,10 +35,10 @@ PLAIN_HALT: dict[str, str] = {
     "no_extraction_targets": "No values could be read from this document type yet.",
 }
 NO_TARGETS = "no_extraction_targets"
-# The pipeline's own messages for a document it recognised as not evidence (a note, a contract, an index or cover sheet,
+# The pipeline's own messages for a document it recognised as not evidence (a note, an index or cover sheet,
 # a water bill): the code stays ``unsupported_document`` and so does its sentence (the screen words it by code);
 # ``document_halt`` adds ``not_evidence: true`` so the Evidence page can set the document aside.
-NOT_EVIDENCE_MESSAGES = frozenset({NOT_EVIDENCE_MESSAGE, CONTRACT_MESSAGE, INDEX_MESSAGE, WATER_BILL_MESSAGE})
+NOT_EVIDENCE_MESSAGES = frozenset({NOT_EVIDENCE_MESSAGE, INDEX_MESSAGE, WATER_BILL_MESSAGE})  # a contract may be a PPA or tariff: it waits for a type
 
 # Halts whose server sentence is already plain (no ids, scores or parser output).
 _OWN_SENTENCE = frozenset({"document_too_long"})

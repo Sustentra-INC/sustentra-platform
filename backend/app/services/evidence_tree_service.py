@@ -163,7 +163,15 @@ class EvidenceTreeService:
         placements = [cl.place_record(r, ref=self.reference, facilities=facilities, decisions=decisions,
                                       vehicle_groups=inputs.vehicle_groups, fuel_choices=inputs.fuel_choices,
                                       company=engagement.get("client_name")) for r in records]
-        default = cl.document_slots(canonical, placements, category_lock.locked_set(settings))
+        not_evidence = False
+        if not canonical:  # an untyped document the pipeline recognised as not evidence is filed as supporting evidence
+            try:
+                reader = getattr(self._pipeline, "latest_run_for_document", None)
+                not_evidence = bool(reader is not None and document_halt(
+                    reader(document), document.get("processing_status")).get("not_evidence"))
+            except Exception:
+                not_evidence = False
+        default = cl.document_slots(canonical, placements, category_lock.locked_set(settings), not_evidence)
         moves = (decision or {}).get("placements")
         moves = moves if isinstance(moves, list) else []
         known = {s.target for s in default} | {
