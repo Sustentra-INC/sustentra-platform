@@ -319,11 +319,13 @@ _CHECK_NAMES = {
     "overlap_same_source_different_document_id": "Overlapping bills",
     "overlapping_period": "Overlapping bills",
     "cross_year_counted_in_full": "Bill runs across the reporting period (counted in full)",
-    "outside_period_counted": "Bill is outside the reporting period (counted)",
+    "outside_period": "Bill is outside the reporting period (counted)",
+    "outside_period_counted": "Bill is outside the reporting period (counted)",  # the id before 4 Dec 2026
     "date_missing": "No accepted service period on the bill",
 }
 # The same checks on a record the totals do not count: the name must not say it is counted.
 _NOT_COUNTED_NAMES = {
+    "outside_period": "Bill is outside the reporting period",
     "outside_period_counted": "Bill is outside the reporting period",
     "cross_year_counted_in_full": "Bill runs across the reporting period",
 }
@@ -363,7 +365,7 @@ def _warning_rows(recalculation: Mapping[str, Any]) -> list[list[Any]]:
         detail = finding.get("detail")
         state = detail.get("counted") if isinstance(detail, Mapping) else None
         name = None
-        if isinstance(detail, Mapping) and detail.get("dated") and trigger == "outside_period_counted":
+        if isinstance(detail, Mapping) and detail.get("dated") and trigger in ("outside_period", "outside_period_counted"):
             name = "Record is outside the reporting period" + (
                 f" ({_NOT_COUNTED_SUFFIX[state]})" if state in _NOT_COUNTED_SUFFIX else " (counted)")
         elif state in _NOT_COUNTED_SUFFIX and trigger in _NOT_COUNTED_NAMES:

@@ -14,6 +14,25 @@ Three new routes and one new trace field, all additive; no migration; **no numbe
 - `409 category_locked` on Locate when stationary combustion is locked, and on a decision on a locked line or on `category.stationary.*`.
 - The company rows live in `workpaper_items` kind `calc_line` (`target: "company"`). A locate run's suggestions leave a verification sign-off as it was; a company value decided (accepted, edited, rejected, reverted) makes it read as changed, as for any line decision. The rows are kept out of the Evidence cache stamp.
 
+## Q-005: one finding per document and counted state; trigger id `outside_period` (4 Dec 2026)
+
+No route is new or renamed, no migration, and **no number changes** (the findings are signals; no total reads them). **For Debo: the trigger id changes.**
+
+- **Renamed: `outside_period_counted` is now `outside_period`** (check `Q-005`, severity `warning`). The old id said "counted" also for records the totals do not count; `detail.counted` (`in_full`, `not_accepted`, `not_counted`, `rejected`, `needs_evidence`, as before) is what says what the totals do. The old id is no longer written. Nothing is stored under it (Q-005 findings are worked out on every read and take no resolution), so only code that compares `trigger` needs the new id; `cross_year_counted_in_full` and `date_missing` are unchanged. A finding's `id` (a hash that includes the trigger) changes with it.
+- **Changed: grouping is the same for every document.** Before, a document of dated records (fuel-card transactions, deliveries, service events) got one finding, but a document of bills (a propane record of four quarters, a two-meter bill) got one per record. Now every document gets **one finding per counted state** (`detail.counted`, plus `detail.not_counted_reason`), however many of its bills or records lie outside the reporting period.
+- **Shape.** `records` / `record_refs` list every record in the finding; `detail.records_outside` is the count, `detail.first_date` and `detail.last_date` the date range (the earliest start and latest end). `detail.dated: true` stays only where every record is a single-day record. A document with one record outside keeps its wording ("X runs 2024-01-01 to 2024-01-31, outside the reporting period ...", `detail.days_total`, `detail.days_inside: 0`) and now also carries `records_outside: 1`, `first_date` and `last_date`. With several: "FILE.pdf: 2 records run 2024-01-01 to 2024-02-29, outside the reporting period (...). <counted sentence> Check that these records belong to this engagement." (single-day records say "are dated").
+- **For Debo: `detail.days_total` is now only on a single-bill finding** (one bill of the document outside, for that counted state); a finding for several records has `records_outside`, `first_date` and `last_date` instead, and a dated-record finding never had `days_total`. Do not read `days_total` unconditionally.
+- **Before to after** (example, fictional): a propane record with four quarterly bills of 2023 and one document of two meters outside the year: 4 + 2 = 6 findings before, 2 after. Totals: no change.
+- **Workpaper export, Warnings sheet:** one row per finding, so fewer rows; the Check column reads the same ("Bill is outside the reporting period (...)"), and a finding saved under the old id reads the same too.
+- Contract: [verification.md](verification.md).
+## A category's General folder has a line schedule (4 Dec 2026)
+
+No route is new, no migration, no number changes. `GET /v1/engagements/{id}/calculation-lines/{line_key}/schedule` answered `404` for `stationary:general`, `mobile:general`, `purchased_energy:general` and the other categories' General keys (the keys the Evidence tree gives each category's `general` folder), so a reviewer could not open the documents filed there.
+
+- It now answers `200` with the same shape as any line's schedule: `rows`, `values`, `coverage`, `history` and the rest for the documents placed in that General folder, and empty lists for an empty one. `line` is `{key: "<category>:general", label: "General", level2: "general", anchor_kind: "company", ...}` with two additions on General only: `kind: "general"` and `feedsCalculation: false`. `calculated` is always `false`: documents in General feed no calculation until they are moved onto a line.
+- **For Debo: General coverage and decisions are informational.** `feedsCalculation: false` means nothing in a General folder is in any total, whatever its `coverage`, `rows[].accepted` or decisions say. Do not show General values, coverage or accepted rows as counted; a document counts only once it is moved onto a calculation line.
+- A key that is neither a line of the engagement nor a General key of a real category is still `404 This calculation line does not exist in this engagement.`
+- Contract: [verification.md](verification.md).
 ## fix/workpaper-summary-counts: the workpaper Summary counts say what they count (4 Dec 2026)
 
 No route is new or renamed, no migration, no calculation change: **every total is identical**. Workpaper (`GET /v1/engagements/{id}/export`) output only.

@@ -26,9 +26,12 @@ def test_an_accepted_bill_on_no_line_is_not_said_to_be_counted() -> None:
                          ("NODATE-ELSEWHERE", [undated])))
     [outside] = _found(result, "Q-005")
     [missing] = _found(result, "N-003")
+    assert outside["detail"]["records_outside"] == 1 and outside["detail"]["first_date"] == "2023-02-01"
+    assert outside["detail"]["last_date"] == "2023-02-28"
     for found in (outside, missing):
         assert found["detail"] == {"counted": "not_counted", "not_counted_reason": "off_line", **{
-            k: v for k, v in found["detail"].items() if k.startswith("days_")}}
+            k: v for k, v in found["detail"].items()
+            if k.startswith("days_") or k in ("records_outside", "first_date", "last_date")}}
         assert "counted in full" not in found["message"]
         assert "It is accepted but not counted: it is not on a calculation line." in found["message"]
 
