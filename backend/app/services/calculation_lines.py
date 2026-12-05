@@ -726,20 +726,25 @@ class Slot:
 
 
 PLACED_BY_CATEGORY = "placed_by_category"  # BE-15h: the record is in its category's General (no line yet)
+NOT_EVIDENCE_FLAG = "not_evidence"  # the pipeline recognised the document as not evidence (a note, a contract, an index, a water bill)
 CATEGORY_LOCKED_FLAG = "category_locked"  # BE-15h: the record's category is locked, so it is not filed in it
 
 
 def document_slots(canonical_type_id: str | None, placements: list[RecordPlacement],
-                   locked: frozenset[str] = frozenset()) -> list[Slot]:
+                   locked: frozenset[str] = frozenset(), not_evidence: bool = False) -> list[Slot]:
     """A document's default slots. No type yet: Block 2. A summary type: Block 1. Otherwise one
     slot per line its records map to, and the others at the deepest level known (BE-15h): a record
     with a category but no line goes to that category's General (``placed_by_category``: General
     feeds no calculation, so no number moves); a record whose category is in ``locked`` (BE-14) is
     never filed in it: it goes to unassigned supporting evidence, flagged ``category_locked``; one
-    with no category at all goes to unassigned supporting evidence."""
+    with no category at all goes to unassigned supporting evidence. A document with no type that the pipeline
+    recognised as not evidence (``not_evidence``: a note, a contract, a cover sheet, a water bill) is not waiting
+    for a type: it is unassigned supporting evidence, flagged ``not_evidence``."""
 
     everything = set(range(len(placements)))
     if not canonical_type_id:
+        if not_evidence:
+            return [Slot(SUPPORTING_UNASSIGNED, everything, [NOT_EVIDENCE_FLAG])]
         return [Slot(BLOCK_UNASSIGNED, everything)]
     if canonical_type_id in SUMMARY_TYPES:
         return [Slot(BLOCK_SUMMARY, everything)]
@@ -887,14 +892,15 @@ def merge_slots(slots: list[Slot]) -> list[Slot]:
 
 def file_documents(documents: Iterable[tuple[str, str | None, list[RecordPlacement]]],
                    decisions: dict[str, dict[str, Any]], known_lines: set[str],
-                   locked: frozenset[str] = frozenset()) -> dict[str, list[Slot]]:
+                   locked: frozenset[str] = frozenset(),
+                   not_evidence: frozenset[str] = frozenset()) -> dict[str, list[Slot]]:
     """Where each document is filed: ``(document id, canonical type id, its records' default
     placements)`` in, the effective slots out (default slots, then the reviewer's ``placements``
     from the document decision, then unknown lines to unassigned, one slot per place)."""
 
     out: dict[str, list[Slot]] = {}
     for document_id, canonical_type_id, placements in documents:
-        default = document_slots(canonical_type_id, placements, locked)
+        default = document_slots(canonical_type_id, placements, locked, document_id in not_evidence)
         moved = apply_placements(default, (decisions.get(document_id) or {}).get("placements"), known_lines)
         out[document_id] = merge_slots([resolve_target(slot, known_lines) for slot in moved])
     return out
