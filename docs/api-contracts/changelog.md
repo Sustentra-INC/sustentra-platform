@@ -7,6 +7,14 @@ No route is new or renamed, no migration, no calculation change: **every total i
 - **Fixed: "Documents read: 4" on an engagement with 23 documents.** That row was `documents_considered`, the documents whose records feed the totals (on a calculation line), not the documents read. It is now labelled "Documents counted in the totals (on a calculation line)", and "Documents fully reviewed" is "Documents counted in the totals and fully reviewed (nothing open)". The row "Documents read" no longer exists.
 - **New Summary rows**, each a separate question (they overlap, so they are not parts of one whole): Documents uploaded; Documents with values extracted (latest read); Documents halted: read stopped with nothing to review (see Evidence); Documents set aside by the reviewer (withdrawn, duplicate or replaced); Values extracted (latest read, not counting suggestions); Values suggested by Sustentra's AI (not reviewed); Values accepted or corrected by a reviewer; Values rejected by a reviewer; Values marked as needing more evidence; Values not reviewed yet.
 - `evidence_register()` documents gain `halted` (same rule as `halted` on the documents list). The API responses are unchanged.
+## fix/export-labels-and-edited-values: human type names and numeric edits in the workpaper (4 Dec 2026)
+
+No route is new or renamed, no migration, no calculation change: **every total is identical**. Workpaper (`GET /v1/engagements/{id}/export`) output only.
+
+- **Evidence sheet, "Document type":** the display name the API uses (`calculation_lines.type_name`, as `detected_type` on the Evidence tree), e.g. "Stationary fuel consumption record", not `CT-S1-FUELQTY`. A type the API has no name for takes its name from the Vocabulary Library (`Canonical_Types`), else "Other document type", never the id. An unread or unrecognised document still reads "Not identified". No raw `CT-` id remains in any sheet.
+- **Reviewed values sheet, "Reviewed value":** a reviewer's edited value of a numeric field is written as a number (it was text, `'49470'`). Only an exact plain decimal is converted (optional minus, no separators, no leading zeros, no exponent, at most 15 significant digits), so the number reads back as exactly what was typed and nothing is rounded. Only a decision of `edited` is converted. A field that reads as text (account number, name, date), an edit whose extracted value was missing, and any value that does not qualify stays text.
+- **Fingerprint:** the workbook's content differs, so the next export of every engagement has a new content fingerprint and saves one new copy (`workpaper_copies`), even if nothing else changed.
+- **Proof:** a test builds the same engagement with the old and the new code and compares every cell of every sheet: only the document-type cells and the edited value differ, and the edited value differs only in cell type.
 
 ## BE-11g: Step 2 unit conversion is a per-line choice (Claire's seven, exactly)
 
