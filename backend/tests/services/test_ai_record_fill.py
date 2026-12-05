@@ -442,3 +442,18 @@ def test_an_ambiguous_comma_is_not_read_when_the_document_does_not_settle_it() -
                                  alias_of(parser_output, 3), "gal")])
     outcome, _ = run(claude, parser_output, items, targets=QUANTITY_TARGETS)
     assert outcome.suggested == 0 and outcome.dropped == {"invalid_value": 2}
+
+
+# --- a short cell quote is enough in a record's row too (DB-6.1) ----------------------------------------------------
+
+def test_a_short_cell_quote_fills_the_record_at_its_cell_and_a_partial_number_is_dropped() -> None:
+    parser_output, items = fuel_log(12)
+    alias = alias_of(parser_output, 4)  # record 3, quantity 103.5 missing
+    claude = FakeClaude([reading("R3", "activity_quantity", "103.5", "103.5", alias, "gal"),
+                         reading("R7", "activity_quantity", "107.5", "107", alias_of(parser_output, 8), "gal")])
+    outcome, _ = run(claude, parser_output, items)
+    filled = by_key(outcome)[(3, "activity_quantity")]
+    assert filled["normalized_value"] == 103.5 and filled["source_reference"]["cell_or_range"] == "D4"
+    assert filled["validation_flags"] == ["field_not_found", AI_SUGGESTED] or AI_SUGGESTED in filled["validation_flags"]
+    assert by_key(outcome)[(7, "activity_quantity")]["normalized_value"] is None
+    assert outcome.dropped == {"value_not_in_quote": 1}

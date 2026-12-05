@@ -1,5 +1,15 @@
 # Changelog
 
+## DB-6.1: short values on spreadsheet rows can be suggested by Sustentra's AI (5 Dec 2026)
+
+No route is new, no migration, no field changes. **Behaviour only: more Sustentra's AI suggestions, each still accepted by a person.** Stacked on "Sustentra's AI skips hidden sheets".
+
+- **Before.** A reading was dropped when its quote was under 8 characters, so a row whose only cell is `1307.6`, or a `Jan | 412` row quoted as `412`, was never suggested.
+- **Now.** On a spreadsheet row, the quote's length is no longer part of the proof: the cell is. A short quote is kept when the value is a whole token of exactly one cell the quote covers, and the suggestion carries that cell (`sheet_name`, `cell_or_range`). Same for the multi-record fill. Off a sheet row (PDF, Word, a merged range such as `B2:D2`) the 8-character rule is unchanged.
+- **Still dropped.** `1307` as a quote for `1307.6` (`value_not_in_quote`); `412` when two cells of the row hold it (`ambiguous_quote`); a quote that is empty, spaces or only ` | `. The printed-number rules (decimal commas, `number_not_as_printed`) are not bypassed.
+- **Re-reads.** `VERIFY_VERSION` is 2: saved AI read progress checked under the old rule is read again once.
+- **Before -> after.** Row `B7 = 1307.6`, quote `1307.6`: dropped -> suggested at B7 (`ai_suggested`, confidence at most 0.6). No total moves.
+
 ## Sustentra's AI skips hidden sheets (5 Dec 2026)
 
 No route is new, no migration, no field changes. **Behaviour only: Sustentra's AI suggestions.** Every AI read (document type, facility, values, the multi-record fill and the methodology read) is now shown only the sheets a client could see. A sheet the workbook hides (the parser's `hidden_sheets`, `.xlsx` and `.xls`) is left out of what the AI reads, as the rule readers already leave it out.

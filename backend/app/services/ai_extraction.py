@@ -88,7 +88,7 @@ logger = logging.getLogger(__name__)
 FEATURE = "extraction"
 # Bump when the code that checks and normalises a reading (verify_reading, printed numbers, the decimal-comma rules)
 # changes: parts saved under the old code are then read again rather than merged with parts the new code checked.
-VERIFY_VERSION = 1
+VERIFY_VERSION = 2  # 2: a short quote is accepted on a sheet row when it resolves to one cell (DB-6.1)
 MIN_QUOTE = 8  # characters
 MAX_OUTPUT_TOKENS = 4_000
 RESERVED_TOKENS = 4_000 + MAX_OUTPUT_TOKENS  # the system prompt, the document header and the reply
@@ -143,7 +143,9 @@ def reading_output(names: tuple[str, ...]) -> type[BaseModel]:
 
 SHEET_RULE = """\
 - A spreadsheet line is one sheet row: its cells from left to right, separated by " | ". A value
-  is read from one cell. Quote the cell with its label (the words next to it on the row), copied exactly.
+  is read from one cell. Quote the cell with its label (the words next to it on the row), copied exactly; when
+  the cell holds only the value, the cell's own text is a good quote, however short (this
+  replaces the minimum length for a spreadsheet line).
   The sheet's first row is repeated above its rows as the likely column headers.
   A row can hold one figure per site, year or unit: read the one whose column header is what the field asks for. A
   company total is only in a total column or a total row, never one site's figure.
@@ -349,8 +351,8 @@ def verify_reading(reading: Any, by_name: Mapping[str, AskField], lines: Sequenc
     field_ = by_name.get(str(reading.field_name))
     if field_ is None:
         return "unknown_field"
-    if len(reading.quote.strip()) < MIN_QUOTE:
-        return "quote_not_on_document"
+    if len(reading.quote.strip()) < MIN_QUOTE and not _cites_a_sheet_row(reading.line, lines):
+        return "quote_not_on_document"  # off a sheet row the length of the quote is part of the proof
     found = locate(Suggestion.from_model({"value": reading.value, "quote": reading.quote, "line": reading.line}),
                    lines)
     if isinstance(found, NotLocated):
@@ -361,6 +363,13 @@ def verify_reading(reading: Any, by_name: Mapping[str, AskField], lines: Sequenc
             return cell.reason
         found = Located(line=cell, source_reference=copy.deepcopy(cell.source_reference))
     return _checked(field_, reading, found, confidence_of, decimal_comma)
+
+
+def _cites_a_sheet_row(alias: Any, lines: Sequence[DocumentLine]) -> bool:
+    """The reading cites a workbook row (a ``RowLine``). On one, a quote shorter than ``MIN_QUOTE`` is not refused
+    for its length: ``locate_cell`` must still tie the value to exactly one cell, which is the proof there."""
+    wanted = str(alias or "").strip().upper()
+    return any(isinstance(line, RowLine) for line in lines if line.alias == wanted)
 
 
 def _checked(field_: AskField, reading: Any, found: Located, confidence_of: Callable[[DocumentLine], float],
