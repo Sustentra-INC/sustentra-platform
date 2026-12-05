@@ -126,7 +126,8 @@
       ]
     },
     "read_outcome": {
-      "description": "Where the read ended, the same for every file kind: halted (the read stopped with nothing to review: a scan or photo needing OCR, an unrecognised type, a password; halted is true), read (completed), failed (a real failure: the reader broke, the file is gone), reading, queued or not_started. Unlike status, it does not depend on whether the file is a PDF or a photo: a scanned PDF needing OCR ends status completed and a photo with the same halt ends status failed, and both say halted.",
+      "enum": ["halted", "read", "failed", "reading", "queued", "not_started", null],
+      "description": "Where the read ended, the same for every file kind: halted (the read stopped with nothing to review: a scan or photo needing OCR, an unrecognised type, a password; halted is true), read (completed), failed (a real failure: the reader broke, the file is gone), reading (in_progress or waiting_on_chunks), queued or not_started. An unreadable or password-protected file is halted too. A failed status whose latest run's error_code is not a halt code (for example file_missing after an older halted read) is failed. Unlike status, it does not depend on whether the file is a PDF or a photo: a scanned PDF needing OCR ends status completed and a photo with the same halt ends status failed, and both say halted.",
       "type": [
         "string",
         "null"

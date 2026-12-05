@@ -147,7 +147,10 @@ def test_read_outcome_maps_every_status() -> None:
 
     assert [read_outcome(s, False) for s in (
         "completed", "failed", "queued", "waiting_on_chunks", "in_progress", "not_started", "weird", None)] == [
-        "read", "failed", "queued", "queued", "reading", "not_started", None, None]
+        "read", "failed", "queued", "reading", "reading", "not_started", None, None]
+    assert read_outcome("failed", True, "file_missing") == "failed"
+    assert read_outcome("failed", True, "ocr_required") == "halted"
+    assert read_outcome("failed", True, None) == "halted"
     assert [read_outcome(s, True) for s in ("completed", "failed", None)] == ["halted"] * 3
 
 

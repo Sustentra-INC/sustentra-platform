@@ -79,7 +79,7 @@ def run_view(run: ProcessingRun, chunks: ChunkSummary | None = None,
         "error": plain_halt(run.error_code, run.error) if is_halt_code(run.error_code) else run.error,
         # A read that stopped with nothing to review still ends ``completed``: these say why (additive)
         **with_read_outcome(document_halt(pipeline_run) if run.status in ("completed", "failed") else NOT_HALTED,
-                            run.status),
+                            run.status, run.error_code),
     }
     if chunks is not None:
         view["chunks"] = {"total": chunks.total, "completed": chunks.completed, "failed": chunks.failed,
