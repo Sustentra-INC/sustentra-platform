@@ -1,5 +1,14 @@
 # Changelog
 
+## Two-column usage tables in CSV files (4 Dec 2026)
+
+No route is new, no migration, no parser-output key changes. **Additive: a two-column CSV usage table is now read, where before it read nothing. No value or unit of the repository corpus moves** (`parser_reliability_test_set` and `s1-test-suite`, every extractor, 11 CSV files among them: identical before and after). Three-column CSV tables are read exactly as before.
+
+- **The bug.** The two-column reader needs each cell's column, and a CSV row carried none, so `Fuel,Quantity (gal)` or `Product,Gallons` on the production CSV path (`CsvParser`) gave `field_not_found` for quantity and unit, whatever it held. (Uploaded `.xlsx`/`.xls` workbooks were unaffected.)
+- **Now.** A CSV cell carries its column (A = 1, its position in the row; a blank cell keeps its place), as a spreadsheet cell does, and a CSV row counts as a sheet's row for the sheet-note path. A two-column CSV then reads like the same table in a workbook: the unit from the header (`Quantity (gal)`, `Gallons`); a unit stated in the one or two rows directly above ("All quantities in gallons", "Units: gal", `Unit,gal`) with `unit_from_sheet_note` on the quantity and the unit, or `unit_missing` + `sheet_note_unit_not_fit` when it cannot be the fuel's; no unit anywhere is `unit_missing`; and the same refusals (factor and heat-content tables, ledger `Amount ($)` tables, `Total` rows). Test: every case is built as a real `.xlsx` and a real `.csv` and the two candidate lists are asserted identical.
+- **Last resort only, so nothing already read moves.** The two-column table read runs on a CSV only when no other read (a labeled quantity, quarters and months listed one per row) found anything, and never for a table whose first column is a period label (`Month,Therms`, `Quarter,Gallons`): those keep the period-row read and its rule that a usage history is not the bill's usage. Fleet (mobile) and refrigerant extractors do not take it. Not parity with `.xlsx` there: a `Quarter,Gallons` workbook still reads through the table reader.
+- **Before -> after** (invented): `Fuel,Quantity (gal)` / `Diesel,100` / `Propane,50`: nothing read -> 100 gal and 50 gal, no flag. `Product,Gallons`, same rows: nothing -> 100 gal, 50 gal. `All quantities in gallons` above `Fuel,Quantity` / `Diesel,100`: nothing -> 100 gal, `unit_from_sheet_note`. Text, Word and PDF lines are unchanged (no column positions).
+- Not changed: a CSV cell that itself contains the text ` | ` (the parser joins a row's cells with it) still splits into two cells; every CSV read has done so.
 ## A long document between AI read passes says `reading`, not `queued` (4 Dec 2026)
 
 No route is new, no migration, no new field and no new enum value. Between reader passes a long document's processing run is queued again (RD-1, `ai_read`), so `read_outcome` (4 Dec 2026, below) said `queued` for a document partway through being read.

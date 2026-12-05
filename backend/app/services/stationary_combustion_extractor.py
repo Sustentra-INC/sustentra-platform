@@ -1776,9 +1776,11 @@ class StationaryCombustionExtractor:
             parts = [(i, p) for i, p in numbered if p]
             csv_row = re.search(r"-r(\d+)-b\d+$", str(cell.block_id or "")) \
                 if str(cell.block_id or "").startswith(_CSV_BLOCK_PREFIX) else None
+            is_csv = csv_row is not None
             rows.append(Row(
+                # a CSV cell's column is its position in the row (A = 1), as a spreadsheet cell's is
                 cells=[Cell(p, cell.page, None, cell.block_id, cell.source_reference_id, cell.confidence, cell.order,
-                            part=i) for i, p in parts] or [cell],
+                            column=i if is_csv else None, part=i) for i, p in parts] or [cell],
                 page=cell.page,
                 sheet_row=int(csv_row.group(1)) if csv_row else None,
             ))
@@ -2713,22 +2715,26 @@ class StationaryCombustionExtractor:
     # A two-column table (a label and a quantity) on a spreadsheet is read as usage; the electricity extractor
     # (and so the thermal one) stays on three or more columns.
     TWO_COLUMN_USAGE = True
+    # A two-column table in a CSV file is read too, but only when nothing else read the file (a labeled quantity or
+    # quarters and months listed one per row are read as they always were), and only by the extractors that opt in.
+    TWO_COLUMN_CSV = True
 
-    def _usage_table_records(self, rows: Sequence[Row]) -> list[UsageRecord]:
+    def _usage_table_records(self, rows: Sequence[Row], csv_two_columns: bool = False) -> list[UsageRecord]:
         # A two-column table is read only when the sheet has no usage table of three or more columns: a
         # two-column summary above the detail must not replace it.
         two = self.TWO_COLUMN_USAGE and not any(
             len(r.cells) >= 3 and self._usage_header(r) is not None for r in rows)
         for row in rows:
-            header = self._usage_header(row, two_columns=two)
-            if header is None:
-                continue
+            header = self._usage_header(row, two_columns=two, csv_two_columns=csv_two_columns)
+            if header is None or (csv_two_columns and "label_period" in header):
+                continue  # a CSV table of months or quarters stays with the period-row read (and its history rule)
             records = self._table_records(rows, row, header)
             if records:
                 return records
         return []
 
-    def _usage_header(self, row: Row, two_columns: bool = False) -> dict[str, int] | None:
+    def _usage_header(self, row: Row, two_columns: bool = False,
+                      csv_two_columns: bool = False) -> dict[str, int] | None:
         if len(row.cells) < (2 if two_columns else 3):
             return None
         texts = [_norm(c.text) for c in row.cells]
@@ -2745,8 +2751,9 @@ class StationaryCombustionExtractor:
         if not scores:
             return None
         if len(row.cells) == 2 and not (all(c.column is not None for c in row.cells)
+                                        and (row.sheet is not None or csv_two_columns)  # a CSV row only as a last resort
                                         and self._two_column_header_is_usage(texts, scores)):
-            return None  # two columns are only read from a spreadsheet, where a table is a block of columns
+            return None  # two columns are only read from a spreadsheet (or a CSV file), where a table is a block of columns
         columns: dict[str, int] = {"quantity": max(scores)[1]}
         if self.RUN_LOG_WITHOUT_FUEL and any(_RUN_HOURS_RE.search(t.replace("_", " ")) for t in texts):
             added = self._fuel_added_index(texts)
@@ -2987,8 +2994,8 @@ class StationaryCombustionExtractor:
         else: a qualifier ("except", "unless", a comma clause, a second "in <unit>", parentheses) means no unit is
         taken. Anything further away is not taken."""
 
-        if header_row.sheet is None or header_row.sheet_row is None:
-            return None
+        if header_row.sheet_row is None:
+            return None  # a PDF or text line has no row number; a CSV row has one and no sheet name
         above = {r.sheet_row: r for r in rows if r.sheet == header_row.sheet and r.sheet_row is not None
                  and header_row.sheet_row - 2 <= r.sheet_row < header_row.sheet_row}
         found: dict[str, tuple[str, Cell, Row]] = {}
@@ -3180,6 +3187,9 @@ class StationaryCombustionExtractor:
         records = self._usage_table_records(rows) or self._labeled_quantity_records(rows)
         if not records and self._reads_period_rows(rows):
             records = self._period_rows_records(rows)
+        if (not records and self.TWO_COLUMN_CSV and self.TWO_COLUMN_USAGE
+                and any(r.sheet is None and r.sheet_row is not None and len(r.cells) == 2 for r in rows)):
+            records = self._usage_table_records(rows, csv_two_columns=True)  # a CSV file: nothing else read it
         return records
 
     # --- quarters and months listed one per row: "Q1  25,200", or inline "Q1 25,200; Q2 26,400" ---------------

@@ -385,6 +385,7 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
     CARD_STATEMENT_AS_ISSUER = True
     HEADLINE_QUANTITY = False  # only the natural gas reader reads a number in large type over a unit
     PERIOD_ROWS = False  # quarters and months listed one per row are read only for stationary fuel
+    TWO_COLUMN_CSV = False  # a two-column CSV is read for stationary fuel only (a receipt read must not be preempted)
     INLINE_TOTAL_QUANTITY = False  # ... or "TOTAL 1,273.1 THERMS" inside a line of a statement
     FUEL_LABEL_GROUPS = FUEL_LABELS
     QUANTITY_LABEL_GROUPS = QUANTITY_LABELS
