@@ -59,10 +59,12 @@ def parse_workbook(path: Path, document_id: str, mime_type: str | None) -> grids
 
 
 def locate(grid: grids.Grid, lines: Sequence[rules.LineRef], *, ai: AiLocator | None = None,
-           org_id: str | None = None, engagement_id: str | None = None, document_id: str | None = None) -> Located:
-    """The rules, then (when ``ai`` is given and allowed) Sustentra's AI for what they left empty."""
+           org_id: str | None = None, engagement_id: str | None = None, document_id: str | None = None,
+           year: int | None = None) -> Located:
+    """The rules, then (when ``ai`` is given and allowed) Sustentra's AI for what they left empty. ``year``: the
+    reporting year (sheets of other years are not read for lines)."""
 
-    located = rules.locate(grid, lines)
+    located = rules.locate(grid, lines, year)
     if ai is None:
         located.ai = "off"
         return located

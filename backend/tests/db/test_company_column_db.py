@@ -18,6 +18,7 @@ import pytest
 from backend.app.api import recalculation as recalculation_api
 from backend.tests.db.test_calc_line_review_db import LINE, TRACE
 from backend.tests.db.test_engagements import (  # noqa: F401 - `seeded` is an autouse fixture
+    ADMIN_URL,
     A_MEMBER,
     BASE,
     ORG_A,
@@ -43,6 +44,24 @@ def one_line(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(recalculation_api, "run_recalculation", fake)
 
 
+def basis_lines(engagement_id: str) -> str:
+    """The sign-off fingerprint's calculation-line part, as the sign-off computes it."""
+
+    from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+
+    from backend.app.services.signoff_service import compute_basis
+
+    async def read() -> str:
+        engine = create_async_engine(str(ADMIN_URL).replace("postgresql://", "postgresql+asyncpg://", 1))
+        try:
+            async with AsyncSession(engine) as db:
+                return (await compute_basis(db, {"id": uuid.UUID(engagement_id), "settings": {}}))["lines"]
+        finally:
+            await engine.dispose()
+
+    return asyncio.run(read())
+
+
 def located(engagement_id: str) -> None:
     asyncio.run(_admin(
         "INSERT INTO workpaper_items (org_id, engagement_id, kind, item_key, payload, created_by, updated_by) "
@@ -54,11 +73,14 @@ def test_a_company_value_is_decided_add_only_shown_on_the_trace_and_kept_out_of_
     eid = create()["id"]
     values = f"{BASE}/{eid}/company-workbook/values/activity.total"
     assert call("POST", values, "a_member", {"line_key": LINE, "action": "edit", "value": 640000}).status_code == 409
+    before = basis_lines(eid)
     located(eid)
+    assert basis_lines(eid) == before  # a locate run's suggestions leave a sign-off as it was
     edited = call("POST", values, "a_member", {"line_key": LINE, "action": "edit", "value": 640000, "unit": "therm",
                                               "reason": "From the company's email"})
     assert edited.status_code == 200, edited.text
     assert edited.json()["decision"]["kind"] == "entered" and edited.json()["seq"] == 1
+    assert basis_lines(eid) != before  # a company value decided does count
     assert call("POST", values, "a_member", {"line_key": LINE, "action": "revert"}).json()["seq"] == 2
     again = call("POST", values, "a_member", {"line_key": LINE, "action": "edit", "value": 640000, "unit": "therm"})
     assert again.json()["seq"] == 3

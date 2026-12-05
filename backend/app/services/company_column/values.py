@@ -81,19 +81,6 @@ def spec(value_id: str, level: str) -> Spec | None:
     return None
 
 
-def fixed_unit(value_id: str) -> str | None:
-    """The unit an output is always in (Claire: mt for mass, mtCO₂e for emissions), when it has one."""
-
-    head = value_id.split(".", 1)[0]
-    if value_id in ("sum_co2e", "total", "category.stationary.co2e", "scope1.co2e") or head == "co2e":
-        return "t CO2e"
-    if head in ("mass", "mass_share") or value_id.startswith("category.stationary."):
-        return "t"
-    if head == "gwp":
-        return "t CO2e/t"
-    return None
-
-
 def order_key(value_id: str) -> tuple[int, int]:
     """Panel order: identity, records, total, conversion, HHVs, ... (records and HHVs by number)."""
 

@@ -182,16 +182,15 @@ def test_two_rows_that_both_fit_one_line_with_different_numbers_are_never_added_
     assert [p1.found[f"activity.record.{n}"].value for n in (1, 2)] == [100.0, 40.0]
 
 
-def test_two_totals_tables_that_disagree_leave_the_value_ambiguous() -> None:
+def test_a_line_in_two_totals_tables_is_ambiguous_even_when_they_agree() -> None:
     grid = grid_of({"Summary": [["Site", "Fuel", "Annual quantity"], ["P1", "Natural gas", 100],
                                 ["P2", "Natural gas", 70]],
                     "Detail": [["Site", "Fuel", "Annual quantity"], ["North Plant", "Nat gas", 101],
                                ["South Plant", "Nat gas", 70]]})
     result = rules.locate(grid, LINES)
-    assert "activity.total" not in result.line(LINES[0].key).found
-    assert result.line(LINES[0].key).ambiguous["activity.total"] == [("Summary", "C2"), ("Detail", "C2")]
-    p2 = result.line(LINES[1].key).found["activity.total"]  # both say 70: the first, the other kept as a copy
-    assert (p2.sheet, p2.cell, p2.also_in) == ("Summary", "C3", (("Detail", "C3"),))
+    for line in LINES:  # which table is this year's is not said: nothing is suggested
+        assert "activity.total" not in result.line(line.key).found and "identity" not in result.line(line.key).found
+    assert result.line(LINES[0].key).ambiguous["activity"] == [("Summary", "C2"), ("Detail", "C2")]
 
 
 def test_a_facility_named_only_inside_a_utility_name_is_not_a_fuel_cell() -> None:
@@ -202,9 +201,32 @@ def test_a_facility_named_only_inside_a_utility_name_is_not_a_fuel_cell() -> Non
 def test_header_words_name_the_values() -> None:
     assert rules.classify("CO2 factor (kg per Factor basis unit)") == rules.Kind("ef", "CO2", numerator="kg",
                                                                                   per="factor")
-    assert rules.classify("CO2e (mt, equity share)") == rules.Kind("total")
-    assert rules.classify("CH4 (mt, equity share)") == rules.Kind("mass_share", "CH4")
-    assert rules.classify("CO2e by gas, 100% | N2O | t CO2e") == rules.Kind("co2e", "N2O")
+    assert rules.classify("CO2e (mt, equity share)") == rules.Kind("total", unit="t")
+    assert rules.classify("CH4 (mt, equity share)") == rules.Kind("mass_share", "CH4", unit="t")
+    assert rules.classify("CO2e by gas, 100% | N2O | t CO2e") == rules.Kind("co2e", "N2O", unit="t")
     assert rules.classify("Equity share | Ownership | %") == rules.Kind("share")
     assert rules.classify("Heat content source (added for visibility)") is None
     assert rules.classify("Quarter") == rules.Kind("period")
+    # the reviewer's traps: no unit is assumed, a bare % is not a share, money is not activity
+    assert rules.classify("CO2 (kg)") == rules.Kind("mass", "CO2", unit="kg")
+    assert rules.classify("Emissions | CO2") == rules.Kind("mass", "CO2", unit=None)
+    assert rules.classify("Total (tCO2e)") == rules.Kind("co2e_total", unit="t")
+    assert rules.classify("CO2 equivalent (t)") == rules.Kind("co2e_plain", unit="t")
+    assert rules.classify("CO2-eq (short tons)") == rules.Kind("co2e_plain", unit=None)
+    assert rules.classify("Reported CO2e (t)") == rules.Kind("total", unit="t")
+    for header in ("Change vs prior year (%)", "% change", "Biogenic %", "Spend amount (USD)", "t", "kg", "tonnes"):
+        assert rules.classify(header) is None, header
+    assert rules.classify("Jan") == rules.Kind("month") and rules.classify("Annual total") == rules.Kind("annual")
+
+
+def test_prior_year_comparison_budget_and_other_year_sheets_are_not_read_for_lines() -> None:
+    grid = grid_of({"GHG Data": [["FY2024 fuel inventory"], ["Site", "Fuel", "Qty", "Unit"],
+                                 ["P1", "Natural gas", 100, "therms"]],
+                    "FY2023 comparison": [["Site", "Fuel", "Consumption", "Unit"], ["P1", "Natural gas", 90, "therms"]],
+                    "Budget": [["Site", "Fuel", "Consumption", "Unit"], ["P2", "Natural gas", 80, "therms"]],
+                    "2022": [["Site", "Fuel", "Consumption", "Unit"], ["P2", "Natural gas", 75, "therms"]]})
+    assert rules.skipped_sheets(grid) == {"FY2023 comparison", "Budget", "2022"}
+    result = rules.locate(grid, LINES)
+    assert result.line(LINES[0].key).found["activity.total"].value == 100.0
+    assert result.line(LINES[1].key).found == {}
+    assert rules.skipped_sheets(grid, 2022) == {"GHG Data", "FY2023 comparison", "Budget"}

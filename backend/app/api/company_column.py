@@ -53,6 +53,7 @@ from backend.app.services.request_service import actor_of, stamp
 from backend.app.services.review_field import ReviewConflict, ReviewInvalid, status_of
 
 router = APIRouter(prefix="/v1", tags=["company-column"])
+STATIONARY_CATEGORY = "stationary"
 WORKBOOK_KINDS = ("excel", "xls")
 _ai = AiLocator()
 
@@ -92,6 +93,13 @@ async def _audit(db: AsyncSession, request: Request, user: CurrentUser, engageme
         metadata=metadata)
 
 
+def _reporting_year(engagement: dict[str, Any]) -> int | None:
+    """The year the reporting period ends in: sheets naming only other years are not read for lines."""
+
+    end = str(engagement.get("reporting_period_end") or "")
+    return int(end[:4]) if len(end) >= 4 and end[:4].isdigit() else None
+
+
 def _workbook(document_id: str, user: CurrentUser, engagement: dict[str, Any]) -> tuple[dict[str, Any], Any]:
     document, path = documents_api._stored_file(document_id, user)
     if str(document.get("engagement_id")) != str(engagement["id"]):
@@ -114,6 +122,7 @@ async def locate_company_values(
     """Reads the workbook, locates every company value of every stationary line (rules, then Sustentra's AI for what
     they left empty) and stores what it found as suggestions. Nothing is decided and no number changes."""
 
+    category_lock.require_unlocked(engagement.get("settings"), STATIONARY_CATEGORY)  # BE-14: a locked category
     document, path = _workbook(body.document_id, user, engagement)
     result = await recalculation_api.run_recalculation(db, engagement, user)
     lines = locator.line_refs(result.get("calculation_lines") or [], setup_facilities(engagement.get("settings")))
@@ -126,7 +135,8 @@ async def locate_company_values(
         raise HTTPException(status_code=422, detail="The workbook could not be read.") from exc
     located = await run_in_threadpool(partial(
         locator.locate, grid, lines, ai=current_ai(), org_id=str(engagement["org_id"]),
-        engagement_id=str(engagement["id"]), document_id=str(document["document_id"])))
+        engagement_id=str(engagement["id"]), document_id=str(document["document_id"]),
+        year=_reporting_year(engagement)))
     now, actor = datetime.now(UTC), actor_of(user)
     by = {"name": actor.name, "login": actor.login}
     file_name = document.get("file_name")
@@ -258,6 +268,8 @@ async def decide_company_value(
         raise HTTPException(status_code=404, detail="That company value is not on this line.")
     if level == cv.LINE:
         category_lock.require_unlocked(engagement.get("settings"), category_lock.category_of_target(line_key))
+    elif value_id.startswith("category.stationary."):
+        category_lock.require_unlocked(engagement.get("settings"), STATIONARY_CATEGORY)
     reader = _cell_reader(user, engagement)
     await line_store.lock(db, engagement["id"], line_key)
     events = await line_store.current(db, engagement["id"], line_key, company=True)

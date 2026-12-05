@@ -31,7 +31,7 @@ from backend.app.core.config import Settings, get_settings
 from backend.app.services import document_parts as dp
 from backend.app.services.company_column import values as cv
 from backend.app.services.company_column.grid import Grid, number_of, parse_a1
-from backend.app.services.company_column.rules import LineRef, norm
+from backend.app.services.company_column.rules import LineRef, _header_above, norm, output_unit
 from backend.app.services.company_column.values import Found, Located
 
 logger = logging.getLogger("sustentra.company_column")
@@ -43,6 +43,8 @@ MAX_RECORDS = 40  # records a line may be given (``activity.record.<n>``, ``hhv.
 LINE_WANTED = ("identity", "activity.total", "unit_conversion", "activity.converted", "carbon_content",
                *[f"{p}.{g}" for p in ("ef", "mass", "co2e") for g in cv.GASES], "sum_co2e", "share", "total")
 ENGAGEMENT_WANTED = tuple(v[0] for v in cv.ENGAGEMENT_VALUES)
+# outputs: kept only when the workbook prints their mass unit next to them (never assumed, never the reply's)
+OUTPUTS = frozenset({"mass", "co2e", "mass_share", "sum_co2e", "total", "category", "scope1"})
 
 
 class _Answer(BaseModel):
@@ -162,7 +164,14 @@ def check(grid: Grid, answer: _Answer, lines: dict[str, LineRef], asked: dict[st
         if not math.isclose(given, cell.number, rel_tol=1e-12, abs_tol=0.0):
             return "value_not_in_cell"
         value = cell.number
-    unit = answer.unit.strip()[:40] if answer.unit and answer.unit.strip() else None
+    unit = None  # the reply's unit is never taken: an output's is read from its header, anything else is left unsaid
+    head = value_id.split(".", 1)[0]
+    if head in OUTPUTS or value_id in OUTPUTS:
+        label = " | ".join(c.text for c in grid.row(cell.sheet, cell.row) if c.column < cell.column and c.number is None)
+        mass = output_unit(f"{_header_above(grid, cell.sheet, cell.row, cell.column)} | {label}")
+        if mass is None:
+            return "unit_not_printed"
+        unit = f"{mass} CO2e" if "co2e" in value_id or value_id in ("sum_co2e", "total") else mass
     return Found(value_id, value, unit, cell.sheet, cell.ref, cell.text, "ai",
                  "Sustentra's AI found it and the cell holds it")
 
