@@ -7,17 +7,19 @@ import {
   RequestActionError,
   SESSION_ENDED,
   createRequest,
+  createRequestWithFiles,
   editRequest,
   loadAsks,
   requestActionMessage,
   requestBodyFromDraft,
+  reopenRequest,
   resolveRequest,
   sendRequests,
   withdrawRequest,
   type RequestAction,
 } from "../api/requests";
 import type { Ask, ClientRequest } from "../types/requests";
-import { requestsFrom, type AskDraft } from "./requestsStore";
+import { requestsFrom, withoutOpening, type AskDraft, type AttachedFiles } from "./requestsStore";
 
 /**
  * The request store in backend mode. Every change goes to the server's request actions
@@ -29,11 +31,12 @@ import { requestsFrom, type AskDraft } from "./requestsStore";
 export interface BackendRequestsStore {
   asks: Ask[];
   requests: ClientRequest[];
-  /** Raise a request. Resolves to the ask the server made. */
-  saveAsk(draft: AskDraft): Promise<Ask>;
+  /** Raise a request, with its attachment when there is one (multipart, DA-2). Resolves to the ask the server made. */
+  saveAsk(draft: AskDraft, attached?: AttachedFiles): Promise<Ask>;
   editAsk(askId: string, whatIsNeeded: string): Promise<void>;
   sendAsks(askIds: string[], lineNumbers?: Record<string, number>): Promise<ClientRequest>;
   resolveAsk(askId: string): Promise<void>;
+  reopenAsk(askId: string): Promise<void>;
   withdrawAsk(askId: string, reason: string): Promise<void>;
   /** Replace every ask with ones loaded from the backend (an engagement was opened). */
   replaceAsks(asks: Ask[]): void;
@@ -141,12 +144,19 @@ export function useBackendRequestsStore({
   );
 
   const saveAsk = useCallback(
-    (draft: AskDraft): Promise<Ask> => {
-      // The same draft in the same engagement, as it would be sent.
-      const key = `${currentEngagement.current}|${JSON.stringify(requestBodyFromDraft("", draft))}`;
+    (draft: AskDraft, attached?: AttachedFiles): Promise<Ask> => {
+      const files = attached?.files ?? [];
+      // The same draft (and files) in the same engagement, as it would be sent.
+      const sent = files.map((f) => `${f.name}:${f.size}`).join("/");
+      const key = `${currentEngagement.current}|${JSON.stringify(requestBodyFromDraft("", draft))}|${sent}`;
       const id = unanswered.current?.key === key ? unanswered.current.id : newId();
       const body = requestBodyFromDraft(id, draft);
-      return perform("create", (engagement, signal) => createRequest(engagement, body, signal), (ask) => [ask]).then(
+      // With files: multipart with this submit's Idempotency-Key (DA-2). Without: the plain JSON create.
+      const create = (engagement: string, signal: AbortSignal): Promise<Ask> =>
+        attached && files.length
+          ? createRequestWithFiles(engagement, body, files, attached.idempotencyKey, signal).then(withoutOpening)
+          : createRequest(engagement, body, signal);
+      return perform("create", create, (ask) => [ask]).then(
         (ask) => {
           unanswered.current = null;
           return ask;
@@ -186,6 +196,13 @@ export function useBackendRequestsStore({
     [perform]
   );
 
+  const reopenAsk = useCallback(
+    async (askId: string): Promise<void> => {
+      await perform("reopen", (id, signal) => reopenRequest(id, askId, signal), (ask) => [ask]);
+    },
+    [perform]
+  );
+
   const withdrawAsk = useCallback(
     async (askId: string, reason: string): Promise<void> => {
       await perform("withdraw", (id, signal) => withdrawRequest(id, askId, reason, signal), (ask) => [ask]);
@@ -193,5 +210,5 @@ export function useBackendRequestsStore({
     [perform]
   );
 
-  return { asks, requests, saveAsk, editAsk, sendAsks, resolveAsk, withdrawAsk, replaceAsks };
+  return { asks, requests, saveAsk, editAsk, sendAsks, resolveAsk, reopenAsk, withdrawAsk, replaceAsks };
 }

@@ -104,9 +104,14 @@ describe("the comment routes (demo backend, comments-and-signoff.md)", () => {
       { target_type: "data_point", target_key: key, count: 1, latest_created_at: "2026-02-03T15:20:00.000Z" },
     ]);
     const { items } = await demoNotesApi(id).list({ type: "data_point", key });
-    // Same author and date; the contract has no "moved" mark, so none is added.
+    // Same author and date, moved the way migration 0054 moves one: its first line marks it.
     expect(items).toEqual([
-      expect.objectContaining({ author_name: "R. Iqbal", created_at: "2026-02-03T15:20:00.000Z", body: "Agreed the service log top-ups to the workbook.", edited: false }),
+      expect.objectContaining({
+        author_name: "R. Iqbal",
+        created_at: "2026-02-03T15:20:00.000Z",
+        body: "[Moved from the examination note]\n\nAgreed the service log top-ups to the workbook.",
+        edited: false,
+      }),
     ]);
     expect(Object.keys(items[0]).sort()).toEqual(
       ["author_name", "author_user_id", "body", "created_at", "deleted", "deleted_at", "deleted_by", "edited", "edited_at", "engagement_id", "id", "target_key", "target_type"]

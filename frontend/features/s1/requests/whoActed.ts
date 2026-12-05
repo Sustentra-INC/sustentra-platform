@@ -10,10 +10,12 @@ const STEP: Record<AskState, { kind: AskEvent["kind"]; label: string }> = {
 
 /** The latest step on a request and who took it, from the server's record:
  *  not_yet_sent "Raised by", requested "Sent by", resolved "Resolved by", withdrawn "Withdrawn by".
- *  Null when the record names no one. */
+ *  a reopened request "Reopened by" (its latest step). Null when the record names no one. */
 export function whoActed(ask: Ask): { label: string; at: string | null } | null {
-  const step = STEP[ask.state];
-  const event = [...ask.history].reverse().find((h) => h.kind === step.kind);
+  const latest = [...ask.history].reverse();
+  const reopened = ask.state === "requested" ? latest.find((h) => h.kind === "reopened" || h.kind === "sent") : undefined;
+  const step = reopened?.kind === "reopened" ? { kind: "reopened" as const, label: "Reopened by" } : STEP[ask.state];
+  const event = latest.find((h) => h.kind === step.kind);
 
   let name: string | null | undefined;
   let at: string | null | undefined;

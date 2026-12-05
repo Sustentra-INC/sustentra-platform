@@ -2,6 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { portalRoot } from "./portalRoot";
 
 /**
  * A popover anchored to the button that opened it (W-07's Save to / Replace, W-09's notes): it
@@ -83,6 +84,6 @@ export function AnchoredPopover({
     >
       {children}
     </div>,
-    document.body
+    portalRoot()
   );
 }

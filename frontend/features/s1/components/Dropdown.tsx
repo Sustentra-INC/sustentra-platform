@@ -2,6 +2,7 @@
 
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { portalRoot } from "./portalRoot";
 
 import { IconCheck, IconChevronDown, IconSearch } from "./icons";
 
@@ -298,7 +299,7 @@ export function Dropdown({
                 ) : null}
               </div>
             </div>,
-            document.querySelector(".s1-app") ?? document.body
+            portalRoot()
           )
         : null}
     </div>

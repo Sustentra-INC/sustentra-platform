@@ -1,6 +1,7 @@
 "use client";
 
 import { createPortal } from "react-dom";
+import { portalRoot } from "./portalRoot";
 import { Fragment, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import type { EvidenceItem, FacilityOption } from "../types";
@@ -269,7 +270,7 @@ export function SearchPanel({
         </div>
       </div>
     </div>,
-    document.querySelector(".s1-app") ?? document.body
+    portalRoot()
   );
 
   function renderRow(row: Row) {

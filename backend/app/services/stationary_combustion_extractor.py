@@ -545,6 +545,7 @@ class Row:
     page: int | None
     index: int = 0
     sheet: str | None = None  # the worksheet a spreadsheet row is on (None for every other source)
+    sheet_row: int | None = None  # its row number on that sheet (blank rows have no Row, so a gap shows)
 
     @property
     def text(self) -> str:
@@ -582,6 +583,7 @@ class UsageRecord:
     quantity_header: str | None = None  # table lines: the header of the quantity's own column (not the whole header row)
     hint_kind: str | None = None  # "meter" when ``hint`` came from a meter column, "other" for an invoice, ticket or tank id
     total_check: str | None = None  # a statement of account whose total differs from its invoices': kept, and flagged
+    unit_note: str | None = None  # the unit came from a note on the sheet: "applied", or "not_fit" when it cannot fit the fuel
     id_length_differs: bool = False  # its id is the previous meter's number plus one in more digits: flagged for review
     double_count: str | None = None  # a sheet's line that another sheet may repeat: kept, flagged possible_double_count
 
@@ -1666,6 +1668,12 @@ class StationaryCombustionExtractor:
                 record_candidates.append(self._candidate(
                     {"field_id": HEAT_CONTENT_FIELD, "field_label": HEAT_CONTENT_LABEL}, located, located.raw, value,
                     unit, document_id, evidence_id, record_key, record_index, parser_output, ["unit_converted"]))
+            if record is not None and record.unit_note:
+                note_flag = "unit_from_sheet_note" if record.unit_note == "applied" else "sheet_note_unit_not_fit"
+                for candidate in record_candidates:
+                    if (candidate.get("field_name") in ("activity_quantity", "activity_unit")
+                            and note_flag not in candidate["validation_flags"]):
+                        candidate["validation_flags"] = [*candidate["validation_flags"], note_flag]
             if record is not None and record.id_length_differs:
                 for candidate in record_candidates:
                     if METER_ID_LENGTH_DIFFERS not in candidate["validation_flags"]:
@@ -1762,9 +1770,9 @@ class StationaryCombustionExtractor:
                             part=i) for i, p in parts] or [cell],
                 page=cell.page,
             ))
-        for (sheet_name, _row_number), sheet_cells in sheet_rows.items():
+        for (sheet_name, row_number), sheet_cells in sheet_rows.items():
             sheet_cells.sort(key=lambda c: c.column or 0)
-            rows.append(Row(cells=sheet_cells, page=sheet_cells[0].page, sheet=sheet_name or ""))
+            rows.append(Row(cells=sheet_cells, page=sheet_cells[0].page, sheet=sheet_name or "", sheet_row=row_number))
         rows.extend(self._table_rows(parser_output, order))
         rows.sort(key=lambda r: (r.page or 0, r.top if r.cells[0].box else 0, r.cells[0].order))
         for index, row in enumerate(rows):
@@ -2833,6 +2841,8 @@ class StationaryCombustionExtractor:
         header_unit_text = paren.group(1) if paren and self._canonical_unit(paren.group(1)) else header_text
         header_unit = self._canonical_unit(header_unit_text) or self._find_unit(header_text)
         columns = self._product_column(rows, header_row, columns)
+        sheet_unit = (self._sheet_stated_unit(rows, header_row)
+                      if header_unit is None and len(header_cells) == 2 and "unit" not in columns else None)
         run_log = self.RUN_LOG_WITHOUT_FUEL and any(
             _RUN_HOURS_RE.search(_norm(c.text).replace("_", " ")) for c in header_cells)
         records: list[UsageRecord] = []
@@ -2890,6 +2900,7 @@ class StationaryCombustionExtractor:
             unit_cell = assigned.get(columns["unit"]) if "unit" in columns else None
             unit_raw = None
             unit_located = None
+            from_note = False
             if unit_cell is not None:
                 if self._canonical_unit(unit_cell.text) is None:
                     continue  # e.g. "EA" for a tank rental line: not a fuel quantity
@@ -2901,6 +2912,10 @@ class StationaryCombustionExtractor:
                 unit_raw = header_unit_text
                 unit_located = Located(header_cells[columns["quantity"]].text, [header_cells[columns["quantity"]]],
                                        header_row, CONF_TABLE)
+            elif sheet_unit is not None:
+                unit_raw = sheet_unit[0]
+                unit_located = Located(sheet_unit[0], [sheet_unit[1]], sheet_unit[2], CONF_TABLE)
+                from_note = True
             product_cell = assigned.get(columns["product"]) if "product" in columns else None
             fuel = None
             if product_cell is not None:
@@ -2916,6 +2931,7 @@ class StationaryCombustionExtractor:
                 quantity=Located(number[1], [qty_cell], row, CONF_TABLE, context=self._row_context(header_row, row)),
                 unit_raw=unit_raw,
                 unit_located=unit_located,
+                unit_note="applied" if from_note else None,
                 hint=hint_cell.text if hint_cell is not None else None,
                 hint_kind=(None if hint_cell is None else "meter"
                            if _norm(header_cells[columns["id"]].text).strip(" :#") in _METER_ID_HEADERS
@@ -2946,6 +2962,58 @@ class StationaryCombustionExtractor:
             records = [r for r in records
                        if not self._QUARTER_LABEL.match(labels.get(id(r), "")) or self._MONTH_LABEL.match(labels[id(r)])]
         return records
+
+    _STATED_UNIT = re.compile(
+        r"^(?:all\s+)?(?:units?(?:\s+of\s+measure)?|uom)\s*[:=\-]\s*(?P<a>[^:=]{1,25})$"
+        r"|^(?:all\s+)?(?:quantit(?:y|ies)|volumes?|amounts?|usage|figures|values)\s+in\s+(?P<b>[a-z][a-z .\-]{0,24})$")
+    _NOTE_QUALIFIER = re.compile(r"[,;()/]|\b(?:except|unless|but|and|or|only|per|for|excluding|other|noted|in)\b")
+
+    def _sheet_stated_unit(self, rows: Sequence[Row], header_row: Row) -> tuple[str, Cell, Row] | None:
+        """The unit a sheet states in the one or two rows directly above a two-column table whose quantity header
+        names none ("All quantities in gallons", "Units: gal", or a "Unit | gal" row). The note must be on the
+        table's own sheet, with no blank row and no other table row between it and the header, and say nothing
+        else: a qualifier ("except", "unless", a comma clause, a second "in <unit>", parentheses) means no unit is
+        taken. Anything further away is not taken."""
+
+        if header_row.sheet is None or header_row.sheet_row is None:
+            return None
+        above = {r.sheet_row: r for r in rows if r.sheet == header_row.sheet and r.sheet_row is not None
+                 and header_row.sheet_row - 2 <= r.sheet_row < header_row.sheet_row}
+        found: dict[str, tuple[str, Cell, Row]] = {}
+        for offset in (1, 2):
+            row = above.get(header_row.sheet_row - offset)
+            if row is None:
+                break  # a blank row: nothing further up belongs to this table
+            cells = row.cells
+            text = unit = cell = None
+            if len(cells) == 1:
+                match = self._STATED_UNIT.match(" ".join(_norm(cells[0].text).split()).strip(" ."))
+                if match:
+                    text, cell = (match.group("a") or match.group("b")).strip(" ."), cells[0]
+            elif len(cells) == 2 and _norm(cells[0].text).strip(" :") in ("unit", "units", "unit of measure", "uom"):
+                text, cell = cells[1].text.strip(), cells[1]
+            elif len(cells) > 1:
+                return None  # another table's row sits between the note and this header
+            if text is None and self._find_unit(row.text):
+                return None  # a line naming another unit between a further note and the header: not clear
+            if text is not None and not self._NOTE_QUALIFIER.search(_norm(text)):
+                unit = self._canonical_unit(text)
+                if unit is not None and fuel_units.dimension_of(unit) is not None:
+                    found[unit] = (text, cell, row)  # type: ignore[assignment]
+        return next(iter(found.values())) if len(found) == 1 else None  # two different units: none
+
+    @staticmethod
+    def _unit_fits_fuel(unit_text: str, fuel: str | None) -> bool:
+        """Whether a unit stated by a note can be the unit of this fuel's quantity: gas is read in volume or energy
+        units, any other fuel in liquid-volume or mass units. An unknown fuel is not refused."""
+
+        unit = fuel_units.canonical_unit(unit_text)
+        if unit is None or fuel is None:
+            return True
+        dimension = fuel_units.dimension_of(unit)
+        if fuel == "natural_gas":
+            return dimension in (fuel_units.ENERGY, fuel_units.GAS_VOLUME)
+        return dimension not in (fuel_units.ENERGY, fuel_units.GAS_VOLUME)
 
     _METER_TOKEN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9#_/.\-]*$")
 
@@ -3551,6 +3619,10 @@ class StationaryCombustionExtractor:
             unit_loc = Located(record.unit_raw, record.quantity.cells, record.quantity.row,
                                record.quantity.confidence, context=record.quantity.context)
         normalized = None
+        if record.unit_note and unit_text and not self._unit_fits_fuel(unit_text, detected[0] if detected else None):
+            record.unit_note = "not_fit"  # a note's unit that cannot be this fuel's: no unit is taken
+            unit_text = None
+            unit_loc = None
         if number is not None and unit_text:
             try:
                 normalized = fuel_units.normalize_quantity(number[0], unit_text)

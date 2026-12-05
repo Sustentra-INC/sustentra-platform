@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { portalRoot } from "./portalRoot";
 
 import type {
   CalcGas,
@@ -301,7 +302,7 @@ function SourceNote({
                 </button>
               ) : null}
             </div>,
-            document.body
+            portalRoot()
           )
         : null}
     </>

@@ -9,6 +9,7 @@ import {
   loadAsks,
   requestActionMessage,
   requestBodyFromDraft,
+  reopenRequest,
   resolveRequest,
   sendRequests,
   withdrawRequest,
@@ -157,6 +158,27 @@ describe("request actions client", () => {
     expect(lastCall().init.body).toBeUndefined();
   });
 
+  it("reopens a request in one call with no body (S-18b)", async () => {
+    fetchMock.mockImplementation(() => reply({ id: "ASK 1/x", state: "requested" }));
+
+    await reopenRequest("ENG-1", "ASK 1/x");
+    expect(lastCall().url).toBe("/api/v1/engagements/ENG-1/requests/ASK_1_x/reopen");
+    expect(lastCall().init.method).toBe("POST");
+    expect(lastCall().init.body).toBeUndefined();
+  });
+
+  it("says the server's reopen refusals as they are", () => {
+    for (const sentence of [
+      "Request 3 is already open.",
+      "Request 3 is withdrawn and can't be reopened. Add a new request instead.",
+      "Request 3 can't be reopened: this Methodology row already has an open request. Resolve or withdraw that one first.",
+    ]) {
+      expect(requestActionMessage(new ApiError(409, sentence, { detail: sentence }, null), "reopen")).toBe(sentence);
+    }
+    const gone = "That Methodology row is not on this engagement.";
+    expect(requestActionMessage(new ApiError(404, gone, { detail: gone }, null), "reopen")).toBe(gone);
+  });
+
   it("withdraws a request with a reason", async () => {
     fetchMock.mockImplementation(() => reply({ id: "ASK 1/x", state: "withdrawn" }));
     await withdrawRequest("ENG-1", "ASK 1/x", "Duplicate");
@@ -285,7 +307,7 @@ describe("requestActionMessage", () => {
   });
 
   it("uses no term the interface avoids", () => {
-    const actions: RequestAction[] = ["create", "edit", "send", "resolve", "withdraw"];
+    const actions: RequestAction[] = ["create", "edit", "send", "resolve", "reopen", "withdraw"];
     const messages = [
       ...rows.map(([, error, action]) => requestActionMessage(error, action)),
       ...actions.map((action) => requestActionMessage(failure(500, "x"), action)),
