@@ -120,6 +120,40 @@ def test_a_scan_needing_ocr_is_the_same_halt_as_a_pdf_or_a_photo(env: dict) -> N
     assert (fetched["halted"], fetched["halt_code"], fetched["halt_reason"]) == (True, "ocr_required", OCR_MESSAGE)
 
 
+def test_the_scan_and_the_photo_say_the_same_read_outcome_whatever_their_status(env: dict) -> None:
+    """processing_status stays ``completed`` for the scanned PDF and ``failed`` for the photo (the dashboard counts by
+    it), so ``read_outcome`` is the one status-independent answer: both ``halted``; a normal read is ``read``."""
+
+    pdf = env["read"]("SC-X_scan_no_text.pdf", b"%PDF-1.4\n%%EOF\n", "application/pdf", parser_service=ScanParser("pdf"))
+    png = env["read"]("PHOTO-X.png", PNG, "image/png", parser_service=ScanParser("png"))
+    ok = env["read"]("ordinary-bill.txt", BILL, "text/plain")
+    found = listed(env)
+    assert [found[n]["processing_status"] for n in ("SC-X_scan_no_text.pdf", "PHOTO-X.png", "ordinary-bill.txt")] == [
+        "completed", "failed", "completed"]
+    assert [found[n]["read_outcome"] for n in ("SC-X_scan_no_text.pdf", "PHOTO-X.png", "ordinary-bill.txt")] == [
+        "halted", "halted", "read"]
+    runs = runs_listed(env)
+    assert [runs[r["document"]["document_id"]]["read_outcome"] for r in (pdf, png, ok)] == ["halted", "halted", "read"]
+    assert [r["run"]["read_outcome"] for r in (pdf, png, ok)] == ["halted", "halted", "read"]
+    for read in (pdf, png):
+        single = env["client"].get(f"/v1/documents/{read['document']['document_id']}").json()
+        assert single["read_outcome"] == "halted" and single["halt_code"] == "ocr_required"
+    fetched = env["client"].get(f"/v1/processing-runs/{png['run']['run_id']}").json()
+    assert fetched["read_outcome"] == "halted"
+
+
+def test_read_outcome_maps_every_status() -> None:
+    from backend.app.services.halt_text import read_outcome
+
+    assert [read_outcome(s, False) for s in (
+        "completed", "failed", "queued", "waiting_on_chunks", "in_progress", "not_started", "weird", None)] == [
+        "read", "failed", "queued", "reading", "reading", "not_started", None, None]
+    assert read_outcome("failed", True, "file_missing") == "failed"
+    assert read_outcome("failed", True, "ocr_required") == "halted"
+    assert read_outcome("failed", True, None) == "halted"
+    assert [read_outcome(s, True) for s in ("completed", "failed", None)] == ["halted"] * 3
+
+
 def test_a_type_with_no_field_list_says_no_values_can_be_read_yet(env: dict) -> None:
     read = env["read"]("odd-type-record.txt", BILL, "text/plain", target_service=FakeTargetService([]))
     assert read["run"]["status"] == "completed"

@@ -17,8 +17,10 @@ from backend.tests.services.test_facility_identifiers import _recalc
 from backend.tests.services.test_facility_placement_cases import DEFAULT_COMPANY, FACILITIES, _store
 
 SEATTLE = "800 Fourth Ave, Seattle, WA 98104"
-NOTE_ACCOUNT = "Placed by account number; the printed address (Seattle, WA) differs from this facility's address."
-NOTE_METER = "Placed by meter number; the printed address (Seattle, WA) differs from this facility's address."
+NOTE_ACCOUNT = ("A bill on this row was placed by account number; its printed address (Seattle, WA) differs from this "
+                "facility's address.")
+NOTE_METER = ("A bill on this row was placed by meter number; its printed address (Seattle, WA) differs from this "
+              "facility's address.")
 
 
 def _record(**fields: str) -> dict[str, Any]:
@@ -43,8 +45,8 @@ def test_a_conflicting_address_with_a_meter_match_is_placed_and_noted() -> None:
 def test_the_note_names_the_address_line_when_there_is_no_city_and_state() -> None:
     row = _row([_record(account_number="2001-7788", service_address="800 Fourth Ave Seattle")])
     assert row["facility_id"] == "fac-tac"
-    assert row["facility_note"] == ("Placed by account number; the printed address (800 Fourth Ave Seattle) "
-                                    "differs from this facility's address.")
+    assert row["facility_note"] == ("A bill on this row was placed by account number; its printed address "
+                                    "(800 Fourth Ave Seattle) differs from this facility's address.")
 
 
 @pytest.mark.parametrize("address", ["1100 Port of Tacoma Road, Tacoma, WA 98421", "Tacoma, WA", None])
@@ -123,7 +125,33 @@ def test_the_calculation_and_the_placement_do_not_change_and_no_total_moves() ->
     ("800 Fourth Ave Seattle WA", "800 Fourth Ave Seattle WA"),
     ("800 Fourth Ave, Seattle, WA 98104 Remit to: PO Box 9, Dallas, TX", "Seattle, WA"),
     ("  800   Fourth\nAve  ", "800 Fourth Ave"),
-    ("9" * 300, ("9" * 117) + "..."),
+    ("800 Fourth Ave\nSeattle, WA 98104", "Seattle, WA"),
+    ("800 Fourth Ave; Seattle; WA 98104", "Seattle, WA"),
+    ("OR", "OR"),
+    ("9" * 300, ("9" * 119) + "\u2026"),
+    (("9" * 300) + " Ave, Seattle, WA", "Seattle, WA"),
+    (("9" * 300) + " Ave Seattle WA", ("9" * 115) + "\u2026, WA"),
 ])
 def test_how_the_printed_place_is_named(address: str, expected: str) -> None:
     assert printed_place(address) == expected
+
+
+def test_two_conflicting_records_on_one_row_name_both_places_in_record_order() -> None:
+    store = _store({"records": [_record(account_number="2001-7788", service_address=SEATTLE),
+                                _record(account_number="2001-7788", service_address="12 Elm St, Portland, OR 97201"),
+                                _record(account_number="2001-7788", service_address=SEATTLE)]})
+    engagement = {**_engagement(facilities=FACILITIES), "client_name": DEFAULT_COMPANY}
+    rows = _flatten(_tree_service(store).tree(engagement, _own, {}))
+    assert rows and {r["facility_note"] for r in rows} == {
+        "Bills on this row were placed by account number; their printed addresses (Seattle, WA; Portland, OR) "
+        "differ from this facility's address."}
+
+
+def test_the_note_does_not_claim_to_describe_a_row_basis_set_by_another_record() -> None:
+    store = _store({"records": [{"facility_name": ["Tacoma Plant", "rule"]},
+                                _record(account_number="2001-7788", service_address=SEATTLE)]})
+    engagement = {**_engagement(facilities=FACILITIES), "client_name": DEFAULT_COMPANY}
+    rows = _flatten(_tree_service(store).tree(engagement, _own, {}))
+    assert rows and all(r["facility_id"] == "fac-tac" for r in rows)
+    assert {r["facility_basis"]["by"] for r in rows} == {"facility_name"}  # the row's basis is the first record's
+    assert {r["facility_note"] for r in rows} == {NOTE_ACCOUNT}  # the note speaks of "a bill on this row"
