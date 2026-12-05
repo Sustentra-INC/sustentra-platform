@@ -1,5 +1,12 @@
 # Changelog
 
+## fix/workpaper-summary-counts: the workpaper Summary counts say what they count (4 Dec 2026)
+
+No route is new or renamed, no migration, no calculation change: **every total is identical**. Workpaper (`GET /v1/engagements/{id}/export`) output only.
+
+- **Fixed: "Documents read: 4" on an engagement with 23 documents.** That row was `documents_considered`, the documents whose records feed the totals (on a calculation line), not the documents read. It is now labelled "Documents counted in the totals (on a calculation line)", and "Documents fully reviewed" is "Documents counted in the totals and fully reviewed (nothing open)". The row "Documents read" no longer exists.
+- **New Summary rows**, each a separate question (they overlap, so they are not parts of one whole): Documents uploaded; Documents with values extracted (latest read); Documents halted: read stopped with nothing to review (see Evidence); Documents set aside by the reviewer (withdrawn, duplicate or replaced); Values extracted (latest read, not counting suggestions); Values suggested by Sustentra's AI (not reviewed); Values accepted or corrected by a reviewer; Values rejected by a reviewer; Values marked as needing more evidence; Values not reviewed yet.
+- `evidence_register()` documents gain `halted` (same rule as `halted` on the documents list). The API responses are unchanged.
 ## A name that matches a facility no longer places a document whose address is elsewhere (4 Dec 2026)
 
 No route is new or renamed, no migration; response fields are additive. **A total moves only where it was wrong.**
