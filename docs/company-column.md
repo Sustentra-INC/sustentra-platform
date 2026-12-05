@@ -30,7 +30,7 @@ One calculation line is one facility, one fuel, one scope (our line key). Per li
 | 3 | `mass.<gas>` | mass per gas, before the share | t |
 | 3 | `co2e.<gas>` | mtCO₂e per gas, before the share | t CO2e |
 | Results | `sum_co2e` | the gases added, before the share | t CO2e |
-| Results | `share` | consolidated share | `%` (a cell holding 0.6 is read as 60 %) |
+| Results | `share` | consolidated share | as read: 0.6 is kept with unit `fraction`, compared as 60 % |
 | Results | `mass_share.<gas>` | mass per gas after the share | t |
 | Results | `total` | line total after the share | t CO2e |
 
@@ -105,7 +105,8 @@ same rule as the Results comparisons). Units must be the same; the only conversi
 Add-only, in the existing calculation-line decision store (`workpaper_items` kind `calc_line`, no migration):
 
 * a locate run writes one event per line (`target: "company"`, `id: "located"`), holding that line's suggestions
-  and what was not found, and one for the engagement-wide values under the line key `company-workbook`;
+  and what was not found, and one for the engagement-wide values under the line key `company-workbook`; a re-run
+  that finds the same writes nothing;
 * each reviewer action writes the next event of stream `company|<value id>|company`, in the review-field record
   shape (decision, history, earlier decisions for Revert).
 
@@ -120,14 +121,14 @@ POST /v1/engagements/{engagement_id}/company-workbook/locate
      {document_id}                                         s1_writer, open engagement
   -> {document_id, file_name, ai: "off"|"used"|"limit_reached"|"failed"|"not_needed", read_in_part: bool,
       lines: [{line_key, found: [value ids], not_found: [value ids], ambiguous: [value ids]}],
-      engagement: {found: [value ids], not_found: [value ids]}}
+      engagement: {found: [value ids], not_found: [value ids], ambiguous: [value ids]}}
 
 GET  /v1/engagements/{engagement_id}/company-workbook        s1_reader
   -> {document_id, located_at, lines: {line_key: [CompanyValue]}, engagement: [CompanyValue]}
 
 POST /v1/engagements/{engagement_id}/company-workbook/values/{value_id}
      {line_key?, action: accept|edit|reject|revert, value?, unit?, document_id?, sheet?, cell?, reason?}
-  -> {line_key, id, seq, suggestion, decision, history, value_history}
+  -> {line_key (null: engagement-wide), id, seq, suggestion, decision, history, value_history}
      (no line_key: an engagement-wide value; 422 when the cell check fails; 409 for a move the state forbids)
 
 GET  .../recalculation/lines/{line_key}/trace   gains  trace.company_values: [CompanyValue]
