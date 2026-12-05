@@ -5,6 +5,7 @@
 No route is new, no migration, no number changes. `GET /v1/engagements/{id}/calculation-lines/{line_key}/schedule` answered `404` for `stationary:general`, `mobile:general`, `purchased_energy:general` and the other categories' General keys (the keys the Evidence tree gives each category's `general` folder), so a reviewer could not open the documents filed there.
 
 - It now answers `200` with the same shape as any line's schedule: `rows`, `values`, `coverage`, `history` and the rest for the documents placed in that General folder, and empty lists for an empty one. `line` is `{key: "<category>:general", label: "General", level2: "general", anchor_kind: "company", ...}` with two additions on General only: `kind: "general"` and `feedsCalculation: false`. `calculated` is always `false`: documents in General feed no calculation until they are moved onto a line.
+- **For Debo: General coverage and decisions are informational.** `feedsCalculation: false` means nothing in a General folder is in any total, whatever its `coverage`, `rows[].accepted` or decisions say. Do not show General values, coverage or accepted rows as counted; a document counts only once it is moved onto a calculation line.
 - A key that is neither a line of the engagement nor a General key of a real category is still `404 This calculation line does not exist in this engagement.`
 - Contract: [verification.md](verification.md).
 
