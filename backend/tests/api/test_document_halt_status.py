@@ -154,6 +154,22 @@ def test_read_outcome_maps_every_status() -> None:
     assert [read_outcome(s, True) for s in ("completed", "failed", None)] == ["halted"] * 3
 
 
+def test_read_outcome_says_reading_for_a_queued_run_between_ai_read_passes() -> None:
+    from backend.app.services.halt_text import read_outcome
+
+    mid = {"state": "reading", "parts_done": 12, "parts_total": 40}
+    assert read_outcome("queued", False, None, mid) == "reading"
+    # a fresh queued run, or progress that is finished or stopped, stays queued
+    assert read_outcome("queued", False) == "queued" and read_outcome("queued", False, None, None) == "queued"
+    assert [read_outcome("queued", False, None, {"state": s}) for s in ("complete", "stopped")] == ["queued"] * 2
+    # every other status and a halted read are unchanged by saved progress
+    assert [read_outcome(s, False, None, mid) for s in ("completed", "failed", "in_progress", "waiting_on_chunks")] == [
+        "read", "failed", "reading", "reading"]
+    assert read_outcome("completed", True, None, mid) == "halted"
+    assert read_outcome("failed", True, "ocr_required", mid) == "halted"
+    assert read_outcome("failed", True, "file_missing", mid) == "failed"
+
+
 def test_a_type_with_no_field_list_says_no_values_can_be_read_yet(env: dict) -> None:
     read = env["read"]("odd-type-record.txt", BILL, "text/plain", target_service=FakeTargetService([]))
     assert read["run"]["status"] == "completed"

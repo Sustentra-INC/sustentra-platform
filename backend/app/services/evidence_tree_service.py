@@ -19,6 +19,7 @@ from backend.app.services import ai_facility
 from backend.app.services import calculation_lines as cl
 from backend.app.services import category_lock, data_quality_checks, evidence_cache, request_origin
 from backend.app.services.document_reads import DocumentReads, gc_paused
+from backend.app.services.ai_read_progress import summary as ai_read_summary
 from backend.app.services.halt_text import NOT_HALTED, document_halt, earlier_values, with_read_outcome
 from backend.app.services.engagement_recalculation_service import (
     EngagementRecalculationService,
@@ -201,6 +202,7 @@ class EvidenceTreeService:
         aside: list[DocState] = []
         superseded = superseded_ids(decisions)
         runs = self._latest_runs(engagement_id)
+        reading = self._reading_documents(engagement_id)
         # one bulk read of every document's results and decisions: the queries do not grow with the documents
         for read in DocumentReads(self._upload, self._pipeline, self._reviews, engagement_id, can_see):
             document, results = read.document, read.results
@@ -213,7 +215,7 @@ class EvidenceTreeService:
                                              with_history=True)
             state = DocState(document, document_id, canonical, _iso(latest.get("created_at")), records,
                              facility_suggestion=latest.get("facility_suggestion") or None,
-                             halt=self._halt(runs.get(document_id), document, latest))
+                             halt=self._halt(runs.get(document_id), document, latest, reading.get(document_id)))
             if reason is not None:
                 set_aside.append({"document_id": document_id, "file_name": document.get("file_name"),
                                   "reason": reason})
@@ -270,16 +272,36 @@ class EvidenceTreeService:
                       company=engagement.get("client_name"), aside=aside)
 
     @staticmethod
-    def _halt(run: dict[str, Any] | None, document: dict[str, Any], latest: dict[str, Any]) -> dict[str, Any]:
+    def _halt(run: dict[str, Any] | None, document: dict[str, Any], latest: dict[str, Any],
+              ai_read: dict[str, Any] | None = None) -> dict[str, Any]:
         """The row's halt fields. A halted read newer than the values the row still shows (a re-read that stopped
         leaves no new values) says ``values_from_earlier_read``."""
 
-        halt = with_read_outcome(document_halt(run, document.get("processing_status")), document.get("processing_status"))
+        halt = with_read_outcome(document_halt(run, document.get("processing_status")), document.get("processing_status"),
+                                 None, ai_read)
         newer = (isinstance(run, dict) and latest.get("pipeline_run_id") and run.get("pipeline_run_id")
                  and run["pipeline_run_id"] != latest["pipeline_run_id"])
         if halt["halted"] and newer and (latest.get("items") or []):
             return earlier_values(halt)
         return {**halt, "values_from_earlier_read": False}
+
+    def _reading_documents(self, engagement_id: str) -> dict[str, dict[str, Any]]:
+        """The AI read progress of each document whose latest run is queued again between reader passes (so
+        ``read_outcome`` says ``reading``), by document id. Never raises: a seam without a progress store, or one that
+        cannot be read, leaves every row as it was."""
+
+        store = getattr(self._pipeline, "progress_store", None)
+        if store is None:
+            return {}
+        try:
+            ids = [str(d.get("document_id")) for d in self._upload.list_documents(engagement_id)
+                   if d.get("processing_status") == "queued" and d.get("document_id")]
+            if not ids:
+                return {}
+            grouped = store.summaries_by_documents(ids)
+            return {i: view for i, states in grouped.items() if (view := ai_read_summary(states)) is not None}
+        except Exception:
+            return {}
 
     def _latest_runs(self, engagement_id: str) -> dict[str, dict[str, Any]]:
         """Each document's latest pipeline run (one read). A seam without it, or one that cannot be read, leaves every
