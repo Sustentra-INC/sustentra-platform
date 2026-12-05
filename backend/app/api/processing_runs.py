@@ -34,7 +34,7 @@ from backend.app.repositories.processing_run_repository import ProcessingRun
 from backend.app.services import document_audit
 from backend.app.services.document_processing_service import RunConflict, RunParams
 from backend.app.services.ai_read_progress import summary as ai_read_summary
-from backend.app.services.halt_text import NOT_HALTED, document_halt, is_halt_code, plain_halt
+from backend.app.services.halt_text import NOT_HALTED, document_halt, is_halt_code, plain_halt, with_read_outcome
 
 logger = logging.getLogger("sustentra.processing_runs")
 
@@ -78,7 +78,8 @@ def run_view(run: ProcessingRun, chunks: ChunkSummary | None = None,
         # API says the plain sentence for its code. Other failures already say a plain sentence.
         "error": plain_halt(run.error_code, run.error) if is_halt_code(run.error_code) else run.error,
         # A read that stopped with nothing to review still ends ``completed``: these say why (additive)
-        **(document_halt(pipeline_run) if run.status in ("completed", "failed") else NOT_HALTED),
+        **with_read_outcome(document_halt(pipeline_run) if run.status in ("completed", "failed") else NOT_HALTED,
+                            run.status),
     }
     if chunks is not None:
         view["chunks"] = {"total": chunks.total, "completed": chunks.completed, "failed": chunks.failed,

@@ -125,6 +125,13 @@
         "null"
       ]
     },
+    "read_outcome": {
+      "description": "Where the read ended, the same for every file kind: halted (the read stopped with nothing to review: a scan or photo needing OCR, an unrecognised type, a password; halted is true), read (completed), failed (a real failure: the reader broke, the file is gone), reading, queued or not_started. Unlike status, it does not depend on whether the file is a PDF or a photo: a scanned PDF needing OCR ends status completed and a photo with the same halt ends status failed, and both say halted.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "chunks": {
       "description": "Only for a PDF read in page chunks (waiting_on_chunks, then until the run ends): how many chunks there are, how many are done or failed, and the page ranges of the failed ones (a failed chunk leaves its pages unread).",
       "type": "object",

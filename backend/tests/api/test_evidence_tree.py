@@ -89,7 +89,7 @@ def test_a_reader_gets_the_tree(act_as, wired: FakeStore) -> None:
     row = stationary["level2s"][0]["lines"][0]["documents"][0]
     assert row["document_id"] == "G1" and row["file_name"] == "G1.pdf" and row["facility_id"] == "fac-kc01"
     assert set(row) == {"document_id", "file_name", "period_start", "period_end", "facility_id", "facility_name",
-                        "facility_note", "facility_basis", "facility_candidates", "facility_suggestion", "processing_status", "halted", "halt_code",
+                        "facility_note", "facility_basis", "facility_candidates", "facility_suggestion", "processing_status", "halted", "halt_code", "read_outcome",
                         "halt_reason", "values_from_earlier_read", "detected_type", "also_in", "values", "accepted", "flags",
                         "placement_from", "value_family", "reread", "valuesToAccept", "fromRequest",
                         "uploaded_by_client"}
@@ -194,6 +194,8 @@ def test_a_row_says_when_its_read_halted_and_a_normal_one_does_not(act_as, wired
         True, "no_extraction_targets", "No values could be read from this document type yet.")
     assert (rows["G1"]["halted"], rows["G1"]["halt_code"], rows["G1"]["halt_reason"]) == (False, None, None)
     assert [rows[k]["values_from_earlier_read"] for k in ("G1", "SCAN-PDF", "NOFIELDS")] == [False] * 3
+    assert [rows[k]["read_outcome"] for k in ("G1", "SCAN-PDF", "SCAN-PNG", "NOFIELDS")] == [
+        "read", "halted", "halted", "halted"]
 
 
 def test_a_halted_re_read_keeps_the_earlier_values_and_says_so(act_as, wired: FakeStore) -> None:
