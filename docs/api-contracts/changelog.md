@@ -1,5 +1,13 @@
 # Changelog
 
+## Sending a request needs someone to reach (4 Dec 2026)
+
+No route is new or renamed, no migration, no number changes. **Behaviour change on `POST /v1/engagements/{id}/requests/send` (for Debo).**
+
+- A send used to succeed (200, state `requested`) even when nobody could ever see it. It is now refused with `409 {"detail": {"code": "request_has_no_recipient", "ask_ids": [...], "message": "..."}}` when any request in the send (not yet sent) has no tagged client contact with portal access and no assignee who can still see the engagement. All or nothing: nothing is sent, numbered or audited.
+- The frontend should show `detail.message` and offer to tag a contact or assign a teammate (`PATCH .../requests/{ask_id}/people`). `ask_ids` names the requests with nobody. A contact who was never invited, was revoked or has not yet signed up does not count.
+- Contract: [requests.md](requests.md#post-apiv1engagementsengagement_idrequestssend--live-on-staging).
+
 ## BE-11g: Step 2 unit conversion is a per-line choice (Claire's seven, exactly)
 
 No route is new, no migration, and **no number changes**: with no decision every figure is what it was (a conversion's only valid option is the one the engine already applies). Additive on the stationary trace (`contracts/calculation_trace.schema.json`).

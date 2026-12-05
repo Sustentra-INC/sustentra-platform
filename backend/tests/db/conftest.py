@@ -199,8 +199,18 @@ def clear_login_throttle() -> None:
 
 
 @pytest.fixture(autouse=True)
-def reset_test_state(monkeypatch: pytest.MonkeyPatch) -> None:
+def reset_test_state(monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> None:
     clear_login_throttle()
+    if not getattr(request.module, "REAL_RECIPIENT_CHECK", False):
+        # Sending a request needs someone to reach (409 request_has_no_recipient). Most tests are about something else
+        # and send untagged requests, so they get "there is someone"; a module that tests the rule sets
+        # REAL_RECIPIENT_CHECK = True and gets the real check.
+        async def _someone(*_: Any, **__: Any) -> bool:
+            return True
+
+        from backend.app.services import request_notification_service as _notifications
+
+        monkeypatch.setattr(_notifications, "has_recipient", _someone)
     limiter.reset()
     monkeypatch.setenv("OTP_HMAC_SECRET", "test-only-otp-hmac-secret")
     monkeypatch.setenv("PUBLIC_BASE_URL", TEST_ORIGIN)
