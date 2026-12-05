@@ -2875,7 +2875,9 @@ class StationaryCombustionExtractor:
                 if not self._starts_new_meter(row, assigned, columns, records):
                     break
                 after_total = False
-                widened = not self._same_shape_as_read(assigned[columns["id"]].text.strip(), records)
+                # Flagged when no confirmed (unflagged) meter has this shape: G-10 after G-9, and G-11 after that G-10
+                widened = not self._same_shape_as_read(assigned[columns["id"]].text.strip(),
+                                                       [r for r in records if not r.id_length_differs])
             if (run_log and any(first == w or first.startswith(w + " ") for w in _CARRIED_ROW_PHRASES)
                     and not any(parse_date(c.text) for c in row.cells)):
                 continue
@@ -2921,7 +2923,9 @@ class StationaryCombustionExtractor:
                 # A row with fewer cells than the header, placed by order only, may have shifted: its quantity
                 # column is then not certain, so the whole header row judges it (as before).
                 quantity_header=None if self._shifted_row(row, header_cells) else header_text,
-                id_length_differs=widened,
+                id_length_differs=widened or (hint_cell is not None and any(
+                    r.id_length_differs and r.hint and self._meter_key(r.hint) == self._meter_key(hint_cell.text)
+                    for r in records)),  # the whole block of a flagged meter, not its first row only
             )
             widened = False
             for key in self.EXTRA_COLUMNS:
