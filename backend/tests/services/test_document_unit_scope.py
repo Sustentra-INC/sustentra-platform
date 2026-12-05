@@ -344,3 +344,120 @@ def test_a_note_unit_that_does_not_fit_gets_no_header_flag(targets: list[dict]) 
 def test_the_note_never_reaches_across_a_fuel_title(targets: list[dict]) -> None:
     _no_unit(_read([["Unit", "gal"], ["Propane tank"], ["Fuel", "Quantity"], ["Diesel", 100]], targets), 100)
     _no_unit(_read([["Units: gal"], ["Propane tank"], ["Fuel", "Quantity"], ["Diesel", 100]], targets), 100)
+
+
+# --- scope follow-ups: a unit line below one table, another table between, a hidden row ----------------------------------
+
+def _hidden(rows: list[list[Any]], hidden: list[list[int]]) -> dict[str, Any]:
+    book = _book(("S", rows))
+    book["hidden_rows"] = {"S": hidden}
+    return book
+
+
+@pytest.mark.parametrize("unit,next_fuel", [("lb", "Propane"), ("L", "Heating oil")])
+def test_a_unit_line_below_one_table_and_above_the_next_table_is_not_the_first_tables(
+        targets: list[dict], unit: str, next_fuel: str) -> None:
+    # Staging read the diesel 100 as 100 lb (or 100 L): the line sits right above the other table's header.
+    for gap in ([[]], []):  # one blank row between the record and the line, then none
+        found = _read([["Fuel", "Quantity"], ["Diesel", 100]] + gap
+                      + [["Unit", unit], ["Fuel", "Quantity"], [next_fuel, 500]], targets)
+        assert found[0][:2] == (100, None) and "unit_missing" in found[0][2]
+        assert not any(f.startswith("unit_from") for f in found[0][2])
+
+
+def test_a_three_column_table_is_cut_off_from_the_next_tables_unit_line_too(targets: list[dict]) -> None:
+    found = _read([["Fuel", "Quantity", "Cost"], ["Diesel", 100, 5], [], ["Unit", "lb"],
+                   ["Fuel", "Quantity", "Cost"], ["Propane", 500, 5]], targets)
+    assert found[0][:2] == (100, None) and "unit_missing" in found[0][2]
+
+
+def test_a_unit_line_below_the_table_and_above_nothing_else_still_applies(targets: list[dict]) -> None:
+    [(value, unit, flags, _)] = _read([["Fuel", "Quantity"], ["Diesel", 100], [], ["Unit", "gal"]], targets)
+    assert (value, unit) == (100, "gal") and _has("unit_from_document_line", flags)
+    [(value, unit, flags, _)] = _read(
+        [["Fuel", "Quantity"], ["Diesel", 100], ["Unit", "gal"], ["Note", "see appendix 2025"]], targets)
+    assert (value, unit) == (100, "gal") and _has("unit_from_document_line", flags)
+
+
+def test_another_tables_rows_between_the_unit_line_and_the_table_break_the_section(targets: list[dict]) -> None:
+    # No fuel is named in the Meter | Reading table, yet it is a table of its own: 100 L was staging's reading.
+    _no_unit(_read([["Unit", "L"], ["Meter", "Reading"], ["M-1", "2025-01-31"], ["Fuel", "Quantity"],
+                    ["Diesel", 100]], targets), 100)
+    _no_unit(_read([["Unit", "L"], ["Meter", "Reading"], ["M-1", "2025-01-31"], ["M-2", "2025-02-28"], [],
+                    ["Fuel", "Quantity"], ["Diesel", 100]], targets), 100)
+
+
+def test_a_header_with_no_rows_under_it_and_a_label_line_are_not_another_table(targets: list[dict]) -> None:
+    # a lone text line, or a "Label:" row, between the line and the table is no table: the unit is kept (and flagged)
+    [(value, unit, flags, _)] = _read([["Unit", "gal"], ["Site", "North Plant"], ["Region", "East"],
+                                       ["Fuel", "Quantity"], ["Diesel", 100]], targets)
+    assert (value, unit) == (100, "gal") and _has("unit_from_document_line", flags)
+    [(value, unit, flags, _)] = _read([["Unit", "gal"], ["Prepared by:", "Facilities"], ["Fuel", "Quantity"],
+                                       ["Diesel", 100]], targets)
+    assert (value, unit) == (100, "gal") and _has("unit_from_document_line", flags)
+
+
+@pytest.mark.parametrize("rows,hidden", [
+    ([["Fuel", "Quantity"], ["Diesel", 100], ["Unit", "gal"]], [[3, 3]]),  # a unit line below the table
+    ([["Unit", "gal"], [], ["Fuel", "Quantity"], ["Diesel", 100]], [[1, 1]]),  # a unit line above it
+])
+def test_a_unit_line_in_a_hidden_row_is_not_used(targets: list[dict], rows: list[list[Any]], hidden: list[list[int]]) -> None:
+    assert _read_book(_hidden(rows, hidden), targets)[0][:2] == (100, None)
+    assert _read_book(_hidden(rows, []), targets)[0][:2] == (100, "gal")  # the same sheet with the row shown
+
+
+def test_a_sheet_note_in_a_hidden_row_is_not_used_but_a_shown_one_is(targets: list[dict]) -> None:
+    rows = [["All quantities in gallons"], ["Fuel", "Quantity"], ["Diesel", 100]]
+    found = _read_book(_hidden(rows, [[1, 1]]), targets)
+    assert found[0][:2] == (100, None) and "unit_missing" in found[0][2]
+    assert _read_book(_hidden(rows, []), targets)[0][:2] == (100, "gal")
+    # a hidden note above a shown note: the shown one is the one the client saw
+    rows = [["Units: L"], ["Units: gal"], ["Fuel", "Quantity"], ["Diesel", 100]]
+    assert _read_book(_hidden(rows, [[1, 1]]), targets)[0][:2] == (100, "gal")
+
+
+def test_a_hidden_data_row_is_read_as_before(targets: list[dict]) -> None:
+    rows = [["Fuel", "Quantity (gal)"], ["Diesel", 100], ["Diesel", 50]]
+    shown = _read_book(_hidden(rows, []), targets)
+    hidden = _read_book(_hidden(rows, [[3, 3]]), targets)
+    assert [(v, u) for v, u, _, _ in hidden] == [(v, u) for v, u, _, _ in shown] == [(100, "gal"), (50, "gal")]
+
+
+def test_the_excel_parser_reports_hidden_rows_as_runs(tmp_path: Any) -> None:
+    import openpyxl
+
+    from backend.app.adapters.parsers.excel_parser import ExcelParser
+
+    book = openpyxl.Workbook()
+    sheet = book.active
+    sheet.title = "S"
+    for row in (["Unit", "gal"], ["a", 1], ["b", 2], ["c", 3], ["Fuel", "Quantity"], ["Diesel", 100]):
+        sheet.append(row)
+    for number in (1, 3, 4):
+        sheet.row_dimensions[number].hidden = True
+    book.create_sheet("Plain").append(["x", 1])
+    path = tmp_path / "hidden.xlsx"
+    book.save(path)
+    output = ExcelParser().parse(path, "DOC-1", "R")
+    assert output["hidden_rows"] == {"S": [[1, 1], [3, 4]]}
+    # an unhidden workbook adds nothing
+    book2 = openpyxl.Workbook()
+    book2.active.append(["x", 1])
+    book2.save(tmp_path / "plain.xlsx")
+    assert "hidden_rows" not in ExcelParser().parse(tmp_path / "plain.xlsx", "DOC-1", "R")
+
+
+def test_a_real_workbook_with_a_hidden_unit_row_reads_no_unit(tmp_path: Any, targets: list[dict]) -> None:
+    import openpyxl
+
+    from backend.app.adapters.parsers.excel_parser import ExcelParser
+
+    for hide, expected in ((True, None), (False, "gal")):
+        book = openpyxl.Workbook()
+        sheet = book.active
+        for row in (["Unit", "gal"], [], ["Fuel", "Quantity"], ["Diesel", 100]):
+            sheet.append(row)
+        sheet.row_dimensions[1].hidden = hide
+        path = tmp_path / f"u{hide}.xlsx"
+        book.save(path)
+        assert _read_book(ExcelParser().parse(path, "DOC-1", "R"), targets)[0][:2] == (100, expected)
