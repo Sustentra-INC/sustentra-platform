@@ -1,5 +1,15 @@
 # Changelog
 
+## Usage tables: a unit stated above a two-column table is read, and flagged (4 Dec 2026)
+
+No route is new or renamed, no migration. Additive to the stationary-fuel reader for `.xlsx`/`.xls` workbooks. Two-column tables ("A two-column usage table on a spreadsheet is read", below) and one site per sheet (the #452 line of work, 930b7f32, `test_workbook_every_sheet.py`) were already on staging; this adds real-`.xlsx` tests for them and one new reading. The two-column reader does not run on CSV, PDF or text.
+
+- A two-column table whose quantity header names no unit ("Fuel | Quantity") takes a unit stated in the **one or two rows directly above its header, on the same sheet**, with no blank row and no other table row between. Taken only for a plain statement: "All quantities in gallons", "Units: gal" (subject word, then "in" and the unit, nothing else). Not taken: a qualifier (except, unless, but, and, or, per, for, a comma, parentheses, a second "in"), a factor or rate ("Usage factors in mmbtu", "Values in MMBtu per gallon"), a note on another sheet or further up, two different stated units.
+- **Review flags**: every quantity and unit candidate whose unit came from such a note carries `unit_from_sheet_note`, so a person confirms it. A note unit that cannot be the fuel's (natural gas in gallons; diesel, propane or any liquid in therms or MMBtu) is not taken: the quantity is read with no unit and flagged `unit_missing` and `sheet_note_unit_not_fit`.
+- With no unit anywhere the value is read with no unit (`unit_missing`); a unit is never assumed. Not read as usage (each tested): `Fuel | kg CO2/gal`, `Account | Amount ($)`, a totals block. Hidden sheets are skipped; a Summary sheet repeating the sites is flagged `possible_double_count`.
+- **Totals, before -> after**: `Fuel | Quantity` with "All quantities in gallons" directly above, Diesel 100: 100 with no unit (`unit_missing`) -> 100 gal (`unit_from_sheet_note`). No other total moves; stationary, thermal, golden_s1 and whole-document tests pass unchanged.
+- Follow-up, not changed here: a unit named in a table *header* is not checked against the fuel (natural gas under a "(gal)" header reads as gal), and an existing "Unit | therms" row reads its unit with no review flag.
+
 ## BE-11c/BE-11m: the company column of the stationary panel (4 Dec 2026)
 
 Three new routes and one new trace field, all additive; no migration; **no number changes** (the recomputed side, every line, category and scope total are as they were: the company values never feed a calculation, and their rows are kept out of the recalculation and the decisions list). Design: `docs/company-column.md`; contract: [verification.md](verification.md#company-column-be-11c-be-11m).
@@ -28,7 +38,6 @@ No route is new, no migration. **One new validation flag, `meter_id_length_diffe
 - **Now read:** only the next number: the same letters and one digit run that is exactly the previous meter's number plus one, with no leading zero (G-9 -> G-10, MTR-99 -> MTR-100). Such a record carries the flag `meter_id_length_differs` (not informational: a person confirms it; default bulk accept skips it and it is included only when flagged values are explicitly included, like other review flags). Every record of that meter is flagged, and so is a following meter that only matches it by shape (G-9, G-10, G-11 flags G-10 and G-11).
 - **Duplicates:** the repeat check compares digit runs by value, so G-09 and G-0009 after G-9 are the same meter, not new ones.
 - **Still not read (same as before):** a different prefix (G-1 -> GM-22, also TAX-1, FEE-2, GS-2, ADJ-1, RIDER-3), a suffix (G-9A), a jump (G-12, G-2025, G-10 after G-1), a zero-padded run, a numeric-only id (a 10-digit account number), "Account 0012345678", an invoice number, a date, a Total row. A different prefix cannot be told from a fee, tax or rider code by shape alone; for the ids "Meter No" or "Meter #" headers, it stays unread.
-
 
 ## Ordinary fuel logs are typed with Sustentra's AI off (4 Dec 2026)
 
