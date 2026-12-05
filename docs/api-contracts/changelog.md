@@ -1,5 +1,13 @@
 # Changelog
 
+## fix/export-labels-and-edited-values: human type names and numeric edits in the workpaper (4 Dec 2026)
+
+No route is new or renamed, no migration, no calculation change: **every total is identical**. Workpaper (`GET /v1/engagements/{id}/export`) output only.
+
+- **Evidence sheet, "Document type":** the display name the API uses (`calculation_lines.type_name`, as `detected_type` on the Evidence tree), e.g. "Stationary fuel consumption record", not `CT-S1-FUELQTY`. An unread or unrecognised document still reads "Not identified". No raw `CT-` id remains in any sheet.
+- **Reviewed values sheet, "Reviewed value":** a reviewer's edited value of a numeric field is written as a number (it was text, `'49470'`). Only an exact plain decimal is converted (optional minus, no separators, no leading zeros, no exponent, at most 15 significant digits), so the number reads back as exactly what was typed and nothing is rounded. A field that reads as text (account number, name, date) and any value that does not qualify stays text.
+- **Proof:** a test builds the same engagement with the old and the new code and compares every cell of every sheet: only the document-type cells and the edited value differ, and the edited value differs only in cell type.
+
 ## BE-11g: Step 2 unit conversion is a per-line choice (Claire's seven, exactly)
 
 No route is new, no migration, and **no number changes**: with no decision every figure is what it was (a conversion's only valid option is the one the engine already applies). Additive on the stationary trace (`contracts/calculation_trace.schema.json`).

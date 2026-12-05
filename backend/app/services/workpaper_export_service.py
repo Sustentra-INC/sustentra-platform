@@ -20,6 +20,7 @@ import math
 import re
 from collections.abc import Callable, Mapping
 from datetime import UTC, date, datetime
+from decimal import Decimal
 from typing import Any
 
 from openpyxl import Workbook
@@ -28,7 +29,7 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
 from backend.app.services import methodology_review
-from backend.app.services.calculation_lines import CATEGORY_LABEL
+from backend.app.services.calculation_lines import CATEGORY_LABEL, type_name
 
 _HEADER_FILL = PatternFill("solid", fgColor="E8EAF4")
 _STATUS = {
@@ -175,6 +176,28 @@ def _pin_as_text(cell: Any) -> None:
     if isinstance(cell.value, str) and cell.value.startswith(_FORMULA_STARTS):
         cell.data_type = "s"
         cell.quotePrefix = True
+
+
+_PLAIN_NUMBER = re.compile(r"^-?(0|[1-9][0-9]*)(\.[0-9]+)?$")
+
+
+def _edited_number(reviewed: Any, extracted: Any) -> Any:
+    """A reviewer's edited value of a numeric field as a number. Edits arrive as text ("49470"), which a spreadsheet
+    cannot add up. Only text that is exactly a plain decimal number is converted (no sign other than a minus, no
+    thousands separator, no leading zeros, no exponent) and only when it is exactly what the number reads back as
+    (at most 15 significant digits, so nothing is rounded); an integer stays an integer. Text for a field that
+    reads as text (an account number, a name, a date), and anything else, stays text."""
+
+    if not isinstance(reviewed, str) or isinstance(extracted, bool) or not isinstance(extracted, (int, float)):
+        return reviewed
+    text = reviewed.strip()
+    if not _PLAIN_NUMBER.match(text):
+        return reviewed
+    if "." not in text:
+        return int(text) if len(text.lstrip("-")) <= 15 else reviewed
+    digits = text.lstrip("-").replace(".", "").lstrip("0")
+    value = float(text)
+    return value if len(digits) <= 15 and math.isfinite(value) and Decimal(repr(value)) == Decimal(text) else reviewed
 
 
 def _when(value: Any) -> str:
@@ -722,7 +745,7 @@ def build_workbook_with_fingerprint(
         book, "Evidence",
         ["File", "Document type", "Uploaded", "Uploaded by", "Values extracted"]
         + (["Suggested by Sustentra's AI"] if with_claude else []),
-        [[d.get("file_name"), d.get("canonical_type_id") or "Not identified", _when(d.get("uploaded_at")),
+        [[d.get("file_name"), type_name(d.get("canonical_type_id")) or "Not identified", _when(d.get("uploaded_at")),
           d.get("uploaded_by"), d.get("candidate_count")] + ([d.get("suggested_count") or 0] if with_claude else [])
          for d in documents],
         [48, 22, 20, 30, 16] + ([20] if with_claude else []),
@@ -732,7 +755,8 @@ def build_workbook_with_fingerprint(
         ["File", "Record", "Field", "Extracted", "Unit", "Decision", "Reviewed value", "Reviewed unit",
          "Reviewer", "Reviewed at", "Page", "Source text"],
         [[v.get("file_name"), v.get("record_index"), v.get("field"), v.get("extracted"), v.get("unit"),
-          v.get("decision"), v.get("reviewed_value"), v.get("reviewed_unit"), v.get("reviewer"),
+          v.get("decision"), _edited_number(v.get("reviewed_value"), v.get("extracted")), v.get("reviewed_unit"),
+          v.get("reviewer"),
           _when(v.get("reviewed_at")), v.get("page"), v.get("snippet")] for v in register.get("values") or []],
         [40, 8, 30, 18, 10, 14, 16, 12, 30, 20, 6, 60],
     )
