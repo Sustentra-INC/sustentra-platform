@@ -21,6 +21,7 @@ import re
 from collections.abc import Callable, Mapping
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from functools import lru_cache
 from typing import Any
 
 from openpyxl import Workbook
@@ -28,6 +29,7 @@ from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
+from backend.app.reference.vocabulary_loader import load_default_vocabulary_library
 from backend.app.services import methodology_review
 from backend.app.services.calculation_lines import CATEGORY_LABEL, type_name
 
@@ -176,6 +178,27 @@ def _pin_as_text(cell: Any) -> None:
     if isinstance(cell.value, str) and cell.value.startswith(_FORMULA_STARTS):
         cell.data_type = "s"
         cell.quotePrefix = True
+
+
+@lru_cache(maxsize=1)
+def _vocabulary_names() -> dict[str, str]:
+    try:
+        return {t.canonical_type_id: t.canonical_name for t in load_default_vocabulary_library().canonical_types}
+    except Exception:  # noqa: BLE001 - a workpaper is never refused for a missing name list
+        return {}
+
+
+def _type_label(type_id: Any) -> str:
+    """A document type as a person reads it: the name the API shows (``type_name``), else the Vocabulary Library's,
+    else "Other document type", never the id. No type: "Not identified"."""
+
+    if not type_id:
+        return "Not identified"
+    key = str(type_id)
+    named = type_name(key)
+    if named and named != key:
+        return named
+    return _vocabulary_names().get(key) or "Other document type"
 
 
 _PLAIN_NUMBER = re.compile(r"^-?(0|[1-9][0-9]*)(\.[0-9]+)?$")
@@ -745,7 +768,7 @@ def build_workbook_with_fingerprint(
         book, "Evidence",
         ["File", "Document type", "Uploaded", "Uploaded by", "Values extracted"]
         + (["Suggested by Sustentra's AI"] if with_claude else []),
-        [[d.get("file_name"), type_name(d.get("canonical_type_id")) or "Not identified", _when(d.get("uploaded_at")),
+        [[d.get("file_name"), _type_label(d.get("canonical_type_id")), _when(d.get("uploaded_at")),
           d.get("uploaded_by"), d.get("candidate_count")] + ([d.get("suggested_count") or 0] if with_claude else [])
          for d in documents],
         [48, 22, 20, 30, 16] + ([20] if with_claude else []),
@@ -755,7 +778,8 @@ def build_workbook_with_fingerprint(
         ["File", "Record", "Field", "Extracted", "Unit", "Decision", "Reviewed value", "Reviewed unit",
          "Reviewer", "Reviewed at", "Page", "Source text"],
         [[v.get("file_name"), v.get("record_index"), v.get("field"), v.get("extracted"), v.get("unit"),
-          v.get("decision"), _edited_number(v.get("reviewed_value"), v.get("extracted")), v.get("reviewed_unit"),
+          v.get("decision"), (_edited_number(v.get("reviewed_value"), v.get("extracted"))
+           if v.get("decision") == "edited" else v.get("reviewed_value")), v.get("reviewed_unit"),
           v.get("reviewer"),
           _when(v.get("reviewed_at")), v.get("page"), v.get("snippet")] for v in register.get("values") or []],
         [40, 8, 30, 18, 10, 14, 16, 12, 30, 20, 6, 60],

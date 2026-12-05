@@ -81,7 +81,7 @@ def test_anything_else_stays_text(text: str, extracted: Any) -> None:
 def test_every_number_in_the_export_is_the_same_apart_from_the_cell_type(monkeypatch: pytest.MonkeyPatch) -> None:
     new = _book(_store("1250.5"))
     monkeypatch.setattr(export, "_edited_number", lambda reviewed, extracted: reviewed)
-    monkeypatch.setattr(export, "type_name", lambda type_id: type_id)
+    monkeypatch.setattr(export, "_type_label", lambda type_id: type_id or "Not identified")
     old = _book(_store("1250.5"))
     assert new.sheetnames == old.sheetnames
     changed = 0
@@ -101,3 +101,27 @@ def test_every_number_in_the_export_is_the_same_apart_from_the_cell_type(monkeyp
     for name in ("Summary", "Data points", "Roll-up", "Working", "Sources"):
         keep = lambda book: [r for r in book[name].iter_rows(values_only=True) if r[0] != "Exported"]  # noqa: E731
         assert keep(new) == keep(old)
+
+
+def test_no_document_type_shows_its_id() -> None:
+    from backend.app.reference.vocabulary_loader import load_default_vocabulary_library
+
+    types = [t.canonical_type_id for t in load_default_vocabulary_library().canonical_types]
+    assert len(types) == 37
+    for type_id in types:
+        label = export._type_label(type_id)
+        assert label and "CT-" not in label and label != "Other document type", type_id
+    assert export._type_label("CT-S2-EAC") == "Energy Attribute Certificate"
+    assert export._type_label("CT-S1-FUELQTY") == "Stationary fuel consumption record"  # the API's name wins
+    assert export._type_label("CT-NOT-A-TYPE") == "Other document type"
+    assert export._type_label(None) == "Not identified"
+
+
+def test_only_an_edit_is_converted() -> None:
+    store = _store("1250.5")
+    for review in store.reviews["GAS-A"]:  # an accepted value whose reviewed value is text stays as it is
+        if review["field_name"] == "activity_unit":
+            review["reviewed_value"] = "12"
+    book = _book(store)
+    unit = [r for r in _rows(book, "Reviewed values") if r[2] and "unit" in str(r[2]).lower() and r[5] == "accepted"]
+    assert all(not isinstance(r[6], (int, float)) or isinstance(r[3], (int, float)) for r in unit)
