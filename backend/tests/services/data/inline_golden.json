@@ -1,6 +1,267 @@
 {
  "PDF-BLR-001.pdf": {
-  "items": [],
+  "items": [
+   {
+    "candidate_id": "candidate::EV-PDF-BLR-001.pdf::DOC-PDF-BLR-001.pdf::activity_quantity",
+    "confidence": 0.88,
+    "display_label": "Activity quantity",
+    "document_id": "DOC-PDF-BLR-001.pdf",
+    "evidence_id": "EV-PDF-BLR-001.pdf",
+    "field_name": "activity_quantity",
+    "normalized_value": 490,
+    "raw_value": "490",
+    "record_index": null,
+    "record_key": null,
+    "source_reference": {
+     "bounding_box": {
+      "height": 0.013879,
+      "width": 0.021804,
+      "x": 0.511987,
+      "y": 0.234091
+     },
+     "cell_or_range": null,
+     "document_id": "DOC-PDF-BLR-001.pdf",
+     "page_number": 1,
+     "parser_block_ids": [
+      "pymupdf-p1-b9"
+     ],
+     "sheet_name": null,
+     "source_reference_id": "SRC-pymupdf-p1-9",
+     "text_snippet": "Fuel Type Quantity Unit | Solid Biomass Residue 490 short tons"
+    },
+    "unit": "short_ton",
+    "validation_flags": []
+   },
+   {
+    "candidate_id": "candidate::EV-PDF-BLR-001.pdf::DOC-PDF-BLR-001.pdf::activity_unit",
+    "confidence": 0.88,
+    "display_label": "Activity unit",
+    "document_id": "DOC-PDF-BLR-001.pdf",
+    "evidence_id": "EV-PDF-BLR-001.pdf",
+    "field_name": "activity_unit",
+    "normalized_value": "short_ton",
+    "raw_value": "short_ton",
+    "record_index": null,
+    "record_key": null,
+    "source_reference": {
+     "bounding_box": {
+      "height": 0.013879,
+      "width": 0.057399,
+      "x": 0.584614,
+      "y": 0.234091
+     },
+     "cell_or_range": null,
+     "document_id": "DOC-PDF-BLR-001.pdf",
+     "page_number": 1,
+     "parser_block_ids": [
+      "pymupdf-p1-b10"
+     ],
+     "sheet_name": null,
+     "source_reference_id": "SRC-pymupdf-p1-10",
+     "text_snippet": "short tons"
+    },
+    "unit": null,
+    "validation_flags": []
+   },
+   {
+    "candidate_id": "candidate::EV-PDF-BLR-001.pdf::DOC-PDF-BLR-001.pdf::facility_name",
+    "confidence": 0.92,
+    "display_label": "Facility name",
+    "document_id": "DOC-PDF-BLR-001.pdf",
+    "evidence_id": "EV-PDF-BLR-001.pdf",
+    "field_name": "facility_name",
+    "normalized_value": "Anheuser-Busch Baldwinsville Brewery",
+    "raw_value": "Anheuser-Busch Baldwinsville Brewery",
+    "record_index": null,
+    "record_key": null,
+    "source_reference": {
+     "bounding_box": {
+      "height": 0.017348,
+      "width": 0.343219,
+      "x": 0.083333,
+      "y": 0.14678
+     },
+     "cell_or_range": null,
+     "document_id": "DOC-PDF-BLR-001.pdf",
+     "page_number": 1,
+     "parser_block_ids": [
+      "pymupdf-p1-b3"
+     ],
+     "sheet_name": null,
+     "source_reference_id": "SRC-pymupdf-p1-3",
+     "text_snippet": "Facility: Anheuser-Busch Baldwinsville Brewery"
+    },
+    "unit": null,
+    "validation_flags": []
+   },
+   {
+    "candidate_id": "candidate::EV-PDF-BLR-001.pdf::DOC-PDF-BLR-001.pdf::fuel_type",
+    "confidence": 0.8,
+    "display_label": "Fuel type",
+    "document_id": "DOC-PDF-BLR-001.pdf",
+    "evidence_id": "EV-PDF-BLR-001.pdf",
+    "field_name": "fuel_type",
+    "normalized_value": "biomass",
+    "raw_value": "Solid Biomass Residue",
+    "record_index": null,
+    "record_key": null,
+    "source_reference": {
+     "bounding_box": {
+      "height": 0.013879,
+      "width": 0.134392,
+      "x": 0.357987,
+      "y": 0.234091
+     },
+     "cell_or_range": null,
+     "document_id": "DOC-PDF-BLR-001.pdf",
+     "page_number": 1,
+     "parser_block_ids": [
+      "pymupdf-p1-b8",
+      "pymupdf-p1-b5"
+     ],
+     "sheet_name": null,
+     "source_reference_id": "SRC-pymupdf-p1-8",
+     "text_snippet": "Fuel Type Solid Biomass Residue"
+    },
+    "unit": null,
+    "validation_flags": []
+   },
+   {
+    "candidate_id": "candidate::EV-PDF-BLR-001.pdf::DOC-PDF-BLR-001.pdf::service_period_end",
+    "confidence": 0.2,
+    "display_label": "Service period end",
+    "document_id": "DOC-PDF-BLR-001.pdf",
+    "evidence_id": "EV-PDF-BLR-001.pdf",
+    "field_name": "service_period_end",
+    "normalized_value": null,
+    "raw_value": null,
+    "record_index": null,
+    "record_key": null,
+    "source_reference": {
+     "bounding_box": null,
+     "cell_or_range": null,
+     "document_id": "DOC-PDF-BLR-001.pdf",
+     "page_number": null,
+     "parser_block_ids": [],
+     "sheet_name": null,
+     "source_reference_id": "missing::DOC-PDF-BLR-001.pdf::service_period_end",
+     "text_snippet": null
+    },
+    "unit": null,
+    "validation_flags": [
+     "field_not_found"
+    ]
+   },
+   {
+    "candidate_id": "candidate::EV-PDF-BLR-001.pdf::DOC-PDF-BLR-001.pdf::service_period_start",
+    "confidence": 0.2,
+    "display_label": "Service period start",
+    "document_id": "DOC-PDF-BLR-001.pdf",
+    "evidence_id": "EV-PDF-BLR-001.pdf",
+    "field_name": "service_period_start",
+    "normalized_value": null,
+    "raw_value": null,
+    "record_index": null,
+    "record_key": null,
+    "source_reference": {
+     "bounding_box": null,
+     "cell_or_range": null,
+     "document_id": "DOC-PDF-BLR-001.pdf",
+     "page_number": null,
+     "parser_block_ids": [],
+     "sheet_name": null,
+     "source_reference_id": "missing::DOC-PDF-BLR-001.pdf::service_period_start",
+     "text_snippet": null
+    },
+    "unit": null,
+    "validation_flags": [
+     "field_not_found"
+    ]
+   },
+   {
+    "candidate_id": "candidate::EV-PDF-BLR-001.pdf::DOC-PDF-BLR-001.pdf::service_address",
+    "confidence": 0.2,
+    "display_label": "Service or account address",
+    "document_id": "DOC-PDF-BLR-001.pdf",
+    "empty_reason": "not_read",
+    "evidence_id": "EV-PDF-BLR-001.pdf",
+    "field_name": "service_address",
+    "normalized_value": null,
+    "raw_value": null,
+    "record_index": null,
+    "record_key": null,
+    "source_reference": {
+     "bounding_box": null,
+     "cell_or_range": null,
+     "document_id": "DOC-PDF-BLR-001.pdf",
+     "page_number": null,
+     "parser_block_ids": [],
+     "sheet_name": null,
+     "source_reference_id": "missing::DOC-PDF-BLR-001.pdf::service_address",
+     "text_snippet": null
+    },
+    "unit": null,
+    "validation_flags": [
+     "field_not_found"
+    ]
+   },
+   {
+    "candidate_id": "candidate::EV-PDF-BLR-001.pdf::DOC-PDF-BLR-001.pdf::supplier_name",
+    "confidence": 0.75,
+    "display_label": "Supplier or utility name",
+    "document_id": "DOC-PDF-BLR-001.pdf",
+    "evidence_id": "EV-PDF-BLR-001.pdf",
+    "field_name": "supplier_name",
+    "normalized_value": "BLR-003 Monthly Fuel Consumption Record",
+    "raw_value": "BLR-003 Monthly Fuel Consumption Record",
+    "record_index": null,
+    "record_key": null,
+    "source_reference": {
+     "bounding_box": {
+      "height": 0.031295,
+      "width": 0.616059,
+      "x": 0.191971,
+      "y": 0.062803
+     },
+     "cell_or_range": null,
+     "document_id": "DOC-PDF-BLR-001.pdf",
+     "page_number": 1,
+     "parser_block_ids": [
+      "pymupdf-p1-b1"
+     ],
+     "sheet_name": null,
+     "source_reference_id": "SRC-pymupdf-p1-1",
+     "text_snippet": "BLR-003 Monthly Fuel Consumption Record"
+    },
+    "unit": null,
+    "validation_flags": []
+   },
+   {
+    "candidate_id": "candidate::EV-PDF-BLR-001.pdf::DOC-PDF-BLR-001.pdf::account_number",
+    "confidence": 0.2,
+    "display_label": "Account number",
+    "document_id": "DOC-PDF-BLR-001.pdf",
+    "empty_reason": "not_printed",
+    "evidence_id": "EV-PDF-BLR-001.pdf",
+    "field_name": "account_number",
+    "normalized_value": null,
+    "raw_value": null,
+    "record_index": null,
+    "record_key": null,
+    "source_reference": {
+     "bounding_box": null,
+     "cell_or_range": null,
+     "document_id": "DOC-PDF-BLR-001.pdf",
+     "page_number": null,
+     "parser_block_ids": [],
+     "sheet_name": null,
+     "source_reference_id": "missing::DOC-PDF-BLR-001.pdf::account_number",
+     "text_snippet": null
+    },
+    "unit": null,
+    "validation_flags": []
+   }
+  ],
   "parser_output": {
    "document_id": "DOC-PDF-BLR-001.pdf",
    "key_value_pairs": [],
@@ -338,37 +599,31 @@
     "candidate_output_path": null,
     "parser_output_path": null
    },
-   "candidate_count": 0,
-   "canonical_type_id": null,
-   "canonical_type_source": "none",
-   "classification_status": "low_confidence",
+   "candidate_count": 9,
+   "canonical_type_id": "CT-S1-FUELQTY",
+   "canonical_type_source": "classifier",
+   "classification_status": "classified",
    "document_id": "DOC-PDF-BLR-001.pdf",
    "engagement_id": "ENG-GOLDEN",
    "errors": [],
    "evidence_id": "EV-PDF-BLR-001.pdf",
-   "found_candidate_count": 0,
-   "halt_reason": {
-    "code": "unsupported_document",
-    "message": "Unsupported document type: the closest match was CT-S2-ELEC with confidence 0.50, below the 0.55 needed to extract automatically. Set the document type manually if it is a supported type. It names a fuel but nothing says whether it was burned in vehicles or on site."
-   },
+   "found_candidate_count": 5,
+   "halt_reason": null,
    "input_file_name": "PDF-BLR-001.pdf",
-   "low_confidence_candidate_count": 0,
-   "missing_candidate_count": 0,
+   "low_confidence_candidate_count": 4,
+   "missing_candidate_count": 4,
    "org_id": null,
    "parser_status": "parsed",
    "processing_run_id": "RUN-PDF-BLR-001.pdf",
    "stage_statuses": {
-    "candidate_generation": "skipped",
+    "candidate_generation": "completed",
     "classify": "completed",
     "parse": "completed",
-    "target_plan": "skipped"
+    "target_plan": "completed"
    },
-   "status": "partial",
-   "target_count": 0,
-   "warnings": [
-    "No confident canonical_type_id available; target planning and candidate generation were skipped.",
-    "Unsupported document type: the closest match was CT-S2-ELEC with confidence 0.50, below the 0.55 needed to extract automatically. Set the document type manually if it is a supported type. It names a fuel but nothing says whether it was burned in vehicles or on site."
-   ]
+   "status": "completed",
+   "target_count": 9,
+   "warnings": []
   }
  },
  "PDF-NG-001.pdf": {
