@@ -21,7 +21,10 @@ from backend.tests.services.test_facility_identifiers import _recalc
 SHARED = json.loads((Path(__file__).parent.parent / "fixtures" / "facility_placement_cases.json").read_text("utf-8"))
 DEFAULT_COMPANY: str = SHARED["company"]
 FACILITIES: list[dict[str, Any]] = SHARED["facilities"]
-CASES: list[dict[str, Any]] = SHARED["cases"]
+# backend-only cases (the address-conflict rule): they join the shared file once the frontend twin follows it
+BACKEND_ONLY = json.loads(
+    (Path(__file__).parent.parent / "fixtures" / "facility_placement_cases_backend.json").read_text("utf-8"))
+CASES: list[dict[str, Any]] = SHARED["cases"] + BACKEND_ONLY["cases"]
 FIXED = {
     "gas": ("CT-S1-FUELQTY", {"fuel_type": ("natural_gas", None), "activity_quantity": (1000, "MMBtu"),
                               "activity_unit": ("MMBtu", None), "service_period_start": ("2025-01-01", None),
