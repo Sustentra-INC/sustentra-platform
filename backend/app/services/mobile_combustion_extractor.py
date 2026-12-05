@@ -377,6 +377,7 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
 
     CANONICAL_TYPE_ID = CANONICAL_TYPE_ID
     RUN_LOG_WITHOUT_FUEL = False  # a run log with no fuel named is stationary fuel use only
+    CHECKS_UNIT_FIT = False  # the fuel-and-unit fit rule is the combusted fuels' alone
     # A fleet card statement is read as the issuer's (19 Nov ruling): the party that bills the client is the issuer
     # on the letterhead, so it is the supplier and the account printed in the header is the account. The station of
     # each transaction (and its city) is where the fuel was dispensed, and each masked card is its own field; both
@@ -492,7 +493,7 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
         record_list: list[UsageRecord | None] = list(records) if records else [None]
         multi = len(record_list) > 1
         for index, record in enumerate(record_list, start=1):
-            values = self._record_values(record, (doc_date, doc_date), doc_fuel, unit_hint)
+            values = self._record_values(record, (doc_date, doc_date), doc_fuel, unit_hint, rows)
             fuel_loc = record.fuel if record and record.fuel else doc_fuel
             normalized_fuel = normalize_mobile_fuel(fuel_loc.raw)
             record_index = index if multi else None

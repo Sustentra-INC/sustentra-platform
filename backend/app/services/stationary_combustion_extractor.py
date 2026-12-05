@@ -54,6 +54,9 @@ KNOWN_FIELDS = RECORD_FIELDS + DOCUMENT_FIELDS
 NOT_PRINTED = "not_printed"
 NOT_READ = "not_read"
 DIFFERS_FROM_HEADER = "differs_from_header"
+UNIT_FROM_DOCUMENT_LINE = "unit_from_document_line"  # the unit is a line of the sheet or page, not the table's own: not informational
+DOCUMENT_UNIT_NOT_FIT = "document_unit_not_fit"  # that line's unit cannot be this fuel's: no unit is taken
+HEADER_UNIT_NOT_FIT = "header_unit_not_fit"  # the table's own unit cannot be this fuel's: kept as printed, a person checks
 METER_ID_LENGTH_DIFFERS = "meter_id_length_differs"  # a meter read after a Total only as the next number (G-9 -> G-10)
 POSSIBLE_DOUBLE_COUNT = "possible_double_count"  # not informational: bulk accept skips it
 FACILITY_FROM_TAB_NAME = "facility_from_tab_name"  # weak: the sheet's tab name, nothing printed on the sheet
@@ -545,7 +548,7 @@ class Row:
     page: int | None
     index: int = 0
     sheet: str | None = None  # the worksheet a spreadsheet row is on (None for every other source)
-    sheet_row: int | None = None  # its row number on that sheet (blank rows have no Row, so a gap shows)
+    sheet_row: int | None = None  # its row number on that sheet (a blank row is a gap between two numbers)
 
     @property
     def text(self) -> str:
@@ -585,6 +588,8 @@ class UsageRecord:
     total_check: str | None = None  # a statement of account whose total differs from its invoices': kept, and flagged
     unit_note: str | None = None  # the unit came from a note on the sheet: "applied", or "not_fit" when it cannot fit the fuel
     id_length_differs: bool = False  # its id is the previous meter's number plus one in more digits: flagged for review
+    doc_unit: str | None = None  # its unit came from a unit line of the sheet or page: "applied", or "not_fit" (none taken)
+    header_unit_not_fit: bool = False  # its own unit (column header or cell) cannot be this fuel's: flagged, not changed
     double_count: str | None = None  # a sheet's line that another sheet may repeat: kept, flagged possible_double_count
 
 
@@ -991,6 +996,9 @@ class StationaryCombustionExtractor:
     # A run log that names no fuel still reads as stationary fuel use (fuel left for the reviewer). Only this
     # type takes it: the other fuel and utility types keep their own content checks.
     RUN_LOG_WITHOUT_FUEL: bool = True
+    # Whether a unit that cannot be the fuel's (therms on diesel, gallons on natural gas) is flagged / refused. Only the
+    # combusted fuels of this extractor have that rule; electricity, thermal energy, mobile fuel and refrigerant do not.
+    CHECKS_UNIT_FIT: bool = True
 
     def handles(self, targets: Sequence[dict]) -> bool:
         return bool(targets) and all(t.get("canonical_type_id") == self.CANONICAL_TYPE_ID for t in targets)
@@ -1633,7 +1641,8 @@ class StationaryCombustionExtractor:
         reasons: dict[str, str | None] = {}
         multi = len(record_list) > 1 if multi is None else multi
         for index, record in enumerate(record_list, start=first_index):
-            record_values = self._record_values(record, self._record_period(rows, record, period), doc_fuel, unit_hint)
+            record_values = self._record_values(record, self._record_period(rows, record, period), doc_fuel, unit_hint,
+                                                rows)
             record_index = index if multi else None
             record_key = self._record_key(index, record, record_values) if multi else None
             record_candidates: list[dict] = []
@@ -1765,10 +1774,13 @@ class StationaryCombustionExtractor:
             else:
                 numbered = list(enumerate((" ".join(p.split()) for p in _LINE_PARTS_RE.split(cell.text)), start=1))
             parts = [(i, p) for i, p in numbered if p]
+            csv_row = re.search(r"-r(\d+)-b\d+$", str(cell.block_id or "")) \
+                if str(cell.block_id or "").startswith(_CSV_BLOCK_PREFIX) else None
             rows.append(Row(
                 cells=[Cell(p, cell.page, None, cell.block_id, cell.source_reference_id, cell.confidence, cell.order,
                             part=i) for i, p in parts] or [cell],
                 page=cell.page,
+                sheet_row=int(csv_row.group(1)) if csv_row else None,
             ))
         for (sheet_name, row_number), sheet_cells in sheet_rows.items():
             sheet_cells.sort(key=lambda c: c.column or 0)
@@ -2996,24 +3008,15 @@ class StationaryCombustionExtractor:
                 return None  # another table's row sits between the note and this header
             if text is None and self._find_unit(row.text):
                 return None  # a line naming another unit between a further note and the header: not clear
+            if text is None and self._fuel(row.text) is not None:
+                return None  # a title naming a fuel between the note and the header: a new section starts there
+            if text is not None and not self._starts_within(row, header_row):
+                return None  # a note beside the table, outside its columns, is not this table's
             if text is not None and not self._NOTE_QUALIFIER.search(_norm(text)):
                 unit = self._canonical_unit(text)
                 if unit is not None and fuel_units.dimension_of(unit) is not None:
                     found[unit] = (text, cell, row)  # type: ignore[assignment]
         return next(iter(found.values())) if len(found) == 1 else None  # two different units: none
-
-    @staticmethod
-    def _unit_fits_fuel(unit_text: str, fuel: str | None) -> bool:
-        """Whether a unit stated by a note can be the unit of this fuel's quantity: gas is read in volume or energy
-        units, any other fuel in liquid-volume or mass units. An unknown fuel is not refused."""
-
-        unit = fuel_units.canonical_unit(unit_text)
-        if unit is None or fuel is None:
-            return True
-        dimension = fuel_units.dimension_of(unit)
-        if fuel == "natural_gas":
-            return dimension in (fuel_units.ENERGY, fuel_units.GAS_VOLUME)
-        return dimension not in (fuel_units.ENERGY, fuel_units.GAS_VOLUME)
 
     _METER_TOKEN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9#_/.\-]*$")
 
@@ -3592,11 +3595,116 @@ class StationaryCombustionExtractor:
                                      accept=lambda v: self._canonical_unit(v) is not None)
         return located
 
+    @staticmethod
+    def _unit_fits_fuel(unit_text: str, fuel: str | None) -> bool:
+        """Whether a unit can be the unit of this fuel's quantity: natural gas is read in energy or gas-volume units,
+        any other fuel in liquid-volume or mass units. An unknown fuel or unit is not refused."""
+
+        unit = fuel_units.canonical_unit(unit_text)
+        if unit is None or fuel is None:
+            return True
+        dimension = fuel_units.dimension_of(unit)
+        if fuel in ("natural_gas", "biogas"):  # biogas, landfill gas and renewable natural gas are gases too
+            return dimension in (fuel_units.ENERGY, fuel_units.GAS_VOLUME)
+        return dimension not in (fuel_units.ENERGY, fuel_units.GAS_VOLUME)
+
+    _NUMERIC_CELL = re.compile(r"^[\s$(+\-]*\d[\d,]*(?:\.\d+)?\s*%?\)?\s*$")
+    MAX_SPACER_ROWS = 2  # blank rows allowed between a unit line and its table (an export's header block, then a gap)
+
+    def _is_numeric_cell(self, text: str) -> bool:
+        return bool(self._NUMERIC_CELL.match(text))
+
+    def _table_header_row(self, row: Row, rows: Sequence[Row]) -> Row:
+        """The header row of the table a quantity row belongs to: the nearest row above (or the row itself) with
+        no number in it and a quantity-like heading. The row itself when there is none (a label and its value)."""
+
+        for candidate in reversed([r for r in rows if r.sheet == row.sheet and r.page == row.page
+                                   and r.index <= row.index]):
+            if (len(candidate.cells) >= 2 and not any(self._is_numeric_cell(c.text) for c in candidate.cells)
+                    and any(self._quantity_header_score(_norm(c.text)) > 0 for c in candidate.cells)):
+                return candidate
+        return row
+
+    def _breaks_section(self, row: Row, fuel: str | None, *, above_table: bool) -> bool:
+        """Whether this row, between a unit line and its table, starts something else: a title row (one text cell)
+        that names any fuel (the record's own too), a line naming a different fuel, another table's header row,
+        or (above the table only) a data row that names a fuel."""
+
+        named = self._fuel(row.text)
+        numeric = any(self._is_numeric_cell(c.text) for c in row.cells)
+        if len(row.cells) == 1:
+            return named is not None
+        if named is not None and ((named[0] != fuel and not numeric) or (numeric and above_table)):
+            return True
+        return not numeric and any(self._quantity_header_score(_norm(c.text)) > 0 for c in row.cells)
+
+    def _starts_within(self, row: Row, header_row: Row) -> bool:
+        """Whether a line starts in one of the header row's columns (unknown columns are not refused)."""
+
+        first = self._column_of(row.cells[0]) if row.cells else None
+        columns = [c for cell in header_row.cells if (c := self._column_of(cell)) is not None]
+        return first is None or not columns or min(columns) <= first <= max(columns)
+
+    @staticmethod
+    def _column_of(cell: Cell) -> int | None:
+        return cell.column if cell.column is not None else cell.part
+
+    def _table_columns(self, header: Row, record: UsageRecord) -> list[int]:
+        """The columns of the table's header row that the quantity column is part of: the run of columns around it
+        with no empty column between (a second table, or a note, beside it is not part of this one)."""
+
+        columns = sorted({c for cell in header.cells if (c := self._column_of(cell)) is not None})
+        quantity = next((c for cell in record.quantity.cells if (c := self._column_of(cell)) is not None), None)
+        if quantity is None or quantity not in columns:
+            return columns
+        group: list[int] = []
+        for column in columns:
+            if group and column - group[-1] > 1:
+                if quantity in group:
+                    break
+                group = []
+            group.append(column)
+        return group
+
+    def _document_unit_applies(self, unit: Located, record: UsageRecord, rows: Sequence[Row] | None,
+                               fuel: str | None) -> bool:
+        """Whether a unit line of the document ("Unit | therms", "Units: gal") speaks for this record's table.
+
+        It does only on the same sheet and the same page; starting inside the table's columns; with at most two
+        blank rows between it and the table's header row; and with nothing between them that starts another
+        section (see ``_breaks_section``). Below or inside the table, the same holds up to the record's row.
+        When it cannot be told (a row with no place, rows that were not given), the line does not apply: a missing
+        unit is always acceptable, a wrong one is not."""
+
+        unit_row, row = unit.row, record.quantity.row
+        if unit_row is None or row is None or rows is None:
+            return False
+        if unit_row.sheet != row.sheet or unit_row.page != row.page:
+            return False
+        header = self._table_header_row(row, rows)
+        # the unit line must start within the table's own columns
+        table_columns = self._table_columns(header, record)
+        label = unit.label_cell or (unit.cells[0] if unit.cells else None)
+        label_column = self._column_of(label) if label is not None else None
+        if table_columns and label_column is not None and not min(table_columns) <= label_column <= max(table_columns):
+            return False
+        above = unit_row.index < header.index
+        if unit_row is row or unit_row is header:
+            return True
+        far = header if above else row
+        low, high = sorted((unit_row.index, far.index))
+        between = [r for r in rows if low < r.index < high and r.sheet == row.sheet and r.page == row.page]
+        if unit_row.sheet_row is not None and far.sheet_row is not None:
+            if abs(unit_row.sheet_row - far.sheet_row) - 1 - len(between) > self.MAX_SPACER_ROWS:
+                return False
+        return not any(self._breaks_section(r, fuel, above_table=above) for r in between)
+
     # =================================================================================
     # Record assembly
     # =================================================================================
     def _record_values(self, record: UsageRecord | None, period: tuple[Located | None, Located | None],
-                       doc_fuel: Located, unit_hint: Located | None) -> dict[str, Any]:
+                       doc_fuel: Located, unit_hint: Located | None,
+                       rows: Sequence[Row] | None = None) -> dict[str, Any]:
         values: dict[str, Any] = {"record": record}
         start_loc = record.start if record and record.start else period[0]
         end_loc = record.end if record and record.end else period[1]
@@ -3613,6 +3721,20 @@ class StationaryCombustionExtractor:
         if record is None:
             return values
         number = parse_number(record.quantity.raw)
+        fuel = detected[0] if detected else None
+        if unit_hint is not None and not record.unit_raw:
+            # A unit line of the document: only for a table of its own sheet and section, and only when it can be
+            # this fuel's unit. Otherwise no unit is taken (unit_missing).
+            if not self._document_unit_applies(unit_hint, record, rows, fuel):
+                unit_hint = None
+            elif self.CHECKS_UNIT_FIT and not self._unit_fits_fuel(unit_hint.raw, fuel):
+                record.doc_unit = "not_fit"
+                unit_hint = None
+            else:
+                record.doc_unit = "applied"
+        elif record.unit_raw and not record.unit_note and self.CHECKS_UNIT_FIT and not self._unit_fits_fuel(record.unit_raw, fuel):
+            record.header_unit_not_fit = True
+        values["unit_hint"] = unit_hint  # the document line that was kept (None when out of scope or unfit)
         unit_text = record.unit_raw or (unit_hint.raw if unit_hint else None)
         unit_loc = record.unit_located or (unit_hint if unit_hint and not record.unit_raw else None)
         if unit_loc is None and record.unit_raw:
@@ -3675,6 +3797,21 @@ class StationaryCombustionExtractor:
     # =================================================================================
     def _record_candidate(self, target: dict, values: dict[str, Any], document_id: str, evidence_id: str,
                           record_key: str | None, record_index: int | None, parser_output: dict) -> dict:
+        candidate = self._record_candidate_core(target, values, document_id, evidence_id, record_key, record_index,
+                                                parser_output)
+        record = values.get("record")
+        if record is not None and candidate.get("field_name") in ("activity_quantity", "activity_unit"):
+            # where the unit came from, when it is not the table's own or is not this fuel's: none of these is
+            # informational, so bulk accept leaves the line to a person
+            flag = (UNIT_FROM_DOCUMENT_LINE if record.doc_unit == "applied"
+                    else DOCUMENT_UNIT_NOT_FIT if record.doc_unit == "not_fit"
+                    else HEADER_UNIT_NOT_FIT if record.header_unit_not_fit else None)
+            if flag is not None and flag not in candidate["validation_flags"]:
+                candidate["validation_flags"] = [*candidate["validation_flags"], flag]
+        return candidate
+
+    def _record_candidate_core(self, target: dict, values: dict[str, Any], document_id: str, evidence_id: str,
+                               record_key: str | None, record_index: int | None, parser_output: dict) -> dict:
         field_id = str(target.get("field_id"))
         if field_id in ("service_period_start", "service_period_end"):
             hit = values.get(field_id)

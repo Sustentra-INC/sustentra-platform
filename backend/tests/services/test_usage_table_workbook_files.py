@@ -56,7 +56,7 @@ def test_two_columns_with_a_unit_row(tmp_path: Path, targets: list[dict]) -> Non
     rows = [["Unit", "gal"], [], ["Fuel", "Quantity"], ["Diesel", 100]]
     q = _read(tmp_path, targets, {"Fuel": rows})
     assert [float(c["normalized_value"]) for c in q] == [100]
-    assert q[0]["validation_flags"] == []  # a "Unit | gal" row is read by the older document-unit path
+    assert q[0]["validation_flags"] == ["unit_from_document_line"]  # read by the document-unit path, flagged for a person
 
 
 def test_no_unit_anywhere_is_read_without_one(tmp_path: Path, targets: list[dict]) -> None:

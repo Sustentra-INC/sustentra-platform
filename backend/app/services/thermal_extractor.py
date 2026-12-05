@@ -530,15 +530,16 @@ class ThermalExtractor(ElectricityExtractor):
 
     # ---------------------------------------------------------------------------------
     def _record_values(self, record: UsageRecord | None, period: tuple[Located | None, Located | None],
-                       doc_fuel: Located, unit_hint: Located | None) -> dict[str, Any]:
-        values = StationaryCombustionExtractor._record_values(self, record, period, doc_fuel, unit_hint)
+                       doc_fuel: Located, unit_hint: Located | None,
+                       rows: Sequence[Row] | None = None) -> dict[str, Any]:
+        values = StationaryCombustionExtractor._record_values(self, record, period, doc_fuel, unit_hint, rows)
         if record is not None:  # the energy type is the line's own: a bill-wide word never fills it in
             values["fuel_type"] = (record.fuel or doc_fuel, record.energy)
         quantity = values.get("activity_quantity")
         if record is None or quantity is None:
             return values
         located, number, _ = quantity
-        normalized = self._to_mmbtu(number, self._record_unit(record, unit_hint))
+        normalized = self._to_mmbtu(number, self._record_unit(record, values.get("unit_hint")))
         values["activity_quantity"] = (located, number, normalized)
         unit = values.get("activity_unit")
         if unit is not None:

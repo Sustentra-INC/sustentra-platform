@@ -159,6 +159,7 @@ class ElectricityExtractor(StationaryCombustionExtractor):
     CANONICAL_TYPE_ID = CANONICAL_TYPE_ID
     PRODUCT_HEADERS: tuple[str, ...] = _PRODUCT_HEADERS  # exactly as before: a "Fuel Type" column is the stationary reader's alone
     RUN_LOG_WITHOUT_FUEL = False  # a run log with no fuel named is stationary fuel use only
+    CHECKS_UNIT_FIT = False  # the fuel-and-unit fit rule is the combusted fuels' alone
     TWO_COLUMN_USAGE = False  # "Month | kWh" stays unread here: Scope 2 reads tables of three or more columns
     HEADLINE_QUANTITY = False  # only the natural gas reader reads a number in large type over a unit
     PERIOD_ROWS = False  # quarters and months listed one per row are read only for stationary fuel
@@ -383,7 +384,8 @@ class ElectricityExtractor(StationaryCombustionExtractor):
         reasons: dict[str, str | None] = {}
         multi = len(records) > 1 if multi is None else multi
         for index, record in enumerate(records, start=first_index):
-            values = self._record_values(record, self._record_period(rows, record, period), doc_energy, unit_hint)
+            values = self._record_values(record, self._record_period(rows, record, period), doc_energy, unit_hint,
+                                         rows)
             record_index = index if multi else None
             record_key = self._record_key(index, record, values) if multi else None
             record_candidates: list[dict] = []
@@ -428,13 +430,14 @@ class ElectricityExtractor(StationaryCombustionExtractor):
 
     # ---------------------------------------------------------------------------------
     def _record_values(self, record: UsageRecord | None, period: tuple[Located | None, Located | None],
-                       doc_fuel: Located, unit_hint: Located | None) -> dict[str, Any]:
-        values = super()._record_values(record, period, doc_fuel, unit_hint)
+                       doc_fuel: Located, unit_hint: Located | None,
+                       rows: Sequence[Row] | None = None) -> dict[str, Any]:
+        values = super()._record_values(record, period, doc_fuel, unit_hint, rows)
         quantity = values.get("activity_quantity")
         if record is None or quantity is None:
             return values
         located, number, _ = quantity
-        normalized = self._to_mwh(number, self._record_unit(record, unit_hint))
+        normalized = self._to_mwh(number, self._record_unit(record, values.get("unit_hint")))
         values["activity_quantity"] = (located, number, normalized)
         unit = values.get("activity_unit")
         if unit is not None:

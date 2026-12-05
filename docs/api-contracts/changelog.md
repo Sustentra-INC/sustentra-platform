@@ -1,5 +1,18 @@
 # Changelog
 
+## A unit line of the document reaches only its own table (4 Dec 2026)
+
+No route is new, no migration. **Three new validation flags on `activity_quantity` / `activity_unit`: `unit_from_document_line`, `document_unit_not_fit`, `header_unit_not_fit`. None is informational, so bulk accept skips them. Units moved only where they were wrong (listed below); no total of an existing fixture moves.**
+
+- **The bug (live).** A unit line such as `Unit | therms` or `Units: gal` was applied to any usage table of the document that printed no unit of its own, whatever sheet or section it was in, with no flag. A `Unit | therms` row in a natural-gas block was applied to a diesel table below it (diesel 100 read as 10 MMBtu), or on another sheet.
+- **Now: same sheet, same page, same section.** The line applies only to a table on its own sheet (and its own PDF page; a CSV reads like a sheet), starting inside the table's columns (a line in A:B beside a table in D:E is not taken), with at most two blank rows between it and the table's header row. It stops at any row between them that is another table's header row, a data row naming a fuel, a line naming a different fuel, or a title row (one text cell) naming any fuel, the record's own included ("Generator diesel", "Generator 2 diesel"). A number inside a title ("Notes for 2025") is no boundary; only a numeric cell counts as a number. When it cannot be told, no unit is taken (`unit_missing`).
+- **Now: fuel fit.** The line's unit must fit the record's fuel (the rule #483 uses for sheet notes: natural gas, and biogas, take energy or gas-volume units; any other fuel liquid-volume or mass). A unit that does not fit is not taken: the quantity keeps its printed number, `unit_missing` and `document_unit_not_fit` are set.
+- **Now: always flagged.** Every unit taken from a document-level line carries `unit_from_document_line` (on the quantity and the unit candidate).
+- **Table's own unit that cannot be the fuel's.** Natural gas under `Quantity (gal)` still reads 500 gal, unchanged, now with `header_unit_not_fit`.
+- **Before -> after** (invented workbooks): `Natural gas meter / Unit | therms / blank / Generator diesel / Fuel | Quantity / Diesel 100`: 10 MMBtu -> 100, no unit. `Unit | therms` on sheet A, `Fuel | Quantity / Diesel 100` on sheet B: 10 MMBtu -> 100, no unit. `Unit | therm`, blank, `Fuel | Quantity / Natural gas 100`: 10 MMBtu -> 100, no unit. `Unit | therm`, one blank row, `Fuel | Quantity / Natural gas 100` (a price section): 10 MMBtu before and after, now flagged; the same under Diesel: 10 MMBtu -> 100, no unit, `document_unit_not_fit`. `Unit | gal`, one or two blank rows, diesel table: 100 gal, unchanged, flagged; three blank rows: 100 gal -> 100, no unit. `Unit | gal` directly above `Diesel 100`: 100 gal, unchanged, now flagged. The 12 repository workbooks and the CSV/XLSX test-suite files are unchanged.
+- **Electricity and thermal.** The quantity and the unit field now take the same scoped unit (before, an out-of-scope unit on another sheet still set the quantity's unit with an empty unit field and no flag).
+- **Two-column tables (#483).** A unit note above a two-column table (`_sheet_stated_unit`) now also stops at a title row naming a fuel between the note and the header, and must start inside the table's columns; the `unit_from_sheet_note` / `sheet_note_unit_not_fit` flags are unchanged, and `header_unit_not_fit` is not added to a unit that came from a note. Not done: a note in a hidden row (needs a parser change).
+
 ## Usage tables: a unit stated above a two-column table is read, and flagged (4 Dec 2026)
 
 No route is new or renamed, no migration. Additive to the stationary-fuel reader for `.xlsx`/`.xls` workbooks. Two-column tables ("A two-column usage table on a spreadsheet is read", below) and one site per sheet (the #452 line of work, 930b7f32, `test_workbook_every_sheet.py`) were already on staging; this adds real-`.xlsx` tests for them and one new reading. The two-column reader does not run on CSV, PDF or text.
@@ -40,6 +53,7 @@ No route is new or renamed, no migration, no calculation change: **every total i
 - **No note** when the addresses agree, when the bill or the facility has no address, or when the reviewer chose the facility. A row only carries the note of a record placed on the facility the row is on.
 - **Show it as a hint to check, not an error:** the row is placed and counted; the note tells the reviewer the address needs a look. `facility_candidates` stays `[]` and `facility_suggestion` stays `null` on a placed row.
 - **Before to after:** no total moves. The facility, the basis and the calculation lines of the bill are the same as before this change (tested against the same bill with the conflicting address; a bill with no address at all can have a different basis, it was never the same bill). The note describes the bills on the row that were placed by number, not the row's `facility_basis` (another record may have placed the row by name).
+
 ## Not-evidence documents are set aside; the water bill is not a fuel record (4 Dec 2026)
 
 No route is new, no migration. Additive, with one placement change.
