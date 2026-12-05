@@ -2181,6 +2181,12 @@ class EngagementRecalculationService:
         periodic = record.canonical_type_id in (STATIONARY, ELECTRICITY, THERMAL) and not (start and end and start == end)
         account = record.best("account_number")
         meter, page, meter_kind = _meter_and_page(record)
+        if not meter:  # a vehicle fuel row or a refrigerant register row tells itself apart by its vehicle or unit
+            own = (("vehicle_or_equipment_id", "transaction_id") if record.canonical_type_id == MOBILE
+                   else ("equipment_id",) if record.canonical_type_id == REFRIGERANT else ())
+            found = next((str(v).strip() for n in own if (v := record.best(n)) not in (None, "")), "")
+            if found:
+                meter, meter_kind = found, "other"
         return EvidenceRecord(category=category, document_id=record.document_id,
                               file_name=record.file_name or record.document_id, label=record.label,
                               facility=facility, item=item, account=clean_account(account) or None if account else None,

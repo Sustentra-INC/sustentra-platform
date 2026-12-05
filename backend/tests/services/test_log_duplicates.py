@@ -146,27 +146,56 @@ def test_undated_vehicle_fuel_rows_in_two_documents_are_flagged_row_by_row() -> 
     assert [(f["trigger"], f["severity"], f["detail"]["undated"]) for f in found] == [
         ("duplicate_counting_risk", "review", True)] * 2
     assert sorted(tuple(f["record_pairs"][0]) for f in found) == [("A:1", "B:1"), ("A:2", "B:2")]
-    assert "no date" in found[0]["message"] and "one row uploaded twice" in found[0]["message"]
+    assert "no date" in found[0]["message"] and "one log uploaded twice" in found[0]["message"]
 
 
-def test_undated_refrigerant_register_rows_are_flagged_and_equipment_tells_them_apart() -> None:
-    def register(document: str, equipment: str) -> EvidenceRecord:
-        return row(document, "fugitive_refrigerants", 1, f"R-410A {equipment}", 0, "lb", amounts=(10, None, 12))
-
-    (found,) = q003([register("A", "RTU-1"), register("B", "RTU-1")])
-    assert found["detail"]["undated"] and found["record_pairs"] == [["A:1", "B:1"]]
-    assert not q003([register("A", "RTU-1"), register("B", "RTU-2")])  # another unit
-    other = row("B", "fugitive_refrigerants", 1, "R-410A RTU-1", 0, "lb", amounts=(11, None, 12))
-    assert not q003([register("A", "RTU-1"), other])  # another quantity
+def register(document: str, equipment: str, n: int = 2, added: float = 10) -> list[EvidenceRecord]:
+    return [row(document, "fugitive_refrigerants", i, "R-410A", 0, "lb", amounts=(added + i, None, 12),
+                meter=f"{equipment}-{i}") for i in range(1, n + 1)]
 
 
-def test_undated_rows_that_differ_are_not_flagged() -> None:
-    base = fuel_log("A")
-    assert not q003(base + fuel_log("B", facility="Hillside Brewery"))  # another facility
-    assert not q003(base + [row("B", "mobile_combustion", 1, "diesel", 101, "gal")])  # another quantity
-    assert not q003(base + [row("B", "mobile_combustion", 1, "diesel", 100, "L")])  # another unit
-    assert not q003(base + [row("B", "mobile_combustion", 1, "propane", 100, "gal")])  # another fuel
-    assert not q003(base[:1] + [row("B", "mobile_combustion", 1, "diesel", 100, "gal", meter="TRUCK-7")])  # a vehicle id
+def test_a_refrigerant_register_uploaded_twice_is_flagged_row_by_row() -> None:
+    found = q003(register("A", "RTU") + register("B", "RTU"))
+    assert sorted(tuple(f["record_pairs"][0]) for f in found) == [("A:1", "B:1"), ("A:2", "B:2")]
+    assert not q003(register("A", "RTU") + register("B", "AHU"))  # other equipment ids
+    assert not q003(register("A", "RTU") + register("B", "RTU", added=11))  # other quantities
+
+
+def test_refrigerant_rows_without_an_equipment_id_or_with_only_a_capacity_are_left_out() -> None:
+    no_id = [row(d, "fugitive_refrigerants", i, "R-410A", 0, "lb", amounts=(2 + i, None, None)) for d in "AB" for i in (1, 2)]
+    assert not q003(no_id)  # two units with the same charge are not a repeat
+    capacity_only = [row(d, "fugitive_refrigerants", i, "R-410A RTU", 0, "lb", amounts=(0, None, 12), meter=f"U{i}")
+                     for d in "AB" for i in (1, 2)]
+    assert not q003(capacity_only)  # an equal capacity is not a quantity
+
+
+def test_a_single_undated_receipt_or_register_row_is_never_flagged() -> None:
+    assert not q003([row("A", "mobile_combustion", 1, "diesel", 100, "gal"),
+                     row("B", "mobile_combustion", 1, "diesel", 100, "gal")])
+    assert not q003(register("A", "RTU", 1) + register("B", "RTU", 1))
+
+
+def test_equal_rows_match_one_to_one_so_rejecting_one_row_settles_one_finding() -> None:
+    copies = [row(d, "mobile_combustion", i, "diesel", 15, "gal") for d in ("A", "B") for i in range(1, 6)]
+    pairs = sorted(tuple(f["record_pairs"][0]) for f in q003(copies))
+    assert pairs == [(f"A:{i}", f"B:{i}") for i in range(1, 6)]
+    assert len({k for pair in pairs for k in pair}) == 10  # every row is in exactly one pair
+
+
+def test_two_months_of_one_fleet_are_not_a_repeat() -> None:
+    import random
+
+    rng = random.Random(485)
+
+    def month(document: str) -> list[EvidenceRecord]:
+        return [row(document, "mobile_combustion", i, rng.choice(["diesel", "gasoline"]), rng.randint(8, 30), "gal")
+                for i in range(1, 201)]
+
+    assert not q003(month("MAR") + month("APR"))  # 200 rows each, whole gallons, no dates, no vehicle ids
+    first = month("MAR")
+    copy = [row("XLSX", "mobile_combustion", i, r.item or "", r.amounts[0] or 0, "gal") for i, r in enumerate(first, 1)]
+    assert len(q003(first + copy)) == 200  # while a real copy is flagged row by row
+    assert not q003(first + list(reversed(copy)))  # a re-sorted copy is a known limit: the order must agree
 
 
 def test_the_same_undated_row_twice_inside_one_log_is_not_flagged() -> None:
@@ -181,3 +210,33 @@ def test_dated_rows_in_different_months_are_not_flagged_and_the_same_day_still_i
     (found,) = q003([row("A", "mobile_combustion", 1, "diesel", 100, "gal", day=jan),
                      row("B", "mobile_combustion", 1, "diesel", 100, "gal", day=jan)])
     assert not found["detail"].get("undated")  # the dated check, unchanged
+
+
+# --- the real readers: a vehicle id read from the file tells two receipts apart --------------------------------
+def _fuel_candidates(tmp_path: Path, name: str, rows: list[tuple]) -> list[dict[str, tuple]]:
+    from backend.app.services.mobile_combustion_extractor import MobileCombustionExtractor
+
+    path = tmp_path / f"{name}.csv"
+    path.write_text("\n".join(["Vehicle,Fuel,Gallons,Unit"] + [",".join(str(c) for c in r) for r in rows]) + "\n")
+    targets = ExtractionTargetService().get_targets_for_canonical_type("CT-S1-MOBFUEL")
+    parsed = ParserService().parse_document(path, document_id=name, processing_run_id="RUN-1")
+    outcome = MobileCombustionExtractor().extract(parsed, targets, name)
+    by_record: dict[int, dict[str, tuple]] = {}
+    for c in outcome.candidates:
+        by_record.setdefault(c["record_index"], {})[c["field_name"]] = (c["normalized_value"], c.get("unit"))
+    return [by_record[i] for i in sorted(by_record)]
+
+
+def _fleet_findings(tmp_path: Path, first: list[tuple], second: list[tuple]) -> list[dict]:
+    store = FakeStore()
+    store.add_document("LOG-A", "CT-S1-MOBFUEL", _fuel_candidates(tmp_path, "LOG-A", first))
+    store.add_document("LOG-B", "CT-S1-MOBFUEL", _fuel_candidates(tmp_path, "LOG-B", second))
+    return _q003(_service(store).recalculate(_engagement(), _own))
+
+
+def test_the_vehicle_id_read_from_the_file_tells_receipts_and_logs_apart(tmp_path: Path) -> None:
+    gallons = [("T-118", "Diesel", 15.0, "gal"), ("T-119", "Diesel", 9.0, "gal")]
+    other = [("T-205", "Diesel", 15.0, "gal"), ("T-206", "Diesel", 9.0, "gal")]
+    assert not _fleet_findings(tmp_path, gallons[:1], other[:1])  # T-118 vs T-205, single rows
+    assert not _fleet_findings(tmp_path, gallons, other)  # T-118/T-119 vs T-205/T-206
+    assert len(_fleet_findings(tmp_path, gallons, gallons)) == 2  # the same log twice

@@ -24,9 +24,10 @@ the documents and says what to look at. The numbers are unchanged by it.
   suggests marking the earlier bill as superseded; the reviewer decides, nothing is marked here.
 - Q-003 Undated duplicates (BE-15c): two bills in different documents with no service period at all, for the same
   facility and source, with the same quantity and unit and no account, meter or invoice number that tells them
-  apart (``duplicate_counting_risk`` with ``detail.undated``). Since 4 Dec 2026 this also covers the rows of a
-  vehicle fuel log and a refrigerant service register that carry no date (same facility, fuel or refrigerant and
-  equipment, quantities and unit, in different documents); a row repeated inside one document is not compared.
+  apart (``duplicate_counting_risk`` with ``detail.undated``). Since 4 Dec 2026 the undated rows of a vehicle fuel
+  log and of a refrigerant register (with an equipment id) are compared as whole documents: two documents are a
+  repeat only when at least 2 rows match one to one, in the same order, and the matches cover 80% of the smaller one's undated rows;
+  then each matched row pair is a finding. A single receipt, or a row repeated inside one document, is not flagged.
 - N-003 Period normalization: a bill with no service period, counted in full
   (``date_missing``).
 
@@ -438,23 +439,24 @@ def _told_apart(a: EvidenceRecord, b: EvidenceRecord) -> bool:
     return False
 
 
-# Rows of a vehicle fuel log or a refrigerant service register: not bills, but with no date they cannot be compared
-# by their days either, so the undated check reads them too.
+# Rows of a vehicle fuel log or a refrigerant service register: not bills. With no date they cannot be compared by
+# their days, and one equal row is ordinary (the same fill-up size twice), so they are compared as whole documents.
 UNDATED_ROW_CATEGORIES = frozenset({"mobile_combustion", "fugitive_refrigerants"})
+LOG_MIN_MATCHED_ROWS = 2  # two documents are a repeat of each other only when at least this many rows match ...
+LOG_MIN_MATCHED_SHARE = 0.8  # ... and the matches cover this share of the smaller document's undated rows
 
 
 def _undated_duplicates(records: list[EvidenceRecord]) -> list[dict[str, Any]]:
     """Bills with no service period at all are never compared by their dates. Two of them, in different documents,
     for the same facility and source, with the same non-zero quantity and unit, and nothing (account, meter,
-    invoice or statement number) that tells them apart, may be one bill counted twice. The rows of a vehicle fuel
-    log or a refrigerant register with no date are compared the same way (a dated row is never here: the dated check
-    has it; any other dated purchase or log row is not read here). Only across documents: equal quantities inside one log are ordinary, so a row repeated within one
-    document is not flagged. A run of three or more is chained in a stable order (first-second, second-third), so
-    the pairs stay few however many copies there are."""
+    invoice or statement number) that tells them apart, may be one bill counted twice. Only bills (a dated purchase
+    is not): the undated rows of a vehicle fuel log or a refrigerant register go to ``_undated_row_duplicates``. A
+    bill is paired with the first later bill of another document that matches it, so a run of copies shows every
+    copy against the first one (one finding per copy), not a chain."""
 
     groups: dict[tuple[Any, ...], list[EvidenceRecord]] = defaultdict(list)
     for r in records:
-        if (not r.periodic and r.category not in UNDATED_ROW_CATEGORIES) or r.start is not None or r.end is not None:
+        if not r.periodic or r.start is not None or r.end is not None:
             continue
         if all(a is None or a == 0 for a in r.amounts):
             continue
@@ -467,12 +469,91 @@ def _undated_duplicates(records: list[EvidenceRecord]) -> list[dict[str, Any]]:
             b = next((x for x in ordered[i + 1:] if x.document_id != a.document_id and not _told_apart(a, x)), None)
             if b is None:
                 continue
-            what, name = ("bill", "service period") if a.periodic else ("row", "date")
-            message = (f"{a.label} and {b.label} give no {name}, and have the same {_source_name(a)} "
-                       f"quantity and unit: they may be one {what} uploaded twice, counted twice. Mark one as a "
-                       f"duplicate if so, or say they are separate {what}s.")
+            message = (f"{a.label} and {b.label} give no service period, and have the same {_source_name(a)} "
+                       "quantity and unit: they may be one bill uploaded twice, counted twice. Mark one as a "
+                       "duplicate if so, or say they are separate bills.")
             out.append(_finding("Q-003", "duplicate_counting_risk", "review", [a, b], message, pairs=[(a, b)],
                                 undated=True, matching_records=1))
+    return out
+
+
+def _longest_in_order(pairs: list[tuple[int, int]]) -> list[int]:
+    """Indexes (into ``pairs``, which is sorted by its first number) of a longest run whose second numbers rise."""
+
+    tails: list[int] = []  # tails[k]: the index of the smallest end of a run of length k + 1
+    back: list[int] = [-1] * len(pairs)
+    for i, (_, second) in enumerate(pairs):
+        k = bisect_left([pairs[t][1] for t in tails], second)
+        back[i] = tails[k - 1] if k else -1
+        if k == len(tails):
+            tails.append(i)
+        else:
+            tails[k] = i
+    out: list[int] = []
+    i = tails[-1] if tails else -1
+    while i >= 0:
+        out.append(i)
+        i = back[i]
+    return out[::-1]
+
+
+def _undated_row_duplicates(records: list[EvidenceRecord]) -> list[dict[str, Any]]:
+    """Two documents whose undated vehicle-fuel (or refrigerant register) rows repeat each other: the same facility,
+    fuel (or refrigerant and equipment), quantity and unit, no vehicle, equipment, transaction or card id that
+    tells two rows apart, and the rows in the same order in both files. Rows are matched one to one (the i-th
+    unmatched row of one document with the i-th unmatched row of the other, in file order). The documents are
+    paired only when at least ``LOG_MIN_MATCHED_ROWS`` rows match in order and the matches cover
+    ``LOG_MIN_MATCHED_SHARE`` of the smaller document's undated rows (per facility and source): two months of one
+    fleet, whose rows only share some ordinary quantities, are not a repeat. A finding is made for each matched
+    pair of rows, nothing else. So a single undated receipt or register row is never flagged by this check (nothing
+    separates a repeat from two fill-ups of one size), nor is a row repeated inside one document, nor a copy whose
+    rows were sorted differently. Refrigerant rows with no equipment id, and rows with no quantity (or zero), are
+    left out."""
+
+    parts: dict[tuple[str, str], dict[str, list[tuple[int, EvidenceRecord]]]] = defaultdict(lambda: defaultdict(list))
+    for position, r in enumerate(records):
+        if r.category not in UNDATED_ROW_CATEGORIES or r.start is not None or r.end is not None:
+            continue
+        if not r.amounts or r.amounts[0] is None or r.amounts[0] == 0:
+            continue  # the quantity amount only: an equal capacity does not make a row
+        if r.category == "fugitive_refrigerants" and not r.meter:
+            continue  # no equipment id: two units with the same charge cannot be told from a repeat
+        parts[(r.category, r.facility.lower())][r.document_id].append((position, r))
+
+    def match_key(r: EvidenceRecord) -> tuple[Any, ...]:
+        return ((r.item or "").lower(), tuple(None if a is None else round(a, 6) for a in r.amounts),
+                (r.unit or "").lower())
+
+    out: list[dict[str, Any]] = []
+    for by_document in parts.values():
+        documents = sorted(by_document)
+        for n, first in enumerate(documents):
+            for second in documents[n + 1:]:
+                one, other = by_document[first], by_document[second]
+                keyed: dict[tuple[Any, ...], list[tuple[int, EvidenceRecord]]] = defaultdict(list)
+                for entry in other:
+                    keyed[match_key(entry[1])].append(entry)
+                taken: set[int] = set()
+                found: list[tuple[tuple[int, EvidenceRecord], tuple[int, EvidenceRecord]]] = []
+                for entry in one:
+                    mate = next((x for x in keyed.get(match_key(entry[1]), [])
+                                 if x[0] not in taken and not _told_apart(entry[1], x[1])), None)
+                    if mate is not None:
+                        taken.add(mate[0])
+                        found.append((entry, mate))
+                rank = {position: k for k, (position, _) in enumerate(other)}
+                order = [(a[0], rank[b[0]]) for a, b in found]
+                matches = [found[i] for i in _longest_in_order(order)]
+                smaller = min(len(one), len(other))
+                if len(matches) < LOG_MIN_MATCHED_ROWS or len(matches) < LOG_MIN_MATCHED_SHARE * smaller:
+                    continue
+                for (_, a), (_, b) in matches:
+                    message = (f"{a.label} and {b.label} give no date, and have the same {_source_name(a)} "
+                               f"quantity and unit, like {len(matches)} of the {smaller} rows of the smaller file: "
+                               "they may be one log uploaded twice, counted twice. Mark one as a duplicate if so, "
+                               "or say they are separate rows.")
+                    out.append(_finding("Q-003", "duplicate_counting_risk", "review", [a, b], message,
+                                        pairs=[(a, b)], undated=True, matching_records=len(matches)))
     return out
 
 
@@ -687,6 +768,7 @@ def run_checks(records: list[EvidenceRecord], period: tuple[date | None, date | 
     findings = [
         *duplicates,
         *_undated_duplicates(records),
+        *_undated_row_duplicates(records),
         *revisions,
         *_overlaps(periodic, duplicate_pairs | revision_pairs),
         *(_completeness(periodic, reporting) if reporting else []),
