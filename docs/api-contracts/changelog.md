@@ -1,5 +1,12 @@
 # Changelog
 
+## Ordinary fuel logs are typed with Sustentra's AI off (4 Dec 2026)
+
+No route or schema change, no migration, **no number changes** for any document that already had a type.
+
+- **Fixed:** a gas meter log (meter start / end / consumed in scf, ccf, mcf), a monthly "Fuel | Quantity | Unit" register of a combusted fuel (natural gas, biomass, fuel oil, propane, coal) and a delivery-ticket log ("Ticket | Date | Gallons") got no `document_type` and halted `unsupported_document`. They are now `CT-S1-FUELQTY` (the type the vocabulary library already files meter logs, monthly fuel statements and delivery tickets under). The cues apply only when no other type already meets its threshold, and never with a vehicle, distance, fuel-card, electricity, refrigerant or GHG-summary cue; a road fuel (diesel, gasoline) register stays with the reviewer.
+- **Before to after (fictional fixtures):** `XLSX-MULTI-002.xlsx`, `CSV-BLR-001.csv` (108 values each) and `PDF-BLR-001.pdf` (9 values) are now typed and read. `CSV-BIO-001.csv`, `EV-BIO-2023-003.csv` (gas meter logs that never name the fuel) and `XLSX-HIDDEN-001.xlsx` (tickets with gallons, no fuel) are now typed but still halt `unsupported_document` with 0 values, because the reader needs a named fuel; the reviewer names it. The other 154 fixture documents are unchanged.
+
 ## BE-11g: Step 2 unit conversion is a per-line choice (Claire's seven, exactly)
 
 No route is new, no migration, and **no number changes**: with no decision every figure is what it was (a conversion's only valid option is the one the engine already applies). Additive on the stationary trace (`contracts/calculation_trace.schema.json`).
