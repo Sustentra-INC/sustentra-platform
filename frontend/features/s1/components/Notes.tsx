@@ -10,7 +10,7 @@ import { CountBadge } from "./CountBadge";
 import { IconNote } from "./icons";
 
 /**
- * Internal notes on a box, block or calculation line (W-09), on the comments API (comments-and-signoff.md): the note
+ * Notes on a box, block or calculation line (W-09), on the comments API (comments-and-signoff.md): the note
  * icon at the right of its header, and the popover it opens. The badge counts come from one summary read per screen;
  * the popover reads its target's thread when it opens. The app gives the routes through NotesContext; without it (a
  * screen shown on its own, in a test) no icon shows.
@@ -37,14 +37,14 @@ export interface NotesContextValue {
 
 export const NotesContext = createContext<NotesContextValue | null>(null);
 
-/** The note icon: muted with "Add an internal note", accent with a count once there are notes. */
+/** The note icon: muted with "Add a note", accent with a count once there are notes. */
 export function NoteButton({ target, name }: { target: CommentTarget; name: string }) {
   const notes = useContext(NotesContext);
   // The open popover's anchor: this button.
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   if (!notes) return null;
   const count = notes.counts.get(summaryKey(target)) ?? 0;
-  const label = count ? `${count} internal ${count === 1 ? "note" : "notes"}` : "Add an internal note";
+  const label = count ? `${count} ${count === 1 ? "note" : "notes"}` : "Add a note";
   return (
     <>
       <button
@@ -64,7 +64,7 @@ export function NoteButton({ target, name }: { target: CommentTarget; name: stri
         {count ? <CountBadge>{count}</CountBadge> : null}
       </button>
       {anchor ? (
-        <AnchoredPopover anchor={anchor} label={`Internal notes · ${name}`} onClose={() => setAnchor(null)} className="s1-notepop" focusSelector="textarea">
+        <AnchoredPopover anchor={anchor} label={`Notes · ${name}`} onClose={() => setAnchor(null)} className="s1-notepop" focusSelector="textarea">
           <NotesPanel target={target} name={name} value={notes} />
         </AnchoredPopover>
       ) : null}
@@ -145,8 +145,8 @@ function NotesPanel({ target, name, value }: { target: CommentTarget; name: stri
   return (
     <>
       <div className="s1-filepop__head">
-        <span className="s1-filepop__title">Internal notes · {name}</span>
-        <span className="s1-muted">Team only. Not included in the audit file.</span>
+        <span className="s1-filepop__title">Notes · {name}</span>
+        <span className="s1-muted">Team only.</span>
       </div>
       {loadProblem ? (
         <p className="s1-muted" role="alert">
@@ -155,7 +155,7 @@ function NotesPanel({ target, name, value }: { target: CommentTarget; name: stri
       ) : items === null ? (
         <p className="s1-muted">Loading notes.</p>
       ) : items.length ? (
-        <ul className="s1-notepop__list" aria-label="Internal notes">
+        <ul className="s1-notepop__list" aria-label="Notes">
           {items.map((note) => (
             <NoteItem
               key={note.id}
@@ -183,8 +183,8 @@ function NotesPanel({ target, name, value }: { target: CommentTarget; name: stri
         <div className="s1-notepop__add">
           <textarea
             className="s1-textarea s1-notepop__text"
-            aria-label={`Add an internal note on ${name}`}
-            placeholder="Add an internal note"
+            aria-label={`Add a note on ${name}`}
+            placeholder="Add a note"
             rows={2}
             maxLength={5000}
             value={draft}
@@ -271,7 +271,7 @@ function NoteItem({
           <div className="s1-notepop__add">
             <textarea
               className="s1-textarea s1-notepop__text"
-              aria-label="Edit internal note"
+              aria-label="Edit note"
               rows={2}
               maxLength={5000}
               autoFocus

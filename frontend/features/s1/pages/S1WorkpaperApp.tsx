@@ -63,7 +63,6 @@ import {
 } from "../fixtures/demo/preparedInvoice";
 import { apiRequestThreads, apiRequestTree, EvidenceRequests } from "../components/EvidenceRequests";
 import { DEMO_USER_ID, demoRepliesSnapshot, demoReplyFileUrl, demoThread, setDemoReplies } from "../demo-backend/requestThreads";
-import { VerificationResults } from "../components/VerificationResults";
 import { BackendVerificationResults } from "../components/BackendVerificationResults";
 import { BackendPageView } from "../components/BackendPageView";
 import { DocumentContentView } from "../components/DocumentContentView";
@@ -71,9 +70,7 @@ import { SummaryDocumentReview, WithMethodologyFacts, type MethodologyFacts } fr
 import type { SourceAt } from "../api/methodologyReview";
 import { BackendOutputScreen } from "../components/BackendOutputScreen";
 import { BackendDashboard } from "../components/BackendDashboard";
-import { OutputScreen } from "../components/OutputScreen";
 import { coverageRules } from "../fixtures/verification/coverageRules";
-import { verificationRows } from "../fixtures/verification/verificationResults";
 import { seedExaminations, verificationLines } from "../fixtures/verification/resultsDataset";
 import { useVerificationStore } from "../verification/verificationStore";
 import { useWorkpaperSync } from "../verification/useWorkpaperSync";
@@ -420,12 +417,10 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     setDemoComments(demoComments);
     setDemoSignoffs(demoSignoffs);
   }
-  // Request threads (W-05), per engagement. The demo starts with one client reply and saves them with its state.
-  // TODO(backend): store request threads, see W-12. Live mode keeps them in this state only.
-  const [requestThreads, setRequestThreads] = useState<Record<string, RequestThreads>>(
-    // What the page keeps per request (replies are the server's; the demo backend seeds the demo's client reply).
-    () => persisted?.requestThreads ?? {}
-  );
+  // What the page keeps per request, per engagement. Replies, their files and where a file was placed are the server's
+  // (since S-06/S-07). This holds only the demo's page-only notes, a New request's files (demo) and the page's own
+  // record of a reply file it just filed (the line under that file). The demo saves it with its state.
+  const [requestThreads, setRequestThreads] = useState<Record<string, RequestThreads>>(() => persisted?.requestThreads ?? {});
   const threadsHere = useMemo(() => requestThreads[engagement.engagementId] ?? {}, [requestThreads, engagement.engagementId]);
   // Internal notes (W-09) are the server's (comments API): the badge counts from one summary read per screen, read
   // again after any note change.
@@ -1436,15 +1431,12 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     });
   }
 
-  /** Close a request (POST .../resolve with what answered it and a note). The demo backend answers the same route,
-   *  then the demo's own store records it. */
-  async function resolveRequest(askId: string, resolution: { link?: string | null; note?: string | null }) {
-    if (dataMode !== "fixture") return requests.resolveAsk(askId, resolution);
-    await api(`/engagements/${encodeURIComponent(engagement.engagementId)}/requests/${encodeURIComponent(askId)}/resolve`, {
-      method: "POST",
-      body: { link: resolution.link ?? null, note: resolution.note ?? null },
-    });
-    requests.resolveAsk(askId, resolution);
+  /** Close a request in one click (POST .../resolve, no body). The demo backend answers the same route, then the demo's
+   *  own store records it. */
+  async function resolveRequest(askId: string) {
+    if (dataMode !== "fixture") return requests.resolveAsk(askId);
+    await api(`/engagements/${encodeURIComponent(engagement.engagementId)}/requests/${encodeURIComponent(askId)}/resolve`, { method: "POST" });
+    requests.resolveAsk(askId);
   }
   const sessionUploadItems = sessionUploads
     .map((id) => evidenceItems.find((i) => i.documentId === id))
@@ -2261,52 +2253,28 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             }}
           />
         ) : activeView.name === "results" ? (
-          STAGING_SCREENS ? (
-            <BackendVerificationResults
-              engagement={engagementForUser}
-              store={verification}
-              onSaveInputs={saveRecalculationInputs}
-              onError={handleSessionEnded}
-              onOpenDocument={openExtraction}
-              focusLineKey={activeView.lineKey}
-              canDecide={dataMode !== "backend" || user?.role === "org_admin" || user?.role === "org_member"}
-              onOpenEvidence={(key) => setActiveView(scheduleViewForLine(key))}
-              onOpenEvidenceTree={() => setActiveView({ name: "evidence" })}
-            />
-          ) : (
-            <VerificationResults
-              rows={verificationRows}
-              lines={verificationLines}
-              store={verification}
-              team={engagement.engagementTeam ?? []}
-              signedInLogin={engagement.signedInLogin}
-            />
-          )
+          <BackendVerificationResults
+            engagement={engagementForUser}
+            store={verification}
+            onSaveInputs={saveRecalculationInputs}
+            // Backend: the finding's own PUT (a failure shows the usual "wasn't saved" banner). The demo keeps it locally.
+            onSaveFinding={(finding) => (dataMode === "backend" ? workpaper.save("finding", finding.id, finding) : Promise.resolve())}
+            onError={handleSessionEnded}
+            onOpenDocument={openExtraction}
+            focusLineKey={activeView.lineKey}
+            canDecide={dataMode !== "backend" || user?.role === "org_admin" || user?.role === "org_member"}
+            onOpenEvidence={(key) => setActiveView(scheduleViewForLine(key))}
+            onOpenEvidenceTree={() => setActiveView({ name: "evidence" })}
+          />
         ) : activeView.name === "output" ? (
-          STAGING_SCREENS ? (
-            <BackendOutputScreen
-              engagement={engagement}
-              evidence={evidenceView}
-              values={reviewValuesView}
-              asks={requests.asks}
-              findings={verification.findings}
-              onError={handleSessionEnded}
-            />
-          ) : (
-            <OutputScreen
-              engagement={engagement}
-              lines={verificationLines}
-              figures={dashboardFigures({
-                evidence: evidenceView,
-                values: reviewValuesView,
-                asks: requests.asks,
-                findings: verification.findings,
-                examinations: verification.examinations,
-                coverage: coverageRules,
-                calculatedIds: testedExaminationKeys(verificationLines),
-              })}
-            />
-          )
+          <BackendOutputScreen
+            engagement={engagement}
+            evidence={evidenceView}
+            values={reviewValuesView}
+            asks={requests.asks}
+            findings={verification.findings}
+            onError={handleSessionEnded}
+          />
         ) : activeView.name === "evidence" ? (
           <EvidenceWorkspace
             engagement={engagementForUser}

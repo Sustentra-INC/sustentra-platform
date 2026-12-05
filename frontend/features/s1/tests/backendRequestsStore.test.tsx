@@ -260,7 +260,7 @@ describe("editAsk", () => {
 });
 
 describe("resolveAsk and withdrawAsk", () => {
-  it("resolves with the link and note, and holds the server's ask", async () => {
+  it("resolves with no body, and holds the server's ask", async () => {
     const held = sentVersion(serverAsk(), 3, 1);
     const resolved = {
       ...held,
@@ -272,11 +272,11 @@ describe("resolveAsk and withdrawAsk", () => {
     act(() => result.current.replaceAsks([held]));
 
     await act(async () => {
-      await result.current.resolveAsk("ASK-1", { link: "https://x.test/f", note: "Sent by email." });
+      await result.current.resolveAsk("ASK-1");
     });
 
     expect(lastCall().url).toBe("/api/v1/engagements/ENG-1/requests/ASK-1/resolve");
-    expect(JSON.parse(String(lastCall().init.body))).toEqual({ link: "https://x.test/f", note: "Sent by email." });
+    expect(lastCall().init.body).toBeUndefined();
     expect(result.current.asks).toEqual([resolved]);
   });
 

@@ -50,6 +50,25 @@ FUEL_WORD_RE = re.compile(r"\bpropane\b|\blpg\b")
 OTHER_FUEL_RE = re.compile(
     r"\bdiesel\b|\bnatural gas\b|\bfuel oil\b|\bheating oil\b|\bgasoline\b|\bpetrol\b|\bkerosene\b|\bcoal\b|"
     r"\bbiogas\b|\bbiomass\b|\bcng\b|\blng\b|\bethanol\b|\bbiodiesel\b|\bresidual\b|\bwood\b|\bcoke\b")
+# Ordinary fuel logs that name no bill words and no vehicle: a gas meter log (meter start / end / consumed in
+# scf, ccf or mcf), a monthly "Fuel | Quantity | Unit" register of a combusted fuel, and a delivery-ticket log
+# ("Ticket | Date | Gallons"). The vocabulary library files all three under CT-S1-FUELQTY (meter log, monthly
+# fuel statement, delivery ticket) but their headers and file names rarely match. These cues only apply when no
+# other type already meets its threshold, so a document that is typed today never changes type.
+METER_LOG_RE = re.compile(
+    r"\bmeter (?:start|end|opening|closing|reading)\b|\b(?:opening|closing) (?:meter )?reads?\b")
+GAS_VOLUME_RE = re.compile(r"\b(?:scf|ccf|mcf|hcf|cf|cubic (?:feet|foot|meters?))\b|\b(?:scf|ccf|mcf|hcf)\)")
+CONSUMED_RE = re.compile(r"\bconsum(?:ed|ption)\b|\busage\b")
+FUEL_REGISTER_RE = re.compile(r"\bfuel(?: type)?[\s,|;]+quantity[\s,|;]+unit\b")
+STATIONARY_FUEL_RE = re.compile(
+    r"\bnatural gas\b|\bfuel oil\b|\bheating oil\b|\bpropane\b|\blpg\b|\bcoal\b|\bbiomass\b|\bbiogas\b|\bkerosene\b")
+ROAD_FUEL_RE = re.compile(r"\bgasoline\b|\bdiesel\b|\bpetrol\b|\be85\b|\bcng\b|\blng\b")
+GAS_ONLY_UNIT_RE = re.compile(r"\b(?:scf|mcf|mmcf)\b")  # units only gas is measured in (ccf and cubic feet also meter water)
+WATER_WORD_RE = re.compile(r"\bwater\b|\bsewer\b|\bsewage\b|\bwastewater\b")
+GAS_WORD_RE = re.compile(r"\bgas\b")
+# Equipment a ticket log of gallons belongs to is the reviewer's call (diesel for an excavator is not stationary fuel).
+TICKET_EQUIPMENT_RE = re.compile(r"\bexcavators?\b|\bloaders?\b|\bequipment\b|\bdozers?\b|\bforklifts?\b")
+DELIVERY_TICKET_LOG_RE = re.compile(r"\bticket(?: (?:no|number|#))?[\s,|;]+(?:date[\s,|;]+)?gallons?\b")
 CUE_BONUS = 0.3
 # A company's own GHG inventory summary: a title that names it, Scope 1 and Scope 2 totals, a tonnes-CO2e unit
 # (with or without the subscript) and a reporting year. Together they are a summary document (Block 1), whatever
@@ -299,6 +318,9 @@ class ClassificationService:
         """Credit the type a unit or product name belongs to; drop types the text contradicts."""
 
         credits: dict[str, str] = {}
+        fuel_log_label = (
+            None if any(c["confidence"] >= (c["threshold"] or 0) > 0 for c in candidates)
+            else self._reads_as_fuel_log(search_text))
         has_gas_quantity = bool(GAS_QUANTITY_RE.search(search_text)) or (
             bool(GAS_UNIT_RE.search(search_text)) and "natural gas" in search_text
         )
@@ -309,6 +331,8 @@ class ClassificationService:
         stationary_site_use = self._reads_as_site_fuel(search_text)
         if stationary_site_use:
             credits[STATIONARY_TYPE] = "cue: fuel burned on site (equipment or deliveries to a site, no vehicle)"
+        if fuel_log_label and STATIONARY_TYPE not in credits:
+            credits[STATIONARY_TYPE] = fuel_log_label
         if REFRIGERANT_RE.search(search_text) and MASS_RE.search(search_text):
             credits[REFRIGERANT_TYPE] = "cue: refrigerant name with a mass or cylinders"
         if (GHG_SUMMARY_TITLE_RE.search(search_text) and GHG_SCOPE_1_RE.search(search_text)
@@ -336,7 +360,7 @@ class ClassificationService:
                 candidates.append(target)
             target["matched_signals"]["key_phrases"].append(label)
             target["confidence"] = round(min(target["confidence"] + CUE_BONUS, 1.0), 4)
-            if type_id == STATIONARY_TYPE and stationary_site_use:
+            if type_id == STATIONARY_TYPE and (stationary_site_use or fuel_log_label):
                 target["confidence"] = round(min(target["confidence"] + CUE_BONUS, 1.0), 4)  # a second bonus
             target["reason"] = self._build_reason(target["matched_signals"])
             target["review_required"] = target["confidence"] < target["threshold"]
@@ -358,6 +382,26 @@ class ClassificationService:
                 candidate["review_required"] = True
             kept.append(candidate)
         return kept
+
+    @staticmethod
+    def _reads_as_fuel_log(search_text: str) -> str | None:
+        """A fuel log with no vehicle, distance or fuel-card cue: its cue label, or None."""
+
+        if (MOBILE_USE_RE.search(search_text) or VEHICLE_RE.search(search_text) or DISTANCE_RE.search(search_text)
+                or ELECTRICITY_RE.search(search_text) or REFRIGERANT_RE.search(search_text)
+                or GHG_SUMMARY_TITLE_RE.search(search_text)):
+            return None
+        if (METER_LOG_RE.search(search_text) and GAS_VOLUME_RE.search(search_text) and CONSUMED_RE.search(search_text)
+                and not WATER_WORD_RE.search(search_text)
+                and (GAS_ONLY_UNIT_RE.search(search_text) or GAS_WORD_RE.search(search_text)
+                     or STATIONARY_FUEL_RE.search(search_text))):
+            return "cue: gas meter log (meter start and end, consumed volume)"
+        if (FUEL_REGISTER_RE.search(search_text) and STATIONARY_FUEL_RE.search(search_text)
+                and not ROAD_FUEL_RE.search(search_text)):
+            return "cue: fuel register (fuel, quantity, unit) of a combusted fuel"
+        if DELIVERY_TICKET_LOG_RE.search(search_text) and not TICKET_EQUIPMENT_RE.search(search_text):
+            return "cue: fuel delivery ticket log (tickets with gallons, no vehicle)"
+        return None
 
     @staticmethod
     def _reads_as_site_fuel(search_text: str) -> bool:

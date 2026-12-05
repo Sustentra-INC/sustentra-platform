@@ -54,6 +54,7 @@ KNOWN_FIELDS = RECORD_FIELDS + DOCUMENT_FIELDS
 NOT_PRINTED = "not_printed"
 NOT_READ = "not_read"
 DIFFERS_FROM_HEADER = "differs_from_header"
+METER_ID_LENGTH_DIFFERS = "meter_id_length_differs"  # a meter read after a Total only as the next number (G-9 -> G-10)
 POSSIBLE_DOUBLE_COUNT = "possible_double_count"  # not informational: bulk accept skips it
 FACILITY_FROM_TAB_NAME = "facility_from_tab_name"  # weak: the sheet's tab name, nothing printed on the sheet
 MAX_SHEETS_READ = 50  # sheets of one workbook read as parts of their own (the parser's cell caps already span all)
@@ -583,6 +584,7 @@ class UsageRecord:
     hint_kind: str | None = None  # "meter" when ``hint`` came from a meter column, "other" for an invoice, ticket or tank id
     total_check: str | None = None  # a statement of account whose total differs from its invoices': kept, and flagged
     unit_note: str | None = None  # the unit came from a note on the sheet: "applied", or "not_fit" when it cannot fit the fuel
+    id_length_differs: bool = False  # its id is the previous meter's number plus one in more digits: flagged for review
     double_count: str | None = None  # a sheet's line that another sheet may repeat: kept, flagged possible_double_count
 
 
@@ -961,7 +963,8 @@ class StationaryCombustionExtractor:
     FUEL_LABEL_GROUPS: tuple[tuple[str, ...], ...] = FUEL_LABELS
     QUANTITY_LABEL_GROUPS: tuple[tuple[str, ...], ...] = QUANTITY_LABELS
     ID_HEADERS: tuple[str, ...] = _ID_HEADERS
-    PRODUCT_HEADERS: tuple[str, ...] = _PRODUCT_HEADERS
+    # a register's own "Fuel Type" column names each row's fuel (never the document's first fuel for every row)
+    PRODUCT_HEADERS: tuple[str, ...] = _PRODUCT_HEADERS + ("fuel type",)
     DATE_HEADERS: tuple[str, ...] = _DATE_HEADERS
     UNIT_HEADERS: tuple[str, ...] = _UNIT_HEADERS
     QTY_EXCLUDE: tuple[str, ...] = _QTY_EXCLUDE
@@ -1671,6 +1674,10 @@ class StationaryCombustionExtractor:
                     if (candidate.get("field_name") in ("activity_quantity", "activity_unit")
                             and note_flag not in candidate["validation_flags"]):
                         candidate["validation_flags"] = [*candidate["validation_flags"], note_flag]
+            if record is not None and record.id_length_differs:
+                for candidate in record_candidates:
+                    if METER_ID_LENGTH_DIFFERS not in candidate["validation_flags"]:
+                        candidate["validation_flags"] = [*candidate["validation_flags"], METER_ID_LENGTH_DIFFERS]
             if record is not None and record.double_count:
                 for candidate in record_candidates:
                     if POSSIBLE_DOUBLE_COUNT not in candidate["validation_flags"]:
@@ -2840,6 +2847,7 @@ class StationaryCombustionExtractor:
             _RUN_HOURS_RE.search(_norm(c.text).replace("_", " ")) for c in header_cells)
         records: list[UsageRecord] = []
         after_total = False
+        widened = False  # inside a block of a meter read as the next number: every row of it is flagged, to its Total
         labels: dict[int, str] = {}  # a two-column table's period label, by record
         document_year = self._document_year(rows) if "label_period" in columns else None
         last_top = header_row.top
@@ -2868,6 +2876,7 @@ class StationaryCombustionExtractor:
             first = _norm(row.cells[0].text)
             if any(first == w or first.startswith(w + " ") for w in _TOTAL_ROW_WORDS):
                 if first.split(" ")[0] in ("total", "totals", "subtotal"):
+                    widened = False  # a flagged block ends at its Total
                     after_total = True  # a meter's own total (or the grand total): never a record here
                     continue
                 break
@@ -2877,6 +2886,9 @@ class StationaryCombustionExtractor:
                 if not self._starts_new_meter(row, assigned, columns, records):
                     break
                 after_total = False
+                # Flagged when no confirmed (unflagged) meter has this shape: G-10 after G-9, and G-11 after that G-10
+                widened = not self._same_shape_as_read(assigned[columns["id"]].text.strip(),
+                                                       [r for r in records if not r.id_length_differs])
             if (run_log and any(first == w or first.startswith(w + " ") for w in _CARRIED_ROW_PHRASES)
                     and not any(parse_date(c.text) for c in row.cells)):
                 continue
@@ -2908,7 +2920,11 @@ class StationaryCombustionExtractor:
             fuel = None
             if product_cell is not None:
                 if self._fuel(product_cell.text) is None:
-                    continue  # non-fuel line item
+                    if (self.CANONICAL_TYPE_ID != CANONICAL_TYPE_ID  # fleet statements and thermal bills drop non-fuel lines
+                            or _norm(header_cells[columns["product"]].text).strip(" :#") not in _FUEL_PRODUCT_HEADERS):
+                        continue  # non-fuel line item
+                    # A fuel column whose cell names no fuel this reader knows: the row is kept with no fuel
+                    # (flagged below), never read as the document's first fuel.
                 fuel = Located(product_cell.text, [product_cell], row, CONF_TABLE)
             hint_cell = assigned.get(columns["id"]) if "id" in columns else None
             record = UsageRecord(
@@ -2924,6 +2940,9 @@ class StationaryCombustionExtractor:
                 # A row with fewer cells than the header, placed by order only, may have shifted: its quantity
                 # column is then not certain, so the whole header row judges it (as before).
                 quantity_header=None if self._shifted_row(row, header_cells) else header_text,
+                id_length_differs=widened or (hint_cell is not None and any(
+                    r.id_length_differs and r.hint and self._meter_key(r.hint) == self._meter_key(hint_cell.text)
+                    for r in records)),  # the whole block of a flagged meter, not its first row only
             )
             for key in self.EXTRA_COLUMNS:
                 cell = assigned.get(columns[key]) if key in columns else None
@@ -3005,6 +3024,31 @@ class StationaryCombustionExtractor:
         return (tuple(r.upper() for r in re.findall(r"[A-Za-z]+", text)),
                 tuple(len(r) for r in re.findall(r"\d+", text)))
 
+    def _same_shape_as_read(self, text: str, records: Sequence[UsageRecord]) -> bool:
+        return any(r.hint and self._id_shape(r.hint) == self._id_shape(text) for r in records)
+
+    def _next_number_id(self, text: str, records: Sequence[UsageRecord]) -> bool:
+        """The one wider shape read after a Total: the same letters and a single digit run that is exactly the previous
+        meter's number plus one, written without a leading zero (G-9 -> G-10, MTR-99 -> MTR-100). A different prefix,
+        a jump (G-12, G-2025), a zero-padded run, a numeric-only id or an id with a suffix is never read: such rows
+        are fees, taxes, riders, accounts and invoices as often as meters."""
+
+        previous = next((r.hint for r in reversed(records) if r.hint), None)
+        if previous is None:
+            return False
+        new, old = re.fullmatch(r"([A-Za-z]+)[\s\-_#]?(\d+)", text.strip()), re.fullmatch(r"([A-Za-z]+)[\s\-_#]?(\d+)", previous.strip())
+        if new is None or old is None or new.group(1).upper() != old.group(1).upper():
+            return False
+        if new.group(2).startswith("0") or int(new.group(2)) != int(old.group(2)) + 1:
+            return False
+        return True
+
+    @staticmethod
+    def _meter_key(text: str) -> str:
+        """An id for the duplicate check: letters upper-cased, digit runs by integer value (G-09, G-0009 and G-9 agree)."""
+
+        return re.sub(r"\d+", lambda m: str(int(m.group())), re.sub(r"[\s\-_]", "", text).upper())
+
     def _starts_new_meter(self, row: Row, assigned: dict[int, Cell], columns: dict[str, int],
                           records: Sequence[UsageRecord]) -> bool:
         """Whether ``row``, right after a Total row, begins another meter of the table: its id cell looks like an id
@@ -3019,15 +3063,15 @@ class StationaryCombustionExtractor:
                 or _whole_month(text) or re.fullmatch(r"\d+\.\d+", text)
                 or not (re.search(r"[A-Za-z\-]", text) or len(text) >= 5)):
             return False
-        if not any(r.hint and self._id_shape(r.hint) == self._id_shape(text) for r in records):
+        if not (self._same_shape_as_read(text, records) or self._next_number_id(text, records)):
             return False  # an account, invoice or rate code: not the shape of the meters already read (G-1 -> G-2)
         qty = assigned.get(columns["quantity"]) if "quantity" in columns else None
         if qty is not None:
             places = lambda t: len(t.strip().rsplit(".", 1)[1]) if re.search(r"\.\d", t) else 0  # noqa: E731
             if "$" in qty.text or places(qty.text) > max((places(r.quantity.raw) for r in records), default=0):
                 return False  # an amount, or a figure finer than any usage read before
-        key = re.sub(r"[\s\-_]", "", text).upper()
-        if any(r.hint and re.sub(r"[\s\-_]", "", r.hint).upper() == key for r in records):
+        key = self._meter_key(text)
+        if any(r.hint and self._meter_key(r.hint) == key for r in records):
             return False
         dated = [columns[k] for k in ("range", "start", "end", "date") if k in columns]
         if dated and not any((c := assigned.get(i)) is not None and (parse_date(c.text) or _whole_month(c.text))
@@ -3646,7 +3690,10 @@ class StationaryCombustionExtractor:
             flags = []
             allowed = (target.get("normalization") or {}).get("allowed_values") or []
             if fuel is None:
-                return self._missing(target, document_id, evidence_id, record_key, record_index)
+                record = values.get("record")
+                own = record.fuel if record is not None else None
+                return self._missing(target, document_id, evidence_id, record_key, record_index,
+                                     ["fuel_not_recognised"] if own is not None else None)
             if allowed and fuel not in allowed:
                 flags.append("value_not_in_allowed_values")
             raw = located.raw
