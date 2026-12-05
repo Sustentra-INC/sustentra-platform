@@ -7,7 +7,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { EvidenceRequests } from "../components/EvidenceRequests";
 import { engagementConfig } from "../fixtures/engagementConfig";
 import { seedAsks } from "../fixtures/requests/seedAsks";
-import type { AskDraft } from "../requests/requestsStore";
+import type { AskDraft, AttachedFiles } from "../requests/requestsStore";
 import type { RequestThreads } from "../requests/threads";
 import type { Ask } from "../types/requests";
 import { demoTreeApi } from "./demoRequestTree";
@@ -18,8 +18,9 @@ const SOON = { timeout: 5000 };
 beforeEach(() => demoTreeApi(() => ({ asks: [] })).reset());
 
 /** Requests over the demo backend's tree, with its own asks and threads, saving the way the demo store does. */
-function setup(onSave?: (draft: AskDraft) => unknown, files = true) {
+function setup(onSave?: (draft: AskDraft, attached?: AttachedFiles) => unknown) {
   const saved: AskDraft[] = [];
+  const attachments: (AttachedFiles | undefined)[] = [];
   const state: { threads: RequestThreads; asks: Ask[] } = { threads: {}, asks: seedAsks };
   const tree = demoTreeApi(() => ({ asks: state.asks, threads: state.threads }));
   function Page() {
@@ -30,7 +31,6 @@ function setup(onSave?: (draft: AskDraft) => unknown, files = true) {
     return (
       <EvidenceRequests
         treeApi={tree.api}
-        allowNewRequestFiles={files}
         engagement={engagementConfig}
         asks={asks}
         coverage={{ rules: [] }}
@@ -39,9 +39,10 @@ function setup(onSave?: (draft: AskDraft) => unknown, files = true) {
           state.threads = next;
           setThreads(next);
         }}
-        onSaveAsk={(draft) => {
+        onSaveAsk={(draft, attached) => {
           saved.push(draft);
-          if (onSave) return onSave(draft);
+          attachments.push(attached);
+          if (onSave) return onSave(draft, attached);
           const ask: Ask = {
             ...seedAsks[1],
             id: `ASK-NEW-${saved.length}`,
@@ -69,7 +70,7 @@ function setup(onSave?: (draft: AskDraft) => unknown, files = true) {
     );
   }
   render(<Page />);
-  return { saved, state };
+  return { saved, attachments, state };
 }
 
 const loaded = () => waitFor(() => expect(document.querySelectorAll("tr.s1-req-row").length).toBeGreaterThan(0), SOON);
@@ -134,26 +135,30 @@ describe("New request", () => {
     await waitFor(() => expect(screen.getAllByRole("tab")[0]).toHaveTextContent("Supporting documents3 open"), SOON);
   });
 
-  it("puts the attachment on the request's first message", async () => {
-    const { state } = setup();
+  it("sends the attachment with the request (DA-2), in live and the demo alike; the page keeps no copy of it", async () => {
+    const { attachments, state } = setup();
     await loaded();
     openNew();
     fireEvent.click(within(dialog()).getByRole("radio", { name: "Methodology review" }));
     await waitFor(() => expect(category()).toHaveTextContent("Uncategorised"), SOON);
     need("Why are process emissions excluded?");
+    expect(dialog()).toHaveTextContent("Attachment (optional)");
     const input = dialog().querySelector<HTMLInputElement>('input[type="file"]')!;
     fireEvent.change(input, { target: { files: [new File(["%PDF"], "kent_process_note.pdf", { type: "application/pdf" })] } });
     fireEvent.click(within(dialog()).getByRole("button", { name: "Add request" }));
-    await waitFor(() => expect(state.threads["ASK-NEW-1"]?.requestFiles?.map((f) => f.name)).toEqual(["kent_process_note.pdf"]), SOON);
-    expect(screen.getAllByRole("tab")[1]).toHaveAttribute("aria-selected", "true");
+    expect(attachments[0]?.files.map((f) => f.name)).toEqual(["kent_process_note.pdf"]);
+    expect(attachments[0]?.idempotencyKey).toMatch(/^[A-Za-z0-9._:-]{1,128}$/);
+    await waitFor(() => expect(screen.getAllByRole("tab")[1]).toHaveAttribute("aria-selected", "true"), SOON);
+    expect(state.threads["ASK-NEW-1"]).toBeUndefined();
   });
 
-  it("offers no attachment in live (a draft has no file route yet)", async () => {
-    setup(undefined, false);
+  it("creates with no file as before: nothing attached, no key", async () => {
+    const { attachments } = setup();
     await loaded();
     openNew();
-    expect(within(dialog()).queryByRole("button", { name: /Attach file/ })).toBeNull();
-    expect(dialog()).not.toHaveTextContent("Attachment");
+    need("Kent Cannery, Oct 2025: the gas bill is missing");
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Add request" }));
+    expect(attachments).toEqual([undefined]);
   });
 
   it("closes without saving on Cancel, Escape and the close button", async () => {

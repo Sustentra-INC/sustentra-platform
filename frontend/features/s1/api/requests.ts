@@ -1,4 +1,5 @@
 import { api, ApiError } from "../../../lib/api";
+import type { Reply } from "./requestThreads";
 import type { AskDraft } from "../requests/requestsStore";
 import type { Ask, AskOrigin, RequestType } from "../types/requests";
 import { workpaperKey } from "./workpaper";
@@ -109,6 +110,32 @@ export function createRequest(engagementId: string, body: CreateRequestBody, sig
   return api<Ask>(`${base(engagementId)}/requests`, { method: "POST", body, signal });
 }
 
+/** A request created with files (DA-2): the request, and its opening message as the thread lists it. */
+export type CreatedWithFiles = Ask & { openingReply: Reply };
+
+/**
+ * Raise a request with its attachment(s) (DA-2): multipart, the JSON body as the `payload` part and each file as a
+ * `files` part; the browser sets the Content-Type. One `idempotencyKey` per submit, the same on a retry of it: the
+ * retry answers 200 with the same request and opening message.
+ */
+export function createRequestWithFiles(
+  engagementId: string,
+  body: CreateRequestBody,
+  files: File[],
+  idempotencyKey: string,
+  signal?: AbortSignal
+): Promise<CreatedWithFiles> {
+  const form = new FormData();
+  form.append("payload", JSON.stringify(body));
+  for (const f of files) form.append("files", f, f.name);
+  return api<CreatedWithFiles>(`${base(engagementId)}/requests`, {
+    method: "POST",
+    body: form,
+    headers: { "Idempotency-Key": idempotencyKey },
+    signal,
+  });
+}
+
 /** Change a request's text while it is not yet sent. */
 export function editRequest(
   engagementId: string,
@@ -196,6 +223,25 @@ const FIELD_MESSAGE: Record<string, string> = {
 };
 const TOO_MANY = "Send at most 200 requests at once.";
 
+/** A create with files refused (DA-2), by its code: what went wrong with the files, and what to do. The files stay. */
+const CREATE_FILE_TEXT: Record<string, string> = {
+  file_too_large: "A file, or the files together, are over the 25 MB limit. Remove it or attach a smaller one.",
+  unsupported_type: "A file isn't a type that can be attached, or its content doesn't match its name. Use a PDF, Excel, CSV, PNG or JPG file.",
+  too_many_files: "Attach at most 10 files to one request.",
+  empty_file: "A file is empty. Remove it, or attach it again.",
+  invalid_file_name: "A file has no extension or a name that can't be saved. Rename it and attach it again.",
+  request_already_open:
+    "This Methodology row already has an open request, so nothing was added. Add the file as a reply to that request once it is sent.",
+  idempotency_key_reused: "This submit was already used for another request, so nothing was added. Click Add request again.",
+};
+
+/** The code of a create with files that was refused, if it is one of DA-2's. */
+export function createFileCode(error: unknown): string | null {
+  if (!(error instanceof ApiError)) return null;
+  const detail = bodyDetail(error);
+  return typeof detail === "string" && Object.hasOwn(CREATE_FILE_TEXT, detail) ? detail : null;
+}
+
 /** `api` makes up this text when the answer has no detail of its own. */
 const STATUS_ONLY = /^Request failed \(\d+\)$/;
 
@@ -241,6 +287,8 @@ export function requestActionMessage(error: unknown, action: RequestAction): str
   if (!(error instanceof ApiError)) return NOT_SAVED;
   const { status } = error;
   const sentence = serverSentence(error);
+  const fileCode = createFileCode(error);
+  if (fileCode) return CREATE_FILE_TEXT[fileCode];
 
   if (status >= 500) {
     return `Something went wrong on our side, so ${NOUN[action]}. Try again; if it happens again, tell us.`;

@@ -28,6 +28,9 @@ export interface Reply {
   deleted: boolean;
   deletedAt: string | null;
   files: ReplyFile[];
+  /** DA-2: the files the request was created with, its opening message: at most one, always first, never deleted,
+   *  not counted in replyCount or fileCount, and its files can't be saved or used to replace a document. */
+  opening?: boolean;
 }
 
 export interface ThreadResponse {
@@ -78,6 +81,7 @@ const CODE_TEXT: Record<string, string> = {
   too_many_files: "Attach at most 10 files to one reply.",
   invalid_file_name: "A file has no extension or a name that can't be saved.",
   not_author: "Only the person who wrote a reply can delete it.",
+  opening_files_locked: "The files a request was added with stay with it. Withdraw the request instead.",
   reply_not_found: "That reply is no longer there. Reload the thread.",
   request_not_found: "That request is no longer there. Reload Requests.",
 };
@@ -194,6 +198,7 @@ const FILE_CODE_TEXT: Record<string, string> = {
   kind_mismatch: "A summary document is replaced only by a summary file, and a supporting document only by a supporting file.",
   document_not_found: "That document is no longer in this engagement.",
   preview_not_available: "Preview isn't available for this file type. Download it to open it.",
+  opening_file_not_placeable: "This file came with the request, not from the client, so it can't be saved or used to replace a document.",
 };
 
 export function replyFileMessage(error: unknown): string {

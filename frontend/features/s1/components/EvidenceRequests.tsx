@@ -52,11 +52,10 @@ import {
   type GroupNode,
   type RequestTab,
 } from "../requests/requestTree";
-import type { AskDraft } from "../requests/requestsStore";
-import { downloadFile, keepFile } from "../requests/threadFiles";
+import type { AskDraft, AttachedFiles } from "../requests/requestsStore";
+import { downloadFile } from "../requests/threadFiles";
 import {
   attachProblem,
-  ATTACH_TYPES,
   EMPTY_THREAD,
   fileMeta,
   replyCounts,
@@ -367,10 +366,8 @@ function RequestsView({
   onDeleteReply,
   replyFileUrl,
   myUserId,
-  allowNewRequestFiles = false,
   threads: threadsProp,
   onThreadsChange,
-  keepFilesInBrowser = false,
   onReplyFileFiled,
   fileApi,
   onSaveAsk,
@@ -412,16 +409,10 @@ function RequestsView({
   replyFileUrl: (askId: string, replyId: string, fileId: string) => string | null;
   /** The signed-in person's user id: their own replies can be deleted. */
   myUserId?: string | null;
-  /** The demo only: a New request can carry a file (kept in the page). Live has no route for it: a draft takes no
-   *  replies, and creating a request takes no file.
-   *  TODO(backend): accept files on create (POST .../requests), so a new request can carry its attachment. */
-  allowNewRequestFiles?: boolean;
-  /** What the page keeps per request (W-05): a New request's file and the Save to / Replace records. Without
+  /** What the page keeps per request (W-05): the Save to / Replace records. Without
    *  onThreadsChange the page keeps its own. */
   threads?: RequestThreads;
   onThreadsChange?: (next: RequestThreads) => void;
-  /** The demo: attached files are kept in the browser so they survive a refresh. */
-  keepFilesInBrowser?: boolean;
   /** A reply file was saved to Supporting documents or replaced a document there: the app reads them again. */
   onReplyFileFiled?: (filed: ReplyFileFiled) => MaybePromise<void>;
   /** A reply file's preview, placement suggestions, and Save to / Replace (requests.md); null without a thread API. */
@@ -438,7 +429,7 @@ function RequestsView({
   } | null;
   /** Raise a request. The changes below may answer at once (the demo) or after the server
    *  has: the screen waits, and says so if one fails. */
-  onSaveAsk: (draft: AskDraft) => MaybePromise<unknown>;
+  onSaveAsk: (draft: AskDraft, attached?: AttachedFiles) => MaybePromise<unknown>;
   onSend: (askIds: string[], lineNumbers: Record<string, number>) => MaybePromise<number>;
   onResolve: (askId: string) => MaybePromise<void>;
   onWithdraw: (askId: string, reason: string) => MaybePromise<void>;
@@ -461,9 +452,12 @@ function RequestsView({
     const read = serverThread(id);
     // Only the page's own lines; anything else kept from before (a demo note in a saved state) is not shown.
     const kept = (local?.messages ?? []).filter((m) => m.system);
-    if (!read) return local && { ...local, messages: kept };
+    if (!read) return local && { ...local, requestFiles: [], messages: kept };
     const raiser = (team: string | null) => (engagement.engagementTeam ?? []).find((m) => m.name === team);
-    const fromServer: ThreadMessage[] = read.replies.map((r) => ({
+    const fileOf = (r: Reply) => (f: Reply["files"][number]): ThreadFile => ({ id: f.id, name: f.name, type: f.type, size: f.size, url: replyFileUrl(id, r.id, f.id), replyId: r.id, pageCount: f.pageCount ?? null });
+    // DA-2: the files the request was added with are its opening message, shown on the request itself.
+    const opening = read.replies.find((r) => r.opening && !r.deleted);
+    const fromServer: ThreadMessage[] = read.replies.filter((r) => !r.opening).map((r) => ({
       id: r.id,
       author: {
         name: r.authorName ?? "",
@@ -473,12 +467,16 @@ function RequestsView({
       },
       at: r.createdAt,
       text: r.body ?? "",
-      files: r.files.map((f) => ({ id: f.id, name: f.name, type: f.type, size: f.size, url: replyFileUrl(id, r.id, f.id), replyId: r.id, pageCount: f.pageCount ?? null })),
+      files: r.files.map(fileOf(r)),
       ...(r.authorKind === "system" ? { system: true } : {}),
       ...(r.deleted ? { deleted: true } : {}),
       ...(myUserId && r.authorUserId === myUserId && r.authorKind === "team" ? { mine: true } : {}),
     }));
-    return { ...(local ?? EMPTY_THREAD), messages: [...fromServer, ...kept].sort((a, b) => a.at.localeCompare(b.at)) };
+    return {
+      ...(local ?? EMPTY_THREAD),
+      requestFiles: opening ? opening.files.map(fileOf(opening)) : [],
+      messages: [...fromServer, ...kept].sort((a, b) => a.at.localeCompare(b.at)),
+    };
   };
   const patchThread = (id: string, patch: (t: RequestThread) => RequestThread) => {
     const next = { ...threads, [id]: patch(threads[id] ?? EMPTY_THREAD) };
@@ -503,6 +501,8 @@ function RequestsView({
     if (!title) return;
     revealing.current = null;
     title.scrollIntoView?.({ block: "center" });
+    // Now that the page lists it: its thread (with any opening message) is read.
+    onOpenThread(id);
   });
 
   const [tab, setTab] = useState<RequestTab>("documents");
@@ -1047,10 +1047,10 @@ function RequestsView({
     const thread = threadOf(askId);
     if (!ask) return null;
     const own = (thread?.requestFiles ?? []).find((f) => f.id === fileId);
-    if (own) return { ask, thread, file: own, from: ask.raisedByName, at: ask.raisedAt };
+    if (own) return { ask, thread, file: own, from: ask.raisedByName, at: ask.raisedAt, opening: true };
     for (const m of thread?.messages ?? []) {
       const f = m.files.find((x) => x.id === fileId);
-      if (f) return { ask, thread, file: f, from: m.author.name, at: m.at };
+      if (f) return { ask, thread, file: f, from: m.author.name, at: m.at, opening: false };
     }
     return null;
   };
@@ -1102,10 +1102,13 @@ function RequestsView({
   }
 
   function fileRowFor(ask: Ask, thread: RequestThread | undefined, message: ThreadMessage, file: ThreadFile): ReactNode {
+    // The request's own files (its opening message, DA-2) are the team's: Preview and Download, not Save to or Replace.
+    const opening = message.id === requestMessageId(ask.id);
     return (
       <FileRow
         file={file}
         actions={{
+          placeable: !opening,
           selected: preview?.fileId === file.id,
           done: thread?.fileActions?.[file.id] ?? null,
           busy: filePending === file.id,
@@ -1324,7 +1327,6 @@ function RequestsView({
       {newRequest ? (
         <NewRequestDialog
           initialTab={newRequest.tab}
-          allowFiles={allowNewRequestFiles}
           categoryFor={(t) => {
             const last = lastFolder ? index.get(lastFolder) : undefined;
             return last && last.tab === t && last.kind !== "heading" && !last.locked ? last.key : rootKey(roots, t);
@@ -1342,21 +1344,18 @@ function RequestsView({
             },
           }}
           onCancel={() => setNewRequest(null)}
-          onAdd={(draft, category, files) => {
+          onAdd={(draft, category, attached) => {
             const mine = newRequest;
             setProblem(null);
             added.current = null;
             // Filed under the node picked: its key goes with the request (POST /requests `category`). Picked before the
             // sub-tab's tree arrived: its Uncategorised, or (still unknown) the server's default node.
             const picked = category || rootKey(roots, mine.tab) || null;
-            return andThen(onSaveAsk({ ...draft, category: picked }), (saved) => {
+            // With files: one multipart create (DA-2); the server keeps them as the request's opening message.
+            return andThen(onSaveAsk({ ...draft, category: picked }, attached ?? undefined), (saved) => {
               const id = (saved as Ask | undefined)?.id;
               if (id) {
                 // The request carries its category (the node picked); the tree is read again and lists it there.
-                if (files.length) {
-                  const kept = storeFiles(files, keepFilesInBrowser);
-                  patchThread(id, (t) => ({ ...t, requestFiles: kept }));
-                }
                 // Show it: its sub-tab, every folder above it open, nothing filtered out, its thread open.
                 const node = index.get(category);
                 const above: Record<string, boolean> = {};
@@ -1435,6 +1434,7 @@ function RequestsView({
             const done = previewFile.thread?.fileActions?.[previewFile.file.id];
             return done ? actionLine(done) : "Not saved to Supporting documents yet";
           })()}
+          placeable={!previewFile.opening}
           canFile={Boolean(fileApi && previewFile.file.replyId) && !previewFile.thread?.fileActions?.[previewFile.file.id]}
           load={fileApi && previewFile.file.replyId ? () => fileApi.preview(previewFile.ask.id, previewFile.file.replyId!, previewFile.file.id) : null}
           busy={filePending === previewFile.file.id}
@@ -1654,7 +1654,6 @@ function AreaPicker({ value, onChange, labelId }: { value: RequestTab; onChange:
 /** "+ New request" (W-06): today's request fields, plus where the request goes. */
 function NewRequestDialog({
   initialTab,
-  allowFiles,
   categoryFor,
   roots,
   index,
@@ -1665,8 +1664,6 @@ function NewRequestDialog({
   onAdd,
 }: {
   initialTab: RequestTab;
-  /** The demo only: an attachment on the new request. */
-  allowFiles: boolean;
   /** The default category in an area. */
   categoryFor: (tab: RequestTab) => string;
   roots: Record<RequestTab, GroupNode[]>;
@@ -1675,8 +1672,9 @@ function NewRequestDialog({
   serverRecordsActor: boolean;
   returnFocusTo: { readonly current: HTMLElement | null };
   onCancel: () => void;
-  /** May answer after the server has: the window waits, and keeps what was typed if the save fails. */
-  onAdd: (draft: AskDraft, category: string, files: File[]) => MaybePromise<unknown>;
+  /** May answer after the server has: the window waits, and keeps what was typed (and the files) if the save fails.
+   *  `attached`: the files and this submit's Idempotency-Key; null with no file (the plain create). */
+  onAdd: (draft: AskDraft, category: string, attached: AttachedFiles | null) => MaybePromise<unknown>;
 }) {
   const [tab, setTab] = useState<RequestTab>(initialTab);
   const [picked, setCategory] = useState(() => categoryFor(initialTab));
@@ -1690,6 +1688,8 @@ function NewRequestDialog({
   const signed = team.find((m) => m.login === engagement.signedInLogin) ?? me ?? team[0] ?? { name: "You", login: "you" };
   const [raisedBy, setRaisedBy] = useState(signed.login);
   const attach = useAttach();
+  // One Idempotency-Key per submit (DA-2), reused when the same request with the same files is tried again.
+  const submit = useRef<{ same: string; key: string } | null>(null);
   const [pending, setPending] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const close = () => {
@@ -1711,13 +1711,23 @@ function NewRequestDialog({
       raisedByName: chosen.name,
       raisedByLogin: chosen.login,
     };
+    let attached: AttachedFiles | null = null;
+    if (attach.files.length) {
+      const same = JSON.stringify([draft, category, attach.files.map((f) => [f.name, f.size, f.lastModified])]);
+      if (submit.current?.same !== same) submit.current = { same, key: newIdempotencyKey() };
+      attached = { files: attach.files, idempotencyKey: submit.current.key };
+    }
     setPending(true);
     setProblem(null);
     settle(
-      () => onAdd(draft, category, attach.files),
+      () => onAdd(draft, category, attached),
       () => setPending(false),
       (e) => {
         setPending(false);
+        // The server answered and refused (4xx): nothing was stored, so the next click is a new submit with a new key.
+        // No answer, or a server error: the next click retries this one with the same key.
+        const status = (e as { status?: unknown } | null)?.status;
+        if (typeof status === "number" && status < 500) submit.current = null;
         setProblem(problemText(e));
       }
     );
@@ -1797,17 +1807,15 @@ function NewRequestDialog({
             </div>
           )}
         </div>
-        {allowFiles ? (
-          <div className="s1-req-add__field">
-            <span className="s1-field-label">
-              Attachment <span className="s1-optional">(optional)</span>
-            </span>
-            {attach.input}
-            {attach.list}
-            {attach.error}
-            <span>{attach.button}</span>
-          </div>
-        ) : null}
+        <div className="s1-req-add__field">
+          <span className="s1-field-label">
+            Attachment <span className="s1-optional">(optional)</span>
+          </span>
+          {attach.input}
+          {attach.list}
+          {attach.error}
+          <span>{attach.button}</span>
+        </div>
         {problem ? (
           <p className="s1-system-banner" role="alert">
             {problem}
@@ -2176,7 +2184,8 @@ function without<T>(cur: Record<string, T>, id: string): Record<string, T> {
   return Object.fromEntries(Object.entries(cur).filter(([key]) => key !== id));
 }
 
-let messageSeq = 0;
+/** The request's own entry, first in its thread. */
+const requestMessageId = (askId: string) => `${askId}-request`;
 const fileExt = (name: string) => {
   const ext = (name.split(".").pop() ?? "file").toLowerCase();
   return ext === "jpeg" ? "jpg" : ext === "xls" ? "xlsx" : ext;
@@ -2226,7 +2235,7 @@ function RequestThreadPanel({
 }) {
   const raiser = (engagement.engagementTeam ?? []).find((m) => m.login === ask.raisedByLogin);
   const original: ThreadMessage = {
-    id: `${ask.id}-request`,
+    id: requestMessageId(ask.id),
     author: {
       name: ask.raisedByName,
       initials: raiser?.initials || initials(ask.raisedByName),
@@ -2420,6 +2429,8 @@ function FileRow({
 }: {
   file: ThreadFile;
   actions?: {
+    /** False for the request's own files (its opening message, DA-2): no Save to or Replace. */
+    placeable: boolean;
     selected: boolean;
     done: FileAction | null;
     busy: boolean;
@@ -2462,7 +2473,7 @@ function FileRow({
         >
           <IconDownload size={15} aria-hidden /> Download
         </button>
-        {actions ? (
+        {actions?.placeable ? (
           <>
             <button
               className="s1-button s1-button--compact"
@@ -2806,6 +2817,7 @@ function PreviewPanel({
   file,
   from,
   status,
+  placeable,
   canFile,
   load,
   busy,
@@ -2817,6 +2829,8 @@ function PreviewPanel({
   /** "From Dana Whitfield · Sep 16, 2025, 9:40 AM". */
   from: string;
   status: string;
+  /** False for the request's own files (its opening message): they can't be saved or used to replace a document. */
+  placeable: boolean;
   canFile: boolean;
   /** The preview route; null when the server has no preview of this file. */
   load: (() => Promise<Blob>) | null;
@@ -2899,17 +2913,19 @@ function PreviewPanel({
             <p className="s1-muted">Loading the file.</p>
           )}
         </div>
-        <div className="s1-reqpreview__foot">
-          <span className="s1-muted">{status}</span>
-          <span className="s1-filepop__buttons">
-            <button className="s1-button s1-button--compact" type="button" aria-haspopup="dialog" disabled={!canFile || busy} onClick={(e) => onReplace(e.currentTarget)}>
-              <IconSwitch size={14} aria-hidden /> Replace… <IconChevronDown size={14} aria-hidden />
-            </button>
-            <button className="s1-button s1-button--pri s1-button--compact" type="button" aria-haspopup="dialog" disabled={!canFile || busy} onClick={(e) => onSave(e.currentTarget)}>
-              Save to… <IconChevronDown size={14} aria-hidden />
-            </button>
-          </span>
-        </div>
+        {placeable ? (
+          <div className="s1-reqpreview__foot">
+            <span className="s1-muted">{status}</span>
+            <span className="s1-filepop__buttons">
+              <button className="s1-button s1-button--compact" type="button" aria-haspopup="dialog" disabled={!canFile || busy} onClick={(e) => onReplace(e.currentTarget)}>
+                <IconSwitch size={14} aria-hidden /> Replace… <IconChevronDown size={14} aria-hidden />
+              </button>
+              <button className="s1-button s1-button--pri s1-button--compact" type="button" aria-haspopup="dialog" disabled={!canFile || busy} onClick={(e) => onSave(e.currentTarget)}>
+                Save to… <IconChevronDown size={14} aria-hidden />
+              </button>
+            </span>
+          </div>
+        ) : null}
       </aside>
     </div>
   );
@@ -2976,21 +2992,6 @@ function useAttach() {
     setProblem(null);
   };
   return { files, input, button, list, error, clear };
-}
-
-/** Keeps picked files (in the browser for the demo) and describes them for the thread. */
-function storeFiles(files: File[], keepFilesInBrowser: boolean): ThreadFile[] {
-  return files.map((f) => {
-    const kept: ThreadFile = {
-      id: `FILE-${Date.now().toString(36)}-${(messageSeq += 1)}`,
-      name: f.name,
-      type: f.type || ATTACH_TYPES[f.name.split(".").pop()?.toLowerCase() ?? ""] || "application/octet-stream",
-      size: f.size,
-      url: null,
-    };
-    void keepFile(kept.id, f, keepFilesInBrowser);
-    return kept;
-  });
 }
 
 function Composer({

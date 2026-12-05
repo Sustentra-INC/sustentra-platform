@@ -106,7 +106,8 @@ import {
 } from "../api/engagements";
 import { andThen } from "../requests/maybePromise";
 import { useBackendRequestsStore } from "../requests/backendRequestsStore";
-import { useRequestsStore } from "../requests/requestsStore";
+import { useRequestsStore, type AskDraft, type AttachedFiles } from "../requests/requestsStore";
+import { createRequestWithFiles, requestActionMessage, requestBodyFromDraft, RequestActionError } from "../api/requests";
 import type {
   ContainerState,
   DocumentDecision,
@@ -419,8 +420,9 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     setDemoSignoffs(demoSignoffs);
   }
   // What the page keeps per request, per engagement. Replies, their files and where a file was placed are the server's
-  // (since S-06/S-07), and notes on a request are Notes (comments API). This holds only a New request's files (demo)
-  // and the page's own record of a reply file it just filed (the line under that file). The demo saves it with its state.
+  // (since S-06/S-07), a New request's files are its opening message (DA-2) and notes on a request are Notes (comments
+  // API). This holds only the page's own record of a reply file it just filed (the line under that file). The demo
+  // saves it with its state.
   const [requestThreads, setRequestThreads] = useState<Record<string, RequestThreads>>(() => persisted?.requestThreads ?? {});
   const threadsHere = useMemo(() => requestThreads[engagement.engagementId] ?? {}, [requestThreads, engagement.engagementId]);
   // Internal notes (W-09) are the server's (comments API): the badge counts from one summary read per screen, read
@@ -1419,6 +1421,21 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     requests.resolveAsk(askId);
   }
 
+  /** New request (W-06): with files, the multipart create (DA-2), one Idempotency-Key per submit; without, the plain
+   *  create. The demo backend answers the multipart route (the opening message is its), then the demo's own store
+   *  keeps the request under the id it answered with; a repeat of the same submit is the same request. */
+  async function saveNewRequest(draft: AskDraft, attached?: AttachedFiles): Promise<Ask> {
+    if (dataMode !== "fixture") return backendRequests.saveAsk(draft, attached);
+    if (!attached?.files.length) return fixtureRequests.saveAsk(draft);
+    const body = requestBodyFromDraft(`ASK-${attached.idempotencyKey}`, draft);
+    const answer = await createRequestWithFiles(engagement.engagementId, body, attached.files, attached.idempotencyKey).catch((error: unknown) => {
+      throw new RequestActionError(requestActionMessage(error, "create"), error instanceof ApiError ? error.status : null);
+    });
+    // The demo saves its replies (the opening message is one) with the rest of its state.
+    setRequestReplies({ ...demoRepliesSnapshot() });
+    return fixtureRequests.asks.find((a) => a.id === answer.id) ?? fixtureRequests.saveAsk({ ...draft, id: answer.id });
+  }
+
   /** Reopen a closed request in one click (POST .../reopen, no body). The demo backend answers the same route, then the
    *  demo's own store keeps its answer. */
   async function reopenRequest(askId: string) {
@@ -2210,7 +2227,6 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             treeApi={requestTreeApi}
             threadApi={requestThreadApi}
             myUserId={dataMode === "fixture" ? DEMO_USER_ID : (user?.id ?? null)}
-            allowNewRequestFiles={dataMode === "fixture"}
             onTreeChanged={() => {
               setRequestsChanged((n) => n + 1);
               if (dataMode !== "fixture") return;
@@ -2219,9 +2235,8 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             }}
             threads={threadsHere}
             onThreadsChange={(next) => setRequestThreads((cur) => ({ ...cur, [engagement.engagementId]: next }))}
-            keepFilesInBrowser={dataMode === "fixture"}
             onReplyFileFiled={replyFileFiled}
-            onSaveAsk={requests.saveAsk}
+            onSaveAsk={saveNewRequest}
             onSend={(ids, lineNumbers) => andThen(requests.sendAsks(ids, lineNumbers), (sent) => sent.requestNumber)}
             onResolve={resolveRequest}
             onWithdraw={requests.withdrawAsk}

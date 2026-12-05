@@ -161,7 +161,8 @@ function defaultNode(ask: Ask, built: Built, tree: EvidenceTree, homes: Map<stri
  * Replies never change the request's own state.
  */
 function summary(ask: Ask, key: string, fileName: string | null): TreeRequest {
-  const all = repliesOf(ask.id);
+  // The opening message (DA-2) is not a reply: not counted, and it never changes the status.
+  const all = repliesOf(ask.id).filter((r) => !r.opening);
   const live = all.filter((r) => !r.deleted && r.authorKind !== "system");
   const last = live[live.length - 1];
   const reopenedAt = ask.history.filter((h) => h.kind === "reopened").reduce((a, h) => (h.at > a ? h.at : a), "");
@@ -173,8 +174,7 @@ function summary(ask: Ask, key: string, fileName: string | null): TreeRequest {
     id: ask.id, title: ask.source.itemLabel, text: ask.whatIsNeeded, type: ask.type, state: ask.state,
     raisedBy: ask.raisedByName, raisedAt: ask.raisedAt, fileName, requestNumber: ask.requestNumber, category: key,
     status, replyCount: live.length,
-    // A New request's own attachment (kept with the request) counts with the replies' files.
-    fileCount: live.reduce((n, r) => n + r.files.length, 0) + (threads[ask.id]?.requestFiles?.length ?? 0),
+    fileCount: live.reduce((n, r) => n + r.files.length, 0),
     lastActivityAt: times.reduce((a, b) => (b > a ? b : a), ""),
     lastReplyKind: last ? (last.authorKind === "client" ? "client" : "team") : null,
     hasNewClientFile: last?.authorKind === "client" && last.files.length > 0,

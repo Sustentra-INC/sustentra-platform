@@ -28,6 +28,22 @@ export interface AskDraft {
   linkedFromAskId?: string | null;
   /** The Requests-tree node to file it under (a key from the tree). */
   category?: string | null;
+  /** The demo only: the id its create route answered with (a New request with files). Never sent: the create body
+   *  takes the id it is given. */
+  id?: string;
+}
+
+/** A New request's attachment (DA-2): its files, and the Idempotency-Key of this submit (the same on a retry of it). */
+export interface AttachedFiles {
+  files: File[];
+  idempotencyKey: string;
+}
+
+/** The request as created on the server, without its opening message (the thread lists that). */
+export function withoutOpening(created: Ask & { openingReply?: unknown }): Ask {
+  const { openingReply: _opening, ...ask } = created;
+  void _opening;
+  return ask;
 }
 
 export interface RequestsStore {
@@ -77,7 +93,7 @@ export function useRequestsStore(initial: Ask[] = []): RequestsStore {
   const saveAsk = useCallback((draft: AskDraft): Ask => {
     const now = new Date().toISOString();
     const ask: Ask = {
-      id: newId(),
+      id: draft.id ?? newId(),
       type: draft.type,
       whatIsNeeded: draft.whatIsNeeded,
       source: {

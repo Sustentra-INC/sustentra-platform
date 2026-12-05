@@ -4,7 +4,8 @@
  * so the stored Ask does not change and live mode keeps working on today's data.
  *
  * The replies are the server's (GET .../thread, api/requestThreads.ts; the demo backend answers the same routes).
- * What the page still keeps per request: a New request's own attachment and the Save to / Replace records (S-07).
+ * What the page still keeps per request: the Save to / Replace records (S-07). A New request's files are the server's
+ * opening message (DA-2).
  * Team-only notes on a request are Notes (comments API, target `request`), never part of the thread.
  */
 
@@ -67,7 +68,8 @@ export interface FileAction {
 }
 
 export interface RequestThread {
-  /** Files on the request itself, the first message (a New request's attachment, W-06). */
+  /** Files on the request itself, the first message: the server's opening message (DA-2), read with the thread. The
+   *  page never keeps these. */
   requestFiles?: ThreadFile[];
   /** Replies after the request, oldest first. */
   messages: ThreadMessage[];
