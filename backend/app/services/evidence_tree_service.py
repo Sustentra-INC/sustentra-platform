@@ -2,11 +2,12 @@
 recalculation uses (documents, extraction results, review decisions: injected seams).
 
 All rules live in ``calculation_lines`` (pure); this module gathers the inputs and shapes
-the two responses. It writes nothing and logs nothing.
+the two responses. It writes nothing; its one log line is a progress store that could not be read.
 """
 
 from __future__ import annotations
 
+import logging
 import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -41,6 +42,8 @@ from backend.app.services.reviewed_evidence import (
     to_date,
     to_number,
 )
+
+logger = logging.getLogger("sustentra.evidence_tree")
 
 IDENTIFIERS = (("Facility", "facility_name"), ("Service address", "service_address"),
                ("Account number", "account_number"), ("Meter number", "meter_number"),
@@ -202,9 +205,10 @@ class EvidenceTreeService:
         aside: list[DocState] = []
         superseded = superseded_ids(decisions)
         runs = self._latest_runs(engagement_id)
-        reading = self._reading_documents(engagement_id)
         # one bulk read of every document's results and decisions: the queries do not grow with the documents
-        for read in DocumentReads(self._upload, self._pipeline, self._reviews, engagement_id, can_see):
+        reads = DocumentReads(self._upload, self._pipeline, self._reviews, engagement_id, can_see)
+        reading = self._reading_documents(reads.documents())  # the listing is cached: no second query
+        for read in reads:
             document, results = read.document, read.results
             document_id = str(document.get("document_id"))
             reason = set_aside_reason(decisions, document_id, superseded)
@@ -285,7 +289,7 @@ class EvidenceTreeService:
             return earlier_values(halt)
         return {**halt, "values_from_earlier_read": False}
 
-    def _reading_documents(self, engagement_id: str) -> dict[str, dict[str, Any]]:
+    def _reading_documents(self, documents: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
         """The AI read progress of each document whose latest run is queued again between reader passes (so
         ``read_outcome`` says ``reading``), by document id. Never raises: a seam without a progress store, or one that
         cannot be read, leaves every row as it was."""
@@ -294,13 +298,14 @@ class EvidenceTreeService:
         if store is None:
             return {}
         try:
-            ids = [str(d.get("document_id")) for d in self._upload.list_documents(engagement_id)
+            ids = [str(d.get("document_id")) for d in documents
                    if d.get("processing_status") == "queued" and d.get("document_id")]
             if not ids:
                 return {}
             grouped = store.summaries_by_documents(ids)
             return {i: view for i, states in grouped.items() if (view := ai_read_summary(states)) is not None}
-        except Exception:
+        except Exception as exc:
+            logger.warning("ai_read_progress_unavailable", extra={"error_type": type(exc).__name__})
             return {}
 
     def _latest_runs(self, engagement_id: str) -> dict[str, dict[str, Any]]:

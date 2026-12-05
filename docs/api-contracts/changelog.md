@@ -4,7 +4,7 @@
 
 No route is new, no migration, no new field and no new enum value. Between reader passes a long document's processing run is queued again (RD-1, `ai_read`), so `read_outcome` (4 Dec 2026, below) said `queued` for a document partway through being read.
 
-- **Now.** `read_outcome` is `reading` for a `queued` run (or a document whose latest run is `queued`) that is not halted and whose saved AI read progress says `ai_read.state: "reading"`. The same on the processing runs (list and single), `GET /documents/{id}`, the documents list and the Evidence tree rows. `status` / `processing_status` still say `queued`.
+- **Now.** Runs between passes show `reading`: a `queued` run that is not halted and whose saved AI read progress says `ai_read.state: "reading"` (processing runs, list and single). Documents show `reading` when the document itself is `queued` while its reads are mid-way (a retry later, a released run, an expired lease): `GET /documents/{id}`, the documents list and the Evidence tree rows. A document between passes is normally already `in_progress`, so it already said `reading`. `status` and `processing_status` are unchanged.
 - **Unchanged.** A fresh queued run with no progress, or progress that is `complete` or `stopped`, is still `queued`. `completed`, `failed`, `in_progress`, `waiting_on_chunks` and every halted read say exactly what they said.
 - **Frontend.** Show "Reading, 12 of 40 parts" from `ai_read` whenever `read_outcome` is `reading`.
 - **Before -> after.** `queued` -> `reading`, only for the case above. No total moves.
