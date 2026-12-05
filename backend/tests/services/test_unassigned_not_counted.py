@@ -272,7 +272,7 @@ def test_the_workpaper_lists_the_left_out_documents() -> None:
         r[0] == f"{LOST}.pdf" and r[1] == "Not on a calculation line" for r in left)
     summary = {r[0]: r[1] for r in book["Summary"].iter_rows(min_row=2, values_only=True)}
     assert summary["Documents left out: not on a calculation line (see Left out)"] == 1
-    assert summary["Documents read"] == 1
+    assert summary["Documents counted in the totals (on a calculation line)"] == 1
 
 
 def _hint(result: dict) -> str:
