@@ -11,6 +11,15 @@ No route is new, no migration. **Additive: one optional parser-output key, `hidd
 - `hidden_rows` lists only rows the read actually took: when a size limit stops a read early, rows past the stop and sheets not reached are left out.
 - **Before -> after** (invented workbooks): diesel 100 with `Unit | lb` (or `L`) above another table: 100 lb -> 100, no unit. `Unit | L`, `Meter | Reading` table, diesel table: 100 L -> 100, no unit. `Unit | gal` in a hidden row above or below the diesel table, or "All quantities in gallons" in a hidden row above a two-column table: 100 gal -> 100, no unit. All three with the row shown, or a unit stated in the header: unchanged.
 
+## A long document between AI read passes says `reading`, not `queued` (4 Dec 2026)
+
+No route is new, no migration, no new field and no new enum value. Between reader passes a long document's processing run is queued again (RD-1, `ai_read`), so `read_outcome` (4 Dec 2026, below) said `queued` for a document partway through being read.
+
+- **Now.** Runs between passes show `reading`: a `queued` run that is not halted and whose saved AI read progress says `ai_read.state: "reading"` (processing runs, list and single). Documents show `reading` when the document itself is `queued` while its reads are mid-way (a retry later, a released run, an expired lease): `GET /documents/{id}`, the documents list and the Evidence tree rows. A document between passes is normally already `in_progress`, so it already said `reading`. `status` and `processing_status` are unchanged.
+- **Unchanged.** A fresh queued run with no progress, or progress that is `complete` or `stopped`, is still `queued`. `completed`, `failed`, `in_progress`, `waiting_on_chunks` and every halted read say exactly what they said.
+- **Frontend.** Show "Reading, 12 of 40 parts" from `ai_read` whenever `read_outcome` is `reading`.
+- **Before -> after.** `queued` -> `reading`, only for the case above. No total moves.
+
 ## A unit line of the document reaches only its own table (4 Dec 2026)
 
 No route is new, no migration. **Three new validation flags on `activity_quantity` / `activity_unit`: `unit_from_document_line`, `document_unit_not_fit`, `header_unit_not_fit`. None is informational, so bulk accept skips them. Units moved only where they were wrong (listed below); no total of an existing fixture moves.**

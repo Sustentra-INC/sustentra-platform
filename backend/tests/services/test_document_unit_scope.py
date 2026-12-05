@@ -474,6 +474,9 @@ GAS_TABLE = [["Bill Date", "Read Date", "Days", "Usage", "Amount ($)"], ["2025-0
     [["Unit", "therms"], ["Customer", "Example Corp"], ["Account", "0123-4567"], ["Tank", "T-500"],
      ["Period", "2025"], ["Date", "2025-04-05"]],  # HB4/HB5
     [["Unit", "therms"], ["Prepared by", "Facilities"], ["Date", "2025-04-05"]],  # HB6
+    [["Unit", "therms"], ["Customer", "Example Corp"], ["Account", "123456789"], ["Meter", "55012"]],  # HB10
+    [["Unit", "therms"], ["Customer", "Example Corp"], ["Account", 123456789], ["Meter", 55012]],  # HB10, numeric cells
+    [["Unit", "therms"], ["Customer", "Example Corp"], ["Account", "1234"], ["Year", "2025"]],  # HB11
 ])
 def test_a_block_of_label_and_value_lines_is_not_another_table(targets: list[dict], block: list[list[Any]]) -> None:
     found = _read(block + [[]] + GAS_TABLE, targets)
@@ -485,6 +488,7 @@ def test_a_block_of_label_and_value_lines_is_not_another_table(targets: list[dic
     [["Unit", "L"], ["Tank", "Capacity"], ["T-1", 9000], ["Fuel", "Quantity"], ["Diesel", 100]],  # id in the first cell
     [["Unit", "L"], ["Tank", "Capacity", "Site"], ["Main", 9000, "HQ"], ["Fuel", "Quantity"], ["Diesel", 100]],  # 3 columns
     [["Unit", "L"], ["Month", "Use"], ["Jan", 5], ["Feb", 6], ["Fuel", "Quantity"], ["Diesel", 100]],  # 2 rows of figures
+    [["Unit", "L"], ["Month", "Price"], ["Jan", 2.10], ["Feb", 2.15], ["Fuel", "Quantity"], ["Diesel", 100]],  # WR5
 ])
 def test_a_real_table_between_still_breaks_the_section(targets: list[dict], rows: list[list[Any]]) -> None:
     _no_unit(_read(rows, targets), 100)
@@ -541,7 +545,7 @@ def test_hidden_rows_are_limited_to_the_rows_a_stopped_read_took(tmp_path: Any, 
     assert output["hidden_rows"] == {"S": [[2, 3]]}  # row 7 was not read; the later sheet was not read at all
 
 
-@pytest.mark.parametrize("header", ["Estimated gallons", "Gallons (estimated)"])
+@pytest.mark.parametrize("header", ["Estimated gallons", "Gallons (estimated)", "Est. gallons", "Gallons est"])
 def test_a_two_column_estimated_quantity_is_read_and_flagged(targets: list[dict], tmp_path: Any, header: str) -> None:
     # A utility's estimated read is billed usage: it stays in the document, for a person to confirm.
     import openpyxl
@@ -560,3 +564,4 @@ def test_a_two_column_estimated_quantity_is_read_and_flagged(targets: list[dict]
     assert "estimated_quantity" not in INFORMATIONAL_FLAGS  # bulk accept leaves it to a person
     # the same header without the word carries no such flag
     assert "estimated_quantity" not in _read([["Fuel", "Gallons used"], ["Diesel", 100]], targets)[0][2]
+    assert "estimated_quantity" not in _read([["Fuel", "Best gallons"], ["Diesel", 100]], targets)[0][2]  # "best" is no est

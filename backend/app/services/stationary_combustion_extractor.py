@@ -2975,7 +2975,7 @@ class StationaryCombustionExtractor:
                 # A row with fewer cells than the header, placed by order only, may have shifted: its quantity
                 # column is then not certain, so the whole header row judges it (as before).
                 quantity_header=None if self._shifted_row(row, header_cells) else header_text,
-                estimated=len(header_cells) == 2 and "estimate" in _norm(header_text),
+                estimated=len(header_cells) == 2 and bool(re.search(r"\b(?:est|estimat\w*)\b", _norm(header_text))),
                 id_length_differs=widened or (hint_cell is not None and any(
                     r.id_length_differs and r.hint and self._meter_key(r.hint) == self._meter_key(hint_cell.text)
                     for r in records)),  # the whole block of a flagged meter, not its first row only
@@ -3743,7 +3743,7 @@ class StationaryCombustionExtractor:
         """Whether the rows between a unit line and the table hold another table: a row of text headings with the
         next row filling those same columns, and one more sign that it is a table and not a block of label and
         value lines ("Customer | Example Corp", "Account | 0123-4567", "Period | 2025"): the headings are three or
-        more; or two or more rows in a run fill the columns, each with a plain figure; or the data row starts with
+        more; or two or more rows in a run fill the columns, each starting with a digit, date, month or quarter and holding a plain figure; or the data row starts with
         an id (a digit in its first cell: "Meter | Reading" then "M-1 | 2025-01-31", "Tank | Capacity" then
         "T-1 | 9000"). It is a boundary even when no fuel is named in it. A missing unit is acceptable, a wrong one
         is not."""
@@ -3762,7 +3762,11 @@ class StationaryCombustionExtractor:
                 continue
             run = 0
             for other in between[position + 1:]:
-                if not (fills(row, columns, other) and any(self._is_numeric_cell(c.text) for c in other.cells[1:])):
+                label = other.cells[0].text.strip()
+                value_first = (re.search(r"\d", label) or self._MONTH_LABEL.match(label)
+                               or self._QUARTER_LABEL.match(label))  # a word label ("Account", "Meter") is no row
+                if not (value_first and fills(row, columns, other)
+                        and any(self._is_numeric_cell(c.text) for c in other.cells[1:])):
                     break
                 run += 1
             if len(row.cells) >= 3 or run >= 2 or re.search(r"\d", following.cells[0].text):

@@ -446,7 +446,8 @@ def with_halt(documents: list[dict]) -> list[dict]:
             codes[engagement_id] = latest_error_codes(engagement_id) if engagement_id else {}
         out.append({**document, **with_read_outcome(
             document_halt(runs[engagement_id].get(str(document.get("document_id"))), document.get("processing_status")),
-            document.get("processing_status"), codes[engagement_id].get(str(document.get("document_id"))))})
+            document.get("processing_status"), codes[engagement_id].get(str(document.get("document_id"))),
+            document.get("ai_read"))})
     return out
 
 
@@ -504,7 +505,8 @@ def get_document(document_id: str, user: CurrentUser = Depends(s1_reader)) -> di
         run = None
     return {**document, **with_read_outcome(
         document_halt(run, document.get("processing_status")), document.get("processing_status"),
-        latest_error_codes(str(document.get("engagement_id") or "")).get(str(document.get("document_id"))))}
+        latest_error_codes(str(document.get("engagement_id") or "")).get(str(document.get("document_id"))),
+        document.get("ai_read"))}
 
 
 @router.get("/documents/{document_id}/extraction-result/latest")

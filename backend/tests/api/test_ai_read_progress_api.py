@@ -3,6 +3,7 @@ Additive fields: a run or document whose AI reads kept no progress looks exactly
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -11,7 +12,7 @@ from backend.app.api import documents as documents_api
 from backend.app.repositories.ai_read_repository import InMemoryAiReadRepository
 from backend.app.services import ai_read_progress as arp
 from backend.tests.api.conftest import ORG_A, ORG_B
-from backend.tests.api.test_processing_runs import assert_contract, env, runs_url  # noqa: F401  (fixtures)
+from backend.tests.api.test_processing_runs import assert_contract, env, queued, runs_url  # noqa: F401  (fixtures)
 
 
 @pytest.fixture
@@ -90,3 +91,47 @@ def test_a_progress_store_that_cannot_be_read_never_fails_the_response(env: dict
     shown = env["client"].get(f"/v1/documents/{doc['document_id']}")
     assert shown.status_code == 200 and "ai_read" not in shown.json()
     assert env["client"].get("/v1/engagements/ENG-1/documents").status_code == 200
+
+
+def outcomes(env: dict, doc: dict, run: dict) -> list[str]:  # noqa: F811
+    client = env["client"]
+    listed = client.get("/v1/engagements/ENG-1/processing-runs").json()["items"]
+    in_list = client.get("/v1/engagements/ENG-1/documents").json()["items"]
+    return [client.get(f"/v1/processing-runs/{run['run_id']}").json()["read_outcome"],
+            [i["read_outcome"] for i in listed if i["run_id"] == run["run_id"]][0],
+            client.get(f"/v1/documents/{doc['document_id']}").json()["read_outcome"],
+            [d["read_outcome"] for d in in_list if d["document_id"] == doc["document_id"]][0]]
+
+
+def test_a_run_queued_between_passes_with_saved_progress_says_reading(env: dict, queued: None, store: InMemoryAiReadRepository) -> None:  # noqa: F811
+    doc = env["upload"]()
+    run = env["client"].post(runs_url(doc), json={}).json()
+    assert run["status"] == "queued"
+    assert outcomes(env, doc, run) == ["queued"] * 4  # fresh: no progress yet
+    open_read(store, run, arp.EXTRACTION, total=40, done=12)
+    assert outcomes(env, doc, run) == ["reading"] * 4  # status is still queued, the read is partway
+    assert env["client"].get(f"/v1/processing-runs/{run['run_id']}").json()["status"] == "queued"
+
+
+def test_finished_progress_leaves_a_queued_run_queued(env: dict, queued: None, store: InMemoryAiReadRepository) -> None:  # noqa: F811
+    doc = env["upload"]()
+    run = env["client"].post(runs_url(doc), json={}).json()
+    open_read(store, run, arp.EXTRACTION, total=2, done=2)  # the last part committed completes the read
+    assert outcomes(env, doc, run) == ["queued"] * 4
+
+
+def test_a_halted_or_finished_run_is_unchanged_by_saved_progress(env: dict, queued: None, store: InMemoryAiReadRepository) -> None:  # noqa: F811
+    from backend.app.api.processing_runs import run_view
+
+    doc = env["upload"]()
+    run = env["client"].post(runs_url(doc), json={}).json()
+    state = open_read(store, run, arp.EXTRACTION, total=40, done=12)
+    mid = arp.summary([state])
+    assert mid is not None and mid["state"] == "reading"
+    stored = documents_api.current_run_repository().get(run["run_id"])
+    ocr = {"status": "partial", "halt_reason": {"code": "ocr_required", "message": "Raw parser text."}}
+    for status, code, pipeline, expected in (
+            ("completed", None, None, "read"), ("completed", None, ocr, "halted"), ("failed", "ocr_required", ocr, "halted"),
+            ("failed", "file_missing", None, "failed"), ("in_progress", None, None, "reading")):
+        view = run_view(replace(stored, status=status, error_code=code), None, mid, pipeline)
+        assert view["read_outcome"] == expected, (status, code)
