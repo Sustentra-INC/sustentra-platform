@@ -118,11 +118,12 @@ def test_ai_locator_keeps_the_key_out_of_the_environment_and_prints_the_plan(
     client = FictionalClient()
     monkeypatch.setattr(factory, "get_llm", lambda settings: client)
     monkeypatch.setattr(t1.getpass, "getpass", lambda prompt: "fictional-key")
+    monkeypatch.setattr(t1.sys, "stdin", type("T", (), {"isatty": lambda self: True})())
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     ai, ledger = score_run.ai_locator(2.0, 2)
     err = capsys.readouterr().err
     assert "ANTHROPIC_API_KEY" not in os.environ
-    assert "Sustentra's AI" in err and "$2.00" in err and "2 keyed documents" in err and "fictional-key" not in err
+    assert "Sustentra's AI" in err and "$2.00" in err and "one call per workbook" in err and "fictional-key" not in err
     assert "claude" not in err.lower()
     assert ai is not None and ledger.spent == 0 and client.calls == 0
 
@@ -148,6 +149,23 @@ def test_no_terminal_gives_a_clear_message(monkeypatch: pytest.MonkeyPatch) -> N
         raise EOFError
 
     monkeypatch.setattr(t1.getpass, "getpass", no_terminal)
+    monkeypatch.setattr(t1.sys, "stdin", type("T", (), {"isatty": lambda self: True})())
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     with pytest.raises(SystemExit, match="no key given"):
         score_run.ai_locator(2.0, 1)
+
+
+def test_a_rejected_key_stops_the_scoring_with_a_clear_message(monkeypatch: pytest.MonkeyPatch,
+                                                               capsys: pytest.CaptureFixture[str]) -> None:
+    from backend.scripts import ai_t1_run as t1
+
+    def rejected(*_: object, **__: object) -> object:
+        raise t1.KeyRejected(t1.KEY_REJECTED)
+
+    monkeypatch.setattr(score_run, "ai_locator", lambda *a, **k: (object(), None))
+    monkeypatch.setattr(score_run.locator, "locate", rejected)
+    key = Path(__file__)  # outside nothing: patch the repo guard instead
+    monkeypatch.setattr(score_run, "refuse_inside_repo", lambda p: p)
+    monkeypatch.setattr(score_run.locator, "parse_workbook", lambda *a, **k: object())
+    assert score_run.main(["--ai", "--key", str(key)]) == 2
+    assert "key was rejected" in capsys.readouterr().err

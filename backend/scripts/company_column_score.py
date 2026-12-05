@@ -314,25 +314,16 @@ class MemoryLedger:
 
     def __init__(self) -> None:
         self.spent = 0
+        self.guard: Any = None  # the budget guard: it also counts failed and unpriced calls at their worst case
+
+    def total_microusd(self) -> int:
+        return max(self.spent, self.guard.spent_micro if self.guard is not None else 0)
 
     def month_spend_microusd(self, org_id: uuid.UUID) -> int:
         return self.spent
 
     def record(self, *, reply: Any, **_: Any) -> None:
         self.spent += int(getattr(reply, "cost_microusd", 0) or 0)
-
-
-def worst_case_call_usd(settings: Any) -> float:
-    """The most one call can cost: a full part of input and the largest reply the locator asks for, times 1.5."""
-
-    from decimal import Decimal
-
-    from backend.app.adapters.llm.pricing import price_for
-    from backend.app.services.company_column.ai import MAX_OUTPUT_TOKENS
-
-    price = price_for(settings.ai_provider, settings.ai_model, prompt_tokens=settings.ai_part_tokens)
-    usd = (Decimal(settings.ai_part_tokens) * price.input + Decimal(MAX_OUTPUT_TOKENS) * price.output) / 1_000_000
-    return float(usd) * 1.5
 
 
 def ai_locator(max_usd: float, documents: int = 0) -> tuple[Any, MemoryLedger]:
@@ -343,20 +334,26 @@ def ai_locator(max_usd: float, documents: int = 0) -> tuple[Any, MemoryLedger]:
 
     from backend.app.adapters.llm.factory import get_llm
     from backend.app.core.config import get_settings
-    from backend.app.services.company_column.ai import AiLocator
+    from backend.app.services.company_column.ai import MAX_OUTPUT_TOKENS, AiLocator
     from backend.scripts import ai_t1_run as t1
 
-    api_key = t1.obtain_key()
     settings = get_settings().model_copy(update={
-        "anthropic_api_key": SecretStr(api_key), "ai_provider": "anthropic", "ai_suggestions_enabled": True,
-        "ai_monthly_cap_usd": max_usd})
-    worst = worst_case_call_usd(settings)
+        "ai_provider": "anthropic", "ai_suggestions_enabled": True, "ai_monthly_cap_usd": max_usd})
+    try:
+        worst = t1.worst_case_call_usd(settings, MAX_OUTPUT_TOKENS)
+    except Exception as exc:  # e.g. UnknownModelError
+        raise SystemExit(t1.user_wording(str(exc))) from None
+    settings = settings.model_copy(update={"ai_monthly_cap_usd": max(0.0, max_usd - worst)})
+    print(t1.plan_text(settings, worst, max_usd, documents, first_line=(
+        f"Sustentra's AI will read {documents} workbooks, one call per workbook (at most {settings.ai_part_tokens:,} "
+        "tokens each).")), file=sys.stderr, flush=True)
+    settings = settings.model_copy(update={"anthropic_api_key": SecretStr(t1.obtain_key())})
     real = get_llm(settings)
     if real is None:
         raise SystemExit("no client for Sustentra's AI could be built (no key in this process)")
-    print(t1.plan_text(settings, worst, max_usd, documents), file=sys.stderr, flush=True)
     guard = t1.BudgetGuard(real, max_usd, worst)
     ledger = MemoryLedger()
+    ledger.guard = guard
     return AiLocator(settings=settings, ledger=ledger, client_factory=lambda _s: guard), ledger
 
 
@@ -378,15 +375,26 @@ def main(argv: list[str] | None = None) -> int:
     samples = [(s, Path(p)) for s, p in args.sample] if args.sample else list(SAMPLES.items())
     if args.ai and args.max_usd <= 0:
         raise SystemExit("--max-usd must be above 0")
+    import logging
+
+    from backend.scripts import ai_t1_run as t1
+
+    logging.basicConfig(level=logging.WARNING)
+    for handler in logging.getLogger().handlers:
+        handler.addFilter(t1.UserWording())
     ai, ledger = ai_locator(args.max_usd, len(samples)) if args.ai else (None, None)
-    for sheet_name, workbook in samples:
-        grid = locator.parse_workbook(workbook, f"score-{sheet_name}", None)
-        located = locator.locate(grid, lines, ai=ai, org_id=str(uuid.uuid4()) if ai else None,
-                                 document_id=f"score-{sheet_name}")
-        rows = read_key(key, sheet_name, lines, grid.sheets)
-        print_score(f"{sheet_name}: {workbook.name}", score(rows, located, SKIPPED.get(sheet_name, 0)), located)
+    try:
+        for sheet_name, workbook in samples:
+            grid = locator.parse_workbook(workbook, f"score-{sheet_name}", None)
+            located = locator.locate(grid, lines, ai=ai, org_id=str(uuid.uuid4()) if ai else None,
+                                     document_id=f"score-{sheet_name}")
+            rows = read_key(key, sheet_name, lines, grid.sheets)
+            print_score(f"{sheet_name}: {workbook.name}", score(rows, located, SKIPPED.get(sheet_name, 0)), located)
+    except t1.KeyRejected as stop:
+        print(f"\n{stop}", file=sys.stderr)
+        return 2
     if ledger is not None:
-        print(f"\nAI spend this run: ${ledger.spent / 1_000_000:.4f}")
+        print(f"\nAI spend this run: ${ledger.total_microusd() / 1_000_000:.4f}")
     return 0
 
 

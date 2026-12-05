@@ -98,6 +98,14 @@ def test_budget_guard_refuses_a_call_that_could_cross_the_budget() -> None:
     assert inner.calls == 2 and guard.refused == 1 and guard.spent_micro == 800_000
 
 
+class FakeStdin:
+    def __init__(self, tty: bool) -> None:
+        self.tty = tty
+
+    def isatty(self) -> bool:
+        return self.tty
+
+
 def test_key_comes_from_the_environment_or_a_hidden_prompt(monkeypatch: pytest.MonkeyPatch) -> None:
     asked: list[str] = []
 
@@ -106,6 +114,7 @@ def test_key_comes_from_the_environment_or_a_hidden_prompt(monkeypatch: pytest.M
         return "fictional-key"
 
     monkeypatch.setattr(t1.getpass, "getpass", hidden_prompt)
+    monkeypatch.setattr(t1.sys, "stdin", FakeStdin(True))
     monkeypatch.setenv("ANTHROPIC_API_KEY", "already-set")
     assert t1.obtain_key() == "already-set"
     assert asked == []
@@ -132,8 +141,91 @@ def test_a_missing_prompt_stops_cleanly_and_log_lines_say_sustentras_ai(monkeypa
         raise EOFError
 
     monkeypatch.setattr(t1.getpass, "getpass", no_terminal)
+    monkeypatch.setattr(t1.sys, "stdin", FakeStdin(True))
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     with pytest.raises(SystemExit, match="no key given"):
         t1.obtain_key()
     record = logging.LogRecord("x", logging.WARNING, "f", 1, "ai extraction: Claude call failed (%s)", ("LookupError",), None)
     assert t1.UserWording().filter(record) and record.getMessage() == "ai extraction: Sustentra's AI call failed (LookupError)"
+
+
+def test_no_tty_refuses_before_getpass_can_echo_stdin(monkeypatch: pytest.MonkeyPatch) -> None:
+    def must_not_be_asked(prompt: str) -> str:
+        raise AssertionError("getpass must not be reached")
+
+    monkeypatch.setattr(t1.getpass, "getpass", must_not_be_asked)
+    monkeypatch.setattr(t1.sys, "stdin", FakeStdin(False))
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    with pytest.raises(SystemExit, match="no key given"):
+        t1.obtain_key()
+
+
+def test_worst_case_is_a_declined_attempt_plus_a_reply_at_the_dearest_rate_times_retries() -> None:
+    from backend.app.adapters.llm.base import MAX_RETRIES
+    from backend.app.adapters.llm.pricing import PRICES
+
+    settings, _ = t1.ai_settings(5.0, "fictional-key")
+    own = PRICES[settings.ai_provider][settings.ai_model]
+    top_in = max(p.input for p in PRICES[settings.ai_provider].values())
+    top_out = max(p.output for p in PRICES[settings.ai_provider].values())
+    tin, tout = settings.ai_part_tokens, 1000
+    expected = (tin * own.input + tout * own.output + tin * top_in + tout * top_out) / 1_000_000
+    expected = float(expected) * (1 + MAX_RETRIES) * t1.WORST_CASE_SAFETY
+    assert t1.worst_case_call_usd(settings, tout) == pytest.approx(expected, rel=1e-12)
+    assert t1.worst_case_call_usd(settings, tout) > 2 * float((tin * own.input + tout * own.output) / 1_000_000)
+
+
+class _Boom(RuntimeError):
+    def __init__(self, status: int | None) -> None:
+        super().__init__("boom")
+        self.status_code = status
+
+
+class _Inner:
+    provider = "anthropic"
+    model = "fictional"
+
+    def __init__(self, behave: str) -> None:
+        self.behave = behave
+
+    def structured(self, **_: Any) -> Any:
+        if self.behave == "error":
+            raise _Boom(500)
+        if self.behave == "401":
+            raise _Boom(401)
+        return StructuredReply(outcome="ok", output=None, model="m", usage=TokenUsage(), cost_microusd=None,
+                               request_id=None, stop_reason=None, refusal_category=None)
+
+
+def _guard(behave: str) -> t1.BudgetGuard:
+    return t1.BudgetGuard(_Inner(behave), 10.0, 1.0)  # type: ignore[arg-type]
+
+
+def _ask(guard: t1.BudgetGuard) -> Any:
+    return guard.structured(system="s", content="c", output_type=BaseModel, max_tokens=1)
+
+
+def test_a_failed_call_is_counted_at_the_worst_case() -> None:
+    guard = _guard("error")
+    with pytest.raises(_Boom):
+        _ask(guard)
+    assert guard.spent_micro == 1_000_000 and guard.failed == 1
+
+
+def test_an_unpriced_reply_is_counted_at_the_worst_case() -> None:
+    guard = _guard("ok")
+    _ask(guard)
+    assert guard.spent_micro == 1_000_000 and guard.unpriced == 1
+
+
+def test_a_rejected_key_stops_the_run_and_is_not_counted_or_swallowed() -> None:
+    guard = _guard("401")
+    with pytest.raises(t1.KeyRejected, match="key was rejected"):
+        _ask(guard)
+    assert not issubclass(t1.KeyRejected, Exception)  # the AI code's `except Exception` cannot swallow it
+
+
+def test_user_wording_hides_model_ids_and_the_vendor() -> None:
+    text = "ai: no price for served model claude-opus-5-5; Anthropic said No price for model 'claude-sonnet-5-5' on anthropic"
+    out = t1.user_wording(text)
+    assert "claude" not in out.lower() and "anthropic" not in out.lower()
