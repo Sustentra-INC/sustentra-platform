@@ -639,6 +639,8 @@ class EvidenceTreeService:
 
         loaded = loaded or self.load(engagement, can_see, decisions)
         line = next((ln for ln in loaded.lines if ln.key == key), None)
+        if line is None and key in cl.GENERAL_TARGETS:
+            line = self._general_line(key)  # the tree's General folder: a place for documents, not a calculation line
         if line is None:
             return None
         # The recalculation decides what counts: a record it lists as awaiting review does not, and
@@ -722,7 +724,8 @@ class EvidenceTreeService:
         history_total = len(history)
         history = history[:HISTORY_CAP]
         return {
-            "line": line.to_dict(),
+            "line": {**line.to_dict(), "kind": "general", "feedsCalculation": False}
+            if key in cl.GENERAL_TARGETS else line.to_dict(),
             "calculated": calculated,
             # why nothing is calculated when Methodology review chose a GWP set the data cannot calculate
             "calculation_blocked": recalculation.get("gwp_blocked") or recalculation.get("period_blocked"),
@@ -738,6 +741,16 @@ class EvidenceTreeService:
             "history": history,
             "history_total": history_total,
         }
+
+    @staticmethod
+    def _general_line(key: str) -> cl.CalculationLine:
+        """The pseudo-line a category's General folder is read through: same shape as a line, never calculated."""
+
+        category = key[: -len(cl.GENERAL_SUFFIX)]
+        return cl.CalculationLine(
+            key=key, scope=cl.CATEGORY_SCOPE[category], category=category, level2="general",
+            level2_label=cl.GENERAL_LABEL, anchor_kind="company", anchor_id=cl.COMPANY_ANCHOR,
+            label=cl.GENERAL_LABEL, facility_id=None, created_by_user=False)
 
     @staticmethod
     def _row_of(doc: DocState, record: ReviewedRecord, item: Any, shown: Any, unit: str | None,

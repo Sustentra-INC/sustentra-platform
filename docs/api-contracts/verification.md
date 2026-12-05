@@ -91,6 +91,8 @@ The step-by-step working of one line, fetched when its panel opens. Includes the
 
 The line's schedule: every value on it by month, with its rows, coverage and history.
 
+`line_key` may also be a category's General folder key (`stationary:general`, `mobile:general`, `purchased_energy:general`, ... the `general.key` of the evidence tree): the schedule of the documents filed there, with `line.kind: "general"`, `line.feedsCalculation: false` and `calculated: false`; empty lists for an empty folder.
+
 - Who: readers. Response `200` (top-level fields):
 
 | Field | Type | Notes |
