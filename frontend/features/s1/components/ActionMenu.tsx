@@ -2,6 +2,7 @@
 
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { portalRoot } from "./portalRoot";
 
 import { IconMore } from "./icons";
 
@@ -147,7 +148,7 @@ export function ActionMenu({
                 ) : null
               )}
             </div>,
-            document.querySelector(".s1-app") ?? document.body
+            portalRoot()
           )
         : null}
     </div>

@@ -37,7 +37,7 @@ function RequestsPage() {
       onResolve={store.resolveAsk}
       onWithdraw={store.withdrawAsk}
       onEdit={store.editAsk}
-      onRaiseFollowUp={vi.fn()}
+      onReopen={vi.fn()}
       onOpenSource={vi.fn()}
     />
   );

@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { portalRoot } from "../portalRoot";
 
 import type { TraceSourceRef } from "../../api/calcTrace";
 
@@ -153,7 +154,7 @@ export function TraceSourceNote({
                 </button>
               ) : null}
             </div>,
-            document.body,
+            portalRoot(),
           )
         : null}
     </>

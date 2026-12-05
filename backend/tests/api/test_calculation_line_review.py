@@ -33,9 +33,12 @@ class Rows:
         self.events: list[dict[str, Any]] = []
         self.audit: list[dict[str, Any]] = []
 
-    async def current(self, db: Any, engagement_id: Any, line_key: str | None = None) -> list[dict[str, Any]]:
+    async def current(self, db: Any, engagement_id: Any, line_key: str | None = None, *,
+                      company: bool = False) -> list[dict[str, Any]]:
         latest: dict[tuple[str, str], dict[str, Any]] = {}
         for e in self.events:
+            if (e.get("target") == "company") != company:  # BE-11c: the company column's rows are read apart
+                continue
             if line_key is None or e["line_key"] == line_key:
                 latest[(e["line_key"], e["stream"])] = e
         return list(latest.values())

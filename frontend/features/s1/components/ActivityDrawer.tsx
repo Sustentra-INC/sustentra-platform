@@ -1,6 +1,7 @@
 "use client";
 
 import { createPortal } from "react-dom";
+import { portalRoot } from "./portalRoot";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { ACTIVITY_TABS, activityCode, activityMessage, tabOf, type ActivityFilters, type ActivityItem, type ActivityPage, type EngagementMember } from "../api/activity";
@@ -343,7 +344,7 @@ export function ActivityDrawer({ api, onClose, onEngagementGone }: { api: Activi
         </div>
       </aside>
     </div>,
-    document.querySelector(".s1-app") ?? document.body
+    portalRoot()
   );
 }
 

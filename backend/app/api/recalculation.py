@@ -44,6 +44,7 @@ from backend.app.services.engagement_recalculation_service import (
     DATA_POINT_CATALOGUE,
     DATA_POINTS,
     EngagementRecalculationService,
+    materiality_tolerance,
 )
 from backend.app.services.workpaper_copy_store import (
     CopyRecord,
@@ -169,6 +170,11 @@ async def get_line_trace(
         # BE-11j: how many live notes each box has (one query for the line; counts only, never a note's text)
         counts = await comment_service.box_note_counts(db, engagement["id"], line_key)
         trace = comment_service.with_note_counts(trace, line_key, counts)
+        if trace.get("panel") == "stationary":  # BE-11c: the company column's values, display only
+            from backend.app.api.company_column import with_company_values
+
+            tolerance = float(result.get("tolerance_pct") or materiality_tolerance(engagement.get("settings")))
+            trace = await with_company_values(db, engagement, line_key, trace, tolerance)
     out = {"line_key": line_key, "trace": trace}
     if line.get("decisions"):
         out["decisions"] = line["decisions"]

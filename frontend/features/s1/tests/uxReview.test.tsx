@@ -158,7 +158,7 @@ describe("requests: a request's status on one line", () => {
         onResolve={vi.fn()}
         onWithdraw={onWithdraw}
         onEdit={vi.fn()}
-        onRaiseFollowUp={vi.fn()}
+        onReopen={vi.fn()}
         onOpenSource={vi.fn()}
       />
     );
@@ -194,7 +194,7 @@ describe("coverage & requests: one page", () => {
         onResolve={vi.fn()}
         onWithdraw={vi.fn()}
         onEdit={vi.fn()}
-        onRaiseFollowUp={vi.fn()}
+        onReopen={vi.fn()}
         onOpenSource={vi.fn()}
       />
     );

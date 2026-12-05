@@ -123,7 +123,9 @@ _ITEMS_STAMP = text(
     "SELECT count(*) AS n, coalesce(max(updated_at)::text, '') AS top, "
     "md5(coalesce(string_agg(kind || ':' || item_key || ':' || md5((payload - 'claim')::text), '|' "
     "ORDER BY kind, item_key), '')) AS digest FROM workpaper_items "
-    "WHERE engagement_id = :engagement_id AND kind <> 'ask'"
+    "WHERE engagement_id = :engagement_id AND kind <> 'ask' "
+    # BE-11c: the company column's rows never feed the Evidence data or the recalculation
+    "AND NOT (kind = 'calc_line' AND coalesce(payload ->> 'target', '') = 'company')"
 )
 # Settings the Evidence data does not read: the Requests tree's categories (``request_tree_service.SETTINGS_KEY``).
 _UNREAD_SETTINGS = ("requestCategories",)

@@ -1,10 +1,11 @@
 /**
  * Request threads in the demo, answered as staging answers them (requests.md, "Threads and replies"): the thread,
- * posting a reply (multipart, with an Idempotency-Key), deleting my reply (a tombstone), a reply file's download, and
- * closing a request. The demo keeps the replies here and saves them with the rest of its state; a reply's files are
+ * posting a reply (multipart, with an Idempotency-Key), deleting my reply (a tombstone), a reply file's download,
+ * creating a request with files (DA-2: its opening message), and closing and reopening a request. The demo keeps the replies here and saves them with the rest of its state; a reply's files are
  * kept in the browser (requests/threadFiles.ts). The seeded client reply with its PDF is the starting point.
  */
 import { ApiError } from "../../../lib/api";
+import type { CreateRequestBody } from "../api/requests";
 import type { FiledAnswer, PlacementSuggestions, Reply, ReplyFile, ThreadResponse } from "../api/requestThreads";
 import type { EvidenceFolderSetting } from "../api/evidenceTree";
 import { matchScore, replaceCandidates, saveTargets, suggestFolder, suggestReplacement } from "../requests/fileTargets";
@@ -13,7 +14,7 @@ import { fileBlob, keepFile, pdfPageCount } from "../requests/threadFiles";
 import { buildTree } from "./evidenceTree";
 import { engagementNow } from "./linesModel";
 import { demoArrivalsDismissedAt, saveDemoDecision, setDemoArrivalsDismissedAt, setDemoEngagement, setDemoFromRequests } from "./state";
-import type { Ask } from "../types/requests";
+import { REQUEST_TYPES, type Ask } from "../types/requests";
 import { DEMO_ACTOR } from "./methodologyData";
 import { demoAsks, demoRequestNodePath, demoTreeRequest } from "./requestsTree";
 import type { DemoRoute } from "./types";
@@ -37,6 +38,8 @@ const seed = (): Record<string, Reply[]> => ({
 
 let replies: Record<string, Reply[]> = seed();
 const byKey = new Map<string, Reply>();
+/** Creates with files, by Idempotency-Key: the request and its opening message, answered again on a repeat. */
+const createdByKey = new Map<string, Ask & { openingReply: Reply }>();
 
 /** What became of each reply file saved or used to replace a document (the file is placed once). */
 interface Placed {
@@ -113,6 +116,8 @@ async function post(engagementId: string, askId: string, form: FormData, key: st
     if (!/^[A-Za-z0-9._:-]{1,128}$/.test(key)) refuse(422, "invalid_idempotency_key");
     const seen = byKey.get(key);
     if (seen) return seen.askId === askId ? seen : refuse(409, "idempotency_key_reused");
+    // A key belongs to its route: one used to create a request can't post a reply.
+    if (createdByKey.has(key)) refuse(409, "idempotency_key_reused");
   }
   if (ask.state === "not_yet_sent") refuse(409, "request_not_sent");
   const body = String(form.get("body") ?? "").trim();
@@ -120,6 +125,21 @@ async function post(engagementId: string, askId: string, form: FormData, key: st
   if (Array.from(body).length > 10000) refuse(422, "invalid_body");
   if (files.length > 10) refuse(422, "too_many_files");
   if (!body && !files.length) refuse(422, "empty_reply");
+  checkFiles(files);
+  const kept = await keepFiles(files);
+  const reply: Reply = {
+    id: newId("MSG"), askId, authorUserId: DEMO_USER_ID, authorName: DEMO_ACTOR.name, authorKind: "team",
+    body, createdAt: new Date().toISOString(), editedAt: null, deleted: false, deletedAt: null, files: kept,
+  };
+  replies = { ...replies, [askId]: [...repliesOf(askId), reply] };
+  if (key) byKey.set(key, reply);
+  void engagementId;
+  return reply;
+}
+
+/** A reply's (or a new request's) files, checked as the server checks them: a name with an extension, a type it takes, not
+ *  empty, at most 25 MB each. */
+function checkFiles(files: File[]): void {
   for (const f of files) {
     const ext = f.name.includes(".") ? f.name.split(".").pop()!.toLowerCase() : "";
     if (!ext) refuse(422, "invalid_file_name");
@@ -127,6 +147,10 @@ async function post(engagementId: string, askId: string, form: FormData, key: st
     if (f.size === 0) refuse(422, "empty_file");
     if (f.size > ATTACH_MAX_BYTES) refuse(413, "file_too_large");
   }
+}
+
+/** Keeps the files in the browser (the demo's byte store) and describes them as the server does. */
+async function keepFiles(files: File[]): Promise<ReplyFile[]> {
   const kept: ReplyFile[] = [];
   for (const f of files) {
     const id = newId("FILE");
@@ -136,14 +160,92 @@ async function post(engagementId: string, askId: string, form: FormData, key: st
     const pageCount = ext === "pdf" ? await pdfPageCount(f) : ext === "csv" || ext.startsWith("xls") ? null : 1;
     kept.push({ id, name: f.name, type: f.type || ATTACH_TYPES[ext], size: f.size, pageCount });
   }
-  const reply: Reply = {
-    id: newId("MSG"), askId, authorUserId: DEMO_USER_ID, authorName: DEMO_ACTOR.name, authorKind: "team",
-    body, createdAt: new Date().toISOString(), editedAt: null, deleted: false, deletedAt: null, files: kept,
-  };
-  replies = { ...replies, [askId]: [...repliesOf(askId), reply] };
-  if (key) byKey.set(key, reply);
+  return kept;
+}
+
+/** The whole create body's limit: the 25 MB file limit plus 1 MB for the multipart envelope, over all files. */
+const CREATE_BODY_MAX = ATTACH_MAX_BYTES + 1024 * 1024;
+const ID = /^[A-Za-z0-9:._-]{1,200}$/;
+
+const invalid = (field: string, msg: string): never => {
+  const detail = [{ loc: ["body", field], msg, type: "value_error" }];
+  throw new ApiError(422, msg, { detail }, null);
+};
+
+/**
+ * POST …/requests with files (DA-2), as staging answers it: `payload` (the JSON body) and 0-10 `files`, an optional
+ * Idempotency-Key. The files become the request's opening message; the answer is the request plus `openingReply`. The
+ * same key again answers the same (200); a key used for another request, or for a reply, is refused. The request
+ * itself is the demo store's to keep (the app adds it under the id answered here).
+ */
+async function create(engagementId: string, form: FormData, key: string | null): Promise<Ask & { openingReply?: Reply }> {
   void engagementId;
-  return reply;
+  for (const [name, value] of form.entries()) {
+    if (name !== "payload" && name !== "files") refuse(422, "unknown_form_field");
+    if (name === "files" && !(value instanceof File)) refuse(422, "invalid_files");
+  }
+  const raw = form.get("payload");
+  if (typeof raw !== "string") refuse(422, "payload_required");
+  let payload: CreateRequestBody;
+  try {
+    payload = JSON.parse(raw as string) as CreateRequestBody;
+  } catch {
+    return invalid("payload", "The payload is not JSON.");
+  }
+  if (key !== null && !/^[A-Za-z0-9._:-]{1,128}$/.test(key)) refuse(422, "invalid_idempotency_key");
+  // A browser's empty file input is no file.
+  const files = form.getAll("files").filter((f): f is File => f instanceof File && !(f.name === "" && f.size === 0));
+  const row = payload.source?.origin === "methodology_row" ? (payload.source.fieldKey ?? null) : null;
+  if (key) {
+    // The same submit again: the same request and opening message, nothing new. For a Methodology row, the same row.
+    const seen = createdByKey.get(key);
+    if (seen) return (row ? seen.source.fieldKey === row : seen.id === payload.id) ? seen : refuse(409, "idempotency_key_reused");
+    if (byKey.has(key)) refuse(409, "idempotency_key_reused");
+  }
+  const text = typeof payload.whatIsNeeded === "string" ? payload.whatIsNeeded.trim() : "";
+  if (!text || Array.from(text).length > 2000) invalid("whatIsNeeded", "Write what is needed.");
+  if (!REQUEST_TYPES.some((t) => t.value === payload.type)) invalid("type", "Not a request type.");
+  if (!payload.source?.itemLabel?.trim()) invalid("itemLabel", "Name the item.");
+  if (!row && (typeof payload.id !== "string" || !ID.test(payload.id))) invalid("id", "Not a request id.");
+  if (!row && payload.id.startsWith("ASK-METH-")) refuse(422, "reserved_request_id");
+  const held = demoAsks();
+  if (row && files.length && held.some((a) => a.source.fieldKey === row && a.source.origin === "methodology_row" && (a.state === "not_yet_sent" || a.state === "requested"))) {
+    refuse(409, "request_already_open");
+  }
+  if (!row && held.some((a) => a.id === payload.id)) throw new ApiError(409, "A request with this id already exists.", { detail: "A request with this id already exists." }, null);
+  if (files.length > 10) refuse(422, "too_many_files");
+  if (files.reduce((n, f) => n + f.size, 0) > CREATE_BODY_MAX) refuse(413, "file_too_large");
+  checkFiles(files);
+  // A Methodology row's request takes the server's id (the next free one).
+  let id = payload.id;
+  if (row) {
+    id = `ASK-METH-${row}`;
+    for (let n = 2; held.some((a) => a.id === id); n += 1) id = `ASK-METH-${row}-${n}`;
+  }
+  const at = new Date().toISOString();
+  const ask: Ask = {
+    id, type: payload.type, whatIsNeeded: text,
+    source: { ...payload.source, itemLabel: payload.source.itemLabel.trim() },
+    raisedByName: DEMO_ACTOR.name, raisedByLogin: DEMO_ACTOR.login, raisedAt: at,
+    state: "not_yet_sent", requestNumber: null, lineNumber: null, linkedFromAskId: payload.linkedFromAskId ?? null,
+    ...(payload.category ? { category: payload.category } : {}),
+    resolution: null, withdrawReason: null,
+    history: [{ kind: "raised", actorName: DEMO_ACTOR.name, actorLogin: DEMO_ACTOR.login, at }],
+  };
+  if (!files.length) return ask;
+  const opening: Reply = {
+    id: newId("MSG"), askId: id, authorUserId: DEMO_USER_ID, authorName: DEMO_ACTOR.name, authorKind: "team",
+    body: "", createdAt: at, editedAt: null, deleted: false, deletedAt: null, files: await keepFiles(files), opening: true,
+  };
+  replies = { ...replies, [id]: [opening, ...repliesOf(id)] };
+  const answer = { ...ask, openingReply: opening };
+  if (key) createdByKey.set(key, answer);
+  return answer;
+}
+
+/** The request's opening files are the team's, not something the client sent: they can't be placed. */
+function refuseOpening(askId: string, replyId: string): void {
+  if (repliesOf(askId).find((r) => r.id === replyId)?.opening) refuse(409, "opening_file_not_placeable");
 }
 
 const ONE = "^/engagements/(?<id>[^/]+)/requests/(?<ask>[^/]+)";
@@ -207,6 +309,16 @@ function suggestions(engagementId: string, askId: string, replyId: string, fileI
 
 export const requestThreadRoutes: DemoRoute[] = [
   {
+    method: "POST",
+    path: /^\/engagements\/(?<id>[^/]+)\/requests$/,
+    handle: ({ params, body, headers }) => {
+      if (body instanceof FormData) return create(params.id, body, headers.get("Idempotency-Key"));
+      const form = new FormData();
+      form.append("payload", JSON.stringify(body ?? {}));
+      return create(params.id, form, null);
+    },
+  },
+  {
     method: "GET",
     path: new RegExp(`${ONE}/thread$`),
     handle: ({ params }): ThreadResponse => demoThread(params.id, params.ask),
@@ -223,6 +335,8 @@ export const requestThreadRoutes: DemoRoute[] = [
       askOf(params.ask);
       const reply = repliesOf(params.ask).find((r) => r.id === params.reply);
       if (!reply) refuse(404, "reply_not_found");
+      // The opening message stays with the request (withdraw the request instead).
+      if (reply!.opening) refuse(409, "opening_files_locked");
       if (reply!.deleted) return reply;
       if (reply!.authorUserId !== DEMO_USER_ID) refuse(403, "not_author");
       const tombstone: Reply = { ...reply!, deleted: true, deletedAt: new Date().toISOString(), body: null, files: [] };
@@ -265,7 +379,10 @@ export const requestThreadRoutes: DemoRoute[] = [
   {
     method: "GET",
     path: new RegExp(`${FILE}/placement-suggestions$`),
-    handle: ({ params }) => suggestions(params.id, params.ask, params.reply, params.file),
+    handle: ({ params }) => {
+      refuseOpening(params.ask, params.reply);
+      return suggestions(params.id, params.ask, params.reply, params.file);
+    },
   },
   {
     method: "POST",
@@ -273,6 +390,7 @@ export const requestThreadRoutes: DemoRoute[] = [
     handle: ({ params, body }) => {
       const { folder_key, new_folder_label = null } = (body ?? {}) as { folder_key?: string; new_folder_label?: string | null };
       const file = fileOf(params.ask, params.reply, params.file);
+      refuseOpening(params.ask, params.reply);
       const id = `${params.ask}|${params.reply}|${params.file}`;
       const call = JSON.stringify({ kind: "save", folder_key, new_folder_label });
       const before = placed[id];
@@ -314,6 +432,7 @@ export const requestThreadRoutes: DemoRoute[] = [
     handle: ({ params, body }) => {
       const documentIdOld = (body as { document_id?: string } | null)?.document_id;
       const file = fileOf(params.ask, params.reply, params.file);
+      refuseOpening(params.ask, params.reply);
       const id = `${params.ask}|${params.reply}|${params.file}`;
       const call = JSON.stringify({ kind: "replace", documentIdOld });
       const before = placed[id];
@@ -351,6 +470,33 @@ export const requestThreadRoutes: DemoRoute[] = [
         throw new ApiError(409, sentence, { detail: sentence }, null);
       }
       return { ...ask, state: "resolved", resolution: { at: new Date().toISOString(), by: DEMO_ACTOR.name, link: link || null, note: note || null } };
+    },
+  },
+  {
+    // Reopen (requests.md): resolved only, back to requested with its resolution cleared and a reopened event (the
+    // resolved one stays). The same 409 sentences as the server; the demo sends no notifications.
+    method: "POST",
+    path: new RegExp(`${ONE}/reopen$`),
+    handle: ({ params }) => {
+      const ask = askOf(params.ask);
+      if (ask.state !== "resolved") {
+        const name = ask.requestNumber ? `Request ${ask.requestNumber}` : `The request for '${ask.source.itemLabel}'`;
+        const sentence =
+          ask.state === "requested"
+            ? `${name} is already open.`
+            : ask.state === "not_yet_sent"
+              ? `${name} hasn't been sent yet, so there is nothing to reopen.`
+              : `${name} is withdrawn and can't be reopened. Add a new request instead.`;
+        throw new ApiError(409, sentence, { detail: sentence }, null);
+      }
+      const at = new Date().toISOString();
+      const reopened: Ask = {
+        ...ask,
+        state: "requested",
+        resolution: null,
+        history: [...ask.history, { kind: "reopened", actorName: DEMO_ACTOR.name, actorLogin: DEMO_ACTOR.login, actorUserId: DEMO_USER_ID, at }],
+      };
+      return reopened;
     },
   },
 ];

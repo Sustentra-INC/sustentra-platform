@@ -159,11 +159,18 @@ async def lock(db: AsyncSession, engagement_id: uuid.UUID, line_key: str) -> Non
     )
 
 
-async def current(db: AsyncSession, engagement_id: uuid.UUID, line_key: str | None = None) -> list[dict[str, Any]]:
-    """The current event of every stream (the highest ``seq``) of the engagement, or of one line."""
+async def current(db: AsyncSession, engagement_id: uuid.UUID, line_key: str | None = None, *,
+                  company: bool = False) -> list[dict[str, Any]]:
+    """The current event of every stream (the highest ``seq``) of the engagement, or of one line.
+
+    ``company``: the company column's events (``target: "company"``, BE-11c) instead. They are never in the default
+    read, so the recalculation, the decision routes and the decisions list never see them: a company value cannot
+    change a number."""
 
     where = "engagement_id = :engagement_id AND kind = :kind" + (" AND payload ->> 'line_key' = :line_key"
                                                                   if line_key is not None else "")
+    where += (" AND payload ->> 'target' = 'company'" if company
+              else " AND (payload ->> 'target') IS DISTINCT FROM 'company'")
     params: dict[str, Any] = {"engagement_id": engagement_id, "kind": KIND}
     if line_key is not None:
         params["line_key"] = line_key

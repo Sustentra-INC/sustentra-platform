@@ -279,4 +279,6 @@ BODY_GUARDED_ROUTES = (
     ("POST", "/v1/assistant/chat"),
     ("POST", "/v1/pipeline/local/process-document"),
     ("POST", "/v1/engagements/{engagement_id}/calculation-lines/{line_key}/inputs/{input_id}/{side}"),
+    ("POST", "/v1/engagements/{engagement_id}/company-workbook/locate"),  # BE-11m
+    ("POST", "/v1/engagements/{engagement_id}/company-workbook/values/{value_id}"),  # BE-11c
 )

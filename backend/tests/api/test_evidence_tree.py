@@ -54,7 +54,7 @@ def wired(monkeypatch: pytest.MonkeyPatch) -> FakeStore:
 
     monkeypatch.setattr(tree_api.methodology_gwp, "load_choice", default_choice)
 
-    async def no_line_decisions(db, engagement_id, line_key=None):  # noqa: ANN001, ANN202 - the calc_line rows
+    async def no_line_decisions(db, engagement_id, line_key=None, *, company=False):  # noqa: ANN001, ANN202 - calc_line rows
         return []
 
     monkeypatch.setattr(tree_api.calc_line_review, "current", no_line_decisions)
