@@ -50,6 +50,7 @@ from backend.app.services import (
     category_lock, consolidation_basis, evidence_cache, line_totals, recalculation_lines, share_totals,
 )
 from backend.app.services.document_reads import DocumentReads, gc_paused
+from backend.app.services.halt_text import document_halt
 from backend.app.services import reported_totals
 from backend.app.services.calc_trace import steam as steam_trace
 from backend.app.services import ef_source
@@ -580,12 +581,15 @@ class EngagementRecalculationService:
 
         documents: list[dict[str, Any]] = []
         values: list[dict[str, Any]] = []
+        runs = self._latest_runs(engagement_id)
         for read in self._reads(engagement_id, can_see):
             document, results = read.document, read.results
             document_id = str(document.get("document_id"))
             latest = results[-1] if results else {}
             documents.append({
                 "document_id": document_id, "file_name": document.get("file_name"),
+                # the latest read stopped with nothing to review (same rule as the documents list and Evidence)
+                "halted": bool(document_halt(runs.get(document_id), document.get("processing_status"))["halted"]),
                 "uploaded_at": document.get("uploaded_at"), "uploaded_by": document.get("uploaded_by"),
                 "canonical_type_id": latest.get("canonical_type_id"),
                 "candidate_count": sum(1 for i in latest.get("items") or [] if not _suggested(i)),
@@ -611,6 +615,17 @@ class EngagementRecalculationService:
                     "snippet": (item.get("source_reference") or {}).get("text_snippet"),
                 })
         return {"documents": documents, "values": values}
+
+    def _latest_runs(self, engagement_id: str) -> dict[str, dict[str, Any]]:
+        """Each document's latest pipeline run; a seam without it, or one that fails, leaves documents unmarked."""
+
+        reader = getattr(self._pipeline, "latest_runs_by_document", None)
+        if reader is None:
+            return {}
+        try:
+            return reader(engagement_id)
+        except Exception:  # noqa: BLE001 - the workpaper is never refused for a halt flag
+            return {}
 
     def _reads(self, engagement_id: str, can_see: Callable[[dict], bool]) -> DocumentReads:
         """The engagement's documents with their results and decisions, read in bulk (a fixed number of
@@ -1033,7 +1048,7 @@ class EngagementRecalculationService:
             "excluded": set_aside + not_counted + left_out.pop("excluded"),
             "not_recalculated": ["Scope 1 fugitive sources other than refrigerants and fire suppression",
                                  "Scope 1 process sources", "Scope 2 cooling"],
-            # Documents read: every document whose records fed the recalculation, reviewed or not.
+            # Documents counted in the totals: every document whose records fed the recalculation, reviewed or not.
             "documents_considered": len({r.document_id for r in records} | {c.record.document_id for c in held_back}),
             # Accepted values whose documents are not on a calculation line: counted nowhere (see above).
             "uncounted_values": left_out,
