@@ -52,11 +52,10 @@ import {
   type GroupNode,
   type RequestTab,
 } from "../requests/requestTree";
-import type { AskDraft } from "../requests/requestsStore";
-import { downloadFile, keepFile } from "../requests/threadFiles";
+import type { AskDraft, AttachedFiles } from "../requests/requestsStore";
+import { downloadFile } from "../requests/threadFiles";
 import {
   attachProblem,
-  ATTACH_TYPES,
   EMPTY_THREAD,
   fileMeta,
   replyCounts,
@@ -82,6 +81,7 @@ import { CountBadge } from "./CountBadge";
 import { CoveragePanel, type CoverageState } from "./CoveragePanel";
 import { Dialog } from "./Dialog";
 import { Dropdown } from "./Dropdown";
+import { NoteButton } from "./Notes";
 import { useToast } from "./Toast";
 
 /**
@@ -366,11 +366,8 @@ function RequestsView({
   onDeleteReply,
   replyFileUrl,
   myUserId,
-  allowInternalNotes = false,
-  allowNewRequestFiles = false,
   threads: threadsProp,
   onThreadsChange,
-  keepFilesInBrowser = false,
   onReplyFileFiled,
   fileApi,
   onSaveAsk,
@@ -378,7 +375,7 @@ function RequestsView({
   onResolve,
   onWithdraw,
   onEdit,
-  onRaiseFollowUp,
+  onReopen,
   onOpenSource,
   serverRecordsActor = false,
 }: {
@@ -412,19 +409,10 @@ function RequestsView({
   replyFileUrl: (askId: string, replyId: string, fileId: string) => string | null;
   /** The signed-in person's user id: their own replies can be deleted. */
   myUserId?: string | null;
-  /** The demo only: team notes the client can't see, kept in the page. Live has no route that keeps a note on a
-   *  request team-only (replies are client-visible, comments have no request target), so it doesn't offer them.
-   *  TODO(backend): a `request` target type on the comments API (target_key = the ask id) for team-only notes. */
-  allowInternalNotes?: boolean;
-  /** The demo only: a New request can carry a file (kept in the page). Live has no route for it: a draft takes no
-   *  replies, and creating a request takes no file.
-   *  TODO(backend): accept files on create (POST .../requests), so a new request can carry its attachment. */
-  allowNewRequestFiles?: boolean;
-  /** Replies, notes and their files, per request (W-05). Without onThreadsChange the page keeps its own. */
+  /** What the page keeps per request (W-05): the Save to / Replace records. Without
+   *  onThreadsChange the page keeps its own. */
   threads?: RequestThreads;
   onThreadsChange?: (next: RequestThreads) => void;
-  /** The demo: attached files are kept in the browser so they survive a refresh. */
-  keepFilesInBrowser?: boolean;
   /** A reply file was saved to Supporting documents or replaced a document there: the app reads them again. */
   onReplyFileFiled?: (filed: ReplyFileFiled) => MaybePromise<void>;
   /** A reply file's preview, placement suggestions, and Save to / Replace (requests.md); null without a thread API. */
@@ -441,13 +429,13 @@ function RequestsView({
   } | null;
   /** Raise a request. The changes below may answer at once (the demo) or after the server
    *  has: the screen waits, and says so if one fails. */
-  onSaveAsk: (draft: AskDraft) => MaybePromise<unknown>;
+  onSaveAsk: (draft: AskDraft, attached?: AttachedFiles) => MaybePromise<unknown>;
   onSend: (askIds: string[], lineNumbers: Record<string, number>) => MaybePromise<number>;
   onResolve: (askId: string) => MaybePromise<void>;
   onWithdraw: (askId: string, reason: string) => MaybePromise<void>;
   onEdit: (askId: string, whatIsNeeded: string) => MaybePromise<void>;
-  /** Raises a new request linked to a closed one (linkedFromAskId), in the given node. Resolves to the new request. */
-  onRaiseFollowUp: (fromAsk: Ask, category: string | null) => MaybePromise<unknown>;
+  /** Reopens a resolved request (POST .../reopen). Team only: the screen is the team's, and the route 404s for a client. */
+  onReopen: (askId: string) => MaybePromise<void>;
   onOpenSource: (ask: Ask) => void;
   /** The server records who raised, sent, resolved or withdrew a request: the window does not ask,
    *  and each row says who took its latest step. */
@@ -456,15 +444,20 @@ function RequestsView({
   const [ownThreads, setOwnThreads] = useState<RequestThreads>({});
   const threads = threadsProp ?? ownThreads;
   /**
-   * A request's thread as shown: the server's replies (team, client, system lines, tombstones), with what the page
-   * still keeps itself merged in by time (Save to / Replace lines until S-07, and the demo's team-only notes).
+   * A request's thread as shown: the server's replies (team, client, system lines, tombstones), with the Save to /
+   * Replace lines the page still keeps itself merged in by time. Notes on a request are never part of it.
    */
   const threadOf = (id: string): RequestThread | undefined => {
     const local = threads[id];
     const read = serverThread(id);
-    if (!read) return local;
+    // Only the page's own lines; anything else kept from before (a demo note in a saved state) is not shown.
+    const kept = (local?.messages ?? []).filter((m) => m.system);
+    if (!read) return local && { ...local, requestFiles: [], messages: kept };
     const raiser = (team: string | null) => (engagement.engagementTeam ?? []).find((m) => m.name === team);
-    const fromServer: ThreadMessage[] = read.replies.map((r) => ({
+    const fileOf = (r: Reply) => (f: Reply["files"][number]): ThreadFile => ({ id: f.id, name: f.name, type: f.type, size: f.size, url: replyFileUrl(id, r.id, f.id), replyId: r.id, pageCount: f.pageCount ?? null });
+    // DA-2: the files the request was added with are its opening message, shown on the request itself.
+    const opening = read.replies.find((r) => r.opening && !r.deleted);
+    const fromServer: ThreadMessage[] = read.replies.filter((r) => !r.opening).map((r) => ({
       id: r.id,
       author: {
         name: r.authorName ?? "",
@@ -474,14 +467,16 @@ function RequestsView({
       },
       at: r.createdAt,
       text: r.body ?? "",
-      internal: false,
-      files: r.files.map((f) => ({ id: f.id, name: f.name, type: f.type, size: f.size, url: replyFileUrl(id, r.id, f.id), replyId: r.id, pageCount: f.pageCount ?? null })),
+      files: r.files.map(fileOf(r)),
       ...(r.authorKind === "system" ? { system: true } : {}),
       ...(r.deleted ? { deleted: true } : {}),
       ...(myUserId && r.authorUserId === myUserId && r.authorKind === "team" ? { mine: true } : {}),
     }));
-    const kept = (local?.messages ?? []).filter((m) => m.internal || m.system);
-    return { ...(local ?? EMPTY_THREAD), messages: [...fromServer, ...kept].sort((a, b) => a.at.localeCompare(b.at)) };
+    return {
+      ...(local ?? EMPTY_THREAD),
+      requestFiles: opening ? opening.files.map(fileOf(opening)) : [],
+      messages: [...fromServer, ...kept].sort((a, b) => a.at.localeCompare(b.at)),
+    };
   };
   const patchThread = (id: string, patch: (t: RequestThread) => RequestThread) => {
     const next = { ...threads, [id]: patch(threads[id] ?? EMPTY_THREAD) };
@@ -506,6 +501,8 @@ function RequestsView({
     if (!title) return;
     revealing.current = null;
     title.scrollIntoView?.({ block: "center" });
+    // Now that the page lists it: its thread (with any opening message) is read.
+    onOpenThread(id);
   });
 
   const [tab, setTab] = useState<RequestTab>("documents");
@@ -534,6 +531,10 @@ function RequestsView({
   // Closes in one click (S-18a): pending until the server answers, then settled. Either way the request shows Closed
   // at once, before the tree is read again; a settled one only while the request itself is closed.
   const [closing, setClosing] = useState<Record<string, "pending" | "settled">>({});
+  // Reopens in one click (S-18b), the same way: Awaiting client at once (a placeholder: the server works out the real
+  // status), until the tree read again says otherwise. A refusal puts Closed back and says why in the thread.
+  const [reopening, setReopening] = useState<Record<string, "pending" | "settled">>({});
+  const [reopenProblem, setReopenProblem] = useState<{ askId: string; text: string } | null>(null);
   // The send window keeps its own, because it covers the page.
   const [sendProblem, setSendProblem] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
@@ -566,6 +567,7 @@ function RequestsView({
   /** Close a request in one click: Closed at once, "Status changed." once the server agrees. A refusal puts the status
    *  back and says why; already closed (409) counts as done, and the thread and tree are read again. */
   function closeRequest(ask: Ask) {
+    setReopening((cur) => without(cur, ask.id));
     const settled = () => {
       setClosing((cur) => ({ ...cur, [ask.id]: "settled" }));
       flash("Status changed.");
@@ -577,9 +579,39 @@ function RequestsView({
         settled();
         return;
       }
-      setClosing((cur) => Object.fromEntries(Object.entries(cur).filter(([id]) => id !== ask.id)));
+      setClosing((cur) => without(cur, ask.id));
       showProblem(error);
     });
+  }
+
+  /** Reopen a resolved request in one click: Awaiting client at once, "Status changed." once the server agrees, then the
+   *  tree and thread are read again and the server's status shows. A refusal puts Closed back and says why where the
+   *  button was; "already open" (409) counts as done. */
+  function reopenRequest(ask: Ask) {
+    const settled = () => {
+      setReopening((cur) => ({ ...cur, [ask.id]: "settled" }));
+      flash("Status changed.");
+    };
+    setReopenProblem(null);
+    setClosing((cur) => without(cur, ask.id));
+    setReopening((cur) => ({ ...cur, [ask.id]: "pending" }));
+    changeRequest(
+      ask.id,
+      () => onReopen(ask.id),
+      () => {
+        settled();
+        onOpenThread(ask.id);
+      },
+      (error) => {
+        onOpenThread(ask.id);
+        if ((error as { status?: unknown } | null)?.status === 409 && ALREADY_OPEN.test(problemText(error))) {
+          settled();
+          return;
+        }
+        setReopening((cur) => without(cur, ask.id));
+        setReopenProblem({ askId: ask.id, text: problemText(error) });
+      }
+    );
   }
 
   // Every node, key and placement is the server's (requests.md): nothing here builds one.
@@ -590,6 +622,9 @@ function RequestsView({
     const close = closing[a.id];
     if (close === "pending" || (close === "settled" && (a.state === "resolved" || a.state === "withdrawn"))) return "closed";
     const row = serverRow(a);
+    // Reopened: Awaiting client until the tree, read again, has the request open (then the server's status shows).
+    const reopen = reopening[a.id];
+    if (reopen === "pending" || (reopen === "settled" && a.state === "requested" && (!row || row.status === "closed"))) return "awaiting_client";
     return row ? STATUS_FROM_SERVER[row.status] : askStatus(a);
   };
 
@@ -663,23 +698,6 @@ function RequestsView({
   function renameCategory(key: string, name: string) {
     setProblem(null);
     settle(() => onRenameCategory(key, name), () => flash(`Renamed to ${name}`), showTreeProblem);
-  }
-
-  /** A follow-up to a closed request (there is no reopen): a new request linked to it, in the same node, opened. */
-  function raiseFollowUp(ask: Ask) {
-    setProblem(null);
-    settle(
-      () => onRaiseFollowUp(ask, placement.get(ask.id) ?? null),
-      (made) => {
-        const id = (made as Ask | undefined)?.id;
-        if (!id) return;
-        setOpenThread(id);
-        onOpenThread(id);
-        revealing.current = id;
-        flash("Follow-up added, not sent yet");
-      },
-      showProblem
-    );
   }
 
   const openSend = (ids: string[]) => {
@@ -832,18 +850,6 @@ function RequestsView({
             },
           ]
         : []),
-      ...(status === "closed"
-        ? [
-            {
-              label: "Raise follow-up",
-              action: () => {
-                setProblem(null);
-                raiseFollowUp(ask);
-              },
-              icon: <IconSend size={16} />,
-            },
-          ]
-        : []),
       {
         label: expanded.includes(ask.id) ? "Hide history" : "History",
         action: () => setExpanded((cur) => (cur.includes(ask.id) ? cur.filter((x) => x !== ask.id) : [...cur, ask.id])),
@@ -988,19 +994,11 @@ function RequestsView({
                   document.querySelector<HTMLButtonElement>(`[data-thread-for="${CSS.escape(ask.id)}"]`)?.focus()
                 );
               }}
-              allowInternalNotes={allowInternalNotes}
-              onSend={(draft, key) => {
-                // The demo's team-only note stays in the page; a reply goes to the server.
-                if (draft.internal) {
-                  const note: ThreadMessage = { id: newMessageId(), author: teamAuthor(engagement), at: new Date().toISOString(), text: draft.text, internal: true, files: storeFiles(draft.files, keepFilesInBrowser) };
-                  patchThread(ask.id, (t) => ({ ...t, messages: [...t.messages, note] }));
-                  return undefined;
-                }
-                return onPostReply(ask.id, draft.text, draft.files, key).then(() => undefined);
-              }}
+              onSend={(draft, key) => onPostReply(ask.id, draft.text, draft.files, key).then(() => undefined)}
               onDeleteReply={(replyId) => onDeleteReply(ask.id, replyId).then(() => undefined)}
               onClose={() => closeRequest(ask)}
-              onFollowUp={() => raiseFollowUp(ask)}
+              onReopen={() => reopenRequest(ask)}
+              reopenProblem={reopenProblem?.askId === ask.id ? reopenProblem.text : null}
             />
           </td>
         </tr>
@@ -1049,10 +1047,10 @@ function RequestsView({
     const thread = threadOf(askId);
     if (!ask) return null;
     const own = (thread?.requestFiles ?? []).find((f) => f.id === fileId);
-    if (own) return { ask, thread, file: own, from: ask.raisedByName, at: ask.raisedAt };
+    if (own) return { ask, thread, file: own, from: ask.raisedByName, at: ask.raisedAt, opening: true };
     for (const m of thread?.messages ?? []) {
       const f = m.files.find((x) => x.id === fileId);
-      if (f) return { ask, thread, file: f, from: m.author.name, at: m.at };
+      if (f) return { ask, thread, file: f, from: m.author.name, at: m.at, opening: false };
     }
     return null;
   };
@@ -1104,12 +1102,13 @@ function RequestsView({
   }
 
   function fileRowFor(ask: Ask, thread: RequestThread | undefined, message: ThreadMessage, file: ThreadFile): ReactNode {
-    // Internal-note files stay in the thread; every other reply file can go to Supporting documents.
-    if (message.internal) return <FileRow file={file} />;
+    // The request's own files (its opening message, DA-2) are the team's: Preview and Download, not Save to or Replace.
+    const opening = message.id === requestMessageId(ask.id);
     return (
       <FileRow
         file={file}
         actions={{
+          placeable: !opening,
           selected: preview?.fileId === file.id,
           done: thread?.fileActions?.[file.id] ?? null,
           busy: filePending === file.id,
@@ -1328,7 +1327,6 @@ function RequestsView({
       {newRequest ? (
         <NewRequestDialog
           initialTab={newRequest.tab}
-          allowFiles={allowNewRequestFiles}
           categoryFor={(t) => {
             const last = lastFolder ? index.get(lastFolder) : undefined;
             return last && last.tab === t && last.kind !== "heading" && !last.locked ? last.key : rootKey(roots, t);
@@ -1346,21 +1344,18 @@ function RequestsView({
             },
           }}
           onCancel={() => setNewRequest(null)}
-          onAdd={(draft, category, files) => {
+          onAdd={(draft, category, attached) => {
             const mine = newRequest;
             setProblem(null);
             added.current = null;
             // Filed under the node picked: its key goes with the request (POST /requests `category`). Picked before the
             // sub-tab's tree arrived: its Uncategorised, or (still unknown) the server's default node.
             const picked = category || rootKey(roots, mine.tab) || null;
-            return andThen(onSaveAsk({ ...draft, category: picked }), (saved) => {
+            // With files: one multipart create (DA-2); the server keeps them as the request's opening message.
+            return andThen(onSaveAsk({ ...draft, category: picked }, attached ?? undefined), (saved) => {
               const id = (saved as Ask | undefined)?.id;
               if (id) {
                 // The request carries its category (the node picked); the tree is read again and lists it there.
-                if (files.length) {
-                  const kept = storeFiles(files, keepFilesInBrowser);
-                  patchThread(id, (t) => ({ ...t, requestFiles: kept }));
-                }
                 // Show it: its sub-tab, every folder above it open, nothing filtered out, its thread open.
                 const node = index.get(category);
                 const above: Record<string, boolean> = {};
@@ -1439,6 +1434,7 @@ function RequestsView({
             const done = previewFile.thread?.fileActions?.[previewFile.file.id];
             return done ? actionLine(done) : "Not saved to Supporting documents yet";
           })()}
+          placeable={!previewFile.opening}
           canFile={Boolean(fileApi && previewFile.file.replyId) && !previewFile.thread?.fileActions?.[previewFile.file.id]}
           load={fileApi && previewFile.file.replyId ? () => fileApi.preview(previewFile.ask.id, previewFile.file.replyId!, previewFile.file.id) : null}
           busy={filePending === previewFile.file.id}
@@ -1658,7 +1654,6 @@ function AreaPicker({ value, onChange, labelId }: { value: RequestTab; onChange:
 /** "+ New request" (W-06): today's request fields, plus where the request goes. */
 function NewRequestDialog({
   initialTab,
-  allowFiles,
   categoryFor,
   roots,
   index,
@@ -1669,8 +1664,6 @@ function NewRequestDialog({
   onAdd,
 }: {
   initialTab: RequestTab;
-  /** The demo only: an attachment on the new request. */
-  allowFiles: boolean;
   /** The default category in an area. */
   categoryFor: (tab: RequestTab) => string;
   roots: Record<RequestTab, GroupNode[]>;
@@ -1679,8 +1672,9 @@ function NewRequestDialog({
   serverRecordsActor: boolean;
   returnFocusTo: { readonly current: HTMLElement | null };
   onCancel: () => void;
-  /** May answer after the server has: the window waits, and keeps what was typed if the save fails. */
-  onAdd: (draft: AskDraft, category: string, files: File[]) => MaybePromise<unknown>;
+  /** May answer after the server has: the window waits, and keeps what was typed (and the files) if the save fails.
+   *  `attached`: the files and this submit's Idempotency-Key; null with no file (the plain create). */
+  onAdd: (draft: AskDraft, category: string, attached: AttachedFiles | null) => MaybePromise<unknown>;
 }) {
   const [tab, setTab] = useState<RequestTab>(initialTab);
   const [picked, setCategory] = useState(() => categoryFor(initialTab));
@@ -1694,6 +1688,8 @@ function NewRequestDialog({
   const signed = team.find((m) => m.login === engagement.signedInLogin) ?? me ?? team[0] ?? { name: "You", login: "you" };
   const [raisedBy, setRaisedBy] = useState(signed.login);
   const attach = useAttach();
+  // One Idempotency-Key per submit (DA-2), reused when the same request with the same files is tried again.
+  const submit = useRef<{ same: string; key: string } | null>(null);
   const [pending, setPending] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const close = () => {
@@ -1715,13 +1711,23 @@ function NewRequestDialog({
       raisedByName: chosen.name,
       raisedByLogin: chosen.login,
     };
+    let attached: AttachedFiles | null = null;
+    if (attach.files.length) {
+      const same = JSON.stringify([draft, category, attach.files.map((f) => [f.name, f.size, f.lastModified])]);
+      if (submit.current?.same !== same) submit.current = { same, key: newIdempotencyKey() };
+      attached = { files: attach.files, idempotencyKey: submit.current.key };
+    }
     setPending(true);
     setProblem(null);
     settle(
-      () => onAdd(draft, category, attach.files),
+      () => onAdd(draft, category, attached),
       () => setPending(false),
       (e) => {
         setPending(false);
+        // The server answered and refused (4xx): nothing was stored, so the next click is a new submit with a new key.
+        // No answer, or a server error: the next click retries this one with the same key.
+        const status = (e as { status?: unknown } | null)?.status;
+        if (typeof status === "number" && status < 500) submit.current = null;
         setProblem(problemText(e));
       }
     );
@@ -1801,17 +1807,15 @@ function NewRequestDialog({
             </div>
           )}
         </div>
-        {allowFiles ? (
-          <div className="s1-req-add__field">
-            <span className="s1-field-label">
-              Attachment <span className="s1-optional">(optional)</span>
-            </span>
-            {attach.input}
-            {attach.list}
-            {attach.error}
-            <span>{attach.button}</span>
-          </div>
-        ) : null}
+        <div className="s1-req-add__field">
+          <span className="s1-field-label">
+            Attachment <span className="s1-optional">(optional)</span>
+          </span>
+          {attach.input}
+          {attach.list}
+          {attach.error}
+          <span>{attach.button}</span>
+        </div>
         {problem ? (
           <p className="s1-system-banner" role="alert">
             {problem}
@@ -2172,8 +2176,16 @@ function breadcrumb(key: string, index: Map<string, GroupNode>): string {
 
 /* ================================ the thread ================================ */
 
-let messageSeq = 0;
-const newMessageId = () => `MSG-${Date.now().toString(36)}-${(messageSeq += 1)}`;
+/** The server's 409 when the request is open already (requests.md): a reopen that is done. */
+const ALREADY_OPEN = /is already open\.$/;
+
+/** The record without one request's entry. */
+function without<T>(cur: Record<string, T>, id: string): Record<string, T> {
+  return Object.fromEntries(Object.entries(cur).filter(([key]) => key !== id));
+}
+
+/** The request's own entry, first in its thread. */
+const requestMessageId = (askId: string) => `${askId}-request`;
 const fileExt = (name: string) => {
   const ext = (name.split(".").pop() ?? "file").toLowerCase();
   return ext === "jpeg" ? "jpg" : ext === "xls" ? "xlsx" : ext;
@@ -2197,11 +2209,11 @@ function RequestThreadPanel({
   onOpenSource,
   renderFile,
   onCollapse,
-  allowInternalNotes,
   onSend,
   onDeleteReply,
   onClose,
-  onFollowUp,
+  onReopen,
+  reopenProblem,
 }: {
   ask: Ask;
   thread: RequestThread | undefined;
@@ -2214,15 +2226,16 @@ function RequestThreadPanel({
   /** A message's file row, with its actions. */
   renderFile: (message: ThreadMessage, file: ThreadFile) => ReactNode;
   onCollapse: () => void;
-  allowInternalNotes: boolean;
-  onSend: (draft: { text: string; files: File[]; internal: boolean }, idempotencyKey: string) => Promise<void> | undefined;
+  onSend: (draft: { text: string; files: File[] }, idempotencyKey: string) => Promise<void>;
   onDeleteReply: (replyId: string) => Promise<void>;
   onClose: () => void;
-  onFollowUp: () => void;
+  onReopen: () => void;
+  /** Why the last Reopen was refused (the server's sentence), shown where the button is. */
+  reopenProblem: string | null;
 }) {
   const raiser = (engagement.engagementTeam ?? []).find((m) => m.login === ask.raisedByLogin);
   const original: ThreadMessage = {
-    id: `${ask.id}-request`,
+    id: requestMessageId(ask.id),
     author: {
       name: ask.raisedByName,
       initials: raiser?.initials || initials(ask.raisedByName),
@@ -2231,7 +2244,6 @@ function RequestThreadPanel({
     },
     at: ask.raisedAt,
     text: ask.whatIsNeeded,
-    internal: false,
     files: thread?.requestFiles ?? [],
   };
   const notSent = ask.state === "not_yet_sent";
@@ -2250,7 +2262,8 @@ function RequestThreadPanel({
       }}
     >
       <ol className="s1-reqthread__messages">
-        <Message message={original} renderFile={renderFile}>
+        {/* The request's own header carries its Notes: team only, kept beside the request, never in the thread. */}
+        <Message message={original} renderFile={renderFile} notes={<NoteButton target={{ type: "request", key: ask.id }} name={ask.whatIsNeeded} />}>
           {file ? (
             <span className="s1-reqthread__raised">
               <span aria-hidden className={`s1-et-doc-tag s1-batch__tag--${fileExt(file)}`}>{fileExt(file).toUpperCase()}</span>
@@ -2266,7 +2279,7 @@ function RequestThreadPanel({
         ))}
       </ol>
       {status === "closed" ? (
-        // A closed request is final (no reopen route): a follow-up is a new request linked to it.
+        // A resolved request reopens where Close request was; a withdrawn one stays closed.
         <div className="s1-reqthread__closed">
           <span className="s1-muted">
             {ask.state === "withdrawn"
@@ -2276,23 +2289,26 @@ function RequestThreadPanel({
                 : "Closed"}
           </span>
           {ask.state === "resolved" ? (
-            <button className="s1-button" type="button" onClick={onFollowUp}>
-              Raise follow-up
+            <button className="s1-button" type="button" disabled={pending} title="Reopens the request and notifies the client." onClick={onReopen}>
+              Reopen
             </button>
           ) : null}
+          {reopenProblem ? (
+            <p className="s1-field-error" role="alert">
+              {reopenProblem}
+            </p>
+          ) : null}
         </div>
-      ) : notSent && !allowInternalNotes ? (
-        // Not sent yet: no reply can go to the client, and live has no team-only notes.
+      ) : notSent ? (
+        // Not sent yet: no reply can go to the client (team notes are in Notes on the request).
         <p className="s1-muted s1-reqthread__hint">Send the request to the client first to reply to them.</p>
       ) : (
         <Composer
           key={ask.id}
           firstName={firstName}
-          notesOnly={notSent}
-          allowInternalNotes={allowInternalNotes}
           pending={pending}
           onSend={onSend}
-          onClose={notSent ? null : onClose}
+          onClose={onClose}
         />
       )}
     </div>
@@ -2303,12 +2319,15 @@ function Message({
   message,
   renderFile,
   onDelete,
+  notes,
   children,
 }: {
   message: ThreadMessage;
   renderFile: (message: ThreadMessage, file: ThreadFile) => ReactNode;
   /** My own reply: it can be deleted (it stays on record as a tombstone). */
   onDelete?: () => Promise<void>;
+  /** The request's Notes button, at the right of the request's own header. */
+  notes?: ReactNode;
   children?: ReactNode;
 }) {
   const { author } = message;
@@ -2333,16 +2352,14 @@ function Message({
     );
   }
   return (
-    <li className={`s1-reqthread__msg${message.internal ? " is-internal" : ""}`}>
+    <li className="s1-reqthread__msg">
       <span className={`s1-team-avatar s1-team-avatar--md s1-team-avatar--${avatarTone(author.name)}`} aria-hidden="true">
         {author.initials}
       </span>
       <div className="s1-reqthread__body">
         <div className="s1-reqthread__who">
           <strong>{author.name}</strong>
-          {message.internal ? (
-            <span className="s1-chip">Internal note · client can&rsquo;t see</span>
-          ) : author.role === "client" ? (
+          {author.role === "client" ? (
             <>
               <span className="s1-chip">Client</span>
               {author.company ? <span className="s1-muted">{author.company}</span> : null}
@@ -2382,6 +2399,7 @@ function Message({
               </button>
             )
           ) : null}
+          {notes ? <span className="s1-reqthread__notes">{notes}</span> : null}
         </div>
         {problem ? <p className="s1-field-error" role="alert">{problem}</p> : null}
         {message.text ? <p className="s1-reqthread__text">{message.text}</p> : null}
@@ -2411,6 +2429,8 @@ function FileRow({
 }: {
   file: ThreadFile;
   actions?: {
+    /** False for the request's own files (its opening message, DA-2): no Save to or Replace. */
+    placeable: boolean;
     selected: boolean;
     done: FileAction | null;
     busy: boolean;
@@ -2453,7 +2473,7 @@ function FileRow({
         >
           <IconDownload size={15} aria-hidden /> Download
         </button>
-        {actions ? (
+        {actions?.placeable ? (
           <>
             <button
               className="s1-button s1-button--compact"
@@ -2797,6 +2817,7 @@ function PreviewPanel({
   file,
   from,
   status,
+  placeable,
   canFile,
   load,
   busy,
@@ -2808,6 +2829,8 @@ function PreviewPanel({
   /** "From Dana Whitfield · Sep 16, 2025, 9:40 AM". */
   from: string;
   status: string;
+  /** False for the request's own files (its opening message): they can't be saved or used to replace a document. */
+  placeable: boolean;
   canFile: boolean;
   /** The preview route; null when the server has no preview of this file. */
   load: (() => Promise<Blob>) | null;
@@ -2890,17 +2913,19 @@ function PreviewPanel({
             <p className="s1-muted">Loading the file.</p>
           )}
         </div>
-        <div className="s1-reqpreview__foot">
-          <span className="s1-muted">{status}</span>
-          <span className="s1-filepop__buttons">
-            <button className="s1-button s1-button--compact" type="button" aria-haspopup="dialog" disabled={!canFile || busy} onClick={(e) => onReplace(e.currentTarget)}>
-              <IconSwitch size={14} aria-hidden /> Replace… <IconChevronDown size={14} aria-hidden />
-            </button>
-            <button className="s1-button s1-button--pri s1-button--compact" type="button" aria-haspopup="dialog" disabled={!canFile || busy} onClick={(e) => onSave(e.currentTarget)}>
-              Save to… <IconChevronDown size={14} aria-hidden />
-            </button>
-          </span>
-        </div>
+        {placeable ? (
+          <div className="s1-reqpreview__foot">
+            <span className="s1-muted">{status}</span>
+            <span className="s1-filepop__buttons">
+              <button className="s1-button s1-button--compact" type="button" aria-haspopup="dialog" disabled={!canFile || busy} onClick={(e) => onReplace(e.currentTarget)}>
+                <IconSwitch size={14} aria-hidden /> Replace… <IconChevronDown size={14} aria-hidden />
+              </button>
+              <button className="s1-button s1-button--pri s1-button--compact" type="button" aria-haspopup="dialog" disabled={!canFile || busy} onClick={(e) => onSave(e.currentTarget)}>
+                Save to… <IconChevronDown size={14} aria-hidden />
+              </button>
+            </span>
+          </div>
+        ) : null}
       </aside>
     </div>
   );
@@ -2969,66 +2994,36 @@ function useAttach() {
   return { files, input, button, list, error, clear };
 }
 
-/** Keeps picked files (in the browser for the demo) and describes them for the thread. */
-function storeFiles(files: File[], keepFilesInBrowser: boolean): ThreadFile[] {
-  return files.map((f) => {
-    const kept: ThreadFile = {
-      id: `FILE-${Date.now().toString(36)}-${(messageSeq += 1)}`,
-      name: f.name,
-      type: f.type || ATTACH_TYPES[f.name.split(".").pop()?.toLowerCase() ?? ""] || "application/octet-stream",
-      size: f.size,
-      url: null,
-    };
-    void keepFile(kept.id, f, keepFilesInBrowser);
-    return kept;
-  });
-}
-
 function Composer({
   firstName,
-  notesOnly,
-  allowInternalNotes,
   pending,
   onSend,
   onClose,
 }: {
   firstName: string;
-  /** Not yet sent: only internal notes (the demo). */
-  notesOnly: boolean;
-  /** The demo only: an "Internal note" the client can't see. */
-  allowInternalNotes: boolean;
   pending: boolean;
-  /** A reply goes to the server (the promise); a demo note is kept at once (undefined). */
-  onSend: (draft: { text: string; files: File[]; internal: boolean }, idempotencyKey: string) => Promise<void> | undefined;
-  onClose: (() => void) | null;
+  /** A reply goes to the server. */
+  onSend: (draft: { text: string; files: File[] }, idempotencyKey: string) => Promise<void>;
+  onClose: () => void;
 }) {
   const [text, setText] = useState("");
-  const [internal, setInternal] = useState(notesOnly);
   const [sending, setSending] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   // One key per submit, reused when that same submit is tried again after a failure.
   const key = useRef<string | null>(null);
   const attach = useAttach();
-  const isNote = allowInternalNotes && (notesOnly || internal);
 
   const send = () => {
     if (sending || (!text.trim() && attach.files.length === 0)) return;
     key.current ??= newIdempotencyKey();
-    const done = () => {
-      key.current = null;
-      setText("");
-      attach.clear();
-      if (!notesOnly) setInternal(false);
-    };
-    const sent = onSend({ text: text.trim(), files: attach.files, internal: isNote }, key.current);
-    if (!sent) {
-      done();
-      return;
-    }
     setSending(true);
     setProblem(null);
-    sent
-      .then(done)
+    onSend({ text: text.trim(), files: attach.files }, key.current)
+      .then(() => {
+        key.current = null;
+        setText("");
+        attach.clear();
+      })
       // The text and the files stay, to send again.
       .catch((error: unknown) => setProblem(threadMessage(error)))
       .finally(() => setSending(false));
@@ -3040,7 +3035,7 @@ function Composer({
         className="s1-textarea"
         rows={3}
         aria-label="Reply"
-        placeholder={allowInternalNotes ? `Reply to ${firstName}, or write an internal note` : `Reply to ${firstName}`}
+        placeholder={`Reply to ${firstName}`}
         value={text}
         onChange={(e) => {
           key.current = null;
@@ -3050,43 +3045,22 @@ function Composer({
       {attach.list}
       {attach.error}
       {problem ? <p className="s1-field-error" role="alert">{problem}</p> : null}
-      {notesOnly ? <p className="s1-muted s1-reqthread__hint">Send the request to the client first to reply to them.</p> : null}
       <div className="s1-reqthread__bar">
         <div className="s1-reqthread__bar-left">
           {attach.input}
           {attach.button}
-          {allowInternalNotes ? (
-            <label className="s1-reqthread__note">
-              <input
-                className="s1-checkbox"
-                type="checkbox"
-                checked={isNote}
-                disabled={notesOnly}
-                onChange={(e) => setInternal(e.target.checked)}
-              />
-              Internal note
-            </label>
-          ) : null}
         </div>
         <div className="s1-reqthread__bar-right">
-          {onClose ? (
-            <button className="s1-button" type="button" disabled={pending} onClick={onClose}>
-              Close request
-            </button>
-          ) : null}
+          <button className="s1-button" type="button" disabled={pending} onClick={onClose}>
+            Close request
+          </button>
           <button
             className="s1-button s1-button--pri"
             type="button"
             disabled={sending || (!text.trim() && attach.files.length === 0)}
             onClick={send}
           >
-            {isNote ? (
-              "Add note"
-            ) : (
-              <>
-                <IconSend size={14} aria-hidden /> {sending ? "Sending…" : "Send reply"}
-              </>
-            )}
+            <IconSend size={14} aria-hidden /> {sending ? "Sending…" : "Send reply"}
           </button>
         </div>
       </div>

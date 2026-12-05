@@ -3,15 +3,18 @@
  * add (a double post within 10 seconds is the same note), edit (author only; a new version), delete (author or org
  * admin; a tombstone) and versions. The demo keeps them here and saves them with the rest of its state.
  */
-import type { Comment, CommentSummaryItem, CommentTargetType, CommentVersions } from "../api/comments";
+import { MOVED_NOTE_PREFIX, type Comment, type CommentSummaryItem, type CommentTargetType, type CommentVersions } from "../api/comments";
 import { engagementConfig } from "../fixtures/engagementConfig";
 import { examinationKey } from "../utils/verificationTable";
 import { demoError } from "./errors";
 import { DEMO_ACTOR } from "./methodologyData";
+import { demoAsks } from "./requestsTree";
 import { DEMO_USER_ID } from "./requestThreads";
 import type { DemoRoute } from "./types";
 
-const TYPES: CommentTargetType[] = ["methodology_field", "methodology_section", "calc_line", "verification_block", "document", "data_point", "page", "calc_box"];
+const TYPES: CommentTargetType[] = ["methodology_field", "methodology_section", "calc_line", "verification_block", "document", "data_point", "page", "calc_box", "request"];
+/** A possible request id: it starts with a letter or digit (comments-and-signoff.md, DA-1). */
+const REQUEST_ID = /^[A-Za-z0-9]/;
 const KEY = /^[A-Za-z0-9_:.\-/]{1,200}$/;
 const DEDUPE_MS = 10_000;
 
@@ -22,10 +25,10 @@ interface Stored {
 
 /**
  * The demo's one note from before Notes: R. Iqbal's examination note, as a data_point note on the facility card of his
- * seeded examination (R-404A, one the demo shows). The contract has no "moved" mark.
+ * seeded examination (R-404A, one the demo shows), moved the way migration 0054 moves one: its first line marks it.
  */
 const MOVED_AT = "2026-02-03T15:20:00.000Z";
-const MOVED_BODY = "Agreed the service log top-ups to the workbook.";
+const MOVED_BODY = `${MOVED_NOTE_PREFIX}\n\nAgreed the service log top-ups to the workbook.`;
 export const DEMO_MOVED_NOTE_KEY = examinationKey("s1-fugitive", "r-404a");
 const seed = (): Stored[] => [
   {
@@ -129,6 +132,10 @@ export const commentRoutes: DemoRoute[] = [
           c.body === text && now.getTime() - Date.parse(c.created_at) < DEDUPE_MS
       );
       if (twin) return twin.comment;
+      // A note on a request: the request must be one of this engagement's, in any state (after the double-submit check).
+      if (target.type === "request" && (!REQUEST_ID.test(target.key) || !demoAsks().some((a) => a.id === target.key))) {
+        demoError(404, "request_not_found");
+      }
       const at = now.toISOString();
       const comment: Comment = {
         id: newId(), engagement_id: params.id, target_type: target.type, target_key: target.key, body: text,

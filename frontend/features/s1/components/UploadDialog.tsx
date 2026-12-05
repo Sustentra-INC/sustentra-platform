@@ -4,6 +4,7 @@ import { Check, FolderUp, X } from "lucide-react";
 
 import { IconUpload } from "./icons";
 import { createPortal } from "react-dom";
+import { portalRoot } from "./portalRoot";
 import { memo, useEffect, useState } from "react";
 
 import type { BatchView } from "../api/documentBatches";
@@ -388,7 +389,7 @@ export function UploadDialog({
         </div>
       </div>
     </div>,
-    document.querySelector(".s1-app") ?? document.body
+    portalRoot()
   );
 }
 

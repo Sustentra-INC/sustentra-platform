@@ -2,7 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type KeyboardEvent } from "react";
 
-import { commentCode, commentMessage, summaryKey, type Comment, type CommentTarget, type CommentVersions } from "../api/comments";
+import { commentCode, commentMessage, movedNoteText, summaryKey, type Comment, type CommentTarget, type CommentVersions } from "../api/comments";
 import { formatSavedAt } from "../utils/formatSavedAt";
 import { avatarTone, initials } from "../utils/personAvatar";
 import { AnchoredPopover } from "./AnchoredPopover";
@@ -73,7 +73,7 @@ export function NoteButton({ target, name }: { target: CommentTarget; name: stri
 }
 
 /** Codes that mean the thread changed under us: read it again. */
-const REREAD = new Set(["comment_deleted", "comment_not_found", "document_not_found"]);
+const REREAD = new Set(["comment_deleted", "comment_not_found", "document_not_found", "request_not_found"]);
 
 function NotesPanel({ target, name, value }: { target: CommentTarget; name: string; value: NotesContextValue }) {
   const { api, me, onChanged } = value;
@@ -146,7 +146,8 @@ function NotesPanel({ target, name, value }: { target: CommentTarget; name: stri
     <>
       <div className="s1-filepop__head">
         <span className="s1-filepop__title">Notes · {name}</span>
-        <span className="s1-muted">Team only.</span>
+        {/* A request is the one target the client takes part in: say plainly that its notes stay with the team. */}
+        <span className="s1-muted">{target.type === "request" ? "Team only. The client never sees these." : "Team only."}</span>
       </div>
       {loadProblem ? (
         <p className="s1-muted" role="alert">
@@ -289,7 +290,7 @@ function NoteItem({
             </span>
           </div>
         ) : (
-          <p className="s1-notepop__textline">{note.body}</p>
+          <NoteText body={note.body} />
         )}
         {note.edited && mode !== "edit" ? (
           versions ? (
@@ -355,6 +356,19 @@ function NoteItem({
         ) : null}
       </div>
     </li>
+  );
+}
+
+/** A note's text. A note moved from a Verification examination starts with the migration's line: it shows as a small
+ *  label, and the note itself as usual. An edit keeps that line unless the author deletes it. */
+function NoteText({ body }: { body: string | null }) {
+  const moved = movedNoteText(body);
+  if (moved === null) return <p className="s1-notepop__textline">{body}</p>;
+  return (
+    <>
+      <span className="s1-notepop__moved s1-muted">Moved from examination note</span>
+      {moved ? <p className="s1-notepop__textline">{moved}</p> : null}
+    </>
   );
 }
 

@@ -106,7 +106,7 @@ function setup(asks: Ask[] = seedAsks, onSaveAsk = vi.fn()) {
         onResolve={vi.fn()}
         onWithdraw={vi.fn()}
         onEdit={vi.fn()}
-        onRaiseFollowUp={vi.fn()}
+        onReopen={vi.fn()}
         onOpenSource={vi.fn()}
       />
     );

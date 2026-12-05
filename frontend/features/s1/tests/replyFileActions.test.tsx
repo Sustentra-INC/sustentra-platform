@@ -120,7 +120,6 @@ function setup(threads: RequestThreads = {}, adjust?: (api: RequestThreadApi) =>
       <EvidenceRequests
         treeApi={demoTreeApi(() => ({ asks: seedAsks, threads: t })).api}
         threadApi={thread.api}
-        allowInternalNotes
         engagement={engagementConfig}
         asks={seedAsks}
         coverage={{ rules: [] }}
@@ -134,7 +133,7 @@ function setup(threads: RequestThreads = {}, adjust?: (api: RequestThreadApi) =>
         onResolve={onResolve}
         onWithdraw={vi.fn()}
         onEdit={vi.fn()}
-        onRaiseFollowUp={vi.fn()}
+        onReopen={vi.fn()}
         onOpenSource={vi.fn()}
       />
     );
@@ -159,23 +158,9 @@ const openSave = async () => {
 };
 
 describe("reply file actions", () => {
-  it("offers Preview, Download, Save to and Replace on a reply file, and not on the raised-on chip or a note's file", () => {
-    setup({
-      "ASK-SEED-1": {
-        messages: [
-          {
-            id: "note",
-            author: { name: "M. Osei", initials: "MO", role: "team", title: "Engagement Manager" },
-            at: "2025-09-17T10:00:00Z",
-            text: "Our notes",
-            internal: true,
-            files: [{ id: "F-NOTE", name: "working_notes.pdf", type: "application/pdf", size: 1000, url: null }],
-          },
-        ],
-      },
-    });
+  it("offers Preview, Download, Save to and Replace on a reply file, and not on the raised-on chip", () => {
+    setup();
     expect(within(fileRow(SEED_FILE)).getAllByRole("button").map((b) => b.textContent?.trim())).toEqual(["Preview", "Download", "Save to…", "Replace…"]);
-    expect(within(fileRow("working_notes.pdf")).getAllByRole("button").map((b) => b.textContent?.trim())).toEqual(["Download"]);
     expect(within(thread().querySelector(".s1-reqthread__raised") as HTMLElement).getAllByRole("button")).toHaveLength(1);
   });
 

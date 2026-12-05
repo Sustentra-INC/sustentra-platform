@@ -223,7 +223,7 @@ describe("a request raised from a backend card, on Coverage & requests", () => {
             onResolve={vi.fn()}
             onWithdraw={vi.fn()}
             onEdit={vi.fn()}
-            onRaiseFollowUp={vi.fn()}
+            onReopen={vi.fn()}
             onOpenSource={vi.fn()}
           />
         </>

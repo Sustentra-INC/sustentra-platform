@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { portalRoot } from "./portalRoot";
 
 import { IconArrowRight, IconCalendar, IconChevronLeft, IconChevronRight } from "./icons";
 
@@ -491,7 +492,7 @@ export function DateRangePicker({
                 </span>
               </div>
             </div>,
-            document.querySelector(".s1-app") ?? document.body,
+            portalRoot(),
           )
         : null}
     </div>

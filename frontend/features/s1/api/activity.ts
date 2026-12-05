@@ -58,7 +58,7 @@ export const ALL_ACTIVITY_TABS: { key: string; label: string; types: string[] }[
     key: "request",
     label: "Requests",
     types: [
-      "request_created", "request_edited", "request_sent", "request_resolved", "request_withdrawn", "request_moved", "request_reply_added",
+      "request_created", "request_edited", "request_sent", "request_resolved", "request_reopened", "request_withdrawn", "request_moved", "request_reply_added",
       "request_reply_deleted", "request_people_changed", "request_follow_up", "request_file_downloaded", "request_category_created",
       "request_category_renamed", "request_category_deleted",
     ],

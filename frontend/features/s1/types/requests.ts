@@ -44,7 +44,7 @@ export interface AskSource {
 export type AskState = "not_yet_sent" | "requested" | "resolved" | "withdrawn";
 
 export interface AskEvent {
-  kind: "raised" | "edited" | "sent" | "resolved" | "withdrawn";
+  kind: "raised" | "edited" | "sent" | "resolved" | "reopened" | "withdrawn";
   actorName: string;
   actorLogin: string;
   /** The signed-in user's id. Set by the server; fixture-mode events have none. */

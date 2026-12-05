@@ -54,7 +54,7 @@ function renderRequests(props: Partial<ComponentProps<typeof EvidenceRequests>> 
     onResolve: vi.fn(),
     onWithdraw: vi.fn(),
     onEdit: vi.fn(),
-    onRaiseFollowUp: vi.fn(),
+    onReopen: vi.fn(),
   };
   const view = render(
     <EvidenceRequests
@@ -124,7 +124,7 @@ function renderClosing(answer: (closeIt: () => void) => Promise<void>) {
         onResolve={() => answer(closeIt)}
         onWithdraw={vi.fn()}
         onEdit={vi.fn()}
-        onRaiseFollowUp={vi.fn()}
+        onReopen={vi.fn()}
       />
     );
   }
@@ -521,20 +521,6 @@ describe("Coverage & requests waits for the server", () => {
     expect(screen.queryByRole("dialog", { name: "Send requests" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /^Send 1 not yet sent/ }));
     expect(within(screen.getByRole("dialog", { name: "Send requests" })).queryByRole("alert")).toBeNull();
-  });
-
-  it("says why raising a follow-up failed", async () => {
-    const resolved: Ask = {
-      ...seedAsks[0],
-      state: "resolved",
-      resolution: { at: "2026-10-28T16:04:00.000Z", by: "Claire Ng" },
-    };
-    const onRaiseFollowUp = vi.fn(() => Promise.reject(new Error("This request is no longer in this engagement.")));
-    renderRequests({ onRaiseFollowUp }, [resolved]);
-    fireEvent.click(within(rowOf(SCAN)).getByRole("button", { name: `Actions for ${SCAN}` }));
-    fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "Raise follow-up" }));
-    expect(onRaiseFollowUp).toHaveBeenCalledWith(resolved, "purchased_energy:electricity");
-    expect(await screen.findByRole("alert")).toHaveTextContent("This request is no longer in this engagement.");
   });
 
   describe("adding a request from a check that is missing its inputs", () => {

@@ -4,8 +4,9 @@
  * so the stored Ask does not change and live mode keeps working on today's data.
  *
  * The replies are the server's (GET .../thread, api/requestThreads.ts; the demo backend answers the same routes).
- * What the page still keeps per request: a New request's own attachment, the Save to / Replace records (S-07), and the
- * demo's team-only notes. Attached files are kept in the browser in the demo (threadFiles.ts).
+ * What the page still keeps per request: the Save to / Replace records (S-07). A New request's files are the server's
+ * opening message (DA-2).
+ * Team-only notes on a request are Notes (comments API, target `request`), never part of the thread.
  */
 
 export interface ThreadFile {
@@ -38,8 +39,6 @@ export interface ThreadMessage {
   author: ThreadAuthor;
   at: string;
   text: string;
-  /** An internal note: the client can't see it. */
-  internal: boolean;
   files: ThreadFile[];
   /** A line the app adds when a file is saved or replaced (W-07): small and muted, not a reply. */
   system?: boolean;
@@ -69,9 +68,10 @@ export interface FileAction {
 }
 
 export interface RequestThread {
-  /** Files on the request itself, the first message (a New request's attachment, W-06). */
+  /** Files on the request itself, the first message: the server's opening message (DA-2), read with the thread. The
+   *  page never keeps these. */
   requestFiles?: ThreadFile[];
-  /** Replies and notes after the request, oldest first. */
+  /** Replies after the request, oldest first. */
   messages: ThreadMessage[];
   /** Per reply file id: saved to Supporting documents, or replaced a document there. */
   fileActions?: Record<string, FileAction>;
@@ -85,7 +85,7 @@ export const EMPTY_THREAD: RequestThread = { messages: [] };
 
 /** Messages the client sees, the request itself included, and their files: before the server's tree has answered. */
 export function replyCounts(thread: RequestThread | undefined): { replies: number; files: number } {
-  const visible = (thread?.messages ?? []).filter((m) => !m.internal && !m.system && !m.deleted);
+  const visible = (thread?.messages ?? []).filter((m) => !m.system && !m.deleted);
   const files = (thread?.requestFiles?.length ?? 0) + visible.reduce((n, m) => n + m.files.length, 0);
   return { replies: 1 + visible.length, files };
 }
