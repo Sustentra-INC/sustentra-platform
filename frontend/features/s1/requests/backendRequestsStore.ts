@@ -11,6 +11,7 @@ import {
   loadAsks,
   requestActionMessage,
   requestBodyFromDraft,
+  reopenRequest,
   resolveRequest,
   sendRequests,
   withdrawRequest,
@@ -34,6 +35,7 @@ export interface BackendRequestsStore {
   editAsk(askId: string, whatIsNeeded: string): Promise<void>;
   sendAsks(askIds: string[], lineNumbers?: Record<string, number>): Promise<ClientRequest>;
   resolveAsk(askId: string): Promise<void>;
+  reopenAsk(askId: string): Promise<void>;
   withdrawAsk(askId: string, reason: string): Promise<void>;
   /** Replace every ask with ones loaded from the backend (an engagement was opened). */
   replaceAsks(asks: Ask[]): void;
@@ -186,6 +188,13 @@ export function useBackendRequestsStore({
     [perform]
   );
 
+  const reopenAsk = useCallback(
+    async (askId: string): Promise<void> => {
+      await perform("reopen", (id, signal) => reopenRequest(id, askId, signal), (ask) => [ask]);
+    },
+    [perform]
+  );
+
   const withdrawAsk = useCallback(
     async (askId: string, reason: string): Promise<void> => {
       await perform("withdraw", (id, signal) => withdrawRequest(id, askId, reason, signal), (ask) => [ask]);
@@ -193,5 +202,5 @@ export function useBackendRequestsStore({
     [perform]
   );
 
-  return { asks, requests, saveAsk, editAsk, sendAsks, resolveAsk, withdrawAsk, replaceAsks };
+  return { asks, requests, saveAsk, editAsk, sendAsks, resolveAsk, reopenAsk, withdrawAsk, replaceAsks };
 }

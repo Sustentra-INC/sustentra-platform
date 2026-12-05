@@ -134,7 +134,7 @@ function setup(threads: RequestThreads = {}, adjust?: (api: RequestThreadApi) =>
         onResolve={onResolve}
         onWithdraw={vi.fn()}
         onEdit={vi.fn()}
-        onRaiseFollowUp={vi.fn()}
+        onReopen={vi.fn()}
         onOpenSource={vi.fn()}
       />
     );

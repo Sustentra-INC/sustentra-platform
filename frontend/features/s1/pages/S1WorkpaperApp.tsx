@@ -80,6 +80,7 @@ import { uploadProblemTitle } from "../constants/uploads";
 import { engagementConfig } from "../fixtures/engagementConfig";
 import { inScopeFieldPlaceholders } from "../fixtures/scope/inScopeFields";
 import type { EngagementConfig, InScopeField, RecalculationSettings } from "../types";
+import type { Ask } from "../types/requests";
 import { manufacturerEvidence } from "../fixtures/evidence/manufacturerEvidence";
 import { manufacturerValues } from "../fixtures/extraction/manufacturerValues";
 import { seedAsks } from "../fixtures/requests/seedAsks";
@@ -1410,33 +1411,20 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   }
 
 
-  // Follow-up: a problem that came back becomes a new ask linked to the old one.
-  function raiseFollowUp(fromAsk: (typeof requests.asks)[number], category: string | null = null) {
-    return requests.saveAsk({
-      origin: fromAsk.source.origin,
-      documentId: fromAsk.source.documentId ?? null,
-      fieldKey: fromAsk.source.fieldKey ?? null,
-      itemLabel: fromAsk.source.itemLabel,
-      facilityName: fromAsk.source.facilityName,
-      period: fromAsk.source.period,
-      arrival: fromAsk.source.arrival ?? null,
-      sourcePage: fromAsk.source.sourcePage ?? null,
-      type: fromAsk.type,
-      whatIsNeeded: fromAsk.whatIsNeeded,
-      raisedByName: fromAsk.raisedByName,
-      raisedByLogin: fromAsk.raisedByLogin,
-      linkedFromAskId: fromAsk.id,
-      // The follow-up lands where the closed request sits.
-      ...(category ? { category } : {}),
-    });
-  }
-
   /** Close a request in one click (POST .../resolve, no body). The demo backend answers the same route, then the demo's
    *  own store records it. */
   async function resolveRequest(askId: string) {
     if (dataMode !== "fixture") return requests.resolveAsk(askId);
     await api(`/engagements/${encodeURIComponent(engagement.engagementId)}/requests/${encodeURIComponent(askId)}/resolve`, { method: "POST" });
     requests.resolveAsk(askId);
+  }
+
+  /** Reopen a closed request in one click (POST .../reopen, no body). The demo backend answers the same route, then the
+   *  demo's own store keeps its answer. */
+  async function reopenRequest(askId: string) {
+    if (dataMode !== "fixture") return backendRequests.reopenAsk(askId);
+    const answer = await api<Ask>(`/engagements/${encodeURIComponent(engagement.engagementId)}/requests/${encodeURIComponent(askId)}/reopen`, { method: "POST" });
+    fixtureRequests.reopenAsk(askId, answer);
   }
   const sessionUploadItems = sessionUploads
     .map((id) => evidenceItems.find((i) => i.documentId === id))
@@ -2234,7 +2222,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             onResolve={resolveRequest}
             onWithdraw={requests.withdrawAsk}
             onEdit={requests.editAsk}
-            onRaiseFollowUp={raiseFollowUp}
+            onReopen={reopenRequest}
             onOpenSource={(ask) => ask.source.documentId && openExtraction(ask.source.documentId)}
             serverRecordsActor={dataMode === "backend"}
           />

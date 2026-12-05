@@ -52,6 +52,7 @@ const LABELS: Record<string, string> = {
   request_edited: "Request edited",
   request_sent: "Request sent",
   request_resolved: "Request resolved",
+  request_reopened: "Request reopened",
   request_withdrawn: "Request withdrawn",
   workpaper_item_saved: "Saved",
   evidence_line_created: "Evidence line added",
@@ -107,6 +108,7 @@ const REQUEST_EVENT: Record<string, [string, string]> = {
   edited: ["request_edited", "edited a request"],
   sent: ["request_sent", "sent a request"],
   resolved: ["request_resolved", "closed a request"],
+  reopened: ["request_reopened", "reopened a request"],
   withdrawn: ["request_withdrawn", "withdrew a request"],
 };
 

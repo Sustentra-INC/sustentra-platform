@@ -41,6 +41,9 @@ export interface RequestsStore {
    *  lets collapsed asks (that one document satisfies) share a line number. */
   sendAsks: (askIds: string[], lineNumbers?: Record<string, number>) => ClientRequest;
   resolveAsk: (askId: string) => void;
+  /** Back to requested, its resolution cleared; the earlier resolved event stays (requests.md). `answered`: the
+   *  request as the demo backend's reopen route returned it, kept as is. */
+  reopenAsk: (askId: string, answered?: Ask) => void;
   withdrawAsk: (askId: string, reason: string) => void;
   /** Replace every ask with ones loaded from the backend (an engagement was opened). */
   replaceAsks: (asks: Ask[]) => void;
@@ -155,6 +158,22 @@ export function useRequestsStore(initial: Ask[] = []): RequestsStore {
     );
   }, []);
 
+  const reopenAsk = useCallback((askId: string, answered?: Ask) => {
+    const now = new Date().toISOString();
+    setAsks((cur) =>
+      cur.map((a) =>
+        a.id === askId
+          ? answered ?? {
+              ...a,
+              state: "requested",
+              resolution: null,
+              history: [...a.history, { kind: "reopened", actorName: a.raisedByName, actorLogin: a.raisedByLogin, at: now }],
+            }
+          : a
+      )
+    );
+  }, []);
+
   const withdrawAsk = useCallback((askId: string, reason: string) => {
     const now = new Date().toISOString();
     setAsks((cur) =>
@@ -171,5 +190,5 @@ export function useRequestsStore(initial: Ask[] = []): RequestsStore {
     );
   }, []);
 
-  return { asks, requests, saveAsk, editAsk, sendAsks, resolveAsk, withdrawAsk, replaceAsks };
+  return { asks, requests, saveAsk, editAsk, sendAsks, resolveAsk, reopenAsk, withdrawAsk, replaceAsks };
 }

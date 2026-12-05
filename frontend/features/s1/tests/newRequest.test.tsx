@@ -63,7 +63,7 @@ function setup(onSave?: (draft: AskDraft) => unknown, files = true) {
         onResolve={vi.fn()}
         onWithdraw={vi.fn()}
         onEdit={vi.fn()}
-        onRaiseFollowUp={vi.fn()}
+        onReopen={vi.fn()}
         onOpenSource={vi.fn()}
       />
     );

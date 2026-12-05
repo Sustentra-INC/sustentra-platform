@@ -45,7 +45,7 @@ describe("Requests reads one sub-tab's tree at a time", () => {
         onResolve={vi.fn()}
         onWithdraw={vi.fn()}
         onEdit={vi.fn()}
-        onRaiseFollowUp={vi.fn()}
+        onReopen={vi.fn()}
       />
     );
     const tab = (label: string) => screen.getByRole("tab", { name: new RegExp(`^${label}`) });

@@ -67,13 +67,13 @@ describe("a request's thread from the demo backend, in the contract's shape (S-0
 function setup({
   asks = seedAsks,
   onResolve = vi.fn(),
-  onRaiseFollowUp = vi.fn(),
+  onReopen = vi.fn(),
   notes = true,
   threadApi,
 }: {
   asks?: Ask[];
   onResolve?: (askId: string) => void;
-  onRaiseFollowUp?: (fromAsk: Ask, category: string | null) => unknown;
+  onReopen?: (askId: string) => void;
   notes?: boolean;
   threadApi?: RequestThreadApi;
 } = {}) {
@@ -100,7 +100,7 @@ function setup({
         onResolve={onResolve}
         onWithdraw={vi.fn()}
         onEdit={vi.fn()}
-        onRaiseFollowUp={onRaiseFollowUp}
+        onReopen={onReopen}
         onOpenSource={vi.fn()}
       />
     );
@@ -214,23 +214,27 @@ describe("Requests: the open request", () => {
     expect(onResolve).toHaveBeenCalledWith(SCAN.id);
   });
 
-  it("a closed request is final: its closer, no Reopen, and Raise follow-up in the same node", () => {
-    const onRaiseFollowUp = vi.fn();
-    setup({ asks: [resolved, KENT], onRaiseFollowUp });
+  it("a closed request shows its closer and Reopen where Close request was, with no Raise follow-up", () => {
+    const onReopen = vi.fn();
+    setup({ asks: [resolved, KENT], onReopen });
     openThread("scan_0417.pdf");
     const t = within(thread("scan_0417.pdf"));
     expect(t.getByText(/^Closed by M\. Osei · /)).toBeInTheDocument();
-    expect(t.queryByRole("button", { name: "Reopen" })).toBeNull();
     expect(t.queryByRole("textbox", { name: "Reply" })).toBeNull();
-    fireEvent.click(t.getByRole("button", { name: "Raise follow-up" }));
-    expect(onRaiseFollowUp).toHaveBeenCalledWith(resolved, "purchased_energy:electricity");
+    expect(t.queryByRole("button", { name: "Raise follow-up" })).toBeNull();
+    const reopen = t.getByRole("button", { name: "Reopen" });
+    expect(reopen).toHaveAttribute("title", "Reopens the request and notifies the client.");
+    fireEvent.click(reopen);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(onReopen).toHaveBeenCalledWith(SCAN.id);
   });
 
-  it("a withdrawn request says so, with its reason, and offers no follow-up", () => {
+  it("a withdrawn request says so, with its reason, and offers no Reopen", () => {
     setup({ asks: [{ ...SCAN, state: "withdrawn", withdrawReason: "Raised by mistake" }, KENT] });
     openThread("scan_0417.pdf");
     const t = within(thread("scan_0417.pdf"));
     expect(t.getByText("Withdrawn · Raised by mistake")).toBeInTheDocument();
+    expect(t.queryByRole("button", { name: "Reopen" })).toBeNull();
     expect(t.queryByRole("button", { name: "Raise follow-up" })).toBeNull();
   });
 });

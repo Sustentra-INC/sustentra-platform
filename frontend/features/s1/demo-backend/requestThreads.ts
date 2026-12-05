@@ -1,7 +1,7 @@
 /**
  * Request threads in the demo, answered as staging answers them (requests.md, "Threads and replies"): the thread,
  * posting a reply (multipart, with an Idempotency-Key), deleting my reply (a tombstone), a reply file's download, and
- * closing a request. The demo keeps the replies here and saves them with the rest of its state; a reply's files are
+ * closing and reopening a request. The demo keeps the replies here and saves them with the rest of its state; a reply's files are
  * kept in the browser (requests/threadFiles.ts). The seeded client reply with its PDF is the starting point.
  */
 import { ApiError } from "../../../lib/api";
@@ -351,6 +351,33 @@ export const requestThreadRoutes: DemoRoute[] = [
         throw new ApiError(409, sentence, { detail: sentence }, null);
       }
       return { ...ask, state: "resolved", resolution: { at: new Date().toISOString(), by: DEMO_ACTOR.name, link: link || null, note: note || null } };
+    },
+  },
+  {
+    // Reopen (requests.md): resolved only, back to requested with its resolution cleared and a reopened event (the
+    // resolved one stays). The same 409 sentences as the server; the demo sends no notifications.
+    method: "POST",
+    path: new RegExp(`${ONE}/reopen$`),
+    handle: ({ params }) => {
+      const ask = askOf(params.ask);
+      if (ask.state !== "resolved") {
+        const name = ask.requestNumber ? `Request ${ask.requestNumber}` : `The request for '${ask.source.itemLabel}'`;
+        const sentence =
+          ask.state === "requested"
+            ? `${name} is already open.`
+            : ask.state === "not_yet_sent"
+              ? `${name} hasn't been sent yet, so there is nothing to reopen.`
+              : `${name} is withdrawn and can't be reopened. Add a new request instead.`;
+        throw new ApiError(409, sentence, { detail: sentence }, null);
+      }
+      const at = new Date().toISOString();
+      const reopened: Ask = {
+        ...ask,
+        state: "requested",
+        resolution: null,
+        history: [...ask.history, { kind: "reopened", actorName: DEMO_ACTOR.name, actorLogin: DEMO_ACTOR.login, actorUserId: DEMO_USER_ID, at }],
+      };
+      return reopened;
     },
   },
 ];

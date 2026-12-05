@@ -378,7 +378,7 @@ function RequestsView({
   onResolve,
   onWithdraw,
   onEdit,
-  onRaiseFollowUp,
+  onReopen,
   onOpenSource,
   serverRecordsActor = false,
 }: {
@@ -446,8 +446,8 @@ function RequestsView({
   onResolve: (askId: string) => MaybePromise<void>;
   onWithdraw: (askId: string, reason: string) => MaybePromise<void>;
   onEdit: (askId: string, whatIsNeeded: string) => MaybePromise<void>;
-  /** Raises a new request linked to a closed one (linkedFromAskId), in the given node. Resolves to the new request. */
-  onRaiseFollowUp: (fromAsk: Ask, category: string | null) => MaybePromise<unknown>;
+  /** Reopens a resolved request (POST .../reopen). Team only: the screen is the team's, and the route 404s for a client. */
+  onReopen: (askId: string) => MaybePromise<void>;
   onOpenSource: (ask: Ask) => void;
   /** The server records who raised, sent, resolved or withdrew a request: the window does not ask,
    *  and each row says who took its latest step. */
@@ -534,6 +534,10 @@ function RequestsView({
   // Closes in one click (S-18a): pending until the server answers, then settled. Either way the request shows Closed
   // at once, before the tree is read again; a settled one only while the request itself is closed.
   const [closing, setClosing] = useState<Record<string, "pending" | "settled">>({});
+  // Reopens in one click (S-18b), the same way: Awaiting client at once (a placeholder: the server works out the real
+  // status), until the tree read again says otherwise. A refusal puts Closed back and says why in the thread.
+  const [reopening, setReopening] = useState<Record<string, "pending" | "settled">>({});
+  const [reopenProblem, setReopenProblem] = useState<{ askId: string; text: string } | null>(null);
   // The send window keeps its own, because it covers the page.
   const [sendProblem, setSendProblem] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
@@ -566,6 +570,7 @@ function RequestsView({
   /** Close a request in one click: Closed at once, "Status changed." once the server agrees. A refusal puts the status
    *  back and says why; already closed (409) counts as done, and the thread and tree are read again. */
   function closeRequest(ask: Ask) {
+    setReopening((cur) => without(cur, ask.id));
     const settled = () => {
       setClosing((cur) => ({ ...cur, [ask.id]: "settled" }));
       flash("Status changed.");
@@ -577,9 +582,39 @@ function RequestsView({
         settled();
         return;
       }
-      setClosing((cur) => Object.fromEntries(Object.entries(cur).filter(([id]) => id !== ask.id)));
+      setClosing((cur) => without(cur, ask.id));
       showProblem(error);
     });
+  }
+
+  /** Reopen a resolved request in one click: Awaiting client at once, "Status changed." once the server agrees, then the
+   *  tree and thread are read again and the server's status shows. A refusal puts Closed back and says why where the
+   *  button was; "already open" (409) counts as done. */
+  function reopenRequest(ask: Ask) {
+    const settled = () => {
+      setReopening((cur) => ({ ...cur, [ask.id]: "settled" }));
+      flash("Status changed.");
+    };
+    setReopenProblem(null);
+    setClosing((cur) => without(cur, ask.id));
+    setReopening((cur) => ({ ...cur, [ask.id]: "pending" }));
+    changeRequest(
+      ask.id,
+      () => onReopen(ask.id),
+      () => {
+        settled();
+        onOpenThread(ask.id);
+      },
+      (error) => {
+        onOpenThread(ask.id);
+        if ((error as { status?: unknown } | null)?.status === 409 && ALREADY_OPEN.test(problemText(error))) {
+          settled();
+          return;
+        }
+        setReopening((cur) => without(cur, ask.id));
+        setReopenProblem({ askId: ask.id, text: problemText(error) });
+      }
+    );
   }
 
   // Every node, key and placement is the server's (requests.md): nothing here builds one.
@@ -590,6 +625,9 @@ function RequestsView({
     const close = closing[a.id];
     if (close === "pending" || (close === "settled" && (a.state === "resolved" || a.state === "withdrawn"))) return "closed";
     const row = serverRow(a);
+    // Reopened: Awaiting client until the tree, read again, has the request open (then the server's status shows).
+    const reopen = reopening[a.id];
+    if (reopen === "pending" || (reopen === "settled" && a.state === "requested" && (!row || row.status === "closed"))) return "awaiting_client";
     return row ? STATUS_FROM_SERVER[row.status] : askStatus(a);
   };
 
@@ -663,23 +701,6 @@ function RequestsView({
   function renameCategory(key: string, name: string) {
     setProblem(null);
     settle(() => onRenameCategory(key, name), () => flash(`Renamed to ${name}`), showTreeProblem);
-  }
-
-  /** A follow-up to a closed request (there is no reopen): a new request linked to it, in the same node, opened. */
-  function raiseFollowUp(ask: Ask) {
-    setProblem(null);
-    settle(
-      () => onRaiseFollowUp(ask, placement.get(ask.id) ?? null),
-      (made) => {
-        const id = (made as Ask | undefined)?.id;
-        if (!id) return;
-        setOpenThread(id);
-        onOpenThread(id);
-        revealing.current = id;
-        flash("Follow-up added, not sent yet");
-      },
-      showProblem
-    );
   }
 
   const openSend = (ids: string[]) => {
@@ -829,18 +850,6 @@ function RequestsView({
               action: () => setWithdrawFor(ask.id),
               icon: <IconTrash size={16} />,
               danger: true,
-            },
-          ]
-        : []),
-      ...(status === "closed"
-        ? [
-            {
-              label: "Raise follow-up",
-              action: () => {
-                setProblem(null);
-                raiseFollowUp(ask);
-              },
-              icon: <IconSend size={16} />,
             },
           ]
         : []),
@@ -1000,7 +1009,8 @@ function RequestsView({
               }}
               onDeleteReply={(replyId) => onDeleteReply(ask.id, replyId).then(() => undefined)}
               onClose={() => closeRequest(ask)}
-              onFollowUp={() => raiseFollowUp(ask)}
+              onReopen={() => reopenRequest(ask)}
+              reopenProblem={reopenProblem?.askId === ask.id ? reopenProblem.text : null}
             />
           </td>
         </tr>
@@ -2172,6 +2182,14 @@ function breadcrumb(key: string, index: Map<string, GroupNode>): string {
 
 /* ================================ the thread ================================ */
 
+/** The server's 409 when the request is open already (requests.md): a reopen that is done. */
+const ALREADY_OPEN = /is already open\.$/;
+
+/** The record without one request's entry. */
+function without<T>(cur: Record<string, T>, id: string): Record<string, T> {
+  return Object.fromEntries(Object.entries(cur).filter(([key]) => key !== id));
+}
+
 let messageSeq = 0;
 const newMessageId = () => `MSG-${Date.now().toString(36)}-${(messageSeq += 1)}`;
 const fileExt = (name: string) => {
@@ -2201,7 +2219,8 @@ function RequestThreadPanel({
   onSend,
   onDeleteReply,
   onClose,
-  onFollowUp,
+  onReopen,
+  reopenProblem,
 }: {
   ask: Ask;
   thread: RequestThread | undefined;
@@ -2218,7 +2237,9 @@ function RequestThreadPanel({
   onSend: (draft: { text: string; files: File[]; internal: boolean }, idempotencyKey: string) => Promise<void> | undefined;
   onDeleteReply: (replyId: string) => Promise<void>;
   onClose: () => void;
-  onFollowUp: () => void;
+  onReopen: () => void;
+  /** Why the last Reopen was refused (the server's sentence), shown where the button is. */
+  reopenProblem: string | null;
 }) {
   const raiser = (engagement.engagementTeam ?? []).find((m) => m.login === ask.raisedByLogin);
   const original: ThreadMessage = {
@@ -2266,7 +2287,7 @@ function RequestThreadPanel({
         ))}
       </ol>
       {status === "closed" ? (
-        // A closed request is final (no reopen route): a follow-up is a new request linked to it.
+        // A resolved request reopens where Close request was; a withdrawn one stays closed.
         <div className="s1-reqthread__closed">
           <span className="s1-muted">
             {ask.state === "withdrawn"
@@ -2276,9 +2297,14 @@ function RequestThreadPanel({
                 : "Closed"}
           </span>
           {ask.state === "resolved" ? (
-            <button className="s1-button" type="button" onClick={onFollowUp}>
-              Raise follow-up
+            <button className="s1-button" type="button" disabled={pending} title="Reopens the request and notifies the client." onClick={onReopen}>
+              Reopen
             </button>
+          ) : null}
+          {reopenProblem ? (
+            <p className="s1-field-error" role="alert">
+              {reopenProblem}
+            </p>
           ) : null}
         </div>
       ) : notSent && !allowInternalNotes ? (

@@ -11,7 +11,7 @@ import type { WorkpaperItem } from "./workpaper";
  * carries a name, a login, a state, a number or a history.
  */
 
-export type RequestAction = "create" | "edit" | "send" | "resolve" | "withdraw";
+export type RequestAction = "create" | "edit" | "send" | "resolve" | "reopen" | "withdraw";
 
 /** A failed request action. `status` is null when no answer came back. */
 export class RequestActionError extends Error {
@@ -137,6 +137,12 @@ export function resolveRequest(engagementId: string, askId: string, signal?: Abo
   return api<Ask>(`${one(engagementId, askId)}/resolve`, { method: "POST", signal });
 }
 
+/** Reopen a resolved request (POST .../reopen, no body): back to `requested`, `resolution` cleared. The listed status is
+ *  the server's to work out (requests.md), so read the tree and thread again rather than computing it from this. */
+export function reopenRequest(engagementId: string, askId: string, signal?: AbortSignal): Promise<Ask> {
+  return api<Ask>(`${one(engagementId, askId)}/reopen`, { method: "POST", signal });
+}
+
 export function withdrawRequest(
   engagementId: string,
   askId: string,
@@ -162,6 +168,7 @@ const NOUN: Record<RequestAction, string> = {
   edit: "the text wasn't saved",
   send: "the requests weren't marked sent",
   resolve: "the request wasn't resolved",
+  reopen: "the request wasn't reopened",
   withdraw: "the request wasn't withdrawn",
 };
 

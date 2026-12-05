@@ -562,7 +562,7 @@ describe("a call that never answers", () => {
         onResolve={vi.fn()}
         onWithdraw={vi.fn()}
         onEdit={vi.fn()}
-        onRaiseFollowUp={vi.fn()}
+        onReopen={vi.fn()}
         serverRecordsActor
       />
     );
