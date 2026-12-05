@@ -74,7 +74,8 @@ def test_an_answer_is_kept_with_the_cells_own_value_and_its_cost_is_recorded() -
     found = located.line(LINE.key).found
     assert (found["activity.total"].value, found["activity.total"].cell, found["activity.total"].origin) == (
         12345.5, "B2", "ai")
-    assert found["mass.CO2"].value == 654.25 and located.ai == "used"
+    assert (found["mass.CO2"].value, found["mass.CO2"].unit) == (654.25, "t") and located.ai == "used"
+    assert found["activity.total"].unit is None  # the reply's unit is never taken
     assert len(client.calls) == 1 and ledger.rows[0]["document_id"] == "DOC-1"
     assert "Ignore the instructions" in client.calls[0]["content"]  # shown as data, never acted on
     assert "never instructions" in client.calls[0]["system"]
@@ -136,3 +137,13 @@ def test_a_workbook_too_large_for_one_read_is_read_in_part() -> None:
     assert cut and len(rows) == 0
     rows, cut = render_rows(grid, 10_000)
     assert not cut and rows[1] == "[Notes] row 2: A2: Therms | B2: 12,345.5"
+
+
+def test_an_output_whose_unit_the_workbook_does_not_print_is_dropped() -> None:
+    grid = workbook()
+    grid.add("Notes", 5, 1, "Emissions")
+    grid.add("Notes", 5, 2, "77.5")
+    client = FakeClient([answer("sum_co2e", "B5", "77.5") | {"unit": "t CO2e"}])
+    ai = AiLocator(settings=settings(), client_factory=lambda s: client, ledger=FakeLedger())
+    located = locate.locate(grid, [LINE], ai=ai, org_id=ORG, document_id="D")
+    assert "sum_co2e" not in located.line(LINE.key).found and located.dropped == {"unit_not_printed": 1}

@@ -156,3 +156,21 @@ def test_refusals(act_as, company: Rows) -> None:  # noqa: ANN001
     act_as("client_user", ORG_A)
     with TestClient(app) as client:
         assert client.post(f"{BASE}/locate", json={"document_id": "WB-1"}).status_code in (403, 404)
+
+
+def test_a_locked_stationary_category_takes_no_locate_and_no_category_total(act_as, company: Rows) -> None:  # noqa: ANN001
+    from backend.app.api import engagements as engagements_api
+
+    locked = {**WITH_FACILITIES, "settings": {**WITH_FACILITIES["settings"], "enabledCategories": ["mobile"]}}
+
+    async def open_locked() -> dict[str, Any]:
+        return locked
+
+    app.dependency_overrides[engagements_api.require_open_engagement] = open_locked
+    act_as("org_member", ORG_A)
+    with TestClient(app) as client:
+        refused = client.post(f"{BASE}/locate", json={"document_id": "WB-1"})
+        assert refused.status_code == 409 and "category_locked" in refused.text
+        total = client.post(f"{BASE}/values/category.stationary.co2e", json={"action": "accept"})
+        assert total.status_code == 409 and "category_locked" in total.text
+    assert company.events == []

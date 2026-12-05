@@ -198,13 +198,14 @@ def company_value(spec: cv.Spec, located: Mapping[str, Any] | None, record: Mapp
     unit: Any = None
     if status in (review_field.ACCEPTED, review_field.EDITED) and isinstance(decision, Mapping):
         value = decision.get("value")
-        unit = decision.get("unit") or (suggestion or {}).get("unit") or cv.fixed_unit(spec.id)
+        unit = decision.get("unit") or (suggestion or {}).get("unit")  # as read or entered: never assumed
         if decision.get("kind") == WORKBOOK_CELL and decision.get("sheet") and decision.get("cell"):
             source: dict[str, Any] = {"kind": WORKBOOK_CELL, "document_id": decision.get("document_id"),
                                       "sheet": decision.get("sheet"), "cell": decision.get("cell"),
                                       "quote": str(value)}
-            if isinstance(suggestion, Mapping) and (suggestion.get("source") or {}).get("cell") == decision.get("cell"):
-                source = dict(suggestion["source"])
+            offered = (suggestion.get("source") or {}) if isinstance(suggestion, Mapping) else {}
+            if all(offered.get(k) == decision.get(k) for k in ("document_id", "sheet", "cell")):
+                source = dict(offered)
             elif (located or {}).get("file_name"):
                 source["file_name"] = located["file_name"]  # type: ignore[index]
             out["source"] = source

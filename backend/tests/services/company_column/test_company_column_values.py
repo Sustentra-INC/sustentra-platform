@@ -16,7 +16,7 @@ from backend.app.services.review_field import ReviewConflict, ReviewInvalid
 
 NOW = datetime(2026, 12, 4, 12, 0, tzinfo=UTC)
 ACTOR = Actor(user_id="U-1", name="Rita Reviewer", login="rita@example.test")
-CELLS = {("DOC-1", "Calc", "G25"): "33599.33", ("DOC-1", "Calc", "G26"): "805", ("DOC-1", "Calc", "M29"): "0.6",
+CELLS = {("DOC-1", "Calc", "C25"): "IRV", ("DOC-1", "Calc", "G25"): "33599.33", ("DOC-1", "Calc", "G26"): "805", ("DOC-1", "Calc", "M29"): "0.6",
          ("DOC-1", "EF", "D5"): "53.06"}
 
 
@@ -174,10 +174,33 @@ def test_engagement_totals_are_compared_with_the_recalculations_own() -> None:
                                    file_name=None, at="t", by={}, ai="off", read_in_part=False, level=cv.ENGAGEMENT)
     decided = column.decide(column.seeded(None, "category.stationary.co2e", record),
                             cv.spec("category.stationary.co2e", cv.ENGAGEMENT),  # type: ignore[arg-type]
-                            "edit", value=670.2273511159, read_cell=read, actor=ACTOR, now=NOW)
+                            "edit", value=670.2273511159, unit="t CO2e", read_cell=read, actor=ACTOR, now=NOW)
     shown = by_id(column.company_values(None, {"located": record, "decisions": {"category.stationary.co2e": decided}},
                                         None, 5.0, levels=(cv.ENGAGEMENT,),
                                         totals=column.engagement_totals(result)))
     assert shown["category.stationary.co2e"]["comparison"]["difference"] == pytest.approx(670.0 - 670.2273511159,
                                                                                           rel=1e-12)
     assert set(shown) == {v[0] for v in cv.ENGAGEMENT_VALUES}
+
+
+def test_the_identity_is_the_facility_cells_own_text_and_can_be_accepted() -> None:
+    identity = Found("identity", "IRV", None, "Calc", "C25", "IRV", "rules",
+                     "the row or column naming the line: IRV / Natural gas",
+                     parts=(("facility", "Calc", "C25"), ("fuel", "Calc", "E25")))
+    accepted = decide(column.seeded(None, "identity", located({"identity": identity})), "identity", "accept")
+    assert (accepted["decision"]["value"], accepted["decision"]["cell"]) == ("IRV", "C25")
+
+
+def test_a_kg_mass_is_kept_in_kg_and_never_compared_with_tonnes() -> None:
+    kg = Found("mass.CO2", 5300.0, "kg", "Calc", "G25", "5300", "rules", "mass")
+    state = {"located": located({"mass.CO2": kg}), "decisions": {}}
+    CELLS[("DOC-1", "Calc", "G25")] = "5300"
+    try:
+        state["decisions"]["mass.CO2"] = decide(column.seeded(None, "mass.CO2", state["located"]), "mass.CO2", "accept")
+    finally:
+        CELLS[("DOC-1", "Calc", "G25")] = "33599.33"
+    traced = {**trace(), "steps": [{"id": "emissions", "blocks": [
+        {"id": "emissions.CO2", "recomputed": {"result": {"value": 5.3, "unit": "t"}}}]}]}
+    shown = by_id(column.company_values(state, None, traced, 5.0))["mass.CO2"]
+    assert (shown["value"], shown["unit"]) == (5300.0, "kg")
+    assert shown["comparison"]["status"] == "not_comparable" and shown["comparison"]["difference"] is None
