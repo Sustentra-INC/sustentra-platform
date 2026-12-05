@@ -22,10 +22,13 @@ row per key cell, short values only) and ``documents.csv`` to ``--out``. No docu
     python backend/scripts/ai_t1_run.py --dry-run --set STG DOCS KEY --set NPL DOCS KEY --set LHF DOCS KEY
     python backend/scripts/ai_t1_run.py --max-usd 15 --set STG DOCS KEY ...  # real AI: asks for the key, hidden
 
-The API key: ``ANTHROPIC_API_KEY`` from the environment, else asked with ``getpass`` (hidden, never on a command line),
-set in this process only, never written, logged or echoed. ``--max-usd`` stops the AI before the run's cost could pass
-it: the production spend guard is set to the budget less one worst-case call, and a wrapper refuses any call that
-could still cross it. ``--dry-run`` reads with the rules only: no key, no network, no cost.
+The API key: ``ANTHROPIC_API_KEY`` from the environment, else asked at a hidden prompt (never on a command line; with
+no terminal the run stops instead). The key goes to the client through this run's settings only: it is never put in
+the environment, written, logged or echoed. ``--max-usd`` stops the AI before the run's cost could pass it: the
+production spend guard is set to the budget less one worst-case call, and a wrapper refuses any call that could still
+cross it. A worst-case call is a declined attempt plus a full reply at the dearest rate among the model and its
+fallbacks, times the retries. A call that fails or comes back unpriced is counted at that worst case. A rejected key
+stops the run at once. ``--dry-run`` reads with the rules only: no key, no network, no cost.
 """
 
 from __future__ import annotations
@@ -35,6 +38,7 @@ import csv
 import getpass
 import logging
 import os
+import re
 import sys
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable
@@ -176,27 +180,67 @@ def tally_by(rows: Iterable[tuple[Outcome, Outcome | None]], key: Callable[[Outc
 
 # --- the AI key and the budget -------------------------------------------------------------------------------------
 
-def obtain_key() -> None:
-    """ANTHROPIC_API_KEY for this process only: from the environment, else a hidden prompt. Never written or shown."""
+NO_KEY = "no key given: nothing was run (run without the AI for the rules alone: --dry-run, or no --ai)"
+KEY_REJECTED = "the key was rejected by the service (401): nothing more was run. Check the key and run again."
 
-    if (os.environ.get("ANTHROPIC_API_KEY") or "").strip():
-        return
-    key = getpass.getpass("ANTHROPIC_API_KEY (hidden): ").strip()
+
+def obtain_key() -> str:
+    """The API key for this process only: ANTHROPIC_API_KEY from the environment, else a hidden prompt. It is returned
+    to the caller and handed to the client through the run's settings; a prompted key is never put in the environment
+    (child processes inherit it), written, logged or echoed."""
+
+    key = (os.environ.get("ANTHROPIC_API_KEY") or "").strip()
+    if key:
+        return key
+    if not sys.stdin.isatty():  # getpass would fall back to reading (and echoing) stdin
+        raise SystemExit(NO_KEY)
+    try:
+        key = getpass.getpass("API key for Sustentra's AI (hidden): ").strip()
+    except (EOFError, KeyboardInterrupt):
+        raise SystemExit(NO_KEY) from None
     if not key:
-        raise SystemExit("no key given: nothing was run (use --dry-run for the rules alone)")
-    os.environ["ANTHROPIC_API_KEY"] = key
+        raise SystemExit(NO_KEY)
+    return key
 
 
-def worst_case_call_usd(settings: Settings) -> float:
-    """The most one call can cost: a full part of input and the largest reply any AI read asks for."""
+def worst_case_call_usd(settings: Settings, out_tokens: int | None = None) -> float:
+    """The most one call can cost, retries included. The refusal fallback can bill a declined attempt on the model and
+    a reply from a fallback model, so a call is priced as a full part in and the largest reply out at the model's
+    rate (the declined attempt) plus the same at the dearest rate among the model and every priced fallback target
+    (the reply), times one attempt plus the client's retries, times a safety factor."""
 
-    from backend.app.adapters.llm.pricing import price_for
+    from backend.app.adapters.llm.base import MAX_RETRIES
+    from backend.app.adapters.llm.pricing import PRICES, price_for
     from backend.app.services import ai_extraction, ai_record_fill
 
-    price = price_for(settings.ai_provider, settings.ai_model, prompt_tokens=settings.ai_part_tokens)
-    out_tokens = max(ai_extraction.MAX_OUTPUT_TOKENS, ai_record_fill.MAX_OUTPUT_TOKENS)
-    usd = (Decimal(settings.ai_part_tokens) * price.input + Decimal(out_tokens) * price.output) / MICRO
-    return float(usd) * WORST_CASE_SAFETY
+    if out_tokens is None:
+        out_tokens = max(ai_extraction.MAX_OUTPUT_TOKENS, ai_record_fill.MAX_OUTPUT_TOKENS)
+    own = price_for(settings.ai_provider, settings.ai_model, prompt_tokens=settings.ai_part_tokens)
+    tokens_in, tokens_out = Decimal(settings.ai_part_tokens), Decimal(out_tokens)
+    attempt = tokens_in * own.input + tokens_out * own.output
+    reply = max(tokens_in * p.input + tokens_out * p.output for p in PRICES[settings.ai_provider].values())
+    return float((attempt + reply) / MICRO) * (1 + MAX_RETRIES) * WORST_CASE_SAFETY
+
+
+def user_wording(text: str) -> str:
+    """What this tool shows says "Sustentra's AI": no vendor, no model id."""
+
+    text = re.sub(r"claude-[\w.\-]+", "the model", text)
+    return text.replace("Claude", "Sustentra's AI").replace("Anthropic", "the provider").replace("anthropic", "the provider")
+
+
+class UserWording(logging.Filter):
+    """The app's own log lines name the model vendor and model ids; this tool's output does not."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        record.msg = user_wording(str(record.getMessage()))
+        record.args = None
+        return True
+
+
+class KeyRejected(BaseException):
+    """The service answered 401. A BaseException so the AI code's ``except Exception`` cannot swallow it: the run stops
+    at the first one instead of going through every document."""
 
 
 class BudgetExceeded(RuntimeError):
@@ -214,6 +258,7 @@ class BudgetGuard(LlmClient):
         self.spent_micro = 0
         self.refused = 0
         self.failed = 0
+        self.unpriced = 0
 
     @property
     def provider(self) -> AiProvider:
@@ -229,10 +274,17 @@ class BudgetGuard(LlmClient):
             raise BudgetExceeded("the --max-usd budget could be exceeded by this call")
         try:
             reply = self._inner.structured(system=system, content=content, output_type=output_type, max_tokens=max_tokens)
-        except Exception:
+        except Exception as exc:
             self.failed += 1  # the AI code reads it as a failed call; the type is all that is ever shown
+            if getattr(exc, "status_code", None) == 401:
+                raise KeyRejected(KEY_REJECTED) from None
+            self.spent_micro += self.worst_micro  # unknown what was billed: count the worst case
             raise
-        self.spent_micro += int(reply.cost_microusd or 0)
+        if reply.cost_microusd is None:
+            self.unpriced += 1
+            self.spent_micro += self.worst_micro  # billed but not priced: count the worst case
+        else:
+            self.spent_micro += int(reply.cost_microusd)
         return reply
 
 
@@ -322,19 +374,42 @@ def ai_reader(client: LlmClient, settings: Settings) -> Callable[[Path], dict[st
     return read
 
 
-def ai_settings(max_usd: float) -> tuple[Settings, float]:
+def ai_settings(max_usd: float, key: str = "") -> tuple[Settings, float]:
     """The run's settings: Anthropic, the configured model, AI on, whole documents (no short inline deadline), and the
     spend guard at the budget less one worst-case call. Returns (settings, worst case of one call in USD)."""
 
     from pydantic import SecretStr
 
     base = get_settings()
-    key = (os.environ.get("ANTHROPIC_API_KEY") or "").strip()  # set by obtain_key; settings may predate it
+    key = key.strip() or (os.environ.get("ANTHROPIC_API_KEY") or "").strip()
     settings = base.model_copy(update={
         **({"anthropic_api_key": SecretStr(key)} if key else {}), "ai_provider": "anthropic", "ai_suggestions_enabled": True, "s1_ai_routing_shadow": False,
         "ai_inline_budget_seconds": 600, "s1_reader_max_run_seconds": 7200})
     worst = worst_case_call_usd(settings)
     return settings.model_copy(update={"ai_monthly_cap_usd": max(0.0, max_usd - worst)}), worst
+
+
+def plan_text(settings: Settings, worst_call_usd: float, max_usd: float, documents: int,
+              first_line: str | None = None) -> str:
+    """What the user sees before the key prompt and the first call: the ceiling, the price basis and the worst case of
+    one call. The real spend depends on the documents' length (most are one or two short parts); the cap is the only
+    hard number."""
+
+    from backend.app.adapters.llm.pricing import PRICES, price_for
+
+    price = price_for(settings.ai_provider, settings.ai_model, prompt_tokens=settings.ai_part_tokens)
+    top_in = max(p.input for p in PRICES[settings.ai_provider].values())
+    top_out = max(p.output for p in PRICES[settings.ai_provider].values())
+    first = first_line or (f"Sustentra's AI will read {documents} keyed documents in parts of up to "
+                           f"{settings.ai_part_tokens:,} tokens.")
+    return (f"{first}\n"
+            f"  Price basis: ${price.input}/M input, ${price.output}/M output tokens (the configured model); a worst-case "
+            f"call is priced as a declined attempt plus a full reply at the dearest fallback rate (${top_in}/M in, "
+            f"${top_out}/M out), retries included.\n"
+            f"  Hard cap: ${max_usd:.2f}. One call can cost at most ${worst_call_usd:.4f}, so a call that could pass the "
+            f"cap is refused before it is made (at least {int(max_usd / worst_call_usd) if worst_call_usd else 0} calls fit).\n"
+            "  A call that fails or comes back unpriced is counted at that worst case. The actual cost is printed at the "
+            "end; Ctrl-C stops the run (calls already made are paid).")
 
 
 # --- the report -----------------------------------------------------------------------------------------------------
@@ -510,6 +585,8 @@ def main(argv: list[str] | None = None) -> int:
         print("--max-usd must be above 0", file=sys.stderr)
         return 2
     logging.basicConfig(level=logging.WARNING)
+    for handler in logging.getLogger().handlers:
+        handler.addFilter(UserWording())
 
     meta: dict[str, str] = {"run": stamp}
     guard: BudgetGuard | None = None
@@ -518,9 +595,17 @@ def main(argv: list[str] | None = None) -> int:
         mode = "dry-run"
         read = rules_reader()
     else:
+        try:
+            settings, worst = ai_settings(args.max_usd)
+        except Exception as exc:  # e.g. UnknownModelError: a model with no price is refused
+            print(user_wording(str(exc)), file=sys.stderr)
+            return 2
         if args.replay is None:
-            obtain_key()
-        settings, worst = ai_settings(args.max_usd)
+            from backend.tools.accuracy.keys import read_key
+            keyed = sum(len({c.filename for c in read_key(k, n)} & {p.name for p in d.iterdir() if p.is_file()})
+                        for n, d, k in sets)
+            print(plan_text(settings, worst, args.max_usd, keyed), file=sys.stderr, flush=True)
+            settings, worst = ai_settings(args.max_usd, obtain_key())
         client: LlmClient
         if args.replay is not None:
             if not args.replay.is_dir():
@@ -532,17 +617,21 @@ def main(argv: list[str] | None = None) -> int:
             from backend.app.adapters.llm.factory import get_llm
             real = get_llm(settings)
             if real is None:
-                print("no Anthropic client could be built (no key in this process)", file=sys.stderr)
+                print("no client for Sustentra's AI could be built (no key in this process)", file=sys.stderr)
                 return 2
             guard = BudgetGuard(real, args.max_usd, worst)
             client = RecordingClaude(guard, args.save_replies) if args.save_replies is not None else guard
             mode = "ai"
-        meta.update({"provider": settings.ai_provider, "model": settings.ai_model, "effort": settings.ai_effort,
+        meta.update({"effort": settings.ai_effort,
                      "part tokens": str(settings.ai_part_tokens), "budget": f"${args.max_usd:.2f}",
                      "worst case per call": f"${worst:.4f}"})
         read = ai_reader(client, settings)
 
-    runs = [run_set(name, docs, key, read, with_ai=not args.dry_run) for name, docs, key in sets]
+    try:
+        runs = [run_set(name, docs, key, read, with_ai=not args.dry_run) for name, docs, key in sets]
+    except KeyRejected as stop:
+        print(f"\n{stop}", file=sys.stderr)
+        return 2
     if guard is not None:
         meta["spent"] = f"${guard.spent_micro / MICRO:.4f}"
         if guard.refused:

@@ -22,7 +22,8 @@ Dry run (rules only: no key, no network, no cost):
 
 Real AI run: the same command without `--dry-run`, with a budget (`--max-usd`, default 15). If `ANTHROPIC_API_KEY`
 is not set, the script asks for it at a hidden prompt (`getpass`). The key stays in that process only: it is never
-written, logged or echoed. Never put the key on a command line.
+written, logged, echoed or put in the environment (a prompted key goes to the client through the run's settings). Before the first call the
+script prints the cap, the price basis and the worst case of one call. Never put the key on a command line.
 
 Options:
 
@@ -31,11 +32,11 @@ Options:
 | `--set NAME DOCS_DIR KEY_CSV` | a test set (repeatable). Documents and keys are read in place and never copied |
 | `--out DIR` | results folder (default `~/.cache/sustentra-ai-t1/<timestamp>`). Must be outside the repo |
 | `--dry-run` | rule extractors only |
-| `--max-usd N` | the AI stops before the run's cost could pass N. Production's spend guard is set to N less one worst-case call (a full part in, the largest reply out, times 1.5), and a wrapper refuses any call that could still cross N. A document the budget stops is listed as "Read in part" |
+| `--max-usd N` | the AI stops before the run's cost could pass N. Production's spend guard is set to N less one worst-case call, and a wrapper refuses any call that could still cross N. The worst case of a call is a declined attempt plus a full reply at the dearest rate among the model and its refusal-fallback models, times the retries; a call that fails or comes back unpriced is counted at that worst case. A rejected key (401) stops the run at once A document the budget stops is listed as "Read in part" |
 | `--save-replies DIR` | also save the AI's replies, so the run can be scored again for free. Replies quote document text, so keep DIR private and outside the repo |
 | `--replay DIR` | answer from saved replies: no key, no network, no cost |
 
-The provider is Anthropic and the model is the configured default (`AI_MODEL`, `claude-sonnet-5-5`). AI suggestions
+The model is the app's configured default (`AI_MODEL`); the tool's output never names it. AI suggestions
 are switched on for this process only. The short inline deadline is lifted so a whole document is read.
 
 ## Output
