@@ -1,5 +1,15 @@
 # Changelog
 
+## A name that matches a facility no longer places a document whose address is elsewhere (4 Dec 2026)
+
+No route is new or renamed, no migration; response fields are additive. **A total moves only where it was wrong.**
+
+- **Name against address.** When a record's facility name matches a Setup facility but its printed service address plainly is not that facility's (the states differ, or the street and the city both differ; a street-only bill, a bill with no state, or the same city is never a conflict), the record is **not placed**. The Evidence tree row stays unplaced with `facility_note` ("Facility name matches Tacoma Plant but the address is in Virginia. Choose the facility.", or "... but the address matches Kent Cannery. Choose the facility." when the address is another Setup facility's) and `facility_candidates` listing the named facility and, when there is one, the facility the address points at. The account or meter number is not tried afterwards. The reviewer's own choice (`POST /documents/{id}/facility`) still wins over everything. Recalculation reason for the record: `no_facility_match`, unchanged.
+- **Rows naming several facilities.** An unplaced row whose records print different facility names no longer shows the first record's name: `facility_name` lists them ("Facility A, Facility B") and `facility_note` says the rows name different facilities. `facility_candidates` now merges the records' candidates (it used to be the first record's).
+- **Near names are offered, never placed.** An unplaced record whose name is the first words of a Setup name, or the other way round ("Facility A" and "Facility A - Albany"), gets the facility in `facility_candidates` (no note, nothing placed).
+- **Shared cases.** Six cases are added to `backend/tests/fixtures/facility_placement_cases.json` (name with a conflicting address: another state, another facility's address, another city; no conflict: the same address spelled differently, state-only address; a two-record bill). The frontend twin (`facilityNumbers` / placement) must follow: a name match with a conflicting address is unplaced with the note above.
+- **Before to after** (staging e2e, fictional): the work order for "Richmond Refinery" with a Virginia service address was on the California refinery's R-410A line by name with no note; it is now unplaced with the note and both candidates, so its refrigerant value leaves that facility's fugitive line until a reviewer chooses (no other facility's total moves). The refrigerant log's "Facility A" and "Facility B" rows were one entry labelled "Facility A"; they are now one unplaced entry labelled "Facility A, Facility B" with the note and "Facility A - Albany" offered as a candidate. Rows whose facility name matches with a consistent address are unchanged.
+
 ## BE-11g: Step 2 unit conversion is a per-line choice (Claire's seven, exactly)
 
 No route is new, no migration, and **no number changes**: with no decision every figure is what it was (a conversion's only valid option is the one the engine already applies). Additive on the stationary trace (`contracts/calculation_trace.schema.json`).

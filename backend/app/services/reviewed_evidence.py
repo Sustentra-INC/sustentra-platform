@@ -222,6 +222,72 @@ def _address_rank(bill: _Address, setup: _Address) -> int | None:
     return 0 if bill.unit is None else 1  # a suite on the bill that Setup does not have is ignored
 
 
+_US_STATES = {
+    "al": "Alabama", "ak": "Alaska", "az": "Arizona", "ar": "Arkansas", "ca": "California", "co": "Colorado",
+    "ct": "Connecticut", "de": "Delaware", "dc": "District of Columbia", "fl": "Florida", "ga": "Georgia",
+    "hi": "Hawaii", "id": "Idaho", "il": "Illinois", "in": "Indiana", "ia": "Iowa", "ks": "Kansas",
+    "ky": "Kentucky", "la": "Louisiana", "me": "Maine", "md": "Maryland", "ma": "Massachusetts",
+    "mi": "Michigan", "mn": "Minnesota", "ms": "Mississippi", "mo": "Missouri", "mt": "Montana",
+    "ne": "Nebraska", "nv": "Nevada", "nh": "New Hampshire", "nj": "New Jersey", "nm": "New Mexico",
+    "ny": "New York", "nc": "North Carolina", "nd": "North Dakota", "oh": "Ohio", "ok": "Oklahoma",
+    "or": "Oregon", "pa": "Pennsylvania", "ri": "Rhode Island", "sc": "South Carolina", "sd": "South Dakota",
+    "tn": "Tennessee", "tx": "Texas", "ut": "Utah", "vt": "Vermont", "va": "Virginia", "wa": "Washington",
+    "wv": "West Virginia", "wi": "Wisconsin", "wy": "Wyoming",
+}
+_STATE_BY_NAME = {name.lower(): code for code, name in _US_STATES.items()}
+
+
+def _state_of(address: Any) -> str | None:
+    """The US state an address ends in (its two-letter code), or None: read from the last words after any ZIP
+    code and country are set aside. Only the end of the address is read, so a street called "Virginia Ave" or a
+    city called "Washington" is never a state."""
+
+    words = [w for seg in _segments(address, drop_po_box=False) for w in seg]
+    while words and (words[-1] in ("usa", "us") or re.fullmatch(r"\d{4,5}", words[-1])):
+        words.pop()
+    if len(words) >= 2 and " ".join(words[-2:]) in _STATE_BY_NAME:
+        return _STATE_BY_NAME[" ".join(words[-2:])]
+    if words and words[-1] in _STATE_BY_NAME:
+        return _STATE_BY_NAME[words[-1]]
+    return words[-1] if words and words[-1] in _US_STATES else None
+
+
+def address_conflict(bill_address: Any, setup_address: Any) -> str | None:
+    """A plain phrase ("in Virginia") when a bill's printed address is plainly not the Setup facility's: the
+    states differ, or the street differs and so does the city. None when they agree, or when either gives too
+    little to tell (no state, a street-only bill): that is never a conflict, so a bill stays where it was."""
+
+    if not bill_address or not setup_address:
+        return None
+    bill_state, setup_state = _state_of(bill_address), _state_of(setup_address)
+    if bill_state and setup_state and bill_state != setup_state:
+        return f"in {_US_STATES[bill_state]}"
+    bill, setup = _Address(bill_address), _Address(setup_address)
+    if bill.street is None or setup.street is None or bill.street == setup.street:
+        return None
+    noise = {*_US_STATES, "usa", "us"}
+    city = lambda a: {w for w in a.rest if not w[0].isdigit() and w not in noise}  # noqa: E731
+    bill_city, setup_city = city(bill), city(setup)
+    if bill_city and setup_city and not bill_city & setup_city:
+        return "in " + " ".join(w.capitalize() for w in bill.rest if w in bill_city)
+    return None
+
+
+def near_names(name: Any, facilities: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Setup facilities whose name begins with the bill's whole name, or the other way round, word for word
+    ("Facility A" and "Facility A - Albany"). Only ever a suggestion for a person: never a placement."""
+
+    bill = _norm_text(name)
+    if len(bill) < 3:
+        return []
+    found = []
+    for facility in facilities:
+        setup = _norm_text(facility.get("name"))
+        if setup and bill != setup and (setup.startswith(bill + " ") or bill.startswith(setup + " ")):
+            found.append(facility)
+    return found
+
+
 def match_facility(name: Any, address: Any, facilities: list[dict[str, Any]],
                    company: Any = None) -> dict[str, Any] | None:
     """The Setup facility a bill belongs to by name or address, or None (see ``match_facility_state``)."""
@@ -317,6 +383,9 @@ class FacilityPlacement:
     by: str | None = None
     reason: str | None = None
     candidates: tuple[dict[str, Any], ...] = ()
+    # The name matched a Setup facility but the printed address plainly is not its address: nothing is placed (a
+    # person decides) and ``note`` says so. ``candidates`` are that facility and the one the address points at.
+    conflict: bool = False
 
 
 def place_on_facility(facilities: list[dict[str, Any]], decisions: dict[str, dict[str, Any]], document_id: str,
@@ -340,6 +409,13 @@ def place_on_facility(facilities: list[dict[str, Any]], decisions: dict[str, dic
     found, ambiguous = match_facility_state(name, address, facilities, company)
     if found is not None:
         by_name = match_facility(name, None, facilities, company) is found
+        where = address_conflict(address, found.get("address")) if by_name and address else None
+        if where is not None:  # the name says X, the address says somewhere else: never placed silently
+            other = match_facility(None, address, [f for f in facilities if f is not found], company)
+            why = f"matches {other.get('name')}" if other is not None else f"is {where}"
+            return FacilityPlacement(
+                note=f"Facility name matches {found.get('name')} but the address {why}. Choose the facility.",
+                candidates=(found, other) if other is not None else (found,), conflict=True)
         return FacilityPlacement(
             found, "Facility name in Setup" if by_name else "Service address in Setup",
             by="facility_name" if by_name else "service_address",
@@ -353,7 +429,8 @@ def place_on_facility(facilities: list[dict[str, Any]], decisions: dict[str, dic
         return FacilityPlacement(note=by_number.ambiguous + ". Choose the facility.", ambiguous=True,
                                  candidates=by_number.candidates)
     if by_number.facility is None:
-        return FacilityPlacement()
+        near = near_names(name, facilities) if not _norm_text(address) else []
+        return FacilityPlacement(candidates=tuple(near)) if near else FacilityPlacement()
     given = _norm_text(address) and ("address", address) or _norm_text(name) and ("facility name", name) or None
     if given is None:
         return FacilityPlacement(by_number.facility, by_number.reason, by=f"{by_number.kind}_number",
