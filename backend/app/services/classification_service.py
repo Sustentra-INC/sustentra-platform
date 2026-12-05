@@ -63,6 +63,11 @@ FUEL_REGISTER_RE = re.compile(r"\bfuel(?: type)?[\s,|;]+quantity[\s,|;]+unit\b")
 STATIONARY_FUEL_RE = re.compile(
     r"\bnatural gas\b|\bfuel oil\b|\bheating oil\b|\bpropane\b|\blpg\b|\bcoal\b|\bbiomass\b|\bbiogas\b|\bkerosene\b")
 ROAD_FUEL_RE = re.compile(r"\bgasoline\b|\bdiesel\b|\bpetrol\b|\be85\b|\bcng\b|\blng\b")
+GAS_ONLY_UNIT_RE = re.compile(r"\b(?:scf|mcf|mmcf)\b")  # units only gas is measured in (ccf and cubic feet also meter water)
+WATER_WORD_RE = re.compile(r"\bwater\b|\bsewer\b|\bsewage\b|\bwastewater\b")
+GAS_WORD_RE = re.compile(r"\bgas\b")
+# Equipment a ticket log of gallons belongs to is the reviewer's call (diesel for an excavator is not stationary fuel).
+TICKET_EQUIPMENT_RE = re.compile(r"\bexcavators?\b|\bloaders?\b|\bequipment\b|\bdozers?\b|\bforklifts?\b")
 DELIVERY_TICKET_LOG_RE = re.compile(r"\bticket(?: (?:no|number|#))?[\s,|;]+(?:date[\s,|;]+)?gallons?\b")
 CUE_BONUS = 0.3
 # A company's own GHG inventory summary: a title that names it, Scope 1 and Scope 2 totals, a tonnes-CO2e unit
@@ -386,12 +391,15 @@ class ClassificationService:
                 or ELECTRICITY_RE.search(search_text) or REFRIGERANT_RE.search(search_text)
                 or GHG_SUMMARY_TITLE_RE.search(search_text)):
             return None
-        if METER_LOG_RE.search(search_text) and GAS_VOLUME_RE.search(search_text) and CONSUMED_RE.search(search_text):
+        if (METER_LOG_RE.search(search_text) and GAS_VOLUME_RE.search(search_text) and CONSUMED_RE.search(search_text)
+                and not WATER_WORD_RE.search(search_text)
+                and (GAS_ONLY_UNIT_RE.search(search_text) or GAS_WORD_RE.search(search_text)
+                     or STATIONARY_FUEL_RE.search(search_text))):
             return "cue: gas meter log (meter start and end, consumed volume)"
         if (FUEL_REGISTER_RE.search(search_text) and STATIONARY_FUEL_RE.search(search_text)
                 and not ROAD_FUEL_RE.search(search_text)):
             return "cue: fuel register (fuel, quantity, unit) of a combusted fuel"
-        if DELIVERY_TICKET_LOG_RE.search(search_text):
+        if DELIVERY_TICKET_LOG_RE.search(search_text) and not TICKET_EQUIPMENT_RE.search(search_text):
             return "cue: fuel delivery ticket log (tickets with gallons, no vehicle)"
         return None
 

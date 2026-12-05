@@ -45,6 +45,10 @@ def test_delivery_ticket_log_in_gallons_is_fuel_quantity() -> None:
     "Month,Fuel Type,Quantity,Unit\nJanuary,Diesel,100,gal",   # road fuel: the reviewer's call
     "Month,Fuel Type,Quantity,Unit\nJanuary,Natural Gas,100,Mcf\nkWh 400",   # an electricity bill
     "Month,Meter Start,Meter End,Usage (kWh)\nJanuary,10,20,10",
+    "Month,Meter Start (ccf),Meter End (ccf),Consumed (ccf)\nJanuary,10,20,10",   # a water meter log in ccf
+    "Month,Meter Start (scf),Meter End (scf),Consumed (scf)\nWater meter\nJanuary,10,20,10",
+    "Ticket,Date,Gallons,Equipment\nT-1,2023-01-18,70,Excavator 2",
+    "Ticket,Date,Gallons,Notes\nT-1,2023-01-18,70,loader fill",
     "Month,Quantity,Unit\nJanuary,100,Mcf",   # no fuel column header, no fuel named
 ])
 def test_lookalikes_are_not_typed_by_the_new_cues(text: str) -> None:
@@ -83,3 +87,41 @@ def test_logs_that_name_no_fuel_get_a_type_but_still_halt_for_the_reviewer(relat
     assert out["pipeline_run"]["canonical_type_id"] == "CT-S1-FUELQTY"
     assert out["pipeline_run"]["halt_reason"]["code"] == "unsupported_document"
     assert out["extraction_result"]["items"] == []
+
+
+def test_a_gas_meter_log_in_ccf_with_a_gas_word_is_typed() -> None:
+    text = "Natural gas meter log\nMonth,Meter Start (ccf),Meter End (ccf),Consumed (ccf)\nJanuary,10,20,10"
+    assert _type_of(text) == "CT-S1-FUELQTY"
+
+
+# --- a register's Fuel Type column is read per row -------------------------------------------------------
+def _fuel_rows(path: Path) -> list[tuple[str | None, list[str]]]:
+    out = PipelineOrchestrationService(pipeline_repository=_NullRepository()).process_local_document(
+        local_file_path=str(path), engagement_id="e", evidence_id="ev", document_id="d", processing_run_id="r",
+        persist_run=False, canonical_type_id_override="CT-S1-FUELQTY")
+    rows: dict[int, tuple[str | None, list[str]]] = {}
+    for item in out["extraction_result"]["items"]:
+        if item["field_name"] == "fuel_type":
+            rows[item["record_index"]] = (item.get("normalized_value"), list(item.get("validation_flags") or []))
+    return [rows[i] for i in sorted(rows)]
+
+
+def test_each_row_of_a_register_gets_its_own_fuel() -> None:
+    rows = _fuel_rows(RELIABILITY / "csv" / "CSV-BLR-001.csv")
+    assert [r[0] for r in rows] == ["natural_gas"] * 7 + ["biomass"] * 2 + ["natural_gas"] * 3  # Aug and Sep are biomass
+
+
+def test_fuel_oil_then_propane_rows_are_not_all_fuel_oil(tmp_path: Path) -> None:
+    path = tmp_path / "register.csv"
+    path.write_text("Month,Fuel Type,Quantity,Unit\nJanuary,No. 2 Fuel Oil,100,gal\nFebruary,Propane,200,gal\n"
+                    "March,No. 2 Fuel Oil,300,gal\n", encoding="utf-8")
+    assert [r[0] for r in _fuel_rows(path)] == ["fuel_oil", "propane", "fuel_oil"]
+
+
+def test_a_row_whose_fuel_cannot_be_read_gets_no_fuel_and_a_flag(tmp_path: Path) -> None:
+    path = tmp_path / "register.csv"
+    path.write_text("Month,Fuel Type,Quantity,Unit\nJanuary,No. 2 Fuel Oil,100,gal\nFebruary,Unobtainium,50,gal\n"
+                    "March,Propane,200,gal\n", encoding="utf-8")
+    rows = _fuel_rows(path)
+    assert [r[0] for r in rows] == ["fuel_oil", None, "propane"]
+    assert "fuel_not_recognised" in rows[1][1]

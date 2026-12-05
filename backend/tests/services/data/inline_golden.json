@@ -96,7 +96,7 @@
    },
    {
     "candidate_id": "candidate::EV-PDF-BLR-001.pdf::DOC-PDF-BLR-001.pdf::fuel_type",
-    "confidence": 0.8,
+    "confidence": 0.88,
     "display_label": "Fuel type",
     "document_id": "DOC-PDF-BLR-001.pdf",
     "evidence_id": "EV-PDF-BLR-001.pdf",
@@ -116,12 +116,11 @@
      "document_id": "DOC-PDF-BLR-001.pdf",
      "page_number": 1,
      "parser_block_ids": [
-      "pymupdf-p1-b8",
-      "pymupdf-p1-b5"
+      "pymupdf-p1-b8"
      ],
      "sheet_name": null,
      "source_reference_id": "SRC-pymupdf-p1-8",
-     "text_snippet": "Fuel Type Solid Biomass Residue"
+     "text_snippet": "Solid Biomass Residue"
     },
     "unit": null,
     "validation_flags": []
