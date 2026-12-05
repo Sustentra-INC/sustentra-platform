@@ -11,6 +11,15 @@ Three new routes and one new trace field, all additive; no migration; **no numbe
 - Audit events `company_workbook_located` and `company_value_decision` (activity labels "Company workbook read", "Company value decision").
 - The company rows live in `workpaper_items` kind `calc_line` (`target: "company"`), so a locate run or a company decision changes the engagement's calculation-line fingerprint: a verification sign-off made before it reads as changed, as for any line decision.
 
+## fix/export-labels-and-edited-values: human type names and numeric edits in the workpaper (4 Dec 2026)
+
+No route is new or renamed, no migration, no calculation change: **every total is identical**. Workpaper (`GET /v1/engagements/{id}/export`) output only.
+
+- **Evidence sheet, "Document type":** the display name the API uses (`calculation_lines.type_name`, as `detected_type` on the Evidence tree), e.g. "Stationary fuel consumption record", not `CT-S1-FUELQTY`. A type the API has no name for takes its name from the Vocabulary Library (`Canonical_Types`), else "Other document type", never the id. An unread or unrecognised document still reads "Not identified". No raw `CT-` id remains in any sheet.
+- **Reviewed values sheet, "Reviewed value":** a reviewer's edited value of a numeric field is written as a number (it was text, `'49470'`). Only an exact plain decimal is converted (optional minus, no separators, no leading zeros, no exponent, at most 15 significant digits), so the number reads back as exactly what was typed and nothing is rounded. Only a decision of `edited` is converted. A field that reads as text (account number, name, date), an edit whose extracted value was missing, and any value that does not qualify stays text.
+- **Fingerprint:** the workbook's content differs, so the next export of every engagement has a new content fingerprint and saves one new copy (`workpaper_copies`), even if nothing else changed.
+- **Proof:** a test builds the same engagement with the old and the new code and compares every cell of every sheet: only the document-type cells and the edited value differ, and the edited value differs only in cell type.
+
 ## BE-11g: Step 2 unit conversion is a per-line choice (Claire's seven, exactly)
 
 No route is new, no migration, and **no number changes**: with no decision every figure is what it was (a conversion's only valid option is the one the engine already applies). Additive on the stationary trace (`contracts/calculation_trace.schema.json`).
