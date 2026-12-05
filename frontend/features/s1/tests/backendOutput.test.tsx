@@ -128,7 +128,7 @@ describe("the live statement", () => {
     expect(figures.materialBoxes).toContainEqual({ title: "Scope 2, market-based", pctMaterial: null, difference: expect.closeTo(326.701, 3) });
     expect(figures.rows.find((r) => r.label === "Scope 2 market-based total")?.outcome).toBe("material");
     // The Conclusion states the evidence's total unsigned: it is a total, not a difference.
-    render(<OutputScreen lines={live.lines} live={liveOutput(figures)} />);
+    render(<OutputScreen live={liveOutput(figures)} />);
     expect(screen.getByText(/Scope 2, market-based is reported as 0 while the evidence gives 327 tCO2e, above the 5\.0%/)).toBeTruthy();
   });
 
@@ -145,7 +145,7 @@ describe("the live statement", () => {
       5
     );
     expect(figures.differences[0]).toMatchObject({ label: "Scope 1 · mobile combustion", outcome: "differs", pctOf: "Scope 1" });
-    render(<OutputScreen lines={[mobile]} live={liveOutput(figures)} />);
+    render(<OutputScreen live={liveOutput(figures)} />);
     expect(
       screen.getByText("Scope 1 · mobile combustion, +10 tCO2e (+0.5% of Scope 1): below the 5.0% materiality threshold")
     ).toBeTruthy();
@@ -159,7 +159,7 @@ describe("the live statement", () => {
       market: { reported: null, recomputed: 1738.5, partial: false },
     }, 5);
     expect(missing).toMatchObject({ misstatement: null, misstatementReason: "Reported total not entered" });
-    render(<OutputScreen lines={live.lines} live={liveOutput(missing)} />);
+    render(<OutputScreen live={liveOutput(missing)} />);
     const tile = screen.getByText("Uncorrected misstatement").closest(".s1-out-tile") as HTMLElement;
     expect(tile.textContent).toContain("Not compared yet");
     expect(tile.textContent).toContain("Reported total not entered");

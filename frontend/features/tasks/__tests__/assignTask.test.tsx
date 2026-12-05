@@ -24,7 +24,10 @@ vi.mock("../../../lib/api", async (importOriginal) => ({
   }),
 }));
 
+import { useState } from "react";
+
 import { ApiError } from "../../../lib/api";
+import { ActionMenu } from "../../s1/components/ActionMenu";
 import { AssignTaskProvider, useAssignTask } from "../AssignTaskContext";
 
 const PEOPLE = [
@@ -160,6 +163,65 @@ describe("Assign to… window", () => {
     fireEvent.click(screen.getByRole("button", { name: "open" }));
     fireEvent.keyDown(window, { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("gives focus back to the row's ⋯ button after Escape when a row menu opened it, or to the row if that is gone", async () => {
+    function Row({ withMenu }: { withMenu: boolean }) {
+      const assign = useAssignTask();
+      const [open, setOpen] = useState(false);
+      return (
+        <table>
+          <tbody>
+            <tr data-testid="row">
+              <td>Rechnung.pdf</td>
+              <td>
+                {withMenu ? (
+                  <ActionMenu
+                    label="Actions for Rechnung.pdf"
+                    isOpen={open}
+                    onOpenChange={setOpen}
+                    entries={[
+                      { label: "Open document", action: () => {} },
+                      {
+                        label: "Assign to…",
+                        action: () => assign?.({ kind: "Document", label: "Rechnung.pdf", target: { kind: "document", item_id: "D1" }, title: "Review Rechnung.pdf" }),
+                      },
+                    ]}
+                  />
+                ) : null}
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      );
+    }
+    const view = render(
+      <AssignTaskProvider orgId="o1" engagementId="E1">
+        <Row withMenu />
+      </AssignTaskProvider>,
+    );
+    const openFromMenu = async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Actions for Rechnung.pdf" }));
+      const entry = await screen.findByRole("menuitem", { name: "Assign to…" });
+      entry.focus();
+      fireEvent.click(entry);
+      await screen.findByRole("dialog", { name: "Assign to…" });
+      expect(screen.queryByRole("menu")).toBeNull(); // the entry that opened it is gone
+    };
+
+    await openFromMenu();
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Actions for Rechnung.pdf" })).toHaveFocus());
+
+    // The ⋯ button is gone by the time the dialog closes: the row takes focus.
+    await openFromMenu();
+    view.rerender(
+      <AssignTaskProvider orgId="o1" engagementId="E1">
+        <Row withMenu={false} />
+      </AssignTaskProvider>,
+    );
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(screen.getByTestId("row")).toHaveFocus());
   });
 
   it("says the email carries no details", async () => {

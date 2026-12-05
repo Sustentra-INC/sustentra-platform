@@ -606,7 +606,7 @@ describe("a line in a scope reported as 0", () => {
     });
     // The total itself is the one reported as 0.
     expect(output.differences.find((d) => d.label === "Scope 2 location-based total")).toMatchObject({ zero: "self" });
-    render(<OutputScreen lines={lines} live={{ statement: output, exportHref: "#", gwpBasis: "AR5", findings: [], basisLines: [] }} />);
+    render(<OutputScreen live={{ statement: output, exportHref: "#", gwpBasis: "AR5", findings: [], basisLines: [] }} />);
     expect(
       screen.getByText("Scope 2 · electricity (location-based), +27 tCO2e: the Scope 2, location-based total is reported as 0")
     ).toBeTruthy();
@@ -647,7 +647,6 @@ describe("live calculation cards, Source pane and dialog", () => {
     const store = renderHook(() => useVerificationStore()).result.current;
     const view = render(
       <VerificationResults
-        rows={[]}
         lines={ODD.lines}
         boxTotals={ODD.boxTotals}
         store={store}
@@ -711,6 +710,50 @@ describe("live calculation cards, Source pane and dialog", () => {
       fireEvent.keyDown(window, { key: "Escape" });
     });
     expect(screen.queryByRole("complementary")).toBeNull();
+  });
+
+  it("says \"Finding registered.\" only once the save succeeds: not on Cancel, not while it saves, not when it fails", async () => {
+    let finish: { resolve: () => void; reject: (error: unknown) => void } | null = null;
+    const onSaveFinding = vi.fn(() => new Promise<void>((resolve, reject) => (finish = { resolve, reject })));
+    const store = renderHook(() => useVerificationStore()).result.current;
+    render(<VerificationResults lines={ODD.lines} boxTotals={ODD.boxTotals} store={store} registerFindings onSaveFinding={onSaveFinding} liveMateriality={0.05} />);
+    fireEvent.click(screen.getByRole("button", { name: /^Scope 2, location-based/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Electricity" }));
+    const panel = screen.getByRole("complementary", { name: "Scope 2, location-based · Electricity" });
+    const register = (sentence: string) => {
+      fireEvent.click(within(panel).getByRole("button", { name: "Register finding" }));
+      const dialog = screen.getByRole("dialog", { name: "Register finding" });
+      fireEvent.change(within(dialog).getByPlaceholderText("What is wrong, in plain words"), { target: { value: sentence } });
+      fireEvent.change(within(dialog).getByPlaceholderText("e.g. Emission factor mismatch"), { target: { value: "Missing activity data" } });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Register finding" }));
+    };
+
+    fireEvent.click(within(panel).getByRole("button", { name: "Register finding" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(onSaveFinding).not.toHaveBeenCalled();
+
+    register("The meter read is missing.");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(onSaveFinding).toHaveBeenCalledWith(expect.objectContaining({ sentence: "The meter read is missing.", dataPointId: expect.any(String) }));
+    expect(screen.queryByText("Finding registered.")).toBeNull(); // still saving
+    await act(async () => finish!.resolve());
+    expect(screen.getByText("Finding registered.").closest("[aria-live]")?.getAttribute("aria-live")).toBe("polite");
+  });
+
+  it("says nothing when the finding's save fails (the app shows its own error)", async () => {
+    const onSaveFinding = vi.fn(() => Promise.reject(new Error("Server error")));
+    const store = renderHook(() => useVerificationStore()).result.current;
+    render(<VerificationResults lines={ODD.lines} boxTotals={ODD.boxTotals} store={store} registerFindings onSaveFinding={onSaveFinding} liveMateriality={0.05} />);
+    fireEvent.click(screen.getByRole("button", { name: /^Scope 2, location-based/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Electricity" }));
+    const panel = screen.getByRole("complementary", { name: "Scope 2, location-based · Electricity" });
+    fireEvent.click(within(panel).getByRole("button", { name: "Register finding" }));
+    const dialog = screen.getByRole("dialog", { name: "Register finding" });
+    fireEvent.change(within(dialog).getByPlaceholderText("What is wrong, in plain words"), { target: { value: "x" } });
+    fireEvent.change(within(dialog).getByPlaceholderText("e.g. Emission factor mismatch"), { target: { value: "y" } });
+    await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "Register finding" })));
+    expect(onSaveFinding).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("Finding registered.")).toBeNull();
   });
 });
 
@@ -845,6 +888,80 @@ describe("Verification results in backend mode", () => {
         expect.objectContaining({ method: "PUT", body: { payload: expect.objectContaining({ dataPointId: "vr:s1-mobile" }) } })
       )
     );
+  });
+
+  it("keeps a stored examination note through every save: the PUT replaces the item, and nothing writes the note (S-17b)", async () => {
+    const key = examinationKey("s1-stationary", "fac-a");
+    const legacy = { note: "Agreed the bills.", notes: [{ text: "Ask for the meter photos.", by: "R. Iqbal", at: "2026-02-03T15:20:00.000Z" }] };
+    responses.byPath["/engagements/ENG-2/workpaper-items"] = {
+      items: [{ kind: "examination", item_key: key, payload: { dataPointId: key, examinationState: "not_examined", nextActionWith: "none", ...legacy } }],
+    };
+    vi.mocked(api).mockClear();
+    const { result } = renderHook(() => {
+      const store = useVerificationStore({}, [], "M. Osei");
+      const sync = useWorkpaperSync({
+        enabled: true, engagementId: "ENG-2", findings: store.findings, examinations: store.examinations, documents: {},
+        replaceAsks: NOOP, replaceVerification: store.replaceAll, replaceDocuments: NOOP, onError: NOOP,
+      });
+      return { store, sync };
+    });
+    await waitFor(() => expect(result.current.sync.loaded).toBe(true));
+    const puts = () =>
+      vi.mocked(api).mock.calls.filter(([path, init]) => path.includes("/workpaper-items/examination/") && (init as { method?: string } | undefined)?.method === "PUT");
+    const lastPayload = () => (puts().at(-1)![1] as { body: { payload: Record<string, unknown> } }).body.payload;
+
+    act(() => result.current.store.setExaminationState(key, "examined_no_exceptions"));
+    await waitFor(() => expect(puts()).toHaveLength(1));
+    expect(lastPayload()).toMatchObject({ examinationState: "examined_no_exceptions", ...legacy });
+
+    act(() => result.current.store.recordExamination(key, { name: "M. Osei", login: "mosei" }));
+    await waitFor(() => expect(puts()).toHaveLength(2));
+    expect(lastPayload()).toMatchObject({ examinedBy: "M. Osei", ...legacy });
+
+    act(() => result.current.store.clearExamination(key));
+    await waitFor(() => expect(puts()).toHaveLength(3));
+    expect(lastPayload()).toMatchObject({ examinationState: "not_examined", ...legacy });
+
+    // A new item gains no note keys.
+    act(() => result.current.store.setExaminationState("vr:new:row", "examined_no_exceptions"));
+    await waitFor(() => expect(puts()).toHaveLength(4));
+    expect(lastPayload()).not.toHaveProperty("note");
+    expect(lastPayload()).not.toHaveProperty("notes");
+  });
+
+  it("saves a finding once when asked to, resolves when the server has it, and rejects after onError when not (S-19b)", async () => {
+    responses.byPath["/engagements/ENG-3/workpaper-items"] = { items: [] };
+    vi.mocked(api).mockClear();
+    const onError = vi.fn();
+    const { result } = renderHook(() => {
+      const store = useVerificationStore({}, [], "M. Osei");
+      const sync = useWorkpaperSync({
+        enabled: true, engagementId: "ENG-3", findings: store.findings, examinations: store.examinations, documents: {},
+        replaceAsks: NOOP, replaceVerification: store.replaceAll, replaceDocuments: NOOP, onError,
+      });
+      return { store, sync };
+    });
+    await waitFor(() => expect(result.current.sync.loaded).toBe(true));
+    const findingPuts = () => vi.mocked(api).mock.calls.filter(([path]) => path.includes("/workpaper-items/finding/"));
+    const base = { dataPointId: "vr:s1-mobile", dataPointLabel: "Diesel", cause: "c", magnitude: "n/a", status: "Open", withClientSince: null } as const;
+
+    let saved: Promise<void> | null = null;
+    act(() => {
+      const finding = result.current.store.registerFinding({ ...base, sentence: "First." });
+      saved = result.current.sync.save("finding", finding.id, finding);
+    });
+    await expect(saved).resolves.toBeUndefined();
+    await act(async () => {});
+    expect(findingPuts()).toHaveLength(1); // the change check did not send it again
+
+    vi.mocked(api).mockImplementationOnce(() => Promise.reject(new Error("Server error")));
+    let failed: Promise<void> | null = null;
+    act(() => {
+      const finding = result.current.store.registerFinding({ ...base, sentence: "Second." });
+      failed = result.current.sync.save("finding", finding.id, finding);
+    });
+    await expect(failed).rejects.toThrow("Server error");
+    expect(onError).toHaveBeenCalledTimes(1);
   });
 
   it("says in the page's ⓘ that a difference is material above the tolerance, as the backend judges it", () => {

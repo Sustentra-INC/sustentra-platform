@@ -72,7 +72,7 @@ function setup({
   threadApi,
 }: {
   asks?: Ask[];
-  onResolve?: (askId: string, resolution: { link?: string | null; note?: string | null }) => void;
+  onResolve?: (askId: string) => void;
   onRaiseFollowUp?: (fromAsk: Ask, category: string | null) => unknown;
   notes?: boolean;
   threadApi?: RequestThreadApi;
@@ -204,16 +204,14 @@ describe("Requests: the open request", () => {
     expect(t.queryByRole("button", { name: "Close request" })).toBeNull();
   });
 
-  it("closes through one dialog with what answered it and a note", () => {
+  it("closes in one click: no dialog, only the request's id", () => {
     const onResolve = vi.fn();
     setup({ onResolve });
     openThread("scan_0417.pdf");
     fireEvent.click(within(thread("scan_0417.pdf")).getByRole("button", { name: "Close request" }));
-    const dialog = screen.getByRole("dialog", { name: "Close request" });
-    fireEvent.change(within(dialog).getByRole("textbox", { name: /What answered it/ }), { target: { value: "modesto_electricity_aug_2025.pdf" } });
-    fireEvent.change(within(dialog).getByRole("textbox", { name: /Note/ }), { target: { value: "Legible copy received" } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Close request" }));
-    expect(onResolve).toHaveBeenCalledWith(SCAN.id, { link: "modesto_electricity_aug_2025.pdf", note: "Legible copy received" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(onResolve).toHaveBeenCalledTimes(1);
+    expect(onResolve).toHaveBeenCalledWith(SCAN.id);
   });
 
   it("a closed request is final: its closer, no Reopen, and Raise follow-up in the same node", () => {

@@ -16,11 +16,9 @@ export interface VerificationStore {
   setExaminationState: (dataPointId: string, state: ExaminationState) => void;
   setNextAction: (dataPointId: string, next: NextActionWith) => void;
   registerFinding: (finding: Omit<Finding, "id">) => Finding;
-  /** Record examination on a facility row: the examiner, now, and an optional note. */
-  recordExamination: (key: string, examiner: { name: string; login?: string }, note?: string) => void;
+  /** Record examination on a facility row: the examiner and now. Notes are the comments API's (data_point). */
+  recordExamination: (key: string, examiner: { name: string; login?: string }) => void;
   clearExamination: (key: string) => void;
-  /** A note on a facility row; it does not count as examination. */
-  addNote: (key: string, text: string) => void;
   /** Replace everything with what was loaded from the backend (an engagement was opened). */
   replaceAll: (examinations: Record<string, Examination>, findings: Finding[]) => void;
 }
@@ -36,12 +34,15 @@ export function useVerificationStore(
   const [examinations, setExaminations] = useState<Record<string, Examination>>(initialExaminations);
   const [findings, setFindings] = useState<Finding[]>(initialFindings);
 
+  // A note or notes stored before Notes moved to the comments API are kept as they are: the PUT replaces the whole
+  // item, so leaving them out would erase them. Nothing here writes them.
   const patch = (dataPointId: string, next: Partial<Examination>) =>
     setExaminations((cur) => ({
       ...cur,
       [dataPointId]: {
         examinationState: cur[dataPointId]?.examinationState ?? "not_examined",
         nextActionWith: cur[dataPointId]?.nextActionWith ?? "none",
+        ...storedNotes(cur[dataPointId]),
         ...next,
       },
     }));
@@ -69,34 +70,18 @@ export function useVerificationStore(
     return created;
   }, [actorName]);
 
-  const recordExamination = useCallback((key: string, examiner: { name: string; login?: string }, note?: string) => {
+  const recordExamination = useCallback((key: string, examiner: { name: string; login?: string }) => {
     patch(key, {
       examinationState: "examined_no_exceptions",
       examinedBy: examiner.name,
       examinedByLogin: examiner.login,
       examinedAt: new Date().toISOString(),
-      note: note?.trim() || undefined,
     });
   }, []);
 
   const clearExamination = useCallback((key: string) => {
-    patch(key, { examinationState: "not_examined", examinedBy: undefined, examinedByLogin: undefined, examinedAt: undefined, note: undefined });
+    patch(key, { examinationState: "not_examined", examinedBy: undefined, examinedByLogin: undefined, examinedAt: undefined });
   }, []);
-
-  const addNote = useCallback((key: string, text: string) => {
-    setExaminations((cur) => {
-      const existing = cur[key];
-      return {
-        ...cur,
-        [key]: {
-          ...existing,
-          examinationState: existing?.examinationState ?? "not_examined",
-          nextActionWith: existing?.nextActionWith ?? "none",
-          notes: [...(existing?.notes ?? []), { text: text.trim(), by: actorName, at: new Date().toISOString() }],
-        },
-      };
-    });
-  }, [actorName]);
 
   const replaceAll = useCallback((nextExaminations: Record<string, Examination>, nextFindings: Finding[]) => {
     setExaminations(nextExaminations);
@@ -104,7 +89,16 @@ export function useVerificationStore(
   }, []);
 
   return {
-    examinations, findings, setExaminationState, setNextAction, registerFinding, recordExamination, clearExamination, addNote,
+    examinations, findings, setExaminationState, setNextAction, registerFinding, recordExamination, clearExamination,
     replaceAll,
+  };
+}
+
+/** The legacy note fields of a stored examination, only those present (so a new item gains no empty keys). */
+function storedNotes(stored: Examination | undefined): Pick<Examination, "note" | "notes"> {
+  if (!stored) return {};
+  return {
+    ...(stored.note !== undefined ? { note: stored.note } : {}),
+    ...(stored.notes !== undefined ? { notes: stored.notes } : {}),
   };
 }
