@@ -88,6 +88,7 @@ class DocState:
     facility_ids: list[str | None] = field(default_factory=list)  # the Setup facility of each record
     # why a record's account or meter number could not place it ("Account 4417-2290-31 is listed on two facilities")
     facility_notes: list[str | None] = field(default_factory=list)
+    facility_address_differs: list[tuple[str, str] | None] = field(default_factory=list)
     # how each record's Setup facility was found, and for an ambiguous number the facilities it points at
     facility_basis: list[dict[str, Any] | None] = field(default_factory=list)
     facility_candidates: list[list[dict[str, str]]] = field(default_factory=list)
@@ -253,6 +254,8 @@ class EvidenceTreeService:
             decided = [placements[id(r)].facility_placement for r in doc.records]
             doc.facility_notes = [None if placements[id(r)].facility or f is None else f.note
                                   for r, f in zip(doc.records, decided)]
+            doc.facility_address_differs = [f.address_differs if f is not None and placements[id(r)].facility else None
+                                            for r, f in zip(doc.records, decided)]
             doc.facility_basis = [
                 {"by": f.by, "reason": f.reason, "confirmed": f.by == "reviewer"}
                 if f is not None and placements[id(r)].facility and f.by and f.reason else None
@@ -511,6 +514,9 @@ class EvidenceTreeService:
             facility_id = next((doc.facility_ids[i] for i in sorted(slot.records) if doc.facility_ids[i]), None)
         facility_name = facility_names.get(facility_id) if facility_id else None
         facility_note = next((doc.facility_notes[i] for i in sorted(slot.records) if doc.facility_notes[i]), None)
+        if facility_id is not None:  # a placed row: the records placed on its facility whose address differs
+            facility_note = self._address_note([doc.facility_address_differs[i] for i in sorted(slot.records)
+                                                if doc.facility_ids[i] == facility_id])
         if facility_id is None and records:
             printed: dict[str, str] = {}  # the facility names the unplaced records print, first spelling of each
             for r in records:
@@ -530,7 +536,7 @@ class EvidenceTreeService:
             "period_start": min(starts).isoformat() if starts else None,
             "period_end": max(ends).isoformat() if ends else None,
             "facility_id": facility_id, "facility_name": facility_name,
-            "facility_note": facility_note if facility_id is None else None,
+            "facility_note": facility_note,
             # a placed row: how the facility was found ("Account number matches Tacoma Plant"; `confirmed` is true only
             # for the reviewer's own choice, so the rest are suggestions to confirm). An unplaced row whose number
             # points at several facilities lists them for the reviewer to choose from.
@@ -557,6 +563,24 @@ class EvidenceTreeService:
             "valuesToAccept": counts["to_review"],
             "fromRequest": self._from_request(doc.document_id, decisions),
         }
+
+    @staticmethod
+    def _address_note(found: list[tuple[str, str] | None]) -> str | None:
+        """What a reviewer is told when bills on a placed row were placed by a number but print another address.
+        It describes those bills, not the row's basis (another record may have placed the row by name)."""
+
+        hits = [h for h in found if h]
+        if not hits:
+            return None
+        kinds = list(dict.fromkeys(kind for kind, _ in hits))
+        by = " and ".join(kinds) + (" number" if len(kinds) == 1 else " numbers")
+        places = list(dict.fromkeys(place for _, place in hits))  # distinct, in the order of the records
+        if len(places) == 1 and len(hits) == 1:
+            return (f"A bill on this row was placed by {by}; its printed address ({places[0]}) differs from this "
+                    "facility's address.")
+        many = len(places) > 1
+        return (f"Bills on this row were placed by {by}; their printed {'addresses' if many else 'address'} "
+                f"({'; '.join(places)}) {'differ' if many else 'differs'} from this facility's address.")
 
     @staticmethod
     def _basis(doc: DocState, slot: cl.Slot, facility_id: str | None, facility_name: str | None) -> dict[str, Any] | None:
