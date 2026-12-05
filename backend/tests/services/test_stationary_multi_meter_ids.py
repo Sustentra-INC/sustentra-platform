@@ -146,3 +146,24 @@ def test_a_meter_that_only_matches_an_unconfirmed_one_is_flagged_too(tmp_path: P
 def test_an_exact_shape_meter_is_not_flagged(tmp_path: Path) -> None:
     rows = [*_block("G-1", 300), *_block("G-2", 120)]
     assert _flagged_usage(tmp_path, rows) == {300.0: False, 120.0: False}
+
+
+def test_a_blank_meter_cell_inside_a_flagged_block_is_flagged(tmp_path: Path) -> None:
+    rows = [["G-9", "01/01/2025", "01/31/2025", 300], ["Total", None, None, 300],
+            ["G-10", "01/01/2025", "01/31/2025", 120], [None, "02/01/2025", "02/28/2025", 110],
+            ["Total", None, None, 230]]
+    assert _flagged_usage(tmp_path, rows) == {300.0: False, 120.0: True, 110.0: True}
+
+
+def test_a_blank_row_then_another_row_of_the_meter_are_all_flagged(tmp_path: Path) -> None:
+    rows = [["G-9", "01/01/2025", "01/31/2025", 300], ["Total", None, None, 300],
+            ["G-10", "01/01/2025", "01/31/2025", 120], [None, "02/01/2025", "02/28/2025", 110],
+            ["G-10", "03/01/2025", "03/31/2025", 90], ["Total", None, None, 320]]
+    assert _flagged_usage(tmp_path, rows) == {300.0: False, 120.0: True, 110.0: True, 90.0: True}
+
+
+def test_the_flag_ends_at_the_total(tmp_path: Path) -> None:
+    rows = [*_block("G-9", 300), *_block("G-10", 120),
+            [None, "02/01/2025", "02/28/2025", 50]]
+    flags = _flagged_usage(tmp_path, rows)
+    assert flags.get(300.0) is False and flags.get(120.0) is True

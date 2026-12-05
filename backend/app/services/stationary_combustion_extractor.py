@@ -2837,7 +2837,7 @@ class StationaryCombustionExtractor:
             _RUN_HOURS_RE.search(_norm(c.text).replace("_", " ")) for c in header_cells)
         records: list[UsageRecord] = []
         after_total = False
-        widened = False  # the next record's id was read as the next number after a Total: a person confirms it
+        widened = False  # inside a block of a meter read as the next number: every row of it is flagged, to its Total
         labels: dict[int, str] = {}  # a two-column table's period label, by record
         document_year = self._document_year(rows) if "label_period" in columns else None
         last_top = header_row.top
@@ -2866,6 +2866,7 @@ class StationaryCombustionExtractor:
             first = _norm(row.cells[0].text)
             if any(first == w or first.startswith(w + " ") for w in _TOTAL_ROW_WORDS):
                 if first.split(" ")[0] in ("total", "totals", "subtotal"):
+                    widened = False  # a flagged block ends at its Total
                     after_total = True  # a meter's own total (or the grand total): never a record here
                     continue
                 break
@@ -2927,7 +2928,6 @@ class StationaryCombustionExtractor:
                     r.id_length_differs and r.hint and self._meter_key(r.hint) == self._meter_key(hint_cell.text)
                     for r in records)),  # the whole block of a flagged meter, not its first row only
             )
-            widened = False
             for key in self.EXTRA_COLUMNS:
                 cell = assigned.get(columns[key]) if key in columns else None
                 if cell is not None and cell.text.strip():
