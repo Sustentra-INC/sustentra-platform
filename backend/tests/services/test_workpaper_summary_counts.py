@@ -1,0 +1,50 @@
+"""The workpaper's Summary counts, each with a hand-checked value on a small fictional engagement."""
+
+from __future__ import annotations
+
+import io
+from typing import Any
+
+from openpyxl import load_workbook
+
+from backend.app.services.workpaper_export_service import build_workbook
+from backend.tests.services.test_engagement_recalculation_service import FakeStore, _elec, _engagement, _gas, _own, _service
+
+
+def _summary(store: FakeStore, items: list[dict[str, Any]], decisions: dict[str, Any]) -> dict[str, Any]:
+    service = _service(store)
+    result = service.recalculate(_engagement(), _own, decisions)
+    register = service.evidence_register("ENG-1", _own)
+    book = load_workbook(io.BytesIO(build_workbook(engagement={"name": "E", "settings": {}}, recalculation=result,
+                                                   register=register, items=items, exported_by="x")))
+    return dict(book["Summary"].iter_rows(min_row=2, values_only=True))
+
+
+def test_summary_counts_are_labelled_and_match_the_documents() -> None:
+    store = FakeStore()
+    store.add_document("ELEC-OK", "CT-S2-ELEC", [_elec(100, "Plant 1", "Albany, NY")])   # 7 values, accepted
+    store.add_document("GAS-OK", "CT-S1-FUELQTY", [_gas(1000)])                          # 6 values, accepted
+    store.add_document("GAS-NEW", "CT-S1-FUELQTY", [_gas(2000)], decision=None)          # 6 values, not reviewed
+    store.add_document("GAS-NO", "CT-S1-FUELQTY", [_gas(3000)], decision="rejected")     # 6 values, rejected
+    store.add_document("GAS-GONE", "CT-S1-FUELQTY", [_gas(4000)])                        # 6 values, accepted, withdrawn
+    store.add_document("SCAN", "CT-S1-FUELQTY", [])                                     # read stopped: OCR needed
+    store.runs = {"SCAN": {"status": "partial", "halt_reason": {"code": "ocr_required", "message": ""}}}  # type: ignore[attr-defined]
+    decisions = {"GAS-GONE": {"documentId": "GAS-GONE", "disposition": "withdrawn"}}
+    items = [{"kind": "document", "item_key": "GAS-GONE", "payload": decisions["GAS-GONE"]}]
+
+    summary = _summary(store, items, decisions)
+
+    assert summary["Documents uploaded"] == 6
+    assert summary["Documents with values extracted (latest read)"] == 5  # all but SCAN
+    assert summary["Documents halted: read stopped with nothing to review (see Evidence)"] == 1
+    assert summary["Documents set aside by the reviewer (withdrawn, duplicate or replaced)"] == 1
+    # ELEC-OK, GAS-OK and GAS-NEW feed the totals (a pending one is counted, not yet fully reviewed); the rejected
+    # one has no accepted value and the withdrawn one is set aside
+    assert summary["Documents counted in the totals (on a calculation line)"] == 3
+    assert summary["Documents counted in the totals and fully reviewed (nothing open)"] == 2
+    assert summary["Values extracted (latest read)"] == 7 + 6 * 4
+    assert summary["Values accepted or corrected by a reviewer"] == 7 + 6 + 6
+    assert summary["Values rejected by a reviewer"] == 6
+    assert summary["Values not reviewed yet"] == 6
+    assert summary["Values marked as needing more evidence"] == 0
+    assert "Documents read" not in summary

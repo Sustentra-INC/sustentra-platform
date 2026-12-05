@@ -29,6 +29,7 @@ from openpyxl.utils import get_column_letter
 
 from backend.app.services import methodology_review
 from backend.app.services.calculation_lines import CATEGORY_LABEL
+from backend.app.services.reviewed_evidence import set_aside_reason, superseded_ids
 
 _HEADER_FILL = PatternFill("solid", fgColor="E8EAF4")
 _STATUS = {
@@ -565,6 +566,39 @@ def _source_rows(recalculation: Mapping[str, Any], register: Mapping[str, Any]) 
     return rows
 
 
+def _document_counts(recalculation: Mapping[str, Any], register: Mapping[str, Any],
+                     items: list[dict[str, Any]]) -> list[list[Any]]:
+    """The Summary's document and value counts, each labelled with what it counts. They overlap (a document can be
+    halted and also set aside), so they are not parts of one whole: "uploaded" is the whole, and the rest are
+    answers to separate questions. Nothing here is computed from the totals."""
+
+    documents = register.get("documents") or []
+    decisions = {str((i.get("payload") or {}).get("documentId") or i.get("item_key")): i.get("payload") or {}
+                 for i in items if i.get("kind") == "document"}
+    uploaded = {str(d.get("document_id")) for d in documents}
+    superseded = superseded_ids(decisions)
+    set_aside = sum(1 for document_id in uploaded if set_aside_reason(decisions, document_id, superseded) is not None)
+    values = register.get("values") or []
+    decided = [str(v.get("decision")) for v in values]
+    left_out = {d.get("document_id") for d in (recalculation.get("uncounted_values") or {}).get("documents") or []}
+    return [
+        ["Documents uploaded", len(documents)],
+        ["Documents with values extracted (latest read)", sum(1 for d in documents if d.get("candidate_count"))],
+        ["Documents halted: read stopped with nothing to review (see Evidence)",
+         sum(1 for d in documents if d.get("halted"))],
+        ["Documents set aside by the reviewer (withdrawn, duplicate or replaced)", set_aside],
+        ["Documents counted in the totals (on a calculation line)", recalculation.get("documents_considered")],
+        ["Documents counted in the totals and fully reviewed (nothing open)", recalculation.get("documents_reviewed")],
+        ["Documents left out: not on a calculation line (see Left out)", len(left_out)],
+        ["Values extracted (latest read)", len(values)],
+        ["Values accepted or corrected by a reviewer", sum(1 for d in decided if d in ("accepted", "edited"))],
+        ["Values rejected by a reviewer", sum(1 for d in decided if d == "rejected")],
+        ["Values marked as needing more evidence", sum(1 for d in decided if d == "needs_more_evidence")],
+        ["Values not reviewed yet", sum(1 for d in decided if d not in ("accepted", "edited", "rejected",
+                                                                         "needs_more_evidence"))],
+    ]
+
+
 def content_fingerprint(book: Workbook, exported_by: str) -> str:
     """A SHA-256 of what the workbook says: every sheet's name and every cell's value, in order, except the
     time the workbook was prepared (the Summary's "Exported" row keeps only who prepared it). An .xlsx file
@@ -637,10 +671,7 @@ def build_workbook_with_fingerprint(
         ["Scope 2 market-based recalculated (t CO2e)", total("scope2_market")],
         *([["Inventory total, location-based (t CO2e)", node("inventory_location_total")],
            ["Inventory total, market-based (t CO2e)", node("inventory_market_total")]] if rollup else []),
-        ["Documents read", recalculation.get("documents_considered")],
-        ["Documents fully reviewed", recalculation.get("documents_reviewed")],
-        ["Documents left out: not on a calculation line (see Left out)",
-         len({d.get("document_id") for d in (recalculation.get("uncounted_values") or {}).get("documents") or []})],
+        *_document_counts(recalculation, register, items),
         *([["WARNING", "Where each document sits could not be read: no value from the evidence is counted and "
                        "every total and difference is incomplete."]]
           if any(i.get("kind") == "record_placement" for i in recalculation.get("needs_input") or []) else []),
