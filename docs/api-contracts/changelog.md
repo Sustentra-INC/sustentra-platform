@@ -1,5 +1,13 @@
 # Changelog
 
+## Sustentra's AI skips hidden sheets (5 Dec 2026)
+
+No route is new, no migration, no field changes. **Behaviour only: Sustentra's AI suggestions.** Every AI read (document type, facility, values, the multi-record fill and the methodology read) is now shown only the sheets a client could see. A sheet the workbook hides (the parser's `hidden_sheets`, `.xlsx` and `.xls`) is left out of what the AI reads, as the rule readers already leave it out.
+
+- **No accepted value moves.** AI suggestions are never accepted by themselves. A suggestion that quoted a hidden sheet is no longer made; the visible sheets are read as before.
+- **Re-reads.** Each saved AI read is keyed by a digest of the lines the AI is shown, so a workbook with a hidden sheet is read again once (its lines changed) and every other file keeps its saved read. No version bump was needed.
+- **Before -> after.** Workbook with `Diesel | 100` visible and `Diesel | 9999` on a hidden sheet: the AI was shown both; now only 100. No total moves.
+
 ## Document-unit and sheet-note scope, tightened: unit lines below a table, another table between, hidden rows (4 Dec 2026)
 
 No route is new, no migration. **Additive: one optional parser-output key, `hidden_rows`. No value or unit of the repository corpus moves** (`parser_reliability_test_set` and `s1-test-suite`, every extractor, read before and after: identical). The only readings that change were wrong, and now read the number as printed with no unit (`unit_missing`); a missing unit is always acceptable, a wrong one is not.

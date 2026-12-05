@@ -925,3 +925,49 @@ def test_pdf_lines_are_the_same_as_before() -> None:
     claude = FakeClaude([])
     assist(claude, [candidate("account_number")])
     assert "spreadsheet" not in claude.calls[0]["system"]
+
+
+# --- hidden sheets: no AI read is shown them ------------------------------------------------------
+
+HIDDEN_SHEET = {
+    ("Visible", 1): ["Fuel", "Gallons"],
+    ("Visible", 2): ["Diesel", "100"],
+    ("Hidden", 1): ["Fuel", "Gallons"],
+    ("Hidden", 2): ["Diesel", "9999"],
+}
+
+
+def _with_hidden(rows: dict[tuple[str, int], list[str | None]], hidden: list[str]) -> dict[str, Any]:
+    return {**_sheet(rows), "hidden_sheets": hidden}
+
+
+def test_a_hidden_sheet_is_never_shown_to_the_ai_and_the_visible_one_still_is() -> None:
+    claude = FakeClaude([])
+    _assist_sheet(claude, _with_hidden(HIDDEN_SHEET, ["Hidden"]))
+    content = claude.calls[0]["content"]
+    assert "9999" not in content and "Diesel | 100" in content
+    assert "L1: Fuel | Gallons" in content and "L2: Diesel | 100" in content and "L3" not in content
+
+
+def test_a_value_the_ai_quotes_from_a_hidden_sheet_is_dropped() -> None:
+    claude = FakeClaude([read("account_number", "9999", "Diesel | 9999", "L2")])
+    outcome = _assist_sheet(claude, _with_hidden(HIDDEN_SHEET, ["Hidden"]))
+    assert outcome.suggested == 0 and by_field(outcome, "account_number")[0]["normalized_value"] is None
+
+
+def test_the_same_workbook_with_nothing_hidden_still_shows_every_sheet() -> None:
+    claude = FakeClaude([])
+    _assist_sheet(claude, _with_hidden(HIDDEN_SHEET, []))
+    assert "Diesel | 9999" in claude.calls[0]["content"]
+
+
+def test_every_ai_line_source_skips_a_hidden_sheet_so_each_cache_digest_follows() -> None:
+    from backend.app.services.ai_locator import row_lines
+
+    shown = _with_hidden(HIDDEN_SHEET, ["Hidden"])
+    assert [x.text for x in document_lines(shown)] == ["Fuel", "Gallons", "Diesel", "100"]
+    assert [x.text for x in row_lines(shown)] == ["Fuel | Gallons", "Diesel | 100"]
+    every = _with_hidden(HIDDEN_SHEET, [])
+    assert len(row_lines(every)) == 4 and len(document_lines(every)) == 8
+    only_visible = _sheet({k: v for k, v in HIDDEN_SHEET.items() if k[0] == "Visible"})
+    assert [(x.alias, x.text) for x in row_lines(shown)] == [(x.alias, x.text) for x in row_lines(only_visible)]
