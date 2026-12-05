@@ -1,11 +1,11 @@
 # Changelog
 
-## Sending a request needs someone to reach (4 Dec 2026)
+## Sending a request with nobody to notify now warns (4 Dec 2026)
 
-No route is new or renamed, no migration, no number changes. **Behaviour change on `POST /v1/engagements/{id}/requests/send` (for Debo).**
+No route is new or renamed, no migration, no number changes. **Additive on `POST /v1/engagements/{id}/requests/send` (for Debo).**
 
-- A send used to succeed (200, state `requested`) even when nobody could ever see it. It is now refused with `409 {"detail": {"code": "request_has_no_recipient", "ask_ids": [...], "message": "..."}}` when any request in the send (not yet sent) has no tagged client contact with portal access and no assignee who can still see the engagement. All or nothing: nothing is sent, numbered or audited.
-- The frontend should show `detail.message` and offer to tag a contact or assign a teammate (`PATCH .../requests/{ask_id}/people`). `ask_ids` names the requests with nobody. A contact who was never invited, was revoked or has not yet signed up does not count.
+- A send used to succeed with no sign that nobody could ever see or be told about a request. The response (still `200`, the request still becomes `requested`, activity and audit unchanged) gains `unreached_ask_ids` (the sent requests with no tagged client contact with portal access and no assignee who can still see the engagement; `[]` when none) and `warning` (`null`, or "N request(s) have nobody to notify: no client contact with portal access and no assignee").
+- **Show the warning** after a send. A refusal (409) can come later, once the UI can tag contacts and assignees (`PATCH .../requests/{ask_id}/people`); it is not in this change.
 - Contract: [requests.md](requests.md#post-apiv1engagementsengagement_idrequestssend--live-on-staging).
 
 ## BE-11g: Step 2 unit conversion is a per-line choice (Claire's seven, exactly)

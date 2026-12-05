@@ -156,6 +156,8 @@ class SentRequest(BaseModel):
     sentAt: str
     askIds: list[str]
     asks: list[dict[str, Any]]
+    unreached_ask_ids: list[str] = []  # sent, but nobody to notify (see ``warning``); empty when everyone is reachable
+    warning: str | None = None
 
 
 @contextmanager
@@ -538,20 +540,6 @@ async def send_requests(
             detail=f"There is no request '{missing[0]}' in this engagement, so nothing was sent. "
                    "Reload the page to see the current requests.",
         )
-    nobody = [  # a request that was already sent keeps the state rules' own refusal, below
-        ask_id for ask_id in body.askIds
-        if found[ask_id].get("state") == request_service.NOT_YET_SENT
-        and not await notifications.has_recipient(db, engagement, found[ask_id])
-    ]
-    if nobody:
-        raise HTTPException(status_code=409, detail={
-            "code": "request_has_no_recipient",
-            "ask_ids": nobody,
-            "message": "Nothing was sent: no one would receive "
-                       + ("this request" if len(body.askIds) == 1 else "every one of these requests")
-                       + ". Tag a client contact who has portal access (invite them first if needed) or assign a "
-                       "teammate, then send again.",
-        })
     number = await workpaper_item_service.next_request_number(db, engagement["id"])
     now = _now()
     with _rules():
@@ -571,7 +559,17 @@ async def send_requests(
     # BE-10: each tagged contact with portal access is told, one email however many requests.
     emails = await notifications.notify_sent(db, engagement, asks)
     notifications.schedule_emails(background, sessions, send_email, engagement["org_id"], emails)
-    return SentRequest(requestNumber=number, sentAt=request_service.stamp(now), askIds=body.askIds, asks=asks)
+    unreached = [
+        ask_id for ask_id, ask in zip(body.askIds, asks, strict=True)
+        if not await notifications.has_recipient(db, engagement, ask)
+    ]
+    warning = None
+    if unreached:
+        count = len(unreached)
+        warning = (f"{count} request{'s have' if count != 1 else ' has'} nobody to notify: "
+                   "no client contact with portal access and no assignee")
+    return SentRequest(requestNumber=number, sentAt=request_service.stamp(now), askIds=body.askIds, asks=asks,
+                       unreached_ask_ids=unreached, warning=warning)
 
 
 @router.patch("/engagements/{engagement_id}/requests/{ask_id}", response_model=dict[str, Any])
