@@ -532,6 +532,13 @@ def _found(value_id: str, cell: Cell, reason: str, *, unit: str | None, others: 
     return Found(value_id, value, unit, cell.sheet, cell.ref, cell.text, ORIGIN, reason, tuple(also), parts)
 
 
+# a collected kind -> the value id an ambiguity is listed under (kinds with a gas are already "<kind>.<gas>", the value
+# id); unit, period, month, basis and source text are not values, and a heat content may be an HHV or a conversion
+_KIND_VALUE = {"activity": "activity.total", "converted": "activity.converted", "carbon": "carbon_content",
+               "share": "share", "sum_co2e": "sum_co2e", "co2e_plain": "sum_co2e", "total": "total",
+               "co2e_total": "total"}
+
+
 class _Decider:
     def __init__(self, reader: _Reader) -> None:
         self.r = reader
@@ -541,7 +548,9 @@ class _Decider:
         unit = _canonical(got.unit_text)  # the workbook's own unit, never the line's
         if len(got.tables) > 1:  # the line is in two totals tables: which one is this year's is not said
             for name, copies in got.totals.items():
-                out.ambiguous[name] = [(c.cell.sheet, c.cell.ref) for c in copies]
+                value_id = _KIND_VALUE.get(name, name if "." in name else None)
+                if value_id is not None and copies:
+                    out.ambiguous.setdefault(value_id, []).extend((c.cell.sheet, c.cell.ref) for c in copies)
             got.totals = defaultdict(list)
             got.identity = None
         identity = got.identity or got.records_identity

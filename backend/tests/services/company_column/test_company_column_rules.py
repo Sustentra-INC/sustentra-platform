@@ -190,7 +190,22 @@ def test_a_line_in_two_totals_tables_is_ambiguous_even_when_they_agree() -> None
     result = rules.locate(grid, LINES)
     for line in LINES:  # which table is this year's is not said: nothing is suggested
         assert "activity.total" not in result.line(line.key).found and "identity" not in result.line(line.key).found
-    assert result.line(LINES[0].key).ambiguous["activity"] == [("Summary", "C2"), ("Detail", "C2")]
+    ambiguous = result.line(LINES[0].key).ambiguous
+    assert ambiguous["activity.total"] == [("Summary", "C2"), ("Detail", "C2")]  # listed by value id, with its cells
+    assert set(ambiguous) == {"activity.total"}
+
+
+def test_two_totals_tables_list_each_ambiguous_value_by_its_id_and_no_unit_or_period() -> None:
+    grid = grid_of({"Summary": [["Site", "Fuel", "Annual quantity", "Unit", "CO2e (t)"],
+                                ["P1", "Natural gas", 100, "therms", 5.3]],
+                    "Detail": [["Site", "Fuel", "Consumption", "Unit", "Total (tCO2e)", "CO2 (t)"],
+                               ["P1", "Nat gas", 100, "therms", 5.3, 5.29]]})
+    result = rules.locate(grid, LINES)
+    line = result.line(LINES[0].key)
+    assert line.found == {}
+    assert line.ambiguous == {"activity.total": [("Summary", "C2"), ("Detail", "C2")],
+                              "sum_co2e": [("Summary", "E2")], "total": [("Detail", "E2")],
+                              "mass.CO2": [("Detail", "F2")]}
 
 
 def test_a_facility_named_only_inside_a_utility_name_is_not_a_fuel_cell() -> None:
