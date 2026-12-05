@@ -33,7 +33,7 @@ The engagement's emissions recalculated from the **reviewed** evidence. This is 
 | `awaiting_review` | array | values that must be reviewed before they count |
 | `excluded` | array | records left out, with a `reason` |
 | `not_recalculated` | string[] | sources the tool does not recalculate |
-| `documents_considered`, `documents_reviewed` | int | |
+| `documents_considered`, `documents_reviewed` | int | documents counted in the totals (on a calculation line), and of those the fully reviewed. Not "documents read": the export's Summary counts every uploaded document separately |
 | `uncounted_values` | object | accepted values whose document is on no calculation line (`accepted_records`, `documents`, `by_category`, `general_documents`, `excluded`) |
 | `quality_checks` | array | missing months, duplicates, overlaps, revised bills. Each finding has `id`, `record_refs[]` and (BE-15c) the duplicate and overlap findings also `record_pairs`, `signature`, `resolved`, `open`; see [Possible duplicates and overlaps](#possible-duplicates-and-overlaps) |
 | `rollup` | object | the roll-up with `final_outputs` |
