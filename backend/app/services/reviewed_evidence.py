@@ -237,6 +237,18 @@ _US_STATES = {
 _STATE_BY_NAME = {name.lower(): code for code, name in _US_STATES.items()}
 
 
+_NOT_THE_SITE = re.compile(
+    r"\b(?:remit|mail|pay|send)\s+(?:payments?\s+)?to\b|\bp\.?\s?o\.?\s*box\b|\bpost\s+office\s+box\b", re.I)
+
+
+def _service_part(address: Any) -> str:
+    """The part of a printed address that can be a site: what comes before a "Remit to", "Mail to", "Pay to" or
+    PO box. A PO box is where payments go, never where the facility is, so it is no evidence of a conflict."""
+
+    match = _NOT_THE_SITE.search(str(address or ""))
+    return str(address or "")[:match.start()] if match else str(address or "")
+
+
 def _state_of(address: Any) -> str | None:
     """The US state an address ends in (its two-letter code), or None: read from the last words after any ZIP
     code and country are set aside. Only the end of the address is read, so a street called "Virginia Ave" or a
@@ -257,7 +269,8 @@ def address_conflict(bill_address: Any, setup_address: Any) -> str | None:
     states differ, or the street differs and so does the city. None when they agree, or when either gives too
     little to tell (no state, a street-only bill): that is never a conflict, so a bill stays where it was."""
 
-    if not bill_address or not setup_address:
+    bill_address, setup_address = _service_part(bill_address), _service_part(setup_address)
+    if not bill_address.strip() or not setup_address.strip():
         return None
     bill_state, setup_state = _state_of(bill_address), _state_of(setup_address)
     if bill_state and setup_state and bill_state != setup_state:
@@ -411,6 +424,13 @@ def place_on_facility(facilities: list[dict[str, Any]], decisions: dict[str, dic
         by_name = match_facility(name, None, facilities, company) is found
         where = address_conflict(address, found.get("address")) if by_name and address else None
         if where is not None:  # the name says X, the address says somewhere else: never placed silently
+            by_number = match_by_identifier(
+                clean_account(record.for_placement("account_number"))
+                if record.for_placement("account_number") is not None else None,
+                record.for_placement("meter_number"), facilities)
+            if by_number.facility is found and not by_number.ambiguous:  # the number agrees with the name: place it
+                return FacilityPlacement(found, by_number.reason, by=f"{by_number.kind}_number",
+                                         reason=matches_sentence(by_number.kind, found.get("name")))
             other = match_facility(None, address, [f for f in facilities if f is not found], company)
             why = f"matches {other.get('name')}" if other is not None else f"is {where}"
             return FacilityPlacement(
