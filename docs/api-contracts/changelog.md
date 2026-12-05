@@ -8,6 +8,15 @@ No route is new or renamed, no migration, no calculation change: **every total i
 - **No note** when the addresses agree, when the bill or the facility has no address, or when the reviewer chose the facility. A row only carries the note of a record placed on the facility the row is on.
 - **Show it as a hint to check, not an error:** the row is placed and counted; the note tells the reviewer the address needs a look. `facility_candidates` stays `[]` and `facility_suggestion` stays `null` on a placed row.
 - **Before to after:** no total moves. The facility, the basis and the calculation lines of the bill are the same as before this change (tested against the same bill with the conflicting address; a bill with no address at all can have a different basis, it was never the same bill). The note describes the bills on the row that were placed by number, not the row's `facility_basis` (another record may have placed the row by name).
+## Bills and logs of several meters: the next meter number is read after a Total (4 Dec 2026)
+
+No route is new, no migration. **One new validation flag, `meter_id_length_differs`; no existing fixture's total moves.**
+
+- **The gap.** Each meter block ends in its own Total. After the first meter's Total, a second meter whose id grew a digit (G-9, then G-10) was not read.
+- **Now read:** only the next number: the same letters and one digit run that is exactly the previous meter's number plus one, with no leading zero (G-9 -> G-10, MTR-99 -> MTR-100). Such a record carries the flag `meter_id_length_differs` (not informational: a person confirms it; default bulk accept skips it and it is included only when flagged values are explicitly included, like other review flags). Every record of that meter is flagged, and so is a following meter that only matches it by shape (G-9, G-10, G-11 flags G-10 and G-11).
+- **Duplicates:** the repeat check compares digit runs by value, so G-09 and G-0009 after G-9 are the same meter, not new ones.
+- **Still not read (same as before):** a different prefix (G-1 -> GM-22, also TAX-1, FEE-2, GS-2, ADJ-1, RIDER-3), a suffix (G-9A), a jump (G-12, G-2025, G-10 after G-1), a zero-padded run, a numeric-only id (a 10-digit account number), "Account 0012345678", an invoice number, a date, a Total row. A different prefix cannot be told from a fee, tax or rider code by shape alone; for the ids "Meter No" or "Meter #" headers, it stays unread.
+
 
 ## Ordinary fuel logs are typed with Sustentra's AI off (4 Dec 2026)
 
@@ -16,6 +25,7 @@ No route or schema change, no migration, **no number changes** for any document 
 - **Fixed:** a gas meter log (meter start / end / consumed in scf, ccf, mcf), a monthly "Fuel | Quantity | Unit" register of a combusted fuel (natural gas, biomass, fuel oil, propane, coal) and a delivery-ticket log ("Ticket | Date | Gallons") got no `document_type` and halted `unsupported_document`. They are now `CT-S1-FUELQTY` (the type the vocabulary library already files meter logs, monthly fuel statements and delivery tickets under). The cues apply only when no other type already meets its threshold, and never with a vehicle, distance, fuel-card, electricity, refrigerant or GHG-summary cue; a road fuel (diesel, gasoline) register stays with the reviewer.
 - **Fixed with it: a register's Fuel Type column is read per row.** The stationary reader applied the document's first fuel to every row of a "Fuel Type | Quantity | Unit" register (a No. 2 Fuel Oil then Propane register read every row as fuel oil; `CSV-BLR-001` read its August and September biomass rows as natural gas). Each row now takes its own fuel; a row whose fuel the reader does not know gets no fuel and the flag `fuel_not_recognised` (never the first fuel). Fleet-card and thermal readers are unchanged. Over the 160 fixture documents no already-typed document changes.
 - **Before to after (fictional fixtures):** `XLSX-MULTI-002.xlsx`, `CSV-BLR-001.csv` (108 values each) and `PDF-BLR-001.pdf` (9 values) are now typed and read. `CSV-BIO-001.csv`, `EV-BIO-2023-003.csv` (gas meter logs that never name the fuel) and `XLSX-HIDDEN-001.xlsx` (tickets with gallons, no fuel) are now typed but still halt `unsupported_document` with 0 values, because the reader needs a named fuel; the reviewer names it. The other 154 fixture documents are unchanged.
+
 ## A scanned PDF and a photo with the same OCR halt say the same thing: `read_outcome` (4 Dec 2026)
 
 No route is new, no migration, and `status` / `processing_status` / `error_code` are **unchanged** (this is deliberately additive).
