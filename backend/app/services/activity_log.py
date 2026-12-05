@@ -69,6 +69,8 @@ EVENT_LABELS: dict[str, str] = {
     "methodology_prefill": "Methodology suggestions",
     "methodology_prefill_reused": "Methodology suggestions reused",
     "calc_line_decision": "Calculation line decision",
+    "company_workbook_located": "Company workbook read",  # BE-11m
+    "company_value_decision": "Company value decision",  # BE-11c
     "consolidation_mapping_decision": "Consolidation mapping",
     "quality_finding_resolved": "Possible duplicate resolved",  # BE-15c
     # comments (never their text)
@@ -571,6 +573,12 @@ def _summary(event: str, a: str, meta: Mapping[str, Any], ctx: Context, *, autom
         case "calc_line_decision":
             verb = _VERBS.get(str(meta.get("action")), "changed")
             return f"{a} {verb} {_line(ctx, meta.get('line_key'))}"
+        case "company_workbook_located":
+            return f"{a} asked {AI} to find the company's values in its workbook"
+        case "company_value_decision":
+            verb = _VERBS.get(str(meta.get("action")), "changed")
+            where = _line(ctx, meta.get("line_key")) if meta.get("line_key") else "the engagement"
+            return f"{a} {verb} a company value of {where}"
         case "quality_finding_resolved":
             what = {"not_duplicate": "marked a possible duplicate as not a duplicate",
                     "separate_meters": "marked a possible duplicate as separate meters",

@@ -1,0 +1,378 @@
+"""The company column as the panel shows it, and the reviewer's moves on it (``docs/company-column.md`` 4 to 7).
+
+Stored add-only in the calculation-line decision store (``calc_line_review``, kind ``calc_line``), as events with
+``target: "company"`` that the recalculation never reads:
+
+* ``company|located|``: one per line (and one under ``values.ENGAGEMENT_KEY``) per locate run that changed it: the
+  workbook, when, and per value id the suggestion (``Found.suggestion``), what was not found and what was ambiguous;
+* ``company|<value id>|company``: the reviewer's decisions on one value, in the review-field record shape.
+
+``company_values`` builds the ``CompanyValue`` list of a line from those records and the line's trace (the recomputed
+value each confirmed one is compared with); ``decide`` makes a reviewer's move. Pure: the caller reads and writes,
+and re-reads the cell for the cell check (``cell_value``).
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Callable, Iterable, Mapping
+from datetime import datetime
+from typing import Any
+
+from backend.app.services import emissions_calculator as calc
+from backend.app.services import review_field
+from backend.app.services.calc_trace import ops
+from backend.app.services.company_column import values as cv
+from backend.app.services.company_column.grid import number_of, parse_a1
+from backend.app.services.company_column.rules import norm
+from backend.app.services.request_service import Actor
+from backend.app.services.review_field import ReviewConflict, ReviewInvalid
+
+TARGET = "company"
+LOCATED = "located"
+LOCATED_STREAM = f"{TARGET}|{LOCATED}|"
+ACTIONS = ("accept", "edit", "reject", "revert")
+EXTRAS = ("reason", "unit", "document_id", "sheet", "cell", "kind")  # what a revert restores beyond status and value
+WORKBOOK_CELL, ENTERED = "workbook_cell", "entered"
+MAX_TEXT = 200
+MAX_NUMBER = 1e15
+MAX_ALSO_IN = 10
+MAX_RECORDS = 40  # records (and heat contents) kept per line; a longer list is cut and says so
+
+
+def stream(value_id: str) -> str:
+    return f"{TARGET}|{value_id}|{TARGET}"
+
+
+# --- what a locate run stores ---------------------------------------------------------------------------------------
+def located_record(found: cv.LineLocated, *, document_id: str, file_name: str | None, at: str,
+                   by: Mapping[str, str], ai: str, read_in_part: bool, level: str) -> dict[str, Any]:
+    kept: dict[str, Any] = {}
+    cut = False
+    for value_id, item in sorted(found.found.items(), key=lambda kv: cv.order_key(kv[0])):
+        number = value_id.rsplit(".", 1)[-1]
+        if number.isdigit() and int(number) > MAX_RECORDS:
+            cut = True
+            continue
+        suggestion = item.suggestion(document_id, file_name, at)
+        also = suggestion.get("also_in")
+        if isinstance(also, list):
+            suggestion["also_in"] = also[:MAX_ALSO_IN]
+        kept[value_id] = suggestion
+    ids = [v[0] for v in (cv.LINE_VALUES if level == cv.LINE else cv.ENGAGEMENT_VALUES)]
+    out: dict[str, Any] = {
+        "document_id": document_id, "file_name": file_name, "located_at": at, "by": dict(by), "ai": ai,
+        "read_in_part": read_in_part, "found": kept,
+        "not_found": [v for v in ids if v not in kept and v not in found.ambiguous],
+        "ambiguous": {k: [{"sheet": s, "cell": c} for s, c in cells[:MAX_ALSO_IN]]
+                      for k, cells in sorted(found.ambiguous.items())},
+    }
+    if cut:
+        out["records_cut"] = True
+    return out
+
+
+def same_located(old: Mapping[str, Any] | None, new: Mapping[str, Any]) -> bool:
+    """A re-run that finds exactly the same thing in the same workbook writes nothing."""
+
+    if not old:
+        return False
+
+    def plain(record: Mapping[str, Any]) -> Any:
+        found = {k: {f: v for f, v in s.items() if f != "suggested_at"} for k, s in (record.get("found") or {}).items()}
+        return (record.get("document_id"), found, record.get("not_found"), record.get("ambiguous"))
+
+    return plain(old) == plain(new)
+
+
+# --- the panel's company values ---------------------------------------------------------------------------------
+def _block_result(trace: Mapping[str, Any], step_id: str, block_id: str) -> tuple[Any, Any] | None:
+    for step in trace.get("steps") or []:
+        if step.get("id") != step_id:
+            continue
+        for block in step.get("blocks") or []:
+            if block.get("id") == block_id and isinstance(block.get("recomputed"), Mapping):
+                result = block["recomputed"].get("result") or {}
+                return result.get("value"), result.get("unit")
+    return None
+
+
+def _input(trace: Mapping[str, Any], input_id: str) -> tuple[Any, Any] | None:
+    side = ((trace.get("inputs") or {}).get(input_id) or {}).get("recomputed")
+    return (side.get("value"), side.get("unit")) if isinstance(side, Mapping) else None
+
+
+def recomputed_of(trace: Mapping[str, Any] | None, value_id: str) -> list[tuple[Any, Any]]:
+    """The recomputed value(s) a company value is compared with, as (value, unit); the first of the same unit wins."""
+
+    if not trace:
+        return []
+    head, _, tail = value_id.partition(".")
+    found: list[tuple[Any, Any] | None] = []
+    if value_id in ("activity.total", "unit_conversion", "share"):
+        found = [_input(trace, value_id)]
+    elif value_id == "activity.converted":
+        found = [_block_result(trace, "conversion", "conversion")]
+    elif head == "hhv":
+        found = [_input(trace, "hhv")]
+    elif value_id == "carbon_content":
+        found = [_input(trace, "cc")]
+    elif head == "ef":
+        found = [_input(trace, f"ef.{tail}"), _input(trace, f"ef2.{tail}")]
+    elif head == "gwp":
+        found = [_input(trace, f"gwp.{tail}")]
+    elif head == "mass":
+        found = [_block_result(trace, "emissions", f"emissions.{tail}")]
+    elif head == "co2e":
+        found = [_block_result(trace, "gwp", f"gwp.{tail}")]
+    elif head == "mass_share":
+        found = [_block_result(trace, "results", f"results.gas.{tail}.mass")]
+    elif value_id == "sum_co2e":
+        found = [_block_result(trace, "results", "results.sum")]
+    elif value_id == "total":
+        result = trace.get("result") or {}
+        found = [(result.get("recomputed"), result.get("unit"))]
+    return [f for f in found if f is not None and isinstance(f[0], (int, float)) and not isinstance(f[0], bool)]
+
+
+def compare(value: Any, unit: str | None, recomputed: list[tuple[Any, Any]], tolerance_pct: float
+            ) -> dict[str, Any] | None:
+    """``recomputed − company`` in the recomputed value's unit, judged against the materiality tolerance. A share held
+    as a fraction is compared as a percentage; any other unit must be the same. None when there is nothing to
+    compare (no number, or no recomputed value)."""
+
+    if not isinstance(value, (int, float)) or isinstance(value, bool) or not recomputed:
+        return None
+    company = float(value)
+    company_unit = unit
+    if unit == "fraction":
+        company, company_unit = company * 100.0, "%"
+    for mine, mine_unit in recomputed:
+        if company_unit is not None and ops.same_unit(company_unit, mine_unit):
+            judged = calc.compare("company", company, float(mine), tolerance_pct)
+            return {"recomputed": float(mine), "recomputed_unit": mine_unit, "company": company,
+                    "difference": judged["difference"], "difference_pct": judged["difference_pct"],
+                    "status": judged["status"], "tolerance_pct": tolerance_pct}
+    mine, mine_unit = recomputed[0]
+    return {"recomputed": float(mine), "recomputed_unit": mine_unit, "company": company, "difference": None,
+            "difference_pct": None, "status": "not_comparable", "tolerance_pct": tolerance_pct}
+
+
+def _wire(decision: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    if not decision:
+        return None
+    by = decision.get("by")
+    out: dict[str, Any] = {"status": decision["status"], "by": str(by.get("name")) if isinstance(by, Mapping) else
+                           str(by or ""), "at": decision.get("at", "")}
+    for key in ("value", "unit", "reason", "document_id", "sheet", "cell", "kind"):
+        if decision.get(key) is not None or key == "value":
+            out[key] = decision.get(key)
+    return out
+
+
+def engagement_totals(result: Mapping[str, Any] | None) -> dict[str, list[tuple[Any, Any]]]:
+    """The recalculation's own stationary category and Scope 1 totals, keyed by the engagement value they meet."""
+
+    out: dict[str, list[tuple[Any, Any]]] = {}
+    category = ((result or {}).get("categories") or {}).get("stationary_combustion")
+    if isinstance(category, Mapping):
+        out["category.stationary.co2e"] = [(category.get("total_co2e"), "t CO2e")]
+        for gas in cv.GASES:
+            out[f"category.stationary.{gas}"] = [((category.get("total_mass_t") or {}).get(gas), "t")]
+    scope1 = ((result or {}).get("scope_totals") or {}).get("scope1")
+    if isinstance(scope1, Mapping):
+        out["scope1.co2e"] = [(scope1.get("total_co2e"), "t CO2e")]
+    return {k: [(v, u) for v, u in pairs if isinstance(v, (int, float)) and not isinstance(v, bool)]
+            for k, pairs in out.items()}
+
+
+def company_value(spec: cv.Spec, located: Mapping[str, Any] | None, record: Mapping[str, Any] | None,
+                  recomputed: list[tuple[Any, Any]], tolerance_pct: float) -> dict[str, Any]:
+    out: dict[str, Any] = {"id": spec.id, "level": spec.level, "step": spec.step, "label": spec.label}
+    if spec.gas:
+        out["gas"] = spec.gas
+    suggestion = ((located or {}).get("found") or {}).get(spec.id)
+    decision = (record or {}).get("decision") if record else None
+    status = str(decision.get("status")) if isinstance(decision, Mapping) else review_field.PENDING
+    value: Any = None
+    unit: Any = None
+    if status in (review_field.ACCEPTED, review_field.EDITED) and isinstance(decision, Mapping):
+        value = decision.get("value")
+        unit = decision.get("unit") or (suggestion or {}).get("unit")  # as read or entered: never assumed
+        if decision.get("kind") == WORKBOOK_CELL and decision.get("sheet") and decision.get("cell"):
+            source: dict[str, Any] = {"kind": WORKBOOK_CELL, "document_id": decision.get("document_id"),
+                                      "sheet": decision.get("sheet"), "cell": decision.get("cell"),
+                                      "quote": str(value)}
+            offered = (suggestion.get("source") or {}) if isinstance(suggestion, Mapping) else {}
+            if all(offered.get(k) == decision.get(k) for k in ("document_id", "sheet", "cell")):
+                source = dict(offered)
+            elif (located or {}).get("file_name"):
+                source["file_name"] = located["file_name"]  # type: ignore[index]
+            out["source"] = source
+        else:
+            out["entered_by_reviewer"] = True
+    elif status == review_field.REJECTED:
+        status = "rejected"
+    elif suggestion:
+        status = "suggested"
+    elif located is None:
+        status = "not_searched"
+    else:
+        status = "not_found"
+        ambiguous = ((located or {}).get("ambiguous") or {}).get(spec.id)
+        if ambiguous:
+            out["ambiguous"] = ambiguous
+    out.update(status=status, value=value, unit=unit)
+    if suggestion:
+        out["suggestion"] = suggestion
+    if isinstance(decision, Mapping):
+        out["decision"] = _wire(decision)
+    if status in (review_field.ACCEPTED, review_field.EDITED):
+        judged = compare(value, unit, recomputed, tolerance_pct)
+        if judged is not None:
+            out["comparison"] = judged
+    return out
+
+
+def _ids(level: str, located: Mapping[str, Any] | None, records: Mapping[str, Any]) -> list[str]:
+    base = [v[0] for v in (cv.LINE_VALUES if level == cv.LINE else cv.ENGAGEMENT_VALUES)]
+    extra = {k for k in ((located or {}).get("found") or {})} | set(records)
+    multi = [k for k in extra if k not in base and cv.spec(k, level) is not None]
+    return sorted([*base, *multi], key=cv.order_key)
+
+
+def company_values(line: Mapping[str, Any] | None, engagement: Mapping[str, Any] | None,
+                   trace: Mapping[str, Any] | None, tolerance_pct: float, *, levels: Iterable[str] = (cv.LINE,
+                                                                                                    cv.ENGAGEMENT),
+                   totals: Mapping[str, list[tuple[Any, Any]]] | None = None) -> list[dict[str, Any]]:
+    """A line's company values, then the engagement-wide ones. ``line`` and ``engagement`` are ``{"located": record,
+    "decisions": {value id: record}}`` (``by_line``). A line value is compared with ``trace``'s recomputed value, a
+    GWP with the line's GWP, a category or Scope 1 total with ``totals`` (``engagement_totals``)."""
+
+    out: list[dict[str, Any]] = []
+    wanted = set(levels)
+    for level, state in ((cv.LINE, line or {}), (cv.ENGAGEMENT, engagement or {})):
+        if level not in wanted:
+            continue
+        located = state.get("located")
+        records = state.get("decisions") or {}
+        for value_id in _ids(level, located, records):
+            spec = cv.spec(value_id, level)
+            if spec is None:
+                continue
+            recomputed = (totals or {}).get(value_id) or recomputed_of(trace, value_id)
+            out.append(company_value(spec, located, records.get(value_id), recomputed, tolerance_pct))
+    return out
+
+
+def by_line(events: Iterable[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
+    """``{line key: {"located": record or None, "decisions": {value id: record}}}`` from the current company events."""
+
+    out: dict[str, dict[str, Any]] = {}
+    for event in events:
+        if event.get("target") != TARGET:
+            continue
+        state = out.setdefault(str(event["line_key"]), {"located": None, "decisions": {}})
+        if event.get("target_id") == LOCATED:
+            state["located"] = event.get("record")
+        else:
+            state["decisions"][str(event.get("target_id"))] = event.get("record")
+    return out
+
+
+# --- the reviewer's moves ---------------------------------------------------------------------------------------
+def clean_value(label: str, given: Any, text: bool) -> Any:
+    if given is None or isinstance(given, bool) or not isinstance(given, (int, float, str)):
+        raise ReviewInvalid(f"'{label}': enter a {'text' if text else 'number'}.")
+    if text:
+        value = " ".join(str(given).split())
+        if not value or len(value) > MAX_TEXT or any(ord(ch) < 32 for ch in value):
+            raise ReviewInvalid(f"'{label}': enter a text of at most {MAX_TEXT} characters.")
+        return value
+    number = number_of(given)
+    if number is None or abs(number) > MAX_NUMBER:
+        raise ReviewInvalid(f"'{label}': enter a number.")
+    return number
+
+
+def check_cell(label: str, value: Any, read: str | None, text: bool) -> None:
+    """The cell check at confirm time: the cell read again must hold the value (422 otherwise)."""
+
+    if read is None or not str(read).strip():
+        raise ReviewInvalid(f"'{label}': that cell is empty in the workbook, so it can't be linked.")
+    if text:
+        if norm(str(value)) not in norm(str(read)):
+            raise ReviewInvalid(f"'{label}': that cell does not hold this text.")
+        return
+    held = number_of(read)
+    if held is None or not math.isclose(float(value), held, rel_tol=1e-12, abs_tol=0.0):
+        raise ReviewInvalid(f"'{label}': that cell holds {str(read)[:40]!r}, not {value!r}. Pick the cell that holds "
+                            "the value, or enter the value without a cell.")
+
+
+CellReader = Callable[[str, str, str], str | None]  # (document id, sheet, cell) -> the cell's text as saved
+
+
+def decide(record: Mapping[str, Any], spec: cv.Spec, action: str, *, value: Any = None, unit: Any = None,
+           document_id: Any = None, sheet: Any = None, cell: Any = None, reason: Any = None,
+           read_cell: CellReader, actor: Actor, now: datetime) -> dict[str, Any]:
+    """accept (the located suggestion, its cell read again) | edit (a value, linked to a cell when a sheet and cell are
+    given, the cell read again; else entered by the reviewer) | reject | revert. The stream's new record."""
+
+    label = spec.label
+    text = spec.id in cv.TEXT_VALUES
+
+    def validate(given: Any) -> Any:
+        return clean_value(label, given, text)
+
+    if action == "accept":
+        suggestion = record.get("suggestion")
+        if not isinstance(suggestion, Mapping):
+            raise ReviewConflict(f"There is nothing to accept for '{label}': nothing was found in the workbook. Link a "
+                                 "cell or enter the value instead.")
+        source = suggestion.get("source") or {}
+        check_cell(label, validate(suggestion.get("value")),
+                   read_cell(str(source.get("document_id")), str(source.get("sheet")), str(source.get("cell"))), text)
+        accepted = review_field.accept(record, label, validate, actor, now, carry=("unit",))
+        accepted["decision"].update(kind=WORKBOOK_CELL, document_id=str(source.get("document_id")),
+                                    sheet=str(source.get("sheet")), cell=str(source.get("cell")))
+        return accepted
+    if action == "edit":
+        extra: dict[str, Any] = {}
+        why = review_field.clean_reason(reason)
+        if why:
+            extra["reason"] = why
+        if unit is not None:
+            if not isinstance(unit, str) or len(unit.strip()) > 40 or any(ord(ch) < 32 for ch in unit):
+                raise ReviewInvalid(f"'{label}': the unit is not valid.")
+            if unit.strip():
+                extra["unit"] = unit.strip()
+        linked = sheet is not None or cell is not None
+        if linked:
+            if not (isinstance(document_id, str) and document_id and isinstance(sheet, str) and sheet.strip()
+                    and len(sheet) <= 255 and isinstance(cell, str) and parse_a1(cell) is not None):
+                raise ReviewInvalid(f"'{label}': to link a cell, give the workbook, the sheet and the cell (A1).")
+            read = read_cell(document_id, sheet, cell.strip().upper().replace("$", ""))
+            entered = validate(value if value is not None else read)
+            check_cell(label, entered, read, text)
+            extra.update(kind=WORKBOOK_CELL, document_id=document_id, sheet=sheet,
+                         cell=cell.strip().upper().replace("$", ""))
+        else:
+            entered = validate(value)
+            extra["kind"] = ENTERED
+        return review_field.edit(record, validate, entered, actor, now, extra=extra)
+    if action == "reject":
+        return review_field.reject(record, label, reason, actor, now)
+    if action == "revert":
+        return review_field.revert(record, label, validate, lambda: None, actor, now, extras=EXTRAS)
+    raise ReviewInvalid(f"'{action}' is not an action on a company value.")
+
+
+def seeded(record: Mapping[str, Any] | None, value_id: str, located: Mapping[str, Any] | None) -> dict[str, Any]:
+    """The value's stream record holding the located suggestion (the latest run's), so Accept can take it."""
+
+    out: dict[str, Any] = dict(record) if record else {"field_id": stream(value_id), "suggestion": None,
+                                                        "decision": None, "history": []}
+    suggestion = ((located or {}).get("found") or {}).get(value_id)
+    out["suggestion"] = dict(suggestion) if isinstance(suggestion, Mapping) else None
+    return out

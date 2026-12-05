@@ -1,5 +1,18 @@
 # Changelog
 
+## BE-11c/BE-11m: the company column of the stationary panel (4 Dec 2026)
+
+Three new routes and one new trace field, all additive; no migration; **no number changes** (the recomputed side, every line, category and scope total are as they were: the company values never feed a calculation, and their rows are kept out of the recalculation and the decisions list). Design: `docs/company-column.md`; contract: [verification.md](verification.md#company-column-be-11c-be-11m).
+
+- `POST /v1/engagements/{engagement_id}/company-workbook/locate {document_id}`: reads the company's workbook and locates each company value of every stationary line (activity records and total, unit conversion, converted activity, HHV, carbon content, factor, mass and mtCO₂e per gas, share, totals) and the engagement-wide ones (GWP per gas, EF source, stationary category and Scope 1 totals), in any layout: rules first, Sustentra's AI for what the rules left empty (gated as every AI feature; feature `company_column` in `ai_usage`). Every value is checked against its cell; stored as suggestions, add-only.
+- `GET /v1/engagements/{engagement_id}/company-workbook`: every company value, compared with the recomputed value against the materiality tolerance once confirmed.
+- `POST /v1/engagements/{engagement_id}/company-workbook/values/{value_id}`: accept, edit (link a cell by hand, or type a value), reject, revert. Confirming reads the cell again with the open-at-cell reader; it must hold the number (`422`).
+- `trace.company_values` on `GET …/recalculation/lines/{line_key}/trace` (stationary lines; schema `CompanyValue`). For Debo: `frontend/features/s1/api/calcTrace.ts` needs the `CompanyValue` type.
+- Audit events `company_workbook_located` and `company_value_decision` (activity labels "Company workbook read", "Company value decision").
+- **Never a wrong value or unit; a miss is better.** An output's unit (mass, CO₂e, totals) is read from its header (t, kg, g, lb, kt; "tons" alone is not a unit here) and never assumed: kg stays kg (shown, compared as `not_comparable`), and an output whose header prints no unit is not suggested. A share needs share, ownership or equity wording and a value from 0 to 100 (a bare "%" is not a share). Prior-year, comparison, budget, forecast, plan and target sheets, and sheets naming only another year than the reporting year, are not read for lines; a line found in two totals tables is ambiguous (not suggested). Sustentra's AI's own units are never taken.
+- `identity`'s value is the facility cell's own text (the composed "facility / fuel" label is in the suggestion's `reason`).
+- `409 category_locked` on Locate when stationary combustion is locked, and on a decision on a locked line or on `category.stationary.*`.
+- The company rows live in `workpaper_items` kind `calc_line` (`target: "company"`). A locate run's suggestions leave a verification sign-off as it was; a company value decided (accepted, edited, rejected, reverted) makes it read as changed, as for any line decision. The rows are kept out of the Evidence cache stamp.
 ## Not-evidence documents are set aside; the water bill is not a fuel record (4 Dec 2026)
 
 No route is new, no migration. Additive, with one placement change.
