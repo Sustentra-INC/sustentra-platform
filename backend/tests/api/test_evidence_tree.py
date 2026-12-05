@@ -89,7 +89,7 @@ def test_a_reader_gets_the_tree(act_as, wired: FakeStore) -> None:
     row = stationary["level2s"][0]["lines"][0]["documents"][0]
     assert row["document_id"] == "G1" and row["file_name"] == "G1.pdf" and row["facility_id"] == "fac-kc01"
     assert set(row) == {"document_id", "file_name", "period_start", "period_end", "facility_id", "facility_name",
-                        "facility_note", "facility_basis", "facility_candidates", "facility_suggestion", "processing_status", "halted", "halt_code", "read_outcome",
+                        "facility_note", "facility_basis", "facility_candidates", "facility_suggestion", "processing_status", "halted", "halt_code", "not_evidence", "read_outcome",
                         "halt_reason", "values_from_earlier_read", "detected_type", "also_in", "values", "accepted", "flags",
                         "placement_from", "value_family", "reread", "valuesToAccept", "fromRequest",
                         "uploaded_by_client"}
@@ -247,3 +247,42 @@ def test_a_halted_re_read_keeps_the_earlier_values_and_says_so(act_as, wired: Fa
     assert row["halt_reason"] == ("The latest read stopped: We couldn't tell what kind of document this is. "
                                   "Choose its type in Evidence. The values shown are from an earlier read.")
     assert "CT-S1" not in row["halt_reason"]
+
+
+def _target_of(tree: dict, document_id: str) -> str:
+    unassigned = {r["document_id"] for r in tree["blocks"]["unassigned"]}
+    supporting = {r["document_id"] for r in tree["blocks"]["supporting"]["unassigned"]}
+    return ("block:unassigned" if document_id in unassigned
+            else "supporting:unassigned" if document_id in supporting else "elsewhere")
+
+
+def test_a_document_the_pipeline_recognised_as_not_evidence_is_supporting_not_unplaced(act_as, wired: FakeStore) -> None:
+    """E2E 4 Dec, problem 4: an index (and a note, a contract, a water bill) halts with no values and no type. It is
+    unassigned supporting evidence flagged ``not_evidence``, not a document waiting for a type in Block 2; a document
+    that simply could not be typed still waits in Block 2."""
+
+    from backend.app.services.document_shape import INDEX_MESSAGE, WATER_BILL_MESSAGE
+
+    for name in ("INDEX", "WATER", "MYSTERY"):
+        wired.add_document(name, None, [], org_id=str(ORG_A))
+    for document in wired.documents:
+        document["processing_status"] = "completed"
+    wired.runs = {
+        "INDEX": {"status": "partial", "halt_reason": {"code": "unsupported_document", "message": INDEX_MESSAGE},
+                  "warnings": [INDEX_MESSAGE]},
+        "WATER": {"status": "partial", "halt_reason": {"code": "unsupported_document", "message": WATER_BILL_MESSAGE},
+                  "warnings": [WATER_BILL_MESSAGE]},
+        "MYSTERY": {"status": "partial", "warnings": [],
+                    "halt_reason": {"code": "unsupported_document", "message": "closest match CT-S1-X 0.31"}},
+    }
+    act_as("org_member", ORG_A)
+    with TestClient(app) as client:
+        tree = client.get("/v1/engagements/ENG-1/evidence-tree").json()
+    rows = {r["document_id"]: r for r in _rows(tree)}
+    for name in ("INDEX", "WATER"):
+        assert _target_of(tree, name) == "supporting:unassigned"
+        assert rows[name]["not_evidence"] is True and rows[name]["halt_code"] == "unsupported_document"
+        assert "not_evidence" in rows[name]["flags"] and rows[name]["placement_from"] == "supporting:unassigned"
+        assert rows[name]["detected_type"] is None
+    assert _target_of(tree, "MYSTERY") == "block:unassigned"
+    assert rows["MYSTERY"]["not_evidence"] is False and "not_evidence" not in rows["MYSTERY"]["flags"]
