@@ -128,18 +128,28 @@ def test_ai_locator_keeps_the_key_out_of_the_environment_and_prints_the_plan(
     assert ai is not None and ledger.spent == 0 and client.calls == 0
 
 
-def test_cap_refuses_before_the_call_that_could_cross_it(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_cap_below_one_worst_case_call_is_refused_up_front(monkeypatch: pytest.MonkeyPatch) -> None:
     from backend.app.adapters.llm import factory
-    from backend.scripts import ai_t1_run as t1
 
     client = FictionalClient()
     monkeypatch.setattr(factory, "get_llm", lambda settings: client)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "fictional-key")
-    ai, _ = score_run.ai_locator(0.0001, 1)  # far below one worst-case call
-    guard = ai._client_factory(None)
-    with pytest.raises(t1.BudgetExceeded):
-        guard.structured(system="s", content="c", output_type=dict, max_tokens=10)
-    assert client.calls == 0 and guard.refused == 1
+    with pytest.raises(SystemExit, match=r"smallest cap that can make a call is \$\d+\.\d\d"):
+        score_run.ai_locator(0.0001, 1)  # far below one worst-case call
+    assert client.calls == 0
+
+
+def test_a_cap_of_exactly_the_stated_minimum_is_accepted(monkeypatch: pytest.MonkeyPatch) -> None:
+    from backend.app.adapters.llm import factory
+    from backend.app.services.company_column.ai import MAX_OUTPUT_TOKENS
+    from backend.scripts import ai_t1_run as t1
+
+    monkeypatch.setattr(factory, "get_llm", lambda settings: FictionalClient())
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "fictional-key")
+    settings = t1.ai_settings(5.0, "fictional-key")[0]
+    minimum = t1.minimum_cap_usd(t1.worst_case_call_usd(settings, MAX_OUTPUT_TOKENS))
+    ai, _ = score_run.ai_locator(minimum, 1)
+    assert ai is not None
 
 
 def test_no_terminal_gives_a_clear_message(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -159,13 +169,52 @@ def test_a_rejected_key_stops_the_scoring_with_a_clear_message(monkeypatch: pyte
                                                                capsys: pytest.CaptureFixture[str]) -> None:
     from backend.scripts import ai_t1_run as t1
 
-    def rejected(*_: object, **__: object) -> object:
+    def rejected(*_: object, ai: object = None, **__: object) -> object:
+        if ai is None:  # the rules-only pass for the same workbook still runs
+            return located()
         raise t1.KeyRejected(t1.KEY_REJECTED)
 
     monkeypatch.setattr(score_run, "ai_locator", lambda *a, **k: (object(), None))
     monkeypatch.setattr(score_run.locator, "locate", rejected)
     key = Path(__file__)  # outside nothing: patch the repo guard instead
     monkeypatch.setattr(score_run, "refuse_inside_repo", lambda p: p)
-    monkeypatch.setattr(score_run.locator, "parse_workbook", lambda *a, **k: object())
+    import types
+
+    monkeypatch.setattr(score_run.locator, "parse_workbook", lambda *a, **k: types.SimpleNamespace(sheets=[]))
+    monkeypatch.setattr(score_run, "read_key", lambda *a, **k: [])
     assert score_run.main(["--ai", "--key", str(key)]) == 2
-    assert "key was rejected" in capsys.readouterr().err
+    captured = capsys.readouterr()
+    assert "key was rejected" in captured.err
+    # the workbook where the 401 happened keeps its rules-only score; the other one is listed as not read
+    assert "rules only: the AI was stopped" in captured.out and "Not read (the run stopped): Sample B" in captured.out
+
+
+def test_main_at_the_shown_minimum_cap_makes_a_call(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    import types
+
+    from backend.app.adapters.llm import factory
+    from backend.app.services import ai_usage
+    from backend.app.services.company_column.ai import MAX_OUTPUT_TOKENS
+    from backend.scripts import ai_t1_run as t1
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "fictional-key")
+    inner = FictionalClient()
+    inner.structured = lambda **_: types.SimpleNamespace(cost_microusd=1)  # type: ignore[method-assign]
+    monkeypatch.setattr(factory, "get_llm", lambda settings: inner)
+    worst = t1.worst_case_call_usd(t1.ai_settings(5.0, "fictional-key")[0], MAX_OUTPUT_TOKENS)
+    minimum = t1.minimum_cap_usd(worst)
+    seen: list[object] = []
+
+    def locate(grid: object, lines: object, *, ai: object = None, **_: object) -> object:
+        settings = ai.settings  # type: ignore[attr-defined]
+        assert not ai_usage.cap_reached(0, settings.ai_monthly_cap_usd)  # room for a call under production's limit
+        ai._client_factory(None).structured(system="s", content="c", output_type=dict, max_tokens=1)  # type: ignore[attr-defined]
+        seen.append(1)
+        return located()
+
+    monkeypatch.setattr(score_run.locator, "locate", locate)
+    monkeypatch.setattr(score_run, "refuse_inside_repo", lambda p: p)
+    monkeypatch.setattr(score_run.locator, "parse_workbook", lambda *a, **k: types.SimpleNamespace(sheets=[]))
+    monkeypatch.setattr(score_run, "read_key", lambda *a, **k: [])
+    assert score_run.main(["--ai", "--max-usd", f"{minimum:.2f}", "--key", str(Path(__file__))]) == 0
+    assert len(seen) == 2

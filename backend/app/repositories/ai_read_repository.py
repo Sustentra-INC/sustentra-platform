@@ -341,6 +341,8 @@ class InMemoryAiReadRepository:
             return grouped
 
     def summaries_by_documents(self, document_ids: list[str]) -> dict[str, list[ReadState]]:
+        # Picks the document's newest progress row, not its newest processing run (it knows no runs), so "a newer run
+        # that kept none hides an older run's progress" is covered only by the database test (``_BY_DOCUMENTS``).
         with self._lock:
             latest: dict[str, tuple[int, str]] = {}
             for (run_id, _feature), row in self._rows.items():

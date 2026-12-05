@@ -9,6 +9,14 @@ No route is new, no migration, no parser-output key changes. **Additive: a two-c
 - **Last resort only, so nothing already read moves.** The two-column table read runs on a CSV only when no other read (a labeled quantity, quarters and months listed one per row) found anything, and never for a table whose first column is a period label (`Month,Therms`, `Quarter,Gallons`): those keep the period-row read and its rule that a usage history is not the bill's usage. Fleet (mobile) and refrigerant extractors do not take it. Not parity with `.xlsx` there: a `Quarter,Gallons` workbook still reads through the table reader.
 - **Before -> after** (invented): `Fuel,Quantity (gal)` / `Diesel,100` / `Propane,50`: nothing read -> 100 gal and 50 gal, no flag. `Product,Gallons`, same rows: nothing -> 100 gal, 50 gal. `All quantities in gallons` above `Fuel,Quantity` / `Diesel,100`: nothing -> 100 gal, `unit_from_sheet_note`. Text, Word and PDF lines are unchanged (no column positions).
 - Not changed: a CSV cell that itself contains the text ` | ` (the parser joins a row's cells with it) still splits into two cells; every CSV read has done so.
+## A long document between AI read passes says `reading`, not `queued` (4 Dec 2026)
+
+No route is new, no migration, no new field and no new enum value. Between reader passes a long document's processing run is queued again (RD-1, `ai_read`), so `read_outcome` (4 Dec 2026, below) said `queued` for a document partway through being read.
+
+- **Now.** Runs between passes show `reading`: a `queued` run that is not halted and whose saved AI read progress says `ai_read.state: "reading"` (processing runs, list and single). Documents show `reading` when the document itself is `queued` while its reads are mid-way (a retry later, a released run, an expired lease): `GET /documents/{id}`, the documents list and the Evidence tree rows. A document between passes is normally already `in_progress`, so it already said `reading`. `status` and `processing_status` are unchanged.
+- **Unchanged.** A fresh queued run with no progress, or progress that is `complete` or `stopped`, is still `queued`. `completed`, `failed`, `in_progress`, `waiting_on_chunks` and every halted read say exactly what they said.
+- **Frontend.** Show "Reading, 12 of 40 parts" from `ai_read` whenever `read_outcome` is `reading`.
+- **Before -> after.** `queued` -> `reading`, only for the case above. No total moves.
 
 ## A unit line of the document reaches only its own table (4 Dec 2026)
 

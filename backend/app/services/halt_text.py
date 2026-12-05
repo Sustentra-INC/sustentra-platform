@@ -211,25 +211,33 @@ READ_OUTCOMES = {"completed": "read", "failed": "failed", "queued": "queued", "w
                  "in_progress": "reading", "not_started": "not_started"}
 
 
-def read_outcome(status: str | None, halted: bool, error_code: str | None = None) -> str | None:
+def read_outcome(status: str | None, halted: bool, error_code: str | None = None,
+                 ai_read: dict[str, Any] | None = None) -> str | None:
     """``halted`` when the read stopped with nothing to review (a scan or photo needing OCR, an unrecognised type, a
     password...), for every file kind alike (an unreadable or password-protected file included); else ``read``
     (completed), ``failed`` (a real failure: the reader broke, the file is gone), ``reading`` (``in_progress``,
     ``waiting_on_chunks``), ``queued`` or ``not_started``. A failed status whose latest run's ``error_code`` is not a
     halt code (``file_missing`` after an older halted read) is ``failed``, not halted. ``None`` for a status this map
-    does not know."""
+    does not know. A ``queued`` status that is not halted is ``reading`` when ``ai_read`` (the run's saved AI read
+    progress, ``ai_read_progress.summary``) says ``reading``: a long document's run is queued again between reader
+    passes, partway through being read. A fresh queued run (no progress, or progress that is complete or stopped) stays
+    ``queued``."""
 
     if halted and status == "failed" and error_code and not is_halt_code(error_code):
         return "failed"
     if halted:
         return "halted"
+    if status == "queued" and isinstance(ai_read, dict) and ai_read.get("state") == "reading":
+        return "reading"
     return READ_OUTCOMES.get(str(status)) if status is not None else None
 
 
-def with_read_outcome(halt: dict[str, Any], status: str | None, error_code: str | None = None) -> dict[str, Any]:
-    """``halt`` (from ``document_halt`` or ``NOT_HALTED``) plus ``read_outcome`` for the document's or run's status."""
+def with_read_outcome(halt: dict[str, Any], status: str | None, error_code: str | None = None,
+                      ai_read: dict[str, Any] | None = None) -> dict[str, Any]:
+    """``halt`` (from ``document_halt`` or ``NOT_HALTED``) plus ``read_outcome`` for the document's or run's status
+    (``ai_read``: its saved AI read progress, when it has any)."""
 
-    return {**halt, "read_outcome": read_outcome(status, bool(halt.get("halted")), error_code)}
+    return {**halt, "read_outcome": read_outcome(status, bool(halt.get("halted")), error_code, ai_read)}
 
 
 def earlier_values(halt: dict[str, Any]) -> dict[str, Any]:
