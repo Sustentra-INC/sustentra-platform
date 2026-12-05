@@ -602,3 +602,49 @@ def test_wide_table_headers_without_the_words_carry_no_such_flag(targets: list[d
 def test_two_column_behaviour_is_unchanged(targets: list[dict]) -> None:
     assert "estimated_quantity" in _read([["Fuel", "Estimated gallons"], ["Diesel", 100]], targets)[0][2]
     assert _values(_book(("S", [["Fuel", "Budgeted gallons"], ["Diesel", 100]])), targets) == []  # still refused, not read
+
+
+# --- C2: a unit line does not reach a table across another table with no heading row or a year heading ------------------
+
+_DIESEL = [["Fuel", "Quantity"], ["Diesel", 100]]
+
+
+@pytest.mark.parametrize("rows", [
+    # WR1: two id rows with a plain figure, no heading row
+    [["Unit", "lb"], ["T-1", 9000], ["T-2", 9500]] + _DIESEL,
+    # WR2: a heading row whose digit cells are only years
+    [["Unit", "L"], ["Year", 2024, 2025], ["Tank capacity", 9000, 9500]] + _DIESEL,
+    [["Unit", "gal"], ["Meter", "2024", "2025"], ["M-1", 100, 120]] + _DIESEL,
+    # WR4: a footer unit line directly above another table's heading row
+    [*_DIESEL, [], ["Unit", "lb"], ["Tank", "Capacity"], ["T-1", 9000]],
+    # months listed under the unit line with no heading
+    [["Unit", "gal"], ["Jan", 5], ["Feb", 6]] + _DIESEL,
+])
+def test_a_unit_line_does_not_reach_across_another_table_with_no_heading_or_a_year_heading(
+        targets: list[dict], rows: list[list[Any]]) -> None:
+    _no_unit(_read(rows, targets), 100)  # was 100 with the other table's unit, flagged; now 100 and unit_missing
+
+
+@pytest.mark.parametrize("rows", [
+    # WR3 stays refused
+    [["Unit", "L"], ["Tank", "Capacity"], ["T-1", 9000]] + _DIESEL,
+    # a unit line directly above its table
+    [["Unit", "gal"]] + _DIESEL,
+    # one row is not a table
+    [["Unit", "gal"], ["T-1", 9000]] + _DIESEL,
+    # label and value lines (HB7/HB8 style) are not a table
+    [["Unit", "gal"], ["Customer", "Example Corp"], ["Account", "0123-4567"], ["City", "Springfield"]] + _DIESEL,
+])
+def test_the_c2_controls_keep_their_results(targets: list[dict], rows: list[list[Any]]) -> None:
+    found = _read(rows, targets)
+    assert len(found) == 1 and found[0][0] == 100
+    if rows[1][0] == "Tank":
+        assert found[0][1] is None  # WR3: refused
+    else:
+        assert found[0][1] == "gal" and any(_has("unit_from_document_line", f) for f in (found[0][2], found[0][3]))
+
+
+def test_a_unit_line_below_a_table_still_applies_to_its_own_rows(targets: list[dict]) -> None:
+    # the rows between the record and the unit line are the table's own, never "another table"
+    found = _read([["Fuel", "Quantity"], ["Diesel", 10], ["Kerosene", 20], ["Propane", 30], ["Unit", "gal"]], targets)
+    assert [f[:2] for f in found] == [(10, "gal"), (20, "gal"), (30, "gal")]
