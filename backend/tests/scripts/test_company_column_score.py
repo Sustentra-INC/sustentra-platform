@@ -128,18 +128,28 @@ def test_ai_locator_keeps_the_key_out_of_the_environment_and_prints_the_plan(
     assert ai is not None and ledger.spent == 0 and client.calls == 0
 
 
-def test_cap_refuses_before_the_call_that_could_cross_it(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_cap_below_one_worst_case_call_is_refused_up_front(monkeypatch: pytest.MonkeyPatch) -> None:
     from backend.app.adapters.llm import factory
-    from backend.scripts import ai_t1_run as t1
 
     client = FictionalClient()
     monkeypatch.setattr(factory, "get_llm", lambda settings: client)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "fictional-key")
-    ai, _ = score_run.ai_locator(0.0001, 1)  # far below one worst-case call
-    guard = ai._client_factory(None)
-    with pytest.raises(t1.BudgetExceeded):
-        guard.structured(system="s", content="c", output_type=dict, max_tokens=10)
-    assert client.calls == 0 and guard.refused == 1
+    with pytest.raises(SystemExit, match=r"smallest cap that can make a call is \$\d+\.\d\d"):
+        score_run.ai_locator(0.0001, 1)  # far below one worst-case call
+    assert client.calls == 0
+
+
+def test_a_cap_of_exactly_the_stated_minimum_is_accepted(monkeypatch: pytest.MonkeyPatch) -> None:
+    from backend.app.adapters.llm import factory
+    from backend.app.services.company_column.ai import MAX_OUTPUT_TOKENS
+    from backend.scripts import ai_t1_run as t1
+
+    monkeypatch.setattr(factory, "get_llm", lambda settings: FictionalClient())
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "fictional-key")
+    settings = t1.ai_settings(5.0, "fictional-key")[0]
+    minimum = t1.minimum_cap_usd(t1.worst_case_call_usd(settings, MAX_OUTPUT_TOKENS))
+    ai, _ = score_run.ai_locator(minimum, 1)
+    assert ai is not None
 
 
 def test_no_terminal_gives_a_clear_message(monkeypatch: pytest.MonkeyPatch) -> None:

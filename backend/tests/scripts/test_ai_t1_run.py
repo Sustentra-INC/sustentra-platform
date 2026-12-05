@@ -1,5 +1,6 @@
 """AI-T1 scoring buckets, tallies, the budget guard and the key prompt, on fictional outcomes (no documents)."""
 
+import csv
 from typing import Any
 
 import pytest
@@ -229,3 +230,131 @@ def test_user_wording_hides_model_ids_and_the_vendor() -> None:
     text = "ai: no price for served model claude-opus-5-5; Anthropic said No price for model 'claude-sonnet-5-5' on anthropic"
     out = t1.user_wording(text)
     assert "claude" not in out.lower() and "anthropic" not in out.lower()
+
+
+# --- follow-ups: refusals cost nothing, a cap below one call, a 401 partway ---------------------------------------------
+
+
+class _Priced(_Inner):
+    """Replies priced at $0.25; raises ``status`` (if given) on the calls whose index is in ``fail_on``."""
+
+    def __init__(self, status: int | None = None, fail_on: tuple[int, ...] = ()) -> None:
+        super().__init__("ok")
+        self.status, self.fail_on, self.n = status, fail_on, 0
+
+    def structured(self, **_: Any) -> Any:
+        self.n += 1
+        if self.n in self.fail_on:
+            raise _Boom(self.status)
+        return StructuredReply(outcome="ok", output=None, model="m", usage=TokenUsage(), cost_microusd=250_000,
+                               request_id=None, stop_reason=None, refusal_category=None)
+
+
+@pytest.mark.parametrize("status", [429, 400, 403, 404, 413, 422])
+def test_a_request_refused_before_any_work_counts_zero(status: int) -> None:
+    guard = t1.BudgetGuard(_Priced(status, (1,)), 15.0, 1.0)  # type: ignore[arg-type]
+    with pytest.raises(_Boom):
+        _ask(guard)
+    assert guard.spent_micro == 0 and guard.priced_micro == 0 and guard.failed == 1
+
+
+@pytest.mark.parametrize("status", [408, 500, 502, 529, None])
+def test_a_timeout_a_server_error_or_a_dropped_connection_keeps_the_worst_case(status: int | None) -> None:
+    guard = t1.BudgetGuard(_Priced(status, (1,)), 15.0, 1.0)  # type: ignore[arg-type]
+    with pytest.raises(_Boom):
+        _ask(guard)
+    assert guard.spent_micro == 1_000_000 and guard.priced_micro == 0
+
+
+def test_ten_rate_limits_do_not_use_the_budget_and_later_calls_still_run() -> None:
+    guard = t1.BudgetGuard(_Priced(429, tuple(range(1, 11))), 15.0, 1.5)  # type: ignore[arg-type]
+    for _ in range(10):
+        with pytest.raises(_Boom):
+            _ask(guard)
+    assert guard.spent_micro == 0 and guard.refused == 0
+    _ask(guard)  # the 11th call is made, not refused
+    assert guard.refused == 0 and guard.spent_micro == 250_000 and guard.priced_micro == 250_000
+
+
+def test_counted_and_priced_are_kept_apart() -> None:
+    guard = t1.BudgetGuard(_Priced(500, (2,)), 15.0, 1.0)  # type: ignore[arg-type]
+    _ask(guard)
+    with pytest.raises(_Boom):
+        _ask(guard)
+    _ask(guard)
+    assert guard.priced_micro == 500_000  # two priced replies
+    assert guard.spent_micro == 1_500_000  # two priced replies plus one worst case
+
+
+def test_a_cap_below_one_worst_case_call_is_refused_with_the_minimum() -> None:
+    assert t1.cap_too_small(5.0, 5.0) is None  # exactly one call fits: the guard lets it through
+    assert t1.cap_too_small(6.0, 5.0) is None
+    msg = t1.cap_too_small(5.0, 5.2345)
+    assert msg is not None and "$5.24" in msg and "--max-usd 5.24" in msg and "$5.2345" in msg
+    assert t1.cap_too_small(float(t1.minimum_cap_usd(5.2345)), 5.2345) is None  # the stated minimum works
+    assert "claude" not in msg.lower() and "anthropic" not in msg.lower()
+
+
+def test_main_refuses_a_cap_below_one_call_before_the_key_prompt(monkeypatch: pytest.MonkeyPatch, tmp_path: Any,
+                                                               capsys: pytest.CaptureFixture[str]) -> None:
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    key = tmp_path / "key.csv"
+    key.write_text("x")
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setattr(t1, "obtain_key", lambda: (_ for _ in ()).throw(AssertionError("key must not be asked")))
+    out = tmp_path / "out"
+    assert t1.main(["--max-usd", "0.01", "--out", str(out), "--set", "T", str(docs), str(key)]) == 2
+    err = capsys.readouterr().err
+    assert "below the cost of one worst-case call" in err and "smallest cap" in err and not out.exists()
+
+
+def _doc(name: str, **extra: Any) -> dict[str, Any]:
+    from backend.tools.accuracy.model import ExtractedDoc
+
+    d = ExtractedDoc(filename=name)
+    return {"filename": name, "extractor": d, "ai": d, "calls": 1, "parts": 1, "input_tokens": 10, "output_tokens": 5,
+            "cost_microusd": 250_000, "unpriced": 0, "not_read": None, "dropped": {}, "multi": False, **extra}
+
+
+def test_a_401_partway_writes_what_was_read_marks_the_rest_and_exits_2(monkeypatch: pytest.MonkeyPatch, tmp_path: Any,
+                                                                      capsys: pytest.CaptureFixture[str]) -> None:
+    from backend.app.adapters.llm import factory
+    from backend.tools.accuracy import keys
+    from backend.tools.accuracy.keys import KeyCell
+
+    names = ["a.pdf", "b.pdf", "c.pdf"]
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    for n in names:
+        (docs / n).write_text("fictional")
+    key = tmp_path / "key.csv"
+    key.write_text("x")
+    cells = [KeyCell("T", n, "F", "invoice", "x", "supplier", "Acme Power", "", "") for n in names]
+    monkeypatch.setattr(keys, "read_key", lambda *_a, **_k: cells)
+    monkeypatch.setattr(t1, "obtain_key", lambda: "fictional-key")
+    monkeypatch.setattr(factory, "get_llm", lambda _s: _Priced())
+
+    def ai_reader(client: Any, settings: Any) -> Any:
+        def read(path: Any) -> dict[str, Any]:
+            if path.name == "b.pdf":  # the second document meets the 401
+                raise t1.KeyRejected(t1.KEY_REJECTED)
+            return _doc(path.name)
+
+        return read
+
+    monkeypatch.setattr(t1, "ai_reader", ai_reader)
+    monkeypatch.setattr(t1, "rules_reader", lambda: (lambda path: _doc(path.name, calls=0, cost_microusd=0)))
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    out = tmp_path / "out"
+    assert t1.main(["--max-usd", "50", "--out", str(out), "--set", "T", str(docs), str(key)]) == 2
+    captured = capsys.readouterr()
+    assert "key was rejected" in captured.err
+    assert "counted against the cap" in captured.out and "priced cost of replies received" in captured.out
+    summary = (out / "summary.md").read_text()
+    assert "2 documents were not read" in summary and "Read in part: 2 (b.pdf, c.pdf)" in summary
+    rows = {r["document"]: r for r in csv.DictReader((out / "documents.csv").open())}
+    assert set(rows) == set(names)
+    assert rows["a.pdf"]["read_in_part"] == "" and rows["b.pdf"]["read_in_part"] == "yes"
+    assert rows["c.pdf"]["read_in_part"] == "yes"
+    assert (out / "fields.csv").exists()
