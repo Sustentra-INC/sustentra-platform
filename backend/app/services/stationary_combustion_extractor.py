@@ -56,6 +56,7 @@ NOT_READ = "not_read"
 DIFFERS_FROM_HEADER = "differs_from_header"
 UNIT_FROM_DOCUMENT_LINE = "unit_from_document_line"  # the unit is a line of the sheet or page, not the table's own: not informational
 DOCUMENT_UNIT_NOT_FIT = "document_unit_not_fit"  # that line's unit cannot be this fuel's: no unit is taken
+ESTIMATED_QUANTITY = "estimated_quantity"  # a two-column table's quantity header says estimated: a person checks
 HEADER_UNIT_NOT_FIT = "header_unit_not_fit"  # the table's own unit cannot be this fuel's: kept as printed, a person checks
 METER_ID_LENGTH_DIFFERS = "meter_id_length_differs"  # a meter read after a Total only as the next number (G-9 -> G-10)
 POSSIBLE_DOUBLE_COUNT = "possible_double_count"  # not informational: bulk accept skips it
@@ -590,6 +591,7 @@ class UsageRecord:
     unit_note: str | None = None  # the unit came from a note on the sheet: "applied", or "not_fit" when it cannot fit the fuel
     id_length_differs: bool = False  # its id is the previous meter's number plus one in more digits: flagged for review
     doc_unit: str | None = None  # its unit came from a unit line of the sheet or page: "applied", or "not_fit" (none taken)
+    estimated: bool = False  # a two-column table whose quantity header says estimate(d): read, flagged
     header_unit_not_fit: bool = False  # its own unit (column header or cell) cannot be this fuel's: flagged, not changed
     double_count: str | None = None  # a sheet's line that another sheet may repeat: kept, flagged possible_double_count
 
@@ -2822,8 +2824,8 @@ class StationaryCombustionExtractor:
             return False
         if re.search(r"/|\bper\b|co2|emission|factor|hhv|heat (value|content)", texts[scores[0][1]]):
             return False  # a rate, factor or conversion table, not usage
-        if re.search(r"budget|ordered|planned|forecast|estimate", texts[scores[0][1]]):
-            return False  # a quantity that was not used: budgeted, ordered, planned, forecast or estimated
+        if re.search(r"budget|ordered|planned|forecast", texts[scores[0][1]]):
+            return False  # a quantity that was not used: budgeted, ordered, planned or forecast
         other = texts[1 - scores[0][1]].strip(" :#")
         if other in ("row labels", "column labels") or texts[scores[0][1]].startswith(("sum of ", "count of ", "average of ")):
             return False  # a pivot table restates a table kept elsewhere
@@ -2973,6 +2975,7 @@ class StationaryCombustionExtractor:
                 # A row with fewer cells than the header, placed by order only, may have shifted: its quantity
                 # column is then not certain, so the whole header row judges it (as before).
                 quantity_header=None if self._shifted_row(row, header_cells) else header_text,
+                estimated=len(header_cells) == 2 and "estimate" in _norm(header_text),
                 id_length_differs=widened or (hint_cell is not None and any(
                     r.id_length_differs and r.hint and self._meter_key(r.hint) == self._meter_key(hint_cell.text)
                     for r in records)),  # the whole block of a flagged meter, not its first row only
@@ -3889,6 +3892,9 @@ class StationaryCombustionExtractor:
                     else HEADER_UNIT_NOT_FIT if record.header_unit_not_fit else None)
             if flag is not None and flag not in candidate["validation_flags"]:
                 candidate["validation_flags"] = [*candidate["validation_flags"], flag]
+            if (record.estimated and candidate.get("field_name") == "activity_quantity"
+                    and ESTIMATED_QUANTITY not in candidate["validation_flags"]):
+                candidate["validation_flags"] = [*candidate["validation_flags"], ESTIMATED_QUANTITY]
         return candidate
 
     def _record_candidate_core(self, target: dict, values: dict[str, Any], document_id: str, evidence_id: str,

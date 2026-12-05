@@ -499,7 +499,7 @@ def _values(book: dict[str, Any], targets: list[dict]) -> list[Any]:
 
 
 @pytest.mark.parametrize("header", ["Budgeted gallons", "Gallons ordered", "Planned quantity (gal)", "Forecast gal",
-                                    "Estimated gallons", "Gallons budget"])
+                                    "Gallons budget"])
 def test_a_two_column_header_for_a_quantity_not_used_is_not_read(targets: list[dict], tmp_path: Any, header: str) -> None:
     import csv
 
@@ -539,3 +539,24 @@ def test_hidden_rows_are_limited_to_the_rows_a_stopped_read_took(tmp_path: Any, 
     output = excel_parser.ExcelParser().parse(tmp_path / "w.xlsx", "DOC-1", "R")
     assert output.get("partial") is True
     assert output["hidden_rows"] == {"S": [[2, 3]]}  # row 7 was not read; the later sheet was not read at all
+
+
+@pytest.mark.parametrize("header", ["Estimated gallons", "Gallons (estimated)"])
+def test_a_two_column_estimated_quantity_is_read_and_flagged(targets: list[dict], tmp_path: Any, header: str) -> None:
+    # A utility's estimated read is billed usage: it stays in the document, for a person to confirm.
+    import openpyxl
+
+    from backend.app.adapters.parsers.excel_parser import ExcelParser
+
+    rows = [["Fuel", header], ["Diesel", 100]]
+    for found in (_read(rows, targets),):
+        assert found[0][:2] == (100, "gal") and "estimated_quantity" in found[0][2]
+    book = openpyxl.Workbook()
+    for row in rows:
+        book.active.append(row)
+    book.save(tmp_path / "t.xlsx")
+    found = _read_book(ExcelParser().parse(tmp_path / "t.xlsx", "DOC-1", "R"), targets)
+    assert found[0][:2] == (100, "gal") and "estimated_quantity" in found[0][2]
+    assert "estimated_quantity" not in INFORMATIONAL_FLAGS  # bulk accept leaves it to a person
+    # the same header without the word carries no such flag
+    assert "estimated_quantity" not in _read([["Fuel", "Gallons used"], ["Diesel", 100]], targets)[0][2]
