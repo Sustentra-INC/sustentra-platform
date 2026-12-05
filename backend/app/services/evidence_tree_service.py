@@ -693,7 +693,7 @@ class EvidenceTreeService:
                  decisions: dict[str, dict[str, Any]] | None = None,
                  name_of: Callable[[str], str] = lambda login: login,
                  line_decisions: list[dict[str, Any]] | None = None, loaded: Loaded | None = None,
-                 recalculation: dict[str, Any] | None = None) -> dict[str, Any] | None:
+                 recalculation: dict[str, Any] | None = None, exact_months: bool = False) -> dict[str, Any] | None:
         """The line's schedule, or None when the engagement has no such line. ``line_decisions``: the reviewer's
         decisions on the calculation lines, so its recalculation is the very one Results runs. ``loaded`` and
         ``recalculation``: the results of ``load`` and of that recalculation for these same inputs, when the caller
@@ -792,7 +792,7 @@ class EvidenceTreeService:
             # why nothing is calculated when Methodology review chose a GWP set the data cannot calculate
             "calculation_blocked": recalculation.get("gwp_blocked") or recalculation.get("period_blocked"),
             "reporting_period": {"start": _iso(loaded.period[0]), "end": _iso(loaded.period[1])},
-            "coverage": cl.month_coverage(loaded.period, covered),
+            "coverage": cl.month_coverage(loaded.period, covered, exact=exact_months),
             "identifiers": self._identifiers(line, on_line),
             "identifier_groups": self._identifier_groups(line, on_line, loaded.facilities, decisions or {},
                                                               loaded.company),

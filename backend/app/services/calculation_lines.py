@@ -1005,11 +1005,13 @@ def _months(first: date, last: date) -> list[tuple[int, int]]:
     return out
 
 
-def month_coverage(period: tuple[date | None, date | None], values: list[Covered]) -> list[dict[str, Any]]:
+def month_coverage(period: tuple[date | None, date | None], values: list[Covered], *,
+                   exact: bool = False) -> list[dict[str, Any]]:
     """Display only (BE-11k): feeds no total. Per month of the reporting period (else the months the values span): counted when
     accepted values cover all its days, counted in part when they cover some, not reviewed
     when a document covers it but no accepted value does, no document otherwise. A value's
-    quantity is spread evenly over its service period's days."""
+    quantity is spread evenly over its service period's days. The quantity is rounded to 4 decimals (the Evidence
+    schedule's contract); ``exact=True`` gives it as summed, for the workpaper."""
 
     dated: list[tuple[date, date, Covered]] = []
     for v in values:
@@ -1066,7 +1068,7 @@ def month_coverage(period: tuple[date | None, date | None], values: list[Covered
         else:
             status = "no_document"
         out.append({"month": f"{year:04d}-{month:02d}", "status": status,
-                    "quantity": round(quantity, 4) if counted and has_quantity else None,
+                    "quantity": (quantity if exact else round(quantity, 4)) if counted and has_quantity else None,
                     "unit": unit if counted and has_quantity else None, "document_ids": documents,
                     "flags": ["unconverted"] if unconverted else [], "waiting_on": waiting_on})
     return out

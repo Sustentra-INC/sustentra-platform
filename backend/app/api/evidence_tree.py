@@ -118,6 +118,30 @@ async def recalculation_for(db: AsyncSession, engagement: dict[str, Any], user: 
     return await recalculation_api.run_recalculation(db, engagement, user)
 
 
+async def monthly_for_export(db: AsyncSession, engagement: dict[str, Any], user: CurrentUser,
+                             recalculation: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
+    """Each calculation line's month by month coverage for the workpaper's Monthly sheet: the schedule's own
+    coverage, with the quantities not rounded to 4 decimals. The recalculation is the one given (the export's)."""
+
+    from fastapi.concurrency import run_in_threadpool
+
+    service = _service()
+    stamp = await service.cache_stamp(db, engagement)
+    loaded, decisions = await loaded_for(db, engagement, user, service, stamp)
+    visible = lambda record: can_see(record, user)  # noqa: E731
+
+    def build() -> dict[str, list[dict[str, Any]]]:
+        out: dict[str, list[dict[str, Any]]] = {}
+        for line in recalculation.get("calculation_lines") or []:
+            key = str(line["key"])
+            schedule = service.schedule(engagement, visible, key, decisions, loaded=loaded,
+                                        recalculation=recalculation, exact_months=True)
+            out[key] = list((schedule or {}).get("coverage") or [])
+        return out
+
+    return await run_in_threadpool(build)
+
+
 @router.get("/engagements/{engagement_id}/evidence-tree")
 async def get_evidence_tree(
     engagement_id: str,
