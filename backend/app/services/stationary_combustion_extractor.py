@@ -591,6 +591,7 @@ class UsageRecord:
     total_check: str | None = None  # a statement of account whose total differs from its invoices': kept, and flagged
     unit_note: str | None = None  # the unit came from a note on the sheet: "applied", or "not_fit" when it cannot fit the fuel
     id_length_differs: bool = False  # its id is the previous meter's number plus one in more digits: flagged for review
+    super_unit: Located | None = None  # the unit stated by the header cell above the quantity header (a two-row header)
     doc_unit: str | None = None  # its unit came from a unit line of the sheet or page: "applied", or "not_fit" (none taken)
     estimated: bool = False  # a table whose quantity header says estimate(d): read, flagged
     planned: bool = False  # a 3+ column table whose quantity header says budget/ordered/planned/forecast: read, flagged
@@ -2877,6 +2878,31 @@ class StationaryCombustionExtractor:
             score = min(score, 1)
         return score
 
+    def _super_header_unit(self, rows: Sequence[Row], header_row: Row, columns: dict[str, int]) -> Located | None:
+        """A two-row header: the unit the cell directly above the quantity header states ("Consumption (therms)" over
+        "Usage"). Only a text cell of the row just above the header, in the quantity's own column, in a row with no
+        figure in it. Whether it fits the fuel is judged per record (``_record_values``)."""
+
+        quantity = header_row.cells[columns["quantity"]]
+        column = self._column_of(quantity)
+        if column is None:
+            return None
+        above = next((r for r in reversed(rows[:header_row.index])
+                      if r.sheet == header_row.sheet and r.page == header_row.page), None)
+        if above is None or above.hidden or any(self._is_numeric_cell(c.text) for c in above.cells):
+            return None
+        if (above.sheet_row is not None and header_row.sheet_row is not None
+                and header_row.sheet_row - above.sheet_row != 1):
+            return None  # directly above only: a blank row between is not a two-row header
+        cell = next((c for c in above.cells if self._column_of(c) == column), None)
+        if cell is None or re.search(r"\d", cell.text):
+            return None
+        paren = re.search(r"\(([^()]{1,20})\)", cell.text)
+        text = paren.group(1) if paren and self._canonical_unit(paren.group(1)) else cell.text
+        if self._canonical_unit(text) is None and self._find_unit(cell.text) is None:
+            return None
+        return Located(text if self._canonical_unit(text) is not None else cell.text, [cell], above, CONF_TABLE)
+
     def _table_records(self, rows: Sequence[Row], header_row: Row, columns: dict[str, int]) -> list[UsageRecord]:
         header_cells = header_row.cells
         header_text = header_cells[columns["quantity"]].text
@@ -2887,6 +2913,8 @@ class StationaryCombustionExtractor:
         columns = self._product_column(rows, header_row, columns)
         sheet_unit = (self._sheet_stated_unit(rows, header_row)
                       if header_unit is None and len(header_cells) == 2 and "unit" not in columns else None)
+        super_unit = (self._super_header_unit(rows, header_row, columns)
+                      if header_unit is None and sheet_unit is None and "unit" not in columns else None)
         run_log = self.RUN_LOG_WITHOUT_FUEL and any(
             _RUN_HOURS_RE.search(_norm(c.text).replace("_", " ")) for c in header_cells)
         records: list[UsageRecord] = []
@@ -2976,6 +3004,7 @@ class StationaryCombustionExtractor:
                 unit_raw=unit_raw,
                 unit_located=unit_located,
                 unit_note="applied" if from_note else None,
+                super_unit=super_unit if unit_raw is None else None,
                 hint=hint_cell.text if hint_cell is not None else None,
                 hint_kind=(None if hint_cell is None else "meter"
                            if _norm(header_cells[columns["id"]].text).strip(" :#") in _METER_ID_HEADERS
@@ -3862,7 +3891,15 @@ class StationaryCombustionExtractor:
             return values
         number = parse_number(record.quantity.raw)
         fuel = detected[0] if detected else None
-        if unit_hint is not None and not record.unit_raw:
+        if (record.super_unit is not None and not record.unit_raw
+                and (not self.CHECKS_UNIT_FIT or self._unit_fits_fuel(record.super_unit.raw, fuel))):
+            # A two-row header: the unit of the cell above the quantity header, when it can be this fuel's. Flagged
+            # like a document line (unit_from_document_line); one that cannot be this fuel's is not taken.
+            record.unit_raw, record.unit_located, record.doc_unit = record.super_unit.raw, record.super_unit, "applied"
+            unit_hint = None
+        elif record.super_unit is not None and record.unit_located is record.super_unit:
+            unit_hint = None  # this record's unit was taken from its super-header (a second pass over the record)
+        elif unit_hint is not None and not record.unit_raw:
             # A unit line of the document: only for a table of its own sheet and section, and only when it can be
             # this fuel's unit. Otherwise no unit is taken (unit_missing).
             if not self._document_unit_applies(unit_hint, record, rows, fuel):

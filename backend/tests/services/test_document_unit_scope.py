@@ -648,3 +648,52 @@ def test_a_unit_line_below_a_table_still_applies_to_its_own_rows(targets: list[d
     # the rows between the record and the unit line are the table's own, never "another table"
     found = _read([["Fuel", "Quantity"], ["Diesel", 10], ["Kerosene", 20], ["Propane", 30], ["Unit", "gal"]], targets)
     assert [f[:2] for f in found] == [(10, "gal"), (20, "gal"), (30, "gal")]
+
+
+# --- C3: a two-row header takes its unit from the cell above the quantity header -----------------------------------------
+
+_GAS_ROW = ["2025-01-31", 31, 812]
+
+
+def test_a_super_header_unit_over_the_quantity_header_is_taken_and_flagged(targets: list[dict]) -> None:
+    found = _read([["Natural gas usage"], ["Billing", "", "Consumption (therms)"], ["Read Date", "Days", "Usage"], _GAS_ROW],
+                  targets)
+    assert len(found) == 1
+    value, unit, q_flags, u_flags = found[0]
+    assert value == pytest.approx(81.2, rel=1e-12) and unit == "MMBtu"
+    # 812 therms x 0.1 MMBtu/therm = 81.2 MMBtu, flagged for a person (not informational)
+    assert "unit_from_document_line" in q_flags and "unit_from_document_line" in u_flags
+    assert "unit_missing" not in q_flags
+    assert "unit_from_document_line" not in INFORMATIONAL_FLAGS
+
+
+def test_a_super_header_unit_for_a_liquid_fuel(targets: list[dict]) -> None:
+    found = _read([["", "", "Consumption (gal)"], ["Site", "Fuel", "Usage"], ["North", "Diesel", 100]], targets)
+    assert found[0][:2] == (100, "gal") and "unit_from_document_line" in found[0][2]
+
+
+def test_a_super_header_unit_that_cannot_be_the_fuels_is_not_taken(targets: list[dict]) -> None:
+    # natural gas takes energy or gas-volume units, never gallons
+    found = _read([["Natural gas usage"], ["Billing", "", "Consumption (gal)"], ["Read Date", "Days", "Usage"], _GAS_ROW],
+                  targets)
+    _no_unit(found, 812)
+    assert "unit_from_document_line" not in found[0][2]
+
+
+_C3_HEAD = ["Site", "Fuel", "Usage"]
+_C3_ROW = ["North", "Diesel", 100]
+
+
+def test_the_quantity_headers_own_unit_wins_over_the_cell_above(targets: list[dict]) -> None:
+    found = _read([["", "", "Consumption (L)"], ["Site", "Fuel", "Usage (gal)"], _C3_ROW], targets)
+    assert found[0][:2] == (100, "gal") and "unit_from_document_line" not in found[0][2]
+
+
+@pytest.mark.parametrize("rows", [
+    [["", "", "Consumption (gal)"], [], _C3_HEAD, _C3_ROW],  # a blank row between is not a two-row header
+    [["x", 5, "Quantity (gal)"], _C3_HEAD, _C3_ROW],  # a row with a figure above is not a header
+    [["Quantity (gal)", "", ""], _C3_HEAD, _C3_ROW],  # not in the quantity's column
+    [["", "", "Consumption"], _C3_HEAD, _C3_ROW],  # text with no unit above
+])
+def test_the_c3_controls_read_no_unit_as_before(targets: list[dict], rows: list[list[Any]]) -> None:
+    _no_unit(_read(rows, targets), 100)
