@@ -99,6 +99,151 @@
           "items": {
             "type": "string"
           }
+        },
+        "company_values": {
+          "type": "array",
+          "description": "BE-11c/BE-11m: the company column (the line's values, then the engagement-wide ones). Added by the trace endpoint only, stationary lines only.",
+          "items": {
+            "$ref": "#/$defs/CompanyValue"
+          }
+        }
+      }
+    },
+    "CompanyValue": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "BE-11c/BE-11m: one value of the company column (docs/company-column.md). Added by the trace endpoint only, stationary lines only, display only: it never feeds a number.",
+      "required": [
+        "id",
+        "level",
+        "step",
+        "label",
+        "status",
+        "value",
+        "unit"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "activity.total, activity.record.<n>, unit_conversion, activity.converted, hhv.<n>, carbon_content, ef.<gas>, mass.<gas>, co2e.<gas>, sum_co2e, share, mass_share.<gas>, total, identity; engagement-wide: gwp.<gas>, ef_source, category.stationary.co2e, category.stationary.<gas>, scope1.co2e"
+        },
+        "level": {
+          "enum": [
+            "line",
+            "engagement"
+          ]
+        },
+        "step": {
+          "enum": [
+            "activity",
+            "conversion",
+            "emissions",
+            "results",
+            "totals"
+          ]
+        },
+        "label": {
+          "type": "string"
+        },
+        "gas": {
+          "enum": [
+            "CO2",
+            "CH4",
+            "N2O"
+          ]
+        },
+        "status": {
+          "enum": [
+            "not_searched",
+            "not_found",
+            "suggested",
+            "accepted",
+            "edited",
+            "rejected"
+          ]
+        },
+        "value": {
+          "type": [
+            "number",
+            "string",
+            "null"
+          ],
+          "description": "The confirmed value (accepted or edited); null otherwise."
+        },
+        "unit": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "As read; a share held as 0.6 is \"fraction\"."
+        },
+        "source": {
+          "$ref": "#/$defs/SourceRef"
+        },
+        "entered_by_reviewer": {
+          "const": true
+        },
+        "ambiguous": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "suggestion": {
+          "type": "object",
+          "description": "{origin: rules | ai, value, unit, reason, quote, source (workbook_cell), suggested_at, also_in?, parts?}"
+        },
+        "decision": {
+          "type": "object"
+        },
+        "comparison": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "recomputed",
+            "recomputed_unit",
+            "company",
+            "difference",
+            "difference_pct",
+            "status",
+            "tolerance_pct"
+          ],
+          "properties": {
+            "recomputed": {
+              "type": "number"
+            },
+            "recomputed_unit": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "company": {
+              "type": "number"
+            },
+            "difference": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "difference_pct": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "status": {
+              "enum": [
+                "within_tolerance",
+                "exceeds_tolerance",
+                "not_comparable"
+              ]
+            },
+            "tolerance_pct": {
+              "type": "number"
+            }
+          }
         }
       }
     },

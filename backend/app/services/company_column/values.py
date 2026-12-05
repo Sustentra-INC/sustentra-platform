@@ -1,0 +1,156 @@
+"""The company column's values (``docs/company-column.md`` section 1): ids, labels, steps, and what a locator returns.
+
+A value id names one company value of a stationary calculation line (``activity.total``, ``ef.CH4``,
+``activity.record.3``) or of the engagement (``gwp.CO2``, ``scope1.co2e``). Pure: no I/O.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+
+GASES = ("CO2", "CH4", "N2O")
+GAS_LABEL = {"CO2": "CO₂", "CH4": "CH₄", "N2O": "N₂O"}
+LINE, ENGAGEMENT = "line", "engagement"
+ENGAGEMENT_KEY = "company-workbook"  # the line key engagement-wide values are stored under (never a calculation line)
+
+# (id, step, label) of one value per line, in panel order; a gas value is one per gas.
+_LINE: tuple[tuple[str, str, str], ...] = (
+    ("identity", "activity", "Calculation line in the workbook"),
+    ("activity.total", "activity", "Activity data: total"),
+    ("unit_conversion", "conversion", "Unit conversion"),
+    ("activity.converted", "conversion", "Activity data (unit converted)"),
+    ("carbon_content", "emissions", "Carbon content (CC)"),
+    ("ef.{gas}", "emissions", "{label} emission factor"),
+    ("mass.{gas}", "emissions", "{label} mass (mt)"),
+    ("co2e.{gas}", "emissions", "{label} (mtCO₂e)"),
+    ("sum_co2e", "results", "Gases added (mtCO₂e)"),
+    ("share", "results", "Consolidated share (%)"),
+    ("mass_share.{gas}", "results", "{label} mass (mt) (share-adjusted)"),
+    ("total", "results", "Total (mtCO₂e)"),
+)
+_ENGAGEMENT: tuple[tuple[str, str, str], ...] = (
+    ("gwp.{gas}", "emissions", "{label} GWP"),
+    ("ef_source", "emissions", "Emission factor source"),
+    ("category.stationary.co2e", "totals", "Stationary combustion total (mtCO₂e)"),
+    ("category.stationary.{gas}", "totals", "Stationary combustion {label} (mt)"),
+    ("scope1.co2e", "totals", "Scope 1 total (mtCO₂e)"),
+)
+# Values a line can have any number of (one per record): ``activity.record.<n>``, ``hhv.<n>``.
+MULTI = {"activity.record": ("activity", "Activity data: record {n}"), "hhv": ("emissions", "Heat content (HHV) {n}")}
+TEXT_VALUES = frozenset({"identity", "ef_source"})
+_MULTI_ID = re.compile(r"^(activity\.record|hhv)\.([1-9][0-9]{0,3})$")
+
+
+def _expand(spec: tuple[tuple[str, str, str], ...]) -> list[tuple[str, str, str, str | None]]:
+    out: list[tuple[str, str, str, str | None]] = []
+    for value_id, step, label in spec:
+        if "{gas}" in value_id:
+            out += [(value_id.format(gas=g), step, label.format(label=GAS_LABEL[g]), g) for g in GASES]
+        else:
+            out.append((value_id, step, label, None))
+    return out
+
+
+LINE_VALUES = _expand(_LINE)
+ENGAGEMENT_VALUES = _expand(_ENGAGEMENT)
+LINE_IDS = frozenset(v[0] for v in LINE_VALUES)
+ENGAGEMENT_IDS = frozenset(v[0] for v in ENGAGEMENT_VALUES)
+
+
+@dataclass(frozen=True)
+class Spec:
+    id: str
+    level: str
+    step: str
+    label: str
+    gas: str | None = None
+
+
+def spec(value_id: str, level: str) -> Spec | None:
+    """The value ``value_id`` of a line (``level`` "line") or of the engagement; None when there is no such value."""
+
+    table = LINE_VALUES if level == LINE else ENGAGEMENT_VALUES
+    for found, step, label, gas in table:
+        if found == value_id:
+            return Spec(found, level, step, label, gas)
+    multi = _MULTI_ID.fullmatch(value_id) if level == LINE else None
+    if multi:
+        step, label = MULTI[multi.group(1)]
+        return Spec(value_id, level, step, label.format(n=multi.group(2)))
+    return None
+
+
+def fixed_unit(value_id: str) -> str | None:
+    """The unit an output is always in (Claire: mt for mass, mtCO₂e for emissions), when it has one."""
+
+    head = value_id.split(".", 1)[0]
+    if value_id in ("sum_co2e", "total", "category.stationary.co2e", "scope1.co2e") or head == "co2e":
+        return "t CO2e"
+    if head in ("mass", "mass_share") or value_id.startswith("category.stationary."):
+        return "t"
+    if head == "gwp":
+        return "t CO2e/t"
+    return None
+
+
+def order_key(value_id: str) -> tuple[int, int]:
+    """Panel order: identity, records, total, conversion, HHVs, ... (records and HHVs by number)."""
+
+    ids = [v[0] for v in LINE_VALUES] + [v[0] for v in ENGAGEMENT_VALUES]
+    multi = _MULTI_ID.fullmatch(value_id)
+    if multi:
+        anchor = "activity.total" if multi.group(1) == "activity.record" else "carbon_content"
+        return ids.index(anchor) * 2 - 1, int(multi.group(2))
+    return (ids.index(value_id) * 2, 0) if value_id in ids else (len(ids) * 2, 0)
+
+
+@dataclass(frozen=True)
+class Found:
+    """One company value located in the workbook: the cell it is in and the value that cell holds."""
+
+    value_id: str
+    value: float | str
+    unit: str | None
+    sheet: str
+    cell: str
+    quote: str  # the cell's text as saved
+    origin: str  # "rules" | "ai"
+    reason: str  # how it was found, in a few plain words
+    also_in: tuple[tuple[str, str], ...] = ()  # other cells holding the same value: (sheet, cell)
+    parts: tuple[tuple[str, str, str], ...] = ()  # the identity's cells: (what, sheet, cell)
+
+    def suggestion(self, document_id: str, file_name: str | None, at: str) -> dict[str, object]:
+        """As stored and shown: the trace's ``Suggestion`` shape plus where else it is printed."""
+
+        source: dict[str, object] = {"kind": "workbook_cell", "document_id": document_id, "sheet": self.sheet,
+                                     "cell": self.cell, "quote": self.quote}
+        if file_name:
+            source["file_name"] = file_name
+        out: dict[str, object] = {"origin": self.origin, "value": self.value, "unit": self.unit,
+                                  "reason": self.reason, "quote": self.quote, "source": source, "suggested_at": at}
+        if self.also_in:
+            out["also_in"] = [{"sheet": s, "cell": c} for s, c in self.also_in]
+        if self.parts:
+            out["parts"] = [{"what": w, "sheet": s, "cell": c} for w, s, c in self.parts]
+        return out
+
+
+@dataclass
+class LineLocated:
+    found: dict[str, Found] = field(default_factory=dict)
+    ambiguous: dict[str, list[tuple[str, str]]] = field(default_factory=dict)  # value id -> cells that all fit
+
+
+@dataclass
+class Located:
+    """What a locator run found: per line key, and engagement-wide."""
+
+    lines: dict[str, LineLocated] = field(default_factory=dict)
+    engagement: LineLocated = field(default_factory=LineLocated)
+    ai: str = "off"  # off | not_needed | used | limit_reached | failed
+    read_in_part: bool = False
+    dropped: dict[str, int] = field(default_factory=dict)  # AI answers dropped by the cell check, by reason
+
+    def line(self, key: str) -> LineLocated:
+        return self.lines.setdefault(key, LineLocated())

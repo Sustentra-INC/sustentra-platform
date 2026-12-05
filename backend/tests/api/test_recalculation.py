@@ -42,7 +42,7 @@ def wired(monkeypatch: pytest.MonkeyPatch) -> FakeStore:
 
     monkeypatch.setattr(recalculation_api.workpaper_item_service, "list_items", no_decisions)
 
-    async def no_line_decisions(db, engagement_id, line_key=None):  # noqa: ANN001, ANN202
+    async def no_line_decisions(db, engagement_id, line_key=None, *, company=False):  # noqa: ANN001, ANN202
         return []
 
     monkeypatch.setattr(recalculation_api.calc_line_review, "current", no_line_decisions)

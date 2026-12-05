@@ -11,6 +11,7 @@ from .services import auto_read
 from .api import (
     assistant,
     calculation_line_review,
+    company_column,
     consolidation_mapping,
     quality_findings,
     client_contacts,
@@ -68,6 +69,7 @@ S1_ROUTERS = (
     review_bulk.router,
     recalculation.router,
     calculation_line_review.router,
+    company_column.router,  # BE-11c/BE-11m: the company column of the stationary panel
     consolidation_mapping.router,
     quality_findings.router,  # BE-15c: resolve a possible duplicate or overlap
     engagement_comments.router,
