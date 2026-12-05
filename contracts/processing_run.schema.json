@@ -125,6 +125,10 @@
         "null"
       ]
     },
+    "not_evidence": {
+      "description": "True when the read halted because the pipeline recognised the document as not evidence (a note from a person, a contract, an index or cover sheet, a water or sewer bill). halt_code is still unsupported_document. Always present: false otherwise.",
+      "type": "boolean"
+    },
     "chunks": {
       "description": "Only for a PDF read in page chunks (waiting_on_chunks, then until the run ends): how many chunks there are, how many are done or failed, and the page ranges of the failed ones (a failed chunk leaves its pages unread).",
       "type": "object",

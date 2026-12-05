@@ -1,5 +1,13 @@
 # Changelog
 
+## Not-evidence documents are set aside; the water bill is not a fuel record (4 Dec 2026)
+
+No route is new, no migration. Additive, with one placement change.
+
+- **`not_evidence` (boolean, always present)** next to `halted` / `halt_code` / `halt_reason` on the documents list, the processing runs, the Evidence tree rows and `GET /documents/{id}`. `true` only when the pipeline recognised the document as not evidence: a note from a person, a contract, an index or cover sheet, or (new) a water or sewer bill. `halt_code` stays `unsupported_document` and `halt_reason` keeps its sentence, so the screen needs no change; `processing_status` is untouched. `contracts/processing_run.schema.json` gains the property.
+- **Placement.** A not-evidence document (no type, no values) now sits in the Evidence tree's *Unassigned supporting evidence* (`blocks.supporting.unassigned`, `placement_from: "supporting:unassigned"`, `flags: ["not_evidence"]`) instead of *Unassigned documents*, which is where documents that wait for a type stay. Before: the evidence-pack index sat in `blocks.unassigned`. A reviewer's own move still wins.
+- **Fixed: a water bill was "Stationary fuel consumption record".** `SC-09` (a fictional municipal water bill) shares a gas bill's labels (account, meter, usage, billing period), so the classifier typed it fuel at 1.0 and the extractor then halted it. A document that names water, sewer or wastewater service and no combusted fuel, electricity, steam, hot or chilled water is now a water bill: no type, no values, `not_evidence: true`, so `detected_type` is `null`. Over the 160 fixture documents of `parser_reliability_test_set`, `s1-test-suite`, `frontend/public` and the demo upload folder, only `SC-09_water_bill_unsupported.pdf` changes (type CT-S1-FUELQTY to none, still halted with 0 values). No number moves.
+
 ## BE-11g: Step 2 unit conversion is a per-line choice (Claire's seven, exactly)
 
 No route is new, no migration, and **no number changes**: with no decision every figure is what it was (a conversion's only valid option is the one the engine already applies). Additive on the stationary trace (`contracts/calculation_trace.schema.json`).

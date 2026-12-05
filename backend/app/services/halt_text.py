@@ -15,6 +15,12 @@ import logging
 import re
 from typing import Any
 
+from backend.app.services.document_shape import (
+    CONTRACT_MESSAGE,
+    INDEX_MESSAGE,
+    NOT_EVIDENCE_MESSAGE,
+    WATER_BILL_MESSAGE,
+)
 from backend.app.services.pdf_scan_pages import SCAN_LIMIT_SENTENCE, SCAN_UNCHECKED_SENTENCE
 
 # A halt code to the sentence for it. ``document_too_long`` is not here: its own sentence is
@@ -30,6 +36,10 @@ PLAIN_HALT: dict[str, str] = {
     "no_extraction_targets": "No values could be read from this document type yet.",
 }
 NO_TARGETS = "no_extraction_targets"
+# The pipeline's own messages for a document it recognised as not evidence (a note, a contract, an index or cover sheet,
+# a water bill): the code stays ``unsupported_document`` and so does its sentence (the screen words it by code);
+# ``document_halt`` adds ``not_evidence: true`` so the Evidence page can set the document aside.
+NOT_EVIDENCE_MESSAGES = frozenset({NOT_EVIDENCE_MESSAGE, CONTRACT_MESSAGE, INDEX_MESSAGE, WATER_BILL_MESSAGE})
 
 # Halts whose server sentence is already plain (no ids, scores or parser output).
 _OWN_SENTENCE = frozenset({"document_too_long"})
@@ -169,7 +179,7 @@ def plain_pipeline_result(result: dict[str, Any]) -> dict[str, Any]:
 # finished its pass. ``document_halt`` says so for the documents list, the processing runs and the Evidence
 # tree, in the words ``document_batches`` already uses (``halt_code`` and the plain sentence ``halt_reason``).
 
-NOT_HALTED: dict[str, Any] = {"halted": False, "halt_code": None, "halt_reason": None}
+NOT_HALTED: dict[str, Any] = {"halted": False, "halt_code": None, "halt_reason": None, "not_evidence": False}
 
 
 def document_halt(pipeline_run: dict[str, Any] | None, processing_status: str | None = None) -> dict[str, Any]:
@@ -184,11 +194,14 @@ def document_halt(pipeline_run: dict[str, Any] | None, processing_status: str | 
     if halt and isinstance(halt, dict):
         plain = plain_halt_reason(halt)
         if plain and plain["code"]:
-            return {"halted": True, "halt_code": plain["code"], "halt_reason": plain["message"]}
+            if plain["code"] == "unsupported_document" and str(halt.get("message") or "") in NOT_EVIDENCE_MESSAGES:
+                return {"halted": True, "halt_code": plain["code"], "halt_reason": plain["message"],
+                        "not_evidence": True}
+            return {"halted": True, "halt_code": plain["code"], "halt_reason": plain["message"], "not_evidence": False}
     warnings = pipeline_run.get("warnings")
     if (pipeline_run.get("status") == "partial" and pipeline_run.get("canonical_type_id")
             and isinstance(warnings, list) and any(str(w).startswith("No extraction targets") for w in warnings)):
-        return {"halted": True, "halt_code": NO_TARGETS, "halt_reason": PLAIN_HALT[NO_TARGETS]}
+        return {"halted": True, "halt_code": NO_TARGETS, "halt_reason": PLAIN_HALT[NO_TARGETS], "not_evidence": False}
     return dict(NOT_HALTED)
 
 
