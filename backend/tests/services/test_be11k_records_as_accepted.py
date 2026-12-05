@@ -82,8 +82,9 @@ def test_a_counted_outside_bill_is_an_open_item_that_never_blocks_and_never_read
     assert "left out" not in item["message"] and "counted" in item["message"]
     assert result["needs_input"] == [] and result["awaiting_review"] == [] and result["excluded"] == []
     (finding,) = [f for f in result["quality_checks"] if f["check"] == "Q-005"]
-    assert finding["trigger"] == "outside_period_counted" and finding["severity"] == "warning"
-    assert finding["detail"] == {"days_inside": 0, "days_total": 29, "counted": "in_full"}
+    assert finding["trigger"] == "outside_period" and finding["severity"] == "warning"
+    assert finding["detail"] == {"days_inside": 0, "days_total": 29, "counted": "in_full", "records_outside": 1,
+                                 "first_date": "2024-02-01", "last_date": "2024-02-29"}
     assert result["calculation_lines"] and _run(_store(("NOW", _gas_record(1000)))).get("outside_period_items") == []
 
 
@@ -500,7 +501,7 @@ def test_a_counted_delivery_dated_outside_the_period_is_in_every_place_a_bill_wo
     assert line["results"]["mass_t"]["CO2"] == pytest.approx(1200 * CO2_T_PER_MMBTU, rel=1e-12)
     assert [i["document_id"] for i in result["outside_period_items"]] == ["DEL"]
     (finding,) = [f for f in result["quality_checks"] if f["check"] == "Q-005"]
-    assert finding["trigger"] == "outside_period_counted" and finding["records"] == ["DEL.pdf"]
+    assert finding["trigger"] == "outside_period" and finding["records"] == ["DEL.pdf"]
     assert "It is counted in full because it was accepted." in finding["message"]
     names = [r[0] for r in _warning_rows(result)]
     assert "Record is outside the reporting period (counted)" in names and "Bill is outside the reporting period (counted)" not in names
