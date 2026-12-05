@@ -13,6 +13,11 @@ Per key row (a calculation line and one value, or an engagement-wide value), one
     wrong       found, but in another cell, or found where the key says "Not in workbook"
     missed      not found, where the key names a cell
 
+and, beside those: ``wrong unit`` (found in the right cell, but with a unit other than the one the key or the
+workbook states: a share read as 60 for 60 %, an HHV in another per-unit, a mass not in metric tons), ``spurious``
+(a value found for an id the key has no row for: a value type the key does not list, or a line it does not cover) and
+the key rows skipped (a value name or line the script cannot map), so nothing is silently left out of the count.
+
     python backend/scripts/company_column_score.py --key "~/Downloads/<answer key>.xlsx"          # rules only
     python backend/scripts/company_column_score.py --key ... --ai --max-usd 2                      # with the AI
 
@@ -114,19 +119,56 @@ class KeyRow:
     absent: bool
     cells: list[tuple[str, str]]
     others: list[tuple[str, str]]
+    expected: str = ""  # the key's expected value as printed ("0.1 MMBtu per therm", "60%")
 
 
 @dataclass
 class Score:
     counts: dict[str, dict[str, int]] = field(default_factory=lambda: defaultdict(lambda: dict.fromkeys(OUTCOMES, 0)))
     absent_ok: dict[str, int] = field(default_factory=lambda: defaultdict(int))
+    wrong_unit: dict[str, int] = field(default_factory=lambda: defaultdict(int))
+    spurious: dict[str, int] = field(default_factory=lambda: defaultdict(int))
+    skipped: int = 0
     notes: list[str] = field(default_factory=list)
+
+
+# The unit Claire's key gives each value (her workbooks print masses and CO2e in metric tons); None: not stated.
+KEY_UNITS = {"mass": "t", "mtco2e per gas": "t CO2e", "line total": "t CO2e", "category total": "t CO2e",
+             "category total by gas": "t", "scope 1 total": "t CO2e"}
+_PER = re.compile(r"\b(mmbtu|btu)\s+per\s+([a-z]+)", re.I)
+_UNIT_NAMES = {"gallon": "gal", "gallons": "gal", "therms": "therm"}
+
+
+def expected_unit(row: KeyRow) -> str | None:
+    if row.name in KEY_UNITS:
+        return KEY_UNITS[row.name]
+    found = _PER.search(row.expected)
+    if found:
+        top = "MMBtu" if found.group(1).lower() == "mmbtu" else "Btu"
+        return f"{top}/{_UNIT_NAMES.get(found.group(2).lower(), found.group(2).lower())}"
+    return None
+
+
+def unit_ok(row: KeyRow, found: Found) -> bool | None:
+    """True / False when the key says enough to tell; None when it does not (or we gave no unit: never wrong)."""
+
+    if row.name == "consolidated share":
+        pct = re.search(r"([\d.]+)\s*%", row.expected)
+        if not pct or not isinstance(found.value, float):
+            return None
+        shown = found.value * 100 if found.unit == "fraction" else found.value if found.unit == "%" else None
+        return shown is not None and abs(shown - float(pct.group(1))) < 1e-9
+    want = expected_unit(row)
+    if want is None or found.unit is None:
+        return None
+    return found.unit.replace(" ", "").lower() == want.replace(" ", "").lower()
 
 
 def read_key(path: Path, sheet_name: str, lines: list[rules.LineRef], sheets: list[str]) -> list[KeyRow]:
     from openpyxl import load_workbook
 
     book = load_workbook(path, read_only=True, data_only=True)
+    skipped = 0
     try:
         sheet = book[sheet_name]
         rows = [[c for c in row] for row in sheet.iter_rows(min_row=5, values_only=True)]
@@ -139,17 +181,23 @@ def read_key(path: Path, sheet_name: str, lines: list[rules.LineRef], sheets: li
         name = str(value_name).strip().lower()
         template = VALUES.get(name)
         if template is None:
+            skipped += 1
             continue
         gases = [GAS_OF.get(str(gas or "").strip().lower(), "")] if gas else ["CO2", "CH4", "N2O"]
         line = line_key_of(str(line_name), lines)
         if line is None:
+            skipped += 1
             continue
         absent = str(expected or "").strip().lower() == NOT_IN_WORKBOOK
         for g in gases if "{gas}" in template else [""]:
             value_id = template.format(gas=g)
             out.append(KeyRow(line, name, value_id, absent, key_cells(str(key_sheet or ""), str(cell or "")),
-                              note_cells(str(key_sheet or ""), str(note or ""), sheets)))
+                              note_cells(str(key_sheet or ""), str(note or ""), sheets), str(expected or "")))
+    SKIPPED[sheet_name] = skipped
     return out
+
+
+SKIPPED: dict[str, int] = {}  # key rows the script could not map, per key sheet
 
 
 def line_key_of(name: str, lines: list[rules.LineRef]) -> str | None:
@@ -199,8 +247,17 @@ def short(cells: list[tuple[str, str]]) -> str:
     return text + (f" (+{len(cells) - 4})" if len(cells) > 4 else "")
 
 
-def score(rows: list[KeyRow], located: Located) -> Score:
-    out = Score()
+def _found_for(row: KeyRow, located: Located) -> list[Found]:
+    part = located.engagement if row.line == ENGAGEMENT_KEY else located.line(row.line)
+    if row.value_id.endswith(".*"):
+        return [f for k, f in part.found.items() if k.startswith(row.value_id[:-1])]
+    single = part.found.get(row.value_id)
+    return [single] if single is not None else []
+
+
+def score(rows: list[KeyRow], located: Located, skipped: int = 0) -> Score:
+    out = Score(skipped=skipped)
+    keyed: set[tuple[str, str]] = set()
     for row in rows:
         outcome, why = judge(row, located)
         out.counts[row.name][outcome] += 1
@@ -208,6 +265,19 @@ def score(rows: list[KeyRow], located: Located) -> Score:
             out.absent_ok[row.name] += 1
         if why:
             out.notes.append(f"{outcome:10} {row.name:22} {row.value_id:26} {row.line}: {why}")
+        for found in _found_for(row, located) if outcome in (CORRECT, OTHER) else []:
+            if unit_ok(row, found) is False:
+                out.wrong_unit[row.name] += 1
+                out.notes.append(f"wrong unit {row.name:22} {found.value_id:26} {row.line}: ours {found.unit!r} "
+                                 f"key {expected_unit(row) or row.expected!r}")
+        prefix = row.value_id[:-1] if row.value_id.endswith(".*") else None
+        keyed |= {(row.line, k) for k in (located.engagement if row.line == ENGAGEMENT_KEY else located.line(row.line))
+                  .found if k == row.value_id or (prefix and k.startswith(prefix))}
+        keyed.add((row.line, row.value_id))
+    for line, part in [(ENGAGEMENT_KEY, located.engagement), *located.lines.items()]:
+        for value_id in part.found:
+            if (line, value_id) not in keyed:
+                out.spurious[value_id.split(".", 1)[0] if not value_id.startswith("category") else value_id] += 1
     return out
 
 
@@ -229,6 +299,11 @@ def print_score(title: str, result: Score, located: Located) -> None:
     found = total[CORRECT] - absent + total[OTHER] + total[WRONG]
     print(f"{'TOTAL':24} {rows:>4} {found:>5} {total[CORRECT]:>7} {total[OTHER]:>5} {total[WRONG]:>5} "
           f"{total[MISSED]:>6}  ({absent} not in workbook)")
+    print(f"wrong unit: {sum(result.wrong_unit.values())}"
+          + (f" ({dict(result.wrong_unit)})" if result.wrong_unit else "")
+          + f"; spurious (found, no key row): {sum(result.spurious.values())}"
+          + (f" ({dict(sorted(result.spurious.items()))})" if result.spurious else "")
+          + f"; key rows skipped: {result.skipped}")
     for note in result.notes:
         print("   " + note)
     if located.dropped:
@@ -288,7 +363,7 @@ def main(argv: list[str] | None = None) -> int:
         located = locator.locate(grid, lines, ai=ai, org_id=str(uuid.uuid4()) if ai else None,
                                  document_id=f"score-{sheet_name}")
         rows = read_key(key, sheet_name, lines, grid.sheets)
-        print_score(f"{sheet_name}: {workbook.name}", score(rows, located), located)
+        print_score(f"{sheet_name}: {workbook.name}", score(rows, located, SKIPPED.get(sheet_name, 0)), located)
     if ledger is not None:
         print(f"\nAI spend this run: ${ledger.spent / 1_000_000:.4f}")
     return 0

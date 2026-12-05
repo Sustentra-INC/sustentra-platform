@@ -77,3 +77,20 @@ def test_an_answer_key_inside_the_repository_is_refused(tmp_path: Path) -> None:
     outside = tmp_path / "key.xlsx"
     outside.write_bytes(b"x")
     assert score_run.refuse_inside_repo(outside) == outside.resolve()
+
+
+def test_wrong_units_and_spurious_values_are_counted() -> None:
+    share = score_run.KeyRow(LINE, "consolidated share", "share", False, [("Calc", "M29")], [], "60%")
+    mass = score_run.KeyRow(LINE, "mass", "mass.CO2", False, [("Calc", "I25")], [], "178.278")
+    hhv = score_run.KeyRow(LINE, "heat content (hhv)", "hhv.*", False, [("Calc", "I8")], [], "0.1374 MMBtu per gal")
+    found = located(
+        Found("share", 0.6, "%", "Calc", "M29", "0.6", "rules", "t"),  # 0.6 % is not 60 %
+        Found("mass.CO2", 178.278, "kg", "Calc", "I25", "178.278", "rules", "t"),
+        Found("hhv.1", 0.1374, "MMBtu/gal", "Calc", "I8", "0.1374", "rules", "t"),
+        Found("sum_co2e", 1.0, "t CO2e", "Calc", "L25", "1", "rules", "t"))
+    result = score_run.score([share, mass, hhv], found, skipped=2)
+    assert result.counts["consolidated share"]["correct"] == 1  # the right cell
+    assert dict(result.wrong_unit) == {"consolidated share": 1, "mass": 1}
+    assert dict(result.spurious) == {"sum_co2e": 1} and result.skipped == 2
+    fraction = located(Found("share", 0.6, "fraction", "Calc", "M29", "0.6", "rules", "t"))
+    assert score_run.score([share], fraction).wrong_unit == {}
