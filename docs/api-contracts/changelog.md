@@ -1,5 +1,14 @@
 # Changelog
 
+## A long document between AI read passes says `reading`, not `queued` (4 Dec 2026)
+
+No route is new, no migration, no new field and no new enum value. Between reader passes a long document's processing run is queued again (RD-1, `ai_read`), so `read_outcome` (4 Dec 2026, below) said `queued` for a document partway through being read.
+
+- **Now.** Runs between passes show `reading`: a `queued` run that is not halted and whose saved AI read progress says `ai_read.state: "reading"` (processing runs, list and single). Documents show `reading` when the document itself is `queued` while its reads are mid-way (a retry later, a released run, an expired lease): `GET /documents/{id}`, the documents list and the Evidence tree rows. A document between passes is normally already `in_progress`, so it already said `reading`. `status` and `processing_status` are unchanged.
+- **Unchanged.** A fresh queued run with no progress, or progress that is `complete` or `stopped`, is still `queued`. `completed`, `failed`, `in_progress`, `waiting_on_chunks` and every halted read say exactly what they said.
+- **Frontend.** Show "Reading, 12 of 40 parts" from `ai_read` whenever `read_outcome` is `reading`.
+- **Before -> after.** `queued` -> `reading`, only for the case above. No total moves.
+
 ## A unit line of the document reaches only its own table (4 Dec 2026)
 
 No route is new, no migration. **Three new validation flags on `activity_quantity` / `activity_unit`: `unit_from_document_line`, `document_unit_not_fit`, `header_unit_not_fit`. None is informational, so bulk accept skips them. Units moved only where they were wrong (listed below); no total of an existing fixture moves.**

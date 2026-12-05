@@ -234,6 +234,25 @@ def test_a_row_says_when_its_read_halted_and_a_normal_one_does_not(act_as, wired
         "read", "halted", "halted", "halted"]
 
 
+def test_a_row_queued_between_ai_read_passes_says_reading(act_as, wired: FakeStore) -> None:
+    from backend.app.repositories.ai_read_repository import InMemoryAiReadRepository
+
+    wired.add_document("FRESH", "CT-S1-FUELQTY", [], org_id=str(ORG_A))
+    for document in wired.documents:
+        document["processing_status"] = "queued" if document["document_id"] in ("G1", "FRESH") else "completed"
+    store = InMemoryAiReadRepository()
+    state = store.open(org_id=str(ORG_A), engagement_id="ENG-1", run_id="RUN-1", document_id="G1", feature="extraction",
+                       digest="d", parts_total=40, header=None)
+    assert store.claim_part(state, 1, "w", 60) and store.commit_part(state, 1, "w", {"found": [], "dropped": {}}, 4_000)
+    wired.progress_store = store  # type: ignore[attr-defined]
+    act_as("org_member", ORG_A)
+    with TestClient(app) as client:
+        rows = {r["document_id"]: r for r in _rows(client.get("/v1/engagements/ENG-1/evidence-tree").json())}
+    assert rows["G1"]["read_outcome"] == "reading" and rows["G1"]["halted"] is False
+    assert rows["G1"]["processing_status"] == "queued"
+    assert rows["FRESH"]["read_outcome"] == "queued"
+
+
 def test_a_halted_re_read_keeps_the_earlier_values_and_says_so(act_as, wired: FakeStore) -> None:
     wired.results["G1"][0]["pipeline_run_id"] = "PR-OLD"
     wired.documents[0]["processing_status"] = "completed"
