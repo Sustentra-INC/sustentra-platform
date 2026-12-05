@@ -76,6 +76,8 @@ the target's `normalization.target_unit`, the candidate is flagged
 - `unit_from_document_line` — the unit is a line of the sheet or page ("Unit | therms", "Units: gal"), not the table's own (header or cell). Not informational: bulk accept skips it;
 - `document_unit_not_fit` — that line's unit cannot be this fuel's (gas takes energy or gas-volume units, other fuels liquid-volume or mass), so no unit is taken (`unit_missing` too). Not informational;
 - `header_unit_not_fit` — the table's own unit cannot be this fuel's (natural gas under `Quantity (gal)`): kept as printed, a person checks. Not informational;
+- `estimated_quantity` — the quantity's column header says estimate or estimated (`Estimated gallons`), on a table of any width: read as printed, a person confirms. Not informational;
+- `planned_quantity` — on a table of three or more columns, the quantity's column header says budget, ordered, planned or forecast: read as printed, a person confirms it is actual use. Not informational (two-column tables with such a header are not read at all);
 - `unsupported_extraction_method` — only unsupported methods were configured.
 
 ## Confidence scoring

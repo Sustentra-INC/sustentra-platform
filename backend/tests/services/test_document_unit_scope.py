@@ -565,3 +565,40 @@ def test_a_two_column_estimated_quantity_is_read_and_flagged(targets: list[dict]
     # the same header without the word carries no such flag
     assert "estimated_quantity" not in _read([["Fuel", "Gallons used"], ["Diesel", 100]], targets)[0][2]
     assert "estimated_quantity" not in _read([["Fuel", "Best gallons"], ["Diesel", 100]], targets)[0][2]  # "best" is no est
+
+
+# --- C4: estimated / planned quantity headers on tables of three or more columns ---------------------------------------
+
+@pytest.mark.parametrize("header", ["Estimated gallons", "Gallons (estimated)", "Est. gallons"])
+def test_a_wide_table_estimated_quantity_is_read_and_flagged(targets: list[dict], header: str) -> None:
+    found = _read([["Site", "Fuel", header, "Period"], ["North", "Diesel", 100, "2025-01"]], targets)
+    assert found[0][:2] == (100, "gal")  # the number and unit as printed, nothing converted
+    assert "estimated_quantity" in found[0][2]
+    assert "planned_quantity" not in found[0][2]
+
+
+@pytest.mark.parametrize("header", ["Budgeted gallons", "Gallons ordered", "Planned quantity (gal)", "Forecast gal",
+                                    "Gallons budget"])
+def test_a_wide_table_planned_quantity_is_read_and_flagged_not_informational(targets: list[dict], header: str) -> None:
+    found = _read([["Site", "Fuel", header], ["North", "Diesel", 100]], targets)
+    assert found[0][:2] == (100, "gal")  # read as before: no number moves
+    assert "planned_quantity" in found[0][2]
+    assert "estimated_quantity" not in found[0][2]
+    assert "planned_quantity" not in INFORMATIONAL_FLAGS  # bulk accept leaves it to a person
+
+
+def test_a_wide_table_with_a_used_column_beside_a_budget_column_reads_the_used_one_unflagged(targets: list[dict]) -> None:
+    found = _read([["Site", "Fuel", "Gallons used", "Budgeted gallons"], ["North", "Diesel", 100, 150]], targets)
+    assert len(found) == 1 and found[0][:2] == (100, "gal")
+    assert "planned_quantity" not in found[0][2] and "estimated_quantity" not in found[0][2]
+
+
+def test_wide_table_headers_without_the_words_carry_no_such_flag(targets: list[dict]) -> None:
+    for header in ("Gallons used", "Best gallons", "Gallons"):
+        flags = _read([["Site", "Fuel", header], ["North", "Diesel", 100]], targets)[0][2]
+        assert "estimated_quantity" not in flags and "planned_quantity" not in flags
+
+
+def test_two_column_behaviour_is_unchanged(targets: list[dict]) -> None:
+    assert "estimated_quantity" in _read([["Fuel", "Estimated gallons"], ["Diesel", 100]], targets)[0][2]
+    assert _values(_book(("S", [["Fuel", "Budgeted gallons"], ["Diesel", 100]])), targets) == []  # still refused, not read
