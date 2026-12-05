@@ -1,0 +1,68 @@
+# AI-T1: Sustentra's AI vs the rule extractors
+
+`backend/scripts/ai_t1_run.py` runs Aman's test 1. Every keyed document is read twice, in process (no server,
+no database):
+
+- by the rule extractors (the production pipeline with AI off and Textract off);
+- by the production whole-document AI read in parts (`AiExtraction.assist(independent=True)`: the same parts,
+  overlap, prompts, model, multi-record fill and spend guard as production). The AI is asked for every field and is
+  shown no extractor value. The document type and, on a multi-record file, the records still come from the extractor.
+
+Both readings are scored against the answer keys by the accuracy harness's scorer (`backend/tools/accuracy`), so key
+parsing, field mapping, normalisation and tolerances are the same for both.
+
+## Run it
+
+Dry run (rules only: no key, no network, no cost):
+
+    .venv/bin/python backend/scripts/ai_t1_run.py --dry-run \
+      --set STG ~/Downloads/STG_GHG_Test_Set ~/Downloads/STG_answer_key.csv \
+      --set NPL ~/Downloads/NPL_Test_Documents ~/Downloads/NPL_Answer_Key.csv \
+      --set LHF ~/Downloads/LHF_Demo_Set_v2 ~/Downloads/LHF_Answer_Key.csv
+
+Real AI run: the same command without `--dry-run`, with a budget (`--max-usd`, default 15). If `ANTHROPIC_API_KEY`
+is not set, the script asks for it at a hidden prompt (`getpass`). The key stays in that process only: it is never
+written, logged or echoed. Never put the key on a command line.
+
+Options:
+
+| option | what it does |
+|---|---|
+| `--set NAME DOCS_DIR KEY_CSV` | a test set (repeatable). Documents and keys are read in place and never copied |
+| `--out DIR` | results folder (default `~/.cache/sustentra-ai-t1/<timestamp>`). Must be outside the repo |
+| `--dry-run` | rule extractors only |
+| `--max-usd N` | the AI stops before the run's cost could pass N. Production's spend guard is set to N less one worst-case call (a full part in, the largest reply out, times 1.5), and a wrapper refuses any call that could still cross N. A document the budget stops is listed as "Read in part" |
+| `--save-replies DIR` | also save the AI's replies, so the run can be scored again for free. Replies quote document text, so keep DIR private and outside the repo |
+| `--replay DIR` | answer from saved replies: no key, no network, no cost |
+
+The provider is Anthropic and the model is the configured default (`AI_MODEL`, `claude-sonnet-5-5`). AI suggestions
+are switched on for this process only. The short inline deadline is lifted so a whole document is read.
+
+## Output
+
+- `summary.md`: tables per set, per document type, per field family and per document, plus cost (tokens and USD from
+  the adapter's own cost accounting), Read-in-part documents, unmapped key labels and unmapped AI fields.
+- `fields.csv`: one row per key cell with set, document, type, family, label, expected value, the rules' value and
+  status, the AI's value and status, and the bucket. Values are cut to 60 characters; no document text is written.
+- `documents.csv`: the same counts and the cost per document.
+
+Buckets per key cell:
+
+| bucket | meaning |
+|---|---|
+| agree | both gave a value and it is the same (both right, or the same wrong value) |
+| disagree | both gave a value and they differ |
+| ai_only / rule_only | only that reader gave a value (the tables also show how many were right) |
+| both_missed | neither gave a value |
+| not_targeted / unmapped / unscored | not a scored cell: no extractor field, a key label with no mapping, or not a reading |
+
+agree % = agree / (agree + disagree). Precision = match / (match + wrong); recall = match / (match + wrong + missed).
+Document recognition and non-evidence rejection come from the extractor in both readings, so they count for the rules
+and are not compared.
+
+## Known limits
+
+- Textract (OCR) is off, as in the accuracy harness. A scan or photo halts with `ocr_required` and neither reader sees
+  its text, so its cells count as misses for both.
+- On a multi-record file the AI fills the extractor's records and cannot make a new one. Production does not ask the
+  AI for a record's placement fields (facility, address, dates).

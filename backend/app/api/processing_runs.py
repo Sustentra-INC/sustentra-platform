@@ -34,7 +34,7 @@ from backend.app.repositories.processing_run_repository import ProcessingRun
 from backend.app.services import document_audit
 from backend.app.services.document_processing_service import RunConflict, RunParams
 from backend.app.services.ai_read_progress import summary as ai_read_summary
-from backend.app.services.halt_text import is_halt_code, plain_halt
+from backend.app.services.halt_text import NOT_HALTED, document_halt, is_halt_code, plain_halt, with_read_outcome
 
 logger = logging.getLogger("sustentra.processing_runs")
 
@@ -52,10 +52,11 @@ def _iso(value: datetime | None) -> str | None:
 
 
 def run_view(run: ProcessingRun, chunks: ChunkSummary | None = None,
-             ai_read: dict[str, Any] | None = None) -> dict[str, Any]:
+             ai_read: dict[str, Any] | None = None, pipeline_run: dict[str, Any] | None = None) -> dict[str, Any]:
     """A run as the API returns it (ProcessingRun in contracts/processing_run.schema.json).
     ``chunks``: the run's page chunks, when it was read in chunks. ``ai_read``: the progress of Sustentra's AI reading
-    a long document (``ai_read_progress.summary``), when its reads kept any."""
+    a long document (``ai_read_progress.summary``), when its reads kept any. ``pipeline_run``: the run's pipeline run,
+    which says whether the read halted (``halted``, ``halt_code``, ``halt_reason``; not halted when absent)."""
 
     view: dict[str, Any] = {
         "run_id": run.run_id,
@@ -76,6 +77,9 @@ def run_view(run: ProcessingRun, chunks: ChunkSummary | None = None,
         # A halt's raw sentence (type ids, scores, parser output) stays in the stored run; the
         # API says the plain sentence for its code. Other failures already say a plain sentence.
         "error": plain_halt(run.error_code, run.error) if is_halt_code(run.error_code) else run.error,
+        # A read that stopped with nothing to review still ends ``completed``: these say why (additive)
+        **with_read_outcome(document_halt(pipeline_run) if run.status in ("completed", "failed") else NOT_HALTED,
+                            run.status, run.error_code),
     }
     if chunks is not None:
         view["chunks"] = {"total": chunks.total, "completed": chunks.completed, "failed": chunks.failed,
@@ -90,7 +94,24 @@ def run_views(runs: list[ProcessingRun]) -> list[dict[str, Any]]:
 
     summaries = documents_api.current_chunk_repository().summaries([run.run_id for run in runs])
     reads = _ai_reads([run.run_id for run in runs])
-    return [run_view(run, summaries.get(run.run_id), reads.get(run.run_id)) for run in runs]
+    pipeline_runs = _pipeline_runs(runs)
+    return [run_view(run, summaries.get(run.run_id), reads.get(run.run_id), pipeline_runs.get(str(run.pipeline_run_id)))
+            for run in runs]
+
+
+def _pipeline_runs(runs: list[ProcessingRun]) -> dict[str, dict[str, Any]]:
+    """The pipeline runs of the finished runs, by pipeline run id: one read per engagement for a list, the run itself
+    for one. Never raises: a run whose pipeline run cannot be read shows as not halted."""
+
+    done = [r for r in runs if r.pipeline_run_id and r.status in ("completed", "failed")]
+    if not done:
+        return {}
+    service = documents_api.current_pipeline_service()
+    try:
+        return service.get_pipeline_runs([str(r.pipeline_run_id) for r in done])
+    except Exception as exc:
+        logger.warning("pipeline_runs_unavailable", extra={"error_type": type(exc).__name__})
+        return {}
 
 
 def _ai_reads(run_ids: list[str]) -> dict[str, dict[str, Any]]:
@@ -145,7 +166,7 @@ def start_processing_run(
         # Inline: read it now. A run left queued (e.g. by a switch back from queued) is read too.
         finished, outcome = service.run_inline(run)
         if outcome is not None:
-            return run_view(finished)
+            return run_view(finished, pipeline_run=((outcome.result or {}).get("pipeline_run")))
         run = finished
     response.status_code = 202
     return run_view(run) if created else run_views([run])[0]

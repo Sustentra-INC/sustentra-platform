@@ -15,7 +15,10 @@ the documents and says what to look at. The numbers are unchanged by it.
   days (``overlap_same_source_different_document_id`` / ``overlapping_period``).
 - Q-005 Bills across or outside the reporting period (BE-11k: counted in full as accepted, never split by days
   or left out; the user decides): a bill running across the period's start or end
-  (``cross_year_counted_in_full``), and a bill wholly outside it (``outside_period_counted``).
+  (``cross_year_counted_in_full``), and a bill wholly outside it (``outside_period``; ``detail.counted`` says what the
+  totals do with it). A dated record (delivery, fuel-card transaction, service event) outside the period gets the
+  same ``outside_period``. One finding per document and counted state, however many bills or records of it lie
+  outside, with their count and date range. (Before 4 Dec 2026 the id was ``outside_period_counted``.)
 - Q-003 Revised bill: a bill that says it replaces an earlier one (its reference is on the record),
   while that earlier bill is also in the evidence (``revised_bill_replaces_earlier``). The finding
   suggests marking the earlier bill as superseded; the reviewer decides, nothing is marked here.
@@ -77,6 +80,12 @@ class EvidenceRecord:
     total_check: str | None = None  # a statement of account whose total differs from its invoices' (kept, flagged)
     record_key: str = ""  # "<document id>:<record index>", as the Evidence schedule keys the record; "" = by label
     rejected: bool = False  # the reviewer rejected this record's quantity: it counts nowhere
+    date_missing: bool = False  # ``ReviewedRecord.date_missing``: no accepted service period (the one definition)
+    meter_kind: str | None = None  # "meter": ``meter`` was read from a meter column; "other": an invoice, ticket or tank id
+    # What the totals do with this record: "in_full" (it contributed to one), "not_counted" (accepted, but not on a
+    # line / held / its line has no figure: ``not_counted_reason``), "not_accepted", "rejected", "needs_evidence".
+    count_state: str = "in_full"
+    not_counted_reason: str | None = None  # "off_line" | "held" | "no_figure" | "other"
 
 
 def _key(record: EvidenceRecord) -> str:
@@ -197,7 +206,7 @@ def _repeat_in_file(first: EvidenceRecord, other: EvidenceRecord) -> bool:
     if not first.account or not same_number(first.account, other.account):
         return False
     if first.meter and other.meter:
-        return first.meter == other.meter
+        return same_number(first.meter, other.meter) or first.meter.strip().lower() == other.meter.strip().lower()
     return first.page is not None and other.page is not None and first.page != other.page
 
 
@@ -356,6 +365,24 @@ def _later_candidates(spans: list[tuple[EvidenceRecord, tuple[date, date]]]
         yield i, entry, [spans[j] for j in sorted(k for k in order[low:high] if k > i)]
 
 
+def _twice(a: EvidenceRecord, b: EvidenceRecord, counted: str) -> str:
+    """``counted`` as is when both records are counted; otherwise what would happen once they are."""
+
+    if a.count_state == "in_full" and b.count_state == "in_full":
+        return counted
+    return ("would be counted twice once both are counted" if counted.startswith("are")
+            else "may be counted twice once both are counted")
+
+
+def _different_meters(a: EvidenceRecord, b: EvidenceRecord) -> bool:
+    """Both ids were read from a meter column and name different meters (compared like account numbers: ``PR-A1173``
+    and ``PRA1173`` are one meter): separate usage on one bill, never a repeat. An invoice, ticket or tank id, or a
+    line with no id, does not tell two lines apart this way, so those are still flagged."""
+
+    return bool(a.meter and b.meter and a.meter_kind == "meter" and b.meter_kind == "meter"
+                and not same_number(a.meter, b.meter))
+
+
 def _overlaps(groups: dict[tuple[str, str, str | None], list[EvidenceRecord]],
               duplicate_pairs: set[frozenset[str]]) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
@@ -370,12 +397,14 @@ def _overlaps(groups: dict[tuple[str, str, str | None], list[EvidenceRecord]],
                     continue  # already reported as a duplicate
                 if a.document_id == b.document_id and _duplicate_key(a) == _duplicate_key(b) and _repeat_in_file(a, b):
                     continue  # the same statement twice in one file: reported as a duplicate
+                if a.document_id == b.document_id and _different_meters(a, b):
+                    continue  # two meters on one bill: separate usage, not the same days counted twice
                 start = max(span_a[0], span_b[0]).isoformat()
                 end = min(span_a[1], span_b[1]).isoformat()
                 if a.document_id == b.document_id:
                     trigger, severity = "overlapping_period", "warning"
                     message = (f"{a.label} and {b.label} both cover {start} to {end} ({days} days) for "
-                               f"{_source_name(a)}: those days may be counted twice.")
+                               f"{_source_name(a)}: those days {_twice(a, b, 'may be counted twice')}.")
                 elif a.account and b.account and not same_number(a.account, b.account):
                     trigger, severity = "overlapping_period", "review"
                     message = (f"{a.label} and {b.label} both cover {start} to {end} ({days} days) for "
@@ -384,7 +413,7 @@ def _overlaps(groups: dict[tuple[str, str, str | None], list[EvidenceRecord]],
                 else:
                     trigger, severity = "overlap_same_source_different_document_id", "warning"
                     message = (f"{a.label} and {b.label} both cover {start} to {end} ({days} days) for "
-                               f"{_source_name(a)}: those days are counted twice. If one bill replaces or repeats "
+                               f"{_source_name(a)}: those days {_twice(a, b, 'are counted twice')}. If one bill replaces or repeats "
                                "the other, mark it as superseded or a duplicate.")
                 out.append(_finding("Q-004", trigger, severity, [a, b], message, pairs=[(a, b)], overlap_days=days,
                                     overlap_start=start, overlap_end=end))
@@ -399,7 +428,8 @@ def _told_apart(a: EvidenceRecord, b: EvidenceRecord) -> bool:
         if not (a.account and b.account and same_number(a.account, b.account)):
             return True
     if a.meter or b.meter:
-        if not (a.meter and b.meter and a.meter.strip().lower() == b.meter.strip().lower()):
+        if not (a.meter and b.meter and (same_number(a.meter, b.meter)
+                                         or a.meter.strip().lower() == b.meter.strip().lower())):
             return True
     if a.bill_ids or b.bill_ids:
         return not (set(a.bill_ids) & set(b.bill_ids))
@@ -527,15 +557,60 @@ def open_items(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
 # =========================================================================================
 # Q-005 cross-year, N-003 missing service period
 # =========================================================================================
+_NOT_COUNTED_WHY = {
+    "off_line": "it is not on a calculation line",
+    "held": "it is held until a reviewer decides",
+    "no_figure": "its calculation line has no figure",
+    "montreal_gas": "it is a CFC or HCFC (Montreal Protocol gas), reported outside Scope 1",
+}
+
+
+def _counting(record: EvidenceRecord) -> str:
+    """One sentence on what the totals do with this record."""
+
+    if record.count_state == "in_full":
+        return "It is counted in full because it was accepted."
+    if record.count_state == "rejected":
+        return "It is rejected, so it is not counted."
+    if record.count_state == "needs_evidence":
+        return "It needs more evidence, so it is not counted."
+    if record.count_state == "not_counted":
+        why = _NOT_COUNTED_WHY.get(record.not_counted_reason or "", "it is in no total")
+        return f"It is accepted but not counted: {why}."
+    return "It is not accepted, so it is not counted; once accepted and on a line it would be counted in full."
+
+
+def _counted_detail(record: EvidenceRecord) -> dict[str, Any]:
+    out: dict[str, Any] = {"counted": record.count_state}
+    if record.count_state == "not_counted":
+        out["not_counted_reason"] = record.not_counted_reason or "other"
+    return out
+
+
+OUTSIDE_PERIOD = "outside_period"  # Q-005 trigger; ``detail.counted`` carries what the totals do with the record(s)
+LEGACY_OUTSIDE_PERIOD = "outside_period_counted"  # its id before 4 Dec 2026: read as the same trigger, never written
+
+
 def _cutoff(records: list[EvidenceRecord], period: tuple[date, date] | None) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
+    dated: dict[tuple[str, str, str | None], list[tuple[EvidenceRecord, tuple[date, date]]]] = {}
     for record in records:
+        counting = _counting(record)
+        detail = _counted_detail(record)
         if not record.periodic:
+            # A delivery, fuel-card transaction or service event is dated, not a bill for a period: it can only lie
+            # outside the reporting period (a day cannot cross its edge), and it counts as accepted all the same.
+            span = _span(record)
+            if period is not None and span is not None and not record.date_missing and _overlap_days(span, period) == 0:
+                dated.setdefault((record.document_id, record.count_state, record.not_counted_reason), []).append(
+                    (record, span))
             continue
-        if record.start is None and record.end is None:
-            message = (f"{record.label}: the bill gives no service period, so it is counted in full. Check the "
-                       "dates it covers.")
-            out.append(_finding("N-003", "date_missing", "review", [record], message))
+        if record.date_missing or (record.start is None and record.end is None):
+            tail = "so it is counted in full" if record.count_state == "in_full" else None
+            message = (f"{record.label}: the bill has no accepted service period, {tail}. Check the dates it covers."
+                       if tail else
+                       f"{record.label}: the bill has no accepted service period. {counting} Check the dates it covers.")
+            out.append(_finding("N-003", "date_missing", "review", [record], message, **detail))
             continue
         span = _span(record)
         if period is None or span is None:
@@ -544,20 +619,43 @@ def _cutoff(records: list[EvidenceRecord], period: tuple[date, date] | None) -> 
         days = (span[1] - span[0]).days + 1
         inside = _overlap_days(span, period)
         if inside == 0:
-            message = (f"{record.label} runs {span[0].isoformat()} to {span[1].isoformat()}, outside the reporting "
-                       f"period ({period[0].isoformat()} to {period[1].isoformat()}). It is counted in full because "
-                       "it was accepted. Check that this bill belongs to this engagement.")
-            out.append(_finding("Q-005", "outside_period_counted", "warning", [record], message,
-                                days_inside=0, days_total=days, counted="in_full"))
+            dated.setdefault((record.document_id, record.count_state, record.not_counted_reason), []).append(
+                (record, span))
             continue
         if not crosses:
             continue
         share = round(100 * inside / days, 1)
+        how = ("The accepted amount is counted in full, not split by days." if record.count_state == "in_full"
+               else counting)
         message = (f"{record.label} runs {span[0].isoformat()} to {span[1].isoformat()} ({days} days); "
-                   f"{inside} days ({share}%) fall in the reporting period. The accepted amount is counted in full, "
-                   "not split by days. Confirm that is right for this bill.")
+                   f"{inside} days ({share}%) fall in the reporting period. {how} "
+                   "Confirm that is right for this bill.")
         out.append(_finding("Q-005", "cross_year_counted_in_full", "info", [record], message,
-                            days_inside=inside, days_total=days, share_percent=share, counted="in_full"))
+                            days_inside=inside, days_total=days, share_percent=share, **detail))
+    if period is None:
+        return out  # nothing is outside a period that is not set
+    for group in dated.values():  # one finding per document (and counted state), not one per bill or transaction
+        first = group[0][0]
+        counting = _counting(first)
+        dates = sorted({d for _, span in group for d in (span[0], span[1])})
+        when = (dates[0].isoformat() if dates[0] == dates[-1] else f"{dates[0].isoformat()} to {dates[-1].isoformat()}")
+        all_dated = all(not r.periodic for r, _ in group)
+        if len(group) == 1:
+            what = f"{first.label} is dated {when}" if all_dated else f"{first.label} runs {when}"
+            belongs = "this record belongs" if all_dated else "this bill belongs"
+        else:
+            what = f"{first.file_name}: {len(group)} records are dated {when}" if all_dated else \
+                f"{first.file_name}: {len(group)} records run {when}"
+            belongs = "these records belong"
+        message = (f"{what}, outside the reporting period ({period[0].isoformat()} to {period[1].isoformat()}). "
+                   f"{counting} Check that {belongs} to this engagement.")
+        extra: dict[str, Any] = {"dated": True} if all_dated else {}
+        if len(group) == 1 and not all_dated:
+            extra["days_total"] = (group[0][1][1] - group[0][1][0]).days + 1
+        out.append(_finding("Q-005", OUTSIDE_PERIOD, "warning", [r for r, _ in group], message,
+                            days_inside=0, records_outside=len(group),
+                            first_date=dates[0].isoformat(), last_date=dates[-1].isoformat(),
+                            **extra, **_counted_detail(first)))
     return out
 
 

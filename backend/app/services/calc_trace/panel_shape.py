@@ -10,7 +10,7 @@ nothing is rounded:
 * which values follow a Methodology Review decision (``depends_on``), so the panel can draw them purple;
 * a difference only on the result of each new block (outputs only).
 
-How totals roll up into categories and scopes is not touched here (BE-11b).
+How totals roll up into categories and scopes is not touched here (``share_totals``, BE-11b).
 
 ``complete`` is idempotent: it takes away what an earlier call added and works it again from the trace as it stands,
 so it can run after a reviewer's decisions were worked in.
@@ -21,6 +21,7 @@ from __future__ import annotations
 from typing import Any
 
 from backend.app.services.calc_trace import ops
+from backend.app.services.calc_trace import stationary_unit as unit_source
 from backend.app.services.calc_trace._line import GAS_LABEL
 from backend.app.services.calc_trace.model import Column, LineTrace, Operand, Operation, Term, TraceBlock
 
@@ -74,6 +75,12 @@ def complete(trace: LineTrace, line: dict[str, Any]) -> None:
     a trace away)."""
 
     trace.result.display_unit = CO2E_UNIT
+    for step in trace.steps:  # BE-11g: Step 2's result is the activity data in the unit the factors are in
+        for block in step.blocks:
+            if block.id == "conversion":
+                block.display_name = unit_source.BLOCK_NAME
+                if any(c.id == unit_source.CHOICE_ID for c in trace.choices):
+                    block.choice_id = unit_source.CHOICE_ID
     # BE-11e: a factor follows a Methodology decision only when the scope's source is one (confirmed and mapped)
     unconfirmed = any(f in trace.flags for f in ("ef_source_unconfirmed", "ef_source_ambiguous"))
     for choice in trace.choices:
@@ -86,6 +93,9 @@ def complete(trace: LineTrace, line: dict[str, Any]) -> None:
             and item.recomputed.source.kind == "entered"
         if entered:  # a reviewer's own value no longer follows the Methodology decision
             item.depends_on = None
+        if item_id == "share" and not (item.recomputed is not None and item.recomputed.source is not None
+                                       and item.recomputed.source.kind == "methodology"):
+            item.depends_on = None  # BE-11b: a share from Setup (no approach confirmed) follows no Methodology decision
     for step in trace.steps:
         for block in step.blocks:
             for column in block.columns:

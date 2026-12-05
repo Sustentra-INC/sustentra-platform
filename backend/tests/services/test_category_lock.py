@@ -361,3 +361,42 @@ def test_one_document_reads_the_same_places_as_the_whole_tree() -> None:
     moved = {"M2": {"placements": [{"from": cl.SUPPORTING_UNASSIGNED, "to": "mobile:general"}]},
              "G1": {"facilityId": "fac-stl2"}}
     _parity(store, settings, moved)
+
+
+def test_excludes_locked_comes_with_display_names_in_the_same_order() -> None:
+    """DA-11: every ``excludes_locked`` has an ``excludes_locked_names`` beside it (labels, same order)."""
+
+    result = _service(_store()).recalculate(_engagement(**{**GRID, "enabledCategories": ["stationary"]}), _own)
+    nodes = result["rollup"]["nodes"]
+    assert nodes["inventory_market_total"]["excludes_locked_names"] == [
+        "Mobile combustion", "Fugitive emissions", "Process emissions", "Purchased energy", "Contractual instruments"]
+    assert nodes["scope1_total"]["excludes_locked_names"] == [
+        "Mobile combustion", "Fugitive emissions", "Process emissions"]
+    totals = result["scope_totals"]["scope1"]
+    assert totals["excludes_locked_names"] == ["Mobile combustion", "Fugitive emissions", "Process emissions"]
+    outputs = {o["key"]: o for o in result["rollup"]["final_outputs"]}
+    assert outputs["scope2_location_total"]["excludes_locked_names"] == ["Purchased energy"]
+    assert outputs["scope1_total"]["excludes_locked_names"] == ["Mobile combustion", "Fugitive emissions", "Process emissions"]
+    # nothing is left to carry the keys alone: everywhere a list of keys is, the names are too
+    carriers = [*nodes.values(), *result["rollup"]["final_outputs"], *result["scope_totals"].values(),
+                *(t for n in nodes.values() for t in n.get("terms") or []), *result["comparisons"]]
+    seen = 0
+    for item in carriers:
+        if isinstance(item, dict) and "excludes_locked" in item:
+            seen += 1
+            assert len(item["excludes_locked_names"]) == len(item["excludes_locked"])
+            assert item["excludes_locked_names"] == [category_lock.LABELS[k] for k in item["excludes_locked"]]
+    assert seen > 10
+    # the keys are unchanged
+    assert nodes["scope1_total"]["excludes_locked"] == ["mobile", "fugitive", "process"]
+
+
+def test_nothing_locked_adds_no_names() -> None:
+    result = _service(_store()).recalculate(_engagement(**GRID), _own)
+    assert "excludes_locked_names" not in str(result["rollup"]) and "excludes_locked_names" not in str(result["scope_totals"])
+
+
+def test_market_scope_names_the_contractual_instruments() -> None:
+    every = [k for k in ALL if k != "contractual"]
+    locked = _service(_store()).recalculate(_engagement(**{**CERT, "enabledCategories": every}), _own)
+    assert locked["scope_totals"]["scope2_market"]["excludes_locked_names"] == ["Contractual instruments"]

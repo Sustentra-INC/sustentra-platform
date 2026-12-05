@@ -69,6 +69,7 @@ EVENT_LABELS: dict[str, str] = {
     "methodology_prefill": "Methodology suggestions",
     "methodology_prefill_reused": "Methodology suggestions reused",
     "calc_line_decision": "Calculation line decision",
+    "consolidation_mapping_decision": "Consolidation mapping",
     "quality_finding_resolved": "Possible duplicate resolved",  # BE-15c
     # comments (never their text)
     "comment_added": "Comment added",
@@ -81,7 +82,8 @@ EVENT_LABELS: dict[str, str] = {
     "request_created": "Request created",
     "request_edited": "Request edited",
     "request_sent": "Request sent",
-    "request_resolved": "Request resolved",
+    "request_resolved": "Request closed",
+    "request_reopened": "Request reopened",
     "request_withdrawn": "Request withdrawn",
     "request_moved": "Request moved",
     "request_reply_added": "Reply added",  # PR 395
@@ -102,6 +104,7 @@ EVENT_LABELS: dict[str, str] = {
     "evidence_arrivals_dismissed": "New arrivals dismissed",
     # saves
     "workpaper_item_saved": "Saved",
+    "document_decision_saved": "Document decision",  # DA-6: withdraw, duplicate, replacing another document, note
     # evidence lines, folders and placement
     "evidence_line_created": "Evidence line added",
     "evidence_line_renamed": "Evidence line renamed",
@@ -118,6 +121,7 @@ EVENT_LABELS: dict[str, str] = {
     "workpaper_exported": "Workpaper downloaded",
     "workpaper_copy_downloaded": "Saved workpaper downloaded",
     # tasks that name an engagement
+    "examination_note_moved": "Moved an examination note to Notes",  # migration 0054, system actor
     "task_created": "Task created",
     "task_completed": "Task completed",
     "task_cancelled": "Task cancelled",
@@ -280,7 +284,7 @@ async def fetch_rows(db: AsyncSession, engagement: Mapping[str, Any], filters: F
         where.append("a.event_type = ANY(:types)")
         params["types"] = list(filters.types)
     if filters.user_id is not None:
-        where.append("a.actor_user_id = :uid")
+        where.append("a.actor_user_id = :uid AND COALESCE(a.metadata ->> 'automatic', 'false') <> 'true'")
         params["uid"] = filters.user_id
     if filters.from_ts is not None:
         where.append("a.created_at >= :from_ts")
@@ -492,6 +496,8 @@ def _comment_target(ctx: Context, meta: Mapping[str, Any]) -> str:
         return _line(ctx, key)
     if kind == "document":
         return ctx.documents.get(str(key)) or DELETED
+    if kind == "request":
+        return _request(ctx, key)
     return {"verification_block": "a verification block", "calc_box": "a box of a calculation line"}.get(
         kind, "the engagement")
 
@@ -560,6 +566,8 @@ def _summary(event: str, a: str, meta: Mapping[str, Any], ctx: Context, *, autom
         case "methodology_prefill_reused":
             return f"{AI}'s earlier methodology suggestions were reused" if automatic else \
                 f"{a} reused {AI}'s earlier methodology suggestions"
+        case "consolidation_mapping_decision":
+            return f"{a} mapped a facility to a consolidation entity"
         case "calc_line_decision":
             verb = _VERBS.get(str(meta.get("action")), "changed")
             return f"{a} {verb} {_line(ctx, meta.get('line_key'))}"
@@ -584,7 +592,9 @@ def _summary(event: str, a: str, meta: Mapping[str, Any], ctx: Context, *, autom
         case "request_sent":
             return f"{a} sent {_count(meta.get('count'), 'request')}"
         case "request_resolved":
-            return f"{a} resolved {ask()}"
+            return f"{a} closed {ask()}"
+        case "request_reopened":
+            return f"{a} reopened {ask()}"
         case "request_withdrawn":
             return f"{a} withdrew {ask()}"
         case "request_moved":
@@ -626,6 +636,16 @@ def _summary(event: str, a: str, meta: Mapping[str, Any], ctx: Context, *, autom
             if kind == "document":
                 return f"{a} saved changes to {_document(ctx, {'document_id': meta.get('item_key')})}"
             return f"{a} saved {humanize(kind) or 'workpaper'} changes"
+        case "document_decision_saved":
+            name_ = _document(ctx, {"document_id": meta.get("document_id") or meta.get("item_key")})
+            return {"withdraw": f"{a} withdrew {name_}", "restore": f"{a} restored {name_}",
+                    "duplicate": f"{a} marked {name_} as a duplicate",
+                    "supersede": f"{a} marked {name_} as replacing another document",
+                    "superseded": f"{a} marked {name_} as replaced by another document",
+                    "unmark": f"{a} removed the duplicate/replacing mark from {name_}",
+                    "note": f"{a} changed the note on {name_}",
+                    "relationship": f"{a} changed how {name_} relates to other documents"
+                    }.get(str(meta.get("decision")), f"{a} saved changes to {name_}")
         case "evidence_line_created":
             return f"{a} added the evidence line '{name('label')}'"
         case "evidence_line_renamed":
@@ -676,7 +696,8 @@ def _target(event: str, meta: Mapping[str, Any], ctx: Context, engagement_id: st
     if _COMMENT.match(event) and meta.get("target_key") is not None:
         kind, key = str(meta.get("target_type") or "comment"), str(meta["target_key"])
         name = {"document": ctx.documents.get(key) or DELETED, "calc_line": _line(ctx, key),
-                "methodology_field": _field({"field_id": key})}.get(kind)
+                "methodology_field": _field({"field_id": key}),
+                "request": ctx.requests.get(key) or DELETED}.get(kind)
         return {"type": kind, "id": key, **({"name": name} if name else {})}
     for kind, key in TARGET_KEYS.items():
         ident = meta.get(key)
@@ -704,16 +725,20 @@ def build_items(rows: Iterable[Mapping[str, Any]], ctx: Context, engagement_id: 
         meta = _meta(r["metadata"])
         event = str(r["event_type"])
         automatic = r["actor_user_id"] is None or bool(meta.get("automatic"))
+        actor: dict[str, Any]
         if automatic:
             actor = {"name": AI if event.startswith("methodology_prefill") else "Sustentra", "initials": "AI"
-                     if event.startswith("methodology_prefill") else "S", "role": "system", "kind": "system"}
-            who = actor["name"]
+                     if event.startswith("methodology_prefill") else "S", "role": "system", "kind": "system",
+                     "user_id": None}
+            who = str(actor["name"])
         else:
             name = r["actor_name"] or r["actor_email"] or ("Deleted user" if r["actor_user_id"] else "Unknown")
-            if r["actor_role"] == "provider_admin" and not r["actor_name"]:
+            masked = r["actor_role"] == "provider_admin" and not r["actor_name"]
+            if masked:
                 name = "Sustentra support"
             kind = "client" if r["actor_role"] == "client" else "team"
-            actor = {"name": name, "initials": initials(name), "role": r["actor_role"] or kind, "kind": kind}
+            actor = {"name": name, "initials": initials(name), "role": r["actor_role"] or kind, "kind": kind,
+                     "user_id": None if masked or not r["actor_user_id"] else str(r["actor_user_id"])}
             who = short_name(name)
         items.append({
             "id": str(r["id"]),

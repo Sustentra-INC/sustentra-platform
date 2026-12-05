@@ -20,6 +20,8 @@ import math
 import re
 from collections.abc import Callable, Mapping
 from datetime import UTC, date, datetime
+from decimal import Decimal
+from functools import lru_cache
 from typing import Any
 
 from openpyxl import Workbook
@@ -27,8 +29,10 @@ from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
+from backend.app.reference.vocabulary_loader import load_default_vocabulary_library
 from backend.app.services import methodology_review
-from backend.app.services.calculation_lines import CATEGORY_LABEL
+from backend.app.services.calculation_lines import CATEGORY_LABEL, type_name
+from backend.app.services.reviewed_evidence import set_aside_reason, superseded_ids
 
 _HEADER_FILL = PatternFill("solid", fgColor="E8EAF4")
 _STATUS = {
@@ -177,6 +181,49 @@ def _pin_as_text(cell: Any) -> None:
         cell.quotePrefix = True
 
 
+@lru_cache(maxsize=1)
+def _vocabulary_names() -> dict[str, str]:
+    try:
+        return {t.canonical_type_id: t.canonical_name for t in load_default_vocabulary_library().canonical_types}
+    except Exception:  # noqa: BLE001 - a workpaper is never refused for a missing name list
+        return {}
+
+
+def _type_label(type_id: Any) -> str:
+    """A document type as a person reads it: the name the API shows (``type_name``), else the Vocabulary Library's,
+    else "Other document type", never the id. No type: "Not identified"."""
+
+    if not type_id:
+        return "Not identified"
+    key = str(type_id)
+    named = type_name(key)
+    if named and named != key:
+        return named
+    return _vocabulary_names().get(key) or "Other document type"
+
+
+_PLAIN_NUMBER = re.compile(r"^-?(0|[1-9][0-9]*)(\.[0-9]+)?$")
+
+
+def _edited_number(reviewed: Any, extracted: Any) -> Any:
+    """A reviewer's edited value of a numeric field as a number. Edits arrive as text ("49470"), which a spreadsheet
+    cannot add up. Only text that is exactly a plain decimal number is converted (no sign other than a minus, no
+    thousands separator, no leading zeros, no exponent) and only when it is exactly what the number reads back as
+    (at most 15 significant digits, so nothing is rounded); an integer stays an integer. Text for a field that
+    reads as text (an account number, a name, a date), and anything else, stays text."""
+
+    if not isinstance(reviewed, str) or isinstance(extracted, bool) or not isinstance(extracted, (int, float)):
+        return reviewed
+    text = reviewed.strip()
+    if not _PLAIN_NUMBER.match(text):
+        return reviewed
+    if "." not in text:
+        return int(text) if len(text.lstrip("-")) <= 15 else reviewed
+    digits = text.lstrip("-").replace(".", "").lstrip("0")
+    value = float(text)
+    return value if len(digits) <= 15 and math.isfinite(value) and Decimal(repr(value)) == Decimal(text) else reviewed
+
+
 def _when(value: Any) -> str:
     return str(value or "")[:19].replace("T", " ")
 
@@ -272,8 +319,19 @@ _CHECK_NAMES = {
     "overlap_same_source_different_document_id": "Overlapping bills",
     "overlapping_period": "Overlapping bills",
     "cross_year_counted_in_full": "Bill runs across the reporting period (counted in full)",
-    "outside_period_counted": "Bill is outside the reporting period (counted)",
-    "date_missing": "No service period on the bill",
+    "outside_period": "Bill is outside the reporting period (counted)",
+    "outside_period_counted": "Bill is outside the reporting period (counted)",  # the id before 4 Dec 2026
+    "date_missing": "No accepted service period on the bill",
+}
+# The same checks on a record the totals do not count: the name must not say it is counted.
+_NOT_COUNTED_NAMES = {
+    "outside_period": "Bill is outside the reporting period",
+    "outside_period_counted": "Bill is outside the reporting period",
+    "cross_year_counted_in_full": "Bill runs across the reporting period",
+}
+_NOT_COUNTED_SUFFIX = {
+    "not_accepted": "not accepted, not counted", "not_counted": "accepted, not counted",
+    "rejected": "rejected, not counted", "needs_evidence": "needs more evidence, not counted",
 }
 _SEVERITY = {"warning": "Warning", "review": "Needs review", "info": "For information"}
 
@@ -304,8 +362,16 @@ def _warning_rows(recalculation: Mapping[str, Any]) -> list[list[Any]]:
             continue
         trigger = str(finding.get("trigger") or "")
         records = finding.get("records")
+        detail = finding.get("detail")
+        state = detail.get("counted") if isinstance(detail, Mapping) else None
+        name = None
+        if isinstance(detail, Mapping) and detail.get("dated") and trigger in ("outside_period", "outside_period_counted"):
+            name = "Record is outside the reporting period" + (
+                f" ({_NOT_COUNTED_SUFFIX[state]})" if state in _NOT_COUNTED_SUFFIX else " (counted)")
+        elif state in _NOT_COUNTED_SUFFIX and trigger in _NOT_COUNTED_NAMES:
+            name = f"{_NOT_COUNTED_NAMES[trigger]} ({_NOT_COUNTED_SUFFIX[state]})"
         rows.append([
-            _CHECK_NAMES.get(trigger) or trigger.replace("_", " ").capitalize() or "Check",
+            name or _CHECK_NAMES.get(trigger) or trigger.replace("_", " ").capitalize() or "Check",
             _SEVERITY.get(str(finding.get("severity")), ""), finding.get("message"), finding.get("facility"),
             "; ".join(str(r) for r in records) if isinstance(records, list) else None,
             _finding_dates(finding.get("detail")) or None,
@@ -548,6 +614,44 @@ def _source_rows(recalculation: Mapping[str, Any], register: Mapping[str, Any]) 
     return rows
 
 
+def _document_counts(recalculation: Mapping[str, Any], register: Mapping[str, Any],
+                     items: list[dict[str, Any]]) -> list[list[Any]]:
+    """The Summary's document and value counts, each labelled with what it counts. They overlap (a document can be
+    halted and also set aside), so they are not parts of one whole: "uploaded" is the whole, and the rest are
+    answers to separate questions. Nothing here is computed from the totals."""
+
+    documents = register.get("documents") or []
+    decisions = {str((i.get("payload") or {}).get("documentId") or i.get("item_key")): i.get("payload") or {}
+                 for i in items if i.get("kind") == "document"}
+    uploaded = {str(d.get("document_id")) for d in documents}
+    superseded = superseded_ids(decisions)
+    set_aside = sum(1 for document_id in uploaded if set_aside_reason(decisions, document_id, superseded) is not None)
+    all_values = register.get("values") or []
+    values = [v for v in all_values if not v.get("suggested_by_claude")]  # as the Evidence sheet's column counts
+    decided = [str(v.get("decision")) for v in all_values]  # every value, an AI suggestion once reviewed included
+    suggested = sum(1 for v, d in zip(all_values, decided, strict=True)
+                    if v.get("suggested_by_claude") and d.startswith("Suggested by"))  # still no decision
+    left_out = {d.get("document_id") for d in (recalculation.get("uncounted_values") or {}).get("documents") or []}
+    return [
+        ["Documents uploaded", len(documents)],
+        ["Documents with values extracted (latest read)", sum(1 for d in documents if d.get("candidate_count"))],
+        ["Documents halted: read stopped with nothing to review (see Evidence)",
+         sum(1 for d in documents if d.get("halted"))],
+        ["Documents set aside by the reviewer (withdrawn, duplicate or replaced)", set_aside],
+        ["Documents counted in the totals (on a calculation line)", recalculation.get("documents_considered")],
+        ["Documents counted in the totals and fully reviewed (nothing open)", recalculation.get("documents_reviewed")],
+        ["Documents left out: not on a calculation line (see Left out)", len(left_out)],
+        ["Values extracted (latest read, not counting suggestions)", len(values)],
+        ["Values suggested by Sustentra's AI (not reviewed)", suggested],
+        ["Values accepted or corrected by a reviewer", sum(1 for d in decided if d in ("accepted", "edited"))],
+        ["Values rejected by a reviewer", sum(1 for d in decided if d == "rejected")],
+        ["Values marked as needing more evidence", sum(1 for d in decided if d == "needs_more_evidence")],
+        ["Values not reviewed yet", sum(1 for d in decided if d not in ("accepted", "edited", "rejected",
+                                                                         "needs_more_evidence")
+                                         and not d.startswith("Suggested by"))],
+    ]
+
+
 def content_fingerprint(book: Workbook, exported_by: str) -> str:
     """A SHA-256 of what the workbook says: every sheet's name and every cell's value, in order, except the
     time the workbook was prepared (the Summary's "Exported" row keeps only who prepared it). An .xlsx file
@@ -620,10 +724,7 @@ def build_workbook_with_fingerprint(
         ["Scope 2 market-based recalculated (t CO2e)", total("scope2_market")],
         *([["Inventory total, location-based (t CO2e)", node("inventory_location_total")],
            ["Inventory total, market-based (t CO2e)", node("inventory_market_total")]] if rollup else []),
-        ["Documents read", recalculation.get("documents_considered")],
-        ["Documents fully reviewed", recalculation.get("documents_reviewed")],
-        ["Documents left out: not on a calculation line (see Left out)",
-         len({d.get("document_id") for d in (recalculation.get("uncounted_values") or {}).get("documents") or []})],
+        *_document_counts(recalculation, register, items),
         *([["WARNING", "Where each document sits could not be read: no value from the evidence is counted and "
                        "every total and difference is incomplete."]]
           if any(i.get("kind") == "record_placement" for i in recalculation.get("needs_input") or []) else []),
@@ -705,7 +806,7 @@ def build_workbook_with_fingerprint(
         book, "Evidence",
         ["File", "Document type", "Uploaded", "Uploaded by", "Values extracted"]
         + (["Suggested by Sustentra's AI"] if with_claude else []),
-        [[d.get("file_name"), d.get("canonical_type_id") or "Not identified", _when(d.get("uploaded_at")),
+        [[d.get("file_name"), _type_label(d.get("canonical_type_id")), _when(d.get("uploaded_at")),
           d.get("uploaded_by"), d.get("candidate_count")] + ([d.get("suggested_count") or 0] if with_claude else [])
          for d in documents],
         [48, 22, 20, 30, 16] + ([20] if with_claude else []),
@@ -715,7 +816,9 @@ def build_workbook_with_fingerprint(
         ["File", "Record", "Field", "Extracted", "Unit", "Decision", "Reviewed value", "Reviewed unit",
          "Reviewer", "Reviewed at", "Page", "Source text"],
         [[v.get("file_name"), v.get("record_index"), v.get("field"), v.get("extracted"), v.get("unit"),
-          v.get("decision"), v.get("reviewed_value"), v.get("reviewed_unit"), v.get("reviewer"),
+          v.get("decision"), (_edited_number(v.get("reviewed_value"), v.get("extracted"))
+           if v.get("decision") == "edited" else v.get("reviewed_value")), v.get("reviewed_unit"),
+          v.get("reviewer"),
           _when(v.get("reviewed_at")), v.get("page"), v.get("snippet")] for v in register.get("values") or []],
         [40, 8, 30, 18, 10, 14, 16, 12, 30, 20, 6, 60],
     )

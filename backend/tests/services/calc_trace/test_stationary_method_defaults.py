@@ -379,7 +379,7 @@ def test_the_trace_without_a_bill_hhv_is_what_it_was() -> None:
 
     line = line_of(run(store_of(("B1", 10_000, None))), GAS_KC)
     assert [c["id"] for c in line["trace"]["choices"]] == [
-        "method", "equation:CO2", "equation:CH4", "equation:N2O", "ef_source"]
+        "method", "equation:CO2", "equation:CH4", "equation:N2O", "ef_source", "unit_conversion"]
     hhv = line["trace"]["inputs"]["hhv"]
     assert hhv["recomputed"] == {"value": None, "unit": "MMBtu/scf", "status": "awaiting_review"}
     assert "assumption" not in hhv

@@ -19,6 +19,7 @@ from backend.app.services import ai_facility
 from backend.app.services import calculation_lines as cl
 from backend.app.services import category_lock, data_quality_checks, evidence_cache, request_origin
 from backend.app.services.document_reads import DocumentReads, gc_paused
+from backend.app.services.halt_text import NOT_HALTED, document_halt, earlier_values, with_read_outcome
 from backend.app.services.engagement_recalculation_service import (
     EngagementRecalculationService,
     parse_inputs,
@@ -34,6 +35,7 @@ from backend.app.services.reviewed_evidence import (
     group_reviewed_records,
     reviews_for_latest_type,
     set_aside_reason,
+    supersede_edges,
     superseded_ids,
     to_date,
     to_number,
@@ -86,9 +88,16 @@ class DocState:
     facility_ids: list[str | None] = field(default_factory=list)  # the Setup facility of each record
     # why a record's account or meter number could not place it ("Account 4417-2290-31 is listed on two facilities")
     facility_notes: list[str | None] = field(default_factory=list)
+    # how each record's Setup facility was found, and for an ambiguous number the facilities it points at
+    facility_basis: list[dict[str, Any] | None] = field(default_factory=list)
+    facility_candidates: list[list[dict[str, str]]] = field(default_factory=list)
     default_slots: list[cl.Slot] = field(default_factory=list)  # where it is filed before the reviewer's moves
     # Claude's suggested facility for a bill that names none (a suggestion, not a placement: services/ai_facility.py)
     facility_suggestion: dict[str, Any] | None = None
+    # the document's latest pipeline run says its read stopped with nothing to review (``halted``, ``halt_code``,
+    # ``halt_reason``: services/halt_text.document_halt)
+    halt: dict[str, Any] = field(
+        default_factory=lambda: {**NOT_HALTED, "read_outcome": None, "values_from_earlier_read": False})
 
 
 @dataclass
@@ -113,14 +122,10 @@ def _iso(value: Any) -> str | None:
 
 
 def superseded_by(decisions: dict[str, dict[str, Any]]) -> dict[str, str]:
-    """document id -> the document whose decision says it supersedes it (the first, in a stable order)."""
+    """document id -> the document that replaces it (the first, in a stable order), whichever side the reviewer
+    wrote it from (``reviewed_evidence.supersede_edges``)."""
 
-    found: dict[str, str] = {}
-    for new_id in sorted(decisions):
-        for rel in decisions[new_id].get("relationships") or []:
-            if isinstance(rel, dict) and rel.get("kind") == "supersedes" and rel.get("otherDocumentId"):
-                found.setdefault(str(rel["otherDocumentId"]), new_id)
-    return found
+    return supersede_edges(decisions)
 
 
 class EvidenceTreeService:
@@ -186,6 +191,7 @@ class EvidenceTreeService:
         set_aside: list[dict[str, Any]] = []
         aside: list[DocState] = []
         superseded = superseded_ids(decisions)
+        runs = self._latest_runs(engagement_id)
         # one bulk read of every document's results and decisions: the queries do not grow with the documents
         for read in DocumentReads(self._upload, self._pipeline, self._reviews, engagement_id, can_see):
             document, results = read.document, read.results
@@ -197,7 +203,8 @@ class EvidenceTreeService:
             records = group_reviewed_records(document, canonical or "", latest.get("items") or [], reviews,
                                              with_history=True)
             state = DocState(document, document_id, canonical, _iso(latest.get("created_at")), records,
-                             facility_suggestion=latest.get("facility_suggestion") or None)
+                             facility_suggestion=latest.get("facility_suggestion") or None,
+                             halt=self._halt(runs.get(document_id), document, latest))
             if reason is not None:
                 set_aside.append({"document_id": document_id, "file_name": document.get("file_name"),
                                   "reason": reason})
@@ -233,11 +240,45 @@ class EvidenceTreeService:
             doc.default_slots = cl.document_slots(doc.canonical_type_id, [placements[id(r)] for r in doc.records], locked)
             doc.facility_ids = [cl.facility_anchor_id(f) if (f := placements[id(r)].facility) else None
                                 for r in doc.records]
-            doc.facility_notes = [None if placements[id(r)].facility else
-                                  cl.unplaced_note(facilities, decisions, doc.document_id, r, engagement.get("client_name")) for r in doc.records]
+            decided = [placements[id(r)].facility_placement for r in doc.records]
+            doc.facility_notes = [None if placements[id(r)].facility or f is None else f.note
+                                  for r, f in zip(doc.records, decided)]
+            doc.facility_basis = [
+                {"by": f.by, "reason": f.reason, "confirmed": f.by == "reviewer"}
+                if f is not None and placements[id(r)].facility and f.by and f.reason else None
+                for r, f in zip(doc.records, decided)]
+            doc.facility_candidates = [  # only a facility the reviewer can be sent back as a facilityId
+                [{"facility_id": str(c["facilityId"]), "facility_name": " ".join(str(c.get("name") or "").split())}
+                 for c in f.candidates if c.get("facilityId")]
+                if f is not None and (f.ambiguous or f.conflict or f.candidates) and not placements[id(r)].facility else []
+                for r, f in zip(doc.records, decided)]
         period = (to_date(engagement.get("reporting_period_start")), to_date(engagement.get("reporting_period_end")))
         return Loaded(docs, set_aside, system, lines, facilities, period, inputs.vehicle_groups,
                       company=engagement.get("client_name"), aside=aside)
+
+    @staticmethod
+    def _halt(run: dict[str, Any] | None, document: dict[str, Any], latest: dict[str, Any]) -> dict[str, Any]:
+        """The row's halt fields. A halted read newer than the values the row still shows (a re-read that stopped
+        leaves no new values) says ``values_from_earlier_read``."""
+
+        halt = with_read_outcome(document_halt(run, document.get("processing_status")), document.get("processing_status"))
+        newer = (isinstance(run, dict) and latest.get("pipeline_run_id") and run.get("pipeline_run_id")
+                 and run["pipeline_run_id"] != latest["pipeline_run_id"])
+        if halt["halted"] and newer and (latest.get("items") or []):
+            return earlier_values(halt)
+        return {**halt, "values_from_earlier_read": False}
+
+    def _latest_runs(self, engagement_id: str) -> dict[str, dict[str, Any]]:
+        """Each document's latest pipeline run (one read). A seam without it, or one that cannot be read, leaves every
+        document unmarked: the tree never fails for it."""
+
+        reader = getattr(self._pipeline, "latest_runs_by_document", None)
+        if reader is None:
+            return {}
+        try:
+            return reader(engagement_id)
+        except Exception:
+            return {}
 
     def system_line_keys(self, engagement: dict[str, Any], can_see: Callable[[dict], bool],
                          decisions: dict[str, dict[str, Any]] | None = None) -> set[str]:
@@ -459,10 +500,17 @@ class EvidenceTreeService:
         if facility_id is None:  # blocks and unassigned: the Setup facility of the shown records, if any
             facility_id = next((doc.facility_ids[i] for i in sorted(slot.records) if doc.facility_ids[i]), None)
         facility_name = facility_names.get(facility_id) if facility_id else None
-        if facility_id is None and records:
-            name = records[0].best("facility_name")
-            facility_name = " ".join(str(name).split()) if name else None
         facility_note = next((doc.facility_notes[i] for i in sorted(slot.records) if doc.facility_notes[i]), None)
+        if facility_id is None and records:
+            printed: dict[str, str] = {}  # the facility names the unplaced records print, first spelling of each
+            for r in records:
+                shown = " ".join(str(r.best("facility_name") or "").split())
+                if shown:
+                    printed.setdefault(norm_text(shown), shown)
+            facility_name = ", ".join(printed.values()) or None  # never the first record's name for them all
+            if len(printed) > 1 and not facility_note:
+                facility_note = (f"The rows of this document name different facilities ({facility_name}), and Setup "
+                                 "has no clear match for them. Choose the facility.")
         counts = (cl.tally([]) if slot.target == cl.BLOCK_SUMMARY  # reference only: no values to accept
                   else cl.tally(records))
         families = {cl.record_family(r.canonical_type_id) for r in records}
@@ -473,9 +521,17 @@ class EvidenceTreeService:
             "period_end": max(ends).isoformat() if ends else None,
             "facility_id": facility_id, "facility_name": facility_name,
             "facility_note": facility_note if facility_id is None else None,
+            # a placed row: how the facility was found ("Account number matches Tacoma Plant"; `confirmed` is true only
+            # for the reviewer's own choice, so the rest are suggestions to confirm). An unplaced row whose number
+            # points at several facilities lists them for the reviewer to choose from.
+            "facility_basis": self._basis(doc, slot, facility_id, facility_name),
+            "facility_candidates": (list({c["facility_id"]: c for i in sorted(slot.records)
+                                          for c in doc.facility_candidates[i]}.values())
+                                    if facility_id is None else []),
             "facility_suggestion": (self._suggestion(doc, setup_names or {}, decisions or {})
                                     if facility_id is None and not facility_note else None),
             "processing_status": doc.document.get("processing_status"),
+            **doc.halt,
             "detected_type": cl.type_name(doc.canonical_type_id),
             "also_in": [s.target for s in doc.slots if s.target != slot.target and s.target in lines],
             "values": counts["values"], "accepted": counts["accepted"], "flags": list(slot.flags),
@@ -491,6 +547,19 @@ class EvidenceTreeService:
             "valuesToAccept": counts["to_review"],
             "fromRequest": self._from_request(doc.document_id, decisions),
         }
+
+    @staticmethod
+    def _basis(doc: DocState, slot: cl.Slot, facility_id: str | None, facility_name: str | None) -> dict[str, Any] | None:
+        """How the row's facility was found. Only a record placed on the very facility the row is on carries its
+        basis; a document the reviewer moved by hand to another one is the reviewer's own choice."""
+
+        if facility_id is None:
+            return None
+        for i in sorted(slot.records):
+            if doc.facility_ids[i] == facility_id and doc.facility_basis[i]:
+                return doc.facility_basis[i]
+        return {"by": "reviewer", "reason": f"Moved by the reviewer to {facility_name or 'another facility'}",
+                "confirmed": True}
 
     @staticmethod
     def _from_request(document_id: str, decisions: dict[str, dict[str, Any]] | None) -> dict[str, Any] | None:
@@ -537,6 +606,7 @@ class EvidenceTreeService:
                     "facility_id": anchor,
                     "facility_name": facility_names.get(anchor) if anchor else (" ".join(str(name).split()) if name else None),
                     "processing_status": doc.document.get("processing_status"),
+                    **doc.halt,
                     "detected_type": cl.type_name(doc.canonical_type_id),
                     "values": counts["values"], "accepted": counts["accepted"],
                     "placement_from": slot.target,
@@ -570,6 +640,8 @@ class EvidenceTreeService:
 
         loaded = loaded or self.load(engagement, can_see, decisions)
         line = next((ln for ln in loaded.lines if ln.key == key), None)
+        if line is None and key in cl.GENERAL_TARGETS:
+            line = self._general_line(key)  # the tree's General folder: a place for documents, not a calculation line
         if line is None:
             return None
         # The recalculation decides what counts: a record it lists as awaiting review does not, and
@@ -653,10 +725,11 @@ class EvidenceTreeService:
         history_total = len(history)
         history = history[:HISTORY_CAP]
         return {
-            "line": line.to_dict(),
+            "line": {**line.to_dict(), "kind": "general", "feedsCalculation": False}
+            if key in cl.GENERAL_TARGETS else line.to_dict(),
             "calculated": calculated,
             # why nothing is calculated when Methodology review chose a GWP set the data cannot calculate
-            "calculation_blocked": recalculation.get("gwp_blocked"),
+            "calculation_blocked": recalculation.get("gwp_blocked") or recalculation.get("period_blocked"),
             "reporting_period": {"start": _iso(loaded.period[0]), "end": _iso(loaded.period[1])},
             "coverage": cl.month_coverage(loaded.period, covered),
             "identifiers": self._identifiers(line, on_line),
@@ -669,6 +742,16 @@ class EvidenceTreeService:
             "history": history,
             "history_total": history_total,
         }
+
+    @staticmethod
+    def _general_line(key: str) -> cl.CalculationLine:
+        """The pseudo-line a category's General folder is read through: same shape as a line, never calculated."""
+
+        category = key[: -len(cl.GENERAL_SUFFIX)]
+        return cl.CalculationLine(
+            key=key, scope=cl.CATEGORY_SCOPE[category], category=category, level2="general",
+            level2_label=cl.GENERAL_LABEL, anchor_kind="company", anchor_id=cl.COMPANY_ANCHOR,
+            label=cl.GENERAL_LABEL, facility_id=None, created_by_user=False)
 
     @staticmethod
     def _row_of(doc: DocState, record: ReviewedRecord, item: Any, shown: Any, unit: str | None,
@@ -691,7 +774,7 @@ class EvidenceTreeService:
         return {
             "record_key": f"{doc.document_id}:{0 if index is None else index}", "record_index": index,
             "accepted": accepted,
-            # BE-15d: no accepted or present date. A red dot, never a warning; it holds nothing back from counting
+            # BE-15d: no accepted service period. A red dot, never a warning; it holds nothing back from counting
             # (TODO(BE-11k): the calculation-line records carry the same name).
             "date_missing": record.date_missing,
             "decision": ("awaiting_other_fields" if waiting or rejected else

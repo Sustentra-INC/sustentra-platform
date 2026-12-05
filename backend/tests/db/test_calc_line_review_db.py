@@ -140,16 +140,16 @@ def test_the_rows_are_add_only_for_every_role() -> None:
 
 def test_other_kinds_are_still_editable_and_cannot_be_turned_into_calc_lines() -> None:
     eid = create()["id"]
-    saved = call("PUT", f"{BASE}/{eid}/workpaper-items/ask/ask-1", "a_member", {"payload": {"state": "draft"}})
-    again = call("PUT", f"{BASE}/{eid}/workpaper-items/ask/ask-1", "a_member", {"payload": {"state": "sent"}})
+    saved = call("PUT", f"{BASE}/{eid}/workpaper-items/finding/finding-1", "a_member", {"payload": {"state": "draft"}})
+    again = call("PUT", f"{BASE}/{eid}/workpaper-items/finding/finding-1", "a_member", {"payload": {"state": "sent"}})
     assert (saved.status_code, again.status_code) == (200, 200)
     with pytest.raises(asyncpg.exceptions.InsufficientPrivilegeError, match="add-only"):
-        asyncio.run(_admin("UPDATE workpaper_items SET kind = 'calc_line' WHERE item_key = 'ask-1'"))
+        asyncio.run(_admin("UPDATE workpaper_items SET kind = 'calc_line' WHERE item_key = 'finding-1'"))
     # the generic endpoint never writes or lists them
     assert call("PUT", f"{BASE}/{eid}/workpaper-items/calc_line/x", "a_member", {"payload": {}}).status_code == 422
     call("POST", path(eid, f"{LINE}/choices/method"), "a_member", {"action": "choose", "option_id": "per_unit"})
     listed = call("GET", f"{BASE}/{eid}/workpaper-items", "a_member").json()["items"]
-    assert [i["kind"] for i in listed] == ["ask"]
+    assert [i["kind"] for i in listed] == ["finding"]
     assert call("GET", f"{BASE}/{eid}/workpaper-items?kind=calc_line", "a_member").status_code == 422
     with pytest.raises(asyncpg.exceptions.CheckViolationError):
         asyncio.run(_admin("INSERT INTO workpaper_items (org_id, engagement_id, kind, item_key, payload) "
@@ -246,10 +246,10 @@ def _alembic(*args: str) -> None:
 def test_downgrade_removes_the_rows_and_the_trigger_and_upgrade_brings_them_back() -> None:
     eid = create()["id"]
     call("POST", path(eid, f"{LINE}/choices/method"), "a_member", {"action": "choose", "option_id": "per_unit"})
-    call("PUT", f"{BASE}/{eid}/workpaper-items/ask/ask-1", "a_member", {"payload": {"state": "draft"}})
+    call("PUT", f"{BASE}/{eid}/workpaper-items/finding/finding-1", "a_member", {"payload": {"state": "draft"}})
     try:
         _alembic("downgrade", "0027_s1_parsed_texts")
-        assert rows() == [] and len(rows("ask")) == 1  # only the calc_line rows went
+        assert rows() == [] and len(rows("finding")) == 1  # only the calc_line rows went
         with pytest.raises(asyncpg.exceptions.CheckViolationError):
             asyncio.run(_admin("INSERT INTO workpaper_items (org_id, engagement_id, kind, item_key, payload) "
                                "SELECT org_id, id, 'calc_line', 'k', '{}' FROM engagements"))

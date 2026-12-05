@@ -92,6 +92,35 @@
         "source_reference": { "type": "object" }
       }
     },
+    "carried_from": {
+      "description": "Optional. Set on a record of a file with several records when its value was read once in the header and the record prints none of its own: the document's top (scope document) or its sheet's title rows (scope sheet). source_reference already points at the header's page, cell or box. Carried is not accepted: it needs a person like any other value.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["scope", "label"],
+      "properties": {
+        "scope": { "type": "string", "enum": ["document", "sheet"] },
+        "label": { "type": "string" },
+        "page_number": { "type": ["integer", "null"] },
+        "sheet_name": { "type": ["string", "null"] },
+        "cell_or_range": { "type": ["string", "null"] }
+      }
+    },
+    "header_alternative": {
+      "description": "Optional. Set with the flag differs_from_header on a record that prints its own value where the header printed another: the header's value. The record's value above is unchanged.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value", "unit", "source_reference"],
+      "properties": {
+        "value": { "type": ["string", "number", "boolean", "null"] },
+        "unit": { "type": ["string", "null"] },
+        "source_reference": { "type": "object" }
+      }
+    },
+    "empty_reason": {
+      "description": "Optional. Set on an empty facility, address, account or meter value: not_printed (no label or column for it anywhere in the document) or not_read (a label for it is printed and no value was read). Absent otherwise.",
+      "type": "string",
+      "enum": ["not_printed", "not_read"]
+    },
     "record_index": {
       "description": "Optional. 1-based position of the record within the document when it yields several records; null for single-record documents.",
       "type": [

@@ -359,3 +359,117 @@ def test_a_gap_after_the_label_is_not_the_end_of_the_value(
         _ocr_blocks(("City Water & Power", 0.05, 0.03), (line, 0.2, 0.012), ("Total kWh Used: 41,200 kWh", 0.3, 0.012)),
         targets, "EV-1").candidates)
     assert fields[field]["normalized_value"] == expected
+
+
+# --- what the id on a record is (``source_reference.record_id_kind``): Q-004 only trusts a meter id ---------------
+def _quantity_kinds(text: str, targets: list[dict]) -> list[tuple[str | None, str | None]]:
+    candidates = ElectricityExtractor().extract(_text_output(text), targets, "EV-1").candidates
+    return [(c["source_reference"].get("record_key"), c["source_reference"].get("record_id_kind"))
+            for c in candidates if c["field_name"] == "activity_quantity"]
+
+
+def test_a_two_meter_bill_tags_each_record_a_meter(targets: list[dict]) -> None:
+    kinds = _quantity_kinds(METER_TABLE_BILL, targets)
+    assert [kind for _, kind in kinds] == ["meter", "meter"]
+    assert [key.split(":")[1] for key, _ in kinds if key] == ["M-55012", "M-55013"]
+
+
+def test_an_invoice_id_column_is_tagged_other(targets: list[dict]) -> None:
+    text = METER_TABLE_BILL.replace("Meter Number", "Invoice").replace("M-55012", "INV-1").replace("M-55013", "INV-2")
+    assert [kind for _, kind in _quantity_kinds(text, targets)] == ["other", "other"]
+
+
+def test_a_meter_read_date_column_is_never_the_id(targets: list[dict]) -> None:
+    text = METER_TABLE_BILL.replace("Meter Number", "Meter Read Date").replace("M-55012", "03/31/2025") \
+        .replace("M-55013", "04/05/2025")
+    assert [kind for _, kind in _quantity_kinds(text, targets)] == [None, None]
+
+
+def test_a_time_of_use_total_row_keeps_its_meters_id_and_kind(targets: list[dict]) -> None:
+    text = ("Coastal Electric Cooperative\nAccount Number\tCEC-77\nService Period\tFeb 1, 2025 to Feb 28, 2025\n"
+            "Meter Number\tRegister\tkWh\nM-1\tOn-Peak\t3,000\nM-1\tOff-Peak\t5,000\nTotal\t\t8,000\n")
+    extractor = ElectricityExtractor()
+    records, _ = extractor._part_records(extractor._rows(_text_output(text)), None)
+    total = [r for r in records if r.quantity.raw.replace(",", "") == "8000"]
+    assert len(total) == 1
+    assert (total[0].hint, total[0].hint_kind) == ("M-1", "meter")
+
+
+def _overlap_flagged(text: str, targets: list[dict]) -> bool:
+    """The extractor's own source references, read the way the recalculation reads them, through the Q-004 check."""
+
+    from dataclasses import replace
+    from datetime import date
+
+    from backend.app.services.data_quality_checks import EvidenceRecord, run_checks
+    from backend.app.services.engagement_recalculation_service import _meter_and_page
+    from backend.app.services.reviewed_evidence import ReviewedField, ReviewedRecord
+
+    candidates = ElectricityExtractor().extract(_text_output(text), targets, "EV-1").candidates
+    records = []
+    for index, candidate in enumerate((c for c in candidates if c["field_name"] == "activity_quantity"), start=1):
+        field = ReviewedField("activity_quantity", candidate["raw_value"], "MWh", "accepted",
+                              candidate["normalized_value"], candidate["source_reference"])
+        meter, _, kind = _meter_and_page(ReviewedRecord("DOC-1", "bill.pdf", "CT-S2-ELEC", index,
+                                                        {"activity_quantity": field}))
+        base = EvidenceRecord(category="purchased_electricity", document_id="DOC-1", file_name="bill.pdf",
+                              label=f"bill.pdf (record {index})", facility="Facility A", item=None, account="A-1",
+                              start=date(2025, 3, 1), end=date(2025, 3, 31),
+                              amounts=(candidate["normalized_value"],), unit="MWh", periodic=True)
+        records.append(replace(base, meter=meter, meter_kind=kind))
+    return any(f["check"] == "Q-004" for f in run_checks(records, (date(2025, 1, 1), date(2025, 12, 31))))
+
+
+def test_two_meters_on_one_electricity_bill_are_not_flagged_as_counted_twice(targets: list[dict]) -> None:
+    assert not _overlap_flagged(METER_TABLE_BILL, targets)
+
+
+def test_the_same_meter_twice_on_an_electricity_bill_is_flagged(targets: list[dict]) -> None:
+    assert _overlap_flagged(METER_TABLE_BILL.replace("M-55013", "M-55012"), targets)
+
+
+def test_invoice_ids_on_an_electricity_bill_do_not_tell_the_lines_apart(targets: list[dict]) -> None:
+    text = METER_TABLE_BILL.replace("Meter Number", "Invoice").replace("M-55012", "INV-1").replace("M-55013", "INV-2")
+    assert _overlap_flagged(text, targets)
+
+
+# --- several meters, each followed by its own Total row: every meter is read, no Total is a record ---------------
+_TOTALS_HEADER = ("Coastal Electric Cooperative\nAccount Number\tCEC-77\nService Period\tFeb 1, 2025 to Feb 28, 2025\n")
+
+
+def _mwh(text: str, targets: list[dict]) -> list[tuple[str | None, float]]:
+    candidates = ElectricityExtractor().extract(_text_output(text), targets, "EV-1").candidates
+    return [(c["source_reference"].get("record_key"), c["normalized_value"])
+            for c in candidates if c["field_name"] == "activity_quantity"]
+
+
+def test_three_meters_each_with_a_total_row_are_all_read_and_the_grand_total_is_not_added(targets: list[dict]) -> None:
+    text = (_TOTALS_HEADER + "Meter Number\tUsage\tUnit\nM-1\t8,000\tkWh\nTotal\t8,000\tkWh\nM-2\t3,000\tkWh\n"
+            "Total\t3,000\tkWh\nM-3\t1,200\tkWh\nTotal\t1,200\tkWh\nGrand Total\t12,200\tkWh\n")
+    found = _mwh(text, targets)
+    assert [(k.split(":")[1], v) for k, v in found if k] == [("M-1", 8.0), ("M-2", 3.0), ("M-3", 1.2)]
+    assert sum(v for _, v in found) == pytest.approx(12.2, rel=1e-12)  # 8 + 3 + 1.2 MWh, not 24.4
+
+
+def test_three_time_of_use_meters_each_with_a_total_row_give_each_meters_total(targets: list[dict]) -> None:
+    def meter(name: str, on: int, off: int) -> str:
+        return f"{name}\tOn-Peak\t{on:,}\n{name}\tOff-Peak\t{off:,}\nTotal\t\t{on + off:,}\n"
+
+    text = (_TOTALS_HEADER + "Meter Number\tRegister\tkWh\n" + meter("M-1", 3000, 5000) + meter("M-2", 1000, 2000)
+            + meter("M-3", 500, 700))
+    found = _mwh(text, targets)
+    assert [(k.split(":")[1], v) for k, v in found if k] == [("M-1", 8.0), ("M-2", 3.0), ("M-3", 1.2)]
+
+
+def test_a_single_meter_with_a_total_row_is_unchanged(targets: list[dict]) -> None:
+    text = _TOTALS_HEADER + "Meter Number\tUsage\tUnit\nM-1\t8,000\tkWh\nTotal\t8,000\tkWh\n"
+    assert [v for _, v in _mwh(text, targets)] == [pytest.approx(8.0)]
+
+
+def test_a_peak_label_in_the_meter_column_is_not_the_totals_meter(targets: list[dict]) -> None:
+    text = ("Coastal Electric Cooperative\nAccount Number\tCEC-77\nService Period\tFeb 1, 2025 to Feb 28, 2025\n"
+            "Meter Number\tRegister\tkWh\nOn-Peak\tOn-Peak\t3,000\nOff-Peak\tOff-Peak\t5,000\nTotal\t\t8,000\n")
+    extractor = ElectricityExtractor()
+    records, _ = extractor._part_records(extractor._rows(_text_output(text)), None)
+    total = [r for r in records if r.quantity.raw.replace(",", "") == "8000"]
+    assert len(total) == 1 and (total[0].hint, total[0].hint_kind) == (None, None)

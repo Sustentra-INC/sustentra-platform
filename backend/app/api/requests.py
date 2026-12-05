@@ -1,7 +1,10 @@
 """MVP-86 (DB-010): evidence requests change only through these actions, which check the
 request's state, number sent requests and record who acted.
 
-* POST  /v1/engagements/{id}/requests                    raise a request (201), optionally under a ``category`` (BE-5); a Methodology row ("Mark for client
+* POST  /v1/engagements/{id}/requests                    raise a request (201), optionally under a ``category`` (BE-5); JSON, or (DA-2)
+                                                         multipart ``payload`` (the same JSON, as a string) + 0-10 ``files``
+                                                         with an ``Idempotency-Key`` header: the files are the request's
+                                                         opening message (see ``request_reply_service``); a Methodology row ("Mark for client
                                                          follow-up") has at most one open request: asking again answers
                                                          the open one (200), never a second
 * PATCH /v1/engagements/{id}/requests/{ask_id}           change its text while not yet sent
@@ -25,21 +28,39 @@ No ``from __future__ import annotations``: FastAPI resolves these at runtime.
 """
 
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, MutableMapping
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, Request, Response
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StrictInt, StringConstraints, field_validator
+from fastapi.routing import APIRoute
+from starlette.routing import Match
+from fastapi.concurrency import run_in_threadpool
+from fastapi.exceptions import RequestValidationError
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictInt,
+    StringConstraints,
+    ValidationError,
+    field_validator,
+)
+from starlette.datastructures import UploadFile as StarletteUploadFile
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from backend.app.api import request_replies as rr
 from backend.app.api.engagements import require_open_engagement
 from backend.app.api.request_categories import valid_category
 from backend.app.api.s1_access import s1_writer
 from backend.app.core.auth import CurrentUser
 from backend.app.core.db import get_db_session, get_sessionmaker_dependency
 from backend.app.services import methodology_review, request_service, workpaper_item_service
+from backend.app.services import request_reply_service as replies
+from backend.app.services.upload_validation import UploadRejected
 from backend.app.services import request_notification_service as notifications
 from backend.app.services.audit_log import write_audit_event
 from backend.app.services.otp_delivery import TaskEmailSender, get_task_email_sender
@@ -135,6 +156,8 @@ class SentRequest(BaseModel):
     sentAt: str
     askIds: list[str]
     asks: list[dict[str, Any]]
+    unreached_ask_ids: list[str] = []  # sent, but nobody to notify (see ``warning``); empty when everyone is reachable
+    warning: str | None = None
 
 
 @contextmanager
@@ -205,9 +228,31 @@ _ASK_METH_PREFIX = "ASK-METH-"  # request ids the server makes for a Methodology
 _UNSAFE_KEY = re.compile(r"[^A-Za-z0-9:._-]")
 
 
+def _methodology_base(field_id: str) -> str:
+    return "ASK-METH-" + _UNSAFE_KEY.sub("_", field_id)[:150]
+
+
+async def _methodology_row_or_404(db: AsyncSession, engagement: dict[str, Any], field_id: str) -> None:
+    if methodology_review.catalog_field(field_id) is None:
+        # Not one of the fixed rows: it must be a row stored on THIS engagement and not removed (an entity, a factor
+        # source or a GWP set that was added by the reviewer or found by Claude).
+        stored = (await workpaper_item_service.get_items(db, engagement["id"], methodology_review.KIND, [field_id])
+                  if methodology_review.row_field(field_id) is not None else [])
+        if not stored or stored[0]["payload"].get("removed"):
+            raise HTTPException(status_code=404, detail="That Methodology row is not on this engagement.")
+
+
+async def _lock_methodology_row(db: AsyncSession, engagement: dict[str, Any], field_id: str) -> None:
+    """One open request per Methodology row, also under concurrency: "mark for follow-up" and "reopen" both take this
+    transaction-scoped lock before they look at the row's other requests, so they run one after the other."""
+
+    await db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:key))"),
+                     {"key": f"{engagement['id']}:ask-meth:{field_id}"})
+
+
 async def _methodology_follow_up(
     db: AsyncSession, request: Request, response: Response, user: CurrentUser, engagement: dict[str, Any],
-    body: RequestCreate,
+    body: RequestCreate, has_files: bool = False,
 ) -> dict[str, Any]:
     """"Mark for client follow-up" on a Methodology row: one open request per row. The request's id is made from
     the row's id (the one in the body is not used), so two clicks, two tabs or a retry meet on the same key and the
@@ -218,14 +263,9 @@ async def _methodology_follow_up(
     field_id = (body.source.fieldKey or "").strip()
     if not ITEM_KEY.match(field_id):
         raise HTTPException(status_code=422, detail="Choose a Methodology row to follow up on.")
-    if methodology_review.catalog_field(field_id) is None:
-        # Not one of the fixed rows: it must be a row stored on THIS engagement and not removed (an entity, a factor
-        # source or a GWP set that was added by the reviewer or found by Claude).
-        stored = (await workpaper_item_service.get_items(db, engagement["id"], methodology_review.KIND, [field_id])
-                  if methodology_review.row_field(field_id) is not None else [])
-        if not stored or stored[0]["payload"].get("removed"):
-            raise HTTPException(status_code=404, detail="That Methodology row is not on this engagement.")
-    base = _ASK_METH_PREFIX + _UNSAFE_KEY.sub("_", field_id)[:150]
+    await _methodology_row_or_404(db, engagement, field_id)
+    await _lock_methodology_row(db, engagement, field_id)  # a reopen of this row's requests meets us here
+    base = _methodology_base(field_id)
     for number in range(1, 200):
         key = base if number == 1 else f"{base}-{number}"
         for _ in range(2):  # the second pass reads a row another request put under this key a moment ago
@@ -245,7 +285,8 @@ async def _methodology_follow_up(
             if row is not None:
                 await _audit(db, request, user, engagement, "request_created", {
                     "ask_id": key, "type": body.type, "origin": body.source.origin, "follow_up_of": None,
-                    **({"category": body.category} if body.category else {})})
+                    **({"category": body.category} if body.category else {}),
+                    **({"has_files": True} if has_files else {})})
                 return row["payload"]
     raise HTTPException(status_code=409, detail="This row has too many earlier requests to start another.")
 
@@ -277,7 +318,142 @@ async def _tell_assignees(db: AsyncSession, engagement: dict[str, Any], ask: dic
     notifications.schedule_emails(background, sessions, send_email, engagement["org_id"], emails)
 
 
-@router.post("/engagements/{engagement_id}/requests", status_code=201, response_model=dict[str, Any])
+class MultipartOnlyRoute(APIRoute):
+    """Matches only a ``multipart/form-data`` request, so the JSON route beside it (same path) is untouched: JSON
+    create keeps FastAPI's own body parsing and its exact 422 bodies."""
+
+    def matches(self, scope: MutableMapping[str, Any]) -> tuple[Match, MutableMapping[str, Any]]:
+        match, child = super().matches(scope)
+        if match == Match.FULL:
+            headers = dict(scope.get("headers") or [])
+            media = headers.get(b"content-type", b"").decode("latin-1").split(";", 1)[0].strip().lower()
+            if media != "multipart/form-data":
+                return Match.NONE, {}
+        return match, child
+
+
+files_router = APIRouter(prefix="/v1", tags=["requests"], route_class=MultipartOnlyRoute)
+
+
+def _create_openapi() -> dict[str, Any]:
+    return {"requestBody": {"required": True, "content": {
+        "application/json": {"schema": RequestCreate.model_json_schema()},
+        "multipart/form-data": {"schema": {"type": "object", "required": ["payload"], "properties": {
+            "payload": {"type": "string", "description": "the JSON body, as a string"},
+            "files": {"type": "array", "maxItems": replies.MAX_FILES, "items": {"type": "string", "format": "binary"}},
+        }}}}}}
+
+
+def _revalidate(exc: ValidationError) -> RequestValidationError:
+    """The same 422 body FastAPI sends for a JSON body (every ``loc`` starts with ``body``)."""
+
+    return RequestValidationError([{**e, "loc": ("body", *e["loc"])} for e in exc.errors(include_url=False)])
+
+
+def _read_form(form: Any) -> tuple[RequestCreate, list[Any]]:
+    """The multipart create's ``payload`` (the JSON body as a string) and its files (0-10)."""
+
+    payload = form.get("payload")
+    if not isinstance(payload, str) or not payload.strip():
+        raise HTTPException(status_code=422, detail="payload_required")
+    if set(form.keys()) - {"payload", "files"}:
+        raise HTTPException(status_code=422, detail="unknown_form_field")
+    try:
+        body = RequestCreate.model_validate_json(payload)
+    except ValidationError as exc:
+        raise _revalidate(exc) from exc
+    # A browser sends an empty file part for an empty file input: that is no file. A text where a file should be is
+    # a mistake of the client.
+    parts = form.getlist("files")
+    if any(not isinstance(part, StarletteUploadFile) and part != "" for part in parts):
+        raise HTTPException(status_code=422, detail="invalid_files")
+    uploads = [part for part in parts if isinstance(part, StarletteUploadFile) and (part.filename or part.size)]
+    if len(uploads) > replies.MAX_FILES:
+        raise HTTPException(status_code=422, detail="too_many_files")
+    return body, uploads
+
+
+async def _opening_files(db: AsyncSession, request: Request, user: CurrentUser, engagement: dict[str, Any],
+                         ask: dict[str, Any], key: str | None, checked: list[Any]) -> dict[str, Any]:
+    """Store the checked files and write the request's opening message (one reply row, ``opening``). Bytes that end
+    up unreferenced (the transaction rolls back) are removed. Known limit, as for replies: bytes are also left behind
+    if the commit itself fails after this returns."""
+
+    stored: list[replies.StoredFile] = []
+    storage = rr._storage()
+    try:
+        for content, info in checked:
+            stored.append(await run_in_threadpool(rr._store, storage, engagement, replies.new_file_id(), content, info))
+        author = replies.author_for(user, engagement)
+        return await replies.add_reply(db, engagement, user, author, str(ask["id"]), body="", files=stored,
+                                       key=key, meta=rr._meta(request), opening=True)
+    except BaseException:
+        await run_in_threadpool(rr._discard, storage, [item.storage_key for item in stored])
+        raise
+
+
+def _methodology_ask_belongs(ask: dict[str, Any], body: RequestCreate) -> bool:
+    """Does the stored ``ask`` follow up the Methodology row this create is about? Decided from what the request
+    records (its origin and ``source.fieldKey``), never by parsing its id."""
+
+    source = ask.get("source")
+    return (isinstance(source, dict) and source.get("origin") == "methodology_row"
+            and str(source.get("fieldKey") or "").strip() == (body.source.fieldKey or "").strip())
+
+
+@files_router.post("/engagements/{engagement_id}/requests", status_code=201, response_model=dict[str, Any],
+                   include_in_schema=False)
+async def create_request_with_files(
+    request: Request,
+    response: Response,
+    background: BackgroundTasks,
+    user: CurrentUser = Depends(s1_writer),
+    engagement: dict[str, Any] = Depends(require_open_engagement),
+    db: AsyncSession = Depends(get_db_session, scope="function"),
+    sessions: async_sessionmaker[AsyncSession] = Depends(get_sessionmaker_dependency),
+    send_email: TaskEmailSender = Depends(get_task_email_sender),
+) -> dict[str, Any]:
+    """DA-2: ``multipart/form-data`` create: ``payload`` + 0-10 ``files`` (the JSON route is ``create_request``)."""
+
+    try:
+        key = replies.clean_idempotency_key(request.headers.get("Idempotency-Key"))
+    except replies.ReplyError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.code) from exc
+    form = await request.form()
+    try:
+        body, uploads = _read_form(form)
+        checked: list[Any] = []
+        try:
+            if uploads:
+                await replies.lock_submission(db, engagement, user, key)
+                again = await replies.existing_opening(db, engagement, user, key)
+                if again is not None:  # a double submit: the request that is already there
+                    ask = await replies.load_ask(db, engagement, again["askId"])
+                    same = (_methodology_ask_belongs(ask, body) if body.source.origin == "methodology_row"
+                            else again["askId"] == body.id)
+                    if not same:
+                        raise replies.ReplyError(409, "idempotency_key_reused")
+                    response.status_code = 200
+                    return {**ask, "openingReply": again}
+                max_bytes = int(request.app.state.max_upload_bytes)
+                checked = [await rr._checked(upload, max_bytes) for upload in uploads]  # all, before any is stored
+        except (replies.ReplyError, UploadRejected) as exc:
+            raise rr._fail(exc) from exc
+        made = await _create(db, request, response, background, user, engagement, body, sessions, send_email,
+                             has_files=bool(checked))
+        if not checked:
+            return made
+        try:
+            opening = await _opening_files(db, request, user, engagement, made, key, checked)
+        except replies.ReplyError as exc:
+            raise rr._fail(exc) from exc
+        return {**made, "openingReply": opening}
+    finally:
+        await form.close()
+
+
+@router.post("/engagements/{engagement_id}/requests", status_code=201, response_model=dict[str, Any],
+             openapi_extra=_create_openapi())
 async def create_request(
     body: RequestCreate,
     request: Request,
@@ -289,6 +465,15 @@ async def create_request(
     sessions: async_sessionmaker[AsyncSession] = Depends(get_sessionmaker_dependency),
     send_email: TaskEmailSender = Depends(get_task_email_sender),
 ) -> dict[str, Any]:
+    return await _create(db, request, response, background, user, engagement, body, sessions, send_email,
+                         has_files=False)
+
+
+async def _create(
+    db: AsyncSession, request: Request, response: Response, background: BackgroundTasks, user: CurrentUser,
+    engagement: dict[str, Any], body: RequestCreate, sessions: async_sessionmaker[AsyncSession],
+    send_email: TaskEmailSender, *, has_files: bool,
+) -> dict[str, Any]:
     if body.category is not None:
         valid_category(engagement, body.category)
     try:
@@ -297,7 +482,9 @@ async def create_request(
         raise HTTPException(status_code=exc.status, detail=exc.code) from exc
     body = body.model_copy(update={"assignees": people[0], "client_contacts": people[1]})
     if body.source.origin == "methodology_row":
-        made = await _methodology_follow_up(db, request, response, user, engagement, body)
+        made = await _methodology_follow_up(db, request, response, user, engagement, body, has_files)
+        if has_files and response.status_code == 200:  # the open request answers: the files would be lost
+            raise HTTPException(status_code=409, detail="request_already_open")
         if response.status_code != 200:  # a new request (200: the open one, whose people are not touched)
             await _tell_assignees(db, engagement, made, user, background, sessions, send_email)
         return made
@@ -325,6 +512,7 @@ async def create_request(
         "origin": body.source.origin,
         "follow_up_of": body.linkedFromAskId,
         **({"category": body.category} if body.category else {}),  # the node it was filed under, when one was given
+        **({"has_files": True} if has_files else {}),
     })
     await _tell_assignees(db, engagement, row["payload"], user, background, sessions, send_email)
     return row["payload"]
@@ -371,7 +559,17 @@ async def send_requests(
     # BE-10: each tagged contact with portal access is told, one email however many requests.
     emails = await notifications.notify_sent(db, engagement, asks)
     notifications.schedule_emails(background, sessions, send_email, engagement["org_id"], emails)
-    return SentRequest(requestNumber=number, sentAt=request_service.stamp(now), askIds=body.askIds, asks=asks)
+    unreached = [
+        ask_id for ask_id, ask in zip(body.askIds, asks, strict=True)
+        if not await notifications.has_recipient(db, engagement, ask)
+    ]
+    warning = None
+    if unreached:
+        count = len(unreached)
+        warning = (f"{count} request{'s have' if count != 1 else ' has'} nobody to notify: "
+                   "no client contact with portal access and no assignee")
+    return SentRequest(requestNumber=number, sentAt=request_service.stamp(now), askIds=body.askIds, asks=asks,
+                       unreached_ask_ids=unreached, warning=warning)
 
 
 @router.patch("/engagements/{engagement_id}/requests/{ask_id}", response_model=dict[str, Any])
@@ -411,6 +609,52 @@ async def resolve_request(
         "ask_id": ask_id,
         "request_number": request_service.request_number(resolved),
     })
+    return saved
+
+
+@router.post("/engagements/{engagement_id}/requests/{ask_id}/reopen", response_model=dict[str, Any])
+async def reopen_request(
+    ask_id: str,
+    request: Request,
+    background: BackgroundTasks,
+    user: CurrentUser = Depends(s1_writer),
+    engagement: dict[str, Any] = Depends(require_open_engagement),
+    db: AsyncSession = Depends(get_db_session, scope="function"),
+    sessions: async_sessionmaker[AsyncSession] = Depends(get_sessionmaker_dependency),
+    send_email: TaskEmailSender = Depends(get_task_email_sender),
+) -> dict[str, Any]:
+    # Lock order is the same as "mark for follow-up": the row's lock first, then the request. A methodology request's
+    # row is read unlocked here only to know which lock to take; the locked read below is the one that decides.
+    peek = await workpaper_item_service.get_items(db, engagement["id"], KIND, [ask_id]) if ITEM_KEY.match(ask_id) else []
+    peek_source = peek[0]["payload"].get("source") if peek else None
+    if isinstance(peek_source, dict) and peek_source.get("origin") == "methodology_row":
+        peek_field = (peek_source.get("fieldKey") or "").strip()
+        if peek_field:
+            await _lock_methodology_row(db, engagement, peek_field)
+    ask = await _locked(db, engagement, ask_id)
+    with _rules():
+        reopened = request_service.reopen(ask, request_service.actor_of(user), _now())
+        source = ask.get("source")
+        field_id = (source.get("fieldKey") or "").strip() if isinstance(source, dict) else ""
+        if isinstance(source, dict) and source.get("origin") == "methodology_row" and field_id:
+            await _methodology_row_or_404(db, engagement, field_id)  # a removed row: 404, as when asking
+            # One open request per Methodology row: a newer one for the same row must be settled first.
+            for row in await workpaper_item_service.list_items(db, engagement["id"], KIND):
+                other = row["payload"]
+                other_source = other.get("source") or {}
+                if (row["item_key"] != ask_id and other_source.get("origin") == "methodology_row"
+                        and (other_source.get("fieldKey") or "").strip() == field_id
+                        and other.get("state") in _METHODOLOGY_OPEN):
+                    raise RequestConflict(
+                        f"{request_service.display_name(ask)} can't be reopened: this Methodology row already has an "
+                        "open request. Resolve or withdraw that one first.")
+    saved = await _save(db, engagement, ask_id, reopened, user)
+    await _audit(db, request, user, engagement, "request_reopened", {
+        "ask_id": ask_id,
+        "request_number": request_service.request_number(reopened),
+    })
+    emails = await notifications.notify_reopened(db, engagement, saved, user)
+    notifications.schedule_emails(background, sessions, send_email, engagement["org_id"], emails)
     return saved
 
 

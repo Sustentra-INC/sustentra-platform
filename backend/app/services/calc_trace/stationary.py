@@ -33,6 +33,7 @@ from backend.app.services import emissions_calculator as calc
 from backend.app.services.calc_trace import company_method as company
 from backend.app.services.calc_trace import ops
 from backend.app.services.calc_trace import stationary_hhv as hhv_source
+from backend.app.services.calc_trace import stationary_unit as unit_source
 from backend.app.services.calc_trace._common import HUB, option_id
 from backend.app.services.calc_trace._line import GAS_LABEL, _groups, normalise_unit, reference_source
 from backend.app.services.calc_trace.model import (
@@ -210,6 +211,9 @@ def _choices(line: dict[str, Any], shape: Shape | None, context: dict[str, Any] 
     picker = source_choice(context or {}, shape.to_unit if shape is not None else None)
     if picker is not None:
         out.append(picker)
+    conversion = unit_source.choice(line, context or {}, (context or {}).get("company_method"))
+    if conversion is not None:  # BE-11g: Step 2's unit conversion (last, so every other choice keeps its place)
+        out.append(conversion)
     return out
 
 
@@ -509,7 +513,7 @@ def line_hhv(trace: LineTrace, context: dict[str, Any] | None, theirs: company.C
     if offer is None:
         return None
     choice = next((c for c in trace.choices if c.id == hhv_source.CHOICE_ID), None)
-    basis = choice.chosen if choice is not None else hhv_source.DEFAULT
+    basis = choice.chosen if choice is not None and choice.chosen is not None else hhv_source.DEFAULT
     value = offer.value_of(basis)
     if value is None:
         basis, value = hhv_source.DEFAULT, offer.default

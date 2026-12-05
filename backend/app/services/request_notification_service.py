@@ -16,6 +16,8 @@ Who gets which notification (never the person who caused it):
     request_reply      a client replied                              -> the assignees and the person who raised it
                        the team replied                              -> the tagged contacts with portal access
     request_follow_up  the team followed up                          -> the tagged contacts with portal access
+    request_reopened   the team reopened a resolved request           -> the tagged contacts with portal access and
+                                                                        the assignees (not the person who reopened it)
     client_upload      a client uploaded files (no request)          -> the engagement's team
     client_done        a client pressed "Done" (BE-8b)               -> the engagement's team
 
@@ -66,7 +68,8 @@ REPLY = "request_reply"
 FOLLOW_UP = "request_follow_up"
 CLIENT_UPLOAD = "client_upload"
 CLIENT_DONE = "client_done"
-REQUEST_KINDS = (ASSIGNED, SENT, REPLY, FOLLOW_UP, CLIENT_UPLOAD, CLIENT_DONE)
+REOPENED = "request_reopened"  # migration 0050
+REQUEST_KINDS = (ASSIGNED, SENT, REPLY, FOLLOW_UP, CLIENT_UPLOAD, CLIENT_DONE, REOPENED)
 
 MAX_PEOPLE = 50  # assignees, and tagged contacts, per request
 MAX_TITLE = 300
@@ -339,6 +342,16 @@ async def notify_sent(db: AsyncSession, engagement: Mapping[str, Any], asks: Seq
     return pending
 
 
+async def has_recipient(db: AsyncSession, engagement: Mapping[str, Any], ask: Mapping[str, Any]) -> bool:
+    """Whether anyone can see or be told about this request once it is sent: a tagged client contact with portal
+    access, or an assignee who may still see the engagement. A request tagged to nobody, or only to contacts who
+    have not been invited (or were revoked), reaches nobody."""
+
+    if await client_users(db, engagement, contacts_of(ask)):
+        return True
+    return bool(await _team_users(db, engagement, assignees_of(ask)))
+
+
 async def notify_tagged(db: AsyncSession, engagement: Mapping[str, Any], ask: Mapping[str, Any],
                         contact_ids: Sequence[str]) -> list[PendingEmail]:
     """Contacts were tagged on a request that is already sent: they are told it is theirs to answer."""
@@ -373,6 +386,29 @@ async def notify_team_reply(db: AsyncSession, engagement: Mapping[str, Any], ask
         title=("Follow-up: " if follow_up else "Your audit team replied: ") + title_of(ask),
         link=client_link(engagement["id"], ask_id), mail=_client_mail(engagement, ask, headline),
         burst=not follow_up)
+
+
+async def notify_reopened(db: AsyncSession, engagement: Mapping[str, Any], ask: Mapping[str, Any],
+                          actor: CurrentUser) -> list[PendingEmail]:
+    """A resolved request was reopened: the tagged contacts with portal access (a client email carries no title)
+    and the assignees, never the person who reopened it. Not for a request the client cannot see (never sent)."""
+
+    ask_id, pending = str(ask["id"]), []
+    if was_open_to_clients(ask):
+        clients = [p for p in await client_users(db, engagement, contacts_of(ask)) if p["id"] != actor.id]
+        if clients:
+            pending += await _notify(
+                db, engagement, clients, kind=REOPENED, ask_id=ask_id, title=f"Request reopened: {title_of(ask)}",
+                link=client_link(engagement["id"], ask_id),
+                mail=_client_mail(engagement, ask, "Your audit team has reopened a request."))
+    team = [p for p in await _team_users(db, engagement, assignees_of(ask)) if p["id"] != actor.id]
+    if team:
+        who = name_of(actor)
+        pending += await _notify(
+            db, engagement, team, kind=REOPENED, ask_id=ask_id, title=f"{who} reopened a request: {title_of(ask)}",
+            link=team_link(engagement["id"], ask_id),
+            mail=Mail(headline=f"{who} reopened a request in Sustentra.", link_path=team_link(engagement["id"], ask_id)))
+    return pending
 
 
 async def notify_client_reply(db: AsyncSession, engagement: Mapping[str, Any], ask: Mapping[str, Any],

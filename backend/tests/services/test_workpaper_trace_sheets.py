@@ -444,3 +444,21 @@ def test_an_entity_saved_before_included_had_its_own_key_still_shows_what_it_hel
                                                 "at": "2026-11-02T10:30:00Z"})]
     answer = _rows(_book(items=items), "Method")[0]["Answer"]
     assert "Acme West" in answer and "Operational control (as quoted): Yes" in answer and "Included" not in answer
+
+
+def test_warnings_names_a_record_the_totals_do_not_count_as_not_counted() -> None:
+    def outside(state: str, trigger: str = "outside_period") -> dict[str, Any]:
+        return _finding(trigger=trigger, check="Q-005", severity="warning",
+                        message="old.pdf ...", detail={"counted": state})
+
+    states = ["not_accepted", "not_counted", "rejected", "needs_evidence", "in_full"]
+    legacy = _rows(_book(recalculation={"quality_checks": [outside(s, "outside_period_counted") for s in states]}),
+                   "Warnings", header_row=2)  # a finding saved under the id used before 4 Dec 2026 reads the same
+    rows = _rows(_book(recalculation={"quality_checks": [outside(s) for s in states]}), "Warnings", header_row=2)
+    assert [r["Check"] for r in legacy] == [r["Check"] for r in rows]
+    assert [r["Check"] for r in rows] == [
+        "Bill is outside the reporting period (not accepted, not counted)",
+        "Bill is outside the reporting period (accepted, not counted)",
+        "Bill is outside the reporting period (rejected, not counted)",
+        "Bill is outside the reporting period (needs more evidence, not counted)",
+        "Bill is outside the reporting period (counted)"]

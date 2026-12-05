@@ -31,6 +31,10 @@ PARSER_NAME = "aws_textract"
 
 TextractClientFactory = Callable[..., Any]
 
+# The formats Textract's synchronous API reads (the same list uploads are held to). Pillow is asked to open
+# only these, so a GIF, WebP or any other format never reaches its decoders.
+_TEXTRACT_IMAGE_FORMATS = ["PNG", "JPEG", "TIFF"]
+
 # EXIF orientations that store the picture a quarter turn from upright (5-8).
 _QUARTER_TURN_ORIENTATIONS = {5, 6, 7, 8}
 
@@ -44,7 +48,7 @@ def image_aspect(document_bytes: bytes) -> float | None:
     try:
         from PIL import Image
 
-        with Image.open(io.BytesIO(document_bytes)) as image:  # reads the header, not the pixels
+        with Image.open(io.BytesIO(document_bytes), formats=_TEXTRACT_IMAGE_FORMATS) as image:  # header only
             width, height = image.size
             # A PNG's EXIF found only after its pixels would need the whole image decoded: skipped.
             header_exif = image.format != "PNG" or "exif" in image.info

@@ -19,7 +19,7 @@ from typing import Any, Iterable
 
 from backend.app.domain import fuel_units
 from backend.app.reference.emission_factor_loader import EmissionFactorReference
-from backend.app.services.facility_identifiers import clean_account, match_by_identifier
+from backend.app.services.facility_identifiers import clean_account, chosen_sentence, match_by_identifier, matches_sentence, name_matches_sentence
 
 STATIONARY = "CT-S1-FUELQTY"
 MOBILE = "CT-S1-MOBFUEL"
@@ -222,6 +222,85 @@ def _address_rank(bill: _Address, setup: _Address) -> int | None:
     return 0 if bill.unit is None else 1  # a suite on the bill that Setup does not have is ignored
 
 
+_US_STATES = {
+    "al": "Alabama", "ak": "Alaska", "az": "Arizona", "ar": "Arkansas", "ca": "California", "co": "Colorado",
+    "ct": "Connecticut", "de": "Delaware", "dc": "District of Columbia", "fl": "Florida", "ga": "Georgia",
+    "hi": "Hawaii", "id": "Idaho", "il": "Illinois", "in": "Indiana", "ia": "Iowa", "ks": "Kansas",
+    "ky": "Kentucky", "la": "Louisiana", "me": "Maine", "md": "Maryland", "ma": "Massachusetts",
+    "mi": "Michigan", "mn": "Minnesota", "ms": "Mississippi", "mo": "Missouri", "mt": "Montana",
+    "ne": "Nebraska", "nv": "Nevada", "nh": "New Hampshire", "nj": "New Jersey", "nm": "New Mexico",
+    "ny": "New York", "nc": "North Carolina", "nd": "North Dakota", "oh": "Ohio", "ok": "Oklahoma",
+    "or": "Oregon", "pa": "Pennsylvania", "ri": "Rhode Island", "sc": "South Carolina", "sd": "South Dakota",
+    "tn": "Tennessee", "tx": "Texas", "ut": "Utah", "vt": "Vermont", "va": "Virginia", "wa": "Washington",
+    "wv": "West Virginia", "wi": "Wisconsin", "wy": "Wyoming",
+}
+_STATE_BY_NAME = {name.lower(): code for code, name in _US_STATES.items()}
+
+
+_NOT_THE_SITE = re.compile(
+    r"\b(?:remit|mail|pay|send)\s+(?:payments?\s+)?to\b|\bp\.?\s?o\.?\s*box\b|\bpost\s+office\s+box\b", re.I)
+
+
+def _service_part(address: Any) -> str:
+    """The part of a printed address that can be a site: what comes before a "Remit to", "Mail to", "Pay to" or
+    PO box. A PO box is where payments go, never where the facility is, so it is no evidence of a conflict."""
+
+    match = _NOT_THE_SITE.search(str(address or ""))
+    return str(address or "")[:match.start()] if match else str(address or "")
+
+
+def _state_of(address: Any) -> str | None:
+    """The US state an address ends in (its two-letter code), or None: read from the last words after any ZIP
+    code and country are set aside. Only the end of the address is read, so a street called "Virginia Ave" or a
+    city called "Washington" is never a state."""
+
+    words = [w for seg in _segments(address, drop_po_box=False) for w in seg]
+    while words and (words[-1] in ("usa", "us") or re.fullmatch(r"\d{4,5}", words[-1])):
+        words.pop()
+    if len(words) >= 2 and " ".join(words[-2:]) in _STATE_BY_NAME:
+        return _STATE_BY_NAME[" ".join(words[-2:])]
+    if words and words[-1] in _STATE_BY_NAME:
+        return _STATE_BY_NAME[words[-1]]
+    return words[-1] if words and words[-1] in _US_STATES else None
+
+
+def address_conflict(bill_address: Any, setup_address: Any) -> str | None:
+    """A plain phrase ("in Virginia") when a bill's printed address is plainly not the Setup facility's: the
+    states differ, or the street differs and so does the city. None when they agree, or when either gives too
+    little to tell (no state, a street-only bill): that is never a conflict, so a bill stays where it was."""
+
+    bill_address, setup_address = _service_part(bill_address), _service_part(setup_address)
+    if not bill_address.strip() or not setup_address.strip():
+        return None
+    bill_state, setup_state = _state_of(bill_address), _state_of(setup_address)
+    if bill_state and setup_state and bill_state != setup_state:
+        return f"in {_US_STATES[bill_state]}"
+    bill, setup = _Address(bill_address), _Address(setup_address)
+    if bill.street is None or setup.street is None or bill.street == setup.street:
+        return None
+    noise = {*_US_STATES, "usa", "us"}
+    city = lambda a: {w for w in a.rest if not w[0].isdigit() and w not in noise}  # noqa: E731
+    bill_city, setup_city = city(bill), city(setup)
+    if bill_city and setup_city and not bill_city & setup_city:
+        return "in " + " ".join(w.capitalize() for w in bill.rest if w in bill_city)
+    return None
+
+
+def near_names(name: Any, facilities: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Setup facilities whose name begins with the bill's whole name, or the other way round, word for word
+    ("Facility A" and "Facility A - Albany"). Only ever a suggestion for a person: never a placement."""
+
+    bill = _norm_text(name)
+    if len(bill) < 3:
+        return []
+    found = []
+    for facility in facilities:
+        setup = _norm_text(facility.get("name"))
+        if setup and bill != setup and (setup.startswith(bill + " ") or bill.startswith(setup + " ")):
+            found.append(facility)
+    return found
+
+
 def match_facility(name: Any, address: Any, facilities: list[dict[str, Any]],
                    company: Any = None) -> dict[str, Any] | None:
     """The Setup facility a bill belongs to by name or address, or None (see ``match_facility_state``)."""
@@ -311,6 +390,15 @@ class FacilityPlacement:
     how: str | None = None
     note: str | None = None
     ambiguous: bool = False
+    # What a reviewer is told about the placement (the Evidence tree row's ``facility_basis``): ``by`` is
+    # ``reviewer``, ``facility_name``, ``service_address``, ``account_number`` or ``meter_number``; ``reason`` is a
+    # plain sentence. ``candidates`` are the facilities an ambiguous number points at.
+    by: str | None = None
+    reason: str | None = None
+    candidates: tuple[dict[str, Any], ...] = ()
+    # The name matched a Setup facility but the printed address plainly is not its address: nothing is placed (a
+    # person decides) and ``note`` says so. ``candidates`` are that facility and the one the address points at.
+    conflict: bool = False
 
 
 def place_on_facility(facilities: list[dict[str, Any]], decisions: dict[str, dict[str, Any]], document_id: str,
@@ -328,24 +416,45 @@ def place_on_facility(facilities: list[dict[str, Any]], decisions: dict[str, dic
     if chosen:
         for facility in facilities:
             if facility.get("facilityId") == chosen:
-                return FacilityPlacement(facility, "Chosen by the reviewer")
+                return FacilityPlacement(facility, "Chosen by the reviewer", by="reviewer",
+                                         reason=chosen_sentence(facility.get("name")))
     name, address = record.for_placement("facility_name"), record.for_placement("service_address")
     found, ambiguous = match_facility_state(name, address, facilities, company)
     if found is not None:
         by_name = match_facility(name, None, facilities, company) is found
-        return FacilityPlacement(found, "Facility name in Setup" if by_name else "Service address in Setup")
+        where = address_conflict(address, found.get("address")) if by_name and address else None
+        if where is not None:  # the name says X, the address says somewhere else: never placed silently
+            by_number = match_by_identifier(
+                clean_account(record.for_placement("account_number"))
+                if record.for_placement("account_number") is not None else None,
+                record.for_placement("meter_number"), facilities)
+            if by_number.facility is found and not by_number.ambiguous:  # the number agrees with the name: place it
+                return FacilityPlacement(found, by_number.reason, by=f"{by_number.kind}_number",
+                                         reason=matches_sentence(by_number.kind, found.get("name")))
+            other = match_facility(None, address, [f for f in facilities if f is not found], company)
+            why = f"matches {other.get('name')}" if other is not None else f"is {where}"
+            return FacilityPlacement(
+                note=f"Facility name matches {found.get('name')} but the address {why}. Choose the facility.",
+                candidates=(found, other) if other is not None else (found,), conflict=True)
+        return FacilityPlacement(
+            found, "Facility name in Setup" if by_name else "Service address in Setup",
+            by="facility_name" if by_name else "service_address",
+            reason=name_matches_sentence("Facility name" if by_name else "Service address", found.get("name")))
     if ambiguous:
         return FacilityPlacement()
     account = record.for_placement("account_number")  # a bill saved before the label was dropped still matches
     by_number = match_by_identifier(clean_account(account) if account is not None else None,
                                     record.for_placement("meter_number"), facilities)
     if by_number.ambiguous:
-        return FacilityPlacement(note=by_number.ambiguous + ". Choose the facility.", ambiguous=True)
+        return FacilityPlacement(note=by_number.ambiguous + ". Choose the facility.", ambiguous=True,
+                                 candidates=by_number.candidates)
     if by_number.facility is None:
-        return FacilityPlacement()
+        near = near_names(name, facilities) if not _norm_text(address) else []
+        return FacilityPlacement(candidates=tuple(near)) if near else FacilityPlacement()
     given = _norm_text(address) and ("address", address) or _norm_text(name) and ("facility name", name) or None
     if given is None:
-        return FacilityPlacement(by_number.facility, by_number.reason)
+        return FacilityPlacement(by_number.facility, by_number.reason, by=f"{by_number.kind}_number",
+                                 reason=matches_sentence(by_number.kind, by_number.facility.get("name")))
     shown = " ".join(str(given[1]).split())
     return FacilityPlacement(note=f"{by_number.what} is listed on {by_number.facility.get('name')}, but this bill's "
                                   f"{given[0]} ({shown}) is not in Setup. Choose the facility.")
@@ -403,9 +512,10 @@ class ReviewedRecord:
         return item.value if item.status in REVIEWED else item.extracted
 
     def date_present(self, name: str) -> bool:
-        """Whether this date field has a date: an accepted or edited one, or one the rules read that nobody
-        rejected (BE-15d). A rejected date is no date, even though the rules read one. An AI reading awaiting
-        acceptance is not missing (it is awaiting, BE-15b), so it counts as present until it is decided."""
+        """Whether this date field has an accepted date: an accepted or edited one, or one the rules read that
+        nobody rejected. A rejected date is no date, even though the rules read one, and neither is an AI
+        suggestion nobody has decided: a suggestion is not an accepted date (one definition of ``date_missing``
+        for the Step 1 rows, the Evidence flag and accept-all)."""
 
         item = self.fields.get(name)
         if item is None:
@@ -414,7 +524,13 @@ class ReviewedRecord:
             return to_date(item.value) is not None
         if item.status == "rejected":
             return False
-        return item.ai_pending or to_date(item.extracted) is not None
+        return to_date(item.extracted) is not None
+
+    def dated(self, name: str) -> Any:
+        """The value of a date field that counts as a date (``date_present``), else None: a rejected date and an
+        undecided AI suggestion give nothing, so no reader works from a date nobody accepted."""
+
+        return self.best(name) if self.date_present(name) else None
 
     def missing_dates(self) -> list[str]:
         """The sides of this record's date with no date, ``"start"`` / ``"end"`` (BE-15d). A one-sided service
@@ -434,7 +550,8 @@ class ReviewedRecord:
 
     @property
     def date_missing(self) -> bool:
-        """The red-dot state of Data Point Review (BE-15d): no accepted or present service period. It is not a
+        """The ONE definition of "date missing": no accepted service period (no date, a rejected period, or one that
+        only exists as an undecided AI suggestion). Step 1 rows, the Evidence flag and accept-all all read this. It is not a
         warning and never changes what the recalculation counts (that is BE-11k's)."""
 
         return len(self.missing_dates()) == 2
@@ -959,22 +1076,77 @@ def _one_field(same: list[ReviewedField]) -> ReviewedField:
                          source_reference=first.source_reference, candidate_id=first.candidate_id, conflict=True)
 
 
-def superseded_ids(decisions: dict[str, dict[str, Any]]) -> set[str]:
-    """Documents another document's decision says it supersedes."""
+def _own_set_aside(decision: Any) -> str | None:
+    """``withdrawn`` or ``duplicate`` when this decision alone leaves its document out, else None."""
 
-    return {
-        str(rel.get("otherDocumentId"))
-        for decision in decisions.values()
-        for rel in decision.get("relationships") or []
-        if isinstance(rel, dict) and rel.get("kind") == "supersedes"
-    }
+    if not isinstance(decision, dict):
+        return None
+    rels = decision.get("relationships")
+    if decision.get("disposition") == "withdrawn":
+        return "withdrawn"
+    if any(isinstance(r, dict) and r.get("kind") == "duplicate" for r in (rels if isinstance(rels, list) else [])):
+        return "duplicate"
+    return None
+
+
+def supersede_edges(decisions: dict[str, dict[str, Any]]) -> dict[str, str]:
+    """old document id -> the document that replaces it, from the reviewers' decisions.
+
+    A replacement is written from either side: the newer document's decision has ``supersedes`` the old one (what
+    save/replace from a request writes), or the old document's decision has ``superseded_by`` the newer one (a
+    reviewer marking it by hand). Both mean the same. A replacement that is itself withdrawn or marked a duplicate
+    replaces nothing (the old document counts again). A document naming itself, and a claim that would make two
+    documents replace each other (directly or round a longer loop), are ignored, so a bad save can never put
+    every document of a loop out of the totals. With two candidates the first newer id, in sorted order, is kept."""
+
+    pairs: set[tuple[str, str]] = set()  # (old, new)
+    for document_id, decision in decisions.items():
+        rels = decision.get("relationships") if isinstance(decision, dict) else None
+        for rel in rels if isinstance(rels, list) else []:
+            if not isinstance(rel, dict) or not rel.get("otherDocumentId"):
+                continue
+            other = str(rel["otherDocumentId"])
+            if rel.get("kind") == "supersedes":
+                pairs.add((other, str(document_id)))
+            elif rel.get("kind") == "superseded_by":
+                pairs.add((str(document_id), other))
+    # A replacement that is itself withdrawn or marked a duplicate replaces nothing: the old document still counts.
+    pairs = {(old, new) for old, new in pairs
+             if old != new and _own_set_aside(decisions.get(new)) is None}
+    successors: dict[str, set[str]] = {}
+    for old, new in pairs:
+        successors.setdefault(old, set()).add(new)
+
+    def reaches(start: str, goal: str) -> bool:
+        seen, stack = set(), [start]
+        while stack:
+            node = stack.pop()
+            if node == goal:
+                return True
+            if node not in seen:
+                seen.add(node)
+                stack.extend(successors.get(node, ()))
+        return False
+
+    found: dict[str, str] = {}
+    for old, new in sorted(pairs, key=lambda pair: (pair[0], pair[1])):
+        if not reaches(new, old):  # new, followed on, never comes back to old
+            found.setdefault(old, new)
+    return found
+
+
+def superseded_ids(decisions: dict[str, dict[str, Any]]) -> set[str]:
+    """Documents another document's decision says it supersedes, or whose own decision says it is superseded."""
+
+    return set(supersede_edges(decisions))
 
 
 def set_aside_reason(decisions: dict[str, dict[str, Any]], document_id: str, superseded: set[str]) -> str | None:
     """Why the reviewer's decisions leave a document out (withdrawn, duplicate, superseded), else None."""
 
     decision = decisions.get(document_id) or {}
-    relationships = [r for r in decision.get("relationships") or [] if isinstance(r, dict)]
+    rels = decision.get("relationships")
+    relationships = [r for r in (rels if isinstance(rels, list) else []) if isinstance(r, dict)]
     if decision.get("disposition") == "withdrawn":
         return "withdrawn"
     if any(r.get("kind") == "duplicate" for r in relationships):

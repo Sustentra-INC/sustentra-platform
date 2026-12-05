@@ -182,7 +182,11 @@
           }
         },
         "chosen": {
-          "type": "string"
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The option in use. Null only for a unit conversion none of whose options can be used (the line could not be calculated in its source)."
         },
         "chosen_by": {
           "enum": [
@@ -305,6 +309,20 @@
             "null"
           ],
           "description": "Why an option is unavailable, as a code: no_factor_in_source (an emission factor source has no factor for the line's fuel, gas or unit). Left out where null."
+        },
+        "factor": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "A unit conversion option (choice unit_conversion): the exact factor Step 2 applies. Left out elsewhere."
+        },
+        "result_unit": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "A unit conversion option: the unit it leaves the activity data in. Left out elsewhere."
         }
       }
     },

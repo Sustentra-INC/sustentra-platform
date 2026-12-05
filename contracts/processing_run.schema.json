@@ -107,6 +107,32 @@
         "null"
       ]
     },
+    "halted": {
+      "description": "True when the read stopped with nothing to review (a scan needing OCR, an unrecognised type, a type with no field list, a password). Always present: false when the read did not halt, and while the run is queued or running. A scan needing OCR is a completed run (PDF) or a failed one (photo, error_code ocr_required); both say true.",
+      "type": "boolean"
+    },
+    "halt_code": {
+      "description": "Why the read halted (ocr_required, unsupported_document, no_extraction_targets, password_protected, unreadable_document, ...); null when it did not.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "halt_reason": {
+      "description": "The plain sentence for halt_code, to show the user; null when the read did not halt.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "read_outcome": {
+      "enum": ["halted", "read", "failed", "reading", "queued", "not_started", null],
+      "description": "Where the read ended, the same for every file kind: halted (the read stopped with nothing to review: a scan or photo needing OCR, an unrecognised type, a password; halted is true), read (completed), failed (a real failure: the reader broke, the file is gone), reading (in_progress or waiting_on_chunks), queued or not_started. An unreadable or password-protected file is halted too. A failed status whose latest run's error_code is not a halt code (for example file_missing after an older halted read) is failed. Unlike status, it does not depend on whether the file is a PDF or a photo: a scanned PDF needing OCR ends status completed and a photo with the same halt ends status failed, and both say halted.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "chunks": {
       "description": "Only for a PDF read in page chunks (waiting_on_chunks, then until the run ends): how many chunks there are, how many are done or failed, and the page ranges of the failed ones (a failed chunk leaves its pages unread).",
       "type": "object",

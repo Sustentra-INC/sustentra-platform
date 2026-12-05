@@ -1,0 +1,580 @@
+"""AI-T1 (Aman's test 1): Sustentra's AI read in parts against the rule extractors, both scored on the answer keys.
+
+Every keyed document of every set is read twice, in process (no server, no database):
+
+* by the rule extractors (the production pipeline with every AI hook off, Textract off);
+* by the production whole-document AI read in parts (``AiExtraction.assist(independent=True)``: the same parts,
+  overlap, prompts, model, multi-record fill and spend guard as production), asked for every field and shown no
+  extractor value. The document type and, on a multi-record file, the records stay the extractor's.
+
+Both readings go through the accuracy harness's scorer (``backend.tools.accuracy``: same key parsing, field mapping,
+normalisation and tolerances), and every key cell is then put in one bucket:
+
+    agree       both gave a value and the values are the same (both right, or the same wrong value)
+    disagree    both gave a value and they differ
+    ai_only     only the AI gave a value          rule_only   only the rules gave a value
+    both_missed neither gave a value              not_targeted / unmapped / unscored: not a scored cell
+
+Per set, per document type, per field family and per document: those buckets, each reader's match / wrong / missed,
+and the AI cost (tokens and USD from the adapter's own cost accounting). Writes ``summary.md``, ``fields.csv`` (one
+row per key cell, short values only) and ``documents.csv`` to ``--out``. No document text is written or printed.
+
+    python backend/scripts/ai_t1_run.py --dry-run --set STG DOCS KEY --set NPL DOCS KEY --set LHF DOCS KEY
+    python backend/scripts/ai_t1_run.py --max-usd 15 --set STG DOCS KEY ...  # real AI: asks for the key, hidden
+
+The API key: ``ANTHROPIC_API_KEY`` from the environment, else asked with ``getpass`` (hidden, never on a command line),
+set in this process only, never written, logged or echoed. ``--max-usd`` stops the AI before the run's cost could pass
+it: the production spend guard is set to the budget less one worst-case call, and a wrapper refuses any call that
+could still cross it. ``--dry-run`` reads with the rules only: no key, no network, no cost.
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import getpass
+import logging
+import os
+import sys
+from collections import Counter, defaultdict
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+from datetime import datetime
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+from backend.app.adapters.llm.base import LlmClient, ModelT, StructuredReply  # noqa: E402
+from backend.app.core.config import AiProvider, Settings, get_settings  # noqa: E402
+from backend.tools.accuracy.model import MATCH, MISSED, NOT_TARGETED, WRONG, ExtractedDoc, Outcome  # noqa: E402
+
+SCORED = (MATCH, WRONG, MISSED)
+GIVEN = (MATCH, WRONG)
+AGREE, DISAGREE, AI_ONLY, RULE_ONLY, BOTH_MISSED = "agree", "disagree", "ai_only", "rule_only", "both_missed"
+UNMAPPED, NOT_TARGETED_CELL, UNSCORED_CELL = "unmapped", "not_targeted", "unscored"
+BUCKETS = (AGREE, DISAGREE, AI_ONLY, RULE_ONLY, BOTH_MISSED)
+# The document's type (and the non-evidence verdict) is the extractor's in both readings: not an AI comparison.
+TYPE_FAMILIES = frozenset({"document_recognition", "non_evidence_rejected"})
+VALUE_CHARS = 60  # a value in the CSV is cut to this: short field values only, never text
+MICRO = 1_000_000
+DEFAULT_MAX_USD = 15.0
+WORST_CASE_SAFETY = 1.5  # one call's worst case, times this, is held back from the budget
+
+
+# --- scoring (pure: unit-tested with fictional outcomes) ----------------------------------------------------------
+
+def _same_value(a: str, b: str) -> bool:
+    from backend.tools.accuracy.independent import same_reading
+    return same_reading(a, b, total="(sum of" in a + b)
+
+
+def bucket(rules: Outcome, ai: Outcome | None) -> str:
+    """The bucket of one key cell. ``ai`` None: no AI reading (a dry run), so only the rules' side is known."""
+
+    statuses = {rules.status} | ({ai.status} if ai is not None else set())
+    if not statuses & set(SCORED):
+        if rules.reason == "no_mapping":
+            return UNMAPPED
+        return NOT_TARGETED_CELL if rules.status == NOT_TARGETED else UNSCORED_CELL
+    if ai is None:
+        return ""
+    rule_given, ai_given = rules.status in GIVEN, ai.status in GIVEN
+    if rule_given and ai_given:
+        if rules.status == MATCH and ai.status == MATCH:
+            return AGREE
+        if rules.status == WRONG and ai.status == WRONG and _same_value(rules.actual, ai.actual):
+            return AGREE
+        return DISAGREE
+    if ai_given:
+        return AI_ONLY
+    if rule_given:
+        return RULE_ONLY
+    return BOTH_MISSED
+
+
+def pair(rules: list[Outcome], ai: list[Outcome] | None) -> list[tuple[Outcome, Outcome | None]]:
+    """Each rules outcome with the AI outcome of the same key cell (same document, family, label, expected value and
+    occurrence). Both scorers read the same key cells in the same order, so the n-th repeat pairs with the n-th."""
+
+    if ai is None:
+        return [(o, None) for o in rules]
+
+    def keyed(outcomes: list[Outcome]) -> dict[tuple[str, str, str, str, int], Outcome]:
+        seen: Counter[tuple[str, str, str, str]] = Counter()
+        out: dict[tuple[str, str, str, str, int], Outcome] = {}
+        for o in outcomes:
+            base = (o.filename, o.family, o.label, o.expected)
+            out[(*base, seen[base])] = o
+            seen[base] += 1
+        return out
+
+    theirs = keyed(ai)
+    return [(o, None if o.family in TYPE_FAMILIES else theirs.get(k)) for k, o in keyed(rules).items()]
+
+
+@dataclass
+class Tally:
+    """Counts for one group of key cells (a set, a type, a family, a document)."""
+
+    cells: int = 0  # scored by at least one reader (each reader's counts are on the cells it scored)
+    rules: Counter[str] = field(default_factory=Counter)  # match / wrong / missed
+    ai: Counter[str] = field(default_factory=Counter)
+    buckets: Counter[str] = field(default_factory=Counter)
+    correct: Counter[str] = field(default_factory=Counter)  # agree / ai_only / rule_only cells that match the key
+    not_scored: Counter[str] = field(default_factory=Counter)  # not_targeted / unmapped / unscored
+
+    def add(self, rules: Outcome, ai: Outcome | None) -> None:
+        b = bucket(rules, ai)
+        if b in (UNMAPPED, NOT_TARGETED_CELL, UNSCORED_CELL):
+            self.not_scored[b] += 1
+            return
+        self.cells += 1
+        if rules.status in SCORED:  # each reader is counted on the cells its own scorer scored
+            self.rules[rules.status] += 1
+        if ai is not None and ai.status in SCORED:
+            self.ai[ai.status] += 1
+        if b:
+            self.buckets[b] += 1
+            if (b == AGREE and rules.status == MATCH) or (b == AI_ONLY and ai is not None and ai.status == MATCH) \
+                    or (b == RULE_ONLY and rules.status == MATCH):
+                self.correct[b] += 1
+
+    def merge(self, other: Tally) -> None:
+        self.cells += other.cells
+        for mine, theirs in ((self.rules, other.rules), (self.ai, other.ai), (self.buckets, other.buckets),
+                             (self.correct, other.correct), (self.not_scored, other.not_scored)):
+            mine.update(theirs)
+
+    @property
+    def agreement(self) -> float | None:
+        """Agree over the cells where both readers gave a value."""
+
+        both = self.buckets[AGREE] + self.buckets[DISAGREE]
+        return self.buckets[AGREE] / both if both else None
+
+
+def precision(c: Counter[str]) -> float | None:
+    given = c[MATCH] + c[WRONG]
+    return c[MATCH] / given if given else None
+
+
+def recall(c: Counter[str]) -> float | None:
+    scored = c[MATCH] + c[WRONG] + c[MISSED]
+    return c[MATCH] / scored if scored else None
+
+
+def tally_by(rows: Iterable[tuple[Outcome, Outcome | None]], key: Callable[[Outcome], str]) -> dict[str, Tally]:
+    groups: dict[str, Tally] = defaultdict(Tally)
+    for rules, ai in rows:
+        groups[key(rules)].add(rules, ai)
+    return dict(sorted(groups.items()))
+
+
+# --- the AI key and the budget -------------------------------------------------------------------------------------
+
+def obtain_key() -> None:
+    """ANTHROPIC_API_KEY for this process only: from the environment, else a hidden prompt. Never written or shown."""
+
+    if (os.environ.get("ANTHROPIC_API_KEY") or "").strip():
+        return
+    key = getpass.getpass("ANTHROPIC_API_KEY (hidden): ").strip()
+    if not key:
+        raise SystemExit("no key given: nothing was run (use --dry-run for the rules alone)")
+    os.environ["ANTHROPIC_API_KEY"] = key
+
+
+def worst_case_call_usd(settings: Settings) -> float:
+    """The most one call can cost: a full part of input and the largest reply any AI read asks for."""
+
+    from backend.app.adapters.llm.pricing import price_for
+    from backend.app.services import ai_extraction, ai_record_fill
+
+    price = price_for(settings.ai_provider, settings.ai_model, prompt_tokens=settings.ai_part_tokens)
+    out_tokens = max(ai_extraction.MAX_OUTPUT_TOKENS, ai_record_fill.MAX_OUTPUT_TOKENS)
+    usd = (Decimal(settings.ai_part_tokens) * price.input + Decimal(out_tokens) * price.output) / MICRO
+    return float(usd) * WORST_CASE_SAFETY
+
+
+class BudgetExceeded(RuntimeError):
+    pass
+
+
+class BudgetGuard(LlmClient):
+    """Refuses a call that could take the run past ``max_usd`` (the AI code reads that as a failed call and stops the
+    document's read); counts the adapter's own cost of every reply."""
+
+    def __init__(self, inner: LlmClient, max_usd: float, worst_case_usd: float) -> None:
+        self._inner = inner
+        self.max_micro = round(max_usd * MICRO)
+        self.worst_micro = round(worst_case_usd * MICRO)
+        self.spent_micro = 0
+        self.refused = 0
+        self.failed = 0
+
+    @property
+    def provider(self) -> AiProvider:
+        return self._inner.provider
+
+    @property
+    def model(self) -> str:
+        return self._inner.model
+
+    def structured(self, *, system: str, content: Any, output_type: type[ModelT], max_tokens: int) -> StructuredReply[ModelT]:
+        if self.spent_micro + self.worst_micro > self.max_micro:
+            self.refused += 1
+            raise BudgetExceeded("the --max-usd budget could be exceeded by this call")
+        try:
+            reply = self._inner.structured(system=system, content=content, output_type=output_type, max_tokens=max_tokens)
+        except Exception:
+            self.failed += 1  # the AI code reads it as a failed call; the type is all that is ever shown
+            raise
+        self.spent_micro += int(reply.cost_microusd or 0)
+        return reply
+
+
+# --- the run --------------------------------------------------------------------------------------------------------
+
+@dataclass
+class SetRun:
+    name: str
+    docs: list[dict[str, Any]]  # independent.read_document's dict (or the rules-only equivalent)
+    pairs: list[tuple[Outcome, Outcome | None]]
+    types: dict[str, str]  # filename -> the extractor's document type
+    key_types: dict[str, str]  # filename -> the key's document type
+    unmapped_labels: dict[str, int]
+    rules_values_no_key: int
+    ai_values_no_key: int
+    unmapped_ai_fields: dict[str, int]
+    keyed_not_found: int
+
+
+def _type_of(doc: ExtractedDoc | None) -> str:
+    if doc is None:
+        return "(not read)"
+    if doc.error:
+        return f"(error {doc.error})"
+    return doc.canonical_type_id or (f"(halted {doc.halt_code})" if doc.halt_code else "(untyped)")
+
+
+def run_set(name: str, docs_dir: Path, key_path: Path, read: Callable[[Path], dict[str, Any]], with_ai: bool) -> SetRun:
+    from backend.tools.accuracy.independent import MAPPED_FIELDS
+    from backend.tools.accuracy.keys import read_key
+    from backend.tools.accuracy.scorer import SetScorer
+
+    cells = read_key(key_path, name)
+    present = {p.name for p in docs_dir.iterdir() if p.is_file()}
+    keyed = {c.filename for c in cells} & present
+    docs = []
+    for path in sorted(docs_dir.iterdir()):
+        if path.is_file() and path.name in keyed:
+            print(f"  {name}: {path.name}", file=sys.stderr, flush=True)
+            docs.append(read(path))
+    rules_scorer = SetScorer(name, cells, {d["filename"]: d["extractor"] for d in docs})
+    rules_outcomes = rules_scorer.score()
+    ai_outcomes: list[Outcome] | None = None
+    ai_no_key = 0
+    unmapped_ai: Counter[str] = Counter()
+    if with_ai:
+        ai_scorer = SetScorer(name, cells, {d["filename"]: d["ai"] for d in docs})
+        ai_outcomes = ai_scorer.score()
+        ai_no_key = sum(ai_scorer.extracted_unscored.values())
+        for d in docs:
+            for fname, n in (d.get("ai_values") or {}).items():
+                if fname not in MAPPED_FIELDS:
+                    unmapped_ai[fname] += n
+    key_types: dict[str, str] = {}
+    for c in cells:
+        key_types.setdefault(c.filename, c.document_type)
+    return SetRun(name, docs, pair(rules_outcomes, ai_outcomes), {d["filename"]: _type_of(d["extractor"]) for d in docs},
+                  key_types, dict(sorted(rules_scorer.unmapped_labels.items())),
+                  sum(rules_scorer.extracted_unscored.values()), ai_no_key, dict(sorted(unmapped_ai.items())),
+                  len({c.filename for c in cells} - present))
+
+
+def rules_reader() -> Callable[[Path], dict[str, Any]]:
+    from backend.tools.accuracy.runner import _env, build_service, extract_document
+
+    service, _ = build_service(None)
+
+    def read(path: Path) -> dict[str, Any]:
+        with _env(TEXTRACT_ENABLED="false"):
+            doc = extract_document(service, None, path)
+        return {"filename": path.name, "extractor": doc, "ai": None, "calls": 0, "parts": 0, "input_tokens": 0,
+                "output_tokens": 0, "cost_microusd": 0, "unpriced": 0, "not_read": None, "dropped": {}, "multi": False}
+
+    return read
+
+
+def ai_reader(client: LlmClient, settings: Settings) -> Callable[[Path], dict[str, Any]]:
+    from backend.tools.accuracy import independent
+    from backend.tools.accuracy.runner import build_service
+
+    rules, _ = build_service(None)
+    ai, ledger, timer, clock = independent.build_ai(client, base=settings)
+
+    def read(path: Path) -> dict[str, Any]:
+        return independent.read_document(rules, ai, ledger, timer, clock, path)
+
+    return read
+
+
+def ai_settings(max_usd: float) -> tuple[Settings, float]:
+    """The run's settings: Anthropic, the configured model, AI on, whole documents (no short inline deadline), and the
+    spend guard at the budget less one worst-case call. Returns (settings, worst case of one call in USD)."""
+
+    from pydantic import SecretStr
+
+    base = get_settings()
+    key = (os.environ.get("ANTHROPIC_API_KEY") or "").strip()  # set by obtain_key; settings may predate it
+    settings = base.model_copy(update={
+        **({"anthropic_api_key": SecretStr(key)} if key else {}), "ai_provider": "anthropic", "ai_suggestions_enabled": True, "s1_ai_routing_shadow": False,
+        "ai_inline_budget_seconds": 600, "s1_reader_max_run_seconds": 7200})
+    worst = worst_case_call_usd(settings)
+    return settings.model_copy(update={"ai_monthly_cap_usd": max(0.0, max_usd - worst)}), worst
+
+
+# --- the report -----------------------------------------------------------------------------------------------------
+
+def pct(x: float | None) -> str:
+    return "-" if x is None else f"{x:.1%}"
+
+
+def short(value: str) -> str:
+    text = " ".join(str(value or "").split())
+    return text if len(text) <= VALUE_CHARS else text[: VALUE_CHARS - 1] + "…"
+
+
+def _table(title: str, groups: dict[str, Tally], with_ai: bool) -> list[str]:
+    if with_ai:
+        head = ("| " + title + " | cells | rules P | rules R | AI P | AI R | agree % | agree | disagree | AI only (right) "
+                "| rule only (right) | both missed | rules wrong | AI wrong |")
+        sep = "|---|" + "---|" * 13
+    else:
+        head = f"| {title} | cells | rules P | rules R | match | wrong | missed |"
+        sep = "|---|" + "---|" * 6
+    lines = [head, sep]
+    total = Tally()
+    for name, t in [*((n, g) for n, g in groups.items() if g.cells), ("**all**", total)]:
+        if name != "**all**":
+            total.merge(t)
+        if with_ai:
+            b, c = t.buckets, t.correct
+            lines.append(f"| {name} | {t.cells} | {pct(precision(t.rules))} | {pct(recall(t.rules))} | {pct(precision(t.ai))} "
+                         f"| {pct(recall(t.ai))} | {pct(t.agreement)} | {b[AGREE]} | {b[DISAGREE]} | {b[AI_ONLY]} ({c[AI_ONLY]}) "
+                         f"| {b[RULE_ONLY]} ({c[RULE_ONLY]}) | {b[BOTH_MISSED]} | {t.rules[WRONG]} | {t.ai[WRONG]} |")
+        else:
+            lines.append(f"| {name} | {t.cells} | {pct(precision(t.rules))} | {pct(recall(t.rules))} | {t.rules[MATCH]} "
+                         f"| {t.rules[WRONG]} | {t.rules[MISSED]} |")
+    return lines
+
+
+def _cost(docs: list[dict[str, Any]]) -> dict[str, Any]:
+    return {"calls": sum(d["calls"] for d in docs), "parts": sum(d["parts"] for d in docs),
+            "input_tokens": sum(d["input_tokens"] for d in docs), "output_tokens": sum(d["output_tokens"] for d in docs),
+            "usd": sum(d["cost_microusd"] for d in docs) / MICRO, "unpriced": sum(d.get("unpriced", 0) for d in docs),
+            "read_in_part": [d["filename"] for d in docs if d.get("not_read")]}
+
+
+def _cost_line(c: dict[str, Any]) -> str:
+    lower = " (lower bound: " + str(c["unpriced"]) + " calls unpriced)" if c["unpriced"] else ""
+    return (f"AI cost ${c['usd']:.4f}{lower}: {c['calls']} calls, {c['parts']} parts, {c['input_tokens']:,} input and "
+            f"{c['output_tokens']:,} output tokens. Read in part: {len(c['read_in_part'])}"
+            + (f" ({', '.join(c['read_in_part'])})" if c["read_in_part"] else "") + ".")
+
+
+def render_summary(runs: list[SetRun], mode: str, meta: dict[str, str]) -> str:
+    with_ai = mode != "dry-run"
+    lines = ["# AI-T1: Sustentra's AI (read in parts) vs the rule extractors", "",
+             f"Mode: **{mode}**. " + " ".join(f"{k}: {v}." for k, v in meta.items()), "",
+             "Textract (OCR) is off, as in the accuracy harness: a scan or photo halts `ocr_required` and neither "
+             "reader sees its text (those cells count as misses for both).", ""]
+    if with_ai:
+        lines += ["AI values are given the extractor's document type and records (record splitting and row selection "
+                  "come from the extractor). Same key, scorer and tolerances for both readers. Document recognition and "
+                  "non-evidence rejection are the extractor's in both readings: counted for the rules, not compared.", "",
+                  "Buckets per key cell: **agree** both gave a value and it is the same; **disagree** both gave values "
+                  "that differ; **AI only** / **rule only** only that reader gave a value (in brackets: how many were "
+                  "right); **both missed** neither gave one. agree % = agree / (agree + disagree). P = precision "
+                  "(match / given), R = recall (match / scored).", ""]
+    else:
+        lines += ["Dry run: the rule extractors only (no AI, no key, no cost). AI columns appear on a real run.", ""]
+    every = [p for r in runs for p in r.pairs]
+    lines += ["## Overall", ""] + _table("set", {r.name: tally_by(r.pairs, lambda o: "all")["all"] for r in runs if r.pairs},
+                                          with_ai)
+    if with_ai:
+        lines += ["", _cost_line(_cost([d for r in runs for d in r.docs]))]
+    type_of = {(r.name, f): t for r in runs for f, t in r.types.items()}
+    lines += ["", "## By document type (all sets)", ""]
+    lines += _table("document type", tally_by(every, lambda o: type_of.get((o.set_name, o.filename), "(not read)")), with_ai)
+    lines += ["", "## By field family (all sets)", ""] + _table("family", tally_by(every, lambda o: o.family), with_ai)
+    for r in runs:
+        t = tally_by(r.pairs, lambda o: "all").get("all", Tally())
+        lines += ["", f"## {r.name}", "",
+                  f"{len(r.docs)} keyed documents read; {r.keyed_not_found} keyed documents not in the folder. "
+                  f"Key cells not scored: {dict(t.not_scored) or 'none'}."]
+        if with_ai:
+            lines += ["", _cost_line(_cost(r.docs))]
+        types = r.types
+        lines += ["", "By document type:", ""] + _table("document type", tally_by(r.pairs, lambda o: types.get(o.filename, "(not read)")), with_ai)
+        lines += ["", "By document:", ""] + _table("document", tally_by(r.pairs, lambda o: o.filename), with_ai)
+        lines += ["", f"Unmapped key labels (no field family): {r.unmapped_labels or 'none'}.",
+                  f"Rule values with no key cell: {r.rules_values_no_key}."]
+        if with_ai:
+            lines += [f"AI values with no key cell: {r.ai_values_no_key}. AI fields no key family reads: "
+                      f"{r.unmapped_ai_fields or 'none'}."]
+    return "\n".join(lines) + "\n"
+
+
+FIELD_COLUMNS = ("set", "document", "document_type", "key_document_type", "family", "field_label", "record", "expected",
+                 "rules_value", "rules_status", "rules_silent", "ai_value", "ai_status", "bucket", "reason")
+
+
+def field_rows(runs: list[SetRun]) -> Iterable[dict[str, Any]]:
+    for r in runs:
+        for rules, ai in r.pairs:
+            yield {"set": r.name, "document": rules.filename, "document_type": r.types.get(rules.filename, ""),
+                   "key_document_type": r.key_types.get(rules.filename, ""), "family": rules.family,
+                   "field_label": short(rules.label), "record": "" if rules.record is None else rules.record,
+                   "expected": short(rules.expected), "rules_value": short(rules.actual), "rules_status": rules.status,
+                   "rules_silent": "yes" if rules.silent else "", "ai_value": short(ai.actual) if ai else "",
+                   "ai_status": ai.status if ai else "", "bucket": bucket(rules, ai), "reason": rules.reason}
+
+
+DOC_COLUMNS = ("set", "document", "document_type", "cells", "rules_match", "rules_wrong", "rules_missed", "ai_match",
+               "ai_wrong", "ai_missed", *BUCKETS, "calls", "parts", "input_tokens", "output_tokens", "usd", "read_in_part")
+
+
+def document_rows(runs: list[SetRun]) -> Iterable[dict[str, Any]]:
+    for r in runs:
+        groups = tally_by(r.pairs, lambda o: o.filename)
+        for d in r.docs:
+            t = groups.get(d["filename"], Tally())
+            yield {"set": r.name, "document": d["filename"], "document_type": r.types.get(d["filename"], ""),
+                   "cells": t.cells, "rules_match": t.rules[MATCH], "rules_wrong": t.rules[WRONG],
+                   "rules_missed": t.rules[MISSED], "ai_match": t.ai[MATCH], "ai_wrong": t.ai[WRONG],
+                   "ai_missed": t.ai[MISSED], **{b: t.buckets[b] for b in BUCKETS}, "calls": d["calls"],
+                   "parts": d["parts"], "input_tokens": d["input_tokens"], "output_tokens": d["output_tokens"],
+                   "usd": f"{d['cost_microusd'] / MICRO:.6f}", "read_in_part": "yes" if d.get("not_read") else ""}
+
+
+def write_csv(path: Path, columns: tuple[str, ...], rows: Iterable[dict[str, Any]]) -> None:
+    with path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=columns)
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+# --- main -----------------------------------------------------------------------------------------------------------
+
+def parse_args(argv: list[str] | None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(prog="ai_t1_run.py", description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--set", dest="sets", nargs=3, action="append", required=True,
+                        metavar=("NAME", "DOCS_DIR", "KEY_CSV"), help="a test set (repeatable); read in place, never copied")
+    parser.add_argument("--out", type=Path, default=None,
+                        help="results folder (default ~/.cache/sustentra-ai-t1/<timestamp>; never inside the repo)")
+    parser.add_argument("--dry-run", action="store_true", help="rule extractors only: no AI, no key, no cost")
+    parser.add_argument("--max-usd", type=float, default=DEFAULT_MAX_USD,
+                        help=f"stop the AI before the run's cost could pass this (default {DEFAULT_MAX_USD:g})")
+    replies = parser.add_mutually_exclusive_group()
+    replies.add_argument("--save-replies", type=Path, metavar="DIR",
+                         help="also save the AI's replies to DIR (they quote document text: keep DIR private)")
+    replies.add_argument("--replay", type=Path, metavar="DIR",
+                         help="answer from replies saved with --save-replies: no key, no network, no cost")
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    from backend.tools.accuracy.ai_replay import RecordingClaude, ReplayClaude
+    from backend.tools.accuracy.cli import refuse_inside_repo
+
+    sets = [(name, Path(d).expanduser(), Path(k).expanduser()) for name, d, k in args.sets]
+    for name, docs, key in sets:
+        if not docs.is_dir() or not key.is_file():
+            print(f"{name}: {docs} is not a folder or {key} is not a file", file=sys.stderr)
+            return 2
+        refuse_inside_repo(docs, f"the {name} documents folder")
+        refuse_inside_repo(key, f"the {name} answer key")
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    out: Path = (args.out or Path.home() / ".cache" / "sustentra-ai-t1" / stamp).expanduser()
+    refuse_inside_repo(out, "the output folder")
+    for directory in (args.save_replies, args.replay):
+        if directory is not None:
+            refuse_inside_repo(directory, "the AI reply folder")
+    if args.max_usd <= 0:
+        print("--max-usd must be above 0", file=sys.stderr)
+        return 2
+    logging.basicConfig(level=logging.WARNING)
+
+    meta: dict[str, str] = {"run": stamp}
+    guard: BudgetGuard | None = None
+    replay: ReplayClaude | None = None
+    if args.dry_run:
+        mode = "dry-run"
+        read = rules_reader()
+    else:
+        if args.replay is None:
+            obtain_key()
+        settings, worst = ai_settings(args.max_usd)
+        client: LlmClient
+        if args.replay is not None:
+            if not args.replay.is_dir():
+                print(f"{args.replay} is not a folder of saved replies", file=sys.stderr)
+                return 2
+            replay = ReplayClaude(args.replay, model=settings.ai_model, provider=settings.ai_provider)
+            client, mode = replay, "ai-replay"
+        else:
+            from backend.app.adapters.llm.factory import get_llm
+            real = get_llm(settings)
+            if real is None:
+                print("no Anthropic client could be built (no key in this process)", file=sys.stderr)
+                return 2
+            guard = BudgetGuard(real, args.max_usd, worst)
+            client = RecordingClaude(guard, args.save_replies) if args.save_replies is not None else guard
+            mode = "ai"
+        meta.update({"provider": settings.ai_provider, "model": settings.ai_model, "effort": settings.ai_effort,
+                     "part tokens": str(settings.ai_part_tokens), "budget": f"${args.max_usd:.2f}",
+                     "worst case per call": f"${worst:.4f}"})
+        read = ai_reader(client, settings)
+
+    runs = [run_set(name, docs, key, read, with_ai=not args.dry_run) for name, docs, key in sets]
+    if guard is not None:
+        meta["spent"] = f"${guard.spent_micro / MICRO:.4f}"
+        if guard.refused:
+            meta["calls refused by the budget"] = str(guard.refused)
+        if guard.failed:
+            meta["calls that failed (network, auth, rate limit)"] = str(guard.failed)
+
+    out.mkdir(parents=True, exist_ok=True)
+    summary = render_summary(runs, mode, meta)
+    (out / "summary.md").write_text(summary, encoding="utf-8")
+    write_csv(out / "fields.csv", FIELD_COLUMNS, field_rows(runs))
+    write_csv(out / "documents.csv", DOC_COLUMNS, document_rows(runs))
+    overall = tally_by([p for r in runs for p in r.pairs], lambda o: "all").get("all", Tally())
+    print(f"\nAI-T1 {mode}: {overall.cells} scored cells; rules P {pct(precision(overall.rules))} "
+          f"R {pct(recall(overall.rules))}" + ("" if args.dry_run else
+          f"; AI P {pct(precision(overall.ai))} R {pct(recall(overall.ai))}; agree {pct(overall.agreement)}"))
+    for r in runs:
+        t = tally_by(r.pairs, lambda o: "all").get("all", Tally())
+        print(f"  {r.name}: {len(r.docs)} docs, {t.cells} cells, rules match {t.rules[MATCH]} wrong {t.rules[WRONG]} "
+              f"missed {t.rules[MISSED]}" + ("" if args.dry_run else
+              f"; AI match {t.ai[MATCH]} wrong {t.ai[WRONG]} missed {t.ai[MISSED]}; agree {t.buckets[AGREE]} "
+              f"disagree {t.buckets[DISAGREE]} ai_only {t.buckets[AI_ONLY]} rule_only {t.buckets[RULE_ONLY]} "
+              f"both_missed {t.buckets[BOTH_MISSED]}"))
+    if guard is not None:
+        print(f"  AI spent ${guard.spent_micro / MICRO:.4f} of ${args.max_usd:.2f}; calls refused by the budget "
+              f"{guard.refused}, calls failed {guard.failed}")
+    print(f"Results: {out}")
+    if replay is not None and replay.misses:
+        print(f"{len(replay.misses)} AI request(s) had no saved reply: those reads are incomplete", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

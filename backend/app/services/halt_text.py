@@ -26,7 +26,10 @@ PLAIN_HALT: dict[str, str] = {
     "scan_limit_reached": SCAN_LIMIT_SENTENCE,
     "scan_limit_unchecked": SCAN_UNCHECKED_SENTENCE,
     "unsupported_document": "We couldn't tell what kind of document this is. Choose its type in Evidence.",
+    # Not a pipeline halt code: ``document_halt`` says it for a typed document whose type has no field list.
+    "no_extraction_targets": "No values could be read from this document type yet.",
 }
+NO_TARGETS = "no_extraction_targets"
 
 # Halts whose server sentence is already plain (no ids, scores or parser output).
 _OWN_SENTENCE = frozenset({"document_too_long"})
@@ -157,3 +160,70 @@ def plain_pipeline_result(result: dict[str, Any]) -> dict[str, Any]:
     if isinstance(extraction, dict) and extraction.get("halt_reason"):
         cleaned["extraction_result"] = {**extraction, "halt_reason": plain_halt_reason(extraction["halt_reason"])}
     return cleaned
+
+
+# --- a document's read state: did the read stop with nothing to review? ------------------------
+#
+# A pipeline run that halts (a scan with OCR off, an unrecognised type, a password) or reads a type that has
+# no field list ends ``partial`` with no values, and its processing run still ends ``completed``: the reader
+# finished its pass. ``document_halt`` says so for the documents list, the processing runs and the Evidence
+# tree, in the words ``document_batches`` already uses (``halt_code`` and the plain sentence ``halt_reason``).
+
+NOT_HALTED: dict[str, Any] = {"halted": False, "halt_code": None, "halt_reason": None}
+
+
+def document_halt(pipeline_run: dict[str, Any] | None, processing_status: str | None = None) -> dict[str, Any]:
+    """``{halted, halt_code, halt_reason}`` for a document from its latest pipeline run (None: not halted).
+    ``halt_reason`` is the plain sentence for the code, never the pipeline's own text. A document being read
+    right now (``queued``, ``in_progress``) is not halted: its last run is the one before. A stored run that
+    does not look as expected leaves the document unmarked; it never raises."""
+
+    if not isinstance(pipeline_run, dict) or processing_status in ("queued", "in_progress"):
+        return dict(NOT_HALTED)
+    halt = pipeline_run.get("halt_reason")
+    if halt and isinstance(halt, dict):
+        plain = plain_halt_reason(halt)
+        if plain and plain["code"]:
+            return {"halted": True, "halt_code": plain["code"], "halt_reason": plain["message"]}
+    warnings = pipeline_run.get("warnings")
+    if (pipeline_run.get("status") == "partial" and pipeline_run.get("canonical_type_id")
+            and isinstance(warnings, list) and any(str(w).startswith("No extraction targets") for w in warnings)):
+        return {"halted": True, "halt_code": NO_TARGETS, "halt_reason": PLAIN_HALT[NO_TARGETS]}
+    return dict(NOT_HALTED)
+
+
+# One word for where a read ended, whatever the file kind. ``processing_status`` is not it: a scanned PDF that needs OCR
+# ends ``completed`` while a photo with the same halt ends ``failed`` (the pipeline stops them at different stages, and
+# the dashboard counts by status), so the status alone cannot be used to tell "needs attention" from "broke".
+READ_OUTCOMES = {"completed": "read", "failed": "failed", "queued": "queued", "waiting_on_chunks": "reading",
+                 "in_progress": "reading", "not_started": "not_started"}
+
+
+def read_outcome(status: str | None, halted: bool, error_code: str | None = None) -> str | None:
+    """``halted`` when the read stopped with nothing to review (a scan or photo needing OCR, an unrecognised type, a
+    password...), for every file kind alike (an unreadable or password-protected file included); else ``read``
+    (completed), ``failed`` (a real failure: the reader broke, the file is gone), ``reading`` (``in_progress``,
+    ``waiting_on_chunks``), ``queued`` or ``not_started``. A failed status whose latest run's ``error_code`` is not a
+    halt code (``file_missing`` after an older halted read) is ``failed``, not halted. ``None`` for a status this map
+    does not know."""
+
+    if halted and status == "failed" and error_code and not is_halt_code(error_code):
+        return "failed"
+    if halted:
+        return "halted"
+    return READ_OUTCOMES.get(str(status)) if status is not None else None
+
+
+def with_read_outcome(halt: dict[str, Any], status: str | None, error_code: str | None = None) -> dict[str, Any]:
+    """``halt`` (from ``document_halt`` or ``NOT_HALTED``) plus ``read_outcome`` for the document's or run's status."""
+
+    return {**halt, "read_outcome": read_outcome(status, bool(halt.get("halted")), error_code)}
+
+
+def earlier_values(halt: dict[str, Any]) -> dict[str, Any]:
+    """``halt`` for a document whose halted read is newer than the values it still shows: the values are from an
+    earlier read, and the sentence says so."""
+
+    sentence = str(halt["halt_reason"]).rstrip(".")
+    return {**halt, "values_from_earlier_read": True,
+            "halt_reason": f"The latest read stopped: {sentence}. The values shown are from an earlier read."}
