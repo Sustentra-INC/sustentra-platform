@@ -1,5 +1,6 @@
 """AI-T1 scoring buckets, tallies, the budget guard and the key prompt, on fictional outcomes (no documents)."""
 
+import csv
 from typing import Any
 
 import pytest
@@ -229,3 +230,261 @@ def test_user_wording_hides_model_ids_and_the_vendor() -> None:
     text = "ai: no price for served model claude-opus-5-5; Anthropic said No price for model 'claude-sonnet-5-5' on anthropic"
     out = t1.user_wording(text)
     assert "claude" not in out.lower() and "anthropic" not in out.lower()
+
+
+# --- follow-ups: refusals cost nothing, a cap below one call, a 401 partway ---------------------------------------------
+
+
+class _Priced(_Inner):
+    """Replies priced at $0.25; raises ``status`` (if given) on the calls whose index is in ``fail_on``."""
+
+    def __init__(self, status: int | None = None, fail_on: tuple[int, ...] = ()) -> None:
+        super().__init__("ok")
+        self.status, self.fail_on, self.n = status, fail_on, 0
+
+    def structured(self, **_: Any) -> Any:
+        self.n += 1
+        if self.n in self.fail_on:
+            raise _Boom(self.status)
+        return StructuredReply(outcome="ok", output=None, model="m", usage=TokenUsage(), cost_microusd=250_000,
+                               request_id=None, stop_reason=None, refusal_category=None)
+
+
+class _Req:
+    def __init__(self, retry: str | None) -> None:
+        self.headers = {} if retry is None else {"x-stainless-retry-count": retry}
+
+
+class _BoomWithRequest(_Boom):
+    """What the adapter raises: its own error, caused by the SDK's, whose request carries the retry count."""
+
+    def __init__(self, status: int, retry: str | None) -> None:
+        super().__init__(status)
+        self.__cause__ = type("SdkError", (Exception,), {"request": _Req(retry)})()
+
+
+@pytest.mark.parametrize("status", [400, 401, 403, 404, 413, 422])
+def test_a_status_the_sdk_never_retries_counts_zero(status: int) -> None:
+    guard = t1.BudgetGuard(_Priced(status, (1,)), 15.0, 1.0)  # type: ignore[arg-type]
+    with pytest.raises(_Boom if status != 401 else t1.KeyRejected):
+        _ask(guard)
+    assert guard.spent_micro == 0 and guard.priced_micro == 0 and guard.failed == 1
+
+
+@pytest.mark.parametrize("status", [429, 409])
+def test_a_first_attempt_refusal_counts_zero_but_after_a_retry_or_unknown_it_keeps_the_worst_case(status: int) -> None:
+    class Inner(_Priced):
+        def structured(self, **_: Any) -> Any:
+            raise _BoomWithRequest(status, self.behave)  # type: ignore[arg-type]
+
+    for retry, expected in (("0", 0), ("1", 1_000_000), (None, 1_000_000)):
+        inner = Inner(status, (1,))
+        inner.behave = retry  # type: ignore[assignment]
+        guard = t1.BudgetGuard(inner, 15.0, 1.0)  # type: ignore[arg-type]
+        with pytest.raises(_Boom):
+            _ask(guard)
+        assert guard.spent_micro == expected, (status, retry)
+
+
+@pytest.mark.parametrize("status", [408, 500, 502, 529, None])
+def test_a_timeout_a_server_error_or_a_dropped_connection_keeps_the_worst_case(status: int | None) -> None:
+    guard = t1.BudgetGuard(_Priced(status, (1,)), 15.0, 1.0)  # type: ignore[arg-type]
+    with pytest.raises(_Boom):
+        _ask(guard)
+    assert guard.spent_micro == 1_000_000 and guard.priced_micro == 0
+
+
+class _Out(BaseModel):
+    x: str = ""
+
+
+def _ask_sdk(guard: t1.BudgetGuard) -> Any:
+    return guard.structured(system="s", content="c", output_type=_Out, max_tokens=1)
+
+
+def _sdk_client(handler: Any, max_retries: int) -> Any:
+    """The real adapter and SDK, with the network replaced by a mocked transport (no key, no network)."""
+    import anthropic
+    import httpx2 as httpx
+
+    from backend.app.adapters.llm.anthropic_api import AnthropicApiClient
+
+    sdk = anthropic.Anthropic(api_key="fictional-key", max_retries=max_retries, open_telemetry=False,
+                              http_client=httpx.Client(transport=httpx.MockTransport(handler)))
+    return AnthropicApiClient(sdk, model="claude-sonnet-5-5", effort="low")
+
+
+def _rate_limited(request: Any) -> Any:
+    import httpx2 as httpx
+
+    return httpx.Response(429, headers={"retry-after": "0"}, json={"error": {"type": "rate_limit_error", "message": "x"}})
+
+
+def test_real_sdk_timeout_then_429_counts_the_worst_case_and_a_first_try_429_counts_zero(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    import httpx2 as httpx
+
+    monkeypatch.setattr("time.sleep", lambda _s: None)  # the SDK's retry back-off
+    seen: list[str | None] = []
+
+    def timeout_then_429(request: Any) -> Any:
+        seen.append(request.headers.get("x-stainless-retry-count"))
+        if len(seen) == 1:
+            raise httpx.ReadTimeout("slow", request=request)  # the first attempt may have been billed
+        return _rate_limited(request)
+
+    guard = t1.BudgetGuard(_sdk_client(timeout_then_429, 1), 15.0, 1.0)
+    with pytest.raises(Exception) as caught:
+        _ask_sdk(guard)
+    assert seen == ["0", "1"] and getattr(caught.value, "status_code", None) == 429
+    assert guard.spent_micro == 1_000_000 and guard.priced_micro == 0
+
+    first_try: list[str | None] = []
+
+    def always_429(request: Any) -> Any:
+        first_try.append(request.headers.get("x-stainless-retry-count"))
+        return _rate_limited(request)
+
+    guard = t1.BudgetGuard(_sdk_client(always_429, 0), 15.0, 1.0)
+    with pytest.raises(Exception) as caught:
+        _ask_sdk(guard)
+    assert first_try == ["0"] and getattr(caught.value, "status_code", None) == 429
+    assert guard.spent_micro == 0
+
+
+def test_ten_first_try_rate_limits_do_not_use_the_budget_and_later_calls_still_run() -> None:
+    class Inner(_Priced):
+        def structured(self, **kw: Any) -> Any:
+            self.n += 1
+            if self.n <= 10:
+                raise _BoomWithRequest(429, "0")
+            return super().structured(**kw)
+
+    inner = Inner()
+    guard = t1.BudgetGuard(inner, 15.0, 1.5)  # type: ignore[arg-type]
+    inner.n = 0
+    for _ in range(10):
+        with pytest.raises(_Boom):
+            _ask(guard)
+    assert guard.spent_micro == 0 and guard.refused == 0
+    _ask(guard)
+    assert guard.refused == 0 and guard.spent_micro == 250_000 and guard.priced_micro == 250_000
+
+
+def test_counted_and_priced_are_kept_apart() -> None:
+    guard = t1.BudgetGuard(_Priced(500, (2,)), 15.0, 1.0)  # type: ignore[arg-type]
+    _ask(guard)
+    with pytest.raises(_Boom):
+        _ask(guard)
+    _ask(guard)
+    assert guard.priced_micro == 500_000  # two priced replies
+    assert guard.spent_micro == 1_500_000  # two priced replies plus one worst case
+
+
+def test_a_cap_not_above_one_worst_case_call_is_refused_with_the_minimum() -> None:
+    assert t1.cap_too_small(5.0, 5.0) is not None  # equal: the spend limit would be 0 and no call made
+    assert t1.cap_too_small(5.0, 4.9999) is None
+    msg = t1.cap_too_small(5.0, 5.2345)
+    assert msg is not None
+    assert t1.minimum_cap_usd(5.2345) == pytest.approx(5.25, rel=1e-12)  # the worst case rounded up, plus a cent
+    assert "$5.25" in msg and "--max-usd 5.25" in msg and "$5.2345" in msg
+    assert t1.cap_too_small(t1.minimum_cap_usd(5.2345), 5.2345) is None
+    assert "claude" not in msg.lower() and "anthropic" not in msg.lower()
+
+
+def test_main_at_the_shown_minimum_cap_makes_a_call(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
+    from backend.app.adapters.llm import factory
+    from backend.app.services import ai_usage
+    from backend.tools.accuracy import keys
+
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    key = tmp_path / "key.csv"
+    key.write_text("x")
+    monkeypatch.setattr(keys, "read_key", lambda *_a, **_k: [])
+    monkeypatch.setattr(t1, "obtain_key", lambda: "fictional-key")
+    monkeypatch.setattr(factory, "get_llm", lambda _s: _Priced())
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    minimum = t1.minimum_cap_usd(t1.ai_settings(5.0, "fictional-key")[1])
+    calls: list[int] = []
+
+    def ai_reader(client: Any, settings: Any) -> Any:
+        # production's spend limit must leave room: not already reached at 0 spent
+        assert not ai_usage.cap_reached(0, settings.ai_monthly_cap_usd)
+        _ask(client)  # the guard lets the first call through
+        calls.append(1)
+        return lambda path: _doc(path.name)
+
+    monkeypatch.setattr(t1, "ai_reader", ai_reader)
+    assert t1.main(["--max-usd", f"{minimum:.2f}", "--out", str(tmp_path / "out"), "--set", "T", str(docs), str(key)]) == 0
+    assert calls == [1]
+    just_below = t1.cap_too_small(minimum - 0.02, t1.ai_settings(5.0, "fictional-key")[1])
+    assert just_below is not None
+
+
+def test_main_refuses_a_cap_below_one_call_before_the_key_prompt(monkeypatch: pytest.MonkeyPatch, tmp_path: Any,
+                                                               capsys: pytest.CaptureFixture[str]) -> None:
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    key = tmp_path / "key.csv"
+    key.write_text("x")
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setattr(t1, "obtain_key", lambda: (_ for _ in ()).throw(AssertionError("key must not be asked")))
+    out = tmp_path / "out"
+    assert t1.main(["--max-usd", "0.01", "--out", str(out), "--set", "T", str(docs), str(key)]) == 2
+    err = capsys.readouterr().err
+    assert "not above the cost of one worst-case call" in err and "smallest cap" in err and not out.exists()
+
+
+def _doc(name: str, **extra: Any) -> dict[str, Any]:
+    from backend.tools.accuracy.model import ExtractedDoc
+
+    d = ExtractedDoc(filename=name)
+    return {"filename": name, "extractor": d, "ai": d, "calls": 1, "parts": 1, "input_tokens": 10, "output_tokens": 5,
+            "cost_microusd": 250_000, "unpriced": 0, "not_read": None, "dropped": {}, "multi": False, **extra}
+
+
+def test_a_401_partway_writes_what_was_read_marks_the_rest_and_exits_2(monkeypatch: pytest.MonkeyPatch, tmp_path: Any,
+                                                                      capsys: pytest.CaptureFixture[str]) -> None:
+    from backend.app.adapters.llm import factory
+    from backend.tools.accuracy import keys
+    from backend.tools.accuracy.keys import KeyCell
+
+    names = ["a.pdf", "b.pdf", "c.pdf"]
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    for n in names:
+        (docs / n).write_text("fictional")
+    key = tmp_path / "key.csv"
+    key.write_text("x")
+    cells = [KeyCell("T", n, "F", "invoice", "x", "supplier", "Acme Power", "", "") for n in names]
+    monkeypatch.setattr(keys, "read_key", lambda *_a, **_k: cells)
+    monkeypatch.setattr(t1, "obtain_key", lambda: "fictional-key")
+    monkeypatch.setattr(factory, "get_llm", lambda _s: _Priced())
+
+    def ai_reader(client: Any, settings: Any) -> Any:
+        def read(path: Any) -> dict[str, Any]:
+            if path.name == "b.pdf":  # the second document meets the 401
+                raise t1.KeyRejected(t1.KEY_REJECTED)
+            return _doc(path.name)
+
+        return read
+
+    monkeypatch.setattr(t1, "ai_reader", ai_reader)
+    monkeypatch.setattr(t1, "rules_reader", lambda: (lambda path: _doc(path.name, calls=0, cost_microusd=0)))
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    out = tmp_path / "out"
+    assert t1.main(["--max-usd", "50", "--out", str(out), "--set", "T", str(docs), str(key)]) == 2
+    captured = capsys.readouterr()
+    assert "key was rejected" in captured.err
+    assert "counted against the cap" in captured.out and "priced cost of replies received" in captured.out
+    summary = (out / "summary.md").read_text()
+    assert "2 documents were not read" in summary and "Read in part: 2 (b.pdf, c.pdf)" in summary
+    assert summary.splitlines()[2].startswith("**The run stopped early") and "2 of 3 keyed documents" in summary
+    # the not-read documents are out of the comparison: only a.pdf's key cell is scored (3 keyed cells in all)
+    assert "| b.pdf |" not in summary and "| c.pdf |" not in summary and "| a.pdf |" in summary
+    rows = {r["document"]: r for r in csv.DictReader((out / "documents.csv").open())}
+    assert set(rows) == set(names)
+    assert rows["a.pdf"]["read_in_part"] == "" and rows["b.pdf"]["read_in_part"] == "yes"
+    assert rows["c.pdf"]["read_in_part"] == "yes"
+    assert (out / "fields.csv").exists()

@@ -27,8 +27,10 @@ no terminal the run stops instead). The key goes to the client through this run'
 the environment, written, logged or echoed. ``--max-usd`` stops the AI before the run's cost could pass it: the
 production spend guard is set to the budget less one worst-case call, and a wrapper refuses any call that could still
 cross it. A worst-case call is a declined attempt plus a full reply at the dearest rate among the model and its
-fallbacks, times the retries. A call that fails or comes back unpriced is counted at that worst case. A rejected key
-stops the run at once. ``--dry-run`` reads with the rules only: no key, no network, no cost.
+fallbacks, times the retries. A call that times out, drops the connection or comes back unpriced is counted at that
+worst case; a call the service refused before any work (400, 401, 403, 404, 413, 422, or another 4xx on the first
+attempt) is counted at 0. A cap not above one worst-case call is refused up front. A rejected key stops the run at once
+(what was read is still written, the rest is marked not read, exit 2). ``--dry-run`` reads with the rules only: no key, no network, no cost.
 """
 
 from __future__ import annotations
@@ -37,6 +39,7 @@ import argparse
 import csv
 import getpass
 import logging
+import math
 import os
 import re
 import sys
@@ -181,7 +184,7 @@ def tally_by(rows: Iterable[tuple[Outcome, Outcome | None]], key: Callable[[Outc
 # --- the AI key and the budget -------------------------------------------------------------------------------------
 
 NO_KEY = "no key given: nothing was run (run without the AI for the rules alone: --dry-run, or no --ai)"
-KEY_REJECTED = "the key was rejected by the service (401): nothing more was run. Check the key and run again."
+KEY_REJECTED = "the key was rejected by the service (401): the rest of the run was not read. Check the key and run again."
 
 
 def obtain_key() -> str:
@@ -222,6 +225,61 @@ def worst_case_call_usd(settings: Settings, out_tokens: int | None = None) -> fl
     return float((attempt + reply) / MICRO) * (1 + MAX_RETRIES) * WORST_CASE_SAFETY
 
 
+def minimum_cap_usd(worst_case_usd: float) -> float:
+    """The smallest ``--max-usd`` that lets a run make a call: one worst-case call rounded up to the cent, plus one
+    cent. The production spend limit is the cap less one worst-case call and it refuses at ``spent >= limit``, so the
+    cap must be above one worst-case call or the limit is 0 and no call is made."""
+
+    return (math.ceil(round(worst_case_usd * 100, 9)) + 1) / 100
+
+
+def cap_too_small(max_usd: float, worst_case_usd: float) -> str | None:
+    """The refusal when the cap does not leave room for a call (it must be above one worst-case call), else None."""
+
+    if round(max_usd * MICRO) - round(worst_case_usd * MICRO) >= 1:
+        return None
+    minimum = minimum_cap_usd(worst_case_usd)
+    return (f"--max-usd ${max_usd:.2f} is not above the cost of one worst-case call (${worst_case_usd:.4f}), so no call "
+            f"could be made. The smallest cap that can make a call is ${minimum:.2f}: run again with "
+            f"--max-usd {minimum:.2f} or more.")
+
+
+# Statuses the SDK never retries: a request refused with one of these did no work, however many attempts came before.
+NEVER_RETRIED = frozenset({400, 401, 403, 404, 413, 422})
+
+
+def _retry_count(exc: BaseException) -> str | None:
+    """The ``x-stainless-retry-count`` header of the request that got the final answer, found on the error or its cause
+    (the adapter wraps the SDK's error). None when it is not there."""
+
+    seen: BaseException | None = exc
+    for _ in range(4):
+        if seen is None:
+            return None
+        try:
+            value = seen.request.headers.get("x-stainless-retry-count")  # type: ignore[attr-defined]
+        except Exception:  # no request on this error
+            value = None
+        if value is not None:
+            return str(value)
+        seen = seen.__cause__
+    return None
+
+
+def refused_before_work(exc: BaseException) -> bool:
+    """The service refused the request before doing any work, so nothing was billed. True for a status the SDK never
+    retries (400, 401, 403, 404, 413, 422), and for any other 4xx except 408 (429, 409...) only when the final request
+    was the first attempt (retry count "0"): after a retry, an earlier attempt may have timed out after billed work.
+    A missing header counts as not known."""
+
+    status = getattr(exc, "status_code", None)
+    if not isinstance(status, int) or isinstance(status, bool):
+        return False
+    if status in NEVER_RETRIED:
+        return True
+    return 400 <= status < 500 and status != 408 and _retry_count(exc) == "0"
+
+
 def user_wording(text: str) -> str:
     """What this tool shows says "Sustentra's AI": no vendor, no model id."""
 
@@ -255,7 +313,8 @@ class BudgetGuard(LlmClient):
         self._inner = inner
         self.max_micro = round(max_usd * MICRO)
         self.worst_micro = round(worst_case_usd * MICRO)
-        self.spent_micro = 0
+        self.spent_micro = 0  # counted against the cap: priced replies, plus the worst case of an unknown outcome
+        self.priced_micro = 0  # the adapter's own price of the replies received (no worst-case charges)
         self.refused = 0
         self.failed = 0
         self.unpriced = 0
@@ -278,13 +337,15 @@ class BudgetGuard(LlmClient):
             self.failed += 1  # the AI code reads it as a failed call; the type is all that is ever shown
             if getattr(exc, "status_code", None) == 401:
                 raise KeyRejected(KEY_REJECTED) from None
-            self.spent_micro += self.worst_micro  # unknown what was billed: count the worst case
+            if not refused_before_work(exc):
+                self.spent_micro += self.worst_micro  # timeout, dropped connection, 5xx: unknown what was billed
             raise
         if reply.cost_microusd is None:
             self.unpriced += 1
             self.spent_micro += self.worst_micro  # billed but not priced: count the worst case
         else:
             self.spent_micro += int(reply.cost_microusd)
+            self.priced_micro += int(reply.cost_microusd)
         return reply
 
 
@@ -302,6 +363,7 @@ class SetRun:
     ai_values_no_key: int
     unmapped_ai_fields: dict[str, int]
     keyed_not_found: int
+    rejected: bool = False  # the service rejected the key while this set was being read
 
 
 def _type_of(doc: ExtractedDoc | None) -> str:
@@ -312,39 +374,73 @@ def _type_of(doc: ExtractedDoc | None) -> str:
     return doc.canonical_type_id or (f"(halted {doc.halt_code})" if doc.halt_code else "(untyped)")
 
 
-def run_set(name: str, docs_dir: Path, key_path: Path, read: Callable[[Path], dict[str, Any]], with_ai: bool) -> SetRun:
+NOT_READ_REJECTED = "the whole document (the run stopped: the key was rejected)"
+
+
+def _read_count(docs: list[dict[str, Any]]) -> str:
+    """'3 keyed documents read', or '1 of 3 keyed documents read (2 not read: the key was rejected)'."""
+    unread = sum(1 for d in docs if d.get("not_read") == NOT_READ_REJECTED)
+    if not unread:
+        return f"{len(docs)} keyed documents read"
+    return f"{len(docs) - unread} of {len(docs)} keyed documents read ({unread} not read: the key was rejected)"
+
+
+def unread_document(path: Path, rules_read: Callable[[Path], dict[str, Any]]) -> dict[str, Any]:
+    """A document the AI never read because the run stopped: the extractor's reading (free, local), no AI values, and
+    the whole document marked not read."""
+
+    doc = rules_read(path)
+    return {**doc, "ai": ExtractedDoc(filename=path.name, error="not_read"), "not_read": NOT_READ_REJECTED}
+
+
+def run_set(name: str, docs_dir: Path, key_path: Path, read: Callable[[Path], dict[str, Any]], with_ai: bool,
+            unread: Callable[[Path], dict[str, Any]] | None = None, stopped: bool = False) -> SetRun:
     from backend.tools.accuracy.independent import MAPPED_FIELDS
     from backend.tools.accuracy.keys import read_key
     from backend.tools.accuracy.scorer import SetScorer
 
-    cells = read_key(key_path, name)
+    cells = all_cells = read_key(key_path, name)
     present = {p.name for p in docs_dir.iterdir() if p.is_file()}
     keyed = {c.filename for c in cells} & present
     docs = []
     for path in sorted(docs_dir.iterdir()):
         if path.is_file() and path.name in keyed:
+            if stopped and unread is not None:
+                docs.append(unread(path))
+                continue
             print(f"  {name}: {path.name}", file=sys.stderr, flush=True)
-            docs.append(read(path))
-    rules_scorer = SetScorer(name, cells, {d["filename"]: d["extractor"] for d in docs})
+            try:
+                docs.append(read(path))
+            except KeyRejected:
+                if unread is None:
+                    raise
+                stopped = True  # this document and every one after it are marked not read
+                docs.append(unread(path))
+    # A document the run stopped before reading stays out of every comparison, so both readers cover the same documents.
+    unread_names = {d["filename"] for d in docs if d.get("not_read") == NOT_READ_REJECTED}
+    cells = [c for c in cells if c.filename not in unread_names]
+    docs_scored = [d for d in docs if d["filename"] not in unread_names]
+    rules_scorer = SetScorer(name, cells, {d["filename"]: d["extractor"] for d in docs_scored})
     rules_outcomes = rules_scorer.score()
     ai_outcomes: list[Outcome] | None = None
     ai_no_key = 0
     unmapped_ai: Counter[str] = Counter()
     if with_ai:
-        ai_scorer = SetScorer(name, cells, {d["filename"]: d["ai"] for d in docs})
+        ai_scorer = SetScorer(name, cells, {d["filename"]: d["ai"] for d in docs_scored})
         ai_outcomes = ai_scorer.score()
         ai_no_key = sum(ai_scorer.extracted_unscored.values())
-        for d in docs:
+        for d in docs_scored:
             for fname, n in (d.get("ai_values") or {}).items():
                 if fname not in MAPPED_FIELDS:
                     unmapped_ai[fname] += n
     key_types: dict[str, str] = {}
     for c in cells:
         key_types.setdefault(c.filename, c.document_type)
+    keyed_not_found = len({c.filename for c in all_cells} - present)
     return SetRun(name, docs, pair(rules_outcomes, ai_outcomes), {d["filename"]: _type_of(d["extractor"]) for d in docs},
                   key_types, dict(sorted(rules_scorer.unmapped_labels.items())),
                   sum(rules_scorer.extracted_unscored.values()), ai_no_key, dict(sorted(unmapped_ai.items())),
-                  len({c.filename for c in cells} - present))
+                  keyed_not_found, stopped)
 
 
 def rules_reader() -> Callable[[Path], dict[str, Any]]:
@@ -408,8 +504,9 @@ def plan_text(settings: Settings, worst_call_usd: float, max_usd: float, documen
             f"${top_out}/M out), retries included.\n"
             f"  Hard cap: ${max_usd:.2f}. One call can cost at most ${worst_call_usd:.4f}, so a call that could pass the "
             f"cap is refused before it is made (at least {int(max_usd / worst_call_usd) if worst_call_usd else 0} calls fit).\n"
-            "  A call that fails or comes back unpriced is counted at that worst case. The actual cost is printed at the "
-            "end; Ctrl-C stops the run (calls already made are paid).")
+            "  A call that times out, drops or comes back unpriced is counted at that worst case; a call the service refuses "
+            "before any work (a rate limit, a rejected key) is counted at 0. Both the amount counted against the cap and the "
+            "priced cost of the replies received are printed at the end; Ctrl-C stops the run (calls already made are paid).")
 
 
 # --- the report -----------------------------------------------------------------------------------------------------
@@ -463,7 +560,14 @@ def _cost_line(c: dict[str, Any]) -> str:
 
 def render_summary(runs: list[SetRun], mode: str, meta: dict[str, str]) -> str:
     with_ai = mode != "dry-run"
-    lines = ["# AI-T1: Sustentra's AI (read in parts) vs the rule extractors", "",
+    unread = sum(1 for r in runs for d in r.docs if d.get("not_read") == NOT_READ_REJECTED)
+    lines = ["# AI-T1: Sustentra's AI (read in parts) vs the rule extractors", ""]
+    if unread:
+        total = sum(len(r.docs) for r in runs)
+        lines += [f"**The run stopped early because the service rejected the key: {unread} of {total} keyed documents "
+                  "were not read by Sustentra's AI. They are left out of every comparison below (cells, agreement, "
+                  "rules and AI precision and recall), so both readers cover the same documents.**", ""]
+    lines += [
              f"Mode: **{mode}**. " + " ".join(f"{k}: {v}." for k, v in meta.items()), "",
              "Textract (OCR) is off, as in the accuracy harness: a scan or photo halts `ocr_required` and neither "
              "reader sees its text (those cells count as misses for both).", ""]
@@ -489,7 +593,7 @@ def render_summary(runs: list[SetRun], mode: str, meta: dict[str, str]) -> str:
     for r in runs:
         t = tally_by(r.pairs, lambda o: "all").get("all", Tally())
         lines += ["", f"## {r.name}", "",
-                  f"{len(r.docs)} keyed documents read; {r.keyed_not_found} keyed documents not in the folder. "
+                  f"{_read_count(r.docs)}; {r.keyed_not_found} keyed documents not in the folder. "
                   f"Key cells not scored: {dict(t.not_scored) or 'none'}."]
         if with_ai:
             lines += ["", _cost_line(_cost(r.docs))]
@@ -601,6 +705,10 @@ def main(argv: list[str] | None = None) -> int:
             print(user_wording(str(exc)), file=sys.stderr)
             return 2
         if args.replay is None:
+            too_small = cap_too_small(args.max_usd, worst)
+            if too_small:
+                print(too_small, file=sys.stderr)
+                return 2
             from backend.tools.accuracy.keys import read_key
             keyed = sum(len({c.filename for c in read_key(k, n)} & {p.name for p in d.iterdir() if p.is_file()})
                         for n, d, k in sets)
@@ -627,13 +735,27 @@ def main(argv: list[str] | None = None) -> int:
                      "worst case per call": f"${worst:.4f}"})
         read = ai_reader(client, settings)
 
-    try:
-        runs = [run_set(name, docs, key, read, with_ai=not args.dry_run) for name, docs, key in sets]
-    except KeyRejected as stop:
-        print(f"\n{stop}", file=sys.stderr)
-        return 2
+    rules_read: Callable[[Path], dict[str, Any]] | None = None
+
+    def unread(path: Path) -> dict[str, Any]:
+        nonlocal rules_read
+        if rules_read is None:
+            rules_read = rules_reader()
+        return unread_document(path, rules_read)
+
+    runs: list[SetRun] = []
+    rejected = False
+    for name, docs, key in sets:
+        one = run_set(name, docs, key, read, with_ai=not args.dry_run, unread=None if args.dry_run else unread,
+                      stopped=rejected)
+        rejected = rejected or one.rejected
+        runs.append(one)
+    if rejected:
+        not_read = sum(1 for r in runs for d in r.docs if d.get("not_read") == NOT_READ_REJECTED)
+        meta["stopped"] = f"the key was rejected (401); {not_read} documents were not read"
     if guard is not None:
-        meta["spent"] = f"${guard.spent_micro / MICRO:.4f}"
+        meta["counted against the cap"] = f"${guard.spent_micro / MICRO:.4f}"
+        meta["priced cost of replies received"] = f"${guard.priced_micro / MICRO:.4f}"
         if guard.refused:
             meta["calls refused by the budget"] = str(guard.refused)
         if guard.failed:
@@ -656,9 +778,13 @@ def main(argv: list[str] | None = None) -> int:
               f"disagree {t.buckets[DISAGREE]} ai_only {t.buckets[AI_ONLY]} rule_only {t.buckets[RULE_ONLY]} "
               f"both_missed {t.buckets[BOTH_MISSED]}"))
     if guard is not None:
-        print(f"  AI spent ${guard.spent_micro / MICRO:.4f} of ${args.max_usd:.2f}; calls refused by the budget "
-              f"{guard.refused}, calls failed {guard.failed}")
+        print(f"  counted against the cap: ${guard.spent_micro / MICRO:.4f} of ${args.max_usd:.2f}")
+        print(f"  priced cost of replies received: ${guard.priced_micro / MICRO:.4f}")
+        print(f"  calls refused by the budget {guard.refused}, calls failed {guard.failed}")
     print(f"Results: {out}")
+    if rejected:
+        print(f"\n{KEY_REJECTED}", file=sys.stderr)
+        return 2
     if replay is not None and replay.misses:
         print(f"{len(replay.misses)} AI request(s) had no saved reply: those reads are incomplete", file=sys.stderr)
         return 2
