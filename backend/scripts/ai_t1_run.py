@@ -377,6 +377,14 @@ def _type_of(doc: ExtractedDoc | None) -> str:
 NOT_READ_REJECTED = "the whole document (the run stopped: the key was rejected)"
 
 
+def _read_count(docs: list[dict[str, Any]]) -> str:
+    """'3 keyed documents read', or '1 of 3 keyed documents read (2 not read: the key was rejected)'."""
+    unread = sum(1 for d in docs if d.get("not_read") == NOT_READ_REJECTED)
+    if not unread:
+        return f"{len(docs)} keyed documents read"
+    return f"{len(docs) - unread} of {len(docs)} keyed documents read ({unread} not read: the key was rejected)"
+
+
 def unread_document(path: Path, rules_read: Callable[[Path], dict[str, Any]]) -> dict[str, Any]:
     """A document the AI never read because the run stopped: the extractor's reading (free, local), no AI values, and
     the whole document marked not read."""
@@ -585,7 +593,7 @@ def render_summary(runs: list[SetRun], mode: str, meta: dict[str, str]) -> str:
     for r in runs:
         t = tally_by(r.pairs, lambda o: "all").get("all", Tally())
         lines += ["", f"## {r.name}", "",
-                  f"{len(r.docs)} keyed documents read; {r.keyed_not_found} keyed documents not in the folder. "
+                  f"{_read_count(r.docs)}; {r.keyed_not_found} keyed documents not in the folder. "
                   f"Key cells not scored: {dict(t.not_scored) or 'none'}."]
         if with_ai:
             lines += ["", _cost_line(_cost(r.docs))]
