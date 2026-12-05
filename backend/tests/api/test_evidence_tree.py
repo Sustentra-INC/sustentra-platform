@@ -89,7 +89,7 @@ def test_a_reader_gets_the_tree(act_as, wired: FakeStore) -> None:
     row = stationary["level2s"][0]["lines"][0]["documents"][0]
     assert row["document_id"] == "G1" and row["file_name"] == "G1.pdf" and row["facility_id"] == "fac-kc01"
     assert set(row) == {"document_id", "file_name", "period_start", "period_end", "facility_id", "facility_name",
-                        "facility_note", "facility_basis", "facility_candidates", "facility_suggestion", "processing_status", "halted", "halt_code",
+                        "facility_note", "facility_basis", "facility_candidates", "facility_suggestion", "processing_status", "halted", "halt_code", "read_outcome",
                         "halt_reason", "values_from_earlier_read", "detected_type", "also_in", "values", "accepted", "flags",
                         "placement_from", "value_family", "reread", "valuesToAccept", "fromRequest",
                         "uploaded_by_client"}
@@ -125,6 +125,42 @@ def test_a_reader_gets_a_schedule_with_names(act_as, wired: FakeStore) -> None:
     assert any(h["actor_name"] == "Ana Reyes" and h["action"] == "accepted"
                for h in body["history"])
     assert body["history_total"] == len(body["history"])
+
+
+@pytest.mark.parametrize("category", ["stationary", "mobile", "purchased_energy"])
+def test_a_general_folder_with_nothing_in_it_has_an_empty_schedule_not_a_404(act_as, wired: FakeStore, category: str) -> None:
+    act_as("org_member", ORG_A)
+    with TestClient(app) as client:
+        response = client.get(f"/v1/engagements/ENG-1/calculation-lines/{category}:general/schedule")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["line"]["key"] == f"{category}:general" and body["line"]["label"] == "General"
+    assert body["line"]["kind"] == "general" and body["line"]["feedsCalculation"] is False
+    assert body["calculated"] is False and body["rows"] == [] and body["values"] == [] and body["history"] == []
+
+
+def test_a_document_filed_in_a_general_folder_shows_in_its_schedule(act_as, wired: FakeStore,
+                                                                    monkeypatch: pytest.MonkeyPatch) -> None:
+    async def filed(db, engagement):  # noqa: ANN001, ANN202
+        return {"G1": {"documentId": "G1", "placements": [{"from": "*", "to": "stationary:general"}]}}
+
+    monkeypatch.setattr(tree_api, "document_decisions", filed)
+    act_as("org_member", ORG_A)
+    with TestClient(app) as client:
+        general = client.get("/v1/engagements/ENG-1/calculation-lines/stationary:general/schedule").json()
+        gas = client.get(f"/v1/engagements/ENG-1/calculation-lines/{GAS_KC}/schedule").json()
+        tree = client.get("/v1/engagements/ENG-1/evidence-tree").json()
+    assert [r["document_id"] for r in general["rows"]] == ["G1"] and general["calculated"] is False
+    assert general["rows"][0]["activity_quantity"]["value"] == 310
+    assert gas["rows"] == []  # moved off the line: it is no longer there
+    folder = next(c for c in tree["blocks"]["supporting"]["scopes"][0]["categories"] if c["category"] == "stationary")["general"]
+    assert folder["key"] == general["line"]["key"] and [d["document_id"] for d in folder["documents"]] == ["G1"]
+
+
+def test_a_general_key_for_a_category_that_does_not_exist_is_still_404(act_as, wired: FakeStore) -> None:
+    act_as("org_member", ORG_A)
+    with TestClient(app) as client:
+        assert client.get("/v1/engagements/ENG-1/calculation-lines/nonsense:general/schedule").status_code == 404
 
 
 def test_provider_support_can_read(act_as, wired: FakeStore) -> None:
@@ -194,6 +230,8 @@ def test_a_row_says_when_its_read_halted_and_a_normal_one_does_not(act_as, wired
         True, "no_extraction_targets", "No values could be read from this document type yet.")
     assert (rows["G1"]["halted"], rows["G1"]["halt_code"], rows["G1"]["halt_reason"]) == (False, None, None)
     assert [rows[k]["values_from_earlier_read"] for k in ("G1", "SCAN-PDF", "NOFIELDS")] == [False] * 3
+    assert [rows[k]["read_outcome"] for k in ("G1", "SCAN-PDF", "SCAN-PNG", "NOFIELDS")] == [
+        "read", "halted", "halted", "halted"]
 
 
 def test_a_halted_re_read_keeps_the_earlier_values_and_says_so(act_as, wired: FakeStore) -> None:

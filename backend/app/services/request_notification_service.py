@@ -342,6 +342,16 @@ async def notify_sent(db: AsyncSession, engagement: Mapping[str, Any], asks: Seq
     return pending
 
 
+async def has_recipient(db: AsyncSession, engagement: Mapping[str, Any], ask: Mapping[str, Any]) -> bool:
+    """Whether anyone can see or be told about this request once it is sent: a tagged client contact with portal
+    access, or an assignee who may still see the engagement. A request tagged to nobody, or only to contacts who
+    have not been invited (or were revoked), reaches nobody."""
+
+    if await client_users(db, engagement, contacts_of(ask)):
+        return True
+    return bool(await _team_users(db, engagement, assignees_of(ask)))
+
+
 async def notify_tagged(db: AsyncSession, engagement: Mapping[str, Any], ask: Mapping[str, Any],
                         contact_ids: Sequence[str]) -> list[PendingEmail]:
     """Contacts were tagged on a request that is already sent: they are told it is theirs to answer."""
