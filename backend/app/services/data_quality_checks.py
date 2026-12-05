@@ -15,8 +15,10 @@ the documents and says what to look at. The numbers are unchanged by it.
   days (``overlap_same_source_different_document_id`` / ``overlapping_period``).
 - Q-005 Bills across or outside the reporting period (BE-11k: counted in full as accepted, never split by days
   or left out; the user decides): a bill running across the period's start or end
-  (``cross_year_counted_in_full``), and a bill wholly outside it (``outside_period_counted``). A dated record
-  (delivery, fuel-card transaction, service event) outside the period gets the same ``outside_period_counted``.
+  (``cross_year_counted_in_full``), and a bill wholly outside it (``outside_period``; ``detail.counted`` says what the
+  totals do with it). A dated record (delivery, fuel-card transaction, service event) outside the period gets the
+  same ``outside_period``. One finding per document and counted state, however many bills or records of it lie
+  outside, with their count and date range. (Before 4 Dec 2026 the id was ``outside_period_counted``.)
 - Q-003 Revised bill: a bill that says it replaces an earlier one (its reference is on the record),
   while that earlier bill is also in the evidence (``revised_bill_replaces_earlier``). The finding
   suggests marking the earlier bill as superseded; the reviewer decides, nothing is marked here.
@@ -585,6 +587,10 @@ def _counted_detail(record: EvidenceRecord) -> dict[str, Any]:
     return out
 
 
+OUTSIDE_PERIOD = "outside_period"  # Q-005 trigger; ``detail.counted`` carries what the totals do with the record(s)
+LEGACY_OUTSIDE_PERIOD = "outside_period_counted"  # its id before 4 Dec 2026: read as the same trigger, never written
+
+
 def _cutoff(records: list[EvidenceRecord], period: tuple[date, date] | None) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     dated: dict[tuple[str, str, str | None], list[tuple[EvidenceRecord, tuple[date, date]]]] = {}
@@ -613,11 +619,8 @@ def _cutoff(records: list[EvidenceRecord], period: tuple[date, date] | None) -> 
         days = (span[1] - span[0]).days + 1
         inside = _overlap_days(span, period)
         if inside == 0:
-            message = (f"{record.label} runs {span[0].isoformat()} to {span[1].isoformat()}, outside the reporting "
-                       f"period ({period[0].isoformat()} to {period[1].isoformat()}). {counting} "
-                       "Check that this bill belongs to this engagement.")
-            out.append(_finding("Q-005", "outside_period_counted", "warning", [record], message,
-                                days_inside=0, days_total=days, **detail))
+            dated.setdefault((record.document_id, record.count_state, record.not_counted_reason), []).append(
+                (record, span))
             continue
         if not crosses:
             continue
@@ -631,21 +634,28 @@ def _cutoff(records: list[EvidenceRecord], period: tuple[date, date] | None) -> 
                             days_inside=inside, days_total=days, share_percent=share, **detail))
     if period is None:
         return out  # nothing is outside a period that is not set
-    for group in dated.values():  # one finding per document (and counted state), not one per transaction
+    for group in dated.values():  # one finding per document (and counted state), not one per bill or transaction
         first = group[0][0]
         counting = _counting(first)
         dates = sorted({d for _, span in group for d in (span[0], span[1])})
         when = (dates[0].isoformat() if dates[0] == dates[-1] else f"{dates[0].isoformat()} to {dates[-1].isoformat()}")
+        all_dated = all(not r.periodic for r, _ in group)
         if len(group) == 1:
-            what = f"{first.label} is dated {when}"
+            what = f"{first.label} is dated {when}" if all_dated else f"{first.label} runs {when}"
+            belongs = "this record belongs" if all_dated else "this bill belongs"
         else:
-            what = f"{first.file_name}: {len(group)} records are dated {when}"
+            what = f"{first.file_name}: {len(group)} records are dated {when}" if all_dated else \
+                f"{first.file_name}: {len(group)} records run {when}"
+            belongs = "these records belong"
         message = (f"{what}, outside the reporting period ({period[0].isoformat()} to {period[1].isoformat()}). "
-                   f"{counting} Check that "
-                   f"{'this record belongs' if len(group) == 1 else 'these records belong'} to this engagement.")
-        out.append(_finding("Q-005", "outside_period_counted", "warning", [r for r, _ in group], message,
-                            days_inside=0, dated=True, records_outside=len(group),
-                            first_date=dates[0].isoformat(), last_date=dates[-1].isoformat(), **_counted_detail(first)))
+                   f"{counting} Check that {belongs} to this engagement.")
+        extra: dict[str, Any] = {"dated": True} if all_dated else {}
+        if len(group) == 1 and not all_dated:
+            extra["days_total"] = (group[0][1][1] - group[0][1][0]).days + 1
+        out.append(_finding("Q-005", OUTSIDE_PERIOD, "warning", [r for r, _ in group], message,
+                            days_inside=0, records_outside=len(group),
+                            first_date=dates[0].isoformat(), last_date=dates[-1].isoformat(),
+                            **extra, **_counted_detail(first)))
     return out
 
 

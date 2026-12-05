@@ -1,5 +1,16 @@
 # Changelog
 
+## Q-005: one finding per document and counted state; trigger id `outside_period` (4 Dec 2026)
+
+No route is new or renamed, no migration, and **no number changes** (the findings are signals; no total reads them). **For Debo: the trigger id changes.**
+
+- **Renamed: `outside_period_counted` is now `outside_period`** (check `Q-005`, severity `warning`). The old id said "counted" also for records the totals do not count; `detail.counted` (`in_full`, `not_accepted`, `not_counted`, `rejected`, `needs_evidence`, as before) is what says what the totals do. The old id is no longer written. Nothing is stored under it (Q-005 findings are worked out on every read and take no resolution), so only code that compares `trigger` needs the new id; `cross_year_counted_in_full` and `date_missing` are unchanged. A finding's `id` (a hash that includes the trigger) changes with it.
+- **Changed: grouping is the same for every document.** Before, a document of dated records (fuel-card transactions, deliveries, service events) got one finding, but a document of bills (a propane record of four quarters, a two-meter bill) got one per record. Now every document gets **one finding per counted state** (`detail.counted`, plus `detail.not_counted_reason`), however many of its bills or records lie outside the reporting period.
+- **Shape.** `records` / `record_refs` list every record in the finding; `detail.records_outside` is the count, `detail.first_date` and `detail.last_date` the date range (the earliest start and latest end). `detail.dated: true` stays only where every record is a single-day record. A document with one record outside keeps its wording ("X runs 2024-01-01 to 2024-01-31, outside the reporting period ...", `detail.days_total`, `detail.days_inside: 0`) and now also carries `records_outside: 1`, `first_date` and `last_date`. With several: "FILE.pdf: 2 records run 2024-01-01 to 2024-02-29, outside the reporting period (...). <counted sentence> Check that these records belong to this engagement." (single-day records say "are dated").
+- **Before to after** (example, fictional): a propane record with four quarterly bills of 2023 and one document of two meters outside the year: 4 + 2 = 6 findings before, 2 after. Totals: no change.
+- **Workpaper export, Warnings sheet:** one row per finding, so fewer rows; the Check column reads the same ("Bill is outside the reporting period (...)"), and a finding saved under the old id reads the same too.
+- Contract: [verification.md](verification.md).
+
 ## BE-11g: Step 2 unit conversion is a per-line choice (Claire's seven, exactly)
 
 No route is new, no migration, and **no number changes**: with no decision every figure is what it was (a conversion's only valid option is the one the engine already applies). Additive on the stationary trace (`contracts/calculation_trace.schema.json`).
