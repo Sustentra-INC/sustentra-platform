@@ -9,7 +9,6 @@ import {
   ClipboardCheck,
   ExternalLink,
   Pencil,
-  StickyNote,
 } from "lucide-react";
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -36,7 +35,7 @@ import { TraceSection } from "./calc-trace/TraceSection";
 import { InfoTip } from "./InfoTip";
 import { Dropdown } from "./Dropdown";
 import { NoteButton } from "./Notes";
-import { AddNote, RecordExamination, formatWhen } from "./VerificationWorkspace";
+import { RecordExamination } from "./VerificationWorkspace";
 
 /**
  * Per-line calculation panels in Verification results (backend mode). One panel per category
@@ -830,7 +829,7 @@ function LineDetail({
   onOpenDocument?: (documentId: string, valueId?: string) => void;
   onOpenEvidence?: (lineKey: string) => void;
 }) {
-  const [box, setBox] = useState<"examination" | "note" | "company" | null>(null);
+  const [box, setBox] = useState<"examination" | "company" | null>(null);
   const key = examinationKey("calc", line.key);
   const examination = store.examinations[key];
   const examined = Boolean(examination?.examinedBy);
@@ -883,10 +882,6 @@ function LineDetail({
             Record examination
           </button>
         )}
-        <button className="s1-button s1-vw-action" type="button" aria-expanded={box === "note"} onClick={() => setBox(box === "note" ? null : "note")}>
-          <StickyNote className="s1-vw-ico" aria-hidden />
-          Add notes
-        </button>
         <button className="s1-button s1-vw-action" type="button" aria-expanded={box === "company"} onClick={() => setBox(box === "company" ? null : "company")}>
           <Pencil className="s1-vw-ico" aria-hidden />
           Edit company figures
@@ -906,22 +901,12 @@ function LineDetail({
           team={team}
           signedInLogin={signedInLogin}
           onCancel={() => setBox(null)}
-          onSave={(examiner, note) => {
-            store.recordExamination(key, examiner, note);
+          onSave={(examiner) => {
+            store.recordExamination(key, examiner);
             setBox(null);
           }}
           onClear={() => {
             store.clearExamination(key);
-            setBox(null);
-          }}
-        />
-      ) : null}
-      {box === "note" ? (
-        <AddNote
-          title={title}
-          onCancel={() => setBox(null)}
-          onSave={(text) => {
-            store.addNote(key, text);
             setBox(null);
           }}
         />
@@ -938,20 +923,6 @@ function LineDetail({
             return failure;
           }}
         />
-      ) : null}
-      {examination?.notes?.length ? (
-        <ul className="s1-vw-notes">
-          {examination.notes.map((note, i) => (
-            <li key={i}>
-              {note.text}
-              <span className="s1-muted">
-                {" "}
-                · {note.by ? `${note.by}, ` : ""}
-                {formatWhen(note.at)}
-              </span>
-            </li>
-          ))}
-        </ul>
       ) : null}
     </div>
   );

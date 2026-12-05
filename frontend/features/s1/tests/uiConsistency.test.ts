@@ -108,6 +108,7 @@ describe("every control is a shared part", () => {
     "s1/components/InfoTip.tsx",
     "s1/components/Dialog.tsx",
     "s1/components/calc-trace/ChoicePills.tsx",
+    "s1/components/Toast.tsx",
   ]);
 
 
@@ -220,6 +221,17 @@ describe("every control is a shared part", () => {
   it("every button is a shared button, link or tab", () => {
     const odd = ALL.filter((c) => c.tag === "button" && !has(c.className, SHARED_BUTTON) && !has(c.className, Object.keys(DESIGNED_BUTTONS)));
     expect(odd.map((c) => `${c.where} ${c.className || "(no class)"}`)).toEqual([]);
+  });
+
+  it("every toast is the shared Toast (useToast): no screen keeps its own line, timer or class", () => {
+    const own = FILES.filter((f) => !SHARED_PARTS.has(f.rel)).flatMap((f) =>
+      f.source
+        .split("\n")
+        .map((line, i) => ({ line, where: `${f.rel}:${i + 1}` }))
+        .filter(({ line }) => /\bsetToast\b|className=["{`][^>]*toast/i.test(line))
+        .map(({ where, line }) => `${where} ${line.trim()}`)
+    );
+    expect(own).toEqual([]);
   });
 
   it("every input and textarea is a shared field", () => {

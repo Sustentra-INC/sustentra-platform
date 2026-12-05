@@ -39,6 +39,7 @@ export function useWorkpaperSync({
   loaded: boolean;
   markSaved: (kind: WorkpaperKind, id: string, payload: object) => void;
   whenSaved: (kind: WorkpaperKind, id: string) => Promise<void>;
+  save: (kind: WorkpaperKind, id: string, payload: object) => Promise<void>;
 } {
   // What the backend holds, per "kind|id", as JSON: an item is saved only when it differs.
   const saved = useRef<Map<string, string>>(new Map());
@@ -74,24 +75,33 @@ export function useWorkpaperSync({
     };
   }, [enabled, engagementId, replaceAsks, replaceVerification, replaceDocuments]);
 
+  /** One item's PUT: a failure goes to onError and the item is tried again on its next change. Rejects on failure. */
+  const put = (kind: WorkpaperKind, id: string, payload: object): Promise<void> => {
+    const key = `${kind}|${id}`;
+    saved.current.set(key, JSON.stringify(payload));
+    const request = saveWorkpaperItem(engagementId, kind, id, payload).then(
+      () => undefined,
+      (error: unknown) => {
+        saved.current.delete(key); // not saved: try again on the next change
+        onErrorRef.current(error);
+        throw error;
+      }
+    );
+    const tracked = request.catch(() => undefined).finally(() => {
+      if (inflight.current.get(key) === tracked) inflight.current.delete(key);
+    });
+    inflight.current.set(key, tracked);
+    return request;
+  };
+
   useEffect(() => {
     if (!enabled || !engagementId || readyFor !== engagementId) return;
     for (const [kind, id, payload] of entries(findings, examinations, documents)) {
-      const key = `${kind}|${id}`;
-      const json = JSON.stringify(payload);
-      if (saved.current.get(key) === json) continue;
-      saved.current.set(key, json);
-      const request = saveWorkpaperItem(engagementId, kind, id, payload)
-        .then(() => undefined)
-        .catch((error: unknown) => {
-          saved.current.delete(key); // not saved: try again on the next change
-          onErrorRef.current(error);
-        })
-        .finally(() => {
-          if (inflight.current.get(key) === request) inflight.current.delete(key);
-        });
-      inflight.current.set(key, request);
+      if (saved.current.get(`${kind}|${id}`) === JSON.stringify(payload)) continue;
+      void put(kind, id, payload).catch(() => undefined);
     }
+    // put reads only refs and engagementId.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enabled, engagementId, readyFor, findings, examinations, documents]);
 
   /** Tells the hook a caller already saved this item, so the next change check does not save it again. */
@@ -102,7 +112,13 @@ export function useWorkpaperSync({
   /** Resolves once any save of this item that is on its way has finished. */
   const whenSaved = (kind: WorkpaperKind, id: string): Promise<void> => inflight.current.get(`${kind}|${id}`) ?? Promise.resolve();
 
-  return { loaded: !enabled || readyFor === engagementId, markSaved, whenSaved };
+  /**
+   * Saves one item now, for a caller that says so only once the server has it (a finding's "Finding registered.").
+   * The change check then skips it. Rejects on failure, after onError has shown it.
+   */
+  const save = (kind: WorkpaperKind, id: string, payload: object): Promise<void> => put(kind, id, payload);
+
+  return { loaded: !enabled || readyFor === engagementId, markSaved, whenSaved, save };
 }
 
 function entries(

@@ -37,6 +37,8 @@ export function ActionMenu({
   onOpenChange: (open: boolean) => void;
 }) {
   const hintId = useId();
+  // The open menu's id: the trigger points at it (aria-controls), so a dialog opened from an entry can find its way back.
+  const menuId = `${hintId}-menu`;
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   // Where the floating menu opens: under the button, or above it near the bottom of the window.
@@ -109,6 +111,7 @@ export function ActionMenu({
         type="button"
         aria-haspopup="menu"
         aria-expanded={isOpen}
+        aria-controls={isOpen && place ? menuId : undefined}
         aria-label={label}
         onClick={() => onOpenChange(!isOpen)}
       >
@@ -119,6 +122,7 @@ export function ActionMenu({
             <div
               className="s1-menu__panel s1-menu__panel--float"
               role="menu"
+              id={menuId}
               ref={menuRef}
               onKeyDown={onMenuKey}
               style={{ top: place.top, left: place.left, transformOrigin: place.up ? "bottom right" : "top right" }}

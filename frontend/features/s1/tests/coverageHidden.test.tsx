@@ -13,8 +13,8 @@ import { COVERAGE_HIDDEN_ANSWER, SHOW_COVERAGE } from "../constants/features";
 import { engagementConfig } from "../fixtures/engagementConfig";
 import { seedAsks } from "../fixtures/requests/seedAsks";
 import { coverageRules } from "../fixtures/verification/coverageRules";
-import { verificationLines } from "../fixtures/verification/resultsDataset";
 import type { DashboardFigures } from "../utils/engagementActivity";
+import { liveStatementFigures } from "../utils/outputStatement";
 import { demoTreeApi } from "./demoRequestTree";
 
 const FIGURES: DashboardFigures = {
@@ -95,7 +95,15 @@ describe("coverage checks are hidden (SHOW_COVERAGE is false)", () => {
   });
 
   it("leaves the in-scope data points line out of Findings and conclusions", () => {
-    render(<OutputScreen engagement={engagementConfig} lines={verificationLines} figures={FIGURES} />);
+    const nothing = { reported: null, recomputed: null, partial: false };
+    const statement = liveStatementFigures([], {}, { location: nothing, market: nothing }, 5);
+    render(
+      <OutputScreen
+        engagement={engagementConfig}
+        figures={FIGURES}
+        live={{ statement, exportHref: "#", gwpBasis: "AR5 · 100-year", findings: [], basisLines: [] }}
+      />
+    );
     expect(screen.getByText(/source documents/)).toBeInTheDocument();
     expect(screen.queryByText(/in-scope data/)).toBeNull();
   });

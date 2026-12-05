@@ -40,7 +40,7 @@ export interface RequestsStore {
   /** Bundle checked asks into one request and mark them sent. `lineNumbers`
    *  lets collapsed asks (that one document satisfies) share a line number. */
   sendAsks: (askIds: string[], lineNumbers?: Record<string, number>) => ClientRequest;
-  resolveAsk: (askId: string, resolution?: { link?: string | null; note?: string | null }) => void;
+  resolveAsk: (askId: string) => void;
   withdrawAsk: (askId: string, reason: string) => void;
   /** Replace every ask with ones loaded from the backend (an engagement was opened). */
   replaceAsks: (asks: Ask[]) => void;
@@ -139,7 +139,7 @@ export function useRequestsStore(initial: Ask[] = []): RequestsStore {
     return { requestNumber, sentAt: now, askIds };
   }, []);
 
-  const resolveAsk = useCallback((askId: string, resolution?: { link?: string | null; note?: string | null }) => {
+  const resolveAsk = useCallback((askId: string) => {
     const now = new Date().toISOString();
     setAsks((cur) =>
       cur.map((a) =>
@@ -147,7 +147,7 @@ export function useRequestsStore(initial: Ask[] = []): RequestsStore {
           ? {
               ...a,
               state: "resolved",
-              resolution: { at: now, by: a.raisedByName, link: resolution?.link ?? null, note: resolution?.note ?? null },
+              resolution: { at: now, by: a.raisedByName, link: null, note: null },
               history: [...a.history, { kind: "resolved", actorName: a.raisedByName, actorLogin: a.raisedByLogin, at: now }],
             }
           : a

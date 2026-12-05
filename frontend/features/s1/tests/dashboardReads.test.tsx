@@ -141,7 +141,19 @@ describe("the dashboard on its reads", () => {
     for (const path of ["/documents", "/processing-runs", "/evidence-tree", "/recalculation", "/workpaper-items?kind=examination"]) {
       expect(calls.some((c) => c.endsWith(path))).toBe(true);
     }
-    expect(calls.filter((c) => c.includes("/requests/tree?tab=")).length).toBe(3);
+    // One tree read: its tabCounts carry the three sub-tabs.
+    expect(calls.filter((c) => c.includes("/requests/tree?tab="))).toEqual([`/engagements/${engagementConfig.engagementId}/requests/tree?tab=documents`]);
+  });
+
+  it("sums the request figures over the three sub-tabs from one answer's tabCounts", async () => {
+    const counts = (t: RequestTreeResponse) => ({ openCount: 0, closedCount: 0, statusCounts: t.statusCounts! });
+    const calls = serve(new Set(), { requests: { ...tab(2, 1), tabCounts: { documents: counts(tab(2, 1)), methodology: counts(tab(0, 3)), verification: counts(tab(4, 0)) } } });
+    render(<BackendDashboard engagement={engagementConfig} refreshKey="" onError={() => false} />);
+    // Each figure's own row: its number in the tile, then its words.
+    const tile = (text: RegExp) => screen.getByText(text).closest(".s1-queue__row")?.querySelector(".s1-queue__tile");
+    await waitFor(() => expect(tile(/requests not sent yet/)).toHaveTextContent("6"), SOON);
+    expect(tile(/requests waiting on the client/)).toHaveTextContent("4");
+    expect(calls.filter((c) => c.includes("/requests/tree?tab="))).toHaveLength(1);
   });
 
   it("keeps drawing when one read fails: that card says so, with Try again, and recovers", async () => {

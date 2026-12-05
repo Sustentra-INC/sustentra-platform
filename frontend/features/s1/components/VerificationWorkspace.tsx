@@ -20,7 +20,6 @@ import {
   Info,
   Leaf,
   Receipt,
-  StickyNote,
   TriangleAlert,
   X,
   Zap,
@@ -1090,7 +1089,7 @@ function CalculationCard({
   /** Live results: register a finding on the card's line. */
   onRegisterFinding?: () => void;
 }) {
-  const [box, setBox] = useState<"examination" | "note" | null>(null);
+  const [box, setBox] = useState<"examination" | null>(null);
   const key = examinationKey(line.id, facility.facilityId);
   const title = `${facility.facility} · ${line.activity}`;
   const difference = facilityDifference(line, facility);
@@ -1171,15 +1170,7 @@ function CalculationCard({
           <ClipboardCheck className="s1-vw-ico" aria-hidden />
           Record examination
         </button>
-        <button
-          className="s1-button s1-vw-action"
-          type="button"
-          aria-expanded={box === "note"}
-          onClick={() => setBox(box === "note" ? null : "note")}
-        >
-          <StickyNote className="s1-vw-ico" aria-hidden />
-          Add notes
-        </button>
+        <NoteButton target={{ type: "data_point", key }} name={title} />
         {onRegisterFinding ? (
           <button className="s1-button s1-vw-action" type="button" onClick={onRegisterFinding}>
             <Flag className="s1-vw-ico" aria-hidden />
@@ -1199,8 +1190,8 @@ function CalculationCard({
           team={team}
           signedInLogin={signedInLogin}
           onCancel={() => setBox(null)}
-          onSave={(examiner, note) => {
-            store.recordExamination(key, examiner, note);
+          onSave={(examiner) => {
+            store.recordExamination(key, examiner);
             setBox(null);
           }}
           onClear={() => {
@@ -1208,33 +1199,6 @@ function CalculationCard({
             setBox(null);
           }}
         />
-      ) : null}
-      {box === "note" ? (
-        <AddNote
-          title={title}
-          onCancel={() => setBox(null)}
-          onSave={(text) => {
-            store.addNote(key, text);
-            setBox(null);
-          }}
-        />
-      ) : null}
-      {examination?.notes?.length ? (
-        <div className="s1-vw-notes">
-          <div className="s1-vw-label">Notes</div>
-          <ul>
-            {examination.notes.map((note, i) => (
-              <li key={i}>
-                {note.text}
-                <span className="s1-muted">
-                  {" "}
-                  · {note.by ? `${note.by}, ` : ""}
-                  {formatWhen(note.at)}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </div>
       ) : null}
     </div>
   );
@@ -1271,14 +1235,13 @@ export function RecordExamination({
   team: TeamMember[];
   signedInLogin?: string;
   onCancel: () => void;
-  onSave: (examiner: { name: string; login?: string }, note: string) => void;
+  onSave: (examiner: { name: string; login?: string }) => void;
   onClear: () => void;
 }) {
   const initial = examination?.examinedByLogin ?? (examination?.examinedBy ? undefined : signedInLogin);
   const [login, setLogin] = useState<string | undefined>(
     initial ?? team.find((m) => m.name === examination?.examinedBy)?.login
   );
-  const [note, setNote] = useState(examination?.note ?? "");
   const examiner = team.find((m) => m.login === login);
 
   return (
@@ -1311,12 +1274,6 @@ export function RecordExamination({
         </div>
         {team.length === 0 ? <p className="s1-muted">Add the engagement team in Engagement setup to record who examined this.</p> : null}
       </div>
-      <label className="s1-vw-field">
-        <span>
-          Note <span className="s1-muted">(optional)</span>
-        </span>
-        <textarea className="s1-textarea" rows={2} value={note} onChange={(e) => setNote(e.target.value)} />
-      </label>
       <div className="s1-vw-form-actions">
         {examination?.examinedBy ? (
           <button className="s1-linklike s1-vw-clear" type="button" onClick={onClear}>
@@ -1330,7 +1287,7 @@ export function RecordExamination({
           className="s1-button s1-button--pri"
           type="button"
           disabled={!examiner}
-          onClick={() => examiner && onSave({ name: examiner.name, login: examiner.login }, note)}
+          onClick={() => examiner && onSave({ name: examiner.name, login: examiner.login })}
         >
           Save
         </button>
@@ -1338,35 +1295,4 @@ export function RecordExamination({
       <p className="s1-muted s1-vw-help">Saves examiner, date and time to the facility row. The Examined count on the left updates.</p>
     </div>
   );
-}
-
-export function AddNote({ title, onCancel, onSave }: { title: string; onCancel: () => void; onSave: (text: string) => void }) {
-  const [text, setText] = useState("");
-  return (
-    <div className="s1-vw-box-form" role="group" aria-label={`Add notes · ${title}`}>
-      <div className="s1-vw-label">Add notes · {title}</div>
-      <label className="s1-vw-field">
-        <span>
-          Note <span className="s1-muted">(required)</span>
-        </span>
-        <textarea className="s1-textarea" rows={2} value={text} onChange={(e) => setText(e.target.value)} />
-      </label>
-      <div className="s1-vw-form-actions">
-        <button className="s1-button" type="button" onClick={onCancel}>
-          Cancel
-        </button>
-        <button className="s1-button s1-button--pri" type="button" disabled={!text.trim()} onClick={() => onSave(text)}>
-          Save
-        </button>
-      </div>
-      <p className="s1-muted s1-vw-help">Notes do not count as examination and are not evidence.</p>
-    </div>
-  );
-}
-
-export function formatWhen(iso: string): string {
-  const date = new Date(iso);
-  return Number.isNaN(date.getTime())
-    ? iso
-    : date.toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
 }
