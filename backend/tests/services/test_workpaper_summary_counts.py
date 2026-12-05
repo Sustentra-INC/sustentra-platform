@@ -70,3 +70,24 @@ def test_values_the_ai_suggested_are_counted_apart_and_the_summary_matches_the_e
     assert summary["Values accepted or corrected by a reviewer"] == 6
     assert sum(r[4] for r in evidence) == 10  # the Evidence sheet's "Values extracted" column
     assert sum(r[5] for r in evidence) == 2   # and its suggested column
+
+
+def test_a_reviewed_ai_suggestion_is_in_its_decision_bucket_not_in_the_suggested_row() -> None:
+    store = FakeStore()
+    store.add_document("GAS-AI", "CT-S1-FUELQTY", [_gas(2000)], decision=None)   # 6 values
+    for item in store.results["GAS-AI"][0]["items"][:3]:                          # 3 suggested by the AI
+        item["validation_flags"] = ["ai_suggested"]
+    first, second = store.results["GAS-AI"][0]["items"][:2]
+    for item, decision in ((first, "accepted"), (second, "rejected")):             # two of them then reviewed
+        store.reviews["GAS-AI"].append({
+            "candidate_id": item["candidate_id"], "decision": decision, "org_id": store.documents[0]["org_id"], "document_id": "GAS-AI",
+            "field_name": item["field_name"], "candidate_snapshot": {k: v for k, v in item.items() if k != "record_index"},
+            "reviewed_value": item["normalized_value"] if decision == "accepted" else None,
+            "reviewed_unit": item["unit"] if decision == "accepted" else None})
+
+    summary = _summary(store, [], {})
+    assert summary["Values extracted (latest read, not counting suggestions)"] == 3
+    assert summary["Values suggested by Sustentra's AI (not reviewed)"] == 1   # only the third
+    assert summary["Values accepted or corrected by a reviewer"] == 1
+    assert summary["Values rejected by a reviewer"] == 1
+    assert summary["Values not reviewed yet"] == 3                              # the other three, not the suggestion

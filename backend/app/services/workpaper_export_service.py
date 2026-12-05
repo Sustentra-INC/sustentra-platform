@@ -580,8 +580,9 @@ def _document_counts(recalculation: Mapping[str, Any], register: Mapping[str, An
     set_aside = sum(1 for document_id in uploaded if set_aside_reason(decisions, document_id, superseded) is not None)
     all_values = register.get("values") or []
     values = [v for v in all_values if not v.get("suggested_by_claude")]  # as the Evidence sheet's column counts
-    suggested = len(all_values) - len(values)
-    decided = [str(v.get("decision")) for v in values]
+    decided = [str(v.get("decision")) for v in all_values]  # every value, an AI suggestion once reviewed included
+    suggested = sum(1 for v, d in zip(all_values, decided, strict=True)
+                    if v.get("suggested_by_claude") and d.startswith("Suggested by"))  # still no decision
     left_out = {d.get("document_id") for d in (recalculation.get("uncounted_values") or {}).get("documents") or []}
     return [
         ["Documents uploaded", len(documents)],
@@ -598,7 +599,8 @@ def _document_counts(recalculation: Mapping[str, Any], register: Mapping[str, An
         ["Values rejected by a reviewer", sum(1 for d in decided if d == "rejected")],
         ["Values marked as needing more evidence", sum(1 for d in decided if d == "needs_more_evidence")],
         ["Values not reviewed yet", sum(1 for d in decided if d not in ("accepted", "edited", "rejected",
-                                                                         "needs_more_evidence"))],
+                                                                         "needs_more_evidence")
+                                         and not d.startswith("Suggested by"))],
     ]
 
 
