@@ -14,6 +14,13 @@ Three new routes and one new trace field, all additive; no migration; **no numbe
 - `409 category_locked` on Locate when stationary combustion is locked, and on a decision on a locked line or on `category.stationary.*`.
 - The company rows live in `workpaper_items` kind `calc_line` (`target: "company"`). A locate run's suggestions leave a verification sign-off as it was; a company value decided (accepted, edited, rejected, reverted) makes it read as changed, as for any line decision. The rows are kept out of the Evidence cache stamp.
 
+## Sending a request with nobody to notify now warns (4 Dec 2026)
+
+No route is new or renamed, no migration, no number changes. **Additive on `POST /v1/engagements/{id}/requests/send` (for Debo).**
+
+- A send used to succeed with no sign that nobody could ever see or be told about a request. The response (still `200`, the request still becomes `requested`, activity and audit unchanged) gains `unreached_ask_ids` (the sent requests with no tagged client contact with portal access and no assignee who can still see the engagement; `[]` when none) and `warning` (`null`, or "N request(s) have nobody to notify: no client contact with portal access and no assignee").
+- **Show the warning** after a send. A refusal (409) can come later, once the UI can tag contacts and assignees (`PATCH .../requests/{ask_id}/people`); it is not in this change.
+- Contract: [requests.md](requests.md#post-apiv1engagementsengagement_idrequestssend--live-on-staging).
 ## Q-005: one finding per document and counted state; trigger id `outside_period` (4 Dec 2026)
 
 No route is new or renamed, no migration, and **no number changes** (the findings are signals; no total reads them). **For Debo: the trigger id changes.**
