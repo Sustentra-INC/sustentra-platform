@@ -41,6 +41,16 @@ def _read_book(book: dict[str, Any], targets: list[dict]) -> list[tuple[Any, str
             for q, u in zip(quantities, units)]
 
 
+_EQUIVALENT = {  # a two-column table reads such a line as a sheet note (#483), with that path's own flags
+    "unit_from_document_line": ("unit_from_document_line", "unit_from_sheet_note"),
+    "document_unit_not_fit": ("document_unit_not_fit", "sheet_note_unit_not_fit"),
+}
+
+
+def _has(flag: str, flags: list[str]) -> bool:
+    return any(f in flags for f in _EQUIVALENT[flag])
+
+
 def _no_unit(found: list[tuple[Any, str | None, list[str], list[str]]], quantity: float) -> None:
     assert len(found) == 1
     value, unit, flags, _ = found[0]
@@ -68,12 +78,12 @@ def test_7m_a_unit_line_one_blank_row_above_a_gas_table_is_kept_and_flagged(targ
     [(value, unit, flags, _)] = _read(
         [["Price per unit", 1.1], ["Unit", "therm"], [], ["Fuel", "Quantity"], ["Natural gas", 100]], targets)
     assert value == pytest.approx(10, rel=1e-12) and unit == "MMBtu"
-    assert "unit_from_document_line" in flags
+    assert _has("unit_from_document_line", flags)
 
 
 def test_7m_the_same_unit_line_does_not_reach_a_diesel_table(targets: list[dict]) -> None:
     found = _read([["Price per unit", 1.1], ["Unit", "therm"], [], ["Fuel", "Quantity"], ["Diesel", 100]], targets)
-    assert found[0][1] is None and "document_unit_not_fit" in found[0][2]
+    assert found[0][1] is None and _has("document_unit_not_fit", found[0][2])
 
 
 def test_a_unit_line_does_not_cross_into_the_table_of_another_fuel(targets: list[dict]) -> None:
@@ -84,7 +94,7 @@ def test_a_unit_line_does_not_cross_into_the_table_of_another_fuel(targets: list
 @pytest.mark.parametrize("blanks", [1, 2])
 def test_a_unit_line_above_one_or_two_blank_rows_is_kept_and_flagged(targets: list[dict], blanks: int) -> None:
     [(value, unit, flags, _)] = _read([["Unit", "gal"]] + [[]] * blanks + [["Fuel", "Quantity"], ["Diesel", 100]], targets)
-    assert (value, unit) == (100, "gal") and "unit_from_document_line" in flags
+    assert (value, unit) == (100, "gal") and _has("unit_from_document_line", flags)
 
 
 def test_a_unit_line_above_three_blank_rows_is_not_taken(targets: list[dict]) -> None:
@@ -136,27 +146,27 @@ def test_a_unit_line_on_another_sheet_is_not_taken_even_when_both_sheets_hold_us
 def test_a_unit_line_directly_above_its_table_applies_and_is_flagged(targets: list[dict]) -> None:
     [(value, unit, q_flags, u_flags)] = _read([["Unit", "gal"], ["Fuel", "Quantity"], ["Diesel", 100]], targets)
     assert (value, unit) == (100, "gal")
-    assert "unit_from_document_line" in q_flags and "unit_from_document_line" in u_flags
+    assert _has("unit_from_document_line", q_flags) and _has("unit_from_document_line", u_flags)
 
 
 def test_therms_above_a_natural_gas_table_apply_and_convert(targets: list[dict]) -> None:
     [(value, unit, q_flags, _)] = _read([["Unit", "therms"], ["Fuel", "Quantity"], ["Natural gas", 500]], targets)
     assert value == pytest.approx(50, rel=1e-12)  # 500 therms x 0.1 MMBtu per therm
     assert unit == "MMBtu"
-    assert "unit_from_document_line" in q_flags and "unit_converted" in q_flags
+    assert _has("unit_from_document_line", q_flags) and "unit_converted" in q_flags
 
 
 def test_a_units_note_a_few_rows_up_in_the_same_block_applies_and_is_flagged(targets: list[dict]) -> None:
     rows = [["Units: gal"], ["Site", "North Plant"], ["Region", "East"], ["Fuel", "Quantity"], ["Diesel", 100]]
     [(value, unit, q_flags, _)] = _read(rows, targets)
     assert (value, unit) == (100, "gal")
-    assert "unit_from_document_line" in q_flags  # no longer silent
+    assert _has("unit_from_document_line", q_flags)  # no longer silent
 
 
 def test_a_unit_line_on_a_sheet_applies_to_that_sheets_table_only(targets: list[dict]) -> None:
     book = _book(("A", [["Unit", "gal"], ["Fuel", "Quantity"], ["Diesel", 100]]))
     [(value, unit, flags, _)] = _read_book(book, targets)
-    assert (value, unit) == (100, "gal") and "unit_from_document_line" in flags
+    assert (value, unit) == (100, "gal") and _has("unit_from_document_line", flags)
 
 
 # --- a unit that cannot be the fuel's ----------------------------------------------------------------------------------
@@ -165,13 +175,13 @@ def test_a_unit_line_on_a_sheet_applies_to_that_sheets_table_only(targets: list[
 def test_a_document_unit_that_cannot_be_the_fuels_is_not_taken(targets: list[dict], unit: str, fuel: str) -> None:
     [(value, got, q_flags, _)] = _read([["Unit", unit], ["Fuel", "Quantity"], [fuel, 100]], targets)
     assert value == 100 and got is None
-    assert "document_unit_not_fit" in q_flags and "unit_missing" in q_flags
-    assert "unit_from_document_line" not in q_flags
+    assert _has("document_unit_not_fit", q_flags) and "unit_missing" in q_flags
+    assert not _has("unit_from_document_line", q_flags)
 
 
 def test_gas_volume_above_a_natural_gas_table_fits(targets: list[dict]) -> None:
     [(value, unit, q_flags, _)] = _read([["Unit", "Mcf"], ["Fuel", "Quantity"], ["Natural gas", 3]], targets)
-    assert unit is not None and "document_unit_not_fit" not in q_flags and "unit_from_document_line" in q_flags
+    assert unit is not None and not _has("document_unit_not_fit", q_flags) and _has("unit_from_document_line", q_flags)
 
 
 # --- the table's own unit: kept as printed, flagged when it cannot be the fuel's --------------------------------------
@@ -228,21 +238,21 @@ GAS_HEAD = [["Natural Gas Usage History"], ["Account Number", "0123-4567-89"], [
 def test_gas_export_keeps_its_unit_and_flags_it(targets: list[dict], blanks: int) -> None:
     found = _read(GAS_HEAD + [["Unit of Measure", "Therms"]] + [[]] * blanks + GAS, targets)
     assert [f[0] for f in found] == [pytest.approx(81.2, rel=1e-12), pytest.approx(74.4, rel=1e-12)]  # x 0.1
-    assert all(f[1] == "MMBtu" and "unit_from_document_line" in f[2] for f in found)
+    assert all(f[1] == "MMBtu" and _has("unit_from_document_line", f[2]) for f in found)
 
 
 def test_propane_log_keeps_its_unit_and_flags_it(targets: list[dict]) -> None:
     rows = [["Propane Delivery History"], ["Customer", "Example Farm Co"], ["Units", "Gallons"], [],
             ["Delivery Date", "Ticket #", "Delivered", "Price"], ["2025-01-12", "T-88121", 412.5, 2.19]]
     [(value, unit, flags, _)] = _read(rows, targets)
-    assert (value, unit) == (412.5, "gal") and "unit_from_document_line" in flags
+    assert (value, unit) == (412.5, "gal") and _has("unit_from_document_line", flags)
 
 
 def test_heating_oil_log_keeps_its_unit_and_flags_it(targets: list[dict]) -> None:
     rows = [["#2 Heating Oil - Delivery Log"], ["Site", "Example School"], ["UOM", "gal"], [],
             ["Date", "Quantity", "Driver"], ["2025-01-08", 275.4, "J. Doe"]]
     [(value, unit, flags, _)] = _read(rows, targets)
-    assert (value, unit) == (275.4, "gal") and "unit_from_document_line" in flags
+    assert (value, unit) == (275.4, "gal") and _has("unit_from_document_line", flags)
 
 
 def test_the_same_gas_export_as_csv_gives_the_same_result(targets: list[dict], tmp_path: Any) -> None:
@@ -292,7 +302,7 @@ def test_electricity_unit_after_a_section_title_is_not_taken() -> None:
     found = _read_kind([("S", [["Unit", "MWh"], ["Electricity service"]] + ELEC)], "CT-S2-ELEC", ElectricityExtractor)
     quantities = [c for c in found if c["field_name"] == "activity_quantity"]
     assert quantities and all(c["unit"] is None and "unit_missing" in c["validation_flags"] for c in quantities)
-    assert all("unit_from_document_line" not in c["validation_flags"] for c in found)
+    assert all(not _has("unit_from_document_line", c["validation_flags"]) for c in found)
 
 
 def test_electricity_unit_in_scope_is_taken_and_flagged() -> None:
@@ -302,7 +312,7 @@ def test_electricity_unit_in_scope_is_taken_and_flagged() -> None:
     quantities = [c for c in found if c["field_name"] == "activity_quantity"]
     assert [float(c["normalized_value"]) for c in quantities] == [1200.0, 1100.0]
     assert all(c["unit"] == "MWh" for c in quantities)
-    assert all("unit_from_document_line" in c["validation_flags"] for c in found)
+    assert all(_has("unit_from_document_line", c["validation_flags"]) for c in found)
 
 
 def test_thermal_unit_on_another_sheet_and_after_a_title_is_not_taken() -> None:
@@ -313,7 +323,7 @@ def test_thermal_unit_on_another_sheet_and_after_a_title_is_not_taken() -> None:
         found = _read_kind(sheets, "CT-S2-THERMAL", ThermalExtractor)
         assert not [c for c in found if c["field_name"] == "activity_unit" and c["normalized_value"] is not None]
         assert [c for c in found if c["field_name"] == "activity_quantity"][0]["unit"] is None
-        assert all("unit_from_document_line" not in c["validation_flags"] for c in found)
+        assert all(not _has("unit_from_document_line", c["validation_flags"]) for c in found)
 
 
 def test_thermal_unit_in_scope_is_taken_and_flagged() -> None:
@@ -322,4 +332,15 @@ def test_thermal_unit_in_scope_is_taken_and_flagged() -> None:
     found = _read_kind([("S", [["District Steam Statement"], ["Account", "S-1"], ["Unit", "Mlb"]] + STEAM)],
                        "CT-S2-THERMAL", ThermalExtractor)
     unit = [c for c in found if c["field_name"] == "activity_unit"][0]
-    assert unit["normalized_value"] is not None and "unit_from_document_line" in unit["validation_flags"]
+    assert unit["normalized_value"] is not None and _has("unit_from_document_line", unit["validation_flags"])
+
+
+def test_a_note_unit_that_does_not_fit_gets_no_header_flag(targets: list[dict]) -> None:
+    [(value, unit, q_flags, u_flags)] = _read([["Unit", "gal"], ["Fuel", "Quantity"], ["Natural gas", 500]], targets)
+    assert (value, unit) == (500, None)
+    assert "header_unit_not_fit" not in q_flags + u_flags  # the unit is not the table's own
+
+
+def test_the_note_never_reaches_across_a_fuel_title(targets: list[dict]) -> None:
+    _no_unit(_read([["Unit", "gal"], ["Propane tank"], ["Fuel", "Quantity"], ["Diesel", 100]], targets), 100)
+    _no_unit(_read([["Units: gal"], ["Propane tank"], ["Fuel", "Quantity"], ["Diesel", 100]], targets), 100)
