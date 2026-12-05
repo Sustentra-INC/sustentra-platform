@@ -249,7 +249,7 @@ class EvidenceTreeService:
             doc.facility_candidates = [  # only a facility the reviewer can be sent back as a facilityId
                 [{"facility_id": str(c["facilityId"]), "facility_name": " ".join(str(c.get("name") or "").split())}
                  for c in f.candidates if c.get("facilityId")]
-                if f is not None and f.ambiguous and not placements[id(r)].facility else []
+                if f is not None and (f.ambiguous or f.conflict or f.candidates) and not placements[id(r)].facility else []
                 for r, f in zip(doc.records, decided)]
         period = (to_date(engagement.get("reporting_period_start")), to_date(engagement.get("reporting_period_end")))
         return Loaded(docs, set_aside, system, lines, facilities, period, inputs.vehicle_groups,
@@ -499,10 +499,17 @@ class EvidenceTreeService:
         if facility_id is None:  # blocks and unassigned: the Setup facility of the shown records, if any
             facility_id = next((doc.facility_ids[i] for i in sorted(slot.records) if doc.facility_ids[i]), None)
         facility_name = facility_names.get(facility_id) if facility_id else None
-        if facility_id is None and records:
-            name = records[0].best("facility_name")
-            facility_name = " ".join(str(name).split()) if name else None
         facility_note = next((doc.facility_notes[i] for i in sorted(slot.records) if doc.facility_notes[i]), None)
+        if facility_id is None and records:
+            printed: dict[str, str] = {}  # the facility names the unplaced records print, first spelling of each
+            for r in records:
+                shown = " ".join(str(r.best("facility_name") or "").split())
+                if shown:
+                    printed.setdefault(norm_text(shown), shown)
+            facility_name = ", ".join(printed.values()) or None  # never the first record's name for them all
+            if len(printed) > 1 and not facility_note:
+                facility_note = (f"The rows of this document name different facilities ({facility_name}), and Setup "
+                                 "has no clear match for them. Choose the facility.")
         counts = (cl.tally([]) if slot.target == cl.BLOCK_SUMMARY  # reference only: no values to accept
                   else cl.tally(records))
         families = {cl.record_family(r.canonical_type_id) for r in records}
@@ -517,8 +524,8 @@ class EvidenceTreeService:
             # for the reviewer's own choice, so the rest are suggestions to confirm). An unplaced row whose number
             # points at several facilities lists them for the reviewer to choose from.
             "facility_basis": self._basis(doc, slot, facility_id, facility_name),
-            "facility_candidates": (next((doc.facility_candidates[i] for i in sorted(slot.records)
-                                          if doc.facility_candidates[i]), [])
+            "facility_candidates": (list({c["facility_id"]: c for i in sorted(slot.records)
+                                          for c in doc.facility_candidates[i]}.values())
                                     if facility_id is None else []),
             "facility_suggestion": (self._suggestion(doc, setup_names or {}, decisions or {})
                                     if facility_id is None and not facility_note else None),
@@ -632,6 +639,8 @@ class EvidenceTreeService:
 
         loaded = loaded or self.load(engagement, can_see, decisions)
         line = next((ln for ln in loaded.lines if ln.key == key), None)
+        if line is None and key in cl.GENERAL_TARGETS:
+            line = self._general_line(key)  # the tree's General folder: a place for documents, not a calculation line
         if line is None:
             return None
         # The recalculation decides what counts: a record it lists as awaiting review does not, and
@@ -715,7 +724,8 @@ class EvidenceTreeService:
         history_total = len(history)
         history = history[:HISTORY_CAP]
         return {
-            "line": line.to_dict(),
+            "line": {**line.to_dict(), "kind": "general", "feedsCalculation": False}
+            if key in cl.GENERAL_TARGETS else line.to_dict(),
             "calculated": calculated,
             # why nothing is calculated when Methodology review chose a GWP set the data cannot calculate
             "calculation_blocked": recalculation.get("gwp_blocked") or recalculation.get("period_blocked"),
@@ -731,6 +741,16 @@ class EvidenceTreeService:
             "history": history,
             "history_total": history_total,
         }
+
+    @staticmethod
+    def _general_line(key: str) -> cl.CalculationLine:
+        """The pseudo-line a category's General folder is read through: same shape as a line, never calculated."""
+
+        category = key[: -len(cl.GENERAL_SUFFIX)]
+        return cl.CalculationLine(
+            key=key, scope=cl.CATEGORY_SCOPE[category], category=category, level2="general",
+            level2_label=cl.GENERAL_LABEL, anchor_kind="company", anchor_id=cl.COMPANY_ANCHOR,
+            label=cl.GENERAL_LABEL, facility_id=None, created_by_user=False)
 
     @staticmethod
     def _row_of(doc: DocState, record: ReviewedRecord, item: Any, shown: Any, unit: str | None,

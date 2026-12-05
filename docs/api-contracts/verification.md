@@ -33,7 +33,7 @@ The engagement's emissions recalculated from the **reviewed** evidence. This is 
 | `awaiting_review` | array | values that must be reviewed before they count |
 | `excluded` | array | records left out, with a `reason` |
 | `not_recalculated` | string[] | sources the tool does not recalculate |
-| `documents_considered`, `documents_reviewed` | int | |
+| `documents_considered`, `documents_reviewed` | int | documents counted in the totals (on a calculation line), and of those the fully reviewed. Not "documents read": the export's Summary counts every uploaded document separately |
 | `uncounted_values` | object | accepted values whose document is on no calculation line (`accepted_records`, `documents`, `by_category`, `general_documents`, `excluded`) |
 | `quality_checks` | array | missing months, duplicates, overlaps, revised bills. Each finding has `id`, `record_refs[]` and (BE-15c) the duplicate and overlap findings also `record_pairs`, `signature`, `resolved`, `open`; see [Possible duplicates and overlaps](#possible-duplicates-and-overlaps) |
 | `rollup` | object | the roll-up with `final_outputs` |
@@ -90,6 +90,8 @@ The step-by-step working of one line, fetched when its panel opens. Includes the
 ## GET /api/v1/engagements/{engagement_id}/calculation-lines/{line_key}/schedule  `[live on staging]`
 
 The line's schedule: every value on it by month, with its rows, coverage and history.
+
+`line_key` may also be a category's General folder key (`stationary:general`, `mobile:general`, `purchased_energy:general`, ... the `general.key` of the evidence tree): the schedule of the documents filed there, with `line.kind: "general"`, `line.feedsCalculation: false` and `calculated: false`; empty lists for an empty folder.
 
 - Who: readers. Response `200` (top-level fields):
 
