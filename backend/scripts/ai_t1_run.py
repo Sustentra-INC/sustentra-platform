@@ -187,9 +187,9 @@ def obtain_key() -> str:
     try:
         key = getpass.getpass("API key for Sustentra's AI (hidden): ").strip()
     except (EOFError, KeyboardInterrupt):
-        raise SystemExit("no key given: nothing was run (use --dry-run for the rules alone)") from None
+        raise SystemExit("no key given: nothing was run (run without the AI for the rules alone: --dry-run, or no --ai)") from None
     if not key:
-        raise SystemExit("no key given: nothing was run (use --dry-run for the rules alone)")
+        raise SystemExit("no key given: nothing was run (run without the AI for the rules alone: --dry-run, or no --ai)")
     return key
 
 

@@ -21,16 +21,15 @@ the key rows skipped (a value name or line the script cannot map), so nothing is
     python backend/scripts/company_column_score.py --key "~/Downloads/<answer key>.xlsx"          # rules only
     python backend/scripts/company_column_score.py --key ... --ai --max-usd 2                      # with the AI
 
-The API key (``--ai``): ``ANTHROPIC_API_KEY`` from the environment, else asked with ``getpass`` (hidden), set in this
-process only, never written or echoed. ``--max-usd`` caps the AI's spend for the run.
+The API key (``--ai``): ``ANTHROPIC_API_KEY`` from the environment, else asked with a hidden prompt, handed to the
+client through the settings only: never put in the environment, written or echoed. ``--max-usd`` is a hard cap: the
+estimate is printed before the first call and a call that could pass the cap is refused before it is made.
 """
 
 from __future__ import annotations
 
 import argparse
-import getpass
 import json
-import os
 import re
 import sys
 import uuid
@@ -323,22 +322,42 @@ class MemoryLedger:
         self.spent += int(getattr(reply, "cost_microusd", 0) or 0)
 
 
-def ai_locator(max_usd: float) -> tuple[Any, MemoryLedger]:
+def worst_case_call_usd(settings: Any) -> float:
+    """The most one call can cost: a full part of input and the largest reply the locator asks for, times 1.5."""
+
+    from decimal import Decimal
+
+    from backend.app.adapters.llm.pricing import price_for
+    from backend.app.services.company_column.ai import MAX_OUTPUT_TOKENS
+
+    price = price_for(settings.ai_provider, settings.ai_model, prompt_tokens=settings.ai_part_tokens)
+    usd = (Decimal(settings.ai_part_tokens) * price.input + Decimal(MAX_OUTPUT_TOKENS) * price.output) / 1_000_000
+    return float(usd) * 1.5
+
+
+def ai_locator(max_usd: float, documents: int = 0) -> tuple[Any, MemoryLedger]:
+    """The AI locator with a hard cap: a call that could take the run past ``max_usd`` is refused before it is made.
+    The key (environment or a hidden prompt) goes to the client through the settings only, never into ``os.environ``."""
+
     from pydantic import SecretStr
 
+    from backend.app.adapters.llm.factory import get_llm
     from backend.app.core.config import get_settings
     from backend.app.services.company_column.ai import AiLocator
+    from backend.scripts import ai_t1_run as t1
 
-    if not (os.environ.get("ANTHROPIC_API_KEY") or "").strip():
-        key = getpass.getpass("ANTHROPIC_API_KEY (hidden): ").strip()
-        if not key:
-            raise SystemExit("no key given: nothing was run (leave out --ai for the rules alone)")
-        os.environ["ANTHROPIC_API_KEY"] = key
+    api_key = t1.obtain_key()
     settings = get_settings().model_copy(update={
-        "anthropic_api_key": SecretStr(os.environ["ANTHROPIC_API_KEY"].strip()), "ai_provider": "anthropic",
-        "ai_suggestions_enabled": True, "ai_monthly_cap_usd": max_usd})
+        "anthropic_api_key": SecretStr(api_key), "ai_provider": "anthropic", "ai_suggestions_enabled": True,
+        "ai_monthly_cap_usd": max_usd})
+    worst = worst_case_call_usd(settings)
+    real = get_llm(settings)
+    if real is None:
+        raise SystemExit("no client for Sustentra's AI could be built (no key in this process)")
+    print(t1.plan_text(settings, worst, max_usd, documents), file=sys.stderr, flush=True)
+    guard = t1.BudgetGuard(real, max_usd, worst)
     ledger = MemoryLedger()
-    return AiLocator(settings=settings, ledger=ledger), ledger
+    return AiLocator(settings=settings, ledger=ledger, client_factory=lambda _s: guard), ledger
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -357,7 +376,9 @@ def main(argv: list[str] | None = None) -> int:
     lines = [rules.LineRef(ln["key"], ln["facility"], (ln["facility"], names[ln["facility"]]), ln["fuel"], ln["unit"])
              for ln in setup["lines"]]
     samples = [(s, Path(p)) for s, p in args.sample] if args.sample else list(SAMPLES.items())
-    ai, ledger = ai_locator(args.max_usd) if args.ai else (None, None)
+    if args.ai and args.max_usd <= 0:
+        raise SystemExit("--max-usd must be above 0")
+    ai, ledger = ai_locator(args.max_usd, len(samples)) if args.ai else (None, None)
     for sheet_name, workbook in samples:
         grid = locator.parse_workbook(workbook, f"score-{sheet_name}", None)
         located = locator.locate(grid, lines, ai=ai, org_id=str(uuid.uuid4()) if ai else None,

@@ -94,3 +94,60 @@ def test_wrong_units_and_spurious_values_are_counted() -> None:
     assert dict(result.spurious) == {"sum_co2e": 1} and result.skipped == 2
     fraction = located(Found("share", 0.6, "fraction", "Calc", "M29", "0.6", "rules", "t"))
     assert score_run.score([share], fraction).wrong_unit == {}
+
+
+class FictionalClient:
+    provider = "anthropic"
+    model = "claude-sonnet-5-5"
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def structured(self, **_: object) -> object:
+        self.calls += 1
+        raise AssertionError("no call may be made in these tests")
+
+
+def test_ai_locator_keeps_the_key_out_of_the_environment_and_prints_the_plan(
+        monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    import os
+
+    from backend.app.adapters.llm import factory
+    from backend.scripts import ai_t1_run as t1
+
+    client = FictionalClient()
+    monkeypatch.setattr(factory, "get_llm", lambda settings: client)
+    monkeypatch.setattr(t1.getpass, "getpass", lambda prompt: "fictional-key")
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    ai, ledger = score_run.ai_locator(2.0, 2)
+    err = capsys.readouterr().err
+    assert "ANTHROPIC_API_KEY" not in os.environ
+    assert "Sustentra's AI" in err and "$2.00" in err and "2 keyed documents" in err and "fictional-key" not in err
+    assert "claude" not in err.lower()
+    assert ai is not None and ledger.spent == 0 and client.calls == 0
+
+
+def test_cap_refuses_before_the_call_that_could_cross_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    from backend.app.adapters.llm import factory
+    from backend.scripts import ai_t1_run as t1
+
+    client = FictionalClient()
+    monkeypatch.setattr(factory, "get_llm", lambda settings: client)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "fictional-key")
+    ai, _ = score_run.ai_locator(0.0001, 1)  # far below one worst-case call
+    guard = ai._client_factory(None)
+    with pytest.raises(t1.BudgetExceeded):
+        guard.structured(system="s", content="c", output_type=dict, max_tokens=10)
+    assert client.calls == 0 and guard.refused == 1
+
+
+def test_no_terminal_gives_a_clear_message(monkeypatch: pytest.MonkeyPatch) -> None:
+    from backend.scripts import ai_t1_run as t1
+
+    def no_terminal(prompt: str) -> str:
+        raise EOFError
+
+    monkeypatch.setattr(t1.getpass, "getpass", no_terminal)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    with pytest.raises(SystemExit, match="no key given"):
+        score_run.ai_locator(2.0, 1)
