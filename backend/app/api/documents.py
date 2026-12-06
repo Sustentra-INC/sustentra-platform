@@ -570,6 +570,7 @@ _RENDER_MESSAGES = {
     renderer.PDF_UNREADABLE: "This PDF could not be opened.",
     renderer.PAGE_UNRENDERABLE: "This PDF page could not be rendered.",
     renderer.IMAGE_UNREADABLE: "This image could not be opened.",
+    renderer.PAGE_IMAGE_UNRENDERABLE: "This page could not be shown.",
 }
 
 

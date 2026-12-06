@@ -44,6 +44,7 @@ NO_PAGES = "no_pages"
 PAGE_NOT_FOUND = "page_not_found"
 PDF_UNREADABLE = "pdf_unreadable"
 PAGE_UNRENDERABLE = "page_unrenderable"
+PAGE_IMAGE_UNRENDERABLE = "page_image_unrenderable"  # a TIFF frame or HEIC photo that cannot be drawn
 IMAGE_UNREADABLE = "image_unreadable"
 
 
@@ -54,8 +55,34 @@ logger = logging.getLogger("sustentra.file_renderer")
 PAGE_CACHE_MAX_BYTES = 256 * 1024 * 1024
 
 
+TMPFS_CACHE_MAX_BYTES = 48 * 1024 * 1024  # /tmp is memory in the containers: a cache kept there counts against them
+DATA_VOLUME = Path("/app/data")  # the writable volume of the api and reader containers (deploy/docker-compose.prod.yml)
+
+
 def _page_cache_dir() -> Path:
-    return Path(os.environ.get("PAGE_CACHE_DIR") or Path(tempfile.gettempdir()) / "sustentra-page-cache")
+    """``PAGE_CACHE_DIR`` if set; else a folder on the data volume when there is one and it is writable; else under the
+    system temp folder (memory-backed in the containers, so ``_page_cache_cap`` keeps it small)."""
+
+    configured = os.environ.get("PAGE_CACHE_DIR")
+    if configured:
+        return Path(configured)
+    if DATA_VOLUME.is_dir() and os.access(DATA_VOLUME, os.W_OK):
+        return DATA_VOLUME / "page-cache"
+    return Path(tempfile.gettempdir()) / "sustentra-page-cache"
+
+
+def _page_cache_cap(folder: Path) -> int:
+    """The full cap for a folder on disk, a small one for a folder under the temp folder."""
+
+    try:
+        resolved = folder.resolve()
+        if resolved.is_relative_to(DATA_VOLUME.resolve()):
+            return PAGE_CACHE_MAX_BYTES
+        under_temp = resolved.is_relative_to(Path(tempfile.gettempdir()).resolve())
+    except OSError:
+        under_temp = False
+    explicit = bool(os.environ.get("PAGE_CACHE_DIR"))
+    return TMPFS_CACHE_MAX_BYTES if under_temp and not explicit else PAGE_CACHE_MAX_BYTES
 
 
 def _cached_page(path: Path, page: int) -> bytes:
@@ -87,7 +114,7 @@ def _cached_page(path: Path, page: int) -> bytes:
 
 
 def _trim_page_cache(folder: Path, limit: int | None = None) -> None:
-    limit = PAGE_CACHE_MAX_BYTES if limit is None else limit
+    limit = _page_cache_cap(folder) if limit is None else limit
     files = [(f.stat().st_mtime, f.stat().st_size, f) for f in folder.glob("*.jpg")]
     total = sum(size for _, size, _ in files)
     for _, size, file in sorted(files):
@@ -201,7 +228,7 @@ def page_image_response(path: Path, file_name: str | None, page: int) -> Respons
                 jpeg = _cached_page(path, page)
             except image_pages.FrameUnreadable as exc:
                 raise RenderError(404 if exc.code == "page_not_found" else 422,
-                                  PAGE_NOT_FOUND if exc.code == "page_not_found" else PAGE_UNRENDERABLE) from exc
+                                  PAGE_NOT_FOUND if exc.code == "page_not_found" else PAGE_IMAGE_UNRENDERABLE) from exc
             except image_pages.ImageRefused as exc:
                 raise RenderError(422, IMAGE_UNREADABLE) from exc
             return Response(content=jpeg, media_type="image/jpeg", headers=headers)

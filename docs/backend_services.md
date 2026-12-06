@@ -25,6 +25,14 @@
 - storage: S3 read/write shell.
 - persistence: SQLAlchemy session/bootstrap shell.
 
+## Photos and scans: memory and the page cache (DB-3)
+
+Photos, HEIC files and multi-page TIFFs are read by `services/image_pages.py` and shown page by page by `services/file_renderer.py`.
+
+- **Decode limits.** A page is refused before it is decoded when its decoded size is over 230 MB (HEIC 150 MB). At most 2 pages are decoded at once per process, and together at most `DECODE_MEMORY_BUDGET` (480 MB estimated). **The budget is per process**: divide it by the worker count if the api ever runs more than one worker (it runs one now; the api container is limited to 896 MB, the reader to 768 MB).
+- **Page cache.** A TIFF or HEIC page drawn for the source pane (JPEG, at most 2,500 px) is kept by file, page and size so it is decoded once. Folder: `PAGE_CACHE_DIR` if set; otherwise `/app/data/page-cache` when `/app/data` exists and is writable (the data volume of deploy/docker-compose.prod.yml, owned by uid 10001, the api user); otherwise `<system temp>/sustentra-page-cache`. Cap: 256 MB, oldest page first; **48 MB** when the folder is under the system temp folder, because `/tmp` is a `tmpfs` in the containers and counts against their memory. A cache that cannot be written is skipped, never an error.
+- **Operator check after deploying to staging:** run `docker stats` once while opening a page of a 2-page A3 600 dpi TIFF and of a 48 MP HEIC; the api container should stay well under its 896 MB limit (measured on a laptop: about 330 MB above the idle process for each, one at a time).
+
 ## Page chunks (large PDFs, queued mode)
 
 A scanned PDF of hundreds of pages used to be parsed in one run (50 OCR pages at most, and one

@@ -404,7 +404,9 @@ def _small_upright(image: Image.Image, data: bytes, long_side: int) -> Image.Ima
 
     if image.format == "HEIF":
         return _heif_small(data, long_side)
-    orientation = _orientation(image)
+    # Pillow turns a TIFF upright itself when it loads it (its Orientation tag, the size already swapped in the
+    # header); a JPEG or PNG it leaves as stored. Turning a TIFF again would lay it on its side.
+    orientation = 1 if image.format == "TIFF" else _orientation(image)
     return _rgb(_upright(_shrunk(image, long_side), orientation))
 
 

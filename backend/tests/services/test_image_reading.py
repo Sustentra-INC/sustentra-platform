@@ -497,3 +497,74 @@ def test_a_big_page_is_read_in_bounded_memory(tmp_path: Path) -> None:
                           env={**__import__("os").environ, "PYTHONPATH": str(root)})
     assert done.returncode == 0, done.stderr[-500:]
     assert float(done.stdout.strip().splitlines()[-1]) < 260, done.stdout  # MB over the imports
+
+
+# --- TIFF orientation: Pillow turns a TIFF upright when it loads it, so it is never turned a second time ----------
+def _oriented_tiff(frames: int, orientation: int = 6) -> bytes:
+    images = [Image.new("RGB", (400, 200), (200 + 10 * n,) * 3) for n in range(frames)]
+    buffer = io.BytesIO()
+    images[0].save(buffer, "TIFF", save_all=frames > 1, append_images=images[1:], tiffinfo={274: orientation})
+    return buffer.getvalue()
+
+
+def test_a_single_frame_tiff_stored_sideways_is_sent_and_shown_upright(tmp_path: Path, stub: Stub) -> None:
+    path = _file(tmp_path, "turned.tif", _oriented_tiff(1))  # stored 400 x 200, Orientation 6
+    _read(stub, path)
+    (sent,) = stub.documents
+    assert _size_of(sent) == (200, 400)
+    response = file_renderer.page_image_response(path, "turned.tif", 1)
+    assert _size_of(bytes(response.body)) == (200, 400)
+
+
+def test_frame_two_of_a_tiff_stored_sideways_is_sent_and_shown_upright(tmp_path: Path, stub: Stub) -> None:
+    path = _file(tmp_path, "turned2.tif", _oriented_tiff(2))
+    _read(stub, path)
+    assert [_size_of(d) for d in stub.documents] == [(200, 400), (200, 400)]
+    for number in (1, 2):
+        assert _size_of(bytes(file_renderer.page_image_response(path, "turned2.tif", number).body)) == (200, 400)
+
+
+def test_a_tiff_stored_sideways_keeps_its_pixels_in_the_right_place(tmp_path: Path, stub: Stub) -> None:
+    # Orientation 6: the stored top row is the picture's right edge. A dark bar on the stored top becomes a dark bar
+    # on the right of the upright picture, not on the left or the bottom.
+    page = Image.new("RGB", (400, 200), (250, 250, 250))
+    page.paste((0, 0, 0), (0, 0, 400, 40))
+    buffer = io.BytesIO()
+    page.save(buffer, "TIFF", tiffinfo={274: 6})
+    _read(stub, _file(tmp_path, "bar.tif", buffer.getvalue()))
+    with Image.open(io.BytesIO(stub.documents[0])) as sent:
+        assert sent.size == (200, 400)
+        assert sent.getpixel((190, 200))[0] < 60 and sent.getpixel((10, 200))[0] > 200
+
+
+def test_a_jpeg_stored_sideways_is_still_turned_by_us(tmp_path: Path, stub: Stub) -> None:
+    _read(stub, _file(tmp_path, "phone.jpg", _jpeg_with_orientation(300, 200, 8)))
+    assert _size_of(stub.documents[0]) == (200, 300)
+
+
+def test_the_page_cache_lives_on_the_data_volume_and_is_small_under_tmp(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("PAGE_CACHE_DIR", raising=False)
+    volume = tmp_path / "data"
+    volume.mkdir()
+    monkeypatch.setattr(file_renderer, "DATA_VOLUME", volume)
+    assert file_renderer._page_cache_dir() == volume / "page-cache"
+    assert file_renderer._page_cache_cap(volume / "page-cache") == file_renderer.PAGE_CACHE_MAX_BYTES
+    monkeypatch.setattr(file_renderer, "DATA_VOLUME", tmp_path / "missing")  # no volume: the system temp folder
+    import tempfile
+    assert file_renderer._page_cache_dir() == Path(tempfile.gettempdir()) / "sustentra-page-cache"
+    assert file_renderer._page_cache_cap(file_renderer._page_cache_dir()) == file_renderer.TMPFS_CACHE_MAX_BYTES
+    monkeypatch.setenv("PAGE_CACHE_DIR", str(tmp_path / "chosen"))
+    assert file_renderer._page_cache_dir() == tmp_path / "chosen"
+
+
+def test_a_damaged_tiff_page_says_the_page_could_not_be_shown(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from backend.app.api.documents import _RENDER_MESSAGES
+
+    monkeypatch.setenv("PAGE_CACHE_DIR", str(tmp_path / "cache"))
+    good = _tiff([Image.new("RGB", (40, 40)) for _ in range(2)])
+    monkeypatch.setattr(image_pages, "_shrunk", lambda *a, **k: (_ for _ in ()).throw(OSError("bad strip")))
+    with pytest.raises(file_renderer.RenderError) as caught:
+        file_renderer.page_image_response(_file(tmp_path, "bad.tif", good), "bad.tif", 2)
+    assert caught.value.reason == file_renderer.PAGE_IMAGE_UNRENDERABLE
+    assert _RENDER_MESSAGES[caught.value.reason] == "This page could not be shown."
