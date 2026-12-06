@@ -28,7 +28,7 @@ from backend.app.api.engagements import _visible
 from backend.app.api.s1_access import can_see, s1_reader
 from backend.app.core.auth import CurrentUser
 from backend.app.core.db import get_db_session
-from backend.app.services import workpaper_item_service
+from backend.app.services import workpaper_export_service, workpaper_item_service
 from backend.app.services import calc_line_review, evidence_cache, methodology_gwp  # noqa: F401 - the modules the recalculation reads the decisions and the GWP choice from
 from backend.app.services.evidence_tree_service import EvidenceTreeService
 from backend.app.services.reviewed_evidence import decides_set_aside, inherit_for_parts
@@ -131,6 +131,31 @@ async def recalculation_for(db: AsyncSession, engagement: dict[str, Any], user: 
     from backend.app.api import recalculation as recalculation_api
 
     return await recalculation_api.run_recalculation(db, engagement, user)
+
+
+async def monthly_for_export(db: AsyncSession, engagement: dict[str, Any], user: CurrentUser,
+                             recalculation: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
+    """Each calculation line's month by month coverage for the workpaper's Monthly sheet: the schedule's own
+    coverage, with the quantities not rounded to 4 decimals. The recalculation is the one given (the export's)."""
+
+    from fastapi.concurrency import run_in_threadpool
+
+    service = _service()
+    stamp = await service.cache_stamp(db, engagement)
+    loaded, decisions = await loaded_for(db, engagement, user, service, stamp)
+    visible = lambda record: can_see(record, user)  # noqa: E731
+
+    def build() -> dict[str, list[dict[str, Any]]]:
+        out: dict[str, list[dict[str, Any]]] = {}
+        for line in recalculation.get("calculation_lines") or []:
+            key = str(line["key"])
+            schedule = service.schedule(engagement, visible, key, decisions, loaded=loaded,
+                                        recalculation=recalculation, exact_months=True)
+            out[key] = [*((schedule or {}).get("coverage") or []),
+                        *workpaper_export_service.reconciliation_entries((schedule or {}).get("coverage_totals"))]
+        return out
+
+    return await run_in_threadpool(build)
 
 
 @router.get("/engagements/{engagement_id}/evidence-tree")

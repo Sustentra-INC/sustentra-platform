@@ -468,7 +468,7 @@ class _Builder:
                 subs_order.append(sub)
         if len(subs_order) > 1 and all(len(sub) == 2 for sub in subs_order):
             subs_order.sort(key=run_order)
-        flags = {f for c in bucket.contribs for f in c.flags}
+        flags = {f for c in bucket.contribs if c.in_total for f in c.flags}  # G1: not from records in no total
         if bucket.no_evidence:
             flags.add("no_evidence")
             subs_order = subs_order or [self._empty_sub(bucket)]

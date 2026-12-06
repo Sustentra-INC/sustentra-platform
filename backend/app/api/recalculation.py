@@ -209,6 +209,21 @@ def _audit(request: Request, user: CurrentUser, engagement: dict, event: str, me
     }
 
 
+async def _monthly_for_export(db: AsyncSession, engagement: dict, user: CurrentUser,
+                              recalculation: dict) -> dict[str, list[dict]] | None:
+    """The Monthly sheet's schedules. If they cannot be read the workpaper is still sent, and its Monthly sheet
+    says it could not be produced (None)."""
+
+    from backend.app.api import evidence_tree
+
+    try:
+        async with db.begin_nested():  # a database error in these reads must not spoil the export's own transaction
+            return await evidence_tree.monthly_for_export(db, engagement, user, recalculation)
+    except Exception:
+        logger.exception("workpaper Monthly sheet left out: schedules not read (engagement %s)", engagement["id"])
+        return None
+
+
 @router.get("/engagements/{engagement_id}/export")
 async def export_workpaper(
     engagement_id: str,
@@ -238,12 +253,14 @@ async def export_workpaper(
     register = service.evidence_register(str(engagement["id"]), visible)
     settings = get_settings()
     request_id = getattr(request.state, "request_id", None)
+    monthly = await _monthly_for_export(db, engagement, user, recalculation)
     try:
         kept = await workpaper_copy_service.keep_for_download(
             copy_store(db),
             build=lambda: workpaper_export_service.build_workbook_with_fingerprint(
                 engagement=engagement, recalculation=recalculation, register=register, items=items,
-                exported_by=user.email),
+                exported_by=user.email, monthly=monthly,
+                monthly_unavailable=monthly is None),
             org_id=str(engagement["org_id"]), engagement_id=str(engagement["id"]),
             file_name=_file_name(engagement, datetime.now(UTC)), app_version=settings.git_sha,
             user_id=user.id, email=user.email, request_id=request_id, max_bytes=settings.workpaper_copy_max_bytes,

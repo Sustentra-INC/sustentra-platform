@@ -1005,11 +1005,71 @@ def _months(first: date, last: date) -> list[tuple[int, int]]:
     return out
 
 
-def month_coverage(period: tuple[date | None, date | None], values: list[Covered]) -> list[dict[str, Any]]:
+def main_unit(values: list[Covered], preferred: str | None = None) -> str | None:
+    """The unit a line's months and totals are in, for the workpaper: the line's own unit when an accepted value
+    has it, else the unit holding the most accepted quantity (never whichever bill loaded first)."""
+
+    held: dict[str, float] = {}
+    for v in values:
+        if v.accepted and v.quantity is not None and v.unit:
+            held[v.unit] = held.get(v.unit, 0.0) + abs(v.quantity)
+    if preferred and preferred in held:
+        return preferred
+    return max(held, key=lambda u: held[u]) if held else None
+
+
+def coverage_totals(period: tuple[date | None, date | None], values: list[Covered], *,
+                    unit: str | None = None) -> dict[str, Any] | None:
+    """What the months of ``month_coverage(..., exact=True)`` leave out, so they can be tied to the line's total
+    (None when no accepted value has a quantity). In the months' unit: ``line_total`` (every accepted quantity,
+    as the recalculation counts it, whatever its dates), ``outside_period`` (the share of dated values on days
+    outside the reporting period) and ``undated`` (accepted quantities with no usable service dates). The months
+    plus ``outside_period`` plus ``undated`` are ``line_total``. A quantity in another dimension that cannot be
+    converted (ccf next to MMBtu) is in none of those: ``other_units`` gives each such unit's whole accepted
+    quantity (dated, undated or outside the period), which the totals count in that unit. Display only."""
+
+    dated = [(v.start or v.end, v.end or v.start, v) for v in values]
+    usable = [(s, e, v) for s, e, v in dated if s is not None and e is not None and s <= e]
+    if unit is None:
+        unit = next((v.unit for _, _, v in usable if v.accepted and v.quantity is not None and v.unit), None)
+    if unit is None:
+        unit = next((v.unit for v in values if v.accepted and v.quantity is not None and v.unit), None)
+    first, last = period if period[0] is not None and period[1] is not None else (None, None)
+    total = outside = undated = 0.0
+    other: dict[str, float] = {}
+    found = False
+    for start, end, value in dated:
+        if not value.accepted or value.quantity is None:
+            continue
+        quantity = value.quantity
+        if value.unit != unit and unit and value.unit:
+            try:
+                quantity = fuel_units.convert_exact(quantity, value.unit, unit)
+            except ValueError:
+                other[str(value.unit)] = other.get(str(value.unit), 0.0) + value.quantity
+                found = True
+                continue
+        found = True
+        total += quantity
+        if start is None or end is None or start > end:
+            undated += quantity
+        elif first is not None and last is not None:
+            span = (end - start).days + 1
+            inside = max(0, (min(end, last) - max(start, first)).days + 1)
+            outside += quantity * (span - inside) / span
+    if not found:
+        return None
+    return {"unit": unit, "line_total": total, "outside_period": outside, "undated": undated, "other_units": other}
+
+
+def month_coverage(period: tuple[date | None, date | None], values: list[Covered], *,
+                   exact: bool = False, unit: str | None = None) -> list[dict[str, Any]]:
     """Display only (BE-11k): feeds no total. Per month of the reporting period (else the months the values span): counted when
     accepted values cover all its days, counted in part when they cover some, not reviewed
     when a document covers it but no accepted value does, no document otherwise. A value's
-    quantity is spread evenly over its service period's days."""
+    quantity is spread evenly over its service period's days. The quantity is rounded to 4 decimals (the Evidence
+    schedule's contract); ``exact=True`` gives it as summed, for the workpaper; ``unit`` names the unit the months are in (default: the
+    first accepted dated value's, as before)."""
 
     dated: list[tuple[date, date, Covered]] = []
     for v in values:
@@ -1025,7 +1085,7 @@ def month_coverage(period: tuple[date | None, date | None], values: list[Covered
         first, last = min(d[0] for d in dated), max(d[1] for d in dated)
     else:
         return []
-    unit = next((v.unit for _, _, v in dated if v.accepted and v.quantity is not None and v.unit), None)
+    unit = unit or next((v.unit for _, _, v in dated if v.accepted and v.quantity is not None and v.unit), None)
     out: list[dict[str, Any]] = []
     for year, month in _months(first, last):
         month_start = date(year, month, 1)
@@ -1066,7 +1126,7 @@ def month_coverage(period: tuple[date | None, date | None], values: list[Covered
         else:
             status = "no_document"
         out.append({"month": f"{year:04d}-{month:02d}", "status": status,
-                    "quantity": round(quantity, 4) if counted and has_quantity else None,
+                    "quantity": (quantity if exact else round(quantity, 4)) if counted and has_quantity else None,
                     "unit": unit if counted and has_quantity else None, "document_ids": documents,
                     "flags": ["unconverted"] if unconverted else [], "waiting_on": waiting_on})
     return out

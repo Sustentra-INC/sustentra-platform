@@ -488,6 +488,7 @@ def test_a_credit_in_an_unusable_unit_does_not_take_the_valid_records_with_it() 
     # the credit is shown, not counted: no "counted because you accepted it" for it, no overlap "counted twice"
     assert result["outside_period_items"] == []
     assert "counted twice" not in json.dumps(result)
+    assert "counted_outside_reporting_period" not in json.dumps(result)  # the uncounted 2024 bill sets no line flag
 
 
 def test_a_credit_in_an_unusable_mobile_unit_keeps_the_gallons() -> None:
