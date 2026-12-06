@@ -648,6 +648,55 @@ def test_a_unit_line_below_a_table_still_applies_to_its_own_rows(targets: list[d
     # the rows between the record and the unit line are the table's own, never "another table"
     found = _read([["Fuel", "Quantity"], ["Diesel", 10], ["Kerosene", 20], ["Propane", 30], ["Unit", "gal"]], targets)
     assert [f[:2] for f in found] == [(10, "gal"), (20, "gal"), (30, "gal")]
+
+
+# --- C3: a two-row header takes its unit from the cell above the quantity header -----------------------------------------
+
+_GAS_ROW = ["2025-01-31", 31, 812]
+
+
+def test_a_super_header_unit_over_the_quantity_header_is_taken_and_flagged(targets: list[dict]) -> None:
+    found = _read([["Natural gas usage"], ["Billing", "", "Consumption (therms)"], ["Read Date", "Days", "Usage"], _GAS_ROW],
+                  targets)
+    assert len(found) == 1
+    value, unit, q_flags, u_flags = found[0]
+    assert value == pytest.approx(81.2, rel=1e-12) and unit == "MMBtu"
+    # 812 therms x 0.1 MMBtu/therm = 81.2 MMBtu, flagged for a person (not informational)
+    assert "unit_from_document_line" in q_flags and "unit_from_document_line" in u_flags
+    assert "unit_missing" not in q_flags
+    assert "unit_from_document_line" not in INFORMATIONAL_FLAGS
+
+
+def test_a_super_header_unit_for_a_liquid_fuel(targets: list[dict]) -> None:
+    found = _read([["Billing", "", "Consumption (gal)"], ["Site", "Fuel", "Usage"], ["North", "Diesel", 100]], targets)
+    assert found[0][:2] == (100, "gal") and "unit_from_document_line" in found[0][2]
+
+
+def test_a_super_header_unit_that_cannot_be_the_fuels_is_not_taken(targets: list[dict]) -> None:
+    # natural gas takes energy or gas-volume units, never gallons
+    found = _read([["Natural gas usage"], ["Billing", "", "Consumption (gal)"], ["Read Date", "Days", "Usage"], _GAS_ROW],
+                  targets)
+    _no_unit(found, 812)
+    assert "unit_from_document_line" not in found[0][2]
+
+
+_C3_HEAD = ["Site", "Fuel", "Usage"]
+_C3_ROW = ["North", "Diesel", 100]
+
+
+def test_the_quantity_headers_own_unit_wins_over_the_cell_above(targets: list[dict]) -> None:
+    found = _read([["Billing", "", "Consumption (L)"], ["Site", "Fuel", "Usage (gal)"], _C3_ROW], targets)
+    assert found[0][:2] == (100, "gal") and "unit_from_document_line" not in found[0][2]
+
+
+@pytest.mark.parametrize("rows", [
+    [["Billing", "", "Consumption (gal)"], [], _C3_HEAD, _C3_ROW],  # a blank row between is not a two-row header
+    [["x", 5, "Quantity (gal)"], _C3_HEAD, _C3_ROW],  # a row with a figure above is not a header
+    [["Quantity (gal)", "", ""], _C3_HEAD, _C3_ROW],  # not in the quantity's column
+    [["", "", "Consumption"], _C3_HEAD, _C3_ROW],  # text with no unit above
+])
+def test_the_c3_controls_read_no_unit_as_before(targets: list[dict], rows: list[list[Any]]) -> None:
+    _no_unit(_read(rows, targets), 100)
 @pytest.mark.parametrize("header", ["Unplanned generator use (gal)", "Unbudgeted gallons", "Gallons reordered"])
 def test_actual_use_headers_that_contain_a_planned_word_are_not_flagged(targets: list[dict], header: str) -> None:
     found = _read([["Site", "Fuel", header], ["North", "Diesel", 100]], targets)
@@ -690,3 +739,53 @@ def test_a_unit_line_below_a_table_keeps_its_unit_on_every_row_of_that_table(
 def test_label_lines_with_digits_are_not_a_headingless_table(targets: list[dict]) -> None:
     found = _read([["Unit", "gal"], ["PO 4471", 2025], ["PO 4472", 2025]] + _DIESEL, targets)
     assert found[0][:2] == (100, "gal") and "unit_from_document_line" in found[0][2]
+
+
+# --- review fixes (C3): the unit found is judged, not the raw words; ties, other fuels, titles and conflicts ----------------
+
+_GAS = ["Natural gas usage"]
+_GAS_HEAD = ["Read Date", "Days", "Usage"]
+
+
+@pytest.mark.parametrize("cell", ["Gallons delivered", "Usage in gallons", "Consumption (gal)"])
+def test_words_plus_a_unit_that_cannot_be_natural_gas_give_no_unit(targets: list[dict], cell: str) -> None:
+    found = _read([_GAS, ["Billing", "", cell], _GAS_HEAD, _GAS_ROW], targets)
+    _no_unit(found, 812)
+    assert "unit_from_document_line" not in found[0][2]
+
+
+def test_energy_in_kwh_over_diesel_gives_no_unit(targets: list[dict]) -> None:
+    _no_unit(_read([["Billing", "", "Energy in kWh"], ["Site", "Fuel", "Usage"], ["North", "Diesel", 100]], targets), 100)
+
+
+def test_words_plus_a_fitting_unit_are_taken(targets: list[dict]) -> None:
+    found = _read([_GAS, ["Billing", "", "Usage in therms"], _GAS_HEAD, _GAS_ROW], targets)
+    assert found[0][0] == pytest.approx(81.2, rel=1e-12) and found[0][1] == "MMBtu"
+    assert "unit_from_document_line" in found[0][2]
+
+
+def test_side_by_side_super_headers_with_tied_quantity_columns_give_no_unit(targets: list[dict]) -> None:
+    _no_unit(_read([["", "Natural gas (therms)", "Electricity (kWh)"], ["Month", "Usage", "Usage"],
+                    ["2025-01", 812, 5000]], targets), 5000)
+    found = _read([["", "", "Diesel (gal)", "", "Propane (L)", ""], ["Site", "Fuel", "Qty", "Cost", "Qty", "Cost"],
+                   ["North", "Diesel", 100, 350, 200, 180]], targets)
+    assert len(found) == 1 and found[0][1] is None and "unit_from_document_line" not in found[0][2]
+
+
+def test_a_cell_above_that_names_another_fuel_gives_no_unit(targets: list[dict]) -> None:
+    _no_unit(_read([["Billing", "", "Propane (gal)"], ["Site", "Fuel", "Usage"], ["North", "Diesel", 100]], targets), 100)
+
+
+@pytest.mark.parametrize("rows", [
+    [["", "", "Fuel report (litres)"], ["Site", "Fuel", "Quantity"], ["North", "Diesel", 100]],  # a sheet title
+    [["T-1", "Large (gal)"], ["Fuel", "Quantity"], ["Diesel", 100]],  # an earlier table's data row
+    [["Billing", "", "Rate per therm"], ["Site", "Fuel", "Usage"], ["North", "Diesel", 100]],
+])
+def test_a_title_or_data_row_or_rate_above_gives_no_unit(targets: list[dict], rows: list[list[Any]]) -> None:
+    _no_unit(_read(rows, targets), 100)
+
+
+def test_a_unit_line_and_a_different_super_header_unit_take_neither(targets: list[dict]) -> None:
+    found = _read([_GAS, ["Unit", "therms"], ["Billing", "", "Consumption (CCF)"], _GAS_HEAD, _GAS_ROW], targets)
+    _no_unit(found, 812)
+    assert "unit_from_document_line" not in found[0][2]

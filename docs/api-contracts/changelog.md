@@ -1,5 +1,16 @@
 # Changelog
 
+## C3: a two-row header gives its unit to the quantity column (5 Dec 2026)
+
+Stacked on #498. No route is new, no migration, no schema change, no new flag. **No value or unit of the repository corpus moves** (124 files, every extractor, read before and after: identical). Lines that read `unit_missing` now read a flagged unit.
+
+- **Now.** When the quantity header has no unit of its own and the row directly above it (no blank row between, no figure in it) has a text cell in the same column that states a unit (`Consumption (therms)` over `Usage`), that unit is taken when it can be the fuel's. It carries `unit_from_document_line` on the quantity and the unit (not informational, so bulk accept skips it). `Natural gas usage / Billing | | Consumption (therms) / Read Date | Days | Usage / 2025-01-31 | 31 | 812`: 812 with `unit_missing` -> 812 therms = 81.2 MMBtu (`unit_converted`, `unit_from_document_line`).
+- **The unit found is what is judged.** The fuel-fit check runs on the unit actually found in the cell (`Usage in gallons`, `Gallons delivered`, `Energy in kWh`), not its words, so gallons over natural gas or kWh over diesel give no unit (`unit_missing`, as before).
+- **Taken only from a header block.** The row directly above the quantity header (no blank row) must have two or more text cells and no digit in any, so a one-cell sheet title or an earlier table's data row is not a super-header; cells that read as a rate, cost or price are skipped.
+- **Not taken when unsure.** No unit when another column of the header row reads as the quantity just as well (side-by-side `Usage | Usage`, `Qty | Cost | Qty | Cost`), when the cell above names another fuel than the row's, or when a `Unit | x` line above states a different unit than the super-header (neither is taken: `unit_missing`).
+- **Otherwise unchanged.** The quantity header's own unit, a unit column and a sheet note still come first. A blank row, a row with a figure, another column, or a cell with no unit give no unit as before.
+- **Not covered.** A super-header with no unit in it and a separate `Unit | therms` line above it (the original HB9 layout) still reads `unit_missing`.
+
 ## C2: a unit line no longer reaches a table across another table with no heading row (5 Dec 2026)
 
 Stacked on #496. No route is new, no migration, no schema change, no new flag. **No value or unit of the repository corpus moves** (124 files, every extractor, read before and after: identical). Three readings that were wrong (a unit taken from across another table, flagged `unit_from_document_line`) now read the number as printed with no unit (`unit_missing`); a missing unit is always acceptable, a wrong one is not.
