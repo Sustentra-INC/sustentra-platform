@@ -149,11 +149,11 @@ def test_a_bill_in_a_unit_that_cannot_be_added_has_its_own_row_and_the_total_lis
     # the MMBtu bill is as before: 160 + 150 + 0 in the months, nothing outside, nothing undated
     assert rows["2025-01"][3] == pytest.approx(160, rel=1e-12) and rows["2025-02"][3] == pytest.approx(150, rel=1e-12)
     assert rows["Outside the reporting period"][3] == 0 and rows["No dates on the bill"][3] == 0
-    other = rows["In another unit (not added): 1250 ccf"]  # 1,000 dated in January + 250 undated
+    other = rows["In another unit (not added): ccf"]  # 1,000 dated in January + 250 undated
     assert (other[3], other[4]) == (pytest.approx(1250, rel=1e-12), "ccf")
     total = rows["Line total (activity, before ownership share)"]
     assert (total[3], total[4]) == (pytest.approx(310, rel=1e-12), "MMBtu")  # the main unit; the ccf is beside it
-    assert "1250 ccf" in total[7]
+    assert "ccf" in total[7] and "1250" not in total[7] and "1250" not in str(other[2])
     counted = {}
     for r in book["Sources"].iter_rows(min_row=3):
         if str(r[1].value).startswith("Natural Gas, Kansas City") and isinstance(r[4].value, (int, float)):
@@ -189,3 +189,21 @@ def test_the_exact_coverage_is_not_rounded_to_four_places_and_the_default_still_
     assert rounded == {"2025-01": 0.3333, "2025-02": 0.6667}
     assert exact["2025-01"] == pytest.approx(1 / 3, rel=1e-12) and exact["2025-02"] == pytest.approx(2 / 3, rel=1e-12)
     assert exact["2025-01"] != 0.3333 and exact["2025-01"] + exact["2025-02"] == pytest.approx(1.0, rel=1e-12)
+
+
+def test_the_main_unit_is_the_lines_own_unit_whichever_bill_loads_first() -> None:
+    ccf_first = [cl.Covered(date(2025, 1, 5), date(2025, 1, 20), 1000.0, "ccf", True, "d1"),
+                 cl.Covered(date(2025, 1, 16), date(2025, 2, 15), 310.0, "MMBtu", True, "d2"),
+                 cl.Covered(None, None, 0.1, "MMBtu", True, "d3")]
+    period = (date(2025, 1, 1), date(2025, 3, 31))
+    assert cl.main_unit(ccf_first, "MMBtu") == "MMBtu"  # the line's unit wins over the first bill
+    assert cl.main_unit(ccf_first, None) == "ccf"  # no line unit: the most quantity (1,000 ccf over 310.1 MMBtu)
+    assert cl.main_unit(ccf_first, "therms") == "ccf"  # a line unit no bill has: the most quantity again
+    months = {m["month"]: m for m in cl.month_coverage(period, ccf_first, exact=True, unit="MMBtu")}
+    assert months["2025-02"]["quantity"] == pytest.approx(310 * 15 / 31, rel=1e-12) and months["2025-02"]["unit"] == "MMBtu"
+    totals = cl.coverage_totals(period, ccf_first, unit="MMBtu")
+    assert totals is not None and totals["unit"] == "MMBtu"
+    assert totals["line_total"] == pytest.approx(310.1, rel=1e-12) and totals["undated"] == pytest.approx(0.1, rel=1e-12)
+    assert totals["other_units"] == {"ccf": 1000.0}
+    default = cl.coverage_totals(period, ccf_first)
+    assert default is not None and default["unit"] == "ccf"  # the old rule, for anything else that asks

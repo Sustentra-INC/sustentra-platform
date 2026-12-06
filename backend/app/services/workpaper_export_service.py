@@ -749,23 +749,21 @@ _MONTH_STATUS = {"counted": "Counted", "counted_in_part": "Counted in part", "no
 
 def reconciliation_entries(totals: Mapping[str, Any] | None) -> list[dict[str, Any]]:
     """The rows that tie a line's months to its total, from ``calculation_lines.coverage_totals``: the days outside
-    the reporting period, the bills with no dates, and the line total as counted. Months plus the first two are the
-    third. None (no accepted quantity) gives none."""
+    the reporting period, the bills with no dates, one row per unit that cannot be added to the line's main unit (named by
+    unit only; the Quantity cell holds the figure), and the line total of activity before the ownership share.
+    Months plus the first two are the total in the main unit. None (no accepted quantity) gives none."""
 
     if not totals:
         return []
     unit = totals.get("unit")
     others = totals.get("other_units") or {}
 
-    def said(quantity: Any) -> str:
-        return str(int(quantity)) if float(quantity) == int(quantity) else repr(float(quantity))
-
     out: list[dict[str, Any]] = [
         {"reconciliation": MONTHLY_OUTSIDE, "quantity": totals.get("outside_period"), "unit": unit},
         {"reconciliation": MONTHLY_UNDATED, "quantity": totals.get("undated"), "unit": unit}]
-    out += [{"reconciliation": f"{MONTHLY_OTHER_UNIT}{said(q)} {u}", "quantity": q, "unit": u}
+    out += [{"reconciliation": f"{MONTHLY_OTHER_UNIT}{u}", "quantity": q, "unit": u}
             for u, q in others.items()]
-    note = ("plus " + ", plus ".join(f"{said(q)} {u}" for u, q in others.items()) + " (rows above)") if others else None
+    note = ("plus the quantity in " + ", ".join(others) + " (rows above)") if others else None
     out.append({"reconciliation": MONTHLY_TOTAL, "quantity": totals.get("line_total"), "unit": unit, "note": note})
     return out
 

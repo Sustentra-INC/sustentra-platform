@@ -1005,7 +1005,21 @@ def _months(first: date, last: date) -> list[tuple[int, int]]:
     return out
 
 
-def coverage_totals(period: tuple[date | None, date | None], values: list[Covered]) -> dict[str, Any] | None:
+def main_unit(values: list[Covered], preferred: str | None = None) -> str | None:
+    """The unit a line's months and totals are in, for the workpaper: the line's own unit when an accepted value
+    has it, else the unit holding the most accepted quantity (never whichever bill loaded first)."""
+
+    held: dict[str, float] = {}
+    for v in values:
+        if v.accepted and v.quantity is not None and v.unit:
+            held[v.unit] = held.get(v.unit, 0.0) + abs(v.quantity)
+    if preferred and preferred in held:
+        return preferred
+    return max(held, key=lambda u: held[u]) if held else None
+
+
+def coverage_totals(period: tuple[date | None, date | None], values: list[Covered], *,
+                    unit: str | None = None) -> dict[str, Any] | None:
     """What the months of ``month_coverage(..., exact=True)`` leave out, so they can be tied to the line's total
     (None when no accepted value has a quantity). In the months' unit: ``line_total`` (every accepted quantity,
     as the recalculation counts it, whatever its dates), ``outside_period`` (the share of dated values on days
@@ -1016,7 +1030,8 @@ def coverage_totals(period: tuple[date | None, date | None], values: list[Covere
 
     dated = [(v.start or v.end, v.end or v.start, v) for v in values]
     usable = [(s, e, v) for s, e, v in dated if s is not None and e is not None and s <= e]
-    unit = next((v.unit for _, _, v in usable if v.accepted and v.quantity is not None and v.unit), None)
+    if unit is None:
+        unit = next((v.unit for _, _, v in usable if v.accepted and v.quantity is not None and v.unit), None)
     if unit is None:
         unit = next((v.unit for v in values if v.accepted and v.quantity is not None and v.unit), None)
     first, last = period if period[0] is not None and period[1] is not None else (None, None)
@@ -1048,12 +1063,13 @@ def coverage_totals(period: tuple[date | None, date | None], values: list[Covere
 
 
 def month_coverage(period: tuple[date | None, date | None], values: list[Covered], *,
-                   exact: bool = False) -> list[dict[str, Any]]:
+                   exact: bool = False, unit: str | None = None) -> list[dict[str, Any]]:
     """Display only (BE-11k): feeds no total. Per month of the reporting period (else the months the values span): counted when
     accepted values cover all its days, counted in part when they cover some, not reviewed
     when a document covers it but no accepted value does, no document otherwise. A value's
     quantity is spread evenly over its service period's days. The quantity is rounded to 4 decimals (the Evidence
-    schedule's contract); ``exact=True`` gives it as summed, for the workpaper."""
+    schedule's contract); ``exact=True`` gives it as summed, for the workpaper; ``unit`` names the unit the months are in (default: the
+    first accepted dated value's, as before)."""
 
     dated: list[tuple[date, date, Covered]] = []
     for v in values:
@@ -1069,7 +1085,7 @@ def month_coverage(period: tuple[date | None, date | None], values: list[Covered
         first, last = min(d[0] for d in dated), max(d[1] for d in dated)
     else:
         return []
-    unit = next((v.unit for _, _, v in dated if v.accepted and v.quantity is not None and v.unit), None)
+    unit = unit or next((v.unit for _, _, v in dated if v.accepted and v.quantity is not None and v.unit), None)
     out: list[dict[str, Any]] = []
     for year, month in _months(first, last):
         month_start = date(year, month, 1)
