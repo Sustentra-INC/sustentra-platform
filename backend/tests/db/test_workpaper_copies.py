@@ -336,10 +336,12 @@ def test_a_database_error_while_the_monthly_schedules_are_read_still_gives_a_dow
 
     from backend.app.api import evidence_tree
 
-    async def fails_in_sql(db: Any, engagement: Any) -> Any:
-        await db.execute(text("SELECT 1/0"))  # a real SQL error inside the request's own transaction
+    async def fails_in_sql(*args: Any, **kwargs: Any) -> Any:
+        await args[0].execute(text("SELECT 1/0"))  # a real SQL error inside the request's own transaction
 
-    monkeypatch.setattr(evidence_tree, "document_decisions", fails_in_sql)
+    # only the Monthly step reads the schedules through this (the recalculation does not), so the error is in the
+    # savepoint's reads and nowhere else
+    monkeypatch.setattr(evidence_tree, "loaded_for", fails_in_sql)
     response = call("a_member", EXPORT)
     assert response.status_code == 200, response.text  # the savepoint keeps the request's transaction usable
     book = load_workbook(io.BytesIO(response.content))
