@@ -136,7 +136,8 @@ class SetupFromStoreService(EngagementRecalculationService):
             anchors = [a for a, g in cl.vehicle_group_anchors(inputs.vehicle_groups)
                        if str(g.get("fuel", "")).strip().lower() == str(place.level2_label).lower()]
             anchor = anchors[0] if anchors else "vg-none"
-            if not anchors:
+            if not anchors and not any(a["anchor_id"] == anchor and a["level2_label"] == place.level2_label
+                                       for a in added):
                 added.append({"category": place.category, "level2_label": place.level2_label,
                               "anchor_kind": "vehicle_group", "anchor_id": anchor, "label": "Test vehicles"})
             key = cl.line_key(cl.CATEGORY_SCOPE[place.category], place.category, place.level2, "vehicle_group", anchor)
@@ -414,6 +415,63 @@ def test_unclear_mobile_fuel_asks() -> None:
     choice = next(item for item in result["needs_input"] if item["kind"] == "fuel_choice")
     assert choice["key"] == "mobile:e85" and "Ethanol (100%)" in choice["options"]
     assert result["categories"]["mobile_combustion"] is None
+
+
+# --- G1: no record is dropped silently -------------------------------------------------------
+def _mobile_unit(fuel: str, quantity: float, unit: str) -> dict:
+    return {"fuel_type": (fuel, None), "activity_quantity": (quantity, unit), "activity_unit": (unit, None),
+            "transaction_date": ("2025-06-01", None)}
+
+
+def test_two_mobile_records_with_no_vehicle_group_build_in_the_harness() -> None:
+    store = FakeStore()
+    store.add_document("M-A", "CT-S1-MOBFUEL", [_mobile_unit("diesel", 1000, "gal")])
+    store.add_document("M-B", "CT-S1-MOBFUEL", [_mobile_unit("diesel", 500, "gal")])
+    result = _service(store).recalculate(_engagement(), _own)
+    # Table 2: 10.21 kg CO2 per gallon, 1,500 gal
+    assert result["categories"]["mobile_combustion"]["lines"][0]["mass_t"]["CO2"] == pytest.approx(
+        1500 * 10.21 / 1000, rel=1e-12)
+
+
+def test_mobile_gge_and_dge_records_raise_an_open_item_and_valid_gallons_still_count() -> None:
+    store = FakeStore()
+    store.add_document("M-GAL", "CT-S1-MOBFUEL", [_mobile_unit("diesel", 1000, "gal")])
+    store.add_document("M-DGE", "CT-S1-MOBFUEL", [_mobile_unit("diesel", 100, "DGE")])
+    result = _service(store).recalculate(_engagement(), _own)
+    item = next(i for i in result["needs_input"] if i["kind"] == "quantity")
+    assert "M-DGE" in item["message"] and "DGE needs a conversion ruling" in item["message"]
+    # Before: 100 DGE dropped with no open item. After: still not counted (no conversion invented), but asked about.
+    assert result["categories"]["mobile_combustion"]["lines"][0]["mass_t"]["CO2"] == pytest.approx(
+        1000 * 10.21 / 1000, rel=1e-12)
+
+
+def test_one_unusable_mobile_unit_removes_only_its_own_records() -> None:
+    store = FakeStore()
+    store.add_document("M-GAL", "CT-S1-MOBFUEL", [_mobile_unit("diesel", 1000, "gal")])
+    store.add_document("M-MMBTU", "CT-S1-MOBFUEL", [_mobile_unit("diesel", 138, "MMBtu")])
+    service = _service(store)
+    result = service.recalculate(_engagement(), _own)
+    # Before: the whole mobile category was None (0 t). After: the 1,000 gal count, 10.21 t.
+    mobile = result["categories"]["mobile_combustion"]
+    assert mobile["lines"][0]["mass_t"]["CO2"] == pytest.approx(1000 * 10.21 / 1000, rel=1e-12)
+    item = next(i for i in result["needs_input"] if i["kind"] == "mobile")
+    assert "M-MMBTU" in item["message"] and "MMBtu" in item["message"]
+    shown = {(c.record.document_id, c.unit) for c in service._ledger.contributions if c.family == "mobile"}
+    assert shown == {("M-GAL", "gal"), ("M-MMBTU", "MMBtu")}  # the failed record stays on the line, not counted
+
+
+def test_a_stationary_record_that_cannot_be_calculated_stays_on_its_line_and_names_its_unit() -> None:
+    store = FakeStore()
+    store.add_document("P-GAL", "CT-S1-FUELQTY", [_gas(1000, "gal", fuel="propane")])
+    store.add_document("P-LB", "CT-S1-FUELQTY", [_gas(2000, "lb", fuel="propane")])
+    service = _service(store)
+    result = service.recalculate(_engagement(), _own)
+    stationary = result["categories"]["stationary_combustion"]
+    assert stationary["lines"][0]["mass_t"]["CO2"] == pytest.approx(1000 * 5.72 / 1000, rel=1e-12)  # Table 1: 5.72/gal
+    item = next(i for i in result["needs_input"] if i["kind"] == "fuel_line")
+    assert "P-LB" in item["message"] and "(lb)" in item["message"] and "short_ton" not in item["message"]
+    shown = {(c.record.document_id, c.unit) for c in service._ledger.contributions if c.family == "stationary"}
+    assert shown == {("P-GAL", "gal"), ("P-LB", "lb")}
 
 
 # --- comparison tolerance ------------------------------------------------------------------

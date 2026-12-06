@@ -1,5 +1,28 @@
 # Changelog
 
+## G2: Step 1 gives a total per calculation on mixed-unit lines (5 Dec 2026)
+
+Stacked on G1. No route is new, no migration. **No emission number changes**: CO2, CH4, N2O and CO2e of every line, category and scope are identical before and after (23 scenarios in both document orders, compared field by field).
+
+- **`calculation_lines[].step1.runs[]` (new, additive).** One entry per calculation on the line: `{run, fuel, base_unit, total: {quantity, unit}, calculated}`. `calculated` is false for a calculation that failed (shown, not counted). `step1.total` stays the first calculation's total, as before. Each `step1.rows[]` row gains `run` (its run number, null outside fuel lines) and `counted_in_run` (its quantity in that run's own unit); `counted_in_base` is unchanged (the first run's unit, null for other runs).
+- **Fixed run order, not upload order.** The first calculation (the one `step1.total`, `step2`, `method.route` and the trace's `activity.total` show) is chosen by a fixed rule: energy unit first, then volume, then mass; ties by unit name, then fuel. So forward and reversed upload orders give the same Step 1, Step 2, route and gas rows. Before: a line of 1,000 ccf and 750 MMBtu showed `1000 ccf` (ccf bill first) or `750 MMBtu` (MMBtu bill first); now `750 MMBtu` either way, with `runs` listing both (750 MMBtu, 1,000 ccf).
+- **`mixed_units_or_fuels` stays when one calculation fails** (it counted only the successful ones before). The failure is in the trace's `blocking` list (`input_id` `calculation.run`, the message names the fuel and the unit as printed, for example "Propane in lb could not be calculated and is not in the line's total."). The trace `state` stays `partial`.
+- **Subpart C, a ccf record on a mixed line.** The `ef_source_choice` open item (and the line's `ef_source.issue`) no longer says to enter the heat content on the line, which a mixed line does not offer. It says: "...move the ccf bills of Natural Gas to their own calculation line and enter the fuel's heat content (HHV) there to use Eq. 2, or choose another factor source for this line." On a line with one run the wording is unchanged.
+- **Before -> after** (hand-worked, fictional: natural gas 1,000 ccf + 750 MMBtu, Hub): CO2 45.239 t, CH4 0.000853 t, N2O 0.000085 t, CO2e 45.285409 t before and after, in both orders. Subpart C: 39.835875 t before and after.
+
+## G1: no calculation silently drops a record (5 Dec 2026)
+
+No route is new, no migration, no schema change, no new field. Only the open items (`needs_input`) and the lines change, and **totals move upward only where valid records were wrongly dropped.** Emission factors and conversions are untouched (no GGE/DGE conversion is invented; that waits on a ruling).
+
+- **Mobile GGE / DGE.** A mobile record in GGE or DGE was left out with no open item. It now raises a `quantity` open item (`key` is the record, `document_id` set): "<record>: DGE needs a conversion ruling before it can be used for <fuel>; this record is not in the total." It is still not counted. Suggested label for the frontend: "Needs a conversion ruling".
+- **Mobile, one unusable unit.** Mobile is now calculated per fuel and unit kind. A record in a unit with no mobile factor (for example MMBtu, therm, lb) removes only its own fuel and unit, with a `mobile` open item (`key` is now `mobile_combustion:<fuel>:<base unit>`, was `mobile_combustion`); the valid records keep counting. The failed records show on their calculation line (Step 1 rows, `counted_in_base` null, line flag `calculation_failed`) and in no total.
+- **Stationary.** A fuel and unit that cannot be calculated (for example propane in lb) keeps its records on the line's Step 1 rows (shown, not counted) with its `fuel_line` open item (`key` is now `stationary:<fuel>:<base unit>`, was `stationary:<fuel>`). The message names the record and the unit as printed ("lb"), not the internal unit ("short_ton").
+- **Before -> after (hand-worked, fictional bills, Hub factors, default source):**
+  - Mobile diesel 1,000 gal + 100 DGE: mobile CO2e 10.21 t -> 10.21 t (1,000 x 10.21 kg/gal); open items 0 -> 1 (the DGE record).
+  - Mobile diesel 1,000 gal + 138 MMBtu: mobile category and Scope 1 **0 (None) -> 10.21 t** (the gallons were dropped with the MMBtu); one open item before and after, now naming the record and "MMBtu".
+  - Stationary propane 1,000 gal + 2,000 lb: stationary 5.74081 t CO2e -> 5.74081 t (unchanged); the lb record now appears on the line (`counted_in_base` null, `calculation_failed`) and in the message ("lb").
+  - Every other case of the 23-scenario grid (gas ccf/MMBtu/therm/Mcf, diesel gal/L, electricity kWh/MWh, steam, 40 CFR 98 Subpart C): identical.
+
 ## A4: read the actual quantity column; never-usage columns; side-by-side fuel columns; time-of-use sum (5 Dec 2026)
 
 Stacked on #500. No route is new, no migration, no schema change. **Two new validation flags, both not informational (bulk accept skips them): `summed_time_of_use` (suggested label "Total of on-peak and off-peak columns: confirm") and `fuel_column_not_found` (label "No column for this fuel: confirm the quantity").** **This moves numbers (and, in two layouts, a unit) for every reader that shares the table reader (stationary, mobile, electricity, thermal; not refrigerant). No value or unit of the repository corpus moves** (124 files, every extractor, read before and after: identical).

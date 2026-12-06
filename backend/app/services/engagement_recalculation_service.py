@@ -165,6 +165,17 @@ DATA_POINTS: tuple[tuple[str, str, int, str], ...] = (
 DATA_POINT_KEYS = frozenset(key for key, *_ in DATA_POINTS)
 
 
+def _unusable_message(fuel: str, entry: dict[str, Any]) -> str:
+    """G1: the open item for a fuel line that cannot be calculated: the records and the units as printed on them."""
+
+    docs = entry.get("documents", [])
+    names = ", ".join(sorted({str(d.get("record")) for d in docs}))
+    units = ", ".join(sorted({str(d.get("unit")) for d in docs}))
+    return (f"{fuel}: the record(s) {names} ({units}) cannot be calculated: the emission factors for {fuel} cannot "
+            f"be applied to that unit without a heat content or a conversion. They are shown on the line but not in "
+            f"the total.")
+
+
 def _reviewed_count(n: int, noun: str) -> str:
     """'1 reviewed bill', '2 reviewed bills': the source note on a measure."""
     return f"{n} reviewed {noun}" + ("" if n == 1 else "s")
@@ -1562,6 +1573,9 @@ class EngagementRecalculationService:
         on_line: dict[tuple[str, str, str, str], list[Contribution]] = {}
         for record, fuel, base, source, _q, _u, _p, _f, contribution in pending:
             on_line.setdefault((str(self._line_of(record)), fuel, base, source), []).append(contribution)
+        runs_on_line: dict[str, set[tuple[str, str]]] = {}  # G2: the (fuel, unit) runs each line holds
+        for (line_key, fuel, base, _src) in on_line:
+            runs_on_line.setdefault(line_key, set()).add((fuel, base))
         line_hhv: dict[tuple[str, str, str, str], float | None] = {}
         for record, fuel, base, source, quantity, unit, prorate, flags, contribution in pending:
             hhv = None  # a heat content decided for the line opens Eq. 2 where the source has no per-unit factor
@@ -1587,15 +1601,20 @@ class EngagementRecalculationService:
                 # gas or unit is never replaced by another one: the reviewer is asked to pick (a coded reason).
                 found = ef_source.availability(source, fuel, base, hhv=hhv)
                 if not found.available:
-                    needs_input.append(self._source_question(source, fuel, base, found, entry, hhv))
+                    mixed = any(len(runs_on_line.get(str(self._line_of(c.record)), ())) > 1
+                                for c in entry.get("ledger", []))
+                    needs_input.append(self._source_question(source, fuel, base, found, entry, hhv, mixed))
                     # the line stays, with no number, for the reviewer to pick a source on (it counts in no total)
                     self._ledger.contributions.extend(entry.get("ledger", []))
                     continue
             try:  # one unusable fuel line must not stop the others
                 calc.stationary_combustion([self._fuel_of(fuel, base, entry["quantity"], source, hhv=hhv)],
                                            self.reference, gwp_set=inputs.gwp_set)
-            except (calc.CalculationError, EmissionFactorNotFoundError) as exc:
-                needs_input.append({"kind": "fuel_line", "key": f"stationary:{fuel}", "message": str(exc)})
+            except (calc.CalculationError, EmissionFactorNotFoundError):
+                needs_input.append({"kind": "fuel_line", "key": f"stationary:{fuel}:{base}",
+                                    "message": _unusable_message(fuel, entry)})
+                # G1: the records stay on their line (shown, counted in no total) with the open item above
+                self._ledger.contributions.extend(entry.get("ledger", []))
                 continue
             usable[(fuel, base, source, hhv)] = entry
         if not usable:
@@ -1628,13 +1647,17 @@ class EngagementRecalculationService:
         return item
 
     def _source_question(self, source: str, fuel: str, base: str, found: ef_source.Availability,
-                         entry: dict[str, Any], hhv: float | None = None) -> dict[str, Any]:
+                         entry: dict[str, Any], hhv: float | None = None, mixed: bool = False) -> dict[str, Any]:
         """The open item for a fuel line its source has no factor for: coded, with the sources that can value it and
         the lines to pick one on."""
 
         lines = sorted({str(self._line_of(c.record)) for c in entry.get("ledger", [])} - {"None"})
+        why = str(found.why)
+        if mixed:  # G2: a line that mixes units offers no HHV input: the bills move to their own line first
+            printed = ", ".join(sorted({str(d.get("unit")) for d in entry.get("documents", [])}))
+            why = ef_source.mixed_line_why(why, source, fuel, printed)
         return {"kind": "ef_source_choice", "key": f"stationary:{fuel}:{base}:ef_source:{source}",
-                **ef_source.issue(source, fuel, base, str(found.why), str(found.missing), hhv),
+                **ef_source.issue(source, fuel, base, why, str(found.missing), hhv),
                 "line_keys": lines, "category": "stationary_combustion"}
 
     def _line_of(self, record: ReviewedRecord) -> str | None:
@@ -1665,6 +1688,10 @@ class EngagementRecalculationService:
                 continue
             base = BASE_UNIT.get(fuel_units.dimension_of(unit))
             if base is None:
+                # G1: never dropped silently (GGE / DGE: no conversion is invented here)
+                needs_input.append({"kind": "quantity", "key": record.label, "document_id": record.document_id,
+                                    "message": f"{record.label}: {unit} needs a conversion ruling before it can be "
+                                               f"used for {fuel}; this record is not in the total."})
                 continue
             entry = totals.setdefault((fuel, base), {"quantity": 0.0, "documents": [], "flags": set()})
             entry["quantity"] += fuel_units.convert_exact(quantity, unit, base)
@@ -1688,17 +1715,26 @@ class EngagementRecalculationService:
             return None
         fuels = []
         indexed_groups: dict[tuple[str, str], list[tuple[int, calc.VehicleGroup]]] = {}
+        usable: dict[tuple[str, str], dict[str, Any]] = {}
         for (fuel, base), entry in totals.items():
             measure = calc.Measure(entry["quantity"], base, _reviewed_count(len(entry["documents"]), "record"))
             indexed, group_flags = self._indexed_vehicle_groups(fuel, measure, inputs, needs_input)
-            indexed_groups[(fuel, base)] = indexed
             entry["flags"].update(group_flags)
-            fuels.append(calc.MobileFuel(fuel, measure, vehicle_groups=[group for _, group in indexed]))
-        try:
-            result = calc.mobile_combustion(fuels, self.reference, gwp_set=inputs.gwp_set)
-        except (calc.CalculationError, EmissionFactorNotFoundError) as exc:
-            needs_input.append({"kind": "mobile", "key": "mobile_combustion", "message": str(exc)})
+            item = calc.MobileFuel(fuel, measure, vehicle_groups=[group for _, group in indexed])
+            try:  # G1: one unusable fuel and unit removes only its own records, with an open item
+                calc.mobile_combustion([item], self.reference, gwp_set=inputs.gwp_set)
+            except (calc.CalculationError, EmissionFactorNotFoundError):
+                needs_input.append({"kind": "mobile", "key": f"mobile_combustion:{fuel}:{base}",
+                                    "message": _unusable_message(fuel, entry)})
+                self._ledger.contributions.extend(entry.get("ledger", []))  # shown on its line, counted in no total
+                continue
+            indexed_groups[(fuel, base)] = indexed
+            usable[(fuel, base)] = entry
+            fuels.append(item)
+        if not usable:
             return None
+        totals = usable
+        result = calc.mobile_combustion(fuels, self.reference, gwp_set=inputs.gwp_set)
         self._ledger.mobile_groups = indexed_groups
         for entry in totals.values():
             self._ledger.contributions.extend(entry.get("ledger", []))
