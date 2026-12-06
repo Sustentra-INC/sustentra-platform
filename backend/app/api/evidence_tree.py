@@ -27,7 +27,7 @@ from backend.app.api.engagements import _visible
 from backend.app.api.s1_access import can_see, s1_reader
 from backend.app.core.auth import CurrentUser
 from backend.app.core.db import get_db_session
-from backend.app.services import workpaper_item_service
+from backend.app.services import workpaper_export_service, workpaper_item_service
 from backend.app.services import calc_line_review, evidence_cache, methodology_gwp  # noqa: F401 - the modules the recalculation reads the decisions and the GWP choice from
 from backend.app.services.evidence_tree_service import EvidenceTreeService
 
@@ -136,7 +136,8 @@ async def monthly_for_export(db: AsyncSession, engagement: dict[str, Any], user:
             key = str(line["key"])
             schedule = service.schedule(engagement, visible, key, decisions, loaded=loaded,
                                         recalculation=recalculation, exact_months=True)
-            out[key] = list((schedule or {}).get("coverage") or [])
+            out[key] = [*((schedule or {}).get("coverage") or []),
+                        *workpaper_export_service.reconciliation_entries((schedule or {}).get("coverage_totals"))]
         return out
 
     return await run_in_threadpool(build)

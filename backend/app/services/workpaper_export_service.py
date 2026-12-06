@@ -737,8 +737,25 @@ def _link_targets(entries: list[tuple[list[Any], str | None, str | None]], regis
 
 MONTHLY_UNAVAILABLE = ("Monthly breakdown could not be produced for this export. "
                       "Totals on the other sheets are unaffected.")
+MONTHLY_OUTSIDE = "Outside the reporting period"
+MONTHLY_UNDATED = "No dates on the bill"
+MONTHLY_TOTAL = "Line total (as counted)"
+_NOT_COUNTED = {"locked": "Not counted: category locked",
+                "negative_activity_total": "Not counted: accepted records add up to 0 or less"}
 _MONTH_STATUS = {"counted": "Counted", "counted_in_part": "Counted in part", "not_reviewed": "Not reviewed",
                  "no_document": "No document"}
+
+
+def reconciliation_entries(totals: Mapping[str, Any] | None) -> list[dict[str, Any]]:
+    """The rows that tie a line's months to its total, from ``calculation_lines.coverage_totals``: the days outside
+    the reporting period, the bills with no dates, and the line total as counted. Months plus the first two are the
+    third. None (no accepted quantity) gives none."""
+
+    if not totals:
+        return []
+    return [{"reconciliation": label, "quantity": totals.get(name), "unit": totals.get("unit")}
+            for label, name in ((MONTHLY_OUTSIDE, "outside_period"), (MONTHLY_UNDATED, "undated"),
+                                (MONTHLY_TOTAL, "line_total"))]
 
 
 def _line_names(line: Mapping[str, Any]) -> tuple[str, str]:
@@ -747,6 +764,8 @@ def _line_names(line: Mapping[str, Any]) -> tuple[str, str]:
     category = CATEGORY_LABEL.get(str(line.get("category"))) or CATEGORY_LABEL.get(str(line.get("counts_toward"))
                                                                                    ) or _plain(line.get("category"))
     level2, label = line.get("level2"), line.get("label")
+    if level2 and label and str(label).lower().startswith(str(level2).lower()):
+        return category, str(label)  # a label that already starts with the group is not said twice
     return category, (f"{level2}, {label}" if level2 and label and level2 != label else str(level2 or label or ""))
 
 
@@ -759,7 +778,18 @@ def _monthly_rows(recalculation: Mapping[str, Any], monthly: Mapping[str, list[d
     rows: list[list[Any]] = []
     for key in [*[k for k in lines if k in monthly], *[k for k in monthly if k not in lines]]:
         category, name = _line_names(lines[key]) if key in lines else (_NOT_ON_A_LINE, key)
+        line = lines.get(key) or {}
+        not_counted = _NOT_COUNTED.get("locked" if line.get("locked") else str(line.get("status")))
         for month in monthly[key] or []:
+            if not_counted:  # a line that feeds no total shows why, never a quantity or "Counted"
+                if not month.get("reconciliation"):
+                    rows.append([category, name, month.get("month"), None, None, not_counted,
+                                 len(month.get("document_ids") or []), None])
+                continue
+            if month.get("reconciliation"):
+                rows.append([category, name, month["reconciliation"], month.get("quantity"), month.get("unit"), None,
+                             None, None])
+                continue
             notes = ["part is in another unit and could not be added"] if "unconverted" in (month.get("flags") or []) else []
             if month.get("waiting_on"):
                 notes.append("waiting for: " + ", ".join(str(w) for w in month["waiting_on"]))
@@ -937,8 +967,11 @@ def build_workbook_with_fingerprint(
             ["Category", "Line", "Month", "Quantity", "Unit", "Status", "Documents", "Notes"],
             _monthly_rows(recalculation, monthly), [30, 40, 10, 16, 10, 18, 11, 50],
             note="Month by month for each calculation line, from the line's schedule. A quantity is spread evenly over "
-                 "the days of the bill's service period, so a month holds its share. Display only: no total is "
-                 "worked out from this sheet.",
+                 "the days of the bill's service period, so a month holds its share. The months only cover the "
+                 "reporting period and dated bills, so three rows follow each line: the share of bills on days "
+                 "outside the reporting period, the bills with no dates, and the line total as counted (the months "
+                 "plus those two rows equal it). A line that feeds no total shows why and no quantity. Display only: "
+                 "no total is worked out from this sheet.",
         )
 
     documents = register.get("documents") or []

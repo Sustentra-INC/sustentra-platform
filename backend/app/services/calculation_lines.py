@@ -1005,6 +1005,44 @@ def _months(first: date, last: date) -> list[tuple[int, int]]:
     return out
 
 
+def coverage_totals(period: tuple[date | None, date | None], values: list[Covered]) -> dict[str, Any] | None:
+    """What the months of ``month_coverage(..., exact=True)`` leave out, so they can be tied to the line's total
+    (None when no accepted value has a quantity). In the months' unit: ``line_total`` (every accepted quantity,
+    as the recalculation counts it, whatever its dates), ``outside_period`` (the share of dated values on days
+    outside the reporting period) and ``undated`` (accepted quantities with no usable service dates). The months
+    plus ``outside_period`` plus ``undated`` are ``line_total``. A quantity in another dimension is left out of
+    all four, as the months leave it out. Display only."""
+
+    dated = [(v.start or v.end, v.end or v.start, v) for v in values]
+    usable = [(s, e, v) for s, e, v in dated if s is not None and e is not None and s <= e]
+    unit = next((v.unit for _, _, v in usable if v.accepted and v.quantity is not None and v.unit), None)
+    if unit is None:
+        unit = next((v.unit for v in values if v.accepted and v.quantity is not None and v.unit), None)
+    first, last = period if period[0] is not None and period[1] is not None else (None, None)
+    total = outside = undated = 0.0
+    found = False
+    for start, end, value in dated:
+        if not value.accepted or value.quantity is None:
+            continue
+        quantity = value.quantity
+        if value.unit != unit and unit and value.unit:
+            try:
+                quantity = fuel_units.convert_exact(quantity, value.unit, unit)
+            except ValueError:
+                continue
+        found = True
+        total += quantity
+        if start is None or end is None or start > end:
+            undated += quantity
+        elif first is not None and last is not None:
+            span = (end - start).days + 1
+            inside = max(0, (min(end, last) - max(start, first)).days + 1)
+            outside += quantity * (span - inside) / span
+    if not found:
+        return None
+    return {"unit": unit, "line_total": total, "outside_period": outside, "undated": undated}
+
+
 def month_coverage(period: tuple[date | None, date | None], values: list[Covered], *,
                    exact: bool = False) -> list[dict[str, Any]]:
     """Display only (BE-11k): feeds no total. Per month of the reporting period (else the months the values span): counted when

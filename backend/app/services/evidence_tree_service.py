@@ -793,6 +793,7 @@ class EvidenceTreeService:
             "calculation_blocked": recalculation.get("gwp_blocked") or recalculation.get("period_blocked"),
             "reporting_period": {"start": _iso(loaded.period[0]), "end": _iso(loaded.period[1])},
             "coverage": cl.month_coverage(loaded.period, covered, exact=exact_months),
+            **({"coverage_totals": cl.coverage_totals(loaded.period, covered)} if exact_months else {}),
             "identifiers": self._identifiers(line, on_line),
             "identifier_groups": self._identifier_groups(line, on_line, loaded.facilities, decisions or {},
                                                               loaded.company),

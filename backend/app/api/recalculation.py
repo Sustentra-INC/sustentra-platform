@@ -218,7 +218,8 @@ async def _monthly_for_export(db: AsyncSession, engagement: dict, user: CurrentU
     from backend.app.api import evidence_tree
 
     try:
-        return await evidence_tree.monthly_for_export(db, engagement, user, recalculation)
+        async with db.begin_nested():  # a database error in these reads must not spoil the export's own transaction
+            return await evidence_tree.monthly_for_export(db, engagement, user, recalculation)
     except Exception:
         logger.exception("workpaper Monthly sheet left out: schedules not read (engagement %s)", engagement["id"])
         return None

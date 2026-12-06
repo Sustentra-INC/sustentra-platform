@@ -11,7 +11,11 @@ import pytest
 from openpyxl import load_workbook
 
 from backend.app.services import calculation_lines as cl
-from backend.app.services.workpaper_export_service import build_workbook, build_workbook_with_fingerprint
+from backend.app.services.workpaper_export_service import (
+    build_workbook,
+    build_workbook_with_fingerprint,
+    reconciliation_entries,
+)
 
 LINE = "s1:stationary:natural-gas:fac-harbor"
 
@@ -197,3 +201,32 @@ def test_a_long_line_name_goes_into_the_monthly_sheet_whole() -> None:
     sheet = _build(recalculation, monthly={LINE: _schedule()[LINE][:1]})["Monthly"]
     assert sheet["B3"].value == f"Natural gas, {label}"
 
+
+
+def test_a_line_that_feeds_no_total_shows_why_and_no_quantity() -> None:
+    recalculation = _recalculation()
+    recalculation["calculation_lines"] = [
+        {"key": "locked-line", "category": "purchased_energy", "level2": "Electricity",
+         "label": "Electricity, Harbor plant", "locked": True, "status": "locked"},
+        {"key": "net-line", "category": "stationary", "level2": "Natural gas", "label": "Annex",
+         "status": "negative_activity_total"}]
+    counted = {"month": "2025-01", "status": "counted", "quantity": 20.0, "unit": "therms", "document_ids": ["d"]}
+    entries = [counted, *reconciliation_entries(
+        {"unit": "therms", "line_total": 20.0, "outside_period": 0.0, "undated": 0.0})]
+    sheet = _build(recalculation, monthly={"locked-line": entries, "net-line": entries})["Monthly"]
+    rows = [[c.value for c in r] for r in sheet.iter_rows(min_row=3)]
+    assert [(r[1], r[2], r[3], r[4], r[5]) for r in rows] == [
+        ("Electricity, Harbor plant", "2025-01", None, None, "Not counted: category locked"),  # name said once
+        ("Natural gas, Annex", "2025-01", None, None, "Not counted: accepted records add up to 0 or less")]
+
+
+def test_reconciliation_rows_follow_the_months_of_a_counting_line() -> None:
+    entries = [{"month": "2025-01", "status": "counted_in_part", "quantity": 160.0, "unit": "therms",
+                "document_ids": ["d"]}, *reconciliation_entries(
+                    {"unit": "therms", "line_total": 750.0, "outside_period": 230.0, "undated": 40.0})]
+    sheet = _build(monthly={LINE: entries})["Monthly"]
+    rows = [[c.value for c in r] for r in sheet.iter_rows(min_row=3)]
+    assert [(r[2], r[3], r[4]) for r in rows] == [
+        ("2025-01", 160.0, "therms"), ("Outside the reporting period", 230.0, "therms"),
+        ("No dates on the bill", 40.0, "therms"), ("Line total (as counted)", 750.0, "therms")]
+    assert rows[1][5] is None and "equal it" in sheet["A1"].value

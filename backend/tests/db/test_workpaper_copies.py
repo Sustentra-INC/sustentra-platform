@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import io
 import os
 import subprocess
 import sys
@@ -327,6 +328,26 @@ def test_if_the_copy_cannot_be_saved_nothing_is_sent_and_no_event_is_written(adm
     assert rows(admin, "SELECT count(*) FROM audit_logs WHERE event_type = 'workpaper_exported'")[0][0] == 0
     assert rows(admin, f"SELECT count(*) FROM {DOWNLOADS}")[0][0] == 0
     assert call("a_member", EXPORT).status_code == 200  # and a retry works
+
+
+def test_a_database_error_while_the_monthly_schedules_are_read_still_gives_a_download_with_the_notice(
+        admin: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    from openpyxl import load_workbook
+
+    from backend.app.api import evidence_tree
+
+    async def fails_in_sql(db: Any, engagement: Any) -> Any:
+        await db.execute(text("SELECT 1/0"))  # a real SQL error inside the request's own transaction
+
+    monkeypatch.setattr(evidence_tree, "document_decisions", fails_in_sql)
+    response = call("a_member", EXPORT)
+    assert response.status_code == 200, response.text  # the savepoint keeps the request's transaction usable
+    book = load_workbook(io.BytesIO(response.content))
+    assert book["Monthly"]["A1"].value == ("Monthly breakdown could not be produced for this export. "
+                                           "Totals on the other sheets are unaffected.")
+    (copy,) = rows(admin, f"SELECT * FROM {COPIES}")  # the copy was saved
+    assert bytes(copy.content) == response.content
+    assert rows(admin, "SELECT count(*) FROM audit_logs WHERE event_type = 'workpaper_exported'")[0][0] == 1
 
 
 # --- deploy order ---------------------------------------------------------------

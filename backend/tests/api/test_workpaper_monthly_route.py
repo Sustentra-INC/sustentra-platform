@@ -40,6 +40,23 @@ def exporting(monkeypatch: pytest.MonkeyPatch, wired: FakeStore) -> FakeStore:  
     async def no_items(db, engagement_id, kind=None):  # noqa: ANN001, ANN202
         return []
 
+    class _Db:  # no database here: only the savepoint the export takes around the schedule reads
+        def begin_nested(self) -> Any:
+            return _Nested()
+
+    class _Nested:
+        async def __aenter__(self) -> None:
+            return None
+
+        async def __aexit__(self, *exc: Any) -> bool:
+            return False
+
+    async def fake_db() -> Any:
+        yield _Db()
+
+    from backend.app.core.db import get_db_session
+
+    app.dependency_overrides[get_db_session] = fake_db
     memory = InMemoryWorkpaperCopyStore()
     monkeypatch.setattr(recalculation_api, "_visible", visible)
     monkeypatch.setattr(recalculation_api, "write_audit_event", no_audit)
@@ -58,7 +75,8 @@ def test_a_real_download_has_the_monthly_sheet_with_the_bill_split_by_days(act_a
     sheet = load_workbook(io.BytesIO(response.content))["Monthly"]
     rows = {(r[1].value, r[2].value): [c.value for c in r] for r in sheet.iter_rows(min_row=3)}
     line = "Natural Gas, Kansas City Plant"
-    assert len(rows) == 3  # January to March, the engagement's period
+    assert len(rows) == 6  # January to March, the engagement's period, then the three rows that tie to the total
+    assert rows[(line, "Line total (as counted)")][3] == pytest.approx(310, rel=1e-12)  # the one bill
     # the reviewed bill is 310 MMBtu for 16 Jan to 15 Feb, 31 days: 16 days in January, 15 in February
     jan, feb, mar = rows[(line, "2025-01")], rows[(line, "2025-02")], rows[(line, "2025-03")]
     assert jan[3] == pytest.approx(310 * 16 / 31, rel=1e-12) and jan[3] == pytest.approx(160, rel=1e-12)
@@ -67,12 +85,52 @@ def test_a_real_download_has_the_monthly_sheet_with_the_bill_split_by_days(act_a
                                                        "No document", None)
 
 
+def _add_reviewed(store: FakeStore, name: str, quantity: float, start: str | None, end: str | None) -> None:
+    from backend.tests.services.test_calculation_lines import _gas
+
+    store.add_document(name, "CT-S1-FUELQTY", [_gas(quantity, start, end)], org_id=str(ORG_A))
+    store.reviews[name] = [{**r, "reviewer_id": "ana@example.com", "reviewed_at": "2025-04-02T10:00:00Z"}
+                           for r in store.reviews[name]]
+
+
 def test_the_export_does_not_change_the_schedule_the_evidence_screen_shows(act_as, exporting: FakeStore) -> None:
+    _add_reviewed(exporting, "G7", 1.0, "2025-01-31", "2025-02-02")  # 1/3 in January, 2/3 in February
     act_as("org_member", ORG_A)
     with TestClient(app) as client:
-        client.get(URL)
+        download = client.get(URL)
         coverage = client.get(f"/v1/engagements/ENG-1/calculation-lines/{GAS_KC}/schedule").json()["coverage"]
-    assert coverage[0]["quantity"] == 160.0  # still rounded to 4 places, as the contract says
+    january = 160 + 1 / 3  # G1's 16 of 31 days of 310, plus a third of 1
+    assert coverage[0]["quantity"] == 160.3333  # the Evidence schedule is still rounded to 4 places
+    sheet = load_workbook(io.BytesIO(download.content))["Monthly"]
+    exported = next(r[3].value for r in sheet.iter_rows(min_row=3) if r[2].value == "2025-01")
+    assert exported == pytest.approx(january, rel=1e-14) and exported != 160.3333  # the workpaper is not
+
+
+def test_the_months_and_the_rows_after_them_add_up_to_the_line_total_that_sources_shows(
+        act_as, exporting: FakeStore) -> None:
+    _add_reviewed(exporting, "G2", 300, "2025-03-15", "2025-04-13")  # 30 days: 17 in March, 13 in April
+    _add_reviewed(exporting, "G3", 100, "2025-05-01", "2025-05-31")  # wholly outside the period (Jan to Mar)
+    _add_reviewed(exporting, "G6", 40, None, None)  # no dates
+    act_as("org_member", ORG_A)
+    with TestClient(app) as client:
+        book = load_workbook(io.BytesIO(client.get(URL).content))
+    rows = {(r[2].value): [c.value for c in r] for r in book["Monthly"].iter_rows(min_row=3)}
+    jan, feb, mar = (rows[m][3] for m in ("2025-01", "2025-02", "2025-03"))
+    # G1: 310 over 31 days, 16 in January, 15 in February; G2: 300 x 17/30 = 170 in March
+    assert (jan, feb, mar) == (pytest.approx(160, rel=1e-12), pytest.approx(150, rel=1e-12),
+                               pytest.approx(170, rel=1e-12))
+    outside = rows["Outside the reporting period"][3]
+    assert outside == pytest.approx(300 * 13 / 30 + 100, rel=1e-12) and outside == pytest.approx(230, rel=1e-12)
+    assert rows["No dates on the bill"][3] == pytest.approx(40, rel=1e-12)
+    total = rows["Line total (as counted)"][3]
+    assert total == pytest.approx(750, rel=1e-12)  # 310 + 300 + 100 + 40
+    assert 750 == pytest.approx(480 + 270, rel=1e-12) and total == pytest.approx(jan + feb + mar + outside + 40,
+                                                                                 rel=1e-12)
+    assert rows["Line total (as counted)"][4] == "MMBtu"
+    sources = book["Sources"]
+    counted = sum(r[7].value for r in sources.iter_rows(min_row=3)
+                  if str(r[1].value).startswith("Natural Gas, Kansas City") and isinstance(r[7].value, (int, float)))
+    assert counted == pytest.approx(total, rel=1e-12)  # the Sources sheet counts the same 750
 
 
 def test_a_schedule_that_cannot_be_read_says_so_on_the_monthly_sheet_and_still_downloads(
