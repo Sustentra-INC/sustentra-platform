@@ -50,7 +50,12 @@ class DocumentUploadService:
         batch_id: str | None = None,
         client_upload_id: str | None = None,
         uploaded_by_client: bool = False,
+        parent_document_id: str | None = None,
+        parent_pages: dict[str, int] | None = None,
     ) -> dict:
+        """``parent_document_id`` and ``parent_pages`` (``{"from", "to"}``): the document is a part split off another
+        file (DB-10). They are on the stored record only for such a document, so every other record is as it was."""
+
         self._require_non_empty(engagement_id, "engagement_id")
         self._require_non_empty(file_name, "file_name")
         self._require_non_empty(mime_type, "mime_type")
@@ -86,7 +91,17 @@ class DocumentUploadService:
             client_upload_id=client_upload_id,
             uploaded_by_client=uploaded_by_client,
         )
-        return self._document_repository.save(model.model_dump())
+        record = model.model_dump()
+        if parent_document_id:
+            record["parent_document_id"] = parent_document_id
+            record["parent_pages"] = dict(parent_pages) if parent_pages else None
+        return self._document_repository.save(record)
+
+    def list_children(self, parent_document_id: str) -> list[dict]:
+        """The documents split off a file, oldest first."""
+
+        self._require_non_empty(parent_document_id, "parent_document_id")
+        return self._document_repository.list_by_parent(parent_document_id)
 
     def upload_guard(self, *, org_id: str | None, engagement_id: str, client_upload_id: str) -> Any:
         """A context manager that runs one upload id's look-up-and-store one at a time. The Postgres

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import logging
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -20,6 +21,7 @@ from backend.app.repositories import s1_stores
 from backend.app.repositories.extraction_result_repository import InMemoryExtractionResultRepository
 from backend.app.repositories.type_confirmation_repository import InMemoryTypeConfirmationRepository
 from backend.app.services.type_confirmation import hold_values, lift_confirmed
+from backend.app.services import document_split as ds
 from backend.app.services.ai_extraction import AiExtraction
 from backend.app.services.ai_facility import AiFacility
 from backend.app.core.config import get_settings
@@ -120,6 +122,8 @@ LAYOUT_EXTRACTOR_TYPE_IDS = FUEL_TYPE_IDS | {ELEC_TYPE_ID, REFRIGERANT_TYPE_ID, 
 # refrigerant evidence the material balance needs.
 FGAS_RELATED_TYPE_IDS = {"CT-S1-FGASINV", "CT-S1-EQUIPLEAK", "CT-S1-ELECSF6", "CT-S1-FGASPROC"}
 
+
+logger = logging.getLogger("sustentra.pipeline")
 
 DOUBLE_CHECK_SKIPPED = "ai_double_check_skipped: The type was not double-checked by Sustentra's AI this time."
 
@@ -1277,6 +1281,62 @@ class PipelineOrchestrationService:
         result: RoutingResult = self._ai_routing.suggest(
             parser_output, org_id=org_id, engagement_id=engagement_id, has_targets=has_targets, **extra)
         return result
+
+    def plan_split(self, *, local_file_path: str, document_id: str, engagement_id: str, org_id: str | None,
+                   mime_type: str | None = None, file_name: str | None = None) -> ds.SplitPlan | None:
+        """How a PDF that holds several document types is split (DB-10), or ``None`` to read it as one document: not a
+        PDF, under two pages or over ``MAX_SPLIT_PAGES``, no text (a scan with OCR off), encrypted or damaged, fewer
+        than two different types, or the AI read the unsure pages needed could not be made (the monthly limit, a failure).
+        Never raises. Reads nothing twice: the parse is the kept one, and the AI answer is cached by the text."""
+
+        try:
+            path = Path(local_file_path)
+            if not org_id or ParserService.parser_kind(path, mime_type) != "pdf":
+                return None
+            from backend.app.services.document_chunk_service import pdf_page_count
+
+            count = pdf_page_count(path)
+            if count is None or count < ds.MIN_PAGES or count > ds.MAX_SPLIT_PAGES:
+                return None
+            parser_output = self._parser_service.parse_document(
+                file_path=str(path), document_id=document_id, processing_run_id=self._id_factory("split", document_id),
+                mime_type=mime_type, org_id=org_id)
+            if parser_output.get("status") not in ("parsed", "partial"):
+                return None
+            pages = ds.page_numbers(parser_output)
+            if len(pages) < ds.MIN_PAGES:
+                return None
+
+            def has_targets(type_id: str) -> bool:
+                return bool(self._get_target_service().get_targets_for_canonical_type(type_id, include_optional=True))
+
+            def classify(piece: dict) -> dict:
+                return cast(dict, self._classification_service.classify(
+                    {"document_id": document_id, "engagement_id": engagement_id, "file_name": file_name,
+                     "parser_output": piece}))
+
+            found = ds.page_types(parser_output, classify, has_targets, pages)
+            settings = getattr(self._ai_routing, "settings", None) or get_settings()
+            if len(found) < len(pages) and settings.ai_suggestions_enabled:  # the rules are unsure of some pages
+                deadline = dp.deadline_for(settings, time.monotonic(), time.monotonic)
+                routed = self._ai_routing.suggest(parser_output, org_id=org_id, engagement_id=engagement_id,
+                                                  has_targets=has_targets, document_id=document_id,
+                                                  deadline=deadline, all_parts=True)
+                if routed.warning or routed.not_read or routed.reading or routed.status == "unavailable":
+                    return None  # the unsure pages could not be named: read as one document, as today
+                found = ds.fill_from_ai(found, pages, routed.segments)
+            return ds.plan(ds.segments_of(found, pages, count), count)
+        except Exception as exc:  # a split that cannot be worked out is a normal read, never a failed one
+            logger.warning("split_plan_failed", extra={"error_type": type(exc).__name__})
+            return None
+
+    @staticmethod
+    def type_name(type_id: str) -> str:
+        """A document type's plain name (never its id) for the sentences a person reads."""
+
+        from backend.app.services.ai_routing import _vocabulary
+
+        return dict(_vocabulary()).get(type_id) or "document"
 
     @staticmethod
     def _routing_warnings(result: RoutingResult) -> list[str]:

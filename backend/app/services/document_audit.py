@@ -49,3 +49,27 @@ def record(event: str, request: Request | None, user: CurrentUser, document: dic
         })
     except Exception as exc:
         logger.error("document_audit_not_written", extra={"audit_event": event, "error_type": type(exc).__name__})
+
+
+def record_automatic(event: str, org_id: str, document: dict[str, Any], **extra: Any) -> None:
+    """One document event the system writes with no signed-in person (a part split off an uploaded file, read by the
+    background reader): no actor, ``automatic``. Never raises."""
+
+    engagement_id = document.get("engagement_id")
+    if not engagement_id:
+        return
+    try:
+        write_audit_event_in_own_transaction({
+            "event_type": event,
+            "org_id": org_id,
+            "actor_user_id": None,
+            "actor_role": "system",
+            "target_type": "engagement",
+            "target_id": str(engagement_id),
+            "request_id": None,
+            "ip_address": None,
+            "user_agent": None,
+            "metadata": {"document_id": str(document.get("document_id")), "automatic": True, **extra},
+        })
+    except Exception as exc:
+        logger.error("document_audit_not_written", extra={"audit_event": event, "error_type": type(exc).__name__})

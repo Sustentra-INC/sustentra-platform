@@ -215,6 +215,10 @@ class RoutingResult:
     # not decided until it has (RD-1). ``not_read`` says what is left so far.
     reading: bool = False
     busy: bool = False  # ... because another reader has the next part
+    # DB-10: the pages the verdict's part covered (first, last), and, on a combined result, every part's verified
+    # verdict as (type, first page, last page, confidence) in part order, so a document of several types can be split.
+    pages: tuple[int, int] | None = None
+    segments: tuple[tuple[str, int, int, str], ...] = ()
 
     def as_record(self, *, used: bool, disagrees: bool) -> dict[str, Any]:
         """The part of the answer stored on the pipeline run for the review page."""
@@ -278,26 +282,27 @@ class AiRouting:
     def suggest(self, parser_output: dict[str, Any], *, org_id: str | None, engagement_id: str,
                 has_targets: Callable[[str], bool], quick: bool = False,
                 document_id: str | None = None, deadline: dp.Deadline | None = None,
-                progress: ai_read_progress.ReadScope | None = None) -> RoutingResult:
+                progress: ai_read_progress.ReadScope | None = None, all_parts: bool = False) -> RoutingResult:
         """Ask Claude which type the document is. Never raises. ``quick``: the optional double-check,
         with the short timeout and no retry. ``progress``: the run's saved-progress scope (the reader): the parts read
-        are kept and a read out of time goes on in the next pass (RD-1)."""
+        are kept and a read out of time goes on in the next pass (RD-1). ``all_parts``: read every part even after a
+        high-confidence verdict (finding where a document changes type, DB-10); its own cache key."""
 
         settings = self.settings
         if not settings.ai_suggestions_enabled or not org_id:
             return RoutingResult("off")
         try:
             shown = [[line.alias, line.text] for line in document_lines(parser_output)]
-            key = ai_read_cache.digest(FEATURE, settings, [shown, quick])
+            key = ai_read_cache.digest(FEATURE, settings, [shown, quick, *([True] if all_parts else [])])
             kept = ai_read_cache.lookup(org_id, FEATURE, key, document_id or str(parser_output.get("document_id") or "") or None) if shown else None
             if kept is not None:  # the same text was read for a request's file: Sustentra's AI is not asked again
-                return RoutingResult(**{**kept, "other_types": tuple(kept.get("other_types") or ())})
+                return _restored(kept)
             result = self._suggest(settings, parser_output, org_id, engagement_id, has_targets, quick,
                                    document_id or str(parser_output.get("document_id") or "") or None, deadline,
-                                   None if quick else progress)
+                                   None if quick or all_parts else progress, all_parts)
             if shown and result.status in ("suggested", "none", "ignored") and not result.not_read \
                     and result.warning is None:
-                ai_read_cache.store(org_id, FEATURE, key, dataclasses.asdict(result))
+                ai_read_cache.store(org_id, FEATURE, key, _kept(result, with_pages=all_parts))
             return result
         except Exception as exc:  # the pipeline must go on; the type only is logged
             logger.warning("ai routing: failed (%s)", type(exc).__name__)
@@ -306,7 +311,7 @@ class AiRouting:
     def _suggest(self, settings: Settings, parser_output: dict[str, Any], org_id_text: str, engagement_id: str,
                  has_targets: Callable[[str], bool], quick: bool = False,
                  document_id: str | None = None, deadline: dp.Deadline | None = None,
-                 progress: ai_read_progress.ReadScope | None = None) -> RoutingResult:
+                 progress: ai_read_progress.ReadScope | None = None, all_parts: bool = False) -> RoutingResult:
         org_id = uuid.UUID(org_id_text)
         ledger = self._ledger or DbLedger()
         client = (self._quick_client_factory if quick else self._client_factory)(settings)
@@ -342,7 +347,7 @@ class AiRouting:
                 verdict = _saved_verdict(log.parts[part.index - 1])
                 verdicts.append(verdict)
                 replayed += 1
-                if verdict.status == "suggested" and verdict.confidence == HIGH:
+                if verdict.status == "suggested" and verdict.confidence == HIGH and not all_parts:
                     log.complete()  # decided: a crash between the last commit and complete() is recovered here
                     break
                 continue
@@ -389,12 +394,12 @@ class AiRouting:
                     log.stop(ai_read_progress.FAILED)
                 break
             verdict = _verified(reply.output, part.lines, has_targets)
-            if log is not None and not log.commit(part.index, dataclasses.asdict(verdict),
+            if log is not None and not log.commit(part.index, _kept(verdict, with_pages=False),
                                                   int(getattr(reply, "cost_microusd", 0) or 0)):
                 not_read, reading, busy = dp.not_read(lines, part), True, True  # claim lost: nothing kept, stop here
                 break
             verdicts.append(verdict)
-            if verdict.status == "suggested" and verdict.confidence == HIGH:
+            if verdict.status == "suggested" and verdict.confidence == HIGH and not all_parts:
                 if log is not None:
                     log.complete()  # decided: the remaining parts are not needed, and the read is over
                 break  # decided with high confidence: the remaining parts are not needed
@@ -414,7 +419,27 @@ def _saved_verdict(entry: Mapping[str, Any]) -> RoutingResult:
 
     if entry.get("status") not in ("off", "unavailable", "none", "ignored", "suggested"):
         raise ValueError("saved part has no valid status")  # corrupt: ``open_log`` starts the read again
-    return RoutingResult(**{**entry, "other_types": tuple(entry.get("other_types") or ())})
+    return _restored(entry)
+
+
+def _restored(entry: Mapping[str, Any]) -> RoutingResult:
+    """A result as it was kept (JSON turned its tuples into lists)."""
+
+    pages, segments = entry.get("pages"), entry.get("segments") or ()
+    return RoutingResult(**{**entry, "other_types": tuple(entry.get("other_types") or ()),
+                            "pages": tuple(pages) if pages else None,
+                            "segments": tuple(tuple(part) for part in segments)})
+
+
+def _kept(result: RoutingResult, *, with_pages: bool) -> dict[str, Any]:
+    """``result`` for a store. Pages and part verdicts are kept only for a read that asked for them, so what an
+    older release reads back from the shared stores has no field it does not know."""
+
+    data = dataclasses.asdict(result)
+    if not with_pages:
+        data.pop("pages", None)
+        data.pop("segments", None)
+    return data
 
 
 def combine(verdicts: Sequence[RoutingResult]) -> RoutingResult:
@@ -441,7 +466,9 @@ def combine(verdicts: Sequence[RoutingResult]) -> RoutingResult:
     winner = max(order, key=lambda t: (weight[t], -order.index(t)))
     best = max((v for v in suggested if v.canonical_type_id == winner),
                key=lambda v: WEIGHT.get(str(v.confidence), 1))  # max keeps the first of equal ones
-    return dataclasses.replace(best, other_types=tuple(t for t in order if t != winner), drops=drops)
+    parts = tuple((str(v.canonical_type_id), v.pages[0], v.pages[1], str(v.confidence))
+                  for v in suggested if v.pages is not None)
+    return dataclasses.replace(best, other_types=tuple(t for t in order if t != winner), drops=drops, segments=parts)
 
 
 def _uuid_or_none(value: str) -> uuid.UUID | None:
@@ -471,6 +498,8 @@ def _verified(output: BaseModel, lines: Sequence[DocumentLine], has_targets: Cal
     if not has_targets(type_id):
         return _ignored("no_targets")
     confidence = str(getattr(output, "confidence", HIGH) or HIGH)
+    shown_pages = [int(line.page_number) for line in lines if isinstance(line.page_number, int)]
     return RoutingResult("suggested", canonical_type_id=type_id, quote=quote.strip(), line=found.alias,
                          reason_code=reason, page_number=found.page_number,
-                         confidence=confidence if confidence in WEIGHT else LOW)
+                         confidence=confidence if confidence in WEIGHT else LOW,
+                         pages=(min(shown_pages), max(shown_pages)) if shown_pages else None)

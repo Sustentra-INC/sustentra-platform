@@ -92,14 +92,17 @@ def _exists() -> bool:
 
 def test_0055_goes_down_and_up_and_a_single_head(seeded: None) -> None:
     assert _exists()
-    assert run("SELECT version_num FROM alembic_version")[0]["version_num"] == NEW
+    # at or past 0055: a later migration (0056, the document parent link) sits on top of it
+    assert run("SELECT version_num FROM alembic_version")[0]["version_num"] in (NEW, "0056_document_parent_link")
     heads = alembic("heads")
-    assert heads.returncode == 0 and heads.stdout.count("(head)") == 1 and NEW in heads.stdout
-    down = alembic("downgrade", OLD)
+    assert heads.returncode == 0 and heads.stdout.count("(head)") == 1
+    down = alembic("downgrade", OLD)  # down through 0056 and 0055 when this is not the head
     assert down.returncode == 0, down.stderr
     assert not _exists() and not run("SELECT 1 FROM pg_policies WHERE tablename = $1", TABLE)
     up = alembic("upgrade", NEW)
     assert up.returncode == 0, up.stderr
+    assert alembic("upgrade", "head").returncode == 0
+    assert alembic("downgrade", NEW).returncode == 0
     assert _exists() and run("SELECT count(*) AS n FROM pg_policies WHERE tablename = $1", TABLE)[0]["n"] == 1
     assert run("SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE relname = $1", TABLE)[0][:] == (True, True)
 
