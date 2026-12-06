@@ -2986,7 +2986,7 @@ class StationaryCombustionExtractor:
                 quantity_header=None if self._shifted_row(row, header_cells) else header_text,
                 estimated=bool(re.search(r"\b(?:est|estimat\w*)\b", _norm(header_text))),
                 # two-column tables refuse these headers outright (_two_column_header_is_usage); wider ones read and flag
-                planned=len(header_cells) > 2 and bool(re.search(r"budget|ordered|planned|forecast", _norm(header_text))),
+                planned=len(header_cells) > 2 and bool(re.search(r"\b(?:budget\w*|ordered|planned|forecast\w*)\b", _norm(header_text))),
                 id_length_differs=widened or (hint_cell is not None and any(
                     r.id_length_differs and r.hint and self._meter_key(r.hint) == self._meter_key(hint_cell.text)
                     for r in records)),  # the whole block of a flagged meter, not its first row only

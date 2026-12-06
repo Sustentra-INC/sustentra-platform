@@ -602,3 +602,9 @@ def test_wide_table_headers_without_the_words_carry_no_such_flag(targets: list[d
 def test_two_column_behaviour_is_unchanged(targets: list[dict]) -> None:
     assert "estimated_quantity" in _read([["Fuel", "Estimated gallons"], ["Diesel", 100]], targets)[0][2]
     assert _values(_book(("S", [["Fuel", "Budgeted gallons"], ["Diesel", 100]])), targets) == []  # still refused, not read
+
+
+@pytest.mark.parametrize("header", ["Unplanned generator use (gal)", "Unbudgeted gallons", "Gallons reordered"])
+def test_actual_use_headers_that_contain_a_planned_word_are_not_flagged(targets: list[dict], header: str) -> None:
+    found = _read([["Site", "Fuel", header], ["North", "Diesel", 100]], targets)
+    assert found[0][:2] == (100, "gal") and "planned_quantity" not in found[0][2]

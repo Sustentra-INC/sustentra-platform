@@ -6,7 +6,8 @@ No route is new, no migration, no schema change. **Additive: `estimated_quantity
 
 - **Estimated.** `Site | Fuel | Estimated gallons | Period` (also `Gallons (estimated)`, `Est. gallons`) read 100 gal with no flag; now 100 gal with `estimated_quantity` on the `activity_quantity` (same flag, same meaning as for a two-column table).
 - **Planned (new flag `planned_quantity`).** `Site | Fuel | Budgeted gallons` (also `ordered`, `planned`, `forecast`, `budget` in the quantity header) read 100 gal with no flag; now 100 gal with `planned_quantity` on the `activity_quantity`. Not informational, so bulk accept skips it. The number and unit are unchanged: nothing is refused. When a table has a used column beside the budget one (`Gallons used | Budgeted gallons`) the used column is read, with no flag.
-- **Frontend: suggested label for `planned_quantity`:** "Planned or budgeted figure: confirm this is actual use". `estimated_quantity` keeps its label.
+- **Frontend: suggested labels.** `planned_quantity`: "Planned or budgeted figure: confirm this is actual use". `estimated_quantity`: "Estimated figure: confirm this is actual use". The frontend has no label for either yet (it shows "flagged by the reading"), so both need one.
+- **Which readers.** The flags also appear on the mobile, electricity and thermal readers (they share the table reader), on `activity_quantity` only. Not on refrigerant, which reads tables its own way and keeps its own `approximate` flag.
 - Two-column tables are unchanged: an estimated header is read and flagged, a budget/ordered/planned/forecast header is not read.
 - **Before -> after** (invented): `Site | Fuel | Estimated gallons` / `North | Diesel | 100`: 100 gal, no flag -> 100 gal, `estimated_quantity`. `Site | Fuel | Budgeted gallons`: 100 gal, no flag -> 100 gal, `planned_quantity`. No total moves.
 
