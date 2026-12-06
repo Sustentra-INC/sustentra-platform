@@ -145,6 +145,9 @@ def test_a_double_check_that_stopped_in_the_document_is_not_a_disagreement(tmp_p
                              ledger=FakeLedger())
     out = _read(_service(routing), tmp_path)
     assert _flags(out) == [["unit_converted"], [], [], []]  # no flag for a read in part
+    record = out["pipeline_run"]["ai_routing"]  # recorded as incomplete, never as a disagreement
+    assert record["incomplete"] is True and record["disagrees"] is False
+    assert not any(w.startswith("ai_type_disagrees") for w in out["pipeline_run"]["warnings"])
 
     class StillReading(PartialRouting):
         def suggest(self, *a: Any, **k: Any) -> RoutingResult:
@@ -246,3 +249,45 @@ def test_the_store_keeps_the_first_confirmation_and_never_a_second(tmp_path: Any
     assert store.confirmed_pairs(OTHER_ORG, ["D"]) == set() and store.get(OTHER_ORG, "D", FUEL) is None
     assert store.get(ORG, "D", FUEL)["confirmed_by"] == "first@x.test"  # type: ignore[index]
     assert store.confirmed_pairs(ORG, []) == set()
+
+
+def test_include_flagged_never_lifts_the_hold_only_a_confirmation_does(tmp_path: Any) -> None:
+    store = InMemoryTypeConfirmationRepository()
+    service = _service(_router(FakeClaude(DISAGREES)), store=store)
+    _read(service, tmp_path)
+    for include in (False, True):
+        plan = bulk.plan_accept_all(service.list_extraction_results_by_document("DOC-1"), [], include_flagged=include,
+                                    document_id="DOC-1", evidence_id="EV-1")
+        assert plan.count == 0 and all(s["reason"] == "flagged" for s in plan.skipped)
+        assert plan.skipped[0]["warning_codes"] == [TYPE_UNCONFIRMED]
+    store.confirm(org_id=ORG, engagement_id="ENG-1", document_id="DOC-1", canonical_type_id=FUEL, confirmed_by="a@x.test")
+    plan = bulk.plan_accept_all(service.list_extraction_results_by_document("DOC-1"), [], include_flagged=True,
+                                document_id="DOC-1", evidence_id="EV-1")
+    assert plan.count == 4
+
+
+def test_the_double_check_is_compared_with_the_type_the_read_ends_as(tmp_path: Any) -> None:
+    class Narrowing(FakeTargetService):
+        def get_targets_for_classification_result(self, *a: Any, **k: Any) -> Any:
+            return [{"field_id": "activity_quantity", "display_label": "Activity Quantity", "canonical_type_id": ELEC}]
+
+    def run(ai_type: str) -> dict[str, Any]:
+        classified = {"status": "classified", "primary_canonical_type_id": "CT-X-A", "candidate_matches": [],
+                      "confidence": 0.9, "threshold": 0.5}
+        service = PipelineOrchestrationService(
+            parser_service=FakeParserService(parsed(LETTER)), classification_service=FakeClassificationService(classified),
+            target_service=Narrowing(TARGETS), extraction_service=FakeExtractionService(
+                {"evidence_id": "EV-1", "document_id": "DOC-1", "candidate_count": 1, "items": _items()}),
+            pipeline_repository=InMemoryPipelineRunRepository(),
+            extraction_result_repository=InMemoryExtractionResultRepository(),
+            clock=lambda: "2026-01-01T00:00:00+00:00", id_factory=lambda p, s: f"{p}::{s}",
+            ai_routing=_router(FakeClaude(said(ai_type, "Refrigerant charge log and top-up record"))))
+        return _read(service, tmp_path)
+
+    agrees = run(ELEC)  # the run reads as ELEC, and the AI says ELEC: no disagreement, no hold
+    assert agrees["pipeline_run"]["canonical_type_id"] == ELEC and "ai_routing" not in agrees["pipeline_run"]
+    assert _flags(agrees) == [["unit_converted"], [], [], []]
+    differs = run(REFR)  # the AI differs from the final type, not from the first match
+    assert differs["pipeline_run"]["canonical_type_id"] == ELEC
+    assert _flags(differs)[0] == ["unit_converted", TYPE_UNCONFIRMED]
+    assert any(f"the rules chose {ELEC}," in w for w in differs["pipeline_run"]["warnings"])

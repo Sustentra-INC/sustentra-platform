@@ -81,6 +81,6 @@ async def confirm_document_type(
         if created:  # a second click, or a second tab, changes nothing and is not logged twice
             document_audit.record(document_audit.DOCUMENT_TYPE_CONFIRMED, request, user, document,
                                   canonical_type_id=str(current_type))
-        return documents_api.document_view(document)
+        return documents_api.document_view(document, confirmed_now=True)
 
     return await run_in_threadpool(work)
