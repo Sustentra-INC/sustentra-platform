@@ -28,6 +28,11 @@ loaded the rows already loaded are counted against ``MAX_XLS_LOADED_ROWS``; shee
 records share or overlap the same data are refused; only filled cells are converted; and
 the parser output's cells, rows, sheets and table slots (padding included) are capped. A
 sheet is dropped once read, and xlrd's diagnostics are discarded rather than buffered.
+
+Hidden rows (``hidden_rows``, as for an .xlsx) are read from the BIFF ROW records directly, never through
+xlrd's ``formatting_info=True``: that mode keeps every XF/format record and every blank cell, which grew peak
+memory up to 1.5x and took 4x longer on a blank-heavy sheet (measured, C4), while a ROW record is 16 bytes read
+in the same header-only walk that already guards the sheet spans.
 """
 
 from __future__ import annotations
@@ -36,7 +41,7 @@ import io
 import re
 from collections.abc import Iterator
 from pathlib import Path
-from struct import unpack
+from struct import Struct, unpack
 from typing import Any
 
 from backend.app.adapters.parsers.base import (
@@ -247,6 +252,69 @@ def _check_sheet_spans(book: Any) -> None:
         reach = stop
 
 
+_ROW_RECORD = 0x0208  # BIFF ROW: row index, first and last column, height, two unused words, option flags
+_HEADER = Struct("<HH")  # a record: code, length
+_ROW = Struct("<HHHHHHI")  # the 16 bytes of a ROW record
+_ROW_HIDDEN = 0x0020  # option flags bit 5 (fDyZero): the row is hidden (also what an autofilter sets)
+
+
+def hidden_row_runs(book: Any) -> dict[str, list[list[int]]]:
+    """Sheet name to the row numbers (1-based) the sheet hides, as sorted [first, last] runs, from the ROW records of
+    each sheet's own substream (not of an embedded chart's). Walks record headers only, as ``_check_sheet_spans`` does,
+    and reads the 16 bytes of a ROW record. Only BIFF5 and later (BIFF2-4 write rows differently). Any problem gives
+    none: a row nobody could place is read as visible, as every row was before."""
+
+    try:
+        if int(getattr(book, "biff_version", 0)) < 50:
+            return {}
+        mem, base, stream_len = book.mem, book.base, book.stream_len
+        starts = list(book._sh_abs_posn)
+        names = [str(name) for name in book.sheet_names()]
+        if not isinstance(base, int) or not isinstance(stream_len, int) or len(starts) != len(names):
+            return {}
+        end_bound = min(base + stream_len, len(mem))
+        found: dict[str, list[list[int]]] = {}
+        for name, start in zip(names, starts):
+            rows = _hidden_rows_of_sheet(mem, start, end_bound)
+            runs: list[list[int]] = []
+            for number in sorted(rows):
+                if runs and number == runs[-1][1] + 1:
+                    runs[-1][1] = number
+                else:
+                    runs.append([number, number])
+            if runs:
+                found[name] = runs
+        return found
+    except Exception:  # noqa: BLE001 - nothing known to be hidden is what every read did before
+        return {}
+
+
+def _hidden_rows_of_sheet(mem: Any, start: int, end_bound: int) -> set[int]:
+    rows: set[int] = set()
+    pos = start
+    in_block = False  # inside an embedded BOF...EOF block (a chart): its records are not this sheet's
+    first = True
+    while pos + 4 <= end_bound:
+        code, length = _HEADER.unpack_from(mem, pos)
+        body = pos + 4
+        pos = body + length
+        if pos > end_bound:
+            break
+        if first:  # the sheet's own BOF
+            first = False
+        elif code == _XL_EOF:
+            if not in_block:
+                break
+            in_block = False
+        elif code in _BOF_CODES:
+            in_block = True
+        elif code == _ROW_RECORD and not in_block and length >= 16:
+            index, _, _, _, _, _, flags = _ROW.unpack_from(mem, body)
+            if flags & _ROW_HIDDEN:
+                rows.add(index + 1)
+    return rows
+
+
 def _check_ole(data: bytes) -> bool:
     """Check the OLE2 container before xlrd reads it (``ole.read_directory``: the directory
     tree and every chain walked once); return whether it holds a VBA project.
@@ -417,6 +485,14 @@ class XlsParser:
             hidden = hidden_sheet_names(book)
             if hidden:  # their cells stay in the output; the extractors do not read them
                 output["hidden_sheets"] = hidden
+            read_rows = {str(t.get("sheet_name")): len(t.get("rows") or []) for t in output.get("tables") or []}
+            hidden_rows = {
+                name: clipped for name, runs in hidden_row_runs(book).items()
+                if name in read_rows  # a sheet a limit stopped before is not reported
+                and (clipped := [[a, min(b, read_rows[name])] for a, b in runs if a <= read_rows[name]])
+            }
+            if hidden_rows:  # a hidden row is not what the client saw: no unit or note is taken from one
+                output["hidden_rows"] = hidden_rows
         except XlsError as exc:
             return self._failed(exc.code, exc.message, document_id, processing_run_id)
         except Exception as exc:  # noqa: BLE001 - a damaged sheet stream

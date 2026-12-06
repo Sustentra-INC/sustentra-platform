@@ -562,7 +562,7 @@
       "items": { "type": "string" }
     },
     "hidden_rows": {
-      "description": "Present only on an .xlsx whose sheets hide rows (a hidden row, or one an autofilter hides): sheet name to the hidden row numbers as [first, last] runs. Their cells are still in text_blocks, tables and source_references; the stationary rule extractor takes no unit line or note from a hidden row. A row written without its number is not listed.",
+      "description": "Present only on an .xlsx or .xls whose sheets hide rows (a hidden row, or one an autofilter hides): sheet name to the hidden row numbers as [first, last] runs. Their cells are still in text_blocks, tables and source_references; the stationary rule extractor takes no unit line or note from a hidden row. A row written without its number is not listed. A CSV never sets it.",
       "type": "object",
       "additionalProperties": {
         "type": "array",
