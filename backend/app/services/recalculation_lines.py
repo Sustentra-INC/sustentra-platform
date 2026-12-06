@@ -455,7 +455,7 @@ class _Builder:
         for sub in [c.sub for c in bucket.contribs] + list(bucket.groups):
             if sub not in subs_order:
                 subs_order.append(sub)
-        flags = {f for c in bucket.contribs for f in c.flags}
+        flags = {f for c in bucket.contribs if c.in_total for f in c.flags}  # G1: not from records in no total
         if bucket.no_evidence:
             flags.add("no_evidence")
             subs_order = subs_order or [self._empty_sub(bucket)]
