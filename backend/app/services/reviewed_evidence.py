@@ -15,6 +15,7 @@ import unicodedata
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date, datetime
+from collections.abc import Mapping
 from typing import Any, Iterable
 
 from backend.app.domain import fuel_units
@@ -1180,3 +1181,48 @@ def set_aside_reason(decisions: dict[str, dict[str, Any]], document_id: str, sup
     if document_id in superseded:
         return "superseded"
     return None
+
+
+def decides_set_aside(decisions: dict[str, dict[str, Any]]) -> bool:
+    """Whether any decision withdraws, duplicates or replaces a document (the only ones a part inherits)."""
+
+    for decision in decisions.values():
+        if not isinstance(decision, dict):
+            continue
+        rels = decision.get("relationships")
+        if decision.get("disposition") == "withdrawn" or any(
+                isinstance(r, dict) and r.get("kind") in ("duplicate", "supersedes", "superseded_by")
+                for r in (rels if isinstance(rels, list) else [])):
+            return True
+    return False
+
+
+def inherit_for_parts(decisions: dict[str, dict[str, Any]], parents: Mapping[str, str]) -> dict[str, dict[str, Any]]:
+    """``decisions`` with each part of a split file set aside when its parent file is (DB-10): withdrawn, a duplicate, or
+    superseded by another file. ``parents``: part document id -> the file it was split from. The decisions are derived,
+    never stored, so a part comes back with its parent when the parent is reinstated. A part's own decisions stay as
+    they are and add to what it inherits. A file superseded by a corrected file sets its parts aside while the corrected
+    file's own parts count, so a corrected bundle never counts twice."""
+
+    if not parents:
+        return decisions
+    replaced_by = supersede_edges(decisions)  # old -> new, a replacement that is itself set aside replaces nothing
+    out = dict(decisions)
+    for part, parent in parents.items():
+        decision = decisions.get(parent) or {}
+        rels = decision.get("relationships")
+        inherited: list[dict[str, Any]] = [
+            {"kind": "duplicate", "otherDocumentId": str(r.get("otherDocumentId") or parent)}
+            for r in (rels if isinstance(rels, list) else []) if isinstance(r, dict) and r.get("kind") == "duplicate"]
+        if parent in replaced_by:
+            inherited.append({"kind": "superseded_by", "otherDocumentId": replaced_by[parent]})
+        withdrawn = decision.get("disposition") == "withdrawn"
+        if not inherited and not withdrawn:
+            continue
+        own = dict(decisions.get(part) or {})
+        own_rels = own.get("relationships")
+        own["relationships"] = [*(own_rels if isinstance(own_rels, list) else []), *inherited]
+        if withdrawn:
+            own["disposition"] = "withdrawn"
+        out[part] = own
+    return out

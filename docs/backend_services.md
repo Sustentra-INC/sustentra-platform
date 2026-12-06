@@ -126,6 +126,7 @@ Claude yet, and the feature is off everywhere.
 | `AI_BEDROCK_MODEL_ID` | none | Bedrock only: full model id, sent as given. Unset, the adapter sends `anthropic.` + `AI_MODEL`. Prices stay keyed by `AI_MODEL`. |
 | `AI_EFFORT` | `low` | `low`, `medium` or `high`. |
 | `S1_AI_ROUTING_SHADOW` | `false` | Claude routing also reads documents the rules placed confidently. A different answer adds the warning `ai_type_disagrees` and holds the document's values (flag `type_unconfirmed`, bulk accept skips them) until a person confirms the type (DB-5; migration 0055). The type never changes. One call per document; needs `AI_SUGGESTIONS_ENABLED`. Deployed only when the Parameter Store value `/<env>/s1_ai_routing_shadow` is `true`; a blank or unreadable value leaves it off. One call waits at most 15 s, with no retry. |
+| `S1_SPLIT_MIXED_PDFS` | `false` | One PDF that holds several document types is split into child documents (DB-10, migration 0056): each part is added on its own (`parent_document_id`, `parent_pages`), read like any upload, and the file itself ends with the halt `split_into_documents` and counts nothing. Page by page the rules decide; where they are unsure and `AI_SUGGESTIONS_ENABLED` is on, Sustentra's AI reads the document in parts (extra calls; a failed or capped read means no split). Never for a bundle of one type, a file under 2 or over 400 pages, a long PDF read in chunks, a part, or a file a person gave a type. Deployed only when the Parameter Store value `/<env>/s1_split_mixed_pdfs` is `true`; a blank or unreadable value leaves it off. |
 | `AI_PART_TOKENS` | `40000` | Whole-document reads (MVP-237): the input tokens of one part, prompt and reply included. Every AI read (type, values, facility) cuts the whole document into parts of this size and reads every part; there is no page or window cap. |
 | `AI_WINDOW_PAGES` | `5` | Claude reading (values): at most this many pages in one part. |
 | `AI_INLINE_BUDGET_SECONDS` | `60` | Inline mode (inside the upload request): no part starts after this many seconds; the pages left are marked `ai_read_in_part`. |
@@ -298,7 +299,7 @@ only suggests.
    logger at INFO, because at DEBUG the SDK logs whole request bodies.
 
 The optional String parameters `/<env>/ai_suggestions_enabled`, `/<env>/ai_provider`,
-`/<env>/ai_model`, `/<env>/ai_bedrock_model_id`, `/<env>/ai_monthly_cap_usd` and `/<env>/s1_ai_routing_shadow` are written to `app.env` the same way,
+`/<env>/ai_model`, `/<env>/ai_bedrock_model_id`, `/<env>/ai_monthly_cap_usd`, `/<env>/s1_ai_routing_shadow` and `/<env>/s1_split_mixed_pdfs` are written to `app.env` the same way,
 when they exist.
 
 ### Runbook

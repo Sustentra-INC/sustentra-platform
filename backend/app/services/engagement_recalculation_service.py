@@ -596,6 +596,7 @@ class EngagementRecalculationService:
                 "canonical_type_id": latest.get("canonical_type_id"),
                 "candidate_count": sum(1 for i in latest.get("items") or [] if not _suggested(i)),
                 "suggested_count": sum(1 for i in latest.get("items") or [] if _suggested(i)),
+                **({"parent_document_id": document["parent_document_id"]} if document.get("parent_document_id") else {}),
             })
             reviews = reviews_for_latest_type(results, read.reviews)
             read_items = latest.get("items") or []
