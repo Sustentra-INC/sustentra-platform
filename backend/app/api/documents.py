@@ -163,7 +163,7 @@ NOT_YET_READ_EXTENSIONS = frozenset({".msg"})
 
 def unreadable_upload_detail(file_name: str) -> str:
     return (
-        f"{file_name} can't be read here. Upload a PDF, Word (.docx), Excel (.xls or .xlsx), CSV or text file, "
+        f"{file_name} can't be read here. Upload a PDF, Word (.doc or .docx), Excel (.xls or .xlsx), CSV or text file, "
         "an email (.eml), or a scan or photo (PNG, JPG or TIFF)."
     )
 
