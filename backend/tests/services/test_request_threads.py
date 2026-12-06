@@ -154,9 +154,11 @@ def readable(name: str, mime: str | None) -> bool:
         ("a.xlsx", ZIP, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
         ("a.docx", ZIP, "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
         ("a.xls", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\x00" * 8, "application/vnd.ms-excel"),
+        ("a.doc", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\x00" * 8, "application/msword"),
         ("a.csv", b"a,b\n1,2\n", "text/csv"),
         ("a.txt", "relevé\n".encode(), "text/plain"),
         ("a.eml", b"From: a@b.c\n\nhi", "message/rfc822"),
+        ("a.msg", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\x00" * 8, "application/vnd.ms-outlook"),
     ],
 )
 def test_the_content_type_comes_from_the_bytes(name: str, content: bytes, content_type: str) -> None:
@@ -173,12 +175,13 @@ def test_the_content_type_comes_from_the_bytes(name: str, content: bytes, conten
         ("renamed.docx", PDF),
         ("renamed.xlsx", EXE),
         ("renamed.xls", ZIP),
+        ("renamed.doc", PDF),
         ("renamed.csv", EXE),
         ("renamed.txt", b"abc\x00def"),
         ("script.exe", EXE),
         ("page.html", b"<script>alert(1)</script>"),
         ("a.svg", b"<svg onload=alert(1)/>"),
-        ("a.msg", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"),
+        ("a.msg", b"From: a@b.c\n\nhi"),  # an Outlook message is a compound file, not text
         ("a.gif", b"GIF89a" + b"\x00" * 8),  # an image the readers cannot open
         ("virus.exe", PDF),  # PDF bytes, a client type of pdf, but a name that says program
         ("no-extension", PDF),

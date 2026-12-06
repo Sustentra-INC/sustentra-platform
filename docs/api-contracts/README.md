@@ -145,7 +145,7 @@ The server protects a few routes. For the rest, a double click or a retry does i
 ## File uploads
 
 - **Size**: 25 MB per file (the server's `MAX_UPLOAD_MB`, default 25; the proxy allows the file plus 1 MB for the multipart envelope). Over the limit is `413 {"detail": "File is too large. The maximum upload size is 25 MB."}` on `documents/upload`, and `413 file_too_large` on replies `[live on staging]`. The check happens before the body is read, so the browser may see the connection close (`Connection: close`): show the same message when the request fails with a network error on a file over 25 MB.
-- **Types** (documents): PDF, Word (`.docx`), Excel (`.xls`, `.xlsx`), CSV, text, email (`.eml`), and scans or photos (PNG, JPG, TIFF). Anything else is `415` with a sentence naming the file (`.msg` is not read yet). Replies `[live on staging]` are stricter: the extension must be one of those and the bytes must match it (`415 unsupported_type`); 0-10 files per reply; empty files are `422 empty_file`.
+- **Types** (documents): PDF, Word (`.doc`, `.docx`), Excel (`.xls`, `.xlsx`), CSV, text, email (`.eml`, `.msg`), and scans or photos (PNG, JPG, TIFF). Anything else is `415` with a sentence naming the file. Replies `[live on staging]` are stricter: the extension must be one of those and the bytes must match it (`415 unsupported_type`); 0-10 files per reply; empty files are `422 empty_file`.
 - **Multipart only** on the upload and reply routes. No chunked or resumable upload.
 - **Excel workpaper** copies are capped at 50 MB each (`413` on export).
 - Files are stored per organization and never served from a public URL: every file is fetched through an authenticated route (`/download`, `/preview`, page images).

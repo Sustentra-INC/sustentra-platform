@@ -257,7 +257,7 @@ Order: make the batch (optional), upload each file with its own `client_upload_i
 Notes:
 - A `failed` run has a plain `error` sentence: show it. The user can upload again.
 - Upload runs through an `XMLHttpRequest` in `features/s1/api/s1Backend.ts` so it can show progress. Do not set `Content-Type`.
-- Types: PDF, Word, Excel, CSV, text, `.eml`, PNG, JPG, TIFF.
+- Types: PDF, Word (`.doc`, `.docx`), Excel, CSV, text, `.eml`, `.msg`, PNG, JPG, TIFF.
 
 Permissions: writers only. On an archived engagement it is `409 Engagement is archived.`: disable the dialog when `status` is `archived`. `provider_admin` gets `403`.
 
