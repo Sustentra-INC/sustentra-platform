@@ -107,10 +107,9 @@ async def run_recalculation(db: AsyncSession, engagement: dict, user: CurrentUse
         found = evidence_cache.RECALCULATION.get(key, stamp)
         if found is not None:
             return found
-    decisions = {
-        str(item["payload"].get("documentId") or item["item_key"]): item["payload"]
-        for item in await workpaper_item_service.list_items(db, engagement["id"], "document")
-    }
+    from backend.app.api import evidence_tree  # imports this module's neighbours, so not at the top
+
+    decisions = await evidence_tree.document_decisions(db, engagement)  # parts of a set-aside file are set aside too
     resolutions = {  # the user's resolutions of possible duplicates and overlaps, by finding id (BE-15c)
         str(item["item_key"]): item["payload"]
         for item in await workpaper_item_service.list_items(db, engagement["id"], "quality_resolution")

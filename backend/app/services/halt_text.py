@@ -41,7 +41,7 @@ NO_TARGETS = "no_extraction_targets"
 NOT_EVIDENCE_MESSAGES = frozenset({NOT_EVIDENCE_MESSAGE, INDEX_MESSAGE, WATER_BILL_MESSAGE})  # a contract may be a PPA or tariff: it waits for a type
 
 # Halts whose server sentence is already plain (no ids, scores or parser output).
-_OWN_SENTENCE = frozenset({"document_too_long"})
+_OWN_SENTENCE = frozenset({"document_too_long", "split_into_documents"})
 
 
 def is_halt_code(code: str | None) -> bool:

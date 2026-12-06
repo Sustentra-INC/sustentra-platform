@@ -210,8 +210,9 @@ def has_decision(records: Mapping[str, Mapping[str, Any]] | None) -> bool:
 
 
 def hhv_available(records: Mapping[str, Mapping[str, Any]] | None, unit: str) -> float | None:
-    """The heat content (MMBtu per ``unit``) decided for the line, or None. THE one lookup of a line's HHV for factor
-    matching: where a bill's own heat content or an Eq. 2 default (BE-11i) is added, it is added here."""
+    """The heat content (MMBtu per ``unit``) a reviewer decided for the line, or None. A line's heat content for factor
+    matching is ``calc_trace.stationary.matching_hhv``, which takes this first and then the line's accepted bill heat
+    content (C6)."""
 
     record = (records or {}).get("input|hhv|recomputed")
     decision = record.get("decision") if isinstance(record, Mapping) else None
