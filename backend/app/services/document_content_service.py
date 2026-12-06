@@ -26,6 +26,8 @@ from itertools import islice
 from pathlib import Path
 from typing import Any
 
+from backend.app.adapters.parsers.doc_parser import doc_text
+from backend.app.adapters.parsers.doc_reader import DocError
 from backend.app.adapters.parsers.docx_parser import MAX_DOCX_TEXT_BYTES, DocxError, docx_text
 from backend.app.adapters.parsers.email_parser import email_text, read_email_file
 from backend.app.adapters.parsers.email_reader import EmailError
@@ -277,6 +279,11 @@ def document_content(path: Path, mime_type: str | None = None) -> dict[str, Any]
             return _lines(docx_text(path), budget)
         except DocxError as exc:
             raise UnreadableContent(str(exc)) from exc
+    if kind == "doc":
+        try:
+            return _lines(doc_text(path), budget)
+        except DocError as exc:
+            raise UnreadableContent(exc.message) from exc
     if kind == "text":
         return _lines(_decoded(path), budget)
     if kind == "email":
@@ -455,6 +462,6 @@ def document_content_at(path: Path, mime_type: str | None, sheet: str | None, ce
         return _focus_workbook(path, sheet, row, column)
     if kind == "xls":
         return _focus_xls(path, sheet, row, column)
-    if kind in ("csv", "docx", "text", "email"):
+    if kind in ("csv", "docx", "doc", "text", "email"):
         raise FocusError(422, "focus_not_supported")
     raise UnsupportedContent("This file is shown as pages, not as content.")
