@@ -2986,7 +2986,7 @@ class StationaryCombustionExtractor:
                 quantity_header=None if self._shifted_row(row, header_cells) else header_text,
                 estimated=bool(re.search(r"\b(?:est|estimat\w*)\b", _norm(header_text))),
                 # two-column tables refuse these headers outright (_two_column_header_is_usage); wider ones read and flag
-                planned=len(header_cells) > 2 and bool(re.search(r"budget|ordered|planned|forecast", _norm(header_text))),
+                planned=len(header_cells) > 2 and bool(re.search(r"\b(?:budget\w*|ordered|planned|forecast\w*)\b", _norm(header_text))),
                 id_length_differs=widened or (hint_cell is not None and any(
                     r.id_length_differs and r.hint and self._meter_key(r.hint) == self._meter_key(hint_cell.text)
                     for r in records)),  # the whole block of a flagged meter, not its first row only
@@ -3740,7 +3740,8 @@ class StationaryCombustionExtractor:
                 return False
         if any(self._breaks_section(r, fuel, above_table=above) for r in between):
             return False
-        if self._is_another_tables_data(between, rows):
+        quantity_column = self._column_of(record.quantity.cells[0]) if record.quantity.cells else None
+        if self._is_another_tables_data(between, rows, quantity_column, check_headingless=above):
             return False
         if not above and self._starts_another_table_below(unit_row, rows):
             return False
@@ -3758,7 +3759,8 @@ class StationaryCombustionExtractor:
                         or self._YEAR_HEADING.fullmatch(c.text.strip()) for c in row.cells)
                 and any(re.search(r"[A-Za-z]", c.text) for c in row.cells))
 
-    def _is_another_tables_data(self, between: Sequence[Row], rows: Sequence[Row]) -> bool:
+    def _is_another_tables_data(self, between: Sequence[Row], rows: Sequence[Row], quantity_column: int | None = None,
+                                check_headingless: bool = False) -> bool:
         """Whether the rows between a unit line and the table hold another table: a row of text headings with the
         next row filling those same columns, and one more sign that it is a table and not a block of label and
         value lines ("Customer | Example Corp", "Account | 0123-4567", "Period | 2025"): the headings are three or
@@ -3771,7 +3773,8 @@ class StationaryCombustionExtractor:
             filled = [c for cell in other.cells if (c := self._column_of(cell)) is not None]
             return len(columns) == len(row.cells) and len(filled) == len(other.cells) and set(columns) <= set(filled)
 
-        if self._headingless_table(between):
+        # only for a unit line above the table: below it, the rows between are the table's own records
+        if check_headingless and self._headingless_table(between, quantity_column):
             return True
         for position, row in enumerate(between[:-1]):
             if not self._is_heading_row(row):
@@ -3794,7 +3797,7 @@ class StationaryCombustionExtractor:
                 return True
         return False
 
-    def _headingless_table(self, between: Sequence[Row]) -> bool:
+    def _headingless_table(self, between: Sequence[Row], quantity_column: int | None) -> bool:
         """Two or more consecutive rows that fill the same two-or-more columns, each starting with an id, digit, month
         or quarter and holding a plain figure, are another table even with no heading row ("T-1 | 9000", "T-2 | 9500").
         A word label ("Account", "Tank") starts no such row, so a block of label and value lines is not one."""
@@ -3803,9 +3806,13 @@ class StationaryCombustionExtractor:
         for row in between:
             label = row.cells[0].text.strip() if row.cells else ""
             columns = [c for cell in row.cells if (c := self._column_of(cell)) is not None]
-            fits = (len(row.cells) >= 2 and not row.hidden and len(columns) == len(row.cells)
-                    and (re.search(r"\d", label) or self._MONTH_LABEL.match(label) or self._QUARTER_LABEL.match(label))
-                    and any(self._is_numeric_cell(c.text) for c in row.cells[1:]))
+            # an id, date, month or quarter in ONE token ("T-1", "2025-01-31", "Jan"): "PO 4471 | 2025" is a label line
+            first_ok = (re.search(r"\d", label) and not re.search(r"\s", label)) or self._MONTH_LABEL.match(label) \
+                or self._QUARTER_LABEL.match(label)
+            numeric_at_quantity = any(self._is_numeric_cell(c.text) and self._column_of(c) == quantity_column
+                                      for c in row.cells[1:]) if quantity_column is not None else True
+            fits = (len(row.cells) >= 2 and not row.hidden and len(columns) == len(row.cells) and first_ok
+                    and any(self._is_numeric_cell(c.text) for c in row.cells[1:]) and numeric_at_quantity)
             if fits and run and [self._column_of(c) for c in run[-1].cells] == columns:
                 run.append(row)
             elif fits:

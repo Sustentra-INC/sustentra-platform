@@ -8,7 +8,8 @@ Stacked on #496. No route is new, no migration, no schema change, no new flag. *
 - **Year heading.** A heading row whose digit cells are only years (`Year | 2024 | 2025`) counts as a heading, so the table under it is another table. `Unit | L / Year | 2024 | 2025 / Tank capacity | 9000 | 9500 / Fuel | Quantity / Diesel | 100`: 100 L -> 100, no unit.
 - **Footer unit line.** A unit line below a table and directly above any row of text headings with a data row under it filling the same columns (`Unit | lb / Tank | Capacity / T-1 | 9000`) belongs to that table, not to the table above. `Fuel | Quantity / Diesel | 100 / (blank) / Unit | lb / Tank | Capacity / T-1 | 9000`: 100 lb -> 100, no unit.
 - **Unchanged.** `Unit | L / Tank | Capacity / T-1 | 9000 / ...` (one data row) stays refused. A unit line directly above its table, label-and-value blocks (`Customer | Example Corp`, `Account | ...`, `City | ...`) and a unit line below a table's own rows still apply, flagged `unit_from_document_line`.
-- **Known limit.** A headingless table sitting between a record's table and a unit line *below* both is not detected (only the cases above are).
+- **Only for a unit line above the table.** The headingless check looks at the rows between the unit line and the table's header, so it runs only when the unit line is above the table; below a table, the rows in between are that table's own records and are never counted as another table. A row must start with one token (an id, date, month or quarter: `T-1`, `2025-01-31`, `Jan`) and hold a figure in the table's quantity column, so label lines like `PO 4471 | 2025` are not a table.
+- **Known pre-existing behaviour, not changed here.** For `Fuel | Quantity / Diesel | 100 / (blank) / T-1 | 9000 / T-2 | 9500 / Unit | lb`, the unit is no longer given to Diesel, but `T-1 | 9000` and `T-2 | 9500` are still read as extra records of the diesel table (the table reader does not stop at a blank row), as on staging. They are flagged only for the unit.
 
 ## C4: estimated and planned quantity headers on tables of three or more columns (5 Dec 2026)
 
@@ -16,7 +17,8 @@ No route is new, no migration, no schema change. **Additive: `estimated_quantity
 
 - **Estimated.** `Site | Fuel | Estimated gallons | Period` (also `Gallons (estimated)`, `Est. gallons`) read 100 gal with no flag; now 100 gal with `estimated_quantity` on the `activity_quantity` (same flag, same meaning as for a two-column table).
 - **Planned (new flag `planned_quantity`).** `Site | Fuel | Budgeted gallons` (also `ordered`, `planned`, `forecast`, `budget` in the quantity header) read 100 gal with no flag; now 100 gal with `planned_quantity` on the `activity_quantity`. Not informational, so bulk accept skips it. The number and unit are unchanged: nothing is refused. When a table has a used column beside the budget one (`Gallons used | Budgeted gallons`) the used column is read, with no flag.
-- **Frontend: suggested label for `planned_quantity`:** "Planned or budgeted figure: confirm this is actual use". `estimated_quantity` keeps its label.
+- **Frontend: suggested labels.** `planned_quantity`: "Planned or budgeted figure: confirm this is actual use". `estimated_quantity`: "Estimated figure: confirm this is actual use". The frontend has no label for either yet (it shows "flagged by the reading"), so both need one.
+- **Which readers.** The flags also appear on the mobile, electricity and thermal readers (they share the table reader), on `activity_quantity` only. Not on refrigerant, which reads tables its own way and keeps its own `approximate` flag.
 - Two-column tables are unchanged: an estimated header is read and flagged, a budget/ordered/planned/forecast header is not read.
 - **Before -> after** (invented): `Site | Fuel | Estimated gallons` / `North | Diesel | 100`: 100 gal, no flag -> 100 gal, `estimated_quantity`. `Site | Fuel | Budgeted gallons`: 100 gal, no flag -> 100 gal, `planned_quantity`. No total moves.
 

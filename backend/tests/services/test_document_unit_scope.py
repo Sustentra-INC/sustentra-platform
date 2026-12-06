@@ -648,3 +648,45 @@ def test_a_unit_line_below_a_table_still_applies_to_its_own_rows(targets: list[d
     # the rows between the record and the unit line are the table's own, never "another table"
     found = _read([["Fuel", "Quantity"], ["Diesel", 10], ["Kerosene", 20], ["Propane", 30], ["Unit", "gal"]], targets)
     assert [f[:2] for f in found] == [(10, "gal"), (20, "gal"), (30, "gal")]
+@pytest.mark.parametrize("header", ["Unplanned generator use (gal)", "Unbudgeted gallons", "Gallons reordered"])
+def test_actual_use_headers_that_contain_a_planned_word_are_not_flagged(targets: list[dict], header: str) -> None:
+    found = _read([["Site", "Fuel", header], ["North", "Diesel", 100]], targets)
+    assert found[0][:2] == (100, "gal") and "planned_quantity" not in found[0][2]
+
+
+# --- review fixes: a unit line below a table never counts the table's own rows; label lines are no table ---------------
+
+def _csv_read(rows: list[list[Any]], targets: list[dict], tmp_path: Any) -> Any:
+    import csv
+
+    from backend.app.adapters.parsers.csv_parser import CsvParser
+
+    with (tmp_path / "t.csv").open("w", newline="") as handle:
+        csv.writer(handle).writerows(rows)
+    return _read_book(CsvParser().parse(tmp_path / "t.csv", "DOC-1", "R"), targets)
+
+
+_OWN_ROWS = [
+    # a usage history with a footer unit line: every row keeps the unit (812/700/650 therms)
+    [["Read Date", "Days", "Usage"], ["2025-01-31", 31, 812], ["2025-02-28", 28, 700], ["2025-03-31", 31, 650],
+     ["Units", "therms"]],
+    [["Natural gas usage"], ["Meter", "Usage"], ["M-1", 10], ["M-2", 20], ["M-3", 30], ["Units", "therms"]],
+    [["Site", "Fuel", "Quantity"], ["S-1", "Diesel", 10], ["S-2", "Diesel", 20], ["S-3", "Diesel", 30], ["Unit", "gal"]],
+    [["Date", "Fuel", "Quantity"], ["2025-01-05", "Diesel", 10], ["2025-02-05", "Diesel", 20],
+     ["2025-03-05", "Diesel", 30], ["Unit", "gal"]],
+    [["Month", "Fuel", "Quantity"], ["Jan", "Diesel", 10], ["Feb", "Diesel", 20], ["Mar", "Diesel", 30], ["Unit", "gal"]],
+]
+
+
+@pytest.mark.parametrize("rows", _OWN_ROWS)
+def test_a_unit_line_below_a_table_keeps_its_unit_on_every_row_of_that_table(
+        targets: list[dict], rows: list[list[Any]], tmp_path: Any) -> None:
+    for found in (_read(rows, targets), _csv_read(rows, targets, tmp_path)):
+        assert len(found) == 3
+        assert all(f[1] is not None and "unit_missing" not in f[2] for f in found)  # none loses its unit
+        assert all("unit_from_document_line" in f[2] or "unit_from_sheet_note" in f[2] for f in found)
+
+
+def test_label_lines_with_digits_are_not_a_headingless_table(targets: list[dict]) -> None:
+    found = _read([["Unit", "gal"], ["PO 4471", 2025], ["PO 4472", 2025]] + _DIESEL, targets)
+    assert found[0][:2] == (100, "gal") and "unit_from_document_line" in found[0][2]
