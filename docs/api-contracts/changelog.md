@@ -1,5 +1,13 @@
 # Changelog
 
+## Value review and re-read are refused on an archived engagement (F1, 5 Dec 2026)
+
+No route is new, no migration, no new field. **Additive refusal: three existing writes now answer `409 {"detail": "Engagement is archived."}`** (the sentence the upload and Evidence routes already use) when the document's engagement is archived: `PUT /evidence/{evidence_id}/fields/{field_name}/review` (every decision: accepted, edited, rejected, more evidence), `POST /documents/{document_id}/processing-runs` and `POST /documents/{document_id}/pipeline/process`. Another org's document is still 404; an active engagement, a document with no engagement, and every read are unchanged.
+
+- Not covered (waits on the sign-off access ruling): engagement member changes and client-portal uploads.
+- **Frontend.** Disable Accept, Edit, Reject and Read again when the engagement `status` is `archived`; handle the 409 with the existing archived message.
+- **Before -> after.** The three writes above on an archived engagement: 200/202 -> 409. No total moves; it stops values changing on a closed engagement.
+
 ## Document-unit and sheet-note scope, tightened: unit lines below a table, another table between, hidden rows (4 Dec 2026)
 
 No route is new, no migration. **Additive: one optional parser-output key, `hidden_rows`. No value or unit of the repository corpus moves** (`parser_reliability_test_set` and `s1-test-suite`, every extractor, read before and after: identical). The only readings that change were wrong, and now read the number as printed with no unit (`unit_missing`); a missing unit is always acceptable, a wrong one is not.

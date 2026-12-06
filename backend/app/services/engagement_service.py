@@ -72,6 +72,16 @@ async def get_engagement(db: AsyncSession, engagement_id: str) -> dict[str, Any]
     return _row(row) if row else None
 
 
+async def is_archived(db: AsyncSession, engagement_id: str | None) -> bool:
+    """True when the engagement exists and is archived. A missing or unreadable id is not archived: the routes
+    that call this have their own existence checks."""
+
+    if not engagement_id:
+        return False
+    row = await get_engagement(db, str(engagement_id))
+    return row is not None and row["status"] == "archived"
+
+
 async def lock_engagement(db: AsyncSession, engagement_id: str) -> dict[str, Any] | None:
     """The engagement, read again after taking its row lock (held until the transaction ends).
     Everything that changes the engagement's lines or its documents' placements takes this lock
