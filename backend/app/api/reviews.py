@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.app.api.documents import current_pipeline_service, current_upload_service
+from backend.app.api.documents import current_pipeline_service, current_upload_service, refuse_archived_document
 from backend.app.api.s1_access import (
     can_see,
     org_of,
@@ -168,6 +168,7 @@ def review_field(
     )
     if document is None:
         raise HTTPException(status_code=404, detail="Document not found.")
+    refuse_archived_document(db, document)
     reviewer_id = user.email
     _refuse_if_locked(db, document, payload.decision, user)
 

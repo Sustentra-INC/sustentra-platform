@@ -59,6 +59,13 @@ No route is new, no migration, no field changes. **Behaviour only: Sustentra's A
 - **No accepted value moves.** AI suggestions are never accepted by themselves. A suggestion that quoted a hidden sheet is no longer made; the visible sheets are read as before.
 - **Re-reads.** Routing, facility and values reads are keyed by a digest of the lines the AI is shown, so a workbook with a hidden sheet is read again once and every other file keeps its saved read. Saved methodology prefills are keyed by file hashes and a prompt version, so `PREFILL_PROMPT_VERSION` is now 3: every saved prefill is read again once.
 - **Before -> after.** Workbook with `Diesel | 100` visible and `Diesel | 9999` on a hidden sheet: the AI was shown both; now only 100. No total moves.
+## Value review and re-read are refused on an archived engagement (F1, 5 Dec 2026)
+
+No route is new, no migration, no new field. **Additive refusal: three existing writes now answer `409 {"detail": "Engagement is archived."}`** (the sentence the upload and Evidence routes already use) when the document's engagement is archived: `PUT /evidence/{evidence_id}/fields/{field_name}/review` (every decision: accepted, edited, rejected, more evidence), `POST /documents/{document_id}/processing-runs` and `POST /documents/{document_id}/pipeline/process`. Another org's document is still 404; an active engagement, a document with no engagement, and every read are unchanged.
+
+- Not covered (waits on the sign-off access ruling): engagement member changes and client-portal uploads.
+- **Frontend.** Disable Accept, Edit, Reject and Read again when the engagement `status` is `archived`; handle the 409 with the existing archived message.
+- **Before -> after.** The three writes above on an archived engagement: 200/202 -> 409. No total moves; it stops values changing on a closed engagement.
 
 ## Document-unit and sheet-note scope, tightened: unit lines below a table, another table between, hidden rows (4 Dec 2026)
 
