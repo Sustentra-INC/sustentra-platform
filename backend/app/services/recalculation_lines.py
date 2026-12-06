@@ -337,6 +337,14 @@ class _Builder:
         forced = self._forced_records.get(key) if key is not None else None
         return {**(records or {}), **forced} if forced else records
 
+    def line_hhv(self, bucket: _Bucket, sub: tuple[str, ...], source: str) -> float | None:
+        """The heat content the line's factor matching uses for its run ``sub``: a reviewer's, else the bills' (C6)."""
+
+        key = bucket.line.key if bucket.line is not None else None
+        theirs = method_source.company_method({"key": key})
+        return stationary.matching_hhv(self.heat_records(bucket), source, sub[0], sub[1],
+                                       [c for c in bucket.contribs if c.sub == sub], theirs)
+
     def line_source(self, bucket: _Bucket) -> str:
         """The emission factor source a stationary line is calculated on (BE-11e): the one a reviewer moved it to
         (``ef_source`` decision on the line, or the pick a decision POST is checking), else the scope's."""
@@ -375,7 +383,7 @@ class _Builder:
             item = calc.StationaryFuel(fuel, calc.Measure(quantity, base))
             if source != DEFAULT_SOURCE_ID:  # the GWP stays the engagement's (``self.ref``); the factors are the source's
                 item.source, item.source_id = emission_factor_source(source), source
-                hhv = ef_source.hhv_available(self.heat_records(bucket), base)
+                hhv = self.line_hhv(bucket, sub, source)
                 if ef_source.availability(source, fuel, base, hhv=hhv).basis == "per_energy_eq2":
                     # no per-unit factor in the source: Eq. 2 on the line's heat content, with the per-MMBtu factors
                     item.heat_content = calc.Measure(float(hhv or 0), f"MMBtu per {base}")
@@ -458,7 +466,7 @@ class _Builder:
             except (calc.CalculationError, EmissionFactorNotFoundError, fuel_units.UnitError, KeyError):
                 flags.add("calculation_failed")  # the line stays, with what could be calculated
                 if family == "stationary" and source != DEFAULT_SOURCE_ID:
-                    hhv = ef_source.hhv_available(self.heat_records(bucket), sub[1])
+                    hhv = self.line_hhv(bucket, sub, source)
                     found = ef_source.availability(source, sub[0], sub[1], hhv=hhv)
                     if not found.available:  # never another source's factor in its place: the reviewer picks
                         issue = ef_source.issue(source, sub[0], sub[1], str(found.why), str(found.missing), hhv)
@@ -709,10 +717,15 @@ class _Builder:
             shown = (out or {}).get("ef_source") or {}
             context["ef_source"] = {"default": self.inputs.ef_source, "effective": shown.get("id", self.inputs.ef_source),
                                     "unit": run[1], "flag": shown.get("flag"),
-                                    "hhv": ef_source.hhv_available(self.heat_records(bucket), run[1]), **({"issue": shown["issue"]} if shown.get("issue") else {})}
+                                    "hhv": self.line_hhv(bucket, run, str(shown.get("id", self.inputs.ef_source))),
+                                    **({"issue": shown["issue"]} if shown.get("issue") else {})}
             if primary is not None and not shown.get("issue"):  # BE-15f: the heat contents Eq. 2 can use for the line
+                unit = normalise_unit(primary.to_unit)
+                if context["ef_source"]["hhv"] is not None and ef_source.hhv_available(
+                        self.heat_records(bucket), run[1]) is None:
+                    unit = run[1]  # C6: a source with no per-unit factor, on the bills' heat content: Eq. 2 per the run's unit
                 context["hhv_offer"] = stationary.hhv_offer([c for c in bucket.contribs if c.sub == primary.sub],
-                                                            normalise_unit(primary.to_unit), context)
+                                                            unit, context)
         group = bucket.groups.get(primary.sub) if family == "mobile" and primary is not None else None
         if group is not None and group.on_road:  # what a decided fuel economy is decided for (its stale basis)
             context["vehicle_group"] = (f"Vehicle group: {group.vehicle_type}, {group.factor_fuel_type}, "

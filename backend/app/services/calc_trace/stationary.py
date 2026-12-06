@@ -549,6 +549,8 @@ def show_hhv(trace: LineTrace, context: dict[str, Any] | None, used: tuple[float
         return
     value, basis = used
     unit = str(item.recomputed.unit)
+    if (context or {}).get("ef_source", {}).get("hhv") is not None:
+        unit = offer.unit  # C6: Eq. 2 on a source's heat content is per the run's unit, which Step 1's total may not be in
     source = offer.source_of(basis)
     if basis == hhv_source.BILL:
         item.recomputed = Side(value, unit, "derived", source)
@@ -585,3 +587,40 @@ def hhv_offer(contribs: list[Any], to_unit: str, context: dict[str, Any]) -> hhv
     if default is not None and not (math.isfinite(default) and default > 0):
         default = None
     return hhv_source.build(contribs, to_unit, default, cite, str(context.get("fuel")))
+
+
+def bill_basis_chosen(records: Mapping[str, Mapping[str, Any]] | None, theirs: company.CompanyMethod) -> bool:
+    """True when the line is on the bills' heat content: a reviewer's accepted or edited ``hhv_source`` choice says
+    ``bill``; with none (or a rejected one), the company's method does."""
+
+    record = (records or {}).get(f"choice|{hhv_source.CHOICE_ID}|")
+    decision = record.get("decision") if isinstance(record, Mapping) else None
+    if isinstance(decision, Mapping) and decision.get("status") in ("accepted", "edited"):
+        return decision.get("value") == hhv_source.BILL
+    return theirs.basis() == hhv_source.BILL
+
+
+def matching_hhv(records: Mapping[str, Mapping[str, Any]] | None, source: str, fuel: str, unit: str,
+                 contribs: list[Any], theirs: company.CompanyMethod) -> float | None:
+    """THE one lookup of a stationary line's heat content (MMBtu per ``unit``) for factor matching (C6). A heat content
+    a reviewer entered for the line wins (``ef_source.hhv_available``). Where there is none, a line on the bills' heat
+    content (``bill_basis_chosen``) uses the quantity-weighted bill value of its Offer, but only when
+
+    * the line is on a source other than the default, which has no factor in ``unit`` without a heat content (a line
+      that has a factor without one is never touched: no number that computes today moves);
+    * every counted record of the line has an accepted, in-band heat content (``Offer.complete``); and
+    * the source then has a factor for the line (the shared plausibility check of every heat content that drives a
+      number).
+
+    Otherwise None: the line stays an open item, as before."""
+
+    found = sources.hhv_available(records, unit)
+    if found is not None or "hhv" in site_decided(records) or source == DEFAULT_SOURCE_ID:
+        return found
+    if sources.availability(source, fuel, unit).available or not bill_basis_chosen(records, theirs):
+        return None
+    offer = hhv_offer(contribs, unit, {"fuel": fuel, "ef_source": {"effective": source}})
+    if offer is None or not offer.complete:
+        return None
+    value = offer.bill_value()
+    return value if sources.availability(source, fuel, unit, hhv=value).available else None

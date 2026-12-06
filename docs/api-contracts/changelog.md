@@ -1,5 +1,19 @@
 # Changelog
 
+## An accepted bill heat content opens Subpart C matching (F2 / C6, 5 Dec 2026)
+
+No route is new, no migration, no new field. **Additive: lines that were open items start to calculate. No line that calculates today changes by a digit.** Checked on 1,512 invented scenarios (8 fuel and unit combinations, 7 bill heat content cases, 3 scope sources, 8 reviewer decision sets, the company's method on the bills): 1,452 identical (every response, traces included), 60 changed, and all 60 were open items before.
+
+- **The rule.** A stationary line on a source with no per-unit factor for its fuel in its unit (40 CFR 98 Subpart C is per-MMBtu only) asked for a heat content (`needs_input` `ef_source_choice`, reason `no_factor_in_source`). The line's heat content for matching is now: (1) the one a reviewer entered for the line, which still wins; else (2) the bills', when the line is on the bills (the reviewer's `hhv_source` = `bill`, or the company's method) and every counted record on the line has an accepted heat content inside the plausible band: the quantity-weighted value Σ(q x HHV) / Σq, the same figure the trace already builds for Eq. 2. One record without an accepted one (or one refused, or not accepted yet) keeps the line open, as before. A line the source can calculate without a heat content is never touched.
+- **What the trace shows.** The line calculates on Eq. 2 for all three gases; `inputs.hhv.recomputed` carries the weighted value (`MMBtu/<run unit>`, `source.kind` `derived` listing the bills); `choices[]` has `hhv_source` = `bill`, `chosen_by` `reviewer` (or `company`); the reviewer's pick is listed under `decisions.applied`.
+- **Frontend.** Nothing to change. An open item for a Subpart C line now clears when the bills' heat contents are accepted and the line is put on the bills; the `ef_source_choice` item still asks otherwise.
+- **Before -> after** (invented bills; Subpart C; line on the bills; hand-worked in `test_stationary_bill_hhv_matching.py`):
+  - Natural gas, 10,000 ccf at 1.03 therm/ccf and 30,000 ccf at 1.05 therm/ccf: open item -> HHV 0.1045 MMBtu/ccf, 4,180 MMBtu, CO2 221.7908 t, CH4 0.00418 t, N2O 0.000418 t, CO2e 222.01861 t.
+  - Natural gas 4,000 ccf at 1.03 therm/ccf (two bills): open item -> 412 MMBtu, CO2 21.86072 t, CO2e 21.883174 t. Two bills 1.03 and 1.0506: 22.2114216 t.
+  - Distillate fuel oil No. 2, 4,000 gal at 0.138 MMBtu/gal: open item -> 552 MMBtu, CO2 40.82592 t, CH4 0.001656 t, N2O 0.0003312 t, CO2e 40.960056 t.
+  - Petroleum coke, 4,000 short tons at 28 MMBtu/short ton: open item -> 112,000 MMBtu, CO2 11,469.92 t, CO2e 11,497.136 t. Bituminous coal, 4,000 short tons at 24.93: CO2e 9,374.87664 t.
+  - One bill with no accepted heat content, a heat content outside the band, an unaccepted one, or the line not on the bills: unchanged (open item).
+
 ## Document-unit and sheet-note scope, tightened: unit lines below a table, another table between, hidden rows (4 Dec 2026)
 
 No route is new, no migration. **Additive: one optional parser-output key, `hidden_rows`. No value or unit of the repository corpus moves** (`parser_reliability_test_set` and `s1-test-suite`, every extractor, read before and after: identical). The only readings that change were wrong, and now read the number as printed with no unit (`unit_missing`); a missing unit is always acceptable, a wrong one is not.

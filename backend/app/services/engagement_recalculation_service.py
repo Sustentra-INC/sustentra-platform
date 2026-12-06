@@ -52,6 +52,8 @@ from backend.app.services import (
 from backend.app.services.document_reads import DocumentReads, gc_paused
 from backend.app.services.halt_text import document_halt
 from backend.app.services import reported_totals
+from backend.app.services.calc_trace import company_method as method_source
+from backend.app.services.calc_trace import stationary as stationary_trace
 from backend.app.services.calc_trace import steam as steam_trace
 from backend.app.services import ef_source
 from backend.app.services.methodology_gwp import GwpChoice, default_choice
@@ -1526,6 +1528,9 @@ class EngagementRecalculationService:
                     awaiting: list[dict[str, Any]]) -> calc.CategoryResult | None:
         source_of = getattr(self, "_ef_source_of", None) or (lambda _record: inputs.ef_source)
         totals: dict[tuple[str, str, str, float | None], dict[str, Any]] = {}
+        # each reviewed record's part first, then the heat content of each line (C6: a line's accepted bill heat contents
+        # need all the line's records), then the groups, in the order the records came
+        pending: list[tuple[ReviewedRecord, str, str, str, float, str, tuple[float, str | None], list[str], Contribution]] = []
         for record in (r for r in records if r.canonical_type_id == STATIONARY):
             if not self._require_reviewed(record, ("fuel_type", "activity_quantity"), awaiting):
                 continue
@@ -1546,22 +1551,32 @@ class EngagementRecalculationService:
                 needs_input.append({"kind": "quantity", "key": record.label, "document_id": record.document_id,
                                     "message": f"{record.label}: {unit} cannot be used without a heat content."})
                 continue
-            source = source_of(record)
+            contribution = Contribution(
+                "stationary", record, (fuel, base), _number(record.reviewed("activity_quantity")) or 0.0, quantity,
+                unit, prorate[0], record.dated("service_period_start"), record.dated("service_period_end"),
+                sorted(flags + ([prorate[1]] if prorate[1] else [])),
+                **period_facts(record.dated("service_period_start"), record.dated("service_period_end"), period,
+                               record.date_missing))
+            pending.append((record, fuel, base, source_of(record), quantity, unit, prorate, flags, contribution))
+        on_line: dict[tuple[str, str, str, str], list[Contribution]] = {}
+        for record, fuel, base, source, _q, _u, _p, _f, contribution in pending:
+            on_line.setdefault((str(self._line_of(record)), fuel, base, source), []).append(contribution)
+        line_hhv: dict[tuple[str, str, str, str], float | None] = {}
+        for record, fuel, base, source, quantity, unit, prorate, flags, contribution in pending:
             hhv = None  # a heat content decided for the line opens Eq. 2 where the source has no per-unit factor
             if source != DEFAULT_SOURCE_ID:
-                hhv = ef_source.hhv_available((getattr(self, "_line_decisions", {}) or {}).get(
-                    str(self._line_of(record))), base)
+                group = (str(self._line_of(record)), fuel, base, source)
+                if group not in line_hhv:
+                    line_hhv[group] = stationary_trace.matching_hhv(
+                        (getattr(self, "_line_decisions", {}) or {}).get(group[0]), source, fuel, base, on_line[group],
+                        method_source.company_method({"key": group[0]}))
+                hhv = line_hhv[group]
             entry = totals.setdefault((fuel, base, source, hhv), {"quantity": 0.0, "documents": [], "flags": set()})
             entry["quantity"] += fuel_units.convert_exact(quantity, unit, base)
             entry["documents"].append({"document_id": record.document_id, "record": record.label,
                                        "quantity": quantity, "unit": unit, "share_in_period": prorate[0]})
             entry["flags"].update(flags + ([prorate[1]] if prorate[1] else []))
-            entry.setdefault("ledger", []).append(Contribution(
-                "stationary", record, (fuel, base), _number(record.reviewed("activity_quantity")) or 0.0, quantity,
-                unit, prorate[0], record.dated("service_period_start"), record.dated("service_period_end"),
-                sorted(flags + ([prorate[1]] if prorate[1] else [])),
-                **period_facts(record.dated("service_period_start"), record.dated("service_period_end"), period,
-                                     record.date_missing)))
+            entry.setdefault("ledger", []).append(contribution)
         if not totals:
             return None
         usable: dict[tuple[str, str, str, float | None], dict[str, Any]] = {}
