@@ -6,6 +6,7 @@ from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
+import anyio.from_thread
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, Response
@@ -27,7 +28,7 @@ from backend.app.core.db import get_db_session
 from backend.app.core.security import upload_too_large_detail
 from backend.app.repositories.document_chunk_repository import DocumentChunkRepository
 from backend.app.repositories.processing_run_repository import ProcessingRunRepository
-from backend.app.services import document_audit
+from backend.app.services import document_audit, engagement_service
 from backend.app.services.document_content_service import (
     FocusError,
     UnreadableContent,
@@ -678,6 +679,15 @@ def processable_document(document_id: str, user: CurrentUser) -> dict:
     return document
 
 
+def refuse_archived_document(db: AsyncSession, document: dict) -> None:
+    """A document of an archived engagement is not changed or re-read: 409 ``Engagement is archived.``, the answer
+    the other engagement writes give. Called from a worker thread (a sync route). A document with no engagement
+    is not checked."""
+
+    if anyio.from_thread.run(engagement_service.is_archived, db, document.get("engagement_id")):
+        raise HTTPException(status_code=409, detail="Engagement is archived.")
+
+
 def outcome_response(outcome: Outcome) -> dict:
     """What POST .../pipeline/process has always answered for a read: the pipeline's result,
     or 400 (refused input), 404 (document gone), 422 (a halt) and 500 (anything else)."""
@@ -701,12 +711,14 @@ def process_uploaded_document(
     payload: ProcessUploadedDocumentRequest,
     request: Request,
     user: CurrentUser = Depends(s1_writer),
+    db: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> dict:
     """Read the document now and answer with the pipeline's result. Kept for local tools and
     tests (POST .../processing-runs is the run-based call); it reads through the same
     executor, always inline, and the read is recorded as a processing run."""
 
     document = processable_document(document_id, user)
+    refuse_archived_document(db, document)
     service = processing_service()
     params = RunParams(
         canonical_type_id_override=payload.canonical_type_id_override,
