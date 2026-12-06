@@ -705,3 +705,100 @@ def test_record_fill_never_shows_a_hidden_sheet() -> None:
     claude = FakeClaude([])
     run(claude, parser_output, items)
     assert claude.calls and all("9999" not in c["content"] for c in claude.calls)
+
+
+# --- review fixes (DB-7) -----------------------------------------------------------------------------------------------
+
+def _csv_log(n: int) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """A one-page file (all lines on page 1) whose record 1 cites line 1 and line ``n``; record 2 is on page 2."""
+
+    lines = [(1, f"2025-01-01,GEN-{k},Diesel,{k}.5,row {k}") for k in range(1, n + 1)]
+    lines += [(2, "Other record 1"), (2, "Other record 2")]
+    parser_output = parsed(lines)
+    b = [x["block_id"] for x in parser_output["text_blocks"]]
+    items = [item("supplier_name", 1, "X", b[0]), item("service_period_start", 1, "2025-01-01", b[n - 1]),
+             item("account_number", 1), item("supplier_name", 2, "Y", b[n]),
+             item("service_period_start", 2, "2025-02-01", b[n + 1]), item("account_number", 2, "9", b[n])]
+    return parser_output, items
+
+
+def test_a_record_that_cites_line_1_and_line_3000_of_a_one_page_file_stays_a_few_calls() -> None:
+    parser_output, items = _csv_log(3000)
+    claude = FakeClaude([])
+    run(claude, parser_output, items, targets=BILL_TARGETS)
+    shown = sum(len([x for x in c["content"].splitlines() if re.match(r"L\d+:", x)]) for c in claude.calls)
+    assert len(claude.calls) <= 8 and shown <= arf.BETWEEN_CAP + 2 + 6 * arf.WINDOW_OVERLAP  # not 86 calls
+
+
+def test_lines_between_never_include_a_row_the_extractor_gave_another_record() -> None:
+    parser_output, items = _csv_log(100)
+    b = [x["block_id"] for x in parser_output["text_blocks"]]
+    items.append(item("account_number", 3, "5", b[49]))  # line 50 is record 3's
+    items.append(item("supplier_name", 3, "Z", b[49]))
+    claude = FakeClaude([])
+    run(claude, parser_output, items, targets=BILL_TARGETS)
+    assert claude.calls and all("L50: " not in c["content"].split("Record R1")[1] for c in claude.calls
+                                if "Record R1" in c["content"])
+
+
+def test_a_later_window_says_its_first_five_lines_repeat_the_one_before() -> None:
+    parser_output, items = _bill(95, {})
+    claude = FakeClaude([], [], [])
+    run(claude, parser_output, items, targets=BILL_TARGETS)
+    assert "first 5 lines repeat the end of the part before" in claude.calls[1]["content"]
+    assert "repeat" not in claude.calls[0]["content"].split("Fields to read")[0].split("Record R1")[1]
+    assert "L36: " in claude.calls[1]["content"] and "L35: " not in claude.calls[1]["content"].split("L36: ")[0][-30:]
+
+
+def test_a_new_ai_only_candidate_carries_the_record_suffix_of_its_siblings() -> None:
+    parser_output, items = fuel_log(3, empty_quantity=())
+    row = alias_of(parser_output, 3)
+    outcome, _ = _gap_run(FakeClaude([reading("R2", "vehicle_type", "tank 2", "102.5 | tank 2", row)]),
+                          parser_output, items, [VEHICLE])
+    (added,) = [i for i in outcome.result["items"] if i["field_name"] == "vehicle_type"]
+    assert added["display_label"] == "Vehicle type (row 2)"
+
+
+def test_the_skip_warning_counts_only_records_skipped_for_value_fields() -> None:
+    parser_output, items = fuel_log(3, empty_quantity=())
+    items[:] = [i for i in items if i["field_name"] != "account_number"]  # nothing empty: only the AI-only field is asked
+    claude = FakeClaude([])
+    outcome, _ = _gap_run(claude, parser_output, items, [VEHICLE])
+    assert not any("records not asked" in w for w in outcome.warnings)
+
+
+class _ByContent(FakeClaude):
+    """Answers every record named in a call with its own row's quantity, whichever call it is."""
+
+    def __init__(self, parser_output: dict[str, Any], **kw: Any) -> None:
+        super().__init__([], **kw)
+        self.parser_output = parser_output
+
+    def structured(self, *, system: str, content: Any, output_type: Any, max_tokens: int) -> Any:
+        records = [int(m) for m in re.findall(r"^Record R(\d+)", content, re.M)]
+        self.answers = [[quantity_reading(self.parser_output, r) for r in records]]
+        return super().structured(system=system, content=content, output_type=output_type, max_tokens=max_tokens)
+
+
+def test_a_claim_lost_mid_call_keeps_nothing_of_that_call_and_the_next_pass_reads_it_again() -> None:
+    from datetime import UTC, datetime, timedelta
+
+    parser_output, items, _ = _sixty()
+    single = _passes(None, _ByContent(parser_output), parser_output, items, calls_per_pass=None, ledger=FakeLedger())
+    now = {"v": datetime(2026, 12, 5, 9, 0, tzinfo=UTC)}
+    store = InMemoryAiReadRepository(clock=lambda: now["v"])
+
+    def steal(index: int) -> None:
+        if index == 1:  # during call 2 the lease runs out and another worker takes the part
+            now["v"] += timedelta(seconds=arp.CLAIM_TTL_SECONDS + 1)
+            assert store.claim_part(store.get("RUN-1", arp.EXTRACTION), 2, "pass:thief", 1)
+
+    claude = _ByContent(parser_output, on_call=steal)
+    first = _passes(store, claude, parser_output, items, calls_per_pass=None, ledger=FakeLedger())
+    assert first.reading and first.suggested == 20 and len(claude.calls) == 2  # call 2's values were not merged
+    assert store.get("RUN-1", arp.EXTRACTION).parts_done == 1
+    now["v"] += timedelta(seconds=arp.CLAIM_TTL_SECONDS + 5)  # the thief's own lease runs out too
+    claude.on_call = None
+    last = _passes(store, claude, parser_output, items, calls_per_pass=None, ledger=FakeLedger())
+    assert not last.reading and last.suggested == 60 and len(claude.calls) == 4  # call 2 was read again, once
+    assert last.result == single.result
