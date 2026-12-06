@@ -68,7 +68,7 @@ LEGACY_EXCEL_EXTENSIONS = {".xls"}  # Excel 97-2003 (BIFF)
 PDF_EXTENSIONS = {".pdf"}
 DOCX_EXTENSIONS = {".docx"}
 DOC_EXTENSIONS = {".doc"}  # Word 97-2003 (OLE); a .docx saved under this name is read by its bytes
-EMAIL_EXTENSIONS = {".eml"}  # the message text; attachments are listed, not read
+EMAIL_EXTENSIONS = {".eml", ".msg"}  # the message text (.msg: Outlook); attachments are listed, not read
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".gif", ".bmp", ".webp"}
 
 MIME_TYPE_ROUTES = {
@@ -81,6 +81,7 @@ MIME_TYPE_ROUTES = {
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
     "application/msword": "doc",
     "message/rfc822": "email",
+    "application/vnd.ms-outlook": "email",
 }
 
 

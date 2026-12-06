@@ -156,15 +156,15 @@ def _uploader(user: CurrentUser) -> str:
 # (frontend/features/s1/tests/uploadTypes.test.ts reads these lists and the parser's).
 UPLOAD_IMAGE_EXTENSIONS = frozenset({".png", ".jpg", ".jpeg", ".tif", ".tiff"})
 UPLOAD_IMAGE_TYPES = frozenset({"image/png", "image/jpeg", "image/tiff"})
-# Outlook messages are not read yet. The extension decides, whatever the media type: a
-# browser may call a .msg message/rfc822, which would otherwise go to the .eml reader.
-NOT_YET_READ_EXTENSIONS = frozenset({".msg"})
+# Extensions refused whatever the media type says (the extension decides first). None now: Outlook messages
+# (.msg) are read like .eml. frontend/features/s1/tests/uploadTypes.test.ts reads this set.
+NOT_YET_READ_EXTENSIONS: frozenset[str] = frozenset({})
 
 
 def unreadable_upload_detail(file_name: str) -> str:
     return (
         f"{file_name} can't be read here. Upload a PDF, Word (.doc or .docx), Excel (.xls or .xlsx), CSV or text file, "
-        "an email (.eml), or a scan or photo (PNG, JPG or TIFF)."
+        "an email (.eml or .msg), or a scan or photo (PNG, JPG or TIFF)."
     )
 
 

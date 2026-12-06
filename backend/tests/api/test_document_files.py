@@ -719,3 +719,23 @@ def test_a_doc_uploads_is_read_as_lines_and_an_encrypted_one_halts(env: dict) ->
     assert (processed.status_code, processed.json()["detail"]) == (422, PASSWORD_PROTECTED)
     content = env["client"].get(url(locked, "content"))
     assert (content.status_code, content.json()["detail"]) == (422, PASSWORD_PROTECTED)
+
+
+def test_a_msg_uploads_reads_as_lines_and_an_encrypted_one_halts(env: dict) -> None:
+    from backend.app.adapters.parsers.email_reader import ENCRYPTED_EMAIL
+    from backend.tests.adapters.parsers._msg_builder import OID_ENVELOPED_DATA, Attachment, Message, cms, msg_bytes
+
+    plain = msg_bytes(Message(subject="Your February bill", sender_smtp="billing@acme.example",
+                              body="Total Usage: 120 therms", attachments=[Attachment("bill.pdf", b"%PDF-1.4")]))
+    doc = env["upload"]("Fwd February bill.msg", plain, "application/vnd.ms-outlook")
+    body = env["client"].get(url(doc, "content")).json()
+    assert body == {"kind": "lines", "lines": ["From: billing@acme.example", "Subject: Your February bill",
+                                               "Total Usage: 120 therms", "Attachments: bill.pdf"],
+                    "truncated": False}
+
+    locked = msg_bytes(Message(subject="Secret", body="x", message_class="IPM.Note.SMIME",
+                               attachments=[Attachment("smime.p7m", cms(OID_ENVELOPED_DATA))]))
+    doc = env["upload"]("locked.msg", locked, "message/rfc822")
+    env["act_as"]("org_member", ORG_A)
+    response = env["client"].post(url(doc, "pipeline/process"), json={})
+    assert (response.status_code, response.json()["detail"]) == (422, ENCRYPTED_EMAIL)
