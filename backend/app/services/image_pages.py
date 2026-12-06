@@ -190,6 +190,39 @@ def count_tiff_frames(data: bytes, limit: int = MAX_FRAMES) -> int:
     return max(1, frames)
 
 
+def _tiff_orientation_at(data: bytes, frame: int) -> tuple[str, int, int] | None:
+    """(byte order, offset of the tag's value, its value) for the Orientation tag of the TIFF frame number ``frame``
+    (0-based), read from the directory itself; None when the frame has no usable Orientation tag."""
+
+    if data[:2] not in (b"II", b"MM") or len(data) < 16:
+        return None
+    order = "<" if data[:2] == b"II" else ">"
+    big = struct.unpack_from(order + "H", data, 2)[0] == 43
+    count_format, entry_size, count_size, next_format, next_size, value_at = (
+        ("Q", 20, 8, "Q", 8, 12) if big else ("H", 12, 2, "I", 4, 8))
+    offset = struct.unpack_from(order + ("Q" if big else "I"), data, 8 if big else 4)[0]
+    seen: set[int] = set()
+    for index in range(frame + 1):
+        if not offset or offset in seen or offset + count_size > len(data):
+            return None
+        seen.add(offset)
+        entries = struct.unpack_from(order + count_format, data, offset)[0]
+        first = offset + count_size
+        link = first + entries * entry_size
+        if link + next_size > len(data):
+            return None
+        if index == frame:
+            for entry in range(entries):
+                at = first + entry * entry_size
+                tag, kind, count = struct.unpack_from(order + "HHI", data, at) if not big else (
+                    *struct.unpack_from(order + "HH", data, at), struct.unpack_from(order + "Q", data, at + 4)[0])
+                if tag == 274 and kind == 3 and count == 1:
+                    return order, at + value_at, struct.unpack_from(order + "H", data, at + value_at)[0]
+            return None
+        offset = struct.unpack_from(order + next_format, data, link)[0]
+    return None
+
+
 def _register_heif() -> None:
     try:
         import pi_heif
@@ -255,7 +288,7 @@ class PreparedImage:
             if self.pages == 1 and self._fits(image):
                 return self.data
             with _decodes(_cost(image)):
-                return _as_jpeg(image, self.data)
+                return _as_jpeg(image, self.data, number)
         except (FrameUnreadable, ImageRefused):
             raise
         except Exception as exc:  # noqa: BLE001 - a damaged frame: this page only
@@ -399,21 +432,33 @@ def _rgb(image: Image.Image) -> Image.Image:
     return image.convert("RGB")
 
 
-def _small_upright(image: Image.Image, data: bytes, long_side: int) -> Image.Image:
+def _small_upright(image: Image.Image, data: bytes, number: int, long_side: int) -> Image.Image:
     """The page no larger than ``long_side``, upright, as 8-bit grey or RGB."""
 
     if image.format == "HEIF":
         return _heif_small(data, long_side)
-    # Pillow turns a TIFF upright itself when it loads it (its Orientation tag, the size already swapped in the
-    # header); a JPEG or PNG it leaves as stored. Turning a TIFF again would lay it on its side.
-    orientation = 1 if image.format == "TIFF" else _orientation(image)
-    return _rgb(_upright(_shrunk(image, long_side), orientation))
+    if image.format == "TIFF":
+        # Pillow turns a TIFF upright itself when it loads it, and a rotated decode costs about 4 bytes per pixel
+        # instead of 3 (575 MB against 330 MB for an A3 scan). So the Orientation tag is set to 1 in a copy of the
+        # bytes, the page is decoded and shrunk as stored, and the small page is turned here.
+        found = _tiff_orientation_at(data, number - 1)
+        if found is not None and found[2] in _TRANSPOSE:
+            order, at, orientation = found
+            plain = bytearray(data)
+            struct.pack_into(order + "H", plain, at, 1)
+            image.close()
+            image = _open(bytes(plain))
+            image.seek(number - 1)
+            del plain
+            return _rgb(_upright(_shrunk(image, long_side), orientation))
+        return _rgb(_shrunk(image, long_side))  # no tag we can read: Pillow's own handling stands
+    return _rgb(_upright(_shrunk(image, long_side), _orientation(image)))
 
 
-def _as_jpeg(image: Image.Image, data: bytes) -> bytes:
+def _as_jpeg(image: Image.Image, data: bytes, number: int) -> bytes:
     """The page upright, as a JPEG under ``MAX_SEND_BYTES`` and ``MAX_SIDE``, scaled down only as needed."""
 
-    full = _small_upright(image, data, REREAD_LONG_SIDE)
+    full = _small_upright(image, data, number, REREAD_LONG_SIDE)
     scale = min(1.0, MAX_SIDE / max(full.size))
     while True:
         width, height = max(1, round(full.width * scale)), max(1, round(full.height * scale))
@@ -440,7 +485,7 @@ def page_jpeg(data: bytes, number: int, *, long_side: int = PANE_LONG_SIDE) -> b
     image = prepared._frame(number)
     try:
         with _decodes(_cost(image)):
-            page = _small_upright(image, data, long_side)
+            page = _small_upright(image, data, number, long_side)
             buffer = io.BytesIO()
             page.save(buffer, "JPEG", quality=PANE_JPEG_QUALITY)
             return buffer.getvalue()

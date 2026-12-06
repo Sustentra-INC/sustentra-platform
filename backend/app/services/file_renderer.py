@@ -8,15 +8,11 @@ carrying the HTTP status and a reason key; each route words it its own way (docu
 
 from __future__ import annotations
 
-import hashlib
-import logging
-import os
-import tempfile
 from pathlib import Path
 
 from fastapi.responses import FileResponse, Response
 
-from backend.app.services import image_pages
+from backend.app.services import image_pages, page_cache
 from backend.app.services.document_file_types import served_type
 
 # Served-file headers (S1-BE-001). The API's own CSP/X-Frame-Options win over the proxy defaults
@@ -48,80 +44,19 @@ PAGE_IMAGE_UNRENDERABLE = "page_image_unrenderable"  # a TIFF frame or HEIC phot
 IMAGE_UNREADABLE = "image_unreadable"
 
 
-logger = logging.getLogger("sustentra.file_renderer")
-
-# A TIFF or HEIC page drawn for the source pane is kept on disk, by (file, page, size), so a page is decoded once
-# however many reviewers open it. The folder is private to the process owner and capped; the oldest pages go first.
-PAGE_CACHE_MAX_BYTES = 256 * 1024 * 1024
-
-
-TMPFS_CACHE_MAX_BYTES = 48 * 1024 * 1024  # /tmp is memory in the containers: a cache kept there counts against them
-DATA_VOLUME = Path("/app/data")  # the writable volume of the api and reader containers (deploy/docker-compose.prod.yml)
-
-
-def _page_cache_dir() -> Path:
-    """``PAGE_CACHE_DIR`` if set; else a folder on the data volume when there is one and it is writable; else under the
-    system temp folder (memory-backed in the containers, so ``_page_cache_cap`` keeps it small)."""
-
-    configured = os.environ.get("PAGE_CACHE_DIR")
-    if configured:
-        return Path(configured)
-    if DATA_VOLUME.is_dir() and os.access(DATA_VOLUME, os.W_OK):
-        return DATA_VOLUME / "page-cache"
-    return Path(tempfile.gettempdir()) / "sustentra-page-cache"
-
-
-def _page_cache_cap(folder: Path) -> int:
-    """The full cap for a folder on disk, a small one for a folder under the temp folder."""
-
-    try:
-        resolved = folder.resolve()
-        if resolved.is_relative_to(DATA_VOLUME.resolve()):
-            return PAGE_CACHE_MAX_BYTES
-        under_temp = resolved.is_relative_to(Path(tempfile.gettempdir()).resolve())
-    except OSError:
-        under_temp = False
-    explicit = bool(os.environ.get("PAGE_CACHE_DIR"))
-    return TMPFS_CACHE_MAX_BYTES if under_temp and not explicit else PAGE_CACHE_MAX_BYTES
-
-
 def _cached_page(path: Path, page: int) -> bytes:
-    """The page as a JPEG for the pane: from the cache when drawn before, else drawn (under the decode limit of
-    ``image_pages``) and kept. Never fails because of the cache itself."""
+    """The page as a JPEG for the pane: from the cache (``page_cache``, by the file's SHA-256) when drawn before, else
+    drawn under the decode limits of ``image_pages`` and kept."""
 
-    stat = path.stat()
-    key = hashlib.sha256(
-        f"{path.resolve()}|{stat.st_size}|{stat.st_mtime_ns}|{page}|{image_pages.PANE_LONG_SIDE}"
-        f"|{image_pages.PANE_JPEG_QUALITY}".encode()).hexdigest()
-    folder = _page_cache_dir()
-    cached = folder / f"{key}.jpg"
-    try:
-        if cached.is_file():
-            cached.touch()  # recently used
-            return cached.read_bytes()
-    except OSError:
-        pass
-    jpeg = image_pages.page_jpeg(path.read_bytes(), page)
-    try:
-        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-        temporary = folder / f".{key}.{os.getpid()}.tmp"
-        temporary.write_bytes(jpeg)
-        os.replace(temporary, cached)
-        _trim_page_cache(folder)
-    except OSError as exc:
-        logger.warning("page cache not written (%s)", type(exc).__name__)
+    data = path.read_bytes()
+    sha256 = page_cache.sha256_of(data)
+    settings = f"{image_pages.PANE_LONG_SIDE}|{image_pages.PANE_JPEG_QUALITY}"
+    cached = page_cache.get(sha256, page, settings)
+    if cached is not None:
+        return cached
+    jpeg = image_pages.page_jpeg(data, page)
+    page_cache.put(sha256, page, settings, jpeg)
     return jpeg
-
-
-def _trim_page_cache(folder: Path, limit: int | None = None) -> None:
-    limit = _page_cache_cap(folder) if limit is None else limit
-    files = [(f.stat().st_mtime, f.stat().st_size, f) for f in folder.glob("*.jpg")]
-    total = sum(size for _, size, _ in files)
-    for _, size, file in sorted(files):
-        if total <= limit:
-            break
-        file.unlink(missing_ok=True)
-        total -= size
 
 
 class RenderError(Exception):

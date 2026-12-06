@@ -17,7 +17,7 @@ import pytest
 from PIL import Image
 
 from backend.app.adapters.parsers.aws_textract_parser import AwsTextractParser
-from backend.app.services import file_renderer, image_pages
+from backend.app.services import file_renderer, image_pages, page_cache
 from backend.app.services.parser_service import OCR_MAX_PAGES, ParserService
 from backend.app.services.pdf_scan_pages import OCR_PAGE_LIMIT, SCAN_CAP_REACHED
 from backend.app.services.textract_calls import register_textract_gate, register_textract_hook
@@ -424,7 +424,7 @@ def test_a_rendered_page_is_kept_by_file_and_page_and_the_cache_has_a_size_cap(
     assert drawn == [2, 3, 2]
     files = sorted((tmp_path / "cache").glob("*.jpg"))
     assert len(files) == 3
-    file_renderer._trim_page_cache(tmp_path / "cache", limit=files[0].stat().st_size + 1)
+    page_cache.trim(tmp_path / "cache", limit=files[0].stat().st_size + 1)
     assert 1 <= len(list((tmp_path / "cache").glob("*.jpg"))) < 3  # the oldest went first
 
 
@@ -544,18 +544,51 @@ def test_a_jpeg_stored_sideways_is_still_turned_by_us(tmp_path: Path, stub: Stub
 
 def test_the_page_cache_lives_on_the_data_volume_and_is_small_under_tmp(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import tempfile
+
     monkeypatch.delenv("PAGE_CACHE_DIR", raising=False)
     volume = tmp_path / "data"
     volume.mkdir()
-    monkeypatch.setattr(file_renderer, "DATA_VOLUME", volume)
-    assert file_renderer._page_cache_dir() == volume / "page-cache"
-    assert file_renderer._page_cache_cap(volume / "page-cache") == file_renderer.PAGE_CACHE_MAX_BYTES
-    monkeypatch.setattr(file_renderer, "DATA_VOLUME", tmp_path / "missing")  # no volume: the system temp folder
-    import tempfile
-    assert file_renderer._page_cache_dir() == Path(tempfile.gettempdir()) / "sustentra-page-cache"
-    assert file_renderer._page_cache_cap(file_renderer._page_cache_dir()) == file_renderer.TMPFS_CACHE_MAX_BYTES
+    monkeypatch.setattr(page_cache, "DATA_VOLUME", volume)
+    assert page_cache.cache_dir() == volume / "page-cache"
+    assert page_cache.cache_cap(volume / "page-cache") == page_cache.PAGE_CACHE_MAX_BYTES
+    monkeypatch.setattr(page_cache, "DATA_VOLUME", tmp_path / "missing")  # no volume: the system temp folder
+    assert page_cache.cache_dir() == Path(tempfile.gettempdir()) / "sustentra-page-cache"
+    assert page_cache.cache_cap(page_cache.cache_dir()) == page_cache.TMPFS_CACHE_MAX_BYTES
+    # an operator's PAGE_CACHE_DIR is the full cap, even under the temp folder
     monkeypatch.setenv("PAGE_CACHE_DIR", str(tmp_path / "chosen"))
-    assert file_renderer._page_cache_dir() == tmp_path / "chosen"
+    assert page_cache.cache_dir() == tmp_path / "chosen"
+    assert page_cache.cache_cap(tmp_path / "chosen") == page_cache.PAGE_CACHE_MAX_BYTES
+
+
+def test_cached_pages_are_keyed_by_the_files_bytes_and_go_when_the_file_is_deleted(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import os
+
+    from backend.app.services.local_storage_service import LocalStorageService
+
+    cache = tmp_path / "cache"
+    monkeypatch.setenv("PAGE_CACHE_DIR", str(cache))
+    storage = LocalStorageService(tmp_path / "uploads")
+    data = _tiff([Image.new("RGB", (60, 40), (n, n, n)) for n in (100, 150)])
+    stored = storage.save_upload(engagement_id="ENG-1", evidence_id="EV-1", document_id="DOC-1", file_name="scan.tif", content=data)
+    path = storage.resolve_storage_uri(stored["storage_uri"])
+    drawn: list[int] = []
+    real = image_pages.page_jpeg
+    monkeypatch.setattr(image_pages, "page_jpeg", lambda d, n, **kw: drawn.append(n) or real(d, n, **kw))
+    file_renderer.page_image_response(path, "scan.tif", 1)
+    file_renderer.page_image_response(path, "scan.tif", 2)
+    os.utime(path, (1, 1))  # a new modified time does not matter: the bytes are the key
+    file_renderer.page_image_response(path, "scan.tif", 2)
+    assert drawn == [1, 2]
+    assert len(list(cache.glob("*.jpg"))) == 2
+    assert all(f.name.startswith(page_cache.sha256_of(data) + "-p") for f in cache.glob("*.jpg"))
+    other = _file(tmp_path, "other.tif", _tiff([Image.new("RGB", (60, 40), (9, 9, 9))] * 2))
+    file_renderer.page_image_response(other, "other.tif", 1)  # another file's page stays when this file goes
+    storage.delete_upload(stored["storage_uri"])
+    assert not path.exists()
+    assert [f.name.split("-p")[0] for f in cache.glob("*.jpg")] == [page_cache.sha256_of(other.read_bytes())]
+    assert page_cache.forget("0" * 64) == 0  # nothing cached: nothing deleted, no error
 
 
 def test_a_damaged_tiff_page_says_the_page_could_not_be_shown(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -568,3 +601,64 @@ def test_a_damaged_tiff_page_says_the_page_could_not_be_shown(tmp_path: Path, mo
         file_renderer.page_image_response(_file(tmp_path, "bad.tif", good), "bad.tif", 2)
     assert caught.value.reason == file_renderer.PAGE_IMAGE_UNRENDERABLE
     assert _RENDER_MESSAGES[caught.value.reason] == "This page could not be shown."
+
+
+@pytest.mark.parametrize("orientation", range(1, 9))
+def test_every_tiff_orientation_comes_out_upright_with_the_pixels_in_place(
+        tmp_path: Path, stub: Stub, orientation: int) -> None:
+    # A marked picture: the stored top-left corner is red, the stored top-right blue, the bottom-left green.
+    stored = Image.new("RGB", (400, 200), (250, 250, 250))
+    stored.paste((255, 0, 0), (0, 0, 60, 60))
+    stored.paste((0, 0, 255), (340, 0, 400, 60))
+    stored.paste((0, 160, 0), (0, 140, 60, 200))
+    buffer = io.BytesIO()
+    stored.save(buffer, "TIFF", tiffinfo={274: orientation})
+    expected = stored.transpose(image_pages._TRANSPOSE[orientation]) if orientation > 1 else stored
+    path = _file(tmp_path, "o.tif", buffer.getvalue())
+    _read(stub, path)
+    shown = Image.open(io.BytesIO(bytes(file_renderer.page_image_response(path, "o.tif", 1).body))).convert("RGB")
+    for sent in (Image.open(io.BytesIO(stub.documents[0])).convert("RGB"), shown):
+        assert sent.size == expected.size
+        for probe in ((15, 15), (sent.width - 16, 15), (15, sent.height - 16), (sent.width - 16, sent.height - 16)):
+            scale = expected.width / sent.width
+            want = expected.getpixel((round(probe[0] * scale), round(probe[1] * scale)))
+            got = sent.getpixel(probe)
+            assert all(abs(a - b) < 40 for a, b in zip(got, want)), (orientation, probe, got, want)
+
+
+def test_a_sideways_scan_is_read_in_the_same_bounded_memory_as_an_upright_one(tmp_path: Path) -> None:
+    """The same 36 MP 2-page scan stored upright and stored sideways (Orientation 6): a rotated decode costs about
+    4 bytes a pixel in Pillow, so the Orientation tag is cleared before the decode and the small page is turned."""
+
+    import os
+    import subprocess
+    import sys
+    import textwrap
+
+    page = Image.new("RGB", (6_000, 6_000), (252, 252, 250))
+    root = Path(__file__).resolve().parents[3]
+    growth: dict[str, float] = {}
+    for name, info in (("upright", {}), ("sideways", {274: 6})):
+        buffer = io.BytesIO()
+        page.save(buffer, "TIFF", save_all=True, append_images=[page], compression="tiff_lzw", tiffinfo=info)
+        path = _file(tmp_path, f"{name}.tif", buffer.getvalue())
+        code = textwrap.dedent(f"""
+            import resource, sys
+            from backend.app.services import image_pages
+            def peak():
+                value = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+                return value / 1e6 if sys.platform == "darwin" else value / 1e3
+            data = open({str(path)!r}, "rb").read()
+            base = peak()
+            prepared = image_pages.prepare(data)
+            for number in (1, 2):
+                image_pages.page_jpeg(data, number)
+                assert len(prepared.page(number)) < 9 * 1024 * 1024
+            print(peak() - base)
+        """)
+        done = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=180,
+                              env={**os.environ, "PYTHONPATH": os.pathsep.join([str(root), os.environ.get("PYTHONPATH", "")])})
+        assert done.returncode == 0, done.stderr[-500:]
+        growth[name] = float(done.stdout.strip().splitlines()[-1])
+    assert growth["upright"] < 260 and growth["sideways"] < 260, growth
+    assert growth["sideways"] < growth["upright"] * 1.35 + 20, growth

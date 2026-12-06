@@ -23,6 +23,7 @@ from sqlalchemy.engine import Engine
 
 from backend.app.core.db import get_sync_engine, tenant_transaction
 from backend.app.core.s1_scope import current_scope
+from backend.app.services import page_cache
 from backend.app.services.local_storage_service import LocalStorageService
 
 DEFAULT_CACHE_DIR = Path(tempfile.gettempdir()) / "sustentra-s1-files"
@@ -117,10 +118,16 @@ class PostgresFileStore:
 
         self._suffix_parts(storage_uri)
         with self._transaction() as connection:
+            row = connection.execute(
+                text("SELECT sha256 FROM s1_document_files WHERE storage_uri = :uri AND kind = 'request_reply'"),
+                {"uri": storage_uri},
+            ).first()
             connection.execute(
                 text("DELETE FROM s1_document_files WHERE storage_uri = :uri AND kind = 'request_reply'"),
                 {"uri": storage_uri},
             )
+        if row is not None and row[0]:
+            page_cache.forget(str(row[0]))  # the pages drawn from it for the source pane go with it
 
     def resolve_storage_uri(self, storage_uri: str) -> Path:
         """A local copy of the stored file; ValueError when this scope has no such file."""
