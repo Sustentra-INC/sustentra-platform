@@ -310,4 +310,5 @@ def test_the_filter_columns_match_migration_0013() -> None:
     spec.loader.exec_module(migration)
     expected = {table: columns for table, (columns, _indexes) in migration.TABLES.items()}
     expected["s1_documents"] = (*expected["s1_documents"], "batch_id")  # added by migration 0019
+    expected["s1_documents"] = (*expected["s1_documents"], "parent_document_id")  # added by migration 0056
     assert expected == COLUMNS
