@@ -645,13 +645,13 @@ def test_hidden_row_records_cost_no_extra_memory_and_stay_in_bounds(tmp_path: Pa
 
 
 def test_rows_hidden_by_default_are_hidden_unless_their_row_record_shows_them(tmp_path: Path) -> None:
-    rows = [["Unit", "gal"], [], ["Fuel", "Quantity"], ["Diesel", 100], ["Diesel", 50]]
-    path = _xls(tmp_path, {"S": rows, "Other": [["x", 1]]}, default_hidden=("S",), shown_rows={"S": [3, 4, 5]})
+    rows = [["Unit", "gal"], [], ["Fuel", "Quantity"], ["Diesel", 100]]
+    path = _xls(tmp_path, {"S": rows, "Other": [["x", 1]]}, default_hidden=("S",), shown_rows={"S": [3, 4]})
     output = XlsParser().parse(path, "DOC-1", "R")
-    assert output["hidden_rows"] == {"S": [[1, 2]]}  # rows 3-5 have a ROW record that shows them; "Other" hides none
-    alone = _xls(tmp_path, {"S": rows}, "alone.xls", default_hidden=("S",), shown_rows={"S": [3, 4, 5]})
+    assert output["hidden_rows"] == {"S": [[1, 2]]}  # rows 3-4 have a ROW record that shows them; "Other" hides none
+    alone = _xls(tmp_path, {"S": rows}, "alone.xls", default_hidden=("S",), shown_rows={"S": [3, 4]})
     assert _fuel_reading(alone) == (100, None)  # the hidden unit row is not used
-    shown = _xls(tmp_path, {"S": rows}, "shown.xls", shown_rows={"S": [1, 2, 3, 4, 5]})
+    shown = _xls(tmp_path, {"S": rows}, "shown.xls", shown_rows={"S": [1, 2, 3, 4]})
     assert "hidden_rows" not in XlsParser().parse(shown, "DOC-1", "R") and _fuel_reading(shown) == (100, "gal")
 
 
