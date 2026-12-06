@@ -57,3 +57,10 @@ def company_method(line: Mapping[str, Any]) -> CompanyMethod:
     """
 
     return UNKNOWN
+
+
+def company_method_of_line(key: str | None) -> CompanyMethod:
+    """The company's method for the line with this key. The category, the line and the trace all ask it this way, with
+    the same line object (its key), so they cannot disagree about a line's method (and so about "on the bills")."""
+
+    return company_method({"key": key})

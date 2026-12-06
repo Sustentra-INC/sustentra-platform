@@ -174,14 +174,20 @@ def source_choice(context: dict[str, Any], to_unit: str | None) -> Choice | None
     return Choice(sources.CHOICE_ID, "Emission factor source", options, chosen=str(info["default"]))
 
 
-def hhv_choice(offer: hhv_source.Offer, theirs: company.CompanyMethod | None) -> Choice:
+def hhv_choice(offer: hhv_source.Offer, theirs: company.CompanyMethod | None, blocked: bool = False) -> Choice:
     """Where Eq. 2's heat content comes from when the reviewer entered none: the bills' accepted ones, or the emission
     factor source's typical one. Offered only on a line with a bill heat content on it. ``chosen`` is the default; the
     line's own default (the company's) is worked in by ``decisions``."""
 
     why_bill = offer.why_no_bill()
+    available = offer.bill_usable
+    if blocked:  # C6: a line with no heat content to work on takes the bills' only when every one of them has one
+        available = offer.complete
+        if not available and why_bill is None:
+            why_bill = ("Every bill on this line needs an accepted heat content to calculate it from the bills: "
+                        f"{len(offer.gaps)} of {offer.records} do not have a usable one. " + " ".join(offer.refused)).strip()
     options = [
-        ChoiceOption(hhv_source.BILL, "Heat content on the bills", available=offer.bill_usable,
+        ChoiceOption(hhv_source.BILL, "Heat content on the bills", available=available,
                      why_unavailable=why_bill, citation=HUB),
         ChoiceOption(hhv_source.DEFAULT, "Typical heat content of the emission factor source",
                      available=offer.default is not None,
@@ -272,9 +278,16 @@ def build(line: dict[str, Any], context: dict[str, Any] | None = None) -> LineTr
 
     context = context or {}
     shape = _shape(line, context)
-    trace = _line.build("stationary", line, choices=_choices(line, shape, context),
-                        context={**context, "inputs": {**_inputs(line, shape, context), **context.get("inputs", {})}})
+    choices = _choices(line, shape, context)
     issue = (context.get("ef_source") or {}).get("issue")
+    offer = context.get("hhv_offer")
+    if issue and issue.get("missing") in ("unit", "hhv") and offer is not None and offer.has_bills \
+            and not any(c.id == hhv_source.CHOICE_ID for c in choices):
+        # C6: a line blocked for want of a heat content: the reviewer can put it on the bills' accepted ones
+        at = next((i for i, c in enumerate(choices) if c.id == sources.CHOICE_ID), len(choices))
+        choices.insert(at, hhv_choice(offer, context.get("company_method"), blocked=True))
+    trace = _line.build("stationary", line, choices=choices,
+                        context={**context, "inputs": {**_inputs(line, shape, context), **context.get("inputs", {})}})
     if trace is not None and trace.state == "blocked" and issue:  # no factor in the source: say so, never fall back
         # the generic "no accepted activity data" reason is not why this line is blocked; any other stays
         trace.blocking = [b for b in trace.blocking if b.input_id != "activity.total"] + [

@@ -297,6 +297,9 @@ def _group_miles(sub: _Sub) -> float | None:
     return float(row["activity"]["value"]) if row is not None and row["activity"]["unit"] == "mi" else None
 
 
+HHV_SOURCE_STREAM = f"choice|{stationary.hhv_source.CHOICE_ID}|"  # the bills' or the source's heat content (C6)
+
+
 class _Builder:
     def __init__(self, ref: EmissionFactorReference, ledger: Ledger, inputs: RecalculationInputs,
                  tolerance: float, open_sources: dict[str, bool], with_traces: bool = False,
@@ -341,7 +344,7 @@ class _Builder:
         """The heat content the line's factor matching uses for its run ``sub``: a reviewer's, else the bills' (C6)."""
 
         key = bucket.line.key if bucket.line is not None else None
-        theirs = method_source.company_method({"key": key})
+        theirs = method_source.company_method_of_line(key)
         return stationary.matching_hhv(self.heat_records(bucket), source, sub[0], sub[1],
                                        [c for c in bucket.contribs if c.sub == sub], theirs)
 
@@ -533,8 +536,9 @@ class _Builder:
             made = self.proposal.offer(line.key, build_trace(family, out, self._context(family, bucket, primary, out)))
             if made is not None:  # the decision POST's move, worked in as if it were stored
                 records = {**(records or {}), self.proposal.stream: made}
-                if family == "stationary" and self.proposal.stream == "input|hhv|recomputed" \
-                        and line.key not in self._forced_records:
+                if family == "stationary" and self.proposal.stream in ("input|hhv|recomputed", HHV_SOURCE_STREAM) \
+                        and line.key not in self._forced_records \
+                        and (self.proposal.stream != HHV_SOURCE_STREAM or (out.get("ef_source") or {}).get("issue")):
                     # a heat content moves a source's Eq. 2: the line is calculated again with it
                     self._forced_records[line.key] = {self.proposal.stream: made}
                     return self.assemble(bucket, float(out["consolidated_share_pct"]))
@@ -548,7 +552,7 @@ class _Builder:
                         return self.assemble(bucket, float(out["consolidated_share_pct"]))
         # BE-11i: a company method that is not Eq. 1 on every gas moves the line's default, with or without a decision
         company_default = family == "stationary" and line is not None and any(
-            method_source.company_method(out).equation(g) != "eq_1" for g in ("CO2", "CH4", "N2O"))
+            method_source.company_method_of_line(out.get("key")).equation(g) != "eq_1" for g in ("CO2", "CH4", "N2O"))
         if records or company_default:  # the reviewer's decisions on the line, read into its working
             records = records or {}
             decided = decided_trace(family, out, self._context(family, bucket, primary, out), records,
@@ -712,13 +716,18 @@ class _Builder:
         if family == "stationary" and run is not None:  # the equations a line can be worked on (C1)
             records = self.line_decisions.get(bucket.line.key) if bucket.line is not None else None
             context["fuel"], context["decided"] = run[0], stationary.site_decided(records)
-            context["company_method"] = method_source.company_method(out or {})  # BE-11i: the line's default equation follows it
+            context["company_method"] = method_source.company_method_of_line(
+                bucket.line.key if bucket.line is not None else None)  # BE-11i: the line's default equation follows it
             # BE-11e: the line's emission factor source: the scope's, the one it is calculated on, and why it cannot be
             shown = (out or {}).get("ef_source") or {}
             context["ef_source"] = {"default": self.inputs.ef_source, "effective": shown.get("id", self.inputs.ef_source),
                                     "unit": run[1], "flag": shown.get("flag"),
                                     "hhv": self.line_hhv(bucket, run, str(shown.get("id", self.inputs.ef_source))),
                                     **({"issue": shown["issue"]} if shown.get("issue") else {})}
+            if primary is None and shown.get("issue", {}).get("missing") in ("unit", "hhv") and bucket.contribs:
+                # C6: a line blocked for want of a heat content: the bills' accepted ones are offered as the way out
+                context["hhv_offer"] = stationary.hhv_offer([c for c in bucket.contribs if c.sub == run], run[1],
+                                                            context)
             if primary is not None and not shown.get("issue"):  # BE-15f: the heat contents Eq. 2 can use for the line
                 unit = normalise_unit(primary.to_unit)
                 if context["ef_source"]["hhv"] is not None and ef_source.hhv_available(

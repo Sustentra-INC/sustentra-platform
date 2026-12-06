@@ -175,7 +175,12 @@ def build(contribs: Iterable[Any], to_unit: str, default: float | None, default_
                                  f"{exc}.".replace("  ", " "))
             offer.gaps.append((label, quantity_any, True))
             continue
-        if not (math.isfinite(value) and value > 0 and math.isfinite(quantity) and quantity > 0):
+        if not (math.isfinite(quantity) and quantity > 0):
+            offer.refused.append(f"{label}: the quantity is zero or negative (a credit or correction), so a heat content "
+                                 "weighted by quantity cannot be worked from the bills for this line.")
+            offer.gaps.append((label, quantity_any, True))
+            continue
+        if not (math.isfinite(value) and value > 0):
             offer.refused.append(f"{label}: the heat content is not used, it must be a number above 0.")
             offer.gaps.append((label, quantity_any, True))
             continue

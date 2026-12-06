@@ -1569,7 +1569,7 @@ class EngagementRecalculationService:
                 if group not in line_hhv:
                     line_hhv[group] = stationary_trace.matching_hhv(
                         (getattr(self, "_line_decisions", {}) or {}).get(group[0]), source, fuel, base, on_line[group],
-                        method_source.company_method({"key": group[0]}))
+                        method_source.company_method_of_line(group[0]))
                 hhv = line_hhv[group]
             entry = totals.setdefault((fuel, base, source, hhv), {"quantity": 0.0, "documents": [], "flags": set()})
             entry["quantity"] += fuel_units.convert_exact(quantity, unit, base)
