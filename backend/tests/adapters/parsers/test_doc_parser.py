@@ -121,7 +121,6 @@ def test_an_encrypted_doc_halts_as_password_protected(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(("data", "code"), [
     (doc_bytes(BILL, nfib=0x0068), "old_word_document"),
-    (xls_bytes({"S": [["a"]]}), "not_a_word_document"),  # an .xls renamed .doc
     (b"just text, not Word", "not_a_word_document"),
     (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + bytes(600), "doc_load_failed"),
     (b"PK\x03\x04" + bytes(600), "unreadable_docx"),  # a zip that is not a docx
@@ -159,3 +158,9 @@ def test_the_source_pane_shows_the_same_lines_and_refusals(tmp_path: Path) -> No
     with pytest.raises(UnreadableContent) as caught:
         document_content(locked, None)
     assert str(caught.value) == PASSWORD_PROTECTED
+
+
+def test_an_xls_saved_as_doc_is_called_an_excel_file(tmp_path: Path) -> None:
+    code, message = _halt(DocParser().parse(_write(tmp_path, xls_bytes({"S": [["a"]]})), "DOC-1", "RUN-1"))
+    assert (code, message) == ("not_a_word_document", doc_parser.LOOKS_LIKE_EXCEL)
+    assert "Word" not in message
