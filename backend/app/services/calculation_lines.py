@@ -1010,8 +1010,9 @@ def coverage_totals(period: tuple[date | None, date | None], values: list[Covere
     (None when no accepted value has a quantity). In the months' unit: ``line_total`` (every accepted quantity,
     as the recalculation counts it, whatever its dates), ``outside_period`` (the share of dated values on days
     outside the reporting period) and ``undated`` (accepted quantities with no usable service dates). The months
-    plus ``outside_period`` plus ``undated`` are ``line_total``. A quantity in another dimension is left out of
-    all four, as the months leave it out. Display only."""
+    plus ``outside_period`` plus ``undated`` are ``line_total``. A quantity in another dimension that cannot be
+    converted (ccf next to MMBtu) is in none of those: ``other_units`` gives each such unit's whole accepted
+    quantity (dated, undated or outside the period), which the totals count in that unit. Display only."""
 
     dated = [(v.start or v.end, v.end or v.start, v) for v in values]
     usable = [(s, e, v) for s, e, v in dated if s is not None and e is not None and s <= e]
@@ -1020,6 +1021,7 @@ def coverage_totals(period: tuple[date | None, date | None], values: list[Covere
         unit = next((v.unit for v in values if v.accepted and v.quantity is not None and v.unit), None)
     first, last = period if period[0] is not None and period[1] is not None else (None, None)
     total = outside = undated = 0.0
+    other: dict[str, float] = {}
     found = False
     for start, end, value in dated:
         if not value.accepted or value.quantity is None:
@@ -1029,6 +1031,8 @@ def coverage_totals(period: tuple[date | None, date | None], values: list[Covere
             try:
                 quantity = fuel_units.convert_exact(quantity, value.unit, unit)
             except ValueError:
+                other[str(value.unit)] = other.get(str(value.unit), 0.0) + value.quantity
+                found = True
                 continue
         found = True
         total += quantity
@@ -1040,7 +1044,7 @@ def coverage_totals(period: tuple[date | None, date | None], values: list[Covere
             outside += quantity * (span - inside) / span
     if not found:
         return None
-    return {"unit": unit, "line_total": total, "outside_period": outside, "undated": undated}
+    return {"unit": unit, "line_total": total, "outside_period": outside, "undated": undated, "other_units": other}
 
 
 def month_coverage(period: tuple[date | None, date | None], values: list[Covered], *,

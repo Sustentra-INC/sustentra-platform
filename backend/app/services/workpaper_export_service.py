@@ -739,7 +739,8 @@ MONTHLY_UNAVAILABLE = ("Monthly breakdown could not be produced for this export.
                       "Totals on the other sheets are unaffected.")
 MONTHLY_OUTSIDE = "Outside the reporting period"
 MONTHLY_UNDATED = "No dates on the bill"
-MONTHLY_TOTAL = "Line total (as counted)"
+MONTHLY_TOTAL = "Line total (activity, before ownership share)"
+MONTHLY_OTHER_UNIT = "In another unit (not added): "
 _NOT_COUNTED = {"locked": "Not counted: category locked",
                 "negative_activity_total": "Not counted: accepted records add up to 0 or less"}
 _MONTH_STATUS = {"counted": "Counted", "counted_in_part": "Counted in part", "not_reviewed": "Not reviewed",
@@ -753,9 +754,20 @@ def reconciliation_entries(totals: Mapping[str, Any] | None) -> list[dict[str, A
 
     if not totals:
         return []
-    return [{"reconciliation": label, "quantity": totals.get(name), "unit": totals.get("unit")}
-            for label, name in ((MONTHLY_OUTSIDE, "outside_period"), (MONTHLY_UNDATED, "undated"),
-                                (MONTHLY_TOTAL, "line_total"))]
+    unit = totals.get("unit")
+    others = totals.get("other_units") or {}
+
+    def said(quantity: Any) -> str:
+        return str(int(quantity)) if float(quantity) == int(quantity) else repr(float(quantity))
+
+    out: list[dict[str, Any]] = [
+        {"reconciliation": MONTHLY_OUTSIDE, "quantity": totals.get("outside_period"), "unit": unit},
+        {"reconciliation": MONTHLY_UNDATED, "quantity": totals.get("undated"), "unit": unit}]
+    out += [{"reconciliation": f"{MONTHLY_OTHER_UNIT}{said(q)} {u}", "quantity": q, "unit": u}
+            for u, q in others.items()]
+    note = ("plus " + ", plus ".join(f"{said(q)} {u}" for u, q in others.items()) + " (rows above)") if others else None
+    out.append({"reconciliation": MONTHLY_TOTAL, "quantity": totals.get("line_total"), "unit": unit, "note": note})
+    return out
 
 
 def _line_names(line: Mapping[str, Any]) -> tuple[str, str]:
@@ -788,7 +800,7 @@ def _monthly_rows(recalculation: Mapping[str, Any], monthly: Mapping[str, list[d
                 continue
             if month.get("reconciliation"):
                 rows.append([category, name, month["reconciliation"], month.get("quantity"), month.get("unit"), None,
-                             None, None])
+                             None, month.get("note")])
                 continue
             notes = ["part is in another unit and could not be added"] if "unconverted" in (month.get("flags") or []) else []
             if month.get("waiting_on"):
@@ -968,9 +980,10 @@ def build_workbook_with_fingerprint(
             _monthly_rows(recalculation, monthly), [30, 40, 10, 16, 10, 18, 11, 50],
             note="Month by month for each calculation line, from the line's schedule. A quantity is spread evenly over "
                  "the days of the bill's service period, so a month holds its share. The months only cover the "
-                 "reporting period and dated bills, so three rows follow each line: the share of bills on days "
-                 "outside the reporting period, the bills with no dates, and the line total as counted (the months "
-                 "plus those two rows equal it). A line that feeds no total shows why and no quantity. Display only: "
+                 "reporting period and dated bills, so rows follow each line: the share of bills on days "
+                 "outside the reporting period, the bills with no dates, any bills in a unit that cannot be added to the rest (one "
+                 "row per unit, not added), and the line total of activity before the ownership share, as on Sources (the "
+                 "months plus the first two rows equal it, in the line's main unit; the other units are listed beside it). A line that feeds no total shows why and no quantity. Display only: "
                  "no total is worked out from this sheet.",
         )
 

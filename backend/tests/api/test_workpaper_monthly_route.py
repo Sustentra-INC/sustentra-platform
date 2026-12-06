@@ -76,7 +76,7 @@ def test_a_real_download_has_the_monthly_sheet_with_the_bill_split_by_days(act_a
     rows = {(r[1].value, r[2].value): [c.value for c in r] for r in sheet.iter_rows(min_row=3)}
     line = "Natural Gas, Kansas City Plant"
     assert len(rows) == 6  # January to March, the engagement's period, then the three rows that tie to the total
-    assert rows[(line, "Line total (as counted)")][3] == pytest.approx(310, rel=1e-12)  # the one bill
+    assert rows[(line, "Line total (activity, before ownership share)")][3] == pytest.approx(310, rel=1e-12)  # the one bill
     # the reviewed bill is 310 MMBtu for 16 Jan to 15 Feb, 31 days: 16 days in January, 15 in February
     jan, feb, mar = rows[(line, "2025-01")], rows[(line, "2025-02")], rows[(line, "2025-03")]
     assert jan[3] == pytest.approx(310 * 16 / 31, rel=1e-12) and jan[3] == pytest.approx(160, rel=1e-12)
@@ -122,15 +122,43 @@ def test_the_months_and_the_rows_after_them_add_up_to_the_line_total_that_source
     outside = rows["Outside the reporting period"][3]
     assert outside == pytest.approx(300 * 13 / 30 + 100, rel=1e-12) and outside == pytest.approx(230, rel=1e-12)
     assert rows["No dates on the bill"][3] == pytest.approx(40, rel=1e-12)
-    total = rows["Line total (as counted)"][3]
+    total = rows["Line total (activity, before ownership share)"][3]
     assert total == pytest.approx(750, rel=1e-12)  # 310 + 300 + 100 + 40
     assert 750 == pytest.approx(480 + 270, rel=1e-12) and total == pytest.approx(jan + feb + mar + outside + 40,
                                                                                  rel=1e-12)
-    assert rows["Line total (as counted)"][4] == "MMBtu"
+    assert rows["Line total (activity, before ownership share)"][4] == "MMBtu"
     sources = book["Sources"]
     counted = sum(r[7].value for r in sources.iter_rows(min_row=3)
                   if str(r[1].value).startswith("Natural Gas, Kansas City") and isinstance(r[7].value, (int, float)))
     assert counted == pytest.approx(total, rel=1e-12)  # the Sources sheet counts the same 750
+
+
+def test_a_bill_in_a_unit_that_cannot_be_added_has_its_own_row_and_the_total_lists_it(
+        act_as, exporting: FakeStore) -> None:
+    from backend.tests.services.test_calculation_lines import _gas
+
+    for name, quantity, start, end in (("C1", 1000, "2025-01-05", "2025-01-20"), ("C2", 250, None, None)):
+        exporting.add_document(name, "CT-S1-FUELQTY", [{**_gas(quantity, start, end), "activity_quantity": (quantity, "ccf"),
+                                                         "activity_unit": ("ccf", None)}], org_id=str(ORG_A))
+        exporting.reviews[name] = [{**r, "reviewer_id": "ana@example.com", "reviewed_at": "2025-04-02T10:00:00Z"}
+                                   for r in exporting.reviews[name]]
+    act_as("org_member", ORG_A)
+    with TestClient(app) as client:
+        book = load_workbook(io.BytesIO(client.get(URL).content))
+    rows = {r[2].value: [c.value for c in r] for r in book["Monthly"].iter_rows(min_row=3)}
+    # the MMBtu bill is as before: 160 + 150 + 0 in the months, nothing outside, nothing undated
+    assert rows["2025-01"][3] == pytest.approx(160, rel=1e-12) and rows["2025-02"][3] == pytest.approx(150, rel=1e-12)
+    assert rows["Outside the reporting period"][3] == 0 and rows["No dates on the bill"][3] == 0
+    other = rows["In another unit (not added): 1250 ccf"]  # 1,000 dated in January + 250 undated
+    assert (other[3], other[4]) == (pytest.approx(1250, rel=1e-12), "ccf")
+    total = rows["Line total (activity, before ownership share)"]
+    assert (total[3], total[4]) == (pytest.approx(310, rel=1e-12), "MMBtu")  # the main unit; the ccf is beside it
+    assert "1250 ccf" in total[7]
+    counted = {}
+    for r in book["Sources"].iter_rows(min_row=3):
+        if str(r[1].value).startswith("Natural Gas, Kansas City") and isinstance(r[4].value, (int, float)):
+            counted[r[5].value] = counted.get(r[5].value, 0) + r[4].value
+    assert counted == {"MMBtu": pytest.approx(310), "ccf": pytest.approx(1250)}  # Sources counts both units
 
 
 def test_a_schedule_that_cannot_be_read_says_so_on_the_monthly_sheet_and_still_downloads(
