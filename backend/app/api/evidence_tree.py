@@ -44,16 +44,23 @@ def _service() -> EvidenceTreeService:
     )
 
 
-async def document_decisions(db: AsyncSession, engagement: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    """The reviewer's per-document decisions (facility, disposition, relationships, placements)."""
+async def stored_document_decisions(db: AsyncSession, engagement: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """The reviewer's per-document decisions exactly as saved (facility, disposition, relationships, placements). Every
+    write that reads a decision to change and save it reads this, never ``document_decisions``."""
 
-    decisions = {
+    return {
         str(item["payload"].get("documentId") or item["item_key"]): item["payload"]
         for item in await workpaper_item_service.list_items(db, engagement["id"], "document")
     }
+
+
+async def document_decisions(db: AsyncSession, engagement: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """The decisions in force: the saved ones, and each part of a split file set aside when its file is (DB-10). For
+    reads and totals only; it is derived, so a part comes back when its file does. Never save from it."""
+
+    decisions = await stored_document_decisions(db, engagement)
     if not decides_set_aside(decisions):
         return decisions  # nothing is withdrawn, a duplicate or replaced: no part has anything to inherit
-    # DB-10: a part of a split file is set aside with its file, and comes back with it
     documents = await run_in_threadpool(documents_api.current_upload_service().list_documents, str(engagement["id"]))
     parents = {str(d["document_id"]): str(d["parent_document_id"]) for d in documents if d.get("parent_document_id")}
     return inherit_for_parts(decisions, parents)

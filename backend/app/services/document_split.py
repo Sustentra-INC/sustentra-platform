@@ -179,7 +179,7 @@ def segments_of(found: Mapping[int, PageType], pages: Sequence[int], page_count:
     2. A page with no confident type joins the evidence run before it; right after a not-evidence page it joins the next
        evidence run (or the last one before it): it is never left in a not-evidence run, so it is always read.
     3. Runs of one type with only not-evidence pages between them are one segment (a bill and its terms page).
-    4. A run of under two pages with the same other type on both sides is absorbed into them (one misread page).
+    4. A run of under two confident pages (unsure pages it took in do not count) with the same other type on both sides is absorbed into them (one misread page).
     5. A single page at either end is its own document only when its placing is clear (``PageType.clear``) or the AI
        named that type with a verified quote on it (``confirmed``: (page, type)); otherwise it joins its neighbour.
     The result is every evidence run and the not-evidence runs left."""
@@ -205,6 +205,12 @@ def segments_of(found: Mapping[int, PageType], pages: Sequence[int], page_count:
             continue
         target.first, target.last = min(target.first, page), max(target.last, page)
         runs[:] = [r for r in runs if r.kind == EVIDENCE or not (target.first <= r.first and r.last <= target.last)]
+    def confident(run: _Run) -> int:
+        """The pages of the run the rules (or the AI) placed as its type: the unsure pages it took in do not count."""
+
+        return sum(1 for p in range(run.first, run.last + 1)
+                   if p in found and found[p].type_id == run.type_id and found[p].kind == EVIDENCE)
+
     changed = True
     while changed:
         changed = False
@@ -218,14 +224,14 @@ def segments_of(found: Mapping[int, PageType], pages: Sequence[int], page_count:
             continue
         for i in range(1, len(evidence) - 1):  # step 4
             run = evidence[i]
-            if run.length < 2 and evidence[i - 1].type_id == evidence[i + 1].type_id != run.type_id:
+            if confident(run) < 2 and evidence[i - 1].type_id == evidence[i + 1].type_id != run.type_id:
                 _absorb(runs, evidence[i - 1], run)
                 changed = True
                 break
         if changed or len(evidence) < 2:
             continue
         for run, neighbour in ((evidence[0], evidence[1]), (evidence[-1], evidence[-2])):  # step 5
-            if run.length < 2 and not run.clear and (run.first, run.type_id) not in confirmed:
+            if confident(run) < 2 and not run.clear and (run.first, run.type_id) not in confirmed:
                 _absorb(runs, neighbour, run)
                 changed = True
                 break

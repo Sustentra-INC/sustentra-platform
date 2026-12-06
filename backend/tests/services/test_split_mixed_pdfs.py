@@ -666,3 +666,69 @@ def test_the_engagements_decisions_carry_the_parents_through_to_the_parts(world:
     assert all(decisions[k["document_id"]]["disposition"] == "withdrawn" for k in kids)
     items.clear()  # reinstated: nothing is withdrawn, and no document is even listed
     assert asyncio.run(tree_api.document_decisions(None, {"id": "ENG-1"})) == {}  # type: ignore[arg-type]
+
+
+def test_unsure_pages_a_run_took_in_do_not_make_it_a_document() -> None:
+    def pages(text: str) -> tuple[dict, list[int], int]:
+        types = {"G": GAS, "E": ELEC}
+        return ({i + 1: pt(types[c]) for i, c in enumerate(text) if c in types}, list(range(1, len(text) + 1)), len(text))
+
+    for text in ("G?G?E?G?", "GGE?GG", "GG?E?GG"):
+        found, all_pages, n = pages(text)
+        assert ds.plan(ds.segments_of(found, all_pages, n), n) is None, text
+    for text, count in (("E?E?G?G?", 2), ("EEGGG", 2)):
+        found, all_pages, n = pages(text)
+        plan = ds.plan(ds.segments_of(found, all_pages, n), n)
+        assert plan is not None and len(plan.children) == count, text
+    found = {1: pt(ELEC), 2: pt(ELEC), 3: pt(GAS), 4: pt(GAS), 5: pt(GAS), 6: pt(REFR)}
+    assert len(ds.plan(ds.segments_of(found, list(range(1, 7)), 6), 6).children) == 3  # type: ignore[union-attr]
+
+
+def test_a_back_page_left_unsure_does_not_cut_a_statement_bundle_end_to_end(world: World) -> None:
+    parent = world.upload(pdf([page(k, i + 1) for i, k in enumerate("G?G?E?G?")], world.tmp))
+    world.read(parent)
+    assert world.children(parent) == []
+    parent = world.upload(pdf([page(k, i + 1) for i, k in enumerate("GGE?GG")], world.tmp))
+    world.read(parent)
+    assert world.children(parent) == []
+
+
+def test_a_write_on_a_part_never_saves_its_files_withdraw_onto_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    import asyncio
+
+    from backend.app.api import documents as documents_api
+    from backend.app.api import evidence_actions as actions
+    from backend.app.api import evidence_tree as tree_api
+    from backend.app.services import workpaper_item_service
+
+    stored = [{"item_key": "P1", "payload": {"documentId": "P1", "disposition": "withdrawn"}},
+              {"item_key": "C1", "payload": {"documentId": "C1", "note": "own"}}]
+
+    async def list_items(db: Any, engagement_id: Any, kind: str) -> list[dict]:
+        return stored
+
+    class Uploads:
+        def list_documents(self, engagement_id: str) -> list[dict]:
+            return [{"document_id": "C1", "parent_document_id": "P1"}]
+
+    monkeypatch.setattr(workpaper_item_service, "list_items", list_items)
+    monkeypatch.setattr(documents_api, "_upload_service", Uploads())
+    engagement = {"id": "ENG-1"}
+    effective = asyncio.run(tree_api.document_decisions(None, engagement))  # type: ignore[arg-type]
+    assert effective["C1"]["disposition"] == "withdrawn"  # reads and totals see the part set aside
+    saved = asyncio.run(tree_api.stored_document_decisions(None, engagement))  # type: ignore[arg-type]
+    assert "disposition" not in saved["C1"] and saved["C1"]["note"] == "own"  # writes start from what is saved
+    # the write routes take their base decisions from the saved ones, and read the file set aside through the effective ones
+    shown: list[dict] = []
+
+    class FakeTree:
+        def load(self, engagement: Any, visible: Any, decisions: dict) -> str:
+            shown.append(decisions)
+            return "loaded"
+
+    monkeypatch.setattr(tree_api, "_service", lambda: FakeTree())
+    loaded, base = asyncio.run(actions._load(None, engagement, None))  # type: ignore[arg-type]
+    assert loaded == "loaded" and base["C1"] == {"documentId": "C1", "note": "own"}
+    assert shown[0]["C1"]["disposition"] == "withdrawn"
+    # a folder move of the part saves its own decision plus the move: reinstating the file leaves the part counted
+    assert {**base["C1"], "folderId": "f-new"} == {"documentId": "C1", "note": "own", "folderId": "f-new"}

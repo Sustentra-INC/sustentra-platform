@@ -180,8 +180,11 @@ async def _audit(db: AsyncSession, request: Request, user: CurrentUser, event: s
 
 
 async def _load(db: AsyncSession, engagement: dict[str, Any], user: CurrentUser) -> tuple[Loaded, dict[str, dict[str, Any]]]:
-    decisions = await tree_api.document_decisions(db, engagement)
-    return tree_api._service().load(engagement, lambda record: can_see(record, user), decisions), decisions
+    stored = await tree_api.stored_document_decisions(db, engagement)
+    effective = await tree_api.document_decisions(db, engagement)  # parts of a set-aside file are shown set aside
+    # The decisions handed back are the saved ones: every route that writes saves from them, so a part never gets its
+    # file's withdraw written onto it, and comes back when the file does.
+    return tree_api._service().load(engagement, lambda record: can_see(record, user), effective), stored
 
 
 def _next_chain(chain: list[Any], move: dict[str, str], doc: DocState, known: set[str]) -> list[Any]:
@@ -484,8 +487,8 @@ async def delete_fuel(
 
     engagement = await _locked(db, engagement_id)
     # Server scope: the fuel's documents move whoever may see them, so none is left filed on a deleted line.
-    decisions = await tree_api.document_decisions(db, engagement)
-    loaded = tree_api._service().load(engagement, lambda record: True, decisions)
+    decisions = await tree_api.stored_document_decisions(db, engagement)  # saved, for the writes below
+    loaded = tree_api._service().load(engagement, lambda record: True, await tree_api.document_decisions(db, engagement))
     group = _fuel(loaded, category, level2)
     system_keys = {line.key for line in loaded.system}
     if any(ln.key in system_keys or not ln.created_by_user for ln in group):
@@ -596,7 +599,7 @@ async def set_reread_state(
     if not workpaper_item_service.ITEM_KEY.match(document_id):
         raise HTTPException(status_code=404, detail="That document isn't on the Evidence page for this engagement.")
     engagement = await _locked(db, engagement_id)
-    decisions = await tree_api.document_decisions(db, engagement)
+    decisions = await tree_api.stored_document_decisions(db, engagement)
     existing = decisions.get(document_id) or {}
     pending = existing.get("rereadPending")
     if not isinstance(pending, dict):
