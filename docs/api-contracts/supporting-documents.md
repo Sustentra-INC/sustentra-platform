@@ -153,7 +153,7 @@ or `{ "kind": "lines", "lines": ["…"], "truncated": false }` for Word, text an
 
 - `focus.row` is the workbook's own 1-based row; `focus.column` is 0-based (`C` is 2); `focus.value` is the text of the value the reader holds in that cell (`null` for a blank cell inside the sheet; cached value for a formula, long text cut at 500 characters).
 - `cells[i]` in a row is column `first_column + i` (in the windowed response `first_column` is `0` unless the cell is beyond column 60: then the window starts 30 columns before it). Use `first_row` / `last_row` to know what was returned.
-- `truncated` is `true` when rows above or below the window exist.
+- `truncated` is `true` when rows above or below the window exist. A workbook sheet that declares no dimension (some writers leave it out) is read from the top, up to 50,000 rows past the window, so `truncated` and the used range come from its data; a sheet longer than that is `truncated: true`.
 - Same access as the plain call (the caller's engagement and org, never a client) and the same workbook safety limits. Nothing else changes for callers that send neither parameter.
 
 Extra errors (all `{"detail": "<code>"}`):
@@ -162,7 +162,7 @@ Extra errors (all `{"detail": "<code>"}`):
 |---|---|---|
 | `404` | `sheet_not_found` | no sheet has exactly that name (also an empty or over-255-character name) |
 | `422` | `invalid_cell` | `cell` is not A1 notation, or outside Excel's limits (checked before the sheet is looked up) |
-| `422` | `cell_not_found` | a valid cell outside the sheet's used range: nothing in the window around it, or beyond the sheet's own declared dimension |
+| `422` | `cell_not_found` | a valid cell outside the sheet's used range (as declared, or, with no declared dimension, as read from its data): beyond its last row or last used column. A blank cell inside the used range is not this: it answers 200 with `focus.value: null` |
 | `422` | `sheet_required` | `cell` without `sheet` |
 | `422` | `focus_not_supported` | the file is a CSV, Word, text or email file |
 | `415` / `422` | (text) | a PDF or image, or a workbook that cannot be opened safely: unchanged |

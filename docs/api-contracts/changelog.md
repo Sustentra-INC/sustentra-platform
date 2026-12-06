@@ -1,5 +1,13 @@
 # Changelog
 
+## Sheet viewer: a sheet with no declared dimension (F3, 5 Dec 2026)
+
+No route is new, no migration, no new field. `GET /documents/{id}/content?sheet=&cell=` on an `.xlsx` whose sheet declares no `<dimension>` (some writers leave it out; a lone `A1` counts as none) said `truncated: false` with data below the window, and answered `422 cell_not_found` for a blank cell with empty rows around it.
+
+- **Now.** With no declared dimension the sheet is read from the top up to 50,000 rows past the window (the same bound a `.xls` has), and its used range comes from what is read. `truncated` is `true` when data lies above or below the window, or the sheet is longer than the bound. A blank cell inside the used range (up to its last row and last used column) answers `200` with `focus.value: null` and the window around it. A cell beyond the used range is still `422 cell_not_found`. A sheet that declares its dimension is read exactly as before.
+- **Frontend.** Nothing to change: show an empty cell for `focus.value: null`.
+- **Before -> after.** Data in `A1:B5` and `A500`, no dimension: focus `A1` `truncated: false` -> `true`; focus `B300` (blank) `422` -> `200`, `value: null`. No total moves.
+
 ## Document-unit and sheet-note scope, tightened: unit lines below a table, another table between, hidden rows (4 Dec 2026)
 
 No route is new, no migration. **Additive: one optional parser-output key, `hidden_rows`. No value or unit of the repository corpus moves** (`parser_reliability_test_set` and `s1-test-suite`, every extractor, read before and after: identical). The only readings that change were wrong, and now read the number as printed with no unit (`unit_missing`); a missing unit is always acceptable, a wrong one is not.

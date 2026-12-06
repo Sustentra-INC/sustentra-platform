@@ -529,6 +529,61 @@ def test_opening_at_a_far_cell_reads_only_its_window_in_bounded_time(tmp_path: P
     assert all(seconds < 6.0 for _result, seconds in out.values()), out
 
 
+def _without_dimension(cells: dict[str, str]) -> bytes:
+    """A real .xlsx whose sheet has no ``<dimension>`` (some writers leave it out): the cells given, nothing else."""
+
+    import io
+    import re
+    import zipfile
+
+    from openpyxl import Workbook
+
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "Log"
+    for ref, value in cells.items():
+        sheet[ref] = value
+    out = io.BytesIO()
+    book.save(out)
+    stripped = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(out.getvalue())) as source, zipfile.ZipFile(stripped, "w") as target:
+        for item in source.infolist():
+            data = source.read(item.filename)
+            if item.filename == "xl/worksheets/sheet1.xml":
+                data = re.sub(rb"<dimension[^>]*/>", b"", data)
+                assert b"<dimension" not in data
+            target.writestr(item, data)
+    return stripped.getvalue()
+
+
+def test_a_sheet_with_no_dimension_says_truncated_from_its_data_and_a_blank_cell_is_empty(env: dict) -> None:
+    cells = {f"{c}{r}": f"{c}{r} v" for c in "AB" for r in range(1, 6)} | {"A500": "far"}
+    del cells["B3"]  # a hole inside the data
+    doc = env["upload"]("nodim.xlsx", _without_dimension(cells), XLSX_MIME)
+    top = _at(env, doc, "Log", "A1").json()
+    assert top["focus"]["value"] == "A1 v" and top["truncated"] is True  # data below the window: A500
+    hole = _at(env, doc, "Log", "B3")
+    assert hole.status_code == 200 and hole.json()["focus"] == {"sheet": "Log", "row": 3, "column": 1, "cell": "B3",
+                                                                 "value": None}
+    blank = _at(env, doc, "Log", "B300")  # nothing near it, but inside the used range (rows to 500, columns A:B)
+    assert blank.status_code == 200 and blank.json()["focus"]["value"] is None
+    assert [r["number"] for r in blank.json()["sheets"][0]["rows"]] == [300]  # an empty window: the cell's own row is still shown
+    assert blank.json()["truncated"] is True  # rows above are cut, row 500 is below
+    far = _at(env, doc, "Log", "A500").json()
+    assert far["focus"]["value"] == "far" and far["sheets"][0]["last_row"] == 500  # the last row: nothing below
+    for outside in ("C3", "A501", "A1048576", "XFD1"):  # beyond the used range: still refused
+        refused = _at(env, doc, "Log", outside)
+        assert (refused.status_code, refused.json()) == (422, {"detail": "cell_not_found"}), outside
+
+
+def test_a_short_sheet_with_no_dimension_is_not_truncated(env: dict) -> None:
+    cells = {f"{c}{r}": f"{c}{r} v" for c in "AB" for r in range(1, 6)}
+    doc = env["upload"]("nodim.xlsx", _without_dimension(cells), XLSX_MIME)
+    body = _at(env, doc, "Log", "A1").json()
+    assert body["truncated"] is False and [r["number"] for r in body["sheets"][0]["rows"]] == [1, 2, 3, 4, 5]
+    assert _at(env, doc, "Log", "A6").status_code == 422
+
+
 def test_an_excel_97_2003_workbook_opens_at_a_cell_like_the_xlsx(env: dict) -> None:
     xls = env["upload"]("log.xls", _xls(), "application/vnd.ms-excel")
     xlsx = env["upload"]("log.xlsx", _xlsx(), XLSX_MIME)
