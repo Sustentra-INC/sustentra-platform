@@ -38,6 +38,7 @@ in the same header-only walk that already guards the sheet spans.
 from __future__ import annotations
 
 import io
+import logging
 import re
 from collections.abc import Iterator
 from pathlib import Path
@@ -58,6 +59,8 @@ from backend.app.adapters.parsers.excel_parser import (
     parser_output_from_sheets,
 )
 from backend.app.adapters.parsers.ole import OleError, read_directory
+
+logger = logging.getLogger("sustentra.xls_parser")
 
 PARSER_NAME = "xlrd"
 
@@ -252,8 +255,12 @@ def _check_sheet_spans(book: Any) -> None:
         reach = stop
 
 
+_DEFAULT_ROW_HEIGHT = 0x0225  # BIFF DEFAULTROWHEIGHT: option flags, default height
+_DEFAULT_HIDDEN = 0x0002  # its flag bit 1 (fDyZero): rows with no ROW record of their own are hidden
+_MAX_BIFF_ROWS = 65_536
 _ROW_RECORD = 0x0208  # BIFF ROW: row index, first and last column, height, two unused words, option flags
 _HEADER = Struct("<HH")  # a record: code, length
+_U16 = Struct("<H")
 _ROW = Struct("<HHHHHHI")  # the 16 bytes of a ROW record
 _ROW_HIDDEN = 0x0020  # option flags bit 5 (fDyZero): the row is hidden (also what an autofilter sets)
 
@@ -261,8 +268,9 @@ _ROW_HIDDEN = 0x0020  # option flags bit 5 (fDyZero): the row is hidden (also wh
 def hidden_row_runs(book: Any) -> dict[str, list[list[int]]]:
     """Sheet name to the row numbers (1-based) the sheet hides, as sorted [first, last] runs, from the ROW records of
     each sheet's own substream (not of an embedded chart's). Walks record headers only, as ``_check_sheet_spans`` does,
-    and reads the 16 bytes of a ROW record. Only BIFF5 and later (BIFF2-4 write rows differently). Any problem gives
-    none: a row nobody could place is read as visible, as every row was before."""
+    and reads the 16 bytes of a ROW record. A sheet whose DEFAULTROWHEIGHT says rows are hidden by default hides every
+    row that has no ROW record of its own. Only BIFF5 and later (BIFF2-4 write rows differently). Any problem gives
+    none, and is logged: a row nobody could place is read as visible, as every row was before."""
 
     try:
         if int(getattr(book, "biff_version", 0)) < 50:
@@ -271,6 +279,7 @@ def hidden_row_runs(book: Any) -> dict[str, list[list[int]]]:
         starts = list(book._sh_abs_posn)
         names = [str(name) for name in book.sheet_names()]
         if not isinstance(base, int) or not isinstance(stream_len, int) or len(starts) != len(names):
+            logger.warning("hidden rows not read (the workbook's record layout is not the one expected)")
             return {}
         end_bound = min(base + stream_len, len(mem))
         found: dict[str, list[list[int]]] = {}
@@ -285,12 +294,15 @@ def hidden_row_runs(book: Any) -> dict[str, list[list[int]]]:
             if runs:
                 found[name] = runs
         return found
-    except Exception:  # noqa: BLE001 - nothing known to be hidden is what every read did before
+    except Exception as exc:  # noqa: BLE001 - nothing known to be hidden is what every read did before
+        logger.warning("hidden rows not read (%s)", type(exc).__name__)
         return {}
 
 
 def _hidden_rows_of_sheet(mem: Any, start: int, end_bound: int) -> set[int]:
-    rows: set[int] = set()
+    rows: set[int] = set()  # rows whose own ROW record hides them
+    shown: set[int] = set()  # rows whose own ROW record does not
+    default_hidden = False
     pos = start
     in_block = False  # inside an embedded BOF...EOF block (a chart): its records are not this sheet's
     first = True
@@ -308,10 +320,13 @@ def _hidden_rows_of_sheet(mem: Any, start: int, end_bound: int) -> set[int]:
             in_block = False
         elif code in _BOF_CODES:
             in_block = True
+        elif code == _DEFAULT_ROW_HEIGHT and not in_block and length >= 2:
+            default_hidden = bool(_U16.unpack_from(mem, body)[0] & _DEFAULT_HIDDEN)
         elif code == _ROW_RECORD and not in_block and length >= 16:
             index, _, _, _, _, _, flags = _ROW.unpack_from(mem, body)
-            if flags & _ROW_HIDDEN:
-                rows.add(index + 1)
+            (rows if flags & _ROW_HIDDEN else shown).add(index + 1)
+    if default_hidden:  # every row with no ROW record, up to BIFF8's last row; the caller clips to the rows read
+        return (set(range(1, _MAX_BIFF_ROWS + 1)) - shown) | rows
     return rows
 
 

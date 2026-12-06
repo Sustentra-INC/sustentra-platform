@@ -83,7 +83,8 @@ def _cell(row: int, column: int, value: Any, strings: list[str], datemode: int) 
 
 def biff_workbook(sheets: dict[str, list[Any]], *, encrypted: bool = False, datemode: int = 0,
                   pad_to: int = MINI_CUTOFF, shared_sheets: int = 0, overlap_step: int | None = None,
-                  hidden_rows: dict[str, list[int]] | None = None, embedded_chart_rows: int = 0) -> bytes:
+                  hidden_rows: dict[str, list[int]] | None = None, embedded_chart_rows: int = 0,
+                  default_hidden: tuple[str, ...] = (), shown_rows: dict[str, list[int]] | None = None) -> bytes:
     """A BIFF8 workbook stream: the globals, then one substream per sheet. ``shared_sheets``
     adds that many more sheets whose BOUNDSHEET records point at the first sheet's data: all
     at the same offset, or, with ``overlap_step``, at distinct offsets ``first + k*step`` that
@@ -106,6 +107,12 @@ def biff_workbook(sheets: dict[str, list[Any]], *, encrypted: bool = False, date
                                             0x0100 | (0x20 if r + 1 in hidden_rows[sheet_name] else 0)))
                 for r in range(len(rows)))
         # An embedded chart block (BOF ... EOF) inside the sheet holds its own ROW-like records: never this sheet's.
+        # ``default_hidden``: sheets whose DEFAULTROWHEIGHT hides rows with no ROW record of their own;
+        # ``shown_rows``: sheet -> 1-based rows given a ROW record that does not hide them.
+        if sheet_name in default_hidden:
+            row_records += _record(0x0225, struct.pack("<HH", 0x0002, 255))
+        row_records += b"".join(_record(0x0208, struct.pack("<HHHHHHI", n - 1, 0, 1, 0x00FF, 0, 0, 0x0100))
+                                for n in (shown_rows or {}).get(sheet_name, []))
         chart = (_bof(0x0020) + _record(0x0208, struct.pack("<HHHHHHI", 0, 0, 1, 0x00FF, 0, 0, 0x0120))
                  + _record(0x000A)) if embedded_chart_rows else b""
         bodies.append(_bof(0x0010) + dimensions + row_records + cells + chart + _record(0x000A))
@@ -302,11 +309,13 @@ def past_the_stream_xls(shape: str, *, sheets: int = 100, rows_after: int = 1000
 
 def xls_bytes(sheets: dict[str, list[Any]], *, encrypted: bool = False, macros: bool = False,
               datemode: int = 0, shared_sheets: int = 0, overlap_step: int | None = None,
-              hidden_rows: dict[str, list[int]] | None = None, embedded_chart_rows: int = 0) -> bytes:
+              hidden_rows: dict[str, list[int]] | None = None, embedded_chart_rows: int = 0,
+              default_hidden: tuple[str, ...] = (), shown_rows: dict[str, list[int]] | None = None) -> bytes:
     """A whole .xls file, as Excel saves one (the Workbook stream at least 4096 bytes)."""
 
     storages = ("_VBA_PROJECT_CUR",) if macros else ()
     stream = biff_workbook(sheets, encrypted=encrypted, datemode=datemode, shared_sheets=shared_sheets,
                            overlap_step=overlap_step, hidden_rows=hidden_rows,
-                           embedded_chart_rows=embedded_chart_rows)
+                           embedded_chart_rows=embedded_chart_rows, default_hidden=default_hidden,
+                           shown_rows=shown_rows)
     return ole_file({"Workbook": stream}, storages)

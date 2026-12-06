@@ -642,3 +642,27 @@ def test_hidden_row_records_cost_no_extra_memory_and_stay_in_bounds(tmp_path: Pa
     assert "hidden_rows" not in base
     assert output["hidden_rows"] and all(len(runs) <= 20 for runs in output["hidden_rows"].values())
     assert rows_peak < base_peak * 1.25 + 8_000_000, (base_peak, rows_peak)  # xlrd's formatting_info is not used
+
+
+def test_rows_hidden_by_default_are_hidden_unless_their_row_record_shows_them(tmp_path: Path) -> None:
+    rows = [["Unit", "gal"], [], ["Fuel", "Quantity"], ["Diesel", 100], ["Diesel", 50]]
+    path = _xls(tmp_path, {"S": rows, "Other": [["x", 1]]}, default_hidden=("S",), shown_rows={"S": [3, 4, 5]})
+    output = XlsParser().parse(path, "DOC-1", "R")
+    assert output["hidden_rows"] == {"S": [[1, 2]]}  # rows 3-5 have a ROW record that shows them; "Other" hides none
+    alone = _xls(tmp_path, {"S": rows}, "alone.xls", default_hidden=("S",), shown_rows={"S": [3, 4, 5]})
+    assert _fuel_reading(alone) == (100, None)  # the hidden unit row is not used
+    shown = _xls(tmp_path, {"S": rows}, "shown.xls", shown_rows={"S": [1, 2, 3, 4, 5]})
+    assert "hidden_rows" not in XlsParser().parse(shown, "DOC-1", "R") and _fuel_reading(shown) == (100, "gal")
+
+
+def test_a_walk_that_fails_is_logged_and_the_read_goes_on_without_hidden_rows(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    def broken(*args: Any) -> set[int]:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(xls_parser, "_hidden_rows_of_sheet", broken)
+    path = _xls(tmp_path, {"S": [["Unit", "gal"], ["Fuel", "Quantity"], ["Diesel", 100]]}, hidden_rows={"S": [1]})
+    with caplog.at_level("WARNING", logger="sustentra.xls_parser"):
+        output = XlsParser().parse(path, "DOC-1", "R")
+    assert output["status"] == "parsed" and "hidden_rows" not in output
+    assert [r.getMessage() for r in caplog.records] == ["hidden rows not read (RuntimeError)"]
