@@ -809,6 +809,72 @@ def test_the_actual_column_is_read_beside_a_planned_or_estimated_one(
 
 def test_only_planned_or_estimated_columns_are_read_and_flagged_as_before(targets: list[dict]) -> None:
     found = _read([["Site", "Fuel", "Budgeted gallons", "Forecast gallons"], ["North", "Diesel", 100, 150]], targets)
-    assert found[0][0] in (100, 150) and "planned_quantity" in found[0][2]
+    assert found[0][0] == 150 and "planned_quantity" in found[0][2]  # today's pick (the last of equal score), flagged
     found = _read([["Site", "Fuel", "Estimated gallons"], ["North", "Diesel", 100]], targets)
     assert found[0][:2] == (100, "gal") and "estimated_quantity" in found[0][2]
+
+
+# --- A4 review: columns that are never usage; one actual column only; other fuels --------------------------------------
+
+def _row(heads: list[str], vals: list[Any], fuel: str = "Diesel") -> list[list[Any]]:
+    return [["Site", "Fuel", *heads], ["North", fuel, *vals]]
+
+
+@pytest.mark.parametrize("heads, vals, value, flag", [
+    # the reviewer's C2 table: a budget was read and flagged; it is never moved to a variance, running total or other period
+    (["Actual gallons", "Variance (gal)", "Budget gallons"], [160, 10, 150], 160, None),
+    (["Variance (gal)", "Budget gallons"], [10, 150], 150, "planned_quantity"),
+    (["Actual gallons", "Over/(under) gal", "Budget gallons"], [160, 10, 150], 160, None),
+    (["Actual gallons", "Actual YTD gallons", "Budget gallons"], [100, 900, 150], 100, None),
+    (["YTD gallons", "Budget gallons"], [900, 150], 150, "planned_quantity"),
+    (["Actual gallons", "Prior year gallons", "Budget gallons"], [100, 90, 150], 100, None),
+    (["Estimated usage (gal)", "Prior year (gal)"], [150, 90], 150, "estimated_quantity"),
+    (["Propane gallons", "Diesel gallons (estimated)"], [300, 100], 100, "estimated_quantity"),
+    # the reviewer's I5 table: columns that were wrongly read as usage by position
+    (["Actual gallons", "Budget gallons", "Variance (gal)"], [160, 150, 10], 160, None),
+    (["Actual gallons", "Difference (gal)", "Budget gallons"], [160, 10, 150], 160, None),
+    (["Budget gallons", "Target gallons"], [150, 140], 150, "planned_quantity"),
+    (["Budget gallons", "Remaining gallons"], [150, 50], 150, "planned_quantity"),
+    (["Budget gallons", "% of budget"], [150, 80], 150, "planned_quantity"),
+    (["Estimated use (gal)", "Ending inventory (gal)"], [150, 2000], 150, "estimated_quantity"),
+    (["Estimated use (gal)", "On hand (gal)"], [150, 2000], 150, "estimated_quantity"),
+    (["Gallons", "Budgeted usage"], [100, 150], 100, None),
+    (["Budgeted usage", "Gallons"], [150, 100], 100, None),
+])
+def test_never_usage_columns_and_the_single_actual_column(
+        targets: list[dict], heads: list[str], vals: list[Any], value: float, flag: str | None) -> None:
+    found = _read(_row(heads, vals), targets)
+    assert len(found) == 1 and found[0][0] == value
+    assert ("planned_quantity" in found[0][2]) == (flag == "planned_quantity")
+    assert ("estimated_quantity" in found[0][2]) == (flag == "estimated_quantity")
+
+
+def test_a_budgeted_usage_column_beside_gallons_reads_gallons_with_a_unit(targets: list[dict]) -> None:
+    assert _read(_row(["Gallons", "Budgeted usage"], [100, 150]), targets)[0][:2] == (100, "gal")  # was 150, no unit
+
+
+def test_two_actual_columns_keep_todays_pick_and_flag(targets: list[dict]) -> None:
+    found = _read(_row(["Gallons used", "Gallons delivered", "Budget gallons"], [100, 110, 150]), targets)
+    assert found[0][0] == 110 and "planned_quantity" not in found[0][2]  # more than one actual: today's pick (highest score)
+
+
+def test_a_quantity_column_naming_another_fuel_is_not_this_rows(targets: list[dict]) -> None:
+    # a Diesel row never reads the propane column; here nothing else is left to read for it
+    assert _values(_book(("S", _row(["Diesel gallons (estimated)", "Propane gallons"], [100, 300]))), targets) == []
+
+
+@pytest.mark.parametrize("head, expected, flag", [
+    (["Estimated kWh", "On-peak kWh"], 5000, "estimated_quantity"),
+    (["Budget kWh", "Solar kWh"], 5000, "planned_quantity"),
+    (["Actual kWh", "Budget kWh"], 5000, None),
+])
+def test_electricity_columns(head: list[str], expected: float, flag: str | None) -> None:
+    from backend.app.services.electricity_extractor import ElectricityExtractor
+
+    book = _book(("S", [["Account", "Month", *head], ["A-1", "2025-01", 5000, 2000 if "On-peak kWh" in head else 5200]]))
+    elec = ExtractionTargetService().get_targets_for_canonical_type("CT-S2-ELEC")
+    out = ElectricityExtractor().extract(book, elec, "EV-1")
+    quantity = [c for c in out.candidates if c["field_name"] == "activity_quantity" and c["normalized_value"] is not None]
+    assert len(quantity) == 1 and float(quantity[0]["raw_value"]) == expected
+    assert ((flag or "") in quantity[0]["validation_flags"]) if flag else not (
+        {"planned_quantity", "estimated_quantity"} & set(quantity[0]["validation_flags"]))

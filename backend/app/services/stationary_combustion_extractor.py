@@ -56,6 +56,11 @@ NOT_READ = "not_read"
 DIFFERS_FROM_HEADER = "differs_from_header"
 UNIT_FROM_DOCUMENT_LINE = "unit_from_document_line"  # the unit is a line of the sheet or page, not the table's own: not informational
 DOCUMENT_UNIT_NOT_FIT = "document_unit_not_fit"  # that line's unit cannot be this fuel's: no unit is taken
+# A header that is never a usage column: a difference, a running total, a past period, a stock level, a share, a part
+_NOT_USAGE_HEADER = re.compile(
+    r"\b(?:variance|difference|diff|over|under|ytd|year to date|to date|prior|previous|last year|remaining|target|"
+    r"ending inventory|inventory|balance|percent|on hand|on[- ]peak|off[- ]peak|solar|generated|exported)\b|%")
+_ACTUAL_WORD = re.compile(r"\b(?:actual|used|usage|consumption|consumed|delivered|billed|purchased)\b")
 # A quantity header that is not the actual use: planned, budgeted, ordered, forecast or estimated (words, not substrings)
 _PLANNED_OR_ESTIMATED_HEADER = re.compile(r"\b(?:budget\w*|ordered|planned|forecast\w*|est|estimat\w*)\b")
 ESTIMATED_QUANTITY = "estimated_quantity"  # the table's quantity header says estimated: a person checks
@@ -2772,6 +2777,8 @@ class StationaryCombustionExtractor:
             return None  # header rows carry labels, not values
         scores: list[tuple[int, int]] = []
         for index, text in enumerate(texts):
+            if _NOT_USAGE_HEADER.search(text):
+                continue  # variance, year to date, prior year, inventory, on-peak, solar...: never the usage column
             score = self._quantity_header_score(text)
             if score > 0:
                 scores.append((score, index))
@@ -2782,11 +2789,12 @@ class StationaryCombustionExtractor:
                                         and self._two_column_header_is_usage(texts, scores)):
             return None  # two columns are only read from a spreadsheet (or a CSV file), where a table is a block of columns
         columns: dict[str, int] = {"quantity": max(scores)[1]}
-        # A table with an actual-quantity column and a planned, budgeted, ordered, forecast or estimated one reads the
-        # actual column, whichever sits to the right. With only such columns, the best of them is read (and flagged).
-        actual = [sc for sc in scores if sc[0] >= 2 and not _PLANNED_OR_ESTIMATED_HEADER.search(texts[sc[1]])]
-        if actual and len(row.cells) > 2:
-            columns["quantity"] = max(actual)[1]
+        # A table with exactly one actual-quantity column and a planned, budgeted, ordered, forecast or estimated one
+        # reads the actual column, whichever sits to the right. With none or several, today's pick (and its flag) stays.
+        if len(row.cells) > 2 and any(_PLANNED_OR_ESTIMATED_HEADER.search(texts[i]) for _, i in scores):
+            actual = [sc for sc in scores if self._is_actual_header(texts[sc[1]])]
+            if len(actual) == 1:
+                columns["quantity"] = actual[0][1]
         if self.RUN_LOG_WITHOUT_FUEL and any(_RUN_HOURS_RE.search(t.replace("_", " ")) for t in texts):
             added = self._fuel_added_index(texts)
             if added is not None:
@@ -2858,6 +2866,19 @@ class StationaryCombustionExtractor:
 
     def _canonical_unit(self, text: str | None) -> str | None:
         return fuel_units.canonical_unit(text)
+
+    def _is_actual_header(self, text: str) -> bool:
+        """A header that says it is the actual quantity (actual, used, usage, consumption, consumed, delivered, billed,
+        purchased), or is only a unit or quantity word ("Gallons", "kWh", "Quantity", "Steam (Mlb)")."""
+
+        if _PLANNED_OR_ESTIMATED_HEADER.search(text) or _NOT_USAGE_HEADER.search(text):
+            return False
+        if _ACTUAL_WORD.search(text) or text.strip() in ("quantity", "qty"):
+            return True
+        if self._canonical_unit(text) is not None:
+            return True
+        paren = re.fullmatch(r"([a-z]+)\s*\(([^()]{1,20})\)", text.strip())
+        return bool(paren and self._canonical_unit(paren.group(2)))
 
     def _quantity_header_score(self, text: str) -> int:
         bare = text.strip(" :#")
@@ -3015,6 +3036,10 @@ class StationaryCombustionExtractor:
                     # A fuel column whose cell names no fuel this reader knows: the row is kept with no fuel
                     # (flagged below), never read as the document's first fuel.
                 fuel = Located(product_cell.text, [product_cell], row, CONF_TABLE)
+                named = self._fuel(header_text)
+                row_fuel = self._fuel(product_cell.text)
+                if named is not None and row_fuel is not None and named[0] != row_fuel[0]:
+                    continue  # the quantity column names another fuel than this row's: not this row's usage
             hint_cell = assigned.get(columns["id"]) if "id" in columns else None
             record = UsageRecord(
                 quantity=Located(number[1], [qty_cell], row, CONF_TABLE, context=self._row_context(header_row, row)),

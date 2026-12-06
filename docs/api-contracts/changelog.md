@@ -1,12 +1,22 @@
 # Changelog
 
-## A4: the actual quantity column is read before a planned or estimated one (5 Dec 2026)
+## A4: read the actual quantity column; never-usage columns (5 Dec 2026)
 
-Stacked on #500. No route is new, no migration, no schema change, no new flag. **This moves numbers on tables that have both an actual and a planned or estimated quantity column. No value or unit of the repository corpus moves** (124 files, every extractor, read before and after: identical).
+Stacked on #500. No route is new, no migration, no schema change, no new flag. **This moves numbers (and, in one layout, a unit) on tables with a planned/estimated column or a variance, running-total, prior-period, stock or share column, for every reader that shares the table reader (stationary, mobile, electricity, thermal; not refrigerant). No value or unit of the repository corpus moves** (124 files, every extractor, read before and after: identical).
 
-- **Now.** On a table of three or more columns with an actual-quantity column (a quantity header with a unit or quantity word) and a column whose header says budget, ordered, planned, forecast or estimated, the actual column is read, whichever side it is on. Before, the last column of equal score won, so a budget or estimate to the right of the actual figure was read (flagged `planned_quantity` / `estimated_quantity`).
-- **Only planned or estimated columns:** unchanged (the best of them is read and flagged).
-- **Before -> after** (invented, hand-worked): `Site | Fuel | Actual gallons | Budget gallons` / `North | Diesel | 100 | 150`: 150 gal `planned_quantity` -> 100 gal, no flag. `Actual gallons | Estimated gallons` (100 | 150): 150 `estimated_quantity` -> 100. Thermal `Account | Month | Steam (Mlb) | Forecast Mlb` (50 | 60): 60 `planned_quantity` -> 50. Reverse column order (`Budget gallons | Actual gallons`, 150 | 100) read 100 before and still does.
+- **Never a usage column.** A column whose header has any of: variance, difference, diff, over, under, ytd, year to date, to date, prior, previous, last year, remaining, target, ending inventory, inventory, on hand, balance, %, percent, on-peak, off-peak, solar, generated, exported is no longer read as the usage column. A quantity column whose header names a fuel other than the row's (`Propane gallons` on a Diesel row) gives that row no reading from it.
+- **One actual column.** An actual column says actual, used, usage, consumption, consumed, delivered, billed or purchased, or is only a unit or quantity word (`Gallons`, `kWh`, `Quantity`, `Steam (Mlb)`). On a table of three or more columns with a planned, budgeted, ordered, forecast or estimated column and exactly one actual column, the actual column is read. With none or several, today's pick and its flag stay.
+- **Before -> after** (invented, hand-worked; rows `North | Diesel`, columns after `Site | Fuel`; a moved value loses its `planned_quantity` / `estimated_quantity` flag because it is now the actual column):
+  - `Actual gallons | Budget gallons` 100 | 150: 150 gal `planned_quantity` -> 100 gal, no flag. Also `Actual gallons | Estimated gallons`: 150 `estimated_quantity` -> 100.
+  - **Unit change:** `Gallons | Budgeted usage` (and reverse order) 100 | 150: 150, `unit_missing`, `planned_quantity` -> 100 gal, no flag.
+  - Thermal `Steam (Mlb) | Forecast Mlb` 50 | 60: 60 `planned_quantity` -> 50. Electricity `Actual kWh | Budget kWh` 5000 | 5200: 5200 (5.2 MWh) `planned_quantity` -> 5000 (5 MWh). Mobile `Actual gallons | Budget gallons` 100 | 150: 150 `planned_quantity` -> 100.
+  - `Actual gallons | Variance (gal) | Budget gallons` 160 | 10 | 150: 150 `planned_quantity` -> 160 (also with `Over/(under) gal` or `Difference (gal)` for the variance). `Actual gallons | Budget gallons | Variance (gal)` 160 | 150 | 10: 10, no flag -> 160.
+  - `Actual gallons | Actual YTD gallons | Budget gallons` 100 | 900 | 150: 150 `planned_quantity` -> 100. `Actual gallons | Prior year gallons | Budget gallons` 100 | 90 | 150: 150 -> 100.
+  - `Estimated use (gal) | Ending inventory (gal)` (or `On hand (gal)`) 150 | 2000: 2000, no flag -> 150 `estimated_quantity`.
+  - `Budget gallons | Target gallons` 150 | 140: 140, no flag -> 150 `planned_quantity`. `Budget gallons | Remaining gallons` 150 | 50: 50 -> 150 `planned_quantity`.
+  - Electricity `Estimated kWh | On-peak kWh` 5000 | 2000: 2000 kWh, no flag -> 5000 kWh `estimated_quantity`. `Budget kWh | Solar kWh` 5000 | 800: 800 -> 5000 `planned_quantity`.
+  - `Diesel gallons (estimated) | Propane gallons` 100 | 300 on a Diesel row: 300 (the propane figure), no flag -> nothing read for that row.
+- **Unchanged:** reverse order of the first pair (100 before and after); only planned or estimated columns (read and flagged, the last of equal score); two-column tables; `Gallons used | Gallons delivered | Budget gallons` (two actual columns: today's pick); `Estimated therms | CCF` still reads the CCF column (not changed here).
 
 ## C3: a two-row header gives its unit to the quantity column (5 Dec 2026)
 
