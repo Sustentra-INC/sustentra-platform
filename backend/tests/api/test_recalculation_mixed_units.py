@@ -134,3 +134,31 @@ def test_a_single_calculation_keeps_its_unsuffixed_box_ids(act_as, wired: FakeSt
     _, made = _lines(wired, act_as, [GAS[1]])
     ids = {b["id"] for s in made["trace"]["steps"] for b in s["blocks"]}
     assert {"activity", "emissions.CO2", "gwp.CO2"} <= ids
+
+
+def test_notes_on_a_box_that_is_gone_are_returned_as_unplaced_and_come_back(
+        act_as, wired: FakeStore) -> None:  # noqa: ANN001, F811
+    from datetime import datetime, timezone
+
+    from backend.app.services import comment_service as cs
+
+    stamp = datetime(2026, 12, 5, 9, 30, tzinfo=timezone.utc)
+
+    def shown(docs: list) -> tuple[dict, str]:
+        line, made = _lines(wired, act_as, docs)
+        key = line["key"]
+        counts = {cs.box_key(key, "emissions.CO2"): cs.NoteCount(2, stamp)}  # two notes on the single-run CO2 box
+        return cs.with_note_counts(made["trace"], key, counts), key
+
+    single, key = shown([GAS[0]])  # ccf only
+    box = cs.box_key(key, "emissions.CO2")
+    placed = {b["notes_key"]: b["notes_count"] for s in single["steps"] for b in s["blocks"]}
+    assert placed[box] == 2 and single["unplaced_notes"] == []
+
+    mixed, _ = shown(GAS)  # an MMBtu bill makes the line mixed: the box is renamed by calculation
+    assert box not in {b["notes_key"] for s in mixed["steps"] for b in s["blocks"]}
+    assert mixed["unplaced_notes"] == [{"notes_key": box, "notes_count": 2, "latest_note_at": stamp.isoformat()}]
+
+    back, _ = shown([GAS[0]])  # the MMBtu bill goes: the notes are back on their box
+    assert back["unplaced_notes"] == []
+    assert {b["notes_key"]: b["notes_count"] for s in back["steps"] for b in s["blocks"]}[box] == 2
