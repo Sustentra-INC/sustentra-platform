@@ -24,11 +24,13 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.api import documents as documents_api
 from backend.app.api.s1_access import can_see, org_of, s1_reader, s1_writer
 from backend.app.core.auth import CurrentUser
 from backend.app.core.config import get_settings
+from backend.app.core.db import get_db_session
 from backend.app.repositories.document_chunk_repository import ChunkSummary
 from backend.app.repositories.processing_run_repository import ProcessingRun
 from backend.app.services import document_audit
@@ -139,8 +141,10 @@ def start_processing_run(
     request: Request,
     payload: StartProcessingRunRequest | None = None,
     user: CurrentUser = Depends(s1_writer),
+    db: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> dict[str, Any]:
     document = documents_api.processable_document(document_id, user)
+    documents_api.refuse_archived_document(db, document)
     body = payload or StartProcessingRunRequest()
     service = documents_api.processing_service()
     try:

@@ -23,6 +23,7 @@ e.g. a water bill that has meters, CCF and a billing period).
 from __future__ import annotations
 
 import copy
+import math
 import re
 from collections import Counter
 from contextvars import ContextVar
@@ -56,7 +57,45 @@ NOT_READ = "not_read"
 DIFFERS_FROM_HEADER = "differs_from_header"
 UNIT_FROM_DOCUMENT_LINE = "unit_from_document_line"  # the unit is a line of the sheet or page, not the table's own: not informational
 DOCUMENT_UNIT_NOT_FIT = "document_unit_not_fit"  # that line's unit cannot be this fuel's: no unit is taken
-ESTIMATED_QUANTITY = "estimated_quantity"  # a two-column table's quantity header says estimated: a person checks
+# A header that is never a usage column. Strong words always drop it (a difference, a running total, a past period, a
+# stock level, a share); weak words (a part of the use: time-of-use, solar, generated, exported) drop it only when the
+# header says no usage word ("Billed kWh (on-peak + off-peak)", "Usage net of solar (kWh)" are read).
+_NOT_USAGE_STRONG = re.compile(
+    r"\b(?:variance|difference|diff|ytd|year to date|to date|prior|previous|last year|remaining|target|"
+    r"inventory|balance|percent|on hand)\b|%|\bover\s*/\s*\(?under\)?|\bover\s*\(under\)|\(over\)\s*under")
+_TIME_OF_USE = re.compile(r"\b(?:on[- ]peak|off[- ]peak|mid[- ]peak|shoulder)\b")
+_TOTAL_WORD = re.compile(r"\bboth\b|\+")  # a header that adds the parts up; "Total on-peak kWh" is still one part
+_BARE_PEAK = re.compile(r"\bpeak\b")  # "Peak kWh" beside "Off-peak kWh": the first of the time-of-use parts
+_NOT_USAGE_WEAK = re.compile(r"\b(?:solar|generated|exported)\b")
+_USAGE_WORD = re.compile(r"\b(?:actual|used|usage|consumption|consumed|delivered|billed|purchased|net)\b")
+_BLANK_PART = ("", "-", "\u2014", "\u2013")  # a time-of-use part printed as blank or a dash: zero use
+
+
+def _not_usage_header(text: str) -> bool:
+    return bool(_NOT_USAGE_STRONG.search(text) or (_NOT_USAGE_WEAK.search(text) and not _USAGE_WORD.search(text)))
+
+
+# Fuel families of a header or a fuel cell: one family is one fuel for the "column names another fuel" test.
+_FUEL_FAMILIES = (
+    ("propane", re.compile(r"\b(?:propane|lpg|lp gas)\b")),
+    ("gasoline", re.compile(r"\b(?:gasoline|petrol|unleaded)\b")),
+    ("diesel", re.compile(r"\b(?:diesel|biodiesel|distillate|gas oil|ulsd|heating oil|fuel oil(?: ?#? ?2)?|no\.? ?2|b\d{1,2})\b|#2")),
+    ("natural_gas", re.compile(r"\b(?:natural gas|nat gas|ng|gas)\b")),
+)
+
+
+def _fuel_family(text: str) -> str | None:
+    low = _norm(text)
+    return next((name for name, pattern in _FUEL_FAMILIES if pattern.search(low)), None)
+
+
+_ACTUAL_WORD = re.compile(r"\b(?:actual|used|usage|consumption|consumed|delivered|billed|purchased)\b")
+# A quantity header that is not the actual use: planned, budgeted, ordered, forecast or estimated (words, not substrings)
+_PLANNED_OR_ESTIMATED_HEADER = re.compile(r"\b(?:budget\w*|ordered|planned|forecast\w*|est|estimat\w*)\b")
+FUEL_COLUMN_NOT_FOUND = "fuel_column_not_found"  # side-by-side fuel columns, none names this row's fuel; not informational
+SUMMED_TIME_OF_USE = "summed_time_of_use"  # no total column: the quantity is the sum of the time-of-use columns; not informational
+ESTIMATED_QUANTITY = "estimated_quantity"  # the table's quantity header says estimated: a person checks
+PLANNED_QUANTITY = "planned_quantity"  # a 3+ column table's quantity header says budget/ordered/planned/forecast: not informational
 HEADER_UNIT_NOT_FIT = "header_unit_not_fit"  # the table's own unit cannot be this fuel's: kept as printed, a person checks
 METER_ID_LENGTH_DIFFERS = "meter_id_length_differs"  # a meter read after a Total only as the next number (G-9 -> G-10)
 POSSIBLE_DOUBLE_COUNT = "possible_double_count"  # not informational: bulk accept skips it
@@ -590,8 +629,13 @@ class UsageRecord:
     total_check: str | None = None  # a statement of account whose total differs from its invoices': kept, and flagged
     unit_note: str | None = None  # the unit came from a note on the sheet: "applied", or "not_fit" when it cannot fit the fuel
     id_length_differs: bool = False  # its id is the previous meter's number plus one in more digits: flagged for review
+    unit_conflict: bool = False  # a unit line and the super-header state different units: neither is taken
+    super_unit: Located | None = None  # the unit stated by the header cell above the quantity header (a two-row header)
     doc_unit: str | None = None  # its unit came from a unit line of the sheet or page: "applied", or "not_fit" (none taken)
-    estimated: bool = False  # a two-column table whose quantity header says estimate(d): read, flagged
+    estimated: bool = False  # a table whose quantity header says estimate(d): read, flagged
+    fuel_column_missing: bool = False  # side-by-side fuel columns and none names this row's fuel: today's pick, flagged
+    summed_tou: bool = False  # its quantity is the sum of on-peak/off-peak columns (no total column): flagged
+    planned: bool = False  # a 3+ column table whose quantity header says budget/ordered/planned/forecast: read, flagged
     header_unit_not_fit: bool = False  # its own unit (column header or cell) cannot be this fuel's: flagged, not changed
     double_count: str | None = None  # a sheet's line that another sheet may repeat: kept, flagged possible_double_count
 
@@ -2765,10 +2809,20 @@ class StationaryCombustionExtractor:
         if any(re.search(r"\d{3}|\d,\d|\d\.\d|\d/\d", t) for t in undated):
             return None  # header rows carry labels, not values
         scores: list[tuple[int, int]] = []
+        # "Peak kWh | Off-peak kWh": a bare Peak is a time-of-use part when the row has another part
+        drop_peak = self.SUMS_TIME_OF_USE and any(_TIME_OF_USE.search(t) and not _TOTAL_WORD.search(t) for t in texts)
         for index, text in enumerate(texts):
+            if self._not_usage(text) or (drop_peak and _BARE_PEAK.search(text) and not _TOTAL_WORD.search(text)):
+                continue  # variance, year to date, prior year, inventory, on-peak, solar...: never the usage column
             score = self._quantity_header_score(text)
             if score > 0:
                 scores.append((score, index))
+        sum_tou = False
+        if not scores and self.SUMS_TIME_OF_USE and len(row.cells) >= 3:
+            parts = self._tou_columns(texts)
+            if parts:
+                scores.append((self._quantity_header_score(texts[parts[0]]), parts[0]))
+                sum_tou = True  # only time-of-use columns and no total: their sum is the quantity (flagged)
         if not scores:
             return None
         if len(row.cells) == 2 and not (all(c.column is not None for c in row.cells)
@@ -2776,6 +2830,14 @@ class StationaryCombustionExtractor:
                                         and self._two_column_header_is_usage(texts, scores)):
             return None  # two columns are only read from a spreadsheet (or a CSV file), where a table is a block of columns
         columns: dict[str, int] = {"quantity": max(scores)[1]}
+        if sum_tou:
+            columns["tou_sum"] = 1
+        # A table with exactly one actual-quantity column and a planned, budgeted, ordered, forecast or estimated one
+        # reads the actual column, whichever sits to the right. With none or several, today's pick (and its flag) stays.
+        if len(row.cells) > 2 and any(_PLANNED_OR_ESTIMATED_HEADER.search(texts[i]) for _, i in scores):
+            actual = [sc for sc in scores if self._is_actual_header(texts[sc[1]])]
+            if len(actual) == 1:
+                columns["quantity"] = actual[0][1]
         if self.RUN_LOG_WITHOUT_FUEL and any(_RUN_HOURS_RE.search(t.replace("_", " ")) for t in texts):
             added = self._fuel_added_index(texts)
             if added is not None:
@@ -2848,6 +2910,45 @@ class StationaryCombustionExtractor:
     def _canonical_unit(self, text: str | None) -> str | None:
         return fuel_units.canonical_unit(text)
 
+    SUMS_TIME_OF_USE = False  # the electricity reader reads on-/off-peak columns as their sum when no total is given
+
+    def _not_usage(self, text: str) -> bool:
+        """A header that is never the usage column. For the electricity reader, a time-of-use part (on-peak, off-peak,
+        mid-peak, shoulder, unless the header also says total, both, all or "+") is one too: its parts are summed."""
+
+        if _not_usage_header(text):
+            return True
+        return bool(self.SUMS_TIME_OF_USE and _TIME_OF_USE.search(text) and not _TOTAL_WORD.search(text))
+
+    def _tou_columns(self, texts: Sequence[str]) -> list[int]:
+        """Cell positions of the time-of-use parts, all in the dimension of the first (kWh and MWh, never kW)."""
+
+        found: list[tuple[int, str]] = []
+        has_parts = any(_TIME_OF_USE.search(t) and not _TOTAL_WORD.search(t) for t in texts)
+        for i, t in enumerate(texts):
+            if (((_TIME_OF_USE.search(t) or (has_parts and _BARE_PEAK.search(t))) and not _TOTAL_WORD.search(t))
+                    and not _NOT_USAGE_STRONG.search(t) and self._quantity_header_score(t) > 0):
+                unit = self._canonical_unit(t) or self._find_unit(t)
+                if unit is not None:
+                    found.append((i, unit))
+        if not found:
+            return []
+        dimension = fuel_units.dimension_of(found[0][1])
+        return [i for i, u in found if fuel_units.dimension_of(u) == dimension]
+
+    def _is_actual_header(self, text: str) -> bool:
+        """A header that says it is the actual quantity (actual, used, usage, consumption, consumed, delivered, billed,
+        purchased), or is only a unit or quantity word ("Gallons", "kWh", "Quantity", "Steam (Mlb)")."""
+
+        if _PLANNED_OR_ESTIMATED_HEADER.search(text) or self._not_usage(text):
+            return False
+        if _ACTUAL_WORD.search(text) or text.strip() in ("quantity", "qty"):
+            return True
+        if self._canonical_unit(text) is not None:
+            return True
+        paren = re.fullmatch(r"([a-z]+)\s*\(([^()]{1,20})\)", text.strip())
+        return bool(paren and self._canonical_unit(paren.group(2)))
+
     def _quantity_header_score(self, text: str) -> int:
         bare = text.strip(" :#")
         if any(word in text for word in self.QTY_EXCLUDE) or bare in self.UNIT_HEADERS or bare.endswith(" unit"):
@@ -2875,7 +2976,71 @@ class StationaryCombustionExtractor:
             score = min(score, 1)
         return score
 
+    def _super_header_unit(self, rows: Sequence[Row], header_row: Row, columns: dict[str, int]) -> Located | None:
+        """A two-row header: the unit the cell directly above the quantity header states ("Consumption (therms)" over
+        "Usage"). Only a text cell of the row just above the header, in the quantity's own column, in a row with no
+        figure in it. Whether it fits the fuel is judged per record (``_record_values``)."""
+
+        quantity = header_row.cells[columns["quantity"]]
+        column = self._column_of(quantity)
+        if column is None:
+            return None
+        # another column of the header row that reads as the quantity just as well: which column is the quantity is
+        # not certain (side-by-side tables), so the cell above is not taken for it
+        score = self._quantity_header_score(_norm(quantity.text))
+        if any(c is not quantity and self._quantity_header_score(_norm(c.text)) >= score for c in header_row.cells):
+            return None
+        above = next((r for r in reversed(rows[:header_row.index])
+                      if r.sheet == header_row.sheet and r.page == header_row.page), None)
+        # the header block directly above: a row of two or more text cells with no digit in any (a sheet title is one
+        # cell, an earlier table's data row has an id or a figure)
+        if (above is None or above.hidden or len(above.cells) < 2
+                or any(re.search(r"\d", c.text) for c in above.cells)):
+            return None
+        if (above.sheet_row is not None and header_row.sheet_row is not None
+                and header_row.sheet_row - above.sheet_row != 1):
+            return None  # directly above only: a blank row between is not a two-row header
+        cell = next((c for c in above.cells if self._column_of(c) == column), None)
+        if cell is None or re.search(r"\bper\b|/|\brate\b|\bcost\b|\bprice\b|\$", cell.text, re.I):
+            return None
+        paren = re.search(r"\(([^()]{1,20})\)", cell.text)
+        text = paren.group(1) if paren and self._canonical_unit(paren.group(1)) else cell.text
+        found = self._canonical_unit(text) or self._find_unit(cell.text)
+        if found is None:
+            return None
+        return Located(found, [cell], above, CONF_TABLE)  # the unit actually found, so the fuel-fit check judges it
+
     def _table_records(self, rows: Sequence[Row], header_row: Row, columns: dict[str, int]) -> list[UsageRecord]:
+        records = self._table_records_core(rows, header_row, columns)
+        # Side-by-side quantity columns that name different fuel families ("Diesel gallons | Propane gallons"): each row
+        # reads the column that names its own fuel family. A row whose family no column names keeps today's pick and is
+        # flagged. Never a skipped row. One quantity column that names a fuel is read for every row, whatever its fuel.
+        texts = [_norm(c.text) for c in header_row.cells]
+        family_columns: dict[int, str] = {}
+        for index, text in enumerate(texts):
+            family = _fuel_family(text)
+            if family is not None and not self._not_usage(text) and self._quantity_header_score(text) > 0:
+                family_columns[index] = family
+        if len(set(family_columns.values())) < 2 or "product" not in columns:
+            return records
+        result: list[UsageRecord] = []
+        alternatives: dict[int, dict[int, UsageRecord]] = {}
+        for record in records:
+            row_family = _fuel_family(record.fuel.raw) if record.fuel is not None else None
+            target = next((i for i, f in family_columns.items() if f == row_family), None)
+            if target is None:
+                record.fuel_column_missing = True  # no column names this row's fuel: today's pick, flagged for a person
+                result.append(record)
+            elif target == columns["quantity"] or record.quantity.row is None:
+                result.append(record)
+            else:
+                if target not in alternatives:
+                    alternatives[target] = {r.quantity.row.index: r for r in self._table_records_core(
+                        rows, header_row, {**columns, "quantity": target}) if r.quantity.row is not None}
+                result.append(alternatives[target].get(record.quantity.row.index, record))
+        return result
+
+    def _table_records_core(self, rows: Sequence[Row], header_row: Row, columns: dict[str, int]) -> list[UsageRecord]:
         header_cells = header_row.cells
         header_text = header_cells[columns["quantity"]].text
         paren = re.search(r"\(([^()]{1,20})\)", header_text)
@@ -2885,6 +3050,8 @@ class StationaryCombustionExtractor:
         columns = self._product_column(rows, header_row, columns)
         sheet_unit = (self._sheet_stated_unit(rows, header_row)
                       if header_unit is None and len(header_cells) == 2 and "unit" not in columns else None)
+        super_unit = (self._super_header_unit(rows, header_row, columns)
+                      if header_unit is None and sheet_unit is None and "unit" not in columns else None)
         run_log = self.RUN_LOG_WITHOUT_FUEL and any(
             _RUN_HOURS_RE.search(_norm(c.text).replace("_", " ")) for c in header_cells)
         records: list[UsageRecord] = []
@@ -2936,6 +3103,33 @@ class StationaryCombustionExtractor:
                 continue
             qty_cell = assigned.get(columns["quantity"])
             number = parse_number(qty_cell.text) if qty_cell is not None else None
+            qty_cells = [qty_cell] if qty_cell is not None else []
+            if "tou_sum" in columns:
+                # only time-of-use columns: the sum of this row's parts. A blank or dash part is 0 when another part is a
+                # number (blank, dash, N/A, *, text); the table ends only when no part is a number. Parts in another unit of the same dimension are
+                # converted (exact) to the first part's unit.
+                tou = self._tou_columns(header_texts)
+                first_unit = self._canonical_unit(header_texts[tou[0]]) or self._find_unit(header_texts[tou[0]])
+                amounts: list[float] = []
+                parts = [assigned.get(i) for i in tou]
+                bad = False
+                for index, cell in zip(tou, parts):
+                    if cell is None or cell.text.strip() in _BLANK_PART:
+                        continue
+                    n = parse_number(cell.text)
+                    unit = self._canonical_unit(header_texts[index]) or self._find_unit(header_texts[index])
+                    if n is None:
+                        continue  # "N/A", "*", text: no figure printed, counts as 0 while another part is a number
+                    if unit is None or first_unit is None:
+                        bad = True
+                        break
+                    amounts.append(fuel_units.convert_exact(n[0], unit, first_unit))
+                if bad or not amounts:
+                    break
+                total = math.fsum(amounts)
+                number = (total, repr(total))
+                qty_cells = [c for c in parts if c is not None and c.text.strip() not in _BLANK_PART]
+                qty_cell = qty_cells[0]
             if qty_cell is None or number is None:
                 break  # a usage table's data starts right under its header
             last_top = row.top
@@ -2970,10 +3164,11 @@ class StationaryCombustionExtractor:
                 fuel = Located(product_cell.text, [product_cell], row, CONF_TABLE)
             hint_cell = assigned.get(columns["id"]) if "id" in columns else None
             record = UsageRecord(
-                quantity=Located(number[1], [qty_cell], row, CONF_TABLE, context=self._row_context(header_row, row)),
+                quantity=Located(number[1], qty_cells, row, CONF_TABLE, context=self._row_context(header_row, row)),
                 unit_raw=unit_raw,
                 unit_located=unit_located,
                 unit_note="applied" if from_note else None,
+                super_unit=super_unit if unit_raw is None else None,
                 hint=hint_cell.text if hint_cell is not None else None,
                 hint_kind=(None if hint_cell is None else "meter"
                            if _norm(header_cells[columns["id"]].text).strip(" :#") in _METER_ID_HEADERS
@@ -2982,7 +3177,10 @@ class StationaryCombustionExtractor:
                 # A row with fewer cells than the header, placed by order only, may have shifted: its quantity
                 # column is then not certain, so the whole header row judges it (as before).
                 quantity_header=None if self._shifted_row(row, header_cells) else header_text,
-                estimated=len(header_cells) == 2 and bool(re.search(r"\b(?:est|estimat\w*)\b", _norm(header_text))),
+                summed_tou="tou_sum" in columns,
+                estimated=bool(re.search(r"\b(?:est|estimat\w*)\b", _norm(header_text))),
+                # two-column tables refuse these headers outright (_two_column_header_is_usage); wider ones read and flag
+                planned=len(header_cells) > 2 and bool(re.search(r"\b(?:budget\w*|ordered|planned|forecast\w*)\b", _norm(header_text))),
                 id_length_differs=widened or (hint_cell is not None and any(
                     r.id_length_differs and r.hint and self._meter_key(r.hint) == self._meter_key(hint_cell.text)
                     for r in records)),  # the whole block of a flagged meter, not its first row only
@@ -3736,20 +3934,46 @@ class StationaryCombustionExtractor:
                 return False
         if any(self._breaks_section(r, fuel, above_table=above) for r in between):
             return False
-        if self._is_another_tables_data(between, rows):
+        quantity_column = self._column_of(record.quantity.cells[0]) if record.quantity.cells else None
+        if self._is_another_tables_data(between, rows, quantity_column, check_headingless=above):
             return False
         if not above and self._starts_another_table_below(unit_row, rows):
             return False
         return True
 
+    _YEAR_HEADING = re.compile(r"(?:19|20)\d\d")  # a column heading that is a year: "Year | 2024 | 2025"
+
+    def _unit_line_reaches_super_header(self, unit: Located, record: UsageRecord, rows: Sequence[Row] | None,
+                                        fuel: str | None) -> bool:
+        """Whether a unit line of the document sits above the table with nothing between it and the table's header but
+        the super-header row itself (which, by its own quantity word, would otherwise end the unit line's section)."""
+
+        if rows is None or unit.row is None or record.super_unit is None or record.super_unit.row is None:
+            return False
+        unit_row, super_row = unit.row, record.super_unit.row
+        header = self._table_header_row(record.quantity.row, rows) if record.quantity.row else None
+        if (header is None or unit_row.sheet != header.sheet or unit_row.page != header.page
+                or unit_row.index >= super_row.index):
+            return False
+        between = [r for r in rows if unit_row.index < r.index < header.index and r is not super_row
+                   and r.sheet == header.sheet and r.page == header.page]
+        if unit_row.sheet_row is not None and header.sheet_row is not None:
+            if header.sheet_row - unit_row.sheet_row - 2 - len(between) > self.MAX_SPACER_ROWS:
+                return False
+        return not any(self._breaks_section(r, fuel, above_table=True) for r in between)
+
     def _is_heading_row(self, row: Row) -> bool:
-        """Two or more text headings: no number, no digit and no fuel in any cell, none a "label:" or a sentence."""
+        """Two or more text headings: no number, no digit and no fuel in any cell, none a "label:" or a sentence.
+        A cell that is only a year (1900-2099) is a heading too ("Year | 2024 | 2025"), with at least one text cell."""
 
         return (len(row.cells) >= 2 and not row.hidden
-                and all(re.search(r"[A-Za-z]", c.text) and not re.search(r"\d", c.text) and len(c.text) <= 40
-                        and not c.text.rstrip().endswith(":") and self._fuel(c.text) is None for c in row.cells))
+                and all((re.search(r"[A-Za-z]", c.text) and not re.search(r"\d", c.text) and len(c.text) <= 40
+                         and not c.text.rstrip().endswith(":") and self._fuel(c.text) is None)
+                        or self._YEAR_HEADING.fullmatch(c.text.strip()) for c in row.cells)
+                and any(re.search(r"[A-Za-z]", c.text) for c in row.cells))
 
-    def _is_another_tables_data(self, between: Sequence[Row], rows: Sequence[Row]) -> bool:
+    def _is_another_tables_data(self, between: Sequence[Row], rows: Sequence[Row], quantity_column: int | None = None,
+                                check_headingless: bool = False) -> bool:
         """Whether the rows between a unit line and the table hold another table: a row of text headings with the
         next row filling those same columns, and one more sign that it is a table and not a block of label and
         value lines ("Customer | Example Corp", "Account | 0123-4567", "Period | 2025"): the headings are three or
@@ -3762,6 +3986,9 @@ class StationaryCombustionExtractor:
             filled = [c for cell in other.cells if (c := self._column_of(cell)) is not None]
             return len(columns) == len(row.cells) and len(filled) == len(other.cells) and set(columns) <= set(filled)
 
+        # only for a unit line above the table: below it, the rows between are the table's own records
+        if check_headingless and self._headingless_table(between, quantity_column):
+            return True
         for position, row in enumerate(between[:-1]):
             if not self._is_heading_row(row):
                 continue
@@ -3783,6 +4010,32 @@ class StationaryCombustionExtractor:
                 return True
         return False
 
+    def _headingless_table(self, between: Sequence[Row], quantity_column: int | None) -> bool:
+        """Two or more consecutive rows that fill the same two-or-more columns, each starting with an id, digit, month
+        or quarter and holding a plain figure, are another table even with no heading row ("T-1 | 9000", "T-2 | 9500").
+        A word label ("Account", "Tank") starts no such row, so a block of label and value lines is not one."""
+
+        run: list[Row] = []
+        for row in between:
+            label = row.cells[0].text.strip() if row.cells else ""
+            columns = [c for cell in row.cells if (c := self._column_of(cell)) is not None]
+            # an id, date, month or quarter in ONE token ("T-1", "2025-01-31", "Jan"): "PO 4471 | 2025" is a label line
+            first_ok = (re.search(r"\d", label) and not re.search(r"\s", label)) or self._MONTH_LABEL.match(label) \
+                or self._QUARTER_LABEL.match(label)
+            numeric_at_quantity = any(self._is_numeric_cell(c.text) and self._column_of(c) == quantity_column
+                                      for c in row.cells[1:]) if quantity_column is not None else True
+            fits = (len(row.cells) >= 2 and not row.hidden and len(columns) == len(row.cells) and first_ok
+                    and any(self._is_numeric_cell(c.text) for c in row.cells[1:]) and numeric_at_quantity)
+            if fits and run and [self._column_of(c) for c in run[-1].cells] == columns:
+                run.append(row)
+            elif fits:
+                run = [row]
+            else:
+                run = []
+            if len(run) >= 2:
+                return True
+        return False
+
     def _starts_another_table_below(self, unit_row: Row, rows: Sequence[Row]) -> bool:
         """A unit line below the record and directly above another table's header row (at most the spacer rows
         between) belongs to that table, not to the record above it."""
@@ -3794,8 +4047,17 @@ class StationaryCombustionExtractor:
         if (unit_row.sheet_row is not None and following.sheet_row is not None
                 and following.sheet_row - unit_row.sheet_row - 1 > self.MAX_SPACER_ROWS):
             return False
-        return (len(following.cells) >= 2 and not any(self._is_numeric_cell(c.text) for c in following.cells)
-                and any(self._quantity_header_score(_norm(c.text)) > 0 for c in following.cells))
+        if not (len(following.cells) >= 2 and not any(self._is_numeric_cell(c.text) for c in following.cells)):
+            return False
+        if any(self._quantity_header_score(_norm(c.text)) > 0 for c in following.cells):
+            return True
+        # any row of text headings with a data row under it filling the same columns ("Tank | Capacity", "T-1 | 9000")
+        after = next((r for r in rows if r.index > following.index and r.sheet == unit_row.sheet
+                      and r.page == unit_row.page), None)
+        return (self._is_heading_row(following) and after is not None and not after.hidden
+                and len(after.cells) == len(following.cells)
+                and [self._column_of(c) for c in after.cells] == [self._column_of(c) for c in following.cells]
+                and any(self._is_numeric_cell(c.text) for c in after.cells))
 
     # =================================================================================
     # Record assembly
@@ -3820,7 +4082,26 @@ class StationaryCombustionExtractor:
             return values
         number = parse_number(record.quantity.raw)
         fuel = detected[0] if detected else None
-        if unit_hint is not None and not record.unit_raw:
+        if record.unit_conflict:
+            unit_hint = None
+        named = self._fuel(record.super_unit.cells[0].text) if record.super_unit and record.super_unit.cells else None
+        if (record.super_unit is not None and not record.unit_raw and not record.unit_conflict
+                and (named is None or fuel is None or named[0] == fuel)  # the cell above names another fuel: not taken
+                and (not self.CHECKS_UNIT_FIT or self._unit_fits_fuel(record.super_unit.raw, fuel))):
+            if (unit_hint is not None and self._unit_line_reaches_super_header(unit_hint, record, rows, fuel)
+                    and (not self.CHECKS_UNIT_FIT or self._unit_fits_fuel(unit_hint.raw, fuel))
+                    and self._canonical_unit(unit_hint.raw) != self._canonical_unit(record.super_unit.raw)):
+                record.unit_conflict = True  # "Unit | therms" and "Consumption (CCF)": neither is taken
+                unit_hint = None
+            else:
+                # A two-row header: the unit of the cell above the quantity header, when it can be this fuel's. Flagged
+                # like a document line (unit_from_document_line); one that cannot be this fuel's is not taken.
+                record.unit_raw, record.unit_located, record.doc_unit = (
+                    record.super_unit.raw, record.super_unit, "applied")
+                unit_hint = None
+        elif record.super_unit is not None and record.unit_located is record.super_unit:
+            unit_hint = None  # this record's unit was taken from its super-header (a second pass over the record)
+        elif unit_hint is not None and not record.unit_raw:
             # A unit line of the document: only for a table of its own sheet and section, and only when it can be
             # this fuel's unit. Otherwise no unit is taken (unit_missing).
             if not self._document_unit_applies(unit_hint, record, rows, fuel):
@@ -3909,6 +4190,15 @@ class StationaryCombustionExtractor:
             if (record.estimated and candidate.get("field_name") == "activity_quantity"
                     and ESTIMATED_QUANTITY not in candidate["validation_flags"]):
                 candidate["validation_flags"] = [*candidate["validation_flags"], ESTIMATED_QUANTITY]
+            if (record.fuel_column_missing and candidate.get("field_name") == "activity_quantity"
+                    and FUEL_COLUMN_NOT_FOUND not in candidate["validation_flags"]):
+                candidate["validation_flags"] = [*candidate["validation_flags"], FUEL_COLUMN_NOT_FOUND]
+            if (record.summed_tou and candidate.get("field_name") == "activity_quantity"
+                    and SUMMED_TIME_OF_USE not in candidate["validation_flags"]):
+                candidate["validation_flags"] = [*candidate["validation_flags"], SUMMED_TIME_OF_USE]
+            if (record.planned and candidate.get("field_name") == "activity_quantity"
+                    and PLANNED_QUANTITY not in candidate["validation_flags"]):
+                candidate["validation_flags"] = [*candidate["validation_flags"], PLANNED_QUANTITY]
         return candidate
 
     def _record_candidate_core(self, target: dict, values: dict[str, Any], document_id: str, evidence_id: str,
