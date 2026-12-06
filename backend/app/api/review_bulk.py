@@ -11,6 +11,8 @@ click on each value: the same candidate, the same record and the same audit even
 
 Which values: the ones the document-review screen shows (``services/review_bulk_service.py``). A document placed in
 a locked emission category (BE-14) is not refused: every value with no decision is left, reason ``category_locked``.
+A partly read document (C-1: its latest read stopped in it, nobody resolved that) is not refused either: every value with
+no decision is left, reason ``partly_read``, whatever ``include_flagged`` says.
 Refused: a document set aside (409 ``document_set_aside``), a Block 1 reference document (409 ``reference_document``), a document still
 being read (409 ``document_processing``), an archived engagement (409 ``engagement_archived``), another org's
 engagement or document (404).
@@ -142,7 +144,13 @@ def _plan(state: Any, results: list[dict[str, Any]], decisions: list[dict[str, A
     return plan_accept_all(
         results, visible(decisions, user), include_flagged=include_flagged, field_keys=field_keys,
         document_id=state.document_id, evidence_id=str(state.document.get("evidence_id") or "") or None,
-        locked=locked)
+        locked=locked, partly_read=_partly_read(state))
+
+
+def _partly_read(state: Any) -> bool:
+    """C-1: the document's latest read stopped in it and nobody has resolved that (the Evidence tree's own fields)."""
+
+    return bool(state.halt.get("partly_read")) and not state.halt.get("partly_read_resolved")
 
 
 def _held(skipped: list[dict[str, Any]]) -> dict[str, int]:

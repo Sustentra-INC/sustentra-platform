@@ -47,6 +47,7 @@ def _settled(value: Any) -> Any:
         # "id", "record_refs": every data quality finding names itself and its records (BE-15c, added since)
         # BE-11b, added since: where each line's share comes from, whether it is outside the boundary, and which
         # basis the totals add up (``share_basis``, ``consolidation_approach``)
+        # "partly_read_documents": [] on every engagement with no document read in part (C-1, added since)
         finding = "check" in value and "trigger" in value
         return {k: _settled(v) for k, v in value.items()
                 if not (k == "locked" and v is False) and not be11k_usual(k, v) and not (k == "period_blocked" and v is None)
@@ -57,6 +58,7 @@ def _settled(value: Any) -> Any:
                 and not (k == "consolidated_share_source" and isinstance(v, dict))
                 and not (k == "excluded_from_boundary" and v is False)
                 and not (k == "share_unmapped" and v is False)
+                and not (k == "partly_read_documents" and v == [])
                 and k not in ("share_basis", "consolidation_approach")}
     if isinstance(value, list):
         return [_settled(v) for v in value if v not in ("ef_source_unconfirmed", "ef_source_ambiguous")]

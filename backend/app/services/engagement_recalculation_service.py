@@ -47,7 +47,7 @@ from backend.app.services import calculation_lines as cl
 from backend.app.services import emissions_calculator as calc
 from backend.app.services import emissions_rollup as rollup
 from backend.app.services import (
-    category_lock, consolidation_basis, evidence_cache, line_totals, recalculation_lines, share_totals,
+    category_lock, consolidation_basis, evidence_cache, line_totals, partly_read, recalculation_lines, share_totals,
 )
 from backend.app.services.document_reads import DocumentReads, gc_paused
 from backend.app.services.halt_text import document_halt
@@ -597,6 +597,10 @@ class EngagementRecalculationService:
                 "candidate_count": sum(1 for i in latest.get("items") or [] if not _suggested(i)),
                 "suggested_count": sum(1 for i in latest.get("items") or [] if _suggested(i)),
                 **({"parent_document_id": document["parent_document_id"]} if document.get("parent_document_id") else {}),
+                # C-1: the latest read stopped in the document (only said when it did): the Summary names it
+                **({"partly_read": True, "pipeline_run_id": runs[document_id].get("pipeline_run_id"),
+                    "partly_read_reason": partly_read.reasons_of(runs.get(document_id))}
+                   if partly_read.is_partly_read(runs.get(document_id)) else {}),
             })
             reviews = reviews_for_latest_type(results, read.reviews)
             read_items = latest.get("items") or []
@@ -629,6 +633,42 @@ class EngagementRecalculationService:
             return reader(engagement_id)
         except Exception:  # noqa: BLE001 - the workpaper is never refused for a halt flag
             return {}
+
+    def _partly_read(self, engagement_id: str, reads: DocumentReads, decisions: dict[str, dict[str, Any]],
+                     records: list[ReviewedRecord], filing: recalculation_lines.Filing | None
+                     ) -> tuple[list[dict[str, Any]], dict[str, list[str]], dict[str, list[str]]]:
+        """C-1: (the unresolved partly read documents, the file names of those whose accepted values are counted by
+        emission category, and by calculation line). Only reads; a run that cannot be read leaves nothing marked."""
+
+        try:
+            runs = self._latest_runs(engagement_id)
+            superseded = superseded_ids(decisions)
+            documents = partly_read.unresolved(
+                reads.documents(), runs, decisions,
+                {str(d.get("document_id")): why for d in reads.documents()
+                 if (why := set_aside_reason(decisions, str(d.get("document_id")), superseded)) is not None})
+            blocking = {d["document_id"] for d in documents}
+            by_category: dict[str, list[str]] = {}
+            by_line: dict[str, list[str]] = {}
+            placed_in: dict[str, set[str]] = {}
+            if blocking and filing is not None:
+                for record in records:
+                    if record.document_id not in blocking or not any(
+                            f.status in REVIEWED for f in record.fields.values()):
+                        continue
+                    target = str(getattr(filing.slot_of.get(id(record)), "target", ""))
+                    category = category_lock.category_of_target(target)
+                    name = record.file_name or record.document_id
+                    if category is not None:
+                        by_category.setdefault(category, []).append(name)
+                        placed_in.setdefault(record.document_id, set()).add(category)
+                    by_line.setdefault(target, []).append(name)
+            for entry in documents:  # the categories a document's accepted values are counted in
+                entry["categories"] = sorted(placed_in.get(entry["document_id"], ()))
+            return documents, by_category, by_line
+        except Exception as exc:  # noqa: BLE001 - a read flag must never take the totals down
+            log.warning("partly read documents not read: %s", type(exc).__name__)
+            return [], {}, {}
 
     def _reads(self, engagement_id: str, can_see: Callable[[dict], bool]) -> DocumentReads:
         """The engagement's documents with their results and decisions, read in bulk (a fixed number of
@@ -785,6 +825,7 @@ class EngagementRecalculationService:
             if no_figure:
                 records = [r for r in records
                            if getattr(filing.slot_of.get(id(r)), "target", None) not in no_figure]
+        partly = self._partly_read(engagement_id, reads, decisions, records, filing)  # C-1: marks only, no number
         mark = (len(needs_input), len(awaiting))
         stationary = self._stationary(records, inputs, period, needs_input, awaiting)
         tag("stationary_combustion", *mark)
@@ -1098,6 +1139,7 @@ class EngagementRecalculationService:
         if locked_events:
             response.setdefault("calculation_line_decisions", {"lines_with_decisions": 0, "not_applied": [],
                                                                "orphaned": []})["held_by_lock"] = len(locked_events)
+        partly_read.annotate(response, *partly)
         if locked:
             category_lock.annotate(response, locked)
         else:  # every line says whether its category is locked

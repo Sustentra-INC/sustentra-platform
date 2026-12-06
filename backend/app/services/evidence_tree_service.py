@@ -18,7 +18,7 @@ from backend.app.domain import fuel_units
 from backend.app.reference.emission_factor_loader import EmissionFactorReference, default_emission_factor_reference
 from backend.app.services import ai_facility
 from backend.app.services import calculation_lines as cl
-from backend.app.services import category_lock, data_quality_checks, evidence_cache, request_origin
+from backend.app.services import category_lock, data_quality_checks, evidence_cache, partly_read, request_origin
 from backend.app.services.document_reads import DocumentReads, gc_paused
 from backend.app.services.ai_read_progress import summary as ai_read_summary
 from backend.app.services.halt_text import NOT_HALTED, document_halt, earlier_values, with_read_outcome
@@ -102,7 +102,8 @@ class DocState:
     # the document's latest pipeline run says its read stopped with nothing to review (``halted``, ``halt_code``,
     # ``halt_reason``: services/halt_text.document_halt)
     halt: dict[str, Any] = field(
-        default_factory=lambda: {**NOT_HALTED, "read_outcome": None, "values_from_earlier_read": False})
+        default_factory=lambda: {**NOT_HALTED, "read_outcome": None, "values_from_earlier_read": False,
+                                 "partly_read": False, "partly_read_reason": [], "partly_read_resolved": None})
 
 
 @dataclass
@@ -219,7 +220,8 @@ class EvidenceTreeService:
                                              with_history=True)
             state = DocState(document, document_id, canonical, _iso(latest.get("created_at")), records,
                              facility_suggestion=latest.get("facility_suggestion") or None,
-                             halt=self._halt(runs.get(document_id), document, latest, reading.get(document_id)))
+                             halt=self._halt(runs.get(document_id), document, latest, reading.get(document_id),
+                                             decisions.get(document_id)))
             if reason is not None:
                 set_aside.append({"document_id": document_id, "file_name": document.get("file_name"),
                                   "reason": reason})
@@ -277,17 +279,19 @@ class EvidenceTreeService:
 
     @staticmethod
     def _halt(run: dict[str, Any] | None, document: dict[str, Any], latest: dict[str, Any],
-              ai_read: dict[str, Any] | None = None) -> dict[str, Any]:
+              ai_read: dict[str, Any] | None = None, decision: dict[str, Any] | None = None) -> dict[str, Any]:
         """The row's halt fields. A halted read newer than the values the row still shows (a re-read that stopped
-        leaves no new values) says ``values_from_earlier_read``."""
+        leaves no new values) says ``values_from_earlier_read``. Also ``partly_read`` (C-1: the latest read stopped in
+        the document), ``partly_read_reason`` and ``partly_read_resolved`` (a person's "reviewed as is" for that read)."""
 
         halt = with_read_outcome(document_halt(run, document.get("processing_status")), document.get("processing_status"),
                                  None, ai_read)
         newer = (isinstance(run, dict) and latest.get("pipeline_run_id") and run.get("pipeline_run_id")
                  and run["pipeline_run_id"] != latest["pipeline_run_id"])
+        partly = partly_read.fields_of(run, decision)
         if halt["halted"] and newer and (latest.get("items") or []):
-            return earlier_values(halt)
-        return {**halt, "values_from_earlier_read": False}
+            return {**earlier_values(halt), **partly}
+        return {**halt, "values_from_earlier_read": False, **partly}
 
     def _reading_documents(self, documents: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
         """The AI read progress of each document whose latest run is queued again between reader passes (so

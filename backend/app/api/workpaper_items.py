@@ -162,10 +162,12 @@ async def save_workpaper_item(
         stored = await workpaper_item_service.get_items(db, engagement["id"], "document", [item_key], for_update=True)
         # The same goes for the folder a summary document sits in (Evidence Block 1 folders) and for a re-read a
         # move asked for (``rereadPending``).
+        # And a person's "reviewed as is" of a partly read document (``partialAccepted``, kept by its own route only).
         # Also where it came from when it was saved or replaced from a request reply's file (``origin``), and the
         # ``supersedes`` that replace added: the reviewers' other relationships stay theirs to edit.
-        payload = {k: v for k, v in payload.items() if k not in ("placements", "folderId", "rereadPending", "origin")}
-        for kept_key in ("placements", "folderId", "rereadPending", "origin"):
+        payload = {k: v for k, v in payload.items() if k not in ("placements", "folderId", "rereadPending", "origin",
+                                                     "partialAccepted")}
+        for kept_key in ("placements", "folderId", "rereadPending", "origin", "partialAccepted"):
             if stored and kept_key in stored[0]["payload"]:
                 payload[kept_key] = stored[0]["payload"][kept_key]
         await _require_known_replacements(engagement, user, payload)

@@ -21,6 +21,7 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.api.engagement_access import register_coded_errors
+from backend.app.api import partly_read as partly_read_api
 from backend.app.api.engagements import _visible, require_open_engagement
 from backend.app.api.s1_access import s1_reader, s1_writer
 from backend.app.core.auth import CurrentUser
@@ -112,6 +113,16 @@ def _fail(exc: SignoffError) -> JSONResponse:
     return JSONResponse(status_code=exc.status, content=body)
 
 
+def _depends_on_documents(payload: SignoffRequest) -> bool:
+    """Every sign-off but the Methodology page's (it depends on the methodology only, ``signoff_service.parts_of``)."""
+
+    try:
+        kind, key = signoffs.check_target(payload.target_type, payload.target_key)
+    except SignoffError:
+        return False  # a bad target is answered by ``apply`` (422), as before
+    return "documents" in signoffs.parts_of(kind, key)
+
+
 @router.post("/engagements/{engagement_id}/signoffs", response_model=SignoffState, status_code=201)
 async def post_signoff(
     engagement_id: str,
@@ -121,6 +132,11 @@ async def post_signoff(
     db: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> Any:
     engagement = await _engagement(db, engagement_id, user, write=True)
+    if payload.action == "sign" and _depends_on_documents(payload):
+        # C-1: a sign-off on figures built from documents waits until each partly read document is resolved
+        stopped = await partly_read_api.refused(db, engagement, user)
+        if stopped is not None:
+            return stopped
     try:
         state = await signoffs.apply(
             db, engagement, user, target_type=payload.target_type, target_key=payload.target_key,
