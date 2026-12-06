@@ -126,7 +126,15 @@ def _build(family: str, line: dict[str, Any], rows: list[dict[str, Any]], flags:
     company_runs = _groups(company_rows) if company_rows else None
     inputs: dict[str, TraceInput] = {}
 
+    # G2: on a line of several calculations a box is named by its calculation (fuel and base unit), not by its
+    # position, so a note on the ccf calculation's box stays on it when another calculation is added or the order moves
+    calculated = [r for r in (line["step1"].get("runs") or []) if r.get("calculated")]
+    tags = ([f"#{re.sub(r'[^a-z0-9]+', '-', str(r['fuel']).lower()).strip('-')}.{r['base_unit']}" for r in calculated]
+            if len(calculated) > 1 and len(calculated) == len(runs) else None)
+
     def suffix(i: int) -> str:
+        if tags is not None:
+            return tags[i]
         return "" if i == 0 else f"#{i + 1}"
 
     # --- Step 1: the activity data, summed over the evidence ------------------------------------------
@@ -149,17 +157,46 @@ def _build(family: str, line: dict[str, Any], rows: list[dict[str, Any]], flags:
     if given and ops.same_unit(total_unit, normalise_unit(str(given["unit"]))):
         d = ops.difference(total, float(given["quantity"]), total_unit, normalise_unit(str(given["unit"])))
         inputs["activity.total"].difference, inputs["activity.total"].differs = d, ops.differs(d, total)
-    step1_block = TraceBlock("activity", "Activity data", [Column("activity", "Activity", total_unit, True, {"dp": 2})],
+    first_box = f"activity{suffix(0)}"
+    step1_block = TraceBlock(first_box, "Activity data", [Column("activity", "Activity", total_unit, True, {"dp": 2})],
                              recomputed=_sum_operation(parts, total_unit, total) if parts else None,
                              company=_entered(given) if given else None)
     if step1_block.recomputed and step1_block.company:  # the total's difference, as on every other result cell
         _annotate(step1_block.recomputed, step1_block.company)
 
+    # G2: the other calculations of a mixed line, each with its own Step 1 total, so Step 1 adds up to the emissions
+    run_blocks: list[TraceBlock] = []
+    if tags is not None:
+        step1_block.label = f"Activity data ({calculated[0]['total']['unit']})"
+        for k, run_info in enumerate(calculated):
+            members = [r for r in step1["rows"] if r.get("run") == run_info["run"] and r.get("counted_in_run") is not None]
+            unit = normalise_unit(run_info["total"]["unit"])
+            run_total = float(run_info["total"]["quantity"])
+            run_rows = [InputRow(
+                id=f"{r['document_id']}/{r['candidate_id'] or i}", label=r.get("file_name") or r["document_id"],
+                recomputed=Side(r["counted_in_run"], unit,
+                                "edited" if r.get("review") in ("edited", "corrected") else "accepted",
+                                SourceRef("document", document_id=r["document_id"], candidate_id=r.get("candidate_id"),
+                                          file_name=r.get("file_name"))),
+                **row_facts(r, float(r["counted_in_run"]))) for i, r in enumerate(members)]
+            if k == 0:
+                continue
+            inputs[f"activity.total{tags[k]}"] = TraceInput(
+                f"activity.total{tags[k]}", f"Activity data ({unit})", "evidence_sum",
+                recomputed=Side(run_total, unit, "accepted" if run_rows else "awaiting_review",
+                                SourceRef("derived", from_=[ir.id for ir in run_rows]) if run_rows else None),
+                rows=run_rows)
+            op = signed_sum([float(r["counted_in_run"]) for r in members], unit) if members else None
+            if op is not None:
+                ops.verify(op, run_total)
+            run_blocks.append(TraceBlock(f"activity{tags[k]}", f"Activity data ({unit})",
+                                         [Column("activity", "Activity", unit, True, {"dp": 2})], recomputed=op))
+
     # --- Step 2: conversion to the factor's unit -----------------------------------------------------
     to_unit = normalise_unit(step2["to_unit"])
     factor_unit = f"{to_unit}/{total_unit}"
     conversion = ops.make_operation([
-        Term(None, _operand("activity", total, total_unit, input_id="activity.total", step_ref="activity")),
+        Term(None, _operand("activity", total, total_unit, input_id="activity.total", step_ref=first_box)),
         Term("×", _operand("factor", float(step2["factor"]), factor_unit, input_id="unit_conversion")),
     ], "converted", to_unit)
     ops.verify(conversion, float(step2["result"]["quantity"]))
@@ -172,7 +209,7 @@ def _build(family: str, line: dict[str, Any], rows: list[dict[str, Any]], flags:
         c_from, c_to = normalise_unit(cs2["from_unit"]), normalise_unit(cs2["to_unit"])
         company_conversion = ops.make_operation([
             Term(None, _operand("activity", float(given["quantity"]), c_from, input_id="activity.total",
-                                step_ref="activity")),
+                                step_ref=first_box)),
             Term("×", _operand("factor", float(cs2["factor"]), f"{c_to}/{c_from}", input_id="unit_conversion")),
         ], "converted", c_to)
         ops.verify(company_conversion, float(cs2["result"]["quantity"]))
@@ -198,7 +235,8 @@ def _build(family: str, line: dict[str, Any], rows: list[dict[str, Any]], flags:
         for row in run:
             gas = row["gas"]
             sfx = suffix(i)
-            ef_id, gwp_id = f"ef.{gas}{sfx}", f"gwp.{gas}{sfx}"
+            pos = "" if i == 0 else f"#{i + 1}"  # inputs keep their positional ids; the boxes are named by calculation
+            ef_id, gwp_id = f"ef.{gas}{pos}", f"gwp.{gas}{pos}"
             by_distance = bool(distance) and normalise_unit(row["activity"]["unit"]) == "mi"
             driver: dict[str, str | None] = (
                 {"input_id": "distance"} if by_distance else {"step_ref": "conversion"} if i == 0 else {})
@@ -263,7 +301,8 @@ def _build(family: str, line: dict[str, Any], rows: list[dict[str, Any]], flags:
                                                    Column("total", "Total", "t CO2e", True, {"dp": 2})],
                    recomputed=mine_total, company=their_total)])
     steps = [
-        TraceStep("activity", 1, "Step 1 · Activity data", [step1_block], note="The reviewed evidence, summed"),
+        TraceStep("activity", 1, "Step 1 · Activity data", [step1_block, *run_blocks],
+                  note="The reviewed evidence, summed" + (" for each calculation" if run_blocks else "")),
         TraceStep("conversion", 2, "Step 2 · Conversion", [step2_block], note="To the unit the emission factor is in"),
         TraceStep("emissions", 3, "Step 3 · Emissions per gas", emission_blocks,
                   note="Activity × emission factor × unit conversion"),

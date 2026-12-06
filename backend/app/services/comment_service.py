@@ -240,25 +240,47 @@ async def _throttle(db: AsyncSession, engagement: Mapping[str, Any], user: Curre
         raise CommentError(429, "too_many_comments")
 
 
+class NoteCount(int):
+    """A box's live note count that also says when its latest note was written (``latest``, a datetime or None)."""
+
+    latest: Any = None
+
+    def __new__(cls, count: int, latest: Any = None) -> NoteCount:
+        made = super().__new__(cls, count)
+        made.latest = latest
+        return made
+
+
 async def box_note_counts(db: AsyncSession, engagement_id: Any, line_key: str) -> dict[str, int]:
-    """Live (not deleted) notes per box of one line: ``{target_key: count}``. One query for the whole line."""
+    """Live (not deleted) notes per box of one line: ``{target_key: count}`` (each count also carries ``latest``, the
+    time of the newest note). One query for the whole line."""
 
     rows = await db.execute(
-        text("SELECT target_key, count(*) AS n FROM engagement_comments WHERE engagement_id = :eid "
-             "AND target_type = 'calc_box' AND deleted_at IS NULL AND target_key LIKE :p GROUP BY target_key"),
+        text("SELECT target_key, count(*) AS n, max(created_at) AS latest FROM engagement_comments "
+             "WHERE engagement_id = :eid AND target_type = 'calc_box' AND deleted_at IS NULL AND target_key LIKE :p "
+             "GROUP BY target_key"),
         {"eid": engagement_id, "p": box_prefix(line_key) + ":%"},
     )
-    return {r["target_key"]: int(r["n"]) for r in rows.mappings()}
+    return {r["target_key"]: NoteCount(int(r["n"]), r["latest"]) for r in rows.mappings()}
 
 
 def with_note_counts(trace: dict[str, Any], line_key: str, counts: Mapping[str, int]) -> dict[str, Any]:
     """``notes_key`` (the ``target_key`` to post) and ``notes_count`` on every block of ``trace`` (in place; the
-    caller's own copy). A number only, never a note's text."""
+    caller's own copy). A number only, never a note's text. ``unplaced_notes``: the live notes of this line whose box
+    is not in the trace now (the line went from one calculation to two, or back, a box was renamed): one entry per
+    box key, ``{notes_key, notes_count, latest_note_at}``, so the panel can list them. Empty when none."""
 
+    placed: set[str] = set()
     for block in _blocks_of(trace):
         key = box_key(line_key, str(block.get("id")))
         block["notes_key"] = key  # null: the key would not fit, so this box takes no notes
         block["notes_count"] = counts.get(key, 0) if key is not None else 0
+        if key is not None:
+            placed.add(key)
+    trace["unplaced_notes"] = [
+        {"notes_key": key, "notes_count": int(n),
+         "latest_note_at": (getattr(n, "latest").isoformat() if getattr(n, "latest", None) is not None else None)}
+        for key, n in sorted(counts.items()) if key not in placed and int(n) > 0]
     return trace
 
 

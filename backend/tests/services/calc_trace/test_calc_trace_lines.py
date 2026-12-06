@@ -11,7 +11,7 @@ import jsonschema
 import pytest
 
 from backend.app.services.calc_trace import ops
-from backend.tests.services.calc_trace.panel_shape_snapshot import be11k_usual, without_new
+from backend.tests.services.calc_trace.panel_shape_snapshot import be11k_usual, without_g2_step1, without_new
 from backend.tests.services.calc_trace.recalc_scenarios import GROUP_ROAD, REGIONS, run, scenarios
 from backend.tests.services.test_calculation_lines import ELEC_KC, GAS_KC
 from backend.tests.services.test_calculation_lines import _elec as _elec_record
@@ -64,7 +64,7 @@ def _settled(value: Any) -> Any:
 
 
 def _digest(response: dict) -> str:
-    settled = _settled(response)
+    settled = _settled(without_g2_step1(response))
     return hashlib.sha256(json.dumps(settled, sort_keys=True, separators=(",", ":"), default=str).encode()).hexdigest()
 
 
