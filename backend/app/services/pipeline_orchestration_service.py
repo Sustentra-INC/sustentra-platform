@@ -668,15 +668,20 @@ class PipelineOrchestrationService:
                     if shadow.status == "unavailable" or (shadow.status == "off" and shadow.warning):
                         # The rules placed this type; a failed check is a plain note, never an alarm.
                         warnings.append(DOUBLE_CHECK_SKIPPED)
-                    if shadow.status == "suggested" and shadow.canonical_type_id != canonical_type_id:
-                        # DB-5: a whole double-check that disagrees holds the values until a person confirms the type.
-                        # A check that stopped in the document (read in part, or still reading) is not a disagreement.
-                        type_disputed = not shadow.not_read and not shadow.reading
-                        warnings.append(
-                            f"ai_type_disagrees: the rules chose {canonical_type_id}, Sustentra's AI read the document "
-                            f"as {shadow.canonical_type_id}. The type was not changed."
-                        )
-                        ai_routing = shadow.as_record(used=False, disagrees=True)
+                    # What the read ends as: a multi-type match narrowed to the type with its own reader is re-typed
+                    # below, so the double-check is compared with that type, not the classifier's first match.
+                    final_type = narrowed_to or canonical_type_id
+                    if shadow.status == "suggested" and shadow.canonical_type_id != final_type:
+                        if shadow.not_read or shadow.reading:
+                            # DB-5: a check that stopped in the document is not a disagreement and holds nothing.
+                            ai_routing = {**shadow.as_record(used=False, disagrees=False), "incomplete": True}
+                        else:
+                            type_disputed = True  # a whole check that disagrees holds the values until a person confirms
+                            warnings.append(
+                                f"ai_type_disagrees: the rules chose {final_type}, Sustentra's AI read the document "
+                                f"as {shadow.canonical_type_id}. The type was not changed."
+                            )
+                            ai_routing = shadow.as_record(used=False, disagrees=True)
                     warnings.extend(shadow.notes())
 
             if canonical_type_id is None:

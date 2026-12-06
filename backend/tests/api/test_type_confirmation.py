@@ -44,6 +44,10 @@ def env(tmp_path: Path, act_as: Any, monkeypatch: pytest.MonkeyPatch) -> Iterato
     documents_api.configure_services(upload_service=uploads, pipeline_service=pipeline, storage_service=storage)
     events: list[dict[str, Any]] = []
     monkeypatch.setattr(document_audit, "write_audit_event_in_own_transaction", events.append)
+    from backend.app.core.config import get_settings
+
+    monkeypatch.setattr(documents_api, "get_settings",
+                        lambda: get_settings().model_copy(update={"s1_ai_routing_shadow": True}))  # the double-check is on
     state = {"status": "active"}
 
     async def open_engagement(engagement_id: str, user: Any, db: Any) -> dict[str, Any]:
@@ -174,3 +178,19 @@ def test_only_a_writer_may_confirm_and_the_body_is_checked(env: dict[str, Any]) 
         assert _post(env, type_id=bad).status_code == 422
     assert env["client"].post(URL.format(eng=ENG, doc="D"), json={"canonical_type_id": FUEL, "x": 1}).status_code == 422
     assert not _confirmed(env)
+
+
+def test_with_the_double_check_off_the_document_view_does_no_confirmation_lookup(env: dict[str, Any],
+                                                                                   monkeypatch: pytest.MonkeyPatch) -> None:
+    env["add"]()
+    assert _post(env).status_code == 200
+    store = env["pipeline"].type_confirmation_store
+    seen: list[str] = []
+    original = store.get
+    monkeypatch.setattr(store, "get", lambda *a: (seen.append("get"), original(*a))[1])
+    from backend.app.core.config import get_settings
+
+    monkeypatch.setattr(documents_api, "get_settings", lambda: get_settings().model_copy(update={"s1_ai_routing_shadow": False}))
+    assert "type_confirmation" not in env["client"].get("/v1/documents/D").json() and seen == []
+    monkeypatch.setattr(documents_api, "get_settings", lambda: get_settings().model_copy(update={"s1_ai_routing_shadow": True}))
+    assert "type_confirmation" in env["client"].get("/v1/documents/D").json() and seen == ["get"]
