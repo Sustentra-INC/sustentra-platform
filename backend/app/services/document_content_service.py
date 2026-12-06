@@ -404,7 +404,9 @@ def _focus_workbook(path: Path, sheet: str, row: int | None, column: int | None)
             # No dimension (or a lone A1, how some writers say "unknown"): the window alone cannot say whether the
             # sheet goes on below it or has content elsewhere, so the rows are read from the top (whole rows) up to a
             # bounded tail past the window, and the sheet's used range comes from what is seen (as for a .xls).
-            return _focused(worksheet.title, _openpyxl_rows_in(worksheet.iter_rows()), row, column, exact=True)
+            worksheet.reset_dimensions()  # a lone A1 would otherwise bound the read to that one cell
+            cells = worksheet.iter_rows(min_col=start + 1, max_col=end)  # the window's columns, which hold the target's
+            return _focused(worksheet.title, _openpyxl_rows_in(cells), row, column, exact=True)
         # Only the window is read: the rows before it are skipped, nothing after it is looked at.
         cells = worksheet.iter_rows(min_row=first, max_row=last, min_col=start + 1, max_col=end)
         return _focused(worksheet.title, _openpyxl_rows_in(cells), row, column, first_read=first,

@@ -529,7 +529,7 @@ def test_opening_at_a_far_cell_reads_only_its_window_in_bounded_time(tmp_path: P
     assert all(seconds < 6.0 for _result, seconds in out.values()), out
 
 
-def _without_dimension(cells: dict[str, str]) -> bytes:
+def _without_dimension(cells: dict[str, str], ref: str | None = None) -> bytes:
     """A real .xlsx whose sheet has no ``<dimension>`` (some writers leave it out): the cells given, nothing else."""
 
     import io
@@ -541,8 +541,8 @@ def _without_dimension(cells: dict[str, str]) -> bytes:
     book = Workbook()
     sheet = book.active
     sheet.title = "Log"
-    for ref, value in cells.items():
-        sheet[ref] = value
+    for address, value in cells.items():
+        sheet[address] = value
     out = io.BytesIO()
     book.save(out)
     stripped = io.BytesIO()
@@ -550,8 +550,8 @@ def _without_dimension(cells: dict[str, str]) -> bytes:
         for item in source.infolist():
             data = source.read(item.filename)
             if item.filename == "xl/worksheets/sheet1.xml":
-                data = re.sub(rb"<dimension[^>]*/>", b"", data)
-                assert b"<dimension" not in data
+                data = re.sub(rb"<dimension[^>]*/>", b"" if ref is None else f'<dimension ref="{ref}"/>'.encode(), data)
+                assert (b"<dimension" in data) == (ref is not None)
             target.writestr(item, data)
     return stripped.getvalue()
 
@@ -574,6 +574,56 @@ def test_a_sheet_with_no_dimension_says_truncated_from_its_data_and_a_blank_cell
     for outside in ("C3", "A501", "A1048576", "XFD1"):  # beyond the used range: still refused
         refused = _at(env, doc, "Log", outside)
         assert (refused.status_code, refused.json()) == (422, {"detail": "cell_not_found"}), outside
+
+
+def test_a_lone_a1_dimension_is_no_dimension_and_every_cell_is_found(env: dict) -> None:
+    cells = {f"{c}{r}": f"{c}{r} v" for c in "AB" for r in range(1, 6)} | {"A500": "far"}
+    doc = env["upload"]("lone.xlsx", _without_dimension(cells, ref="A1"), XLSX_MIME)
+    assert _at(env, doc, "Log", "A500").json()["focus"]["value"] == "far"
+    assert _at(env, doc, "Log", "B3").json()["focus"]["value"] == "B3 v"
+    top = _at(env, doc, "Log", "A1").json()
+    assert top["truncated"] is True and [r["number"] for r in top["sheets"][0]["rows"]] == [1, 2, 3, 4, 5]
+    assert _at(env, doc, "Log", "B300").json()["focus"]["value"] is None
+    assert _at(env, doc, "Log", "A501").status_code == 422
+
+
+def test_a_wide_sheet_with_no_dimension_opens_in_bounded_time(tmp_path: Path) -> None:
+    """60,000 rows x 40 columns, no dimension: the scan past the window reads only the window's columns, so it costs
+    at most about what the workbook guard's own pass over the sheet costs (measured here, so a slow runner does not matter)."""
+
+    import subprocess
+    import sys
+
+    from openpyxl import Workbook
+
+    book = Workbook(write_only=True)
+    sheet = book.create_sheet("Wide")
+    for r in range(1, 60_001):
+        sheet.append([f"r{r}c{c}" for c in range(40)])
+    path = tmp_path / "wide.xlsx"
+    book.save(path)
+    script = (
+        "import sys, time, json\n"
+        "from pathlib import Path\n"
+        "from backend.app.services.document_content_service import FocusError, document_content_at\n"
+        "from backend.app.adapters.parsers.excel_parser import read_only_workbook\n"
+        "t = time.perf_counter(); wb = read_only_workbook(Path(sys.argv[1]))\n"
+        "n = sum(1 for _ in wb['Wide'].iter_rows(values_only=True)); wb.close(); base = time.perf_counter() - t\n"
+        "out = {'base': base, 'rows': n}\n"
+        "for cell in ('A1', 'AM45000'):\n"
+        "    t = time.perf_counter(); r = document_content_at(Path(sys.argv[1]), None, 'Wide', cell)\n"
+        "    out[cell] = [r['focus']['value'], time.perf_counter() - t]\n"
+        "print(json.dumps(out))\n"
+    )
+    done = subprocess.run([sys.executable, "-c", script, str(path)], capture_output=True, text=True, timeout=300,
+                          cwd=Path(__file__).resolve().parents[3])
+    assert done.returncode == 0, done.stderr
+    import json
+
+    out = json.loads(done.stdout.strip().splitlines()[-1])
+    assert out["rows"] == 60_000 and out["A1"][0] == "r1c0"
+    assert out["AM45000"][0] == "r45000c38"
+    assert all(out[c][1] < 3 * out["base"] + 5 for c in ("A1", "AM45000")), out
 
 
 def test_a_short_sheet_with_no_dimension_is_not_truncated(env: dict) -> None:
