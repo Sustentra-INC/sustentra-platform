@@ -25,5 +25,7 @@ xlrd
 pymupdf
 pdfplumber
 pillow
+# iPhone photos (.heic/.heif): decoded to JPEG before OCR; registered only inside the image-reading path
+pillow-heif
 python-docx
 bcrypt

@@ -122,7 +122,7 @@ def test_upload_records_the_signed_in_uploader(client_context):
 
 UNREADABLE = (
     "{name} can't be read here. Upload a PDF, Word (.doc or .docx), Excel (.xls or .xlsx), CSV or text file, "
-    "an email (.eml or .msg), or a scan or photo (PNG, JPG or TIFF)."
+    "an email (.eml or .msg), or a scan or photo (PNG, JPG, TIFF or HEIC)."
 )
 
 
@@ -137,8 +137,8 @@ UNREADABLE = (
     ("scan.bmp", "image/bmp"),
     ("photo.webp", "image/png"),
     ("logo.svg", "image/svg+xml"),
-    ("scan", "image/heic"),
-    ("photo.heic", "image/heic"),
+    ("scan", "image/avif"),
+    ("photo.avif", "image/avif"),
 ])
 def test_upload_refuses_a_file_no_parser_can_read(client_context, name: str, mime: str):
     client = client_context["client"]
@@ -171,6 +171,10 @@ def test_upload_refuses_a_file_no_parser_can_read(client_context, name: str, mim
     ("notes.txt", "text/plain"),
     ("notes.md", "text/markdown"),
     ("Fwd March bill.eml", "message/rfc822"),
+    ("IMG_0001.heic", "image/heic"),
+    ("IMG_0001.HEIC", "application/octet-stream"),
+    ("IMG_0001.heif", "image/heif"),
+    ("IMG_0001", "image/heic"),
     # Outlook messages, whatever media type the browser gives them (the extension decides).
     ("Fwd March bill.msg", "application/vnd.ms-outlook"),
     ("Fwd March bill.msg", "message/rfc822"),

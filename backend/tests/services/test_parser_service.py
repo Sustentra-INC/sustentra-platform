@@ -1,7 +1,9 @@
+import io
 from pathlib import Path
 from typing import Any
 
 import pytest
+from PIL import Image
 
 from backend.app.services.parser_service import ParserService
 from backend.tests.adapters.parsers._parser_output_asserts import (
@@ -292,7 +294,9 @@ def test_textract_enabled_routes_image_to_live_textract(
 ) -> None:
     monkeypatch.setenv("TEXTRACT_ENABLED", "yes")
     file_path = tmp_path / "scan.png"
-    file_path.write_bytes(b"\x89PNG\r\n\x1a\n placeholder bytes")
+    buffer = io.BytesIO()
+    Image.new("RGB", (40, 30), (250, 250, 250)).save(buffer, "PNG")
+    file_path.write_bytes(buffer.getvalue())
     live_parser = FakeLiveTextractParser()
 
     output = ParserService(live_textract_parser=live_parser).parse_document(
@@ -301,7 +305,7 @@ def test_textract_enabled_routes_image_to_live_textract(
 
     assert_parser_output_shape(output)
     assert output["parser_name"] == "aws_textract"
-    assert live_parser.calls == [file_path]
+    assert live_parser.byte_calls == [buffer.getvalue()]  # a page that fits goes as uploaded
 
 
 def test_textract_enabled_does_not_route_text_to_live_textract(

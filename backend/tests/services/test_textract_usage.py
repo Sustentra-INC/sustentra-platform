@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import io
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
+from PIL import Image
 
 from backend.app.adapters.parsers.aws_textract_parser import AwsTextractParser
 from backend.app.core.config import get_settings
@@ -20,6 +22,13 @@ from backend.tests.services.test_parser_service import _pdf
 ORG = "eeeeeeee-0000-0000-0000-0000000000e5"
 OTHER_ORG = "ffffffff-0000-0000-0000-0000000000f6"
 SCAN = ["Cover letter with enough text to count", "", "Back page text that counts", ""]  # pages 2 and 4 are scans
+def _png() -> bytes:
+    buffer = io.BytesIO()
+    Image.new("RGB", (40, 30), (250, 250, 250)).save(buffer, "PNG")
+    return buffer.getvalue()
+
+
+_PNG = _png()
 LINE = {"BlockType": "LINE", "Id": "l1", "Text": "Total kWh Used: 700 kWh", "Confidence": 99.0, "Page": 1,
         "Geometry": {"BoundingBox": {"Left": 0.1, "Top": 0.4, "Width": 0.5, "Height": 0.03}}}
 
@@ -133,7 +142,7 @@ def test_a_blocked_image_halts_with_the_not_read_sentence(tmp_path: Path) -> Non
     ledger = FakeLedger({ORG: round(cap * 1_000_000)})
     service, client, restore = _setup(ledger)
     image = tmp_path / "bill.png"
-    image.write_bytes(b"\x89PNG\r\n\x1a\n")
+    image.write_bytes(_PNG)
     try:
         output = service.parse_document(image, "DOC-1", "RUN-1", mime_type="image/png", org_id=ORG)
     finally:
@@ -226,7 +235,7 @@ def test_an_unchecked_image_halts_with_its_own_code_and_sentence_and_is_not_kept
     ledger = Down()
     service, client, restore = _setup(ledger)
     image = tmp_path / "bill.png"
-    image.write_bytes(b"\x89PNG\r\n\x1a\n")
+    image.write_bytes(_PNG)
     try:
         output = service.parse_document(image, "DOC-1", "RUN-1", mime_type="image/png", org_id=ORG)
         halt = PipelineOrchestrationService._unreadable_halt(output)
