@@ -155,6 +155,19 @@ def parsed_texts() -> Any:
     return JsonlParsedTextRepository() if get_settings().s1_store == "jsonl" else PostgresParsedTextRepository()
 
 
+def type_confirmations() -> Any:
+    """A person's confirmations of a document's type (migration 0055). Not mirrored: it follows Postgres, or the file."""
+
+    from backend.app.repositories.type_confirmation_repository import (
+        JsonlTypeConfirmationRepository,
+        PostgresTypeConfirmationRepository,
+    )
+
+    if get_settings().s1_store == "jsonl":
+        return JsonlTypeConfirmationRepository()
+    return PostgresTypeConfirmationRepository()
+
+
 def files() -> Any:
     store = get_settings().s1_store
     if store == "jsonl":

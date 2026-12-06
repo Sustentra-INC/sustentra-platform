@@ -40,6 +40,8 @@ class AiRoutingRecord(BaseModel):
     page_number: int | None = None
     used: bool
     disagrees: bool = False
+    # DB-5: the double-check stopped in the document (read in part), so it says nothing about the type: not a disagreement.
+    incomplete: bool = False
     review_required: bool = True
     # The other types parts of the document were read as (MVP-237): a bundle of several documents.
     other_types: list[str] = Field(default_factory=list)
