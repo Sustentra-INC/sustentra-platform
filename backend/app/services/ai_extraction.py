@@ -351,12 +351,15 @@ def verify_reading(reading: Any, by_name: Mapping[str, AskField], lines: Sequenc
     field_ = by_name.get(str(reading.field_name))
     if field_ is None:
         return "unknown_field"
-    if len(reading.quote.strip()) < MIN_QUOTE and not _cites_a_sheet_row(reading.line, lines):
+    short = len(reading.quote.strip()) < MIN_QUOTE
+    if short and not _cites_a_sheet_row(reading.line, lines):
         return "quote_not_on_document"  # off a sheet row the length of the quote is part of the proof
     found = locate(Suggestion.from_model({"value": reading.value, "quote": reading.quote, "line": reading.line}),
                    lines)
     if isinstance(found, NotLocated):
         return found.reason
+    if short and not _on_the_cited_row(reading.line, found.line):
+        return "quote_not_on_document"  # a short quote is proved by its cell on the cited row, never by another line
     if isinstance(found.line, RowLine):  # a sheet row: the reference is the one cell that holds the value
         cell = locate_cell(found.line, reading.quote, reading.value)
         if isinstance(cell, NotLocated):
@@ -370,6 +373,15 @@ def _cites_a_sheet_row(alias: Any, lines: Sequence[DocumentLine]) -> bool:
     for its length: ``locate_cell`` must still tie the value to exactly one cell, which is the proof there."""
     wanted = str(alias or "").strip().upper()
     return any(isinstance(line, RowLine) for line in lines if line.alias == wanted)
+
+
+def _on_the_cited_row(alias: Any, line: DocumentLine) -> bool:
+    """A short quote was found on the very sheet row the reading cites, and that row is not the sheet's first row
+    (row 1: the column headers, shown again above every window; a header cell is never a value by a short quote)."""
+    if not isinstance(line, RowLine) or line.alias != str(alias or "").strip().upper():
+        return False
+    row = re.search(r"\d+", str(line.source_reference.get("cell_or_range") or ""))
+    return row is None or int(row.group()) != 1
 
 
 def _checked(field_: AskField, reading: Any, found: Located, confidence_of: Callable[[DocumentLine], float],
