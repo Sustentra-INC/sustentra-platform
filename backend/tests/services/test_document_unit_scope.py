@@ -858,9 +858,87 @@ def test_two_actual_columns_keep_todays_pick_and_flag(targets: list[dict]) -> No
     assert found[0][0] == 110 and "planned_quantity" not in found[0][2]  # more than one actual: today's pick (highest score)
 
 
-def test_a_quantity_column_naming_another_fuel_is_not_this_rows(targets: list[dict]) -> None:
-    # a Diesel row never reads the propane column; here nothing else is left to read for it
-    assert _values(_book(("S", _row(["Diesel gallons (estimated)", "Propane gallons"], [100, 300]))), targets) == []
+def test_side_by_side_fuel_columns_each_row_reads_the_column_of_its_own_fuel(targets: list[dict]) -> None:
+    rows = [["Site", "Fuel", "Diesel gallons (estimated)", "Propane gallons"],
+            ["North", "Diesel", 100, 300], ["South", "Propane", 50, 200]]
+    found = _read(rows, targets)
+    assert [f[:2] for f in found] == [(100, "gal"), (200, "gal")]  # no row dropped; the Diesel row reads its own column
+    assert "estimated_quantity" in found[0][2] and "estimated_quantity" not in found[1][2]
+
+
+def test_a_row_whose_fuel_no_side_by_side_column_names_keeps_todays_pick_flagged(targets: list[dict]) -> None:
+    rows = [["Site", "Fuel", "Diesel gallons", "Propane gallons"], ["North", "Kerosene", 100, 300]]
+    found = _read(rows, targets)
+    assert len(found) == 1 and found[0][0] == 300 and "unit_from_document_line" in found[0][2]
+
+
+@pytest.mark.parametrize("header, fuels", [
+    ("Natural gas (therms)", ["Gas", "Natural gas", "NG", "Nat gas", "Natural Gas - firm"]),
+    ("Diesel (gal)", ["Diesel", "Fuel oil #2", "No. 2 fuel oil", "Heating oil", "ULSD", "Red diesel", "Biodiesel B20", "B20",
+                      "Off-road diesel", "Dyed diesel", "Gas oil"]),
+    ("Fuel oil (gal)", ["Fuel oil #2", "Diesel", "Heating oil", "Kerosene"]),
+    ("Propane (gal)", ["Propane", "LPG", "LP gas"]),
+    ("Generator diesel (gal)", ["Diesel", "Fuel oil #2"]),
+    ("Diesel (gal)", ["Heating oil"]),
+])
+def test_one_quantity_column_naming_a_fuel_reads_every_row_none_dropped(
+        targets: list[dict], header: str, fuels: list[str]) -> None:
+    rows = [["Site", "Fuel", header]] + [[f"S-{i}", fuel, 100 + i] for i, fuel in enumerate(fuels)]
+    values = _values(_book(("S", rows)), targets)
+    assert len(values) == len(fuels)
+
+
+def test_mobile_diesel_header_reads_biodiesel_rows() -> None:
+    from backend.app.services.mobile_combustion_extractor import MobileCombustionExtractor
+
+    book = _book(("S", [["Vehicle", "Fuel", "Diesel (gal)"], ["V-1", "Diesel", 100], ["V-2", "B20", 50], ["V-3", "Biodiesel", 40]]))
+    out = MobileCombustionExtractor().extract(book, ExtractionTargetService().get_targets_for_canonical_type("CT-S1-MOBFUEL"), "EV-1")
+    assert len([c for c in out.candidates if c["field_name"] == "activity_quantity" and c["normalized_value"] is not None]) == 3
+
+
+@pytest.mark.parametrize("head, value, unit", [
+    (["Usage under contract (gal)"], 100, "gal"),
+    (["Gallons handed over"], 100, "gal"),
+    (["Billed gallons (on-peak + off-peak)"], 100, "gal"),
+    (["Gallons", "Consumption % renewable"], 100, "gal"),
+])
+def test_usage_headers_with_weak_or_plain_words_are_read(targets: list[dict], head: list[str], value: float, unit: str) -> None:
+    vals = [value] + ([20] if len(head) == 2 else [])
+    assert _read(_row(head, vals), targets)[0][:2] == (value, unit)
+
+
+def test_a_strong_not_usage_word_alone_is_no_usage(targets: list[dict]) -> None:
+    found = StationaryCombustionExtractor().extract(_book(("S", _row(["Gallons to date"], [900]))), targets, "EV-1")
+    assert [c["normalized_value"] for c in found.candidates if c["field_name"] == "activity_quantity"] == [None]
+
+
+def _elec(rows: list[list[Any]]) -> list[dict]:
+    from backend.app.services.electricity_extractor import ElectricityExtractor
+
+    out = ElectricityExtractor().extract(_book(("S", rows)), ExtractionTargetService().get_targets_for_canonical_type("CT-S2-ELEC"), "EV-1")
+    return [c for c in out.candidates if c["field_name"] == "activity_quantity" and c["normalized_value"] is not None]
+
+
+def test_time_of_use_columns_without_a_total_are_summed_and_flagged() -> None:
+    # 2000 + 3000 = 5000 kWh = 5 MWh
+    found = _elec([["Account", "Month", "On-peak kWh", "Off-peak kWh"], ["A-1", "2025-01", 2000, 3000],
+                   ["A-1", "2025-02", 1500.5, 2500.25]])
+    assert [float(c["normalized_value"]) for c in found] == [pytest.approx(5, rel=1e-12), pytest.approx(4.00075, rel=1e-12)]
+    assert all("summed_time_of_use" in c["validation_flags"] for c in found)
+    assert "summed_time_of_use" not in INFORMATIONAL_FLAGS
+
+
+def test_a_total_column_is_read_as_before_and_not_flagged_summed() -> None:
+    found = _elec([["Account", "Month", "On-peak kWh", "Off-peak kWh", "Total kWh"], ["A-1", "2025-01", 2000, 3000, 5000]])
+    assert len(found) == 1 and float(found[0]["normalized_value"]) == pytest.approx(5, rel=1e-12)
+    assert "summed_time_of_use" not in found[0]["validation_flags"]
+
+
+@pytest.mark.parametrize("head", ["Billed kWh (on-peak + off-peak)", "Usage net of solar (kWh)"])
+def test_electricity_usage_headers_with_a_part_word_are_read(head: str) -> None:
+    found = _elec([["Account", "Month", head], ["A-1", "2025-01", 5000]])
+    assert len(found) == 1 and float(found[0]["normalized_value"]) == pytest.approx(5, rel=1e-12)
+    assert "summed_time_of_use" not in found[0]["validation_flags"]
 
 
 @pytest.mark.parametrize("head, expected, flag", [
