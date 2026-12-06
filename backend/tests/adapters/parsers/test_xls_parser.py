@@ -568,3 +568,77 @@ def test_xlrd_writes_nothing_to_stdout(tmp_path: Path, capsys) -> None:
     XlsParser().parse(_xls(tmp_path, {"S": [["Gallons", 450]]}), "D", "R")
     XlsParser().parse(_xls(tmp_path, {"S": [["a"]]}, name="locked.xls", encrypted=True), "D", "R")
     assert capsys.readouterr().out == ""
+
+
+# --- hidden rows (C4): read from the BIFF ROW records, as the .xlsx reader reads them from its row tags -----------
+def _fuel_reading(path: Path) -> tuple[Any, Any]:
+    from backend.app.services.extraction_target_service import ExtractionTargetService
+    from backend.app.services.stationary_combustion_extractor import StationaryCombustionExtractor
+
+    output = XlsParser().parse(path, "DOC-1", "R")
+    targets = ExtractionTargetService().get_targets_for_canonical_type("CT-S1-FUELQTY")
+    found = {c["field_name"]: c for c in StationaryCombustionExtractor().extract(output, targets, "EV-1").candidates}
+    return found["activity_quantity"]["normalized_value"], found["activity_unit"]["normalized_value"]
+
+
+def test_the_xls_reports_hidden_rows_as_runs(tmp_path: Path) -> None:
+    rows = [["Unit", "gal"], ["a", 1], ["b", 2], ["c", 3], ["Fuel", "Quantity"], ["Diesel", 100]]
+    path = _xls(tmp_path, {"S": rows, "Plain": [["x", 1]]}, hidden_rows={"S": [1, 3, 4], "Plain": []})
+    assert XlsParser().parse(path, "DOC-1", "R")["hidden_rows"] == {"S": [[1, 1], [3, 4]]}
+    # no hidden row, no ROW records at all (a file from a writer that leaves them out), or a sheet that is not hidden
+    for options in ({}, {"hidden_rows": {"S": []}}):
+        assert "hidden_rows" not in XlsParser().parse(_xls(tmp_path, {"S": rows}, **options), "DOC-1", "R")
+
+
+def test_a_unit_line_in_a_hidden_xls_row_is_not_taken(tmp_path: Path) -> None:
+    rows = [["Unit", "gal"], [], ["Fuel", "Quantity"], ["Diesel", 100]]
+    assert _fuel_reading(_xls(tmp_path, {"S": rows}, "hidden.xls", hidden_rows={"S": [1]})) == (100, None)
+    assert _fuel_reading(_xls(tmp_path, {"S": rows}, "shown.xls", hidden_rows={"S": []})) == (100, "gal")
+    assert _fuel_reading(_xls(tmp_path, {"S": rows}, "norows.xls")) == (100, "gal")
+    # the same shape as the .xlsx the reader already handles
+    assert _fuel_reading(_xlsx(tmp_path, {"S": rows})) == (100, "gal")
+
+
+def test_a_hidden_data_row_is_still_read(tmp_path: Path) -> None:
+    rows = [["Fuel", "Quantity (gal)"], ["Diesel", 100], ["Diesel", 50]]
+    shown = XlsParser().parse(_xls(tmp_path, {"S": rows}, "a.xls", hidden_rows={"S": []}), "DOC-1", "R")
+    hidden = XlsParser().parse(_xls(tmp_path, {"S": rows}, "b.xls", hidden_rows={"S": [3]}), "DOC-1", "R")
+    assert hidden["tables"] == shown["tables"] and hidden["text_blocks"] == shown["text_blocks"]
+    assert hidden["hidden_rows"] == {"S": [[3, 3]]}
+
+
+def test_a_row_record_inside_an_embedded_chart_is_not_the_sheets(tmp_path: Path) -> None:
+    path = _xls(tmp_path, {"S": [["a", 1], ["b", 2]]}, embedded_chart_rows=1)
+    assert "hidden_rows" not in XlsParser().parse(path, "DOC-1", "R")
+
+
+def test_hidden_rows_are_limited_to_the_rows_a_stopped_read_took(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(xls_parser, "MAX_XLS_LOADED_ROWS", 4)  # sheet A's 4 rows, then the read stops
+    rows = [["r", n] for n in range(1, 5)]
+    path = _xls(tmp_path, {"A": rows, "B": [["x", 1], ["y", 2]]}, hidden_rows={"A": [2, 4], "B": [1]})
+    output = XlsParser().parse(path, "DOC-1", "R")
+    assert output["status"] == "partial"
+    assert output["hidden_rows"] == {"A": [[2, 2], [4, 4]]}  # sheet B was not read at all
+
+
+def test_hidden_row_records_cost_no_extra_memory_and_stay_in_bounds(tmp_path: Path) -> None:
+    import tracemalloc
+
+    sheets = {f"S{n}": _wide_rows(20_000) for n in range(3)}
+    hide = {name: list(range(8, 20_001, 1000)) for name in sheets}  # ROW records on every row, 20 hidden per sheet
+    plain = _xls(tmp_path, sheets, "plain.xls")
+    with_rows = _xls(tmp_path, sheets, "rows.xls", hidden_rows=hide)
+
+    def peak(path: Path) -> tuple[int, dict]:
+        tracemalloc.start()
+        try:
+            output = XlsParser().parse(path, "D", "R")
+            return tracemalloc.get_traced_memory()[1], output
+        finally:
+            tracemalloc.stop()
+
+    base_peak, base = peak(plain)
+    rows_peak, output = peak(with_rows)
+    assert "hidden_rows" not in base
+    assert output["hidden_rows"] and all(len(runs) <= 20 for runs in output["hidden_rows"].values())
+    assert rows_peak < base_peak * 1.25 + 8_000_000, (base_peak, rows_peak)  # xlrd's formatting_info is not used
