@@ -8,6 +8,10 @@ carrying the HTTP status and a reason key; each route words it its own way (docu
 
 from __future__ import annotations
 
+import hashlib
+import logging
+import os
+import tempfile
 from pathlib import Path
 
 from fastapi.responses import FileResponse, Response
@@ -41,6 +45,56 @@ PAGE_NOT_FOUND = "page_not_found"
 PDF_UNREADABLE = "pdf_unreadable"
 PAGE_UNRENDERABLE = "page_unrenderable"
 IMAGE_UNREADABLE = "image_unreadable"
+
+
+logger = logging.getLogger("sustentra.file_renderer")
+
+# A TIFF or HEIC page drawn for the source pane is kept on disk, by (file, page, size), so a page is decoded once
+# however many reviewers open it. The folder is private to the process owner and capped; the oldest pages go first.
+PAGE_CACHE_MAX_BYTES = 256 * 1024 * 1024
+
+
+def _page_cache_dir() -> Path:
+    return Path(os.environ.get("PAGE_CACHE_DIR") or Path(tempfile.gettempdir()) / "sustentra-page-cache")
+
+
+def _cached_page(path: Path, page: int) -> bytes:
+    """The page as a JPEG for the pane: from the cache when drawn before, else drawn (under the decode limit of
+    ``image_pages``) and kept. Never fails because of the cache itself."""
+
+    stat = path.stat()
+    key = hashlib.sha256(
+        f"{path.resolve()}|{stat.st_size}|{stat.st_mtime_ns}|{page}|{image_pages.PANE_LONG_SIDE}"
+        f"|{image_pages.PANE_JPEG_QUALITY}".encode()).hexdigest()
+    folder = _page_cache_dir()
+    cached = folder / f"{key}.jpg"
+    try:
+        if cached.is_file():
+            cached.touch()  # recently used
+            return cached.read_bytes()
+    except OSError:
+        pass
+    jpeg = image_pages.page_jpeg(path.read_bytes(), page)
+    try:
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        temporary = folder / f".{key}.{os.getpid()}.tmp"
+        temporary.write_bytes(jpeg)
+        os.replace(temporary, cached)
+        _trim_page_cache(folder)
+    except OSError as exc:
+        logger.warning("page cache not written (%s)", type(exc).__name__)
+    return jpeg
+
+
+def _trim_page_cache(folder: Path, limit: int | None = None) -> None:
+    limit = PAGE_CACHE_MAX_BYTES if limit is None else limit
+    files = [(f.stat().st_mtime, f.stat().st_size, f) for f in folder.glob("*.jpg")]
+    total = sum(size for _, size, _ in files)
+    for _, size, file in sorted(files):
+        if total <= limit:
+            break
+        file.unlink(missing_ok=True)
+        total -= size
 
 
 class RenderError(Exception):
@@ -116,7 +170,7 @@ def pages(path: Path, file_name: str | None) -> dict[str, object]:
             raise RenderError(422, PDF_UNREADABLE) from exc
     if kind.previewable:
         return {"pages": 1, "kind": "image"}
-    if _converted_image(path):  # a TIFF or HEIC is shown as PNG pages, never as the original bytes
+    if _converted_image(path):  # a TIFF or HEIC is shown as JPEG pages, never as the original bytes
         try:
             prepared = image_pages.prepare(path.read_bytes())
         except image_pages.ImageRefused as exc:
@@ -128,7 +182,7 @@ def pages(path: Path, file_name: str | None) -> dict[str, object]:
 
 
 def _converted_image(path: Path) -> bool:
-    """A TIFF or HEIC file, by its own bytes: not shown inline by a browser, so shown page by page as PNG."""
+    """A TIFF or HEIC file, by its own bytes: not shown inline by a browser, so shown page by page as JPEG."""
 
     with path.open("rb") as handle:
         return image_pages.sniff(handle.read(16)) in ("tiff", "heic")
@@ -144,13 +198,13 @@ def page_image_response(path: Path, file_name: str | None, page: int) -> Respons
             if not 1 <= page <= MAX_PAGES:
                 raise RenderError(404, PAGE_NOT_FOUND)
             try:
-                png = image_pages.page_png(path.read_bytes(), page)
+                jpeg = _cached_page(path, page)
             except image_pages.FrameUnreadable as exc:
                 raise RenderError(404 if exc.code == "page_not_found" else 422,
                                   PAGE_NOT_FOUND if exc.code == "page_not_found" else PAGE_UNRENDERABLE) from exc
             except image_pages.ImageRefused as exc:
                 raise RenderError(422, IMAGE_UNREADABLE) from exc
-            return Response(content=png, media_type="image/png", headers=headers)
+            return Response(content=jpeg, media_type="image/jpeg", headers=headers)
         if not kind.previewable or page != 1:
             raise RenderError(404, PAGE_NOT_FOUND)
         return FileResponse(path, media_type=kind.media_type, headers=headers)

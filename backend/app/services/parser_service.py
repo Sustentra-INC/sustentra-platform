@@ -446,9 +446,10 @@ class ParserService:
             merged["warnings"].append(build_warning(cap_code, unread_scan_message(
                 capped, f"and {'was' if one else 'were'} not read {tail}"), severity="warning"))
         if prepared.pages > OCR_MAX_PAGES:
+            more = " The file may hold more pages than are counted here." if prepared.more else ""
             merged["warnings"].append(build_warning(OCR_PAGE_LIMIT, unread_scan_message(
                 list(range(OCR_MAX_PAGES + 1, prepared.pages + 1)),
-                f"and were not read: only the first {OCR_MAX_PAGES} pages of a document are read."),
+                f"and were not read: only the first {OCR_MAX_PAGES} pages of a document are read.{more}"),
                 severity="warning"))
         if base is None or not read:
             return {**(base or build_failed_parser_output(

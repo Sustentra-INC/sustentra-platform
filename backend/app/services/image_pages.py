@@ -1,15 +1,24 @@
-"""Photos and scans made ready for OCR, and shown page by page.
+"""Photos and scans made ready for OCR, and shown page by page, within a fixed memory budget.
 
 Textract's synchronous API reads PNG, JPEG and TIFF, one page per call, and at most 10 MB. A phone photo can be
 25 MB, an iPhone saves HEIC, and a scanner saves one TIFF holding every page. This module opens such a file with
-Pillow (HEIC through ``pillow-heif``, registered only here) and gives each page as bytes Textract accepts:
+Pillow (HEIC through the decode-only ``pi-heif``, registered only here) and gives each page as bytes Textract accepts:
 
 - a single PNG, JPEG or TIFF page that already fits (under ``MAX_SEND_BYTES``, no side over ``MAX_SIDE`` and
-  stored upright) is sent exactly as uploaded, so ordinary files read as they always have;
-- anything else is turned upright (EXIF orientation), flattened onto white, and written as a JPEG, scaled down
-  in steps from the original pixels only as far as the size limit needs, never below ``MIN_LONG_SIDE`` on its
-  long side (below that the print is no longer legible, and the page is named as not read instead);
+  stored upright) is sent exactly as uploaded, and is never decoded (only its header is read);
+- anything else is shrunk first, then turned upright and written as a JPEG: a JPEG is decoded at a reduced scale
+  (``draft``), any other format is reduced by an integer factor the moment it is loaded, so at most one full-size
+  decode exists at a time; a copy is made only when a step needs one (a flip or a rotation, a colour mode
+  change). The page is at most ``REREAD_LONG_SIDE`` pixels on its long side, and smaller only as far as the size limit
+  needs, never below ``MIN_LONG_SIDE`` (below that the print is no longer legible, and the page is named as not read);
 - a TIFF is read frame by frame; the frame number is the page number.
+
+Memory is bounded three ways: a page whose decoded size (pixels x bands) is over ``MAX_DECODE_BYTES`` is refused
+before any pixel is decoded; at most ``MAX_CONCURRENT_DECODES`` pages are decoded at once in a process; and a page
+for the source pane is drawn at most ``PANE_LONG_SIDE`` pixels long, as a JPEG.
+
+A TIFF's frames are counted by walking its directory chain (``count_tiff_frames``), which stops at ``MAX_FRAMES``:
+Pillow's own ``n_frames`` is quadratic, and a file with 200,000 tiny frames is 23 MB.
 
 A file is refused, with a plain sentence and never an exception, when it is empty, not an image Pillow can open,
 or larger than ``MAX_PIXELS`` pixels (a decompression bomb is small on disk and enormous once decoded; the size
@@ -20,16 +29,31 @@ for that page only.
 from __future__ import annotations
 
 import io
+import struct
+import threading
 import warnings
 from dataclasses import dataclass
 
-from PIL import Image, ImageOps
+from PIL import Image
 
 MAX_PIXELS = 80_000_000  # 80 megapixels: a 24 MP photo is far inside, a decompression bomb far outside
-MAX_SIDE = 10_000  # pixels, either side, of what is sent
+Image.MAX_IMAGE_PIXELS = MAX_PIXELS  # Pillow's own guard, for any other use of Pillow in this process
+MAX_DECODE_BYTES = 230_000_000  # pixels x bands of one decoded page: RGB up to 76 MP (an A3 600 dpi scan is 70 MP)
+MAX_HEIC_DECODE_BYTES = 150_000_000  # a HEIC decode holds about 2.5x its pixels (libheif's buffer, a bytes copy, Pillow's)
+BIG_DECODE_BYTES = 64_000_000  # above this a page is only ever reduced by a whole factor, never resized from full size
+MAX_CONCURRENT_DECODES = 2  # per process
+DECODE_MEMORY_BUDGET = 480_000_000  # estimated peak bytes of all decodes running in a process at once (api: 896 MB)
+REDUCE_BAND_ROWS = 32  # output rows built per step when a big page is reduced: no whole-page temporary
+_PEAK_FACTOR = {"HEIF": 2.5, "TIFF": 1.4, "PNG": 1.3}  # peak memory of a decode, as a multiple of its pixels x bands
+MAX_SIDE = 10_000  # pixels, either side, of what is sent as it is
+REREAD_LONG_SIDE = 4_000  # a page that has to be re-encoded is brought to at most this long side first
+#                           (an A3 scan at 600 dpi becomes about 200 dpi, an A4 one 300)
 MAX_SEND_BYTES = 9 * 1024 * 1024  # Textract's synchronous limit is 10 MB; the rest is margin
 MIN_LONG_SIDE = 1_600  # a scaled-down page is never smaller than this
 JPEG_QUALITY = 90
+PANE_LONG_SIDE = 2_500  # a page shown in the source pane
+PANE_JPEG_QUALITY = 85
+MAX_FRAMES = 500  # frames counted in a TIFF; the walk stops here
 
 EMPTY_IMAGE = "The image file is empty."
 NOT_AN_IMAGE = ("This file could not be opened as a photo or scan; it may be damaged. "
@@ -41,8 +65,61 @@ PAGE_UNREADABLE = "This page could not be read; it may be damaged."
 PAGE_TOO_LARGE = "This page is too large to send for reading even when scaled down."
 
 _FORMATS = ["PNG", "JPEG", "TIFF", "HEIF"]
-_QUARTER_OR_FLIPPED = {2, 3, 4, 5, 6, 7, 8}  # EXIF orientations that are not upright (1)
+_NOT_UPRIGHT = {2, 3, 4, 5, 6, 7, 8}  # EXIF orientations that are not upright (1)
 _HEIC_BRANDS = {b"heic", b"heix", b"hevc", b"hevx", b"heim", b"heis", b"hevm", b"hevs", b"mif1", b"msf1"}
+_TRANSPOSE = {  # EXIF orientation -> what turns the stored picture upright
+    2: Image.Transpose.FLIP_LEFT_RIGHT, 3: Image.Transpose.ROTATE_180, 4: Image.Transpose.FLIP_TOP_BOTTOM,
+    5: Image.Transpose.TRANSPOSE, 6: Image.Transpose.ROTATE_270, 7: Image.Transpose.TRANSVERSE,
+    8: Image.Transpose.ROTATE_90,
+}
+_BANDS = {"1": 1, "L": 1, "P": 1, "I;16": 2, "I;16L": 2, "I;16B": 2, "I": 4, "F": 4, "LA": 2, "RGB": 3, "YCbCr": 3,
+          "LAB": 3, "HSV": 3, "RGBA": 4, "CMYK": 4, "RGBX": 4}
+
+
+class _DecodeGate:
+    """At most ``MAX_CONCURRENT_DECODES`` decodes at once in this process, and together no more than
+    ``DECODE_MEMORY_BUDGET`` estimated bytes: a decode waits its turn. One bigger than the whole budget runs alone."""
+
+    def __init__(self) -> None:
+        self._condition = threading.Condition()
+        self._running = 0
+        self._used = 0
+
+    def __call__(self, cost: int) -> "_Slot":
+        return _Slot(self, min(cost, DECODE_MEMORY_BUDGET))
+
+    def enter(self, cost: int) -> None:
+        with self._condition:
+            while self._running >= MAX_CONCURRENT_DECODES or (self._running and self._used + cost > DECODE_MEMORY_BUDGET):
+                self._condition.wait()
+            self._running += 1
+            self._used += cost
+
+    def leave(self, cost: int) -> None:
+        with self._condition:
+            self._running -= 1
+            self._used -= cost
+            self._condition.notify_all()
+
+
+class _Slot:
+    def __init__(self, gate: _DecodeGate, cost: int) -> None:
+        self._gate, self._cost = gate, cost
+
+    def __enter__(self) -> None:
+        self._gate.enter(self._cost)
+
+    def __exit__(self, *exc: object) -> None:
+        self._gate.leave(self._cost)
+
+
+_decodes = _DecodeGate()
+
+
+def _cost(image: Image.Image) -> int:
+    """Estimated peak memory of decoding this page, from its header: pixels x bands x what its format needs."""
+
+    return int(_decoded_bytes(image) * _PEAK_FACTOR.get(str(image.format), 1.0))
 
 
 class ImageRefused(Exception):
@@ -70,19 +147,55 @@ def sniff(head: bytes) -> str | None:
         return "png"
     if head.startswith(b"\xff\xd8\xff"):
         return "jpeg"
-    if head.startswith((b"II*\x00", b"MM\x00*")):
+    if head.startswith((b"II*\x00", b"MM\x00*", b"II+\x00", b"MM\x00+")):
         return "tiff"
     if head[4:8] == b"ftyp" and head[8:12] in _HEIC_BRANDS:
         return "heic"
     return None
 
 
+def count_tiff_frames(data: bytes, limit: int = MAX_FRAMES) -> int:
+    """How many frames (image file directories) a TIFF or BigTIFF has, up to ``limit``, by walking the chain of
+    next-directory offsets: one hop per frame, a loop stops the walk, and nothing is decoded. A chain that breaks
+    counts the frames before the break."""
+
+    if data[:2] not in (b"II", b"MM"):
+        return 1
+    little = data[:2] == b"II"
+    order = "<" if little else ">"
+    magic = struct.unpack_from(order + "H", data, 2)[0] if len(data) >= 4 else 0
+    big = magic == 43
+    if big:
+        if len(data) < 16:
+            return 1
+        offset = struct.unpack_from(order + "Q", data, 8)[0]
+        count_format, entry_size, count_size, next_format, next_size = "Q", 20, 8, "Q", 8
+    else:
+        if len(data) < 8:
+            return 1
+        offset = struct.unpack_from(order + "I", data, 4)[0]
+        count_format, entry_size, count_size, next_format, next_size = "H", 12, 2, "I", 4
+    seen: set[int] = set()
+    frames = 0
+    while offset and offset not in seen and frames < limit:
+        if offset + count_size > len(data):
+            break
+        seen.add(offset)
+        entries = struct.unpack_from(order + count_format, data, offset)[0]
+        link = offset + count_size + entries * entry_size
+        if link + next_size > len(data):
+            break
+        frames += 1
+        offset = struct.unpack_from(order + next_format, data, link)[0]
+    return max(1, frames)
+
+
 def _register_heif() -> None:
     try:
-        import pillow_heif
-    except ImportError as exc:  # pragma: no cover - pillow-heif is in requirements.in
+        import pi_heif
+    except ImportError as exc:  # pragma: no cover - pi-heif is in requirements.in
         raise ImageRefused("heic_unavailable", HEIC_UNAVAILABLE) from exc
-    pillow_heif.register_heif_opener()  # idempotent
+    pi_heif.register_heif_opener()  # idempotent
 
 
 def _open(data: bytes) -> Image.Image:
@@ -99,40 +212,66 @@ def _open(data: bytes) -> Image.Image:
     return image
 
 
+def _decoded_bytes(image: Image.Image) -> int:
+    return image.width * image.height * _BANDS.get(image.mode, 4)
+
+
+def _orientation(image: Image.Image) -> int:
+    try:
+        return int(image.getexif().get(0x0112, 1) or 1)
+    except Exception:  # noqa: BLE001 - an unreadable tag is an upright photo
+        return 1
+
+
 @dataclass
 class PreparedImage:
-    """An opened file: how many pages it has, and each page as bytes Textract accepts."""
+    """An opened file: how many pages it has, and each page as bytes Textract accepts. Pages are opened one at a
+    time from the bytes, so no decoded page outlives the call that asked for it."""
 
-    image: Image.Image
     data: bytes
     pages: int
     format: str
+    more: bool = False  # a TIFF with more frames than ``MAX_FRAMES``: ``pages`` is the count the walk stopped at
 
-    def page(self, number: int) -> bytes:
-        """Page ``number`` (1-based) as PNG, JPEG or TIFF bytes under the size limits. Raises ``FrameUnreadable``."""
-
+    def _frame(self, number: int) -> Image.Image:
+        image = _open(self.data)
         try:
-            self.image.seek(number - 1)
-            width, height = self.image.size
+            if number > 1:
+                image.seek(number - 1)  # a TIFF: forward through the directory chain, nothing decoded
+            width, height = image.size
             if width <= 0 or height <= 0 or width * height > MAX_PIXELS:
                 raise FrameUnreadable("image_too_large", IMAGE_TOO_LARGE)
-            if self._fits(width, height):
-                return self.data
-            return _as_jpeg(self.image)
         except (FrameUnreadable, ImageRefused):
             raise
         except Exception as exc:  # noqa: BLE001 - a damaged frame: this page only
             raise FrameUnreadable("image_page_unreadable", PAGE_UNREADABLE) from exc
+        return image
 
-    def _fits(self, width: int, height: int) -> bool:
-        if self.pages != 1 or self.format not in ("PNG", "JPEG", "TIFF"):
+    def page(self, number: int) -> bytes:
+        """Page ``number`` (1-based) as PNG, JPEG or TIFF bytes under the size limits. Raises ``FrameUnreadable``."""
+
+        image = self._frame(number)
+        try:
+            if self.pages == 1 and self._fits(image):
+                return self.data
+            with _decodes(_cost(image)):
+                return _as_jpeg(image, self.data)
+        except (FrameUnreadable, ImageRefused):
+            raise
+        except Exception as exc:  # noqa: BLE001 - a damaged frame: this page only
+            raise FrameUnreadable("image_page_unreadable", PAGE_UNREADABLE) from exc
+        finally:
+            image.close()
+
+    def _fits(self, image: Image.Image) -> bool:
+        if self.format not in ("PNG", "JPEG", "TIFF"):
             return False
-        if len(self.data) > MAX_SEND_BYTES or max(width, height) > MAX_SIDE:
+        if len(self.data) > MAX_SEND_BYTES or max(image.size) > MAX_SIDE:
             return False
-        return self.image.getexif().get(0x0112, 1) not in _QUARTER_OR_FLIPPED
+        return _orientation(image) not in _NOT_UPRIGHT
 
 
-def prepare(data: bytes) -> PreparedImage | None:
+def prepare(data: bytes, *, frame_limit: int = MAX_FRAMES) -> PreparedImage | None:
     """Open an image file. None for a PDF (not an image: the caller sends it as it is). Raises ``ImageRefused``."""
 
     if not data:
@@ -144,31 +283,135 @@ def prepare(data: bytes) -> PreparedImage | None:
         width, height = image.size
         if width <= 0 or height <= 0 or width * height > MAX_PIXELS:
             raise ImageRefused("image_too_large", IMAGE_TOO_LARGE)
-        frames = int(getattr(image, "n_frames", 1)) if image.format == "TIFF" else 1
+        frames = count_tiff_frames(data, frame_limit) if image.format == "TIFF" else 1
+        return PreparedImage(data=data, pages=frames, format=str(image.format),
+                             more=image.format == "TIFF" and frames >= frame_limit)
     except ImageRefused:
         raise
     except Exception as exc:  # noqa: BLE001 - a TIFF whose frame list is damaged
         raise ImageRefused("image_unreadable", NOT_AN_IMAGE) from exc
-    return PreparedImage(image=image, data=data, pages=max(1, frames), format=str(image.format))
+    finally:
+        image.close()
 
 
-def _upright_rgb(image: Image.Image) -> Image.Image:
+def _shrunk(image: Image.Image, long_side: int) -> Image.Image:
+    """The page loaded no larger than ``long_side`` on its long side, at the least memory: a JPEG is decoded at a
+    reduced scale, any other page is reduced by an integer factor straight after it is loaded (the full-size
+    decode is dropped as soon as this returns), and the last step to the exact size works on the small result."""
+
+    if max(image.size) > long_side and image.format == "JPEG":
+        image.draft(None, (max(1, image.width * long_side // max(image.size)),
+                           max(1, image.height * long_side // max(image.size))))
+    if _decoded_bytes(image) > (MAX_HEIC_DECODE_BYTES if image.format == "HEIF" else MAX_DECODE_BYTES):
+        raise FrameUnreadable("image_too_large", IMAGE_TOO_LARGE)
     image.load()
-    image = ImageOps.exif_transpose(image) or image
+    longest = max(image.size)
+    if longest <= long_side:
+        return image
+    factor = longest // long_side
+    if _decoded_bytes(image) > BIG_DECODE_BYTES and longest / max(factor, 1) > long_side:
+        factor += 1  # a big page is reduced past the target rather than resized from its full size
+    reduced = _reduce(image, factor) if factor > 1 else image
+    if max(reduced.size) > long_side:
+        scale = long_side / max(reduced.size)
+        reduced = reduced.resize((max(1, round(reduced.width * scale)), max(1, round(reduced.height * scale))),
+                                 Image.Resampling.LANCZOS)
+    image.close()  # the full-size decode is not needed any more: free it before anything else is built
+    return reduced
+
+
+def _reduce(image: Image.Image, factor: int) -> Image.Image:
+    """The loaded page reduced by a whole ``factor`` (and brought to 8-bit grey or RGB), built a band of rows at a
+    time: ``Image.reduce`` on the whole page holds a temporary a ``factor``th the size of the page as well."""
+
+    width, height = image.size
+    out: Image.Image | None = None
+    step = factor * REDUCE_BAND_ROWS
+    for top in range(0, height, step):
+        part = _rgb(image.crop((0, top, width, min(height, top + step)))).reduce(factor)
+        if out is None:
+            out = Image.new(part.mode, (-(-width // factor), -(-height // factor)))
+        out.paste(part, (0, top // factor))
+    assert out is not None
+    return out
+
+
+def _heif_small(data: bytes, long_side: int) -> Image.Image:
+    """A HEIC photo decoded and brought to at most ``long_side`` on its long side, without Pillow holding a second
+    copy of the pixels: pi-heif's decoded buffer (libheif's own memory, not a copy) is read a band of rows at a
+    time. (Through ``Image.open(...).load()`` a 48 MP photo holds three copies at once.)
+    pi-heif has already turned the picture upright, so no orientation is applied after this."""
+
+    import pi_heif
+
+    try:
+        heif = pi_heif.open_heif(data, convert_hdr_to_8bit=True)
+        picture = heif[0]
+        width, height = picture.size
+        mode = str(picture.mode)
+        if width * height * _BANDS.get(mode, 4) > MAX_HEIC_DECODE_BYTES:
+            raise FrameUnreadable("image_too_large", IMAGE_TOO_LARGE)
+        raw = memoryview(picture.data)  # a view of libheif's buffer: picture and heif must outlive every use of it
+        stride = int(picture.stride)
+        longest = max(width, height)
+        factor = max(1, longest // long_side)
+        if longest / factor > long_side and width * height * _BANDS.get(mode, 4) > BIG_DECODE_BYTES:
+            factor += 1
+        out: Image.Image | None = None
+        step = max(factor, 1) * REDUCE_BAND_ROWS
+        for top in range(0, height, step):
+            rows = min(step, height - top)
+            part = _rgb(Image.frombytes(mode, (width, rows), raw[top * stride:(top + rows) * stride], "raw", mode, stride))
+            part = part.reduce(factor) if factor > 1 else part
+            if out is None:
+                out = Image.new(part.mode, (-(-width // factor), -(-height // factor)))
+            out.paste(part, (0, top // factor))
+        assert out is not None
+        raw.release()
+        del picture, heif  # the libheif buffer goes here, with every band already copied out
+        if max(out.size) > long_side:
+            scale = long_side / max(out.size)
+            out = out.resize((max(1, round(out.width * scale)), max(1, round(out.height * scale))),
+                             Image.Resampling.LANCZOS)
+        return out
+    except FrameUnreadable:
+        raise
+    except Exception as exc:  # noqa: BLE001 - a HEIC libheif cannot decode: this page only
+        raise FrameUnreadable("image_page_unreadable", PAGE_UNREADABLE) from exc
+
+
+def _upright(image: Image.Image, orientation: int) -> Image.Image:
+    return image.transpose(_TRANSPOSE[orientation]) if orientation in _TRANSPOSE else image
+
+
+def _rgb(image: Image.Image) -> Image.Image:
+    """The page as 8-bit RGB (or grey, which a JPEG holds as it is), converted only when its mode needs it."""
+
+    if image.mode in ("RGB", "L"):
+        return image
     if image.mode in ("RGBA", "LA") or (image.mode == "P" and "transparency" in image.info):
         rgba = image.convert("RGBA")
         flat = Image.new("RGB", rgba.size, (255, 255, 255))
         flat.paste(rgba, mask=rgba.getchannel("A"))
         return flat
     if image.mode in ("I;16", "I;16L", "I;16B", "I"):  # 16-bit scans: scale to 8 bits, not to white
-        image = image.point(lambda value: value / 256).convert("L")
+        return image.point(lambda value: value / 256).convert("L")
     return image.convert("RGB")
 
 
-def _as_jpeg(image: Image.Image) -> bytes:
+def _small_upright(image: Image.Image, data: bytes, long_side: int) -> Image.Image:
+    """The page no larger than ``long_side``, upright, as 8-bit grey or RGB."""
+
+    if image.format == "HEIF":
+        return _heif_small(data, long_side)
+    orientation = _orientation(image)
+    return _rgb(_upright(_shrunk(image, long_side), orientation))
+
+
+def _as_jpeg(image: Image.Image, data: bytes) -> bytes:
     """The page upright, as a JPEG under ``MAX_SEND_BYTES`` and ``MAX_SIDE``, scaled down only as needed."""
 
-    full = _upright_rgb(image)
+    full = _small_upright(image, data, REREAD_LONG_SIDE)
     scale = min(1.0, MAX_SIDE / max(full.size))
     while True:
         width, height = max(1, round(full.width * scale)), max(1, round(full.height * scale))
@@ -183,8 +426,8 @@ def _as_jpeg(image: Image.Image) -> bytes:
             raise FrameUnreadable("image_page_too_large", PAGE_TOO_LARGE)
 
 
-def page_png(data: bytes, number: int) -> bytes:
-    """Page ``number`` as a PNG for the source pane (upright, at most ``MAX_SIDE`` on a side).
+def page_jpeg(data: bytes, number: int, *, long_side: int = PANE_LONG_SIDE) -> bytes:
+    """Page ``number`` as a JPEG for the source pane: upright, at most ``long_side`` pixels on its long side.
     Raises ``ImageRefused`` for a file that cannot be opened and ``FrameUnreadable`` for the page."""
 
     prepared = prepare(data)
@@ -192,20 +435,16 @@ def page_png(data: bytes, number: int) -> bytes:
         raise ImageRefused("image_unreadable", NOT_AN_IMAGE)
     if not 1 <= number <= prepared.pages:
         raise FrameUnreadable("page_not_found", PAGE_UNREADABLE)
+    image = prepared._frame(number)
     try:
-        prepared.image.seek(number - 1)
-        width, height = prepared.image.size
-        if width * height > MAX_PIXELS:
-            raise FrameUnreadable("image_too_large", IMAGE_TOO_LARGE)
-        page = _upright_rgb(prepared.image)
-        if max(page.size) > MAX_SIDE:
-            scale = MAX_SIDE / max(page.size)
-            page = page.resize((max(1, round(page.width * scale)), max(1, round(page.height * scale))),
-                               Image.Resampling.LANCZOS)
-        buffer = io.BytesIO()
-        page.save(buffer, "PNG")
-        return buffer.getvalue()
-    except FrameUnreadable:
+        with _decodes(_cost(image)):
+            page = _small_upright(image, data, long_side)
+            buffer = io.BytesIO()
+            page.save(buffer, "JPEG", quality=PANE_JPEG_QUALITY)
+            return buffer.getvalue()
+    except (FrameUnreadable, ImageRefused):
         raise
     except Exception as exc:  # noqa: BLE001
         raise FrameUnreadable("image_page_unreadable", PAGE_UNREADABLE) from exc
+    finally:
+        image.close()

@@ -25,7 +25,9 @@ xlrd
 pymupdf
 pdfplumber
 pillow
-# iPhone photos (.heic/.heif): decoded to JPEG before OCR; registered only inside the image-reading path
-pillow-heif
+# iPhone photos (.heic/.heif): decoded to JPEG before OCR, registered only inside the image-reading path.
+# pi-heif, not pillow-heif: same API, decode only, and its wheels bundle libheif + libde265 (LGPLv3) but no GPL
+# libx265 encoder (pillow-heif wheels are GPLv2 because of x265).
+pi-heif
 python-docx
 bcrypt

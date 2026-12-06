@@ -130,7 +130,7 @@ How many pages the source pane can show: `{ "pages": 12, "kind": "pdf" }` (`kind
 
 ### GET /api/v1/documents/{document_id}/pages/{page}/image  `[live on staging]`
 
-One page as a PNG (about 144 dpi), or the image itself for page 1 (a PNG or JPEG). A TIFF frame or a HEIC photo is also returned as a PNG, turned upright. `page` is 1-based. Errors: `404 Page not found.`, `404 Document not found.`, `422 This PDF page could not be rendered.` (also a TIFF frame that cannot be decoded), `422 This image could not be opened.`
+One page as a PNG (about 144 dpi), or the image itself for page 1 (a PNG or JPEG). A TIFF frame or a HEIC photo is returned as a JPEG (at most 2,500 px on its long side), turned upright. `page` is 1-based. Errors: `404 Page not found.`, `404 Document not found.`, `422 This PDF page could not be rendered.` (also a TIFF frame that cannot be decoded), `422 This image could not be opened.`
 
 ### GET /api/v1/documents/{document_id}/content  `[live on staging]`
 
