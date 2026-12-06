@@ -121,7 +121,7 @@ def test_upload_records_the_signed_in_uploader(client_context):
 
 
 UNREADABLE = (
-    "{name} can't be read here. Upload a PDF, Word (.docx), Excel (.xls or .xlsx), CSV or text file, "
+    "{name} can't be read here. Upload a PDF, Word (.doc or .docx), Excel (.xls or .xlsx), CSV or text file, "
     "an email (.eml), or a scan or photo (PNG, JPG or TIFF)."
 )
 
@@ -129,7 +129,6 @@ UNREADABLE = (
 @pytest.mark.parametrize(("name", "mime"), [
     ("qa_archive.zip", "application/zip"),
     ("page.html", "text/html"),
-    ("old-bill.doc", "application/msword"),
     # Outlook messages are not read yet, whatever media type the browser gives them.
     ("Fwd March bill.msg", "application/vnd.ms-outlook"),
     ("Fwd March bill.msg", "message/rfc822"),
@@ -164,6 +163,9 @@ def test_upload_refuses_a_file_no_parser_can_read(client_context, name: str, mim
 @pytest.mark.parametrize(("name", "mime"), [
     ("bill.pdf", "application/pdf"),
     ("letter.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+    ("old-bill.doc", "application/msword"),
+    ("old-bill.DOC", "application/octet-stream"),
+    ("old-bill", "application/msword"),
     ("log.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
     ("log.xlsm", "application/octet-stream"),
     ("legacy.xls", "application/vnd.ms-excel"),
