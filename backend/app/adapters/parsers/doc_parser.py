@@ -18,11 +18,30 @@ from pathlib import Path
 from backend.app.adapters.parsers.base import build_failed_parser_output, build_warning
 from backend.app.adapters.parsers.doc_reader import DocError, WordDocument, read_doc
 from backend.app.adapters.parsers.docx_parser import DocxError, docx_text
+from backend.app.adapters.parsers.ole import SIGNATURE, STREAM, OleError, OleFile
 from backend.app.adapters.parsers.text_parser import TextParser
 
 PARSER_NAME = "doc_parser"
 MAX_DOC_BYTES = 32 * 1024 * 1024  # above the 25 MB upload limit; a larger file is not opened
 _ZIP = b"PK\x03\x04"
+LOOKS_LIKE_EXCEL = ("This looks like an Excel workbook saved with a .doc name. "
+                    "Rename it to end in .xls (or .xlsx) and upload it again.")
+
+
+def _is_workbook(data: bytes) -> bool:
+    """An OLE file whose root holds a ``Workbook`` (or BIFF5 ``Book``) stream: an Excel file, not Word."""
+
+    if data[:8] != SIGNATURE:
+        return False
+    try:
+        ole = OleFile(data)
+        root = ole.directory.root
+        if root is None:
+            return False
+        return any((entry := ole.child(root, name)) is not None and entry.kind == STREAM
+                   for name in ("Workbook", "Book"))
+    except (OleError, Exception):  # noqa: BLE001 - only a hint for the message
+        return False
 
 
 def read_doc_file(path: Path) -> WordDocument:
@@ -36,7 +55,12 @@ def read_doc_file(path: Path) -> WordDocument:
             return WordDocument(docx_text(path), [])
         except DocxError as exc:
             raise DocError("unreadable_docx", str(exc)) from exc
-    return read_doc(data)
+    try:
+        return read_doc(data)
+    except DocError as exc:
+        if exc.code == "not_a_word_document" and _is_workbook(data):
+            raise DocError("not_a_word_document", LOOKS_LIKE_EXCEL) from None
+        raise
 
 
 def doc_text(path: Path) -> str:
