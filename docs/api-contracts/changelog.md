@@ -109,6 +109,22 @@ No route is new, no migration, no new field. `GET /documents/{id}/content?sheet=
 - **`.xls` too.** The same rule applies to `.xls` files, which always have their used range from the data: on an `.xls` longer than the window plus 50,000 rows, a blank cell in a column with data in the rows read is now 200 `value: null` (was `cell_not_found`), and a column with no data in them is still `cell_not_found`.
 - **Frontend.** Nothing to change: show an empty cell for `focus.value: null`.
 - **Before -> after.** Data in `A1:B5` and `A500`, no dimension: focus `A1` `truncated: false` -> `true`; focus `B300` (blank) `422` -> `200`, `value: null`. No total moves.
+## An accepted bill heat content opens Subpart C matching (F2 / C6, 5 Dec 2026)
+
+No route is new, no migration, no new field. **Additive: lines that were open items can now calculate once a reviewer picks "bills". No line that calculates today changes by a digit.** Checked on 1,512 invented scenarios (8 fuel and unit combinations, 7 bill heat content cases, 3 scope sources, 8 reviewer decision sets, the company's method on the bills), the full response with traces, before and after: 1,452 responses identical; 60 lines started to calculate (all open items before); 245 more are still open items and only gain the `hhv_source` choice on their trace (below); 0 lines that calculated before moved.
+
+- **The reviewer picks the bills.** A stationary line blocked on its source for want of a heat content (`needs_input` `ef_source_choice`, reason `no_factor_in_source`; 40 CFR 98 Subpart C is per-MMBtu only) now has the choice `hhv_source` on its trace (`choices[]`, before `ef_source`) when its bills have accepted heat contents, with the options `bill` and `default`. `bill` is available only when **every** counted record on the line has an accepted, in-band heat content (else `available: false` with `why_unavailable` saying how many do not). The decision route `POST .../choices/hhv_source` takes it, and the preview (`.../preview`) recalculates the line with it and equals what accepting gives. Once picked, the line calculates on Eq. 2 for all three gases at the quantity-weighted bill value Σ(q x HHV) / Σq, the figure the trace already builds. Picking `default` (or no pick) leaves the line open. The company's method on the bills does the same (not set today).
+- **Order.** A heat content a reviewer entered for the line still wins. A line the source can calculate without a heat content is never touched.
+- **What the trace shows.** `inputs.hhv.recomputed` carries the weighted value (`MMBtu/<run unit>`, `source.kind` `derived` listing the bills); `choices[]` has `hhv_source` = `bill`, `chosen_by` `reviewer`; the pick is listed under `decisions.applied`.
+- **A zero or negative record** (a credit or correction) on the line makes `bill` unavailable with its own sentence ("the quantity is zero or negative ... so a heat content weighted by quantity cannot be worked from the bills"), not the heat-content one.
+- **A line that is partly open moves.** A line holding a ccf record (open on Subpart C) and an MMBtu record (calculated) was a partial line: 26.55725 t CO2e. With the bills picked it is 248.57586 t, and its category and scope 1 totals move with it. The part that calculated before is the same.
+- **Frontend.** Show the `hhv_source` choice on an open Subpart C line (the existing choice control); no new field.
+- **Before -> after** (invented bills; Subpart C; line put on the bills; hand-worked in `test_stationary_bill_hhv_matching.py` and `test_bill_hhv_choice.py`):
+  - Natural gas, 10,000 ccf at 1.03 therm/ccf and 30,000 ccf at 1.05 therm/ccf: open item -> HHV 0.1045 MMBtu/ccf, 4,180 MMBtu, CO2 221.7908 t, CH4 0.00418 t, N2O 0.000418 t, CO2e 222.01861 t.
+  - Natural gas, 1,000 and 3,000 ccf at 1.03 therm/ccf: open item -> 412 MMBtu, CO2 21.86072 t, CO2e 21.883174 t. The same with the second bill at 1.0506: CO2e 22.21142161 t.
+  - Distillate fuel oil No. 2, 4,000 gal at 0.138 MMBtu/gal: open item -> 552 MMBtu, CO2 40.82592 t, CH4 0.001656 t, N2O 0.0003312 t, CO2e 40.960056 t.
+  - Petroleum coke, 4,000 short tons at 28 MMBtu/short ton: open item -> 112,000 MMBtu, CO2 11,469.92 t, CO2e 11,497.136 t. Bituminous coal, 4,000 short tons at 24.93: CO2e 9,374.87664 t.
+  - One bill with no accepted heat content, a heat content outside the band, an unaccepted one, or no pick of the bills: unchanged (open item).
 
 ## Document-unit and sheet-note scope, tightened: unit lines below a table, another table between, hidden rows (4 Dec 2026)
 
