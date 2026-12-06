@@ -408,7 +408,7 @@ Accept every value on the document that has no decision yet. Same as clicking Ac
 - Idempotency: a second submit accepts 0 (`accepted: 0`). Safe to repeat.
 - UI notes: "Accept all N" button on the document review screen. Always pass `expected_count`.
 
-### POST /api/v1/engagements/{engagement_id}/documents/{document_id}/type-confirmation  `[merging: PR #E1]`
+### POST /api/v1/engagements/{engagement_id}/documents/{document_id}/type-confirmation  `[merging: PR #506]`
 
 A person confirms a document's type after Sustentra's AI double-check read another type than the rules did (DB-5). With `S1_AI_ROUTING_SHADOW` on, every value of such a read carries the validation flag `type_unconfirmed` and "accept all" leaves them; this route records the confirmation and the flag is no longer served for that document and type. The type is **never** changed by this route (to choose another type, re-read with `canonical_type_id_override`, which never runs the double-check, so no flag).
 
