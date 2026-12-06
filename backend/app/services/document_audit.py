@@ -24,7 +24,8 @@ logger = logging.getLogger("sustentra.audit")
 DOCUMENT_UPLOADED = "document_uploaded"
 DOCUMENT_DOWNLOADED = "document_downloaded"
 DOCUMENT_READ_REQUESTED = "document_read_requested"
-EVENT_TYPES = (DOCUMENT_UPLOADED, DOCUMENT_DOWNLOADED, DOCUMENT_READ_REQUESTED)
+DOCUMENT_TYPE_CONFIRMED = "document_type_confirmed"
+EVENT_TYPES = (DOCUMENT_UPLOADED, DOCUMENT_DOWNLOADED, DOCUMENT_READ_REQUESTED, DOCUMENT_TYPE_CONFIRMED)
 
 
 def record(event: str, request: Request | None, user: CurrentUser, document: dict[str, Any], **extra: Any) -> None:

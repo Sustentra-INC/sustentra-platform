@@ -494,9 +494,39 @@ async def list_documents(engagement_id: str, user: CurrentUser = Depends(s1_read
     }
 
 
+def _type_confirmation_of(document: dict) -> dict[str, Any] | None:
+    """The confirmation of the document's current type (the type of its latest read), or None. Never raises."""
+
+    org_id, document_id = document.get("org_id"), document.get("document_id")
+    if not org_id or not document_id:
+        return None
+    try:
+        run = _pipeline_service.latest_run_for_document(document)
+        type_id = (run or {}).get("canonical_type_id")
+        row = _pipeline_service.type_confirmation_store.get(str(org_id), str(document_id), str(type_id)) \
+            if type_id else None
+    except Exception as exc:
+        logger.warning("type_confirmation_unavailable", extra={"error_type": type(exc).__name__})
+        return None
+    if row is None:
+        return None
+    return {"canonical_type_id": row["canonical_type_id"], "confirmed_by": row["confirmed_by"],
+            "confirmed_at": row["confirmed_at"]}
+
+
 @router.get("/documents/{document_id}")
 def get_document(document_id: str, user: CurrentUser = Depends(s1_reader)) -> dict:
-    document = with_ai_read([require_visible(_upload_service.get_document(document_id), user, "Document not found.")])[0]
+    return document_view(require_visible(_upload_service.get_document(document_id), user, "Document not found."))
+
+
+def document_view(visible_document: dict) -> dict:
+    """One document as ``GET /documents/{id}`` shows it: with its read outcome and, when a person confirmed its type
+    after the AI double-check disagreed, ``type_confirmation`` (DB-5)."""
+
+    document = with_ai_read([visible_document])[0]
+    confirmation = _type_confirmation_of(document)
+    if confirmation is not None:
+        document = {**document, "type_confirmation": confirmation}
     reader = getattr(_pipeline_service, "latest_run_for_document", None)
     try:
         run = reader(document) if reader is not None else None

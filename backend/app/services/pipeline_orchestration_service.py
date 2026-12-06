@@ -18,6 +18,8 @@ from backend.app.domain.pipeline import (
 )
 from backend.app.repositories import s1_stores
 from backend.app.repositories.extraction_result_repository import InMemoryExtractionResultRepository
+from backend.app.repositories.type_confirmation_repository import InMemoryTypeConfirmationRepository
+from backend.app.services.type_confirmation import hold_values, lift_confirmed
 from backend.app.services.ai_extraction import AiExtraction
 from backend.app.services.ai_facility import AiFacility
 from backend.app.core.config import get_settings
@@ -139,6 +141,7 @@ class PipelineOrchestrationService:
         ai_extraction: Any | None = None,
         ai_facility: Any | None = None,
         ai_progress_store: Any | None = None,
+        type_confirmation_store: Any | None = None,
     ) -> None:
         # Claude routing (system 1): a no-op unless AI_SUGGESTIONS_ENABLED and the gate allow it.
         self._ai_routing = ai_routing or AiRouting()
@@ -171,6 +174,12 @@ class PipelineOrchestrationService:
                 else InMemoryExtractionResultRepository()
             )
         self._extraction_result_repository = extraction_result_repository
+        # A person's confirmations of a document's type (DB-5). Follows the run store as the results do.
+        if type_confirmation_store is None:
+            type_confirmation_store = (
+                s1_stores.type_confirmations() if pipeline_repository is None else InMemoryTypeConfirmationRepository()
+            )
+        self._type_confirmation_store = type_confirmation_store
 
         self._clock = clock or (lambda: datetime.now(timezone.utc).isoformat())
         self._id_factory = id_factory or self._default_id_factory
@@ -178,6 +187,24 @@ class PipelineOrchestrationService:
     @staticmethod
     def _default_id_factory(prefix: str, seed: str) -> str:
         return f"{prefix}::{seed}::{uuid4().hex[:12]}"
+
+    def _type_confirmed(self, org_id: str | None, document_id: str | None, canonical_type_id: str) -> bool:
+        """Whether a person already confirmed this document as this type (a re-read as the same type stays confirmed).
+        A lookup that fails says no: the values are held."""
+
+        if not org_id or not document_id:
+            return False
+        try:
+            return (str(document_id), canonical_type_id) in self._type_confirmation_store.confirmed_pairs(
+                str(org_id), [str(document_id)])
+        except Exception:
+            return False
+
+    @property
+    def type_confirmation_store(self) -> Any:
+        """Where a person's confirmations of a document's type are kept (DB-5)."""
+
+        return self._type_confirmation_store
 
     @property
     def progress_store(self) -> Any:
@@ -273,6 +300,7 @@ class PipelineOrchestrationService:
         canonical_type_source = "none"
         halt_reason: dict[str, str] | None = None
         ai_routing: dict[str, Any] | None = None
+        type_disputed = False  # the AI double-check read another type than the rules did (DB-5)
 
         try:
             if halt_override is not None:
@@ -641,6 +669,9 @@ class PipelineOrchestrationService:
                         # The rules placed this type; a failed check is a plain note, never an alarm.
                         warnings.append(DOUBLE_CHECK_SKIPPED)
                     if shadow.status == "suggested" and shadow.canonical_type_id != canonical_type_id:
+                        # DB-5: a whole double-check that disagrees holds the values until a person confirms the type.
+                        # A check that stopped in the document (read in part, or still reading) is not a disagreement.
+                        type_disputed = not shadow.not_read and not shadow.reading
                         warnings.append(
                             f"ai_type_disagrees: the rules chose {canonical_type_id}, Sustentra's AI read the document "
                             f"as {shadow.canonical_type_id}. The type was not changed."
@@ -744,6 +775,9 @@ class PipelineOrchestrationService:
             else:
                 stage_statuses.candidate_generation = "skipped"
                 overall_status = "partial"
+            if type_disputed and canonical_type_id and not self._type_confirmed(
+                    org_id, resolved_document_id, canonical_type_id):
+                extraction_result = hold_values(extraction_result)
             if (overall_status == "completed" and extraction_targets and canonical_type_id not in LAYOUT_READ_TYPE_IDS
                     and not any(str(w).startswith(dp.READING) for w in warnings)
                     and not any(i.get("raw_value") is not None or i.get("normalized_value") is not None
@@ -1127,11 +1161,14 @@ class PipelineOrchestrationService:
 
     def list_extraction_results_by_document(self, document_id: str) -> list[dict]:
         """Every persisted extraction result for a document, oldest first."""
-        return self._extraction_result_repository.list_by_document(document_id)
+        return lift_confirmed(self._extraction_result_repository.list_by_document(document_id),
+                              self._type_confirmation_store)
 
     def list_extraction_results_by_documents(self, document_ids: list[str]) -> dict[str, list[dict]]:
         """The same, for many documents in one read: oldest first, by document id (every id is a key)."""
-        return self._extraction_result_repository.list_by_documents(document_ids)
+        grouped = self._extraction_result_repository.list_by_documents(document_ids)
+        return {document_id: lift_confirmed(records, self._type_confirmation_store)
+                for document_id, records in grouped.items()}
 
     def extraction_stamp(self, engagement_id: str) -> str:
         """Changes whenever an extraction result of the engagement's documents is added."""
@@ -1139,7 +1176,8 @@ class PipelineOrchestrationService:
 
     def list_extraction_results_by_evidence(self, evidence_id: str) -> list[dict]:
         """Every persisted extraction result for an evidence id, oldest first."""
-        return self._extraction_result_repository.list_by_evidence(evidence_id)
+        return lift_confirmed(self._extraction_result_repository.list_by_evidence(evidence_id),
+                              self._type_confirmation_store)
 
     def _build_pipeline_run(
         self,

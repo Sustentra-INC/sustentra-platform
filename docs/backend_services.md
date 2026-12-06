@@ -125,7 +125,7 @@ Claude yet, and the feature is off everywhere.
 | `AI_MODEL` | `claude-sonnet-5-5` | Claude API model id; on Bedrock the adapter adds `anthropic.`. |
 | `AI_BEDROCK_MODEL_ID` | none | Bedrock only: full model id, sent as given. Unset, the adapter sends `anthropic.` + `AI_MODEL`. Prices stay keyed by `AI_MODEL`. |
 | `AI_EFFORT` | `low` | `low`, `medium` or `high`. |
-| `S1_AI_ROUTING_SHADOW` | `false` | Claude routing also reads documents the rules placed confidently, and may only add the warning `ai_type_disagrees`. One call per document; needs `AI_SUGGESTIONS_ENABLED`. Deployed only when the Parameter Store value `/<env>/s1_ai_routing_shadow` is `true`; a blank or unreadable value leaves it off. One call waits at most 15 s, with no retry. |
+| `S1_AI_ROUTING_SHADOW` | `false` | Claude routing also reads documents the rules placed confidently. A different answer adds the warning `ai_type_disagrees` and holds the document's values (flag `type_unconfirmed`, bulk accept skips them) until a person confirms the type (DB-5; migration 0055). The type never changes. One call per document; needs `AI_SUGGESTIONS_ENABLED`. Deployed only when the Parameter Store value `/<env>/s1_ai_routing_shadow` is `true`; a blank or unreadable value leaves it off. One call waits at most 15 s, with no retry. |
 | `AI_PART_TOKENS` | `40000` | Whole-document reads (MVP-237): the input tokens of one part, prompt and reply included. Every AI read (type, values, facility) cuts the whole document into parts of this size and reads every part; there is no page or window cap. |
 | `AI_WINDOW_PAGES` | `5` | Claude reading (values): at most this many pages in one part. |
 | `AI_INLINE_BUDGET_SECONDS` | `60` | Inline mode (inside the upload request): no part starts after this many seconds; the pages left are marked `ai_read_in_part`. |
@@ -150,7 +150,11 @@ with high confidence or every part is read:
   reviewer confirms or changes the type with the existing control.
 - With `S1_AI_ROUTING_SHADOW` on, a confidently classified document is also read; a
   different answer only adds the warning `ai_type_disagrees` (both ids) and an `ai_routing`
-  with `used: false`. The type never changes.
+  with `used: false`. The type never changes. Every value of that read also carries the validation flag
+  `type_unconfirmed` (not informational: "accept all" leaves it) until a person confirms the type with
+  `POST .../documents/{id}/type-confirmation`; the confirmation is kept in `s1_document_type_confirmations`
+  (migration 0055, one row per organization, document and type) and lifts the flag when the values are served. A
+  double-check that stopped in the document (read in part, still reading) or failed is not a disagreement: no flag.
 - A reviewer's override wins and Claude is not called.
 - The quote must locate on the parser's lines (`locate_quote`). Otherwise the answer is
   ignored and counted: warning `ai_routing_ignored: <reason>` (`quote_not_on_document`,

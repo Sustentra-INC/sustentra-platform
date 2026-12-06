@@ -1,5 +1,17 @@
 # Changelog
 
+## DB-5: a type the AI double-check disputes holds the values until a person confirms it (5 Dec 2026)
+
+One new route, one migration (0055), one new validation flag, one new audit event. **Additive. No value, unit or total moves**: the flag only holds values back from "accept all"; nothing is rejected and the document's type is never changed by the system. Off unless `S1_AI_ROUTING_SHADOW` is on (the SSM switch is the operator's); with it off a read is identical, with no AI call.
+
+- **New flag `type_unconfirmed`** on every value of a read where Sustentra's AI double-check read another type than the rules did (the existing `ai_type_disagrees` warning and the run's `ai_routing` with `disagrees: true` stay). Not informational: bulk accept skips these values (`skipped[].reason: "flagged"`, `warning_codes` lists `type_unconfirmed`); a person can still accept a value one by one. **Suggested label for the frontend: "Type to check: confirm the type before accepting".** A double-check that stopped in the document (read in part, still reading) or failed or was skipped is not a disagreement: no flag, the existing `ai_double_check_skipped` note as before.
+- **New route** `POST /api/v1/engagements/{engagement_id}/documents/{document_id}/type-confirmation` with body `{"canonical_type_id": "<the document's current type>"}` (writers). Stores who and when (new table `s1_document_type_confirmations`, one row per organization, document and type; RLS). Errors: `404`, `409 engagement_archived`, `409 type_changed`, `409 nothing_to_confirm`. A repeat is a no-op `200`. Answers the document view.
+- **The flag is lifted when values are served**, not rewritten: `GET /documents/{id}/extraction-result/latest`, the accept-all routes and the Evidence tree read results without `type_unconfirmed` once the (document, current type) is confirmed. Stored results stay add-only. A re-read as the same type stays confirmed; a re-read as another type is not (the confirmation names the type). Choosing another type (`canonical_type_id_override`) never runs the double-check, so such a read has no flag.
+- **`GET /documents/{id}`** gains an optional `type_confirmation` object (`{canonical_type_id, confirmed_by, confirmed_at}`) when the current type is confirmed; absent otherwise. The list routes do not carry it.
+- **New audit event** `document_type_confirmed` (target: the engagement; metadata `{document_id, canonical_type_id}`), written once per real confirmation; activity-log label "Document type confirmed".
+- **Before -> after.** A document the rules type as fuel and the AI reads as another type: values accepted in bulk -> values left (`flagged`) until confirmed. Every other read: unchanged.
+- **Frontend (separate).** "Confirm this type" calls the new route; the chip and the count come from `ai_routing.disagrees` and the absence of `type_confirmation`.
+
 ## Document-unit and sheet-note scope, tightened: unit lines below a table, another table between, hidden rows (4 Dec 2026)
 
 No route is new, no migration. **Additive: one optional parser-output key, `hidden_rows`. No value or unit of the repository corpus moves** (`parser_reliability_test_set` and `s1-test-suite`, every extractor, read before and after: identical). The only readings that change were wrong, and now read the number as printed with no unit (`unit_missing`); a missing unit is always acceptable, a wrong one is not.

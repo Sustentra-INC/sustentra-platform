@@ -58,6 +58,7 @@ EVENT_LABELS: dict[str, str] = {
     "document_uploaded": "Document uploaded",
     "document_downloaded": "Document downloaded",
     "document_read_requested": "Document read",
+    "document_type_confirmed": "Document type confirmed",  # DB-5
     # value review
     "review_value_accepted": "Value accepted",
     "review_value_edited": "Value edited",
@@ -546,6 +547,8 @@ def _summary(event: str, a: str, meta: Mapping[str, Any], ctx: Context, *, autom
             return f"{a} downloaded {doc()}"
         case "document_read_requested":
             return f"{a} asked for {doc()} to be read"
+        case "document_type_confirmed":
+            return f"{a} confirmed the type of {doc()}"
         case "review_value_accepted" | "review_value_edited" | "review_value_rejected" | \
                 "review_value_more_evidence_requested":
             verb = {"review_value_accepted": "accepted", "review_value_edited": "edited",
