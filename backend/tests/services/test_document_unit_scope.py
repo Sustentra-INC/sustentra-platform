@@ -789,3 +789,26 @@ def test_a_unit_line_and_a_different_super_header_unit_take_neither(targets: lis
     found = _read([_GAS, ["Unit", "therms"], ["Billing", "", "Consumption (CCF)"], _GAS_HEAD, _GAS_ROW], targets)
     _no_unit(found, 812)
     assert "unit_from_document_line" not in found[0][2]
+
+
+# --- A4: an actual-quantity column is read before a planned or estimated one --------------------------------------------
+
+@pytest.mark.parametrize("head, row, expected", [
+    (["Site", "Fuel", "Actual gallons", "Budget gallons"], ["North", "Diesel", 100, 150], 100),
+    (["Site", "Fuel", "Budget gallons", "Actual gallons"], ["North", "Diesel", 150, 100], 100),
+    (["Site", "Fuel", "Actual gallons", "Estimated gallons"], ["North", "Diesel", 100, 150], 100),
+    (["Site", "Fuel", "Forecast gallons", "Gallons used"], ["North", "Diesel", 150, 100], 100),
+    (["Site", "Fuel", "Gallons ordered", "Gallons delivered", "Planned gallons"], ["North", "Diesel", 90, 100, 150], 100),
+])
+def test_the_actual_column_is_read_beside_a_planned_or_estimated_one(
+        targets: list[dict], head: list[str], row: list[Any], expected: float) -> None:
+    found = _read([head, row], targets)
+    assert len(found) == 1 and found[0][:2] == (expected, "gal")  # 100 gal, never the 150 (budget/forecast/estimate)
+    assert "planned_quantity" not in found[0][2] and "estimated_quantity" not in found[0][2]
+
+
+def test_only_planned_or_estimated_columns_are_read_and_flagged_as_before(targets: list[dict]) -> None:
+    found = _read([["Site", "Fuel", "Budgeted gallons", "Forecast gallons"], ["North", "Diesel", 100, 150]], targets)
+    assert found[0][0] in (100, 150) and "planned_quantity" in found[0][2]
+    found = _read([["Site", "Fuel", "Estimated gallons"], ["North", "Diesel", 100]], targets)
+    assert found[0][:2] == (100, "gal") and "estimated_quantity" in found[0][2]

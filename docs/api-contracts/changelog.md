@@ -1,5 +1,13 @@
 # Changelog
 
+## A4: the actual quantity column is read before a planned or estimated one (5 Dec 2026)
+
+Stacked on #500. No route is new, no migration, no schema change, no new flag. **This moves numbers on tables that have both an actual and a planned or estimated quantity column. No value or unit of the repository corpus moves** (124 files, every extractor, read before and after: identical).
+
+- **Now.** On a table of three or more columns with an actual-quantity column (a quantity header with a unit or quantity word) and a column whose header says budget, ordered, planned, forecast or estimated, the actual column is read, whichever side it is on. Before, the last column of equal score won, so a budget or estimate to the right of the actual figure was read (flagged `planned_quantity` / `estimated_quantity`).
+- **Only planned or estimated columns:** unchanged (the best of them is read and flagged).
+- **Before -> after** (invented, hand-worked): `Site | Fuel | Actual gallons | Budget gallons` / `North | Diesel | 100 | 150`: 150 gal `planned_quantity` -> 100 gal, no flag. `Actual gallons | Estimated gallons` (100 | 150): 150 `estimated_quantity` -> 100. Thermal `Account | Month | Steam (Mlb) | Forecast Mlb` (50 | 60): 60 `planned_quantity` -> 50. Reverse column order (`Budget gallons | Actual gallons`, 150 | 100) read 100 before and still does.
+
 ## C3: a two-row header gives its unit to the quantity column (5 Dec 2026)
 
 Stacked on #498. No route is new, no migration, no schema change, no new flag. **No value or unit of the repository corpus moves** (124 files, every extractor, read before and after: identical). Lines that read `unit_missing` now read a flagged unit.

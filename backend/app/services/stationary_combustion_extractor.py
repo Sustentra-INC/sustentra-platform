@@ -56,6 +56,8 @@ NOT_READ = "not_read"
 DIFFERS_FROM_HEADER = "differs_from_header"
 UNIT_FROM_DOCUMENT_LINE = "unit_from_document_line"  # the unit is a line of the sheet or page, not the table's own: not informational
 DOCUMENT_UNIT_NOT_FIT = "document_unit_not_fit"  # that line's unit cannot be this fuel's: no unit is taken
+# A quantity header that is not the actual use: planned, budgeted, ordered, forecast or estimated (words, not substrings)
+_PLANNED_OR_ESTIMATED_HEADER = re.compile(r"\b(?:budget\w*|ordered|planned|forecast\w*|est|estimat\w*)\b")
 ESTIMATED_QUANTITY = "estimated_quantity"  # the table's quantity header says estimated: a person checks
 PLANNED_QUANTITY = "planned_quantity"  # a 3+ column table's quantity header says budget/ordered/planned/forecast: not informational
 HEADER_UNIT_NOT_FIT = "header_unit_not_fit"  # the table's own unit cannot be this fuel's: kept as printed, a person checks
@@ -2780,6 +2782,11 @@ class StationaryCombustionExtractor:
                                         and self._two_column_header_is_usage(texts, scores)):
             return None  # two columns are only read from a spreadsheet (or a CSV file), where a table is a block of columns
         columns: dict[str, int] = {"quantity": max(scores)[1]}
+        # A table with an actual-quantity column and a planned, budgeted, ordered, forecast or estimated one reads the
+        # actual column, whichever sits to the right. With only such columns, the best of them is read (and flagged).
+        actual = [sc for sc in scores if sc[0] >= 2 and not _PLANNED_OR_ESTIMATED_HEADER.search(texts[sc[1]])]
+        if actual and len(row.cells) > 2:
+            columns["quantity"] = max(actual)[1]
         if self.RUN_LOG_WITHOUT_FUEL and any(_RUN_HOURS_RE.search(t.replace("_", " ")) for t in texts):
             added = self._fuel_added_index(texts)
             if added is not None:
