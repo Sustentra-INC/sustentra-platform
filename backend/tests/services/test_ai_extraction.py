@@ -8,6 +8,7 @@ import copy
 import json
 import uuid
 from pathlib import Path
+from collections.abc import Sequence
 from typing import Any
 
 import pytest
@@ -889,9 +890,12 @@ def test_a_cell_that_holds_the_separator_cannot_move_the_value() -> None:
     assert ref["cell_or_range"] == "B4"
 
 
-def test_a_value_alone_on_the_row_is_still_too_short_a_quote() -> None:
+def test_a_value_alone_on_the_row_is_kept_at_its_cell_with_a_short_quote() -> None:
     claude = FakeClaude([read("account_number", "1307.6", "1307.6", "L2")])
-    assert _assist_sheet(claude).dropped == {"quote_not_on_document": 1}
+    (filled,) = by_field(_assist_sheet(claude), "account_number")
+    ref = filled["source_reference"]
+    assert (ref["sheet_name"], ref["cell_or_range"], filled["normalized_value"]) == ("Energy", "B2", "1307.6")
+    assert filled["validation_flags"] == ["ai_suggested"]
 
 
 def test_a_long_row_is_shown_in_pieces_and_each_value_keeps_its_cell() -> None:
@@ -973,6 +977,105 @@ def test_every_ai_line_source_skips_a_hidden_sheet_so_each_cache_digest_follows(
     assert [(x.alias, x.text) for x in row_lines(shown)] == [(x.alias, x.text) for x in row_lines(only_visible)]
 
 
+# --- short quotes on a sheet row (DB-6.1) -----------------------------------------------------------
+
+USAGE = {
+    ("Usage", 1): ["Month", "Gallons"],
+    ("Usage", 7): [None, "1307.6"],
+    ("Usage", 9): ["Feb", "412", "412"],
+    ("Usage", 10): ["Mar", "412"],
+}
+
+
+def _alias(output: dict[str, Any], sheet: str, cell: str) -> str:
+    from backend.app.services.ai_locator import row_lines
+
+    return next(x.alias for x in row_lines(output) if any(c.source_reference.get("cell_or_range") == cell
+                                                          and c.source_reference.get("sheet_name") == sheet
+                                                          for c in getattr(x, "cells", (x,))))
+
+
+def _short(quote: str, value: str, row: int = 7, col: str = "B", unit: str = "") -> ai_extraction.AssistOutcome:
+    output = _sheet(USAGE)
+    return _assist_sheet(FakeClaude([read("account_number", value, quote, _alias(output, "Usage", f"{col}{row}"), unit)]),
+                         output)
+
+
+def test_a_short_cell_quote_is_kept_at_its_exact_cell() -> None:
+    (filled,) = by_field(_short("1307.6", "1307.6"), "account_number")
+    ref = filled["source_reference"]
+    assert (ref["sheet_name"], ref["cell_or_range"], filled["normalized_value"]) == ("Usage", "B7", "1307.6")
+
+
+def test_a_quote_that_is_only_part_of_the_number_is_dropped() -> None:
+    outcome = _short("1307", "1307")
+    assert outcome.dropped == {"value_not_in_quote": 1} and outcome.suggested == 0
+    outcome = _short("1307", "1307.6")
+    assert outcome.dropped == {"value_not_in_quote": 1}
+
+
+def test_a_short_quote_on_a_row_with_the_value_in_two_cells_is_ambiguous() -> None:
+    assert _short("412", "412", row=9).dropped == {"ambiguous_quote": 1}
+
+
+def test_the_same_short_quote_on_another_row_is_found_on_the_cited_row_only() -> None:
+    (filled,) = by_field(_short("412", "412", row=10), "account_number")
+    assert filled["source_reference"]["cell_or_range"] == "B10"
+
+
+def test_a_short_quote_is_still_refused_off_a_sheet() -> None:
+    claude = FakeClaude([read("account_number", "412", "412", "L1")])
+    outcome, _ = assist(claude, [candidate("account_number")], lines=[(1, "Total 412 gal")])
+    assert outcome.dropped == {"quote_not_on_document": 1} and outcome.suggested == 0
+
+
+def test_a_short_quote_on_a_merged_range_is_still_refused() -> None:
+    from backend.app.adapters.parsers.base import build_source_reference, build_text_block
+
+    output = _sheet({("Usage", 1): ["Month", "Gallons"]})
+    output["source_references"].append(build_source_reference(
+        "SRC-m", "DOC-1", sheet_name="Usage", cell_or_range="B2:D2", text_snippet="1307.6",
+        parser_block_ids=["x-m"], source_kind="excel_cell"))
+    output["text_blocks"].append(build_text_block("x-m", "1307.6", source_reference_id="SRC-m"))
+    claude = FakeClaude([read("account_number", "1307.6", "1307.6", "L2")])
+    assert _assist_sheet(claude, output).dropped == {"quote_not_on_document": 1}
+
+
+def test_a_short_quote_does_not_get_round_the_printed_number_rules() -> None:
+    output = _sheet({("Usage", 1): ["Month", "Gallons"], ("Usage", 2): [None, "1.307,6"]})
+    claude = FakeClaude([read("account_number", "1307.6", "1.307,6", "L2")])
+    outcome = _assist_sheet(claude, output)
+    assert outcome.suggested == 0 and sum(outcome.dropped.values()) == 1
+
+
+def test_a_short_quote_for_a_wrong_line_or_empty_cell_never_raises() -> None:
+    output = _sheet(USAGE)
+    for quote, line in (("", "L2"), ("   ", "L2"), (" | ", "L2"), ("1307.6", "L99"), ("1307.6", ""), ("9", "L2")):
+        outcome = _assist_sheet(FakeClaude([read("account_number", "1307.6", quote, line)]), output)
+        assert outcome.suggested == 0 and sum(outcome.dropped.values()) == 1
+
+
+def test_a_row_of_five_hundred_nines_is_ambiguous_not_guessed() -> None:
+    from backend.app.adapters.parsers.base import build_source_reference, build_text_block
+
+    cells: list[str | None] = ["9"] * 500
+    output = {**_sheet({("Wide", 1): ["Head"]}), "text_blocks": [], "source_references": []}
+    for index in range(500):
+        letters = (chr(65 + index // 26 - 1) if index >= 26 else "") + chr(65 + index % 26)
+        ref = build_source_reference(f"SRC-{index}", "DOC-1", sheet_name="Wide", cell_or_range=f"{letters}1",
+                                     text_snippet="9", parser_block_ids=[f"x-{index}"], source_kind="excel_cell")
+        output["source_references"].append(ref)
+        output["text_blocks"].append(build_text_block(f"x-{index}", cells[index] or "", source_reference_id=f"SRC-{index}"))
+    outcome = _assist_sheet(FakeClaude([read("account_number", "9", "9", "L1"), read("account_number", "9", "9", "L2")]), output)
+    assert outcome.suggested == 0
+
+
+def test_non_ascii_cells_keep_their_cell_with_a_short_quote() -> None:
+    output = _sheet({("Usage", 1): ["Gas", "CO\u2082", "\u00b0F"], ("Usage", 2): ["Temp", "72", "\u201cF\u201d"]})
+    (filled,) = by_field(_assist_sheet(FakeClaude([read("account_number", "72", "72", "L2")]), output),
+                         "account_number")
+    assert filled["source_reference"]["cell_or_range"] == "B2"
+
 def test_routing_never_shows_a_hidden_sheet() -> None:
     from backend.tests.services.test_ai_routing import FakeClaude as RoutingClaude, FakeLedger as RoutingLedger, said
     from backend.app.services.ai_routing import AiRouting
@@ -1013,3 +1116,63 @@ def test_methodology_prefill_never_reads_a_hidden_sheet_and_its_saved_reads_are_
                                storage=Storage(), parser=Parser())
     assert "9999" not in " ".join(line.text for line in doc.lines) and any("Diesel" in x.text for x in doc.lines)
     assert mp.PREFILL_PROMPT_VERSION == "3"  # a prefill saved before hidden sheets were skipped is read again
+
+
+# --- a short quote is proved on the cited row itself (review of DB-6.1) --------------------------------------------------
+
+def _cells(cells: list[tuple[str, str, str]], extra_blocks: Sequence[tuple[str, int]] = ()) -> dict[str, Any]:
+    from backend.app.adapters.parsers.base import build_source_reference, build_text_block
+
+    blocks, refs = [], []
+    for i, (sheet, ref, text) in enumerate(cells):
+        refs.append(build_source_reference(f"SRC-{i}", "DOC-1", sheet_name=sheet, cell_or_range=ref, text_snippet=text,
+                                           parser_block_ids=[f"b{i}"], source_kind="excel_cell"))
+        blocks.append(build_text_block(f"b{i}", text, source_reference_id=f"SRC-{i}"))
+    for j, (text, page) in enumerate(extra_blocks):
+        refs.append(build_source_reference(f"SRC-x{j}", "DOC-1", page_number=page, text_snippet=text,
+                                           parser_block_ids=[f"bx{j}"]))
+        blocks.append(build_text_block(f"bx{j}", text, source_reference_id=f"SRC-x{j}", page_number=page))
+    return {"document_id": "DOC-1", "text_blocks": blocks, "source_references": refs, "status": "parsed", "pages": [],
+            "tables": [], "key_value_pairs": [], "warnings": []}
+
+
+QTY = target("activity_quantity", "Quantity", "number")
+HEAD = [("S", "A1", "Fuel"), ("S", "B1", "Gallons"), ("S", "A2", "Diesel"), ("S", "B2", "55")]
+
+
+def _qty(output: dict[str, Any], value: str, quote: str, line: str) -> ai_extraction.AssistOutcome:
+    claude = FakeClaude([read("activity_quantity", value, quote, line)])
+    service = AiExtraction(settings=settings(), client_factory=lambda s: claude, ledger=FakeLedger())
+    return service.assist(parser_output=output, extraction_result=result(candidate("activity_quantity")),
+                          extraction_targets=[QTY], canonical_type_id=TYPE, file_name="f.xlsx", org_id=ORG,
+                          engagement_id="ENG-1")
+
+
+def test_p11_a_short_quote_is_not_tied_to_another_row_that_happens_to_contain_it() -> None:
+    output = _cells([*HEAD, ("S", "A3", "Tank 12"), ("S", "B3", "300")])
+    outcome = _qty(output, "12", "12", "L2")  # cites the Diesel row; "12" is only in "Tank 12" on row 3
+    assert outcome.suggested == 0 and outcome.dropped == {"quote_not_on_document": 1}
+
+
+def test_p4_a_short_quote_whose_value_is_only_on_another_row_is_dropped() -> None:
+    output = _cells([*HEAD, ("S", "A3", "Propane"), ("S", "B3", "12")])
+    outcome = _qty(output, "12", "12", "L2")
+    assert outcome.suggested == 0 and outcome.dropped == {"quote_not_on_document": 1}
+
+
+def test_p3_a_merged_range_line_never_proves_a_short_quote() -> None:
+    output = _cells([*HEAD, ("S", "A3:C3", "10")])
+    assert _qty(output, "10", "10", "L2").dropped == {"quote_not_on_document": 1}  # cites a row, found on the range
+    assert _qty(output, "10", "10", "L3").dropped == {"quote_not_on_document": 1}  # cites the range itself
+
+
+def test_p8_a_non_cell_line_never_proves_a_short_quote() -> None:
+    output = _cells(HEAD[:2] + HEAD[2:], [("Note 10", 1)])
+    assert _qty(output, "10", "10", "L2").dropped == {"quote_not_on_document": 1}
+    assert _qty(output, "10", "10", "L3").dropped == {"quote_not_on_document": 1}
+
+
+def test_a_short_quote_on_the_header_row_is_refused_but_a_long_one_is_unchanged() -> None:
+    output = _cells([("S", "A1", "Site"), ("S", "B1", "10"), ("S", "A2", "Gallons"), ("S", "B2", "4,200")])
+    assert _qty(output, "10", "10", "L1").dropped == {"quote_not_on_document": 1}
+    assert _qty(output, "4200", "4,200", "L2").suggested == 1  # a short quote on a data row is still kept

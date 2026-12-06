@@ -305,7 +305,7 @@ Rules
 - unit: the unit printed with a number, written as one of the units listed for the field; "" if none.
 - quote: the words on one of the record's lines that show the value, copied exactly, at least
   {min_quote} characters, with the value inside it. On a spreadsheet row (cells separated by " | "), quote
-  the cell with the cell next to it. line: that line's alias (L12).
+  the cell with the cell next to it; when the cell holds only the value, the cell's own text is enough, however short. line: that line's alias (L12).
 
 Fields that may be asked
 {asked}
