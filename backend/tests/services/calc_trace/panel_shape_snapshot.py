@@ -62,7 +62,13 @@ BE11K_USUAL = {"operator": "+", "date_missing": False, "crosses_period": False, 
                "outside_period_items": []}
 
 
+# G2, added since: a Step 1 total per calculation (``runs``) and each row's run and count in its run's unit
+G2_NEW_STEP1_KEYS = ("runs", "run", "counted_in_run")
+
+
 def be11k_usual(key: str, value: Any) -> bool:
+    if key in G2_NEW_STEP1_KEYS:
+        return True
     return key in BE11K_USUAL and value == BE11K_USUAL[key] and type(value) is type(BE11K_USUAL[key])
 
 

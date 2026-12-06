@@ -18,7 +18,7 @@ from typing import Any
 
 from backend.app.services.calc_trace import cooling, electricity, fugitive, heat, mobile, purchased_gases
 from backend.app.services.calc_trace import decisions, panel_shape, stationary, steam
-from backend.app.services.calc_trace.model import PANELS, TRACE_VERSION, LineTrace
+from backend.app.services.calc_trace.model import PANELS, TRACE_VERSION, Blocking, LineTrace
 
 log = logging.getLogger(__name__)
 
@@ -53,6 +53,9 @@ def _built(panel: str, line: dict[str, Any], context: dict[str, Any] | None) -> 
         log.warning("calculation trace failed: %s", type(exc).__name__)
         return None
     if trace is not None:
+        for failed in line.get("failed_runs") or []:  # G2: a run that could not be calculated is named, in run order
+            if all(str(failed["message"]) != b.message for b in trace.blocking):
+                trace.blocking.append(Blocking("calculation.run", str(failed["message"])))
         decisions.mark_decidable(trace)
     return trace
 

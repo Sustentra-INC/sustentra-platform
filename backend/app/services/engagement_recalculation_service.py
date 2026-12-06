@@ -1573,6 +1573,9 @@ class EngagementRecalculationService:
         on_line: dict[tuple[str, str, str, str], list[Contribution]] = {}
         for record, fuel, base, source, _q, _u, _p, _f, contribution in pending:
             on_line.setdefault((str(self._line_of(record)), fuel, base, source), []).append(contribution)
+        runs_on_line: dict[str, set[tuple[str, str]]] = {}  # G2: the (fuel, unit) runs each line holds
+        for (line_key, fuel, base, _src) in on_line:
+            runs_on_line.setdefault(line_key, set()).add((fuel, base))
         line_hhv: dict[tuple[str, str, str, str], float | None] = {}
         for record, fuel, base, source, quantity, unit, prorate, flags, contribution in pending:
             hhv = None  # a heat content decided for the line opens Eq. 2 where the source has no per-unit factor
@@ -1598,7 +1601,9 @@ class EngagementRecalculationService:
                 # gas or unit is never replaced by another one: the reviewer is asked to pick (a coded reason).
                 found = ef_source.availability(source, fuel, base, hhv=hhv)
                 if not found.available:
-                    needs_input.append(self._source_question(source, fuel, base, found, entry, hhv))
+                    mixed = any(len(runs_on_line.get(str(self._line_of(c.record)), ())) > 1
+                                for c in entry.get("ledger", []))
+                    needs_input.append(self._source_question(source, fuel, base, found, entry, hhv, mixed))
                     # the line stays, with no number, for the reviewer to pick a source on (it counts in no total)
                     self._ledger.contributions.extend(entry.get("ledger", []))
                     continue
@@ -1642,13 +1647,17 @@ class EngagementRecalculationService:
         return item
 
     def _source_question(self, source: str, fuel: str, base: str, found: ef_source.Availability,
-                         entry: dict[str, Any], hhv: float | None = None) -> dict[str, Any]:
+                         entry: dict[str, Any], hhv: float | None = None, mixed: bool = False) -> dict[str, Any]:
         """The open item for a fuel line its source has no factor for: coded, with the sources that can value it and
         the lines to pick one on."""
 
         lines = sorted({str(self._line_of(c.record)) for c in entry.get("ledger", [])} - {"None"})
+        why = str(found.why)
+        if mixed:  # G2: a line that mixes units offers no HHV input: the bills move to their own line first
+            printed = ", ".join(sorted({str(d.get("unit")) for d in entry.get("documents", [])}))
+            why = ef_source.mixed_line_why(why, source, fuel, printed)
         return {"kind": "ef_source_choice", "key": f"stationary:{fuel}:{base}:ef_source:{source}",
-                **ef_source.issue(source, fuel, base, str(found.why), str(found.missing), hhv),
+                **ef_source.issue(source, fuel, base, why, str(found.missing), hhv),
                 "line_keys": lines, "category": "stationary_combustion"}
 
     def _line_of(self, record: ReviewedRecord) -> str | None:
