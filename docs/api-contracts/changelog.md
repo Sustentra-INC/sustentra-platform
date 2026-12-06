@@ -1,5 +1,16 @@
 # Changelog
 
+## C2: a unit line no longer reaches a table across another table with no heading row (5 Dec 2026)
+
+Stacked on #496. No route is new, no migration, no schema change, no new flag. **No value or unit of the repository corpus moves** (124 files, every extractor, read before and after: identical). Three readings that were wrong (a unit taken from across another table, flagged `unit_from_document_line`) now read the number as printed with no unit (`unit_missing`); a missing unit is always acceptable, a wrong one is not.
+
+- **Headingless table between.** Two or more consecutive rows that fill the same columns, each starting with an id, digit, month or quarter and holding a plain figure (`T-1 | 9000`, `T-2 | 9500`), are another table even with no heading row. `Unit | lb / T-1 | 9000 / T-2 | 9500 / Fuel | Quantity / Diesel | 100`: 100 lb -> 100, no unit.
+- **Year heading.** A heading row whose digit cells are only years (`Year | 2024 | 2025`) counts as a heading, so the table under it is another table. `Unit | L / Year | 2024 | 2025 / Tank capacity | 9000 | 9500 / Fuel | Quantity / Diesel | 100`: 100 L -> 100, no unit.
+- **Footer unit line.** A unit line below a table and directly above any row of text headings with a data row under it filling the same columns (`Unit | lb / Tank | Capacity / T-1 | 9000`) belongs to that table, not to the table above. `Fuel | Quantity / Diesel | 100 / (blank) / Unit | lb / Tank | Capacity / T-1 | 9000`: 100 lb -> 100, no unit.
+- **Unchanged.** `Unit | L / Tank | Capacity / T-1 | 9000 / ...` (one data row) stays refused. A unit line directly above its table, label-and-value blocks (`Customer | Example Corp`, `Account | ...`, `City | ...`) and a unit line below a table's own rows still apply, flagged `unit_from_document_line`.
+- **Only for a unit line above the table.** The headingless check looks at the rows between the unit line and the table's header, so it runs only when the unit line is above the table; below a table, the rows in between are that table's own records and are never counted as another table. A row must start with one token (an id, date, month or quarter: `T-1`, `2025-01-31`, `Jan`) and hold a figure in the table's quantity column, so label lines like `PO 4471 | 2025` are not a table.
+- **Known pre-existing behaviour, not changed here.** `Fuel | Quantity / Diesel | 100 / (blank) / T-1 | 9000 / T-2 | 9500 / Unit | lb` reads as on staging: Diesel and the two absorbed rows `T-1 | 9000` and `T-2 | 9500` (the table reader does not stop at a blank row) all get lb, flagged `unit_from_document_line`. The unit line is below the table, so the headingless check does not run.
+
 ## C4: estimated and planned quantity headers on tables of three or more columns (5 Dec 2026)
 
 No route is new, no migration, no schema change. **Additive: `estimated_quantity` now also applies to tables of three or more columns, and one new validation flag, `planned_quantity`. No value or unit moves** (the repository corpus, 124 files, every extractor, read before and after: identical).
