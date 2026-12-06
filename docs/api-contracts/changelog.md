@@ -32,6 +32,13 @@ No route is new, no migration, no schema change. **Additive: `estimated_quantity
 - **Which readers.** The flags also appear on the mobile, electricity and thermal readers (they share the table reader), on `activity_quantity` only. Not on refrigerant, which reads tables its own way and keeps its own `approximate` flag.
 - Two-column tables are unchanged: an estimated header is read and flagged, a budget/ordered/planned/forecast header is not read.
 - **Before -> after** (invented): `Site | Fuel | Estimated gallons` / `North | Diesel | 100`: 100 gal, no flag -> 100 gal, `estimated_quantity`. `Site | Fuel | Budgeted gallons`: 100 gal, no flag -> 100 gal, `planned_quantity`. No total moves.
+## Sustentra's AI skips hidden sheets (5 Dec 2026)
+
+No route is new, no migration, no field changes. **Behaviour only: Sustentra's AI suggestions.** Every AI read (document type, facility, values, the multi-record fill and the methodology read) is now shown only the sheets a client could see. A sheet the workbook hides (the parser's `hidden_sheets`, `.xlsx` and `.xls`) is left out of what the AI reads, as the rule readers already leave it out.
+
+- **No accepted value moves.** AI suggestions are never accepted by themselves. A suggestion that quoted a hidden sheet is no longer made; the visible sheets are read as before.
+- **Re-reads.** Routing, facility and values reads are keyed by a digest of the lines the AI is shown, so a workbook with a hidden sheet is read again once and every other file keeps its saved read. Saved methodology prefills are keyed by file hashes and a prompt version, so `PREFILL_PROMPT_VERSION` is now 3: every saved prefill is read again once.
+- **Before -> after.** Workbook with `Diesel | 100` visible and `Diesel | 9999` on a hidden sheet: the AI was shown both; now only 100. No total moves.
 
 ## Document-unit and sheet-note scope, tightened: unit lines below a table, another table between, hidden rows (4 Dec 2026)
 

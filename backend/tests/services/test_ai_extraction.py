@@ -925,3 +925,91 @@ def test_pdf_lines_are_the_same_as_before() -> None:
     claude = FakeClaude([])
     assist(claude, [candidate("account_number")])
     assert "spreadsheet" not in claude.calls[0]["system"]
+
+
+# --- hidden sheets: no AI read is shown them ------------------------------------------------------
+
+HIDDEN_SHEET = {
+    ("Visible", 1): ["Fuel", "Gallons"],
+    ("Visible", 2): ["Diesel", "100"],
+    ("Hidden", 1): ["Fuel", "Gallons"],
+    ("Hidden", 2): ["Diesel", "9999"],
+}
+
+
+def _with_hidden(rows: dict[tuple[str, int], list[str | None]], hidden: list[str]) -> dict[str, Any]:
+    return {**_sheet(rows), "hidden_sheets": hidden}
+
+
+def test_a_hidden_sheet_is_never_shown_to_the_ai_and_the_visible_one_still_is() -> None:
+    claude = FakeClaude([])
+    _assist_sheet(claude, _with_hidden(HIDDEN_SHEET, ["Hidden"]))
+    content = claude.calls[0]["content"]
+    assert "9999" not in content and "Diesel | 100" in content
+    assert "L1: Fuel | Gallons" in content and "L2: Diesel | 100" in content and "L3" not in content
+
+
+def test_a_value_the_ai_quotes_from_a_hidden_sheet_is_dropped() -> None:
+    claude = FakeClaude([read("account_number", "9999", "Diesel | 9999", "L2")])
+    outcome = _assist_sheet(claude, _with_hidden(HIDDEN_SHEET, ["Hidden"]))
+    assert outcome.suggested == 0 and by_field(outcome, "account_number")[0]["normalized_value"] is None
+
+
+def test_the_same_workbook_with_nothing_hidden_still_shows_every_sheet() -> None:
+    claude = FakeClaude([])
+    _assist_sheet(claude, _with_hidden(HIDDEN_SHEET, []))
+    assert "Diesel | 9999" in claude.calls[0]["content"]
+
+
+def test_every_ai_line_source_skips_a_hidden_sheet_so_each_cache_digest_follows() -> None:
+    from backend.app.services.ai_locator import row_lines
+
+    shown = _with_hidden(HIDDEN_SHEET, ["Hidden"])
+    assert [x.text for x in document_lines(shown)] == ["Fuel", "Gallons", "Diesel", "100"]
+    assert [x.text for x in row_lines(shown)] == ["Fuel | Gallons", "Diesel | 100"]
+    every = _with_hidden(HIDDEN_SHEET, [])
+    assert len(row_lines(every)) == 4 and len(document_lines(every)) == 8
+    only_visible = _sheet({k: v for k, v in HIDDEN_SHEET.items() if k[0] == "Visible"})
+    assert [(x.alias, x.text) for x in row_lines(shown)] == [(x.alias, x.text) for x in row_lines(only_visible)]
+
+
+def test_routing_never_shows_a_hidden_sheet() -> None:
+    from backend.tests.services.test_ai_routing import FakeClaude as RoutingClaude, FakeLedger as RoutingLedger, said
+    from backend.app.services.ai_routing import AiRouting
+    from backend.tests.services.test_ai_routing import settings as routing_settings
+
+    claude = RoutingClaude(said("none", ""))
+    AiRouting(settings=routing_settings(), client_factory=lambda s: claude, ledger=RoutingLedger()).suggest(
+        {**_with_hidden(HIDDEN_SHEET, ["Hidden"]), "status": "parsed"}, org_id=ORG, engagement_id="ENG-1",
+        has_targets=lambda t: True)
+    assert claude.calls and all("9999" not in c["content"] and "Diesel" in c["content"] for c in claude.calls)
+
+
+def test_facility_never_shows_a_hidden_sheet() -> None:
+    from backend.tests.services import test_ai_facility as tf
+
+    claude = tf.FakeClaude(tf.said("fac-fr", "Fresno"))
+    service, _ = tf.make(claude)
+    service.suggest(parser_output=_with_hidden(HIDDEN_SHEET, ["Hidden"]), extraction_result={"items": tf.ITEMS},
+                    canonical_type_id=tf.STATIONARY, file_name=tf.FILE_NAME, org_id=tf.ORG, engagement_id=tf.ENGAGEMENT)
+    assert claude.calls and all("9999" not in c["content"] and "Diesel" in c["content"] for c in claude.calls)
+
+
+def test_methodology_prefill_never_reads_a_hidden_sheet_and_its_saved_reads_are_not_reused() -> None:
+    from backend.app.services import methodology_prefill as mp
+
+    class Parser:
+        def parse_document(self, **kwargs: Any) -> dict[str, Any]:
+            return {**_with_hidden(HIDDEN_SHEET, ["Hidden"]), "document_id": kwargs["document_id"]}
+
+    class Storage:
+        def is_owned_by(self, uri: str, owner: str) -> bool:
+            return True
+
+        def resolve_storage_uri(self, uri: str) -> Any:
+            return __import__("pathlib").Path(__file__)
+
+    (doc,) = mp.read_documents([{"document_id": "DOC-1", "file_name": "f.xlsx", "org_id": "o", "storage_uri": "o/1"}],
+                               storage=Storage(), parser=Parser())
+    assert "9999" not in " ".join(line.text for line in doc.lines) and any("Diesel" in x.text for x in doc.lines)
+    assert mp.PREFILL_PROMPT_VERSION == "3"  # a prefill saved before hidden sheets were skipped is read again
