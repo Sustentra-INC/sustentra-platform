@@ -866,10 +866,10 @@ def test_side_by_side_fuel_columns_each_row_reads_the_column_of_its_own_fuel(tar
     assert "estimated_quantity" in found[0][2] and "estimated_quantity" not in found[1][2]
 
 
-def test_a_row_whose_fuel_no_side_by_side_column_names_keeps_todays_pick_flagged(targets: list[dict]) -> None:
+def test_a_row_whose_fuel_no_side_by_side_column_names_keeps_todays_pick_flagged_fuel_column_not_found(targets: list[dict]) -> None:
     rows = [["Site", "Fuel", "Diesel gallons", "Propane gallons"], ["North", "Kerosene", 100, 300]]
     found = _read(rows, targets)
-    assert len(found) == 1 and found[0][0] == 300 and "unit_from_document_line" in found[0][2]
+    assert len(found) == 1 and found[0][0] == 300 and "fuel_column_not_found" in found[0][2]
 
 
 @pytest.mark.parametrize("header, fuels", [
@@ -956,3 +956,54 @@ def test_electricity_columns(head: list[str], expected: float, flag: str | None)
     assert len(quantity) == 1 and float(quantity[0]["raw_value"]) == expected
     assert ((flag or "") in quantity[0]["validation_flags"]) if flag else not (
         {"planned_quantity", "estimated_quantity"} & set(quantity[0]["validation_flags"]))
+
+
+# --- round 4: blank time-of-use parts, usage words, mixed units, other readers --------------------------------------------
+
+def _tou_months(on_peak: list[Any], off_peak: list[Any], heads: tuple[str, str] = ("On-peak kWh", "Off-peak kWh")) -> list[dict]:
+    rows = [["Account", "Month", *heads]] + [["A-1", f"2025-{i + 1:02d}", a, b] for i, (a, b) in enumerate(zip(on_peak, off_peak))]
+    return _elec(rows)
+
+
+@pytest.mark.parametrize("blank", ["", "-", "\u2014"])
+@pytest.mark.parametrize("where", ["on_peak", "off_peak"])
+def test_a_blank_or_dash_time_of_use_part_is_zero_and_no_month_is_lost(blank: str, where: str) -> None:
+    on_peak, off_peak = [2000, 2100, 2200, 2300], [3000, 3100, 3200, 3300]
+    (on_peak if where == "on_peak" else off_peak)[2] = blank  # month 3, the middle of the table
+    found = _tou_months(on_peak, off_peak)
+    # 2000+3000, 2100+3100, then the one printed part alone (3200 or 2200), then 2300+3300 (kWh -> MWh)
+    third = 3200 if where == "on_peak" else 2200
+    assert [float(c["normalized_value"]) for c in found] == [
+        pytest.approx(v / 1000, rel=1e-12) for v in (5000, 5200, third, 5600)]
+    assert all("summed_time_of_use" in c["validation_flags"] for c in found)
+
+
+def test_a_row_with_every_time_of_use_part_blank_ends_the_table() -> None:
+    assert len(_tou_months([2000, "", 2200], [3000, "", 3200])) == 1
+
+
+@pytest.mark.parametrize("heads", [("On-peak usage (kWh)", "Off-peak usage (kWh)"), ("Billed on-peak kWh", "Billed off-peak kWh")])
+def test_time_of_use_headers_with_a_usage_word_are_parts_too(heads: tuple[str, str]) -> None:
+    found = _tou_months([2000], [3000], heads)
+    assert len(found) == 1 and float(found[0]["normalized_value"]) == pytest.approx(5, rel=1e-12)
+    assert "summed_time_of_use" in found[0]["validation_flags"]
+
+
+def test_time_of_use_parts_in_kwh_and_mwh_are_converted_and_summed() -> None:
+    found = _tou_months([2000], [3], ("On-peak kWh", "Off-peak MWh"))  # 2000 kWh + 3 MWh = 5000 kWh = 5 MWh
+    assert len(found) == 1 and float(found[0]["normalized_value"]) == pytest.approx(5, rel=1e-12)
+    assert "summed_time_of_use" in found[0]["validation_flags"]
+
+
+def test_a_demand_column_beside_time_of_use_parts_is_not_summed() -> None:
+    found = _elec([["Account", "Month", "On-peak kWh", "Off-peak kWh", "On-peak demand (kW)"], ["A-1", "2025-01", 2000, 3000, 40]])
+    assert len(found) == 1 and float(found[0]["normalized_value"]) == pytest.approx(5, rel=1e-12)
+
+
+def test_time_of_use_words_outside_electricity_keep_staging_behaviour(targets: list[dict]) -> None:
+    found = _read([["Site", "Fuel", "On-peak gal", "Off-peak gal"], ["North", "Diesel", 10, 20]], targets)
+    assert found[0][:2] == (20, "gal") and "summed_time_of_use" not in found[0][2]
+
+
+def test_fuel_column_not_found_is_not_informational() -> None:
+    assert "fuel_column_not_found" not in INFORMATIONAL_FLAGS
