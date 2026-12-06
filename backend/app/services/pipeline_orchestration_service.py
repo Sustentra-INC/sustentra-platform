@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import logging
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -18,6 +19,9 @@ from backend.app.domain.pipeline import (
 )
 from backend.app.repositories import s1_stores
 from backend.app.repositories.extraction_result_repository import InMemoryExtractionResultRepository
+from backend.app.repositories.type_confirmation_repository import InMemoryTypeConfirmationRepository
+from backend.app.services.type_confirmation import hold_values, lift_confirmed
+from backend.app.services import document_split as ds
 from backend.app.services.ai_extraction import AiExtraction
 from backend.app.services.ai_facility import AiFacility
 from backend.app.core.config import get_settings
@@ -119,6 +123,8 @@ LAYOUT_EXTRACTOR_TYPE_IDS = FUEL_TYPE_IDS | {ELEC_TYPE_ID, REFRIGERANT_TYPE_ID, 
 FGAS_RELATED_TYPE_IDS = {"CT-S1-FGASINV", "CT-S1-EQUIPLEAK", "CT-S1-ELECSF6", "CT-S1-FGASPROC"}
 
 
+logger = logging.getLogger("sustentra.pipeline")
+
 DOUBLE_CHECK_SKIPPED = "ai_double_check_skipped: The type was not double-checked by Sustentra's AI this time."
 
 
@@ -139,6 +145,7 @@ class PipelineOrchestrationService:
         ai_extraction: Any | None = None,
         ai_facility: Any | None = None,
         ai_progress_store: Any | None = None,
+        type_confirmation_store: Any | None = None,
     ) -> None:
         # Claude routing (system 1): a no-op unless AI_SUGGESTIONS_ENABLED and the gate allow it.
         self._ai_routing = ai_routing or AiRouting()
@@ -171,6 +178,12 @@ class PipelineOrchestrationService:
                 else InMemoryExtractionResultRepository()
             )
         self._extraction_result_repository = extraction_result_repository
+        # A person's confirmations of a document's type (DB-5). Follows the run store as the results do.
+        if type_confirmation_store is None:
+            type_confirmation_store = (
+                s1_stores.type_confirmations() if pipeline_repository is None else InMemoryTypeConfirmationRepository()
+            )
+        self._type_confirmation_store = type_confirmation_store
 
         self._clock = clock or (lambda: datetime.now(timezone.utc).isoformat())
         self._id_factory = id_factory or self._default_id_factory
@@ -178,6 +191,24 @@ class PipelineOrchestrationService:
     @staticmethod
     def _default_id_factory(prefix: str, seed: str) -> str:
         return f"{prefix}::{seed}::{uuid4().hex[:12]}"
+
+    def _type_confirmed(self, org_id: str | None, document_id: str | None, canonical_type_id: str) -> bool:
+        """Whether a person already confirmed this document as this type (a re-read as the same type stays confirmed).
+        A lookup that fails says no: the values are held."""
+
+        if not org_id or not document_id:
+            return False
+        try:
+            return (str(document_id), canonical_type_id) in self._type_confirmation_store.confirmed_pairs(
+                str(org_id), [str(document_id)])
+        except Exception:
+            return False
+
+    @property
+    def type_confirmation_store(self) -> Any:
+        """Where a person's confirmations of a document's type are kept (DB-5)."""
+
+        return self._type_confirmation_store
 
     @property
     def progress_store(self) -> Any:
@@ -273,6 +304,7 @@ class PipelineOrchestrationService:
         canonical_type_source = "none"
         halt_reason: dict[str, str] | None = None
         ai_routing: dict[str, Any] | None = None
+        type_disputed = False  # the AI double-check read another type than the rules did (DB-5)
 
         try:
             if halt_override is not None:
@@ -640,12 +672,20 @@ class PipelineOrchestrationService:
                     if shadow.status == "unavailable" or (shadow.status == "off" and shadow.warning):
                         # The rules placed this type; a failed check is a plain note, never an alarm.
                         warnings.append(DOUBLE_CHECK_SKIPPED)
-                    if shadow.status == "suggested" and shadow.canonical_type_id != canonical_type_id:
-                        warnings.append(
-                            f"ai_type_disagrees: the rules chose {canonical_type_id}, Sustentra's AI read the document "
-                            f"as {shadow.canonical_type_id}. The type was not changed."
-                        )
-                        ai_routing = shadow.as_record(used=False, disagrees=True)
+                    # What the read ends as: a multi-type match narrowed to the type with its own reader is re-typed
+                    # below, so the double-check is compared with that type, not the classifier's first match.
+                    final_type = narrowed_to or canonical_type_id
+                    if shadow.status == "suggested" and shadow.canonical_type_id != final_type:
+                        if shadow.not_read or shadow.reading:
+                            # DB-5: a check that stopped in the document is not a disagreement and holds nothing.
+                            ai_routing = {**shadow.as_record(used=False, disagrees=False), "incomplete": True}
+                        else:
+                            type_disputed = True  # a whole check that disagrees holds the values until a person confirms
+                            warnings.append(
+                                f"ai_type_disagrees: the rules chose {final_type}, Sustentra's AI read the document "
+                                f"as {shadow.canonical_type_id}. The type was not changed."
+                            )
+                            ai_routing = shadow.as_record(used=False, disagrees=True)
                     warnings.extend(shadow.notes())
 
             if canonical_type_id is None:
@@ -744,6 +784,9 @@ class PipelineOrchestrationService:
             else:
                 stage_statuses.candidate_generation = "skipped"
                 overall_status = "partial"
+            if type_disputed and canonical_type_id and not self._type_confirmed(
+                    org_id, resolved_document_id, canonical_type_id):
+                extraction_result = hold_values(extraction_result)
             if (overall_status == "completed" and extraction_targets and canonical_type_id not in LAYOUT_READ_TYPE_IDS
                     and not any(str(w).startswith(dp.READING) for w in warnings)
                     and not any(i.get("raw_value") is not None or i.get("normalized_value") is not None
@@ -1127,11 +1170,14 @@ class PipelineOrchestrationService:
 
     def list_extraction_results_by_document(self, document_id: str) -> list[dict]:
         """Every persisted extraction result for a document, oldest first."""
-        return self._extraction_result_repository.list_by_document(document_id)
+        return lift_confirmed(self._extraction_result_repository.list_by_document(document_id),
+                              self._type_confirmation_store)
 
     def list_extraction_results_by_documents(self, document_ids: list[str]) -> dict[str, list[dict]]:
         """The same, for many documents in one read: oldest first, by document id (every id is a key)."""
-        return self._extraction_result_repository.list_by_documents(document_ids)
+        grouped = self._extraction_result_repository.list_by_documents(document_ids)
+        return {document_id: lift_confirmed(records, self._type_confirmation_store)
+                for document_id, records in grouped.items()}
 
     def extraction_stamp(self, engagement_id: str) -> str:
         """Changes whenever an extraction result of the engagement's documents is added."""
@@ -1139,7 +1185,8 @@ class PipelineOrchestrationService:
 
     def list_extraction_results_by_evidence(self, evidence_id: str) -> list[dict]:
         """Every persisted extraction result for an evidence id, oldest first."""
-        return self._extraction_result_repository.list_by_evidence(evidence_id)
+        return lift_confirmed(self._extraction_result_repository.list_by_evidence(evidence_id),
+                              self._type_confirmation_store)
 
     def _build_pipeline_run(
         self,
@@ -1239,6 +1286,64 @@ class PipelineOrchestrationService:
         result: RoutingResult = self._ai_routing.suggest(
             parser_output, org_id=org_id, engagement_id=engagement_id, has_targets=has_targets, **extra)
         return result
+
+    def plan_split(self, *, local_file_path: str, document_id: str, engagement_id: str, org_id: str | None,
+                   mime_type: str | None = None, file_name: str | None = None) -> ds.SplitPlan | None:
+        """How a PDF that holds several document types is split (DB-10), or ``None`` to read it as one document: not a
+        PDF, under two pages or over ``MAX_SPLIT_PAGES``, no text (a scan with OCR off), encrypted or damaged, fewer
+        than two different types, or the AI read the unsure pages needed could not be made (the monthly limit, a failure).
+        Never raises. Reads nothing twice: the parse is the kept one, and the AI answer is cached by the text."""
+
+        try:
+            path = Path(local_file_path)
+            if not org_id or ParserService.parser_kind(path, mime_type) != "pdf":
+                return None
+            from backend.app.services.document_chunk_service import pdf_page_count
+
+            count = pdf_page_count(path)
+            if count is None or count < ds.MIN_PAGES or count > ds.MAX_SPLIT_PAGES:
+                return None
+            parser_output = self._parser_service.parse_document(
+                file_path=str(path), document_id=document_id, processing_run_id=self._id_factory("split", document_id),
+                mime_type=mime_type, org_id=org_id)
+            if parser_output.get("status") not in ("parsed", "partial"):
+                return None
+            pages = ds.page_numbers(parser_output)
+            if len(pages) < ds.MIN_PAGES:
+                return None
+
+            def has_targets(type_id: str) -> bool:
+                return bool(self._get_target_service().get_targets_for_canonical_type(type_id, include_optional=True))
+
+            def classify(piece: dict) -> dict:
+                return cast(dict, self._classification_service.classify(
+                    {"document_id": document_id, "engagement_id": engagement_id, "file_name": file_name,
+                     "parser_output": piece}))
+
+            found = ds.page_types(parser_output, classify, has_targets, pages)
+            confirmed: list[tuple[int, str]] = []
+            settings = getattr(self._ai_routing, "settings", None) or get_settings()
+            if len(found) < len(pages) and settings.ai_suggestions_enabled:  # the rules are unsure of some pages
+                deadline = dp.deadline_for(settings, time.monotonic(), time.monotonic)
+                routed = self._ai_routing.suggest(parser_output, org_id=org_id, engagement_id=engagement_id,
+                                                  has_targets=has_targets, document_id=document_id,
+                                                  deadline=deadline, all_parts=True)
+                if routed.warning or routed.not_read or routed.reading or routed.status == "unavailable":
+                    return None  # the unsure pages could not be named: read as one document, as today
+                found = ds.fill_from_ai(found, pages, routed.segments)
+                confirmed = [(int(v[4]), str(v[0])) for v in routed.segments if v[3] == "high" and isinstance(v[4], int)]
+            return ds.plan(ds.segments_of(found, pages, count, confirmed), count)
+        except Exception as exc:  # a split that cannot be worked out is a normal read, never a failed one
+            logger.warning("split_plan_failed", extra={"error_type": type(exc).__name__})
+            return None
+
+    @staticmethod
+    def type_name(type_id: str) -> str:
+        """A document type's plain name (never its id) for the sentences a person reads."""
+
+        from backend.app.services.ai_routing import _vocabulary
+
+        return dict(_vocabulary()).get(type_id) or "document"
 
     @staticmethod
     def _routing_warnings(result: RoutingResult) -> list[str]:

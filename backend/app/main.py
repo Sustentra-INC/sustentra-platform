@@ -38,6 +38,7 @@ from .api import (
     request_replies,
     requests,
     review_bulk,
+    type_confirmation,
     workpaper_items,
     reviews,
 )
@@ -67,6 +68,7 @@ S1_ROUTERS = (
     methodology.router,
     reviews.router,
     review_bulk.router,
+    type_confirmation.router,  # DB-5: confirm a document's type after the AI double-check disagreed
     recalculation.router,
     calculation_line_review.router,
     company_column.router,  # BE-11c/BE-11m: the company column of the stationary panel

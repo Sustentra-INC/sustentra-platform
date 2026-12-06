@@ -320,7 +320,11 @@ def apply(trace: LineTrace, records: Mapping[str, Mapping[str, Any]], panel: str
         stationary.follow_co2(out, outcome.routes, {i for i, _ in chosen}, follows)
     _equation_overrides(out, values, outcome)
     used = {option for _, option in outcome.routes.values()}
-    if used_hhv is not None and stationary.EQ2 in used and "hhv" in out.inputs and "hhv" not in values:
+    info_hhv = (context or {}).get("ef_source") or {}
+    on_source_eq2 = (info_hhv.get("hhv") is not None and info_hhv.get("effective") != sources.DEFAULT_SOURCE_ID
+                     and any(c.chosen == stationary.EQ2 for c in out.choices if c.id.startswith("equation:")))
+    if used_hhv is not None and (stationary.EQ2 in used or on_source_eq2) and "hhv" in out.inputs \
+            and "hhv" not in values:  # (on_source_eq2: C6, a source with no per-unit factor on the bills' heat content)
         stationary.show_hhv(out, context, used_hhv, theirs)
     for input_id, option in (("hhv", stationary.EQ2), ("cc", stationary.EQ3)):
         # a site value is shown as decided; it is an operand only through the equation that needs it

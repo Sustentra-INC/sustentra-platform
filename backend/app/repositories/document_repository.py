@@ -56,6 +56,11 @@ class _BaseDocumentRepository:
     def list_by_batch(self, batch_id: str) -> list[dict]:
         return _latest_versions(r for r in self._records() if r.get("batch_id") == batch_id)
 
+    def list_by_parent(self, parent_document_id: str) -> list[dict]:
+        """The documents split off one file (``parent_document_id``), oldest first."""
+
+        return _latest_versions(r for r in self._records() if r.get("parent_document_id") == parent_document_id)
+
     def engagement_stamp(self, engagement_id: str) -> str:
         """Changes whenever a document of the engagement is added or replaced (a new status, a new file name)."""
 
@@ -157,6 +162,9 @@ class PostgresDocumentRepository(_BaseDocumentRepository):
 
     def list_by_batch(self, batch_id: str) -> list[dict]:
         return self._table.select(batch_id=batch_id)
+
+    def list_by_parent(self, parent_document_id: str) -> list[dict]:
+        return self._table.select(parent_document_id=parent_document_id)
 
     def get_by_id(self, document_id: str) -> dict | None:
         return self._table.latest(document_id=document_id)
