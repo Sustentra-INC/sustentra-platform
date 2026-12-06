@@ -55,7 +55,7 @@ import re
 import uuid
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any, Literal
 
@@ -113,6 +113,7 @@ class RecordRows:
     own: dict[int, list[int]]  # record_index -> positions in ``lines``, in document order
     header: list[int]  # shared lines, in document order
     cited_blocks: dict[int, set[str]]  # record_index -> the blocks its values cite
+    cut: dict[int, int] = field(default_factory=dict)  # record_index -> lines between its own that were not taken
 
 
 def record_rows(lines: Sequence[DocumentLine], items: Sequence[Mapping[str, Any]]) -> RecordRows:
@@ -156,20 +157,26 @@ def record_rows(lines: Sequence[DocumentLine], items: Sequence[Mapping[str, Any]
             return bool(cited_by.get(p, set()) - {record}) or p in shared or norm(lines[p].text) in header_texts
         return skipped
 
+    cut: dict[int, int] = {}
     for record, positions in own.items():
-        own[record] = _with_lines_between(lines, sorted(positions), blocked=taken - set(positions),
-                                          skipped=not_this_records(record))
-    return RecordRows(dict(own), header, dict(cited_blocks))
+        own[record], left_out = _with_lines_between(lines, sorted(positions), blocked=taken - set(positions),
+                                                    skipped=not_this_records(record))
+        if left_out:
+            cut[record] = left_out
+    return RecordRows(dict(own), header, dict(cited_blocks), cut)
 
 
 def _with_lines_between(lines: Sequence[DocumentLine], positions: list[int], *, blocked: set[int],
-                        skipped: Callable[[int], bool]) -> list[int]:
+                        skipped: Callable[[int], bool]) -> tuple[list[int], int]:
     """On a paged document, the lines between a record's first and last own line of a page, when no other record's
     own row is in between (``blocked``). A line in between that is a header (shared, or the same text as a header
-    row: a column header repeated on the page) or that the extractor placed on another record is not taken."""
+    row: a column header repeated on the page) or that the extractor placed on another record is not taken.
+
+    At most ``BETWEEN_CAP`` such lines per page (a one-page CSV or text file is one page, so it is capped as a
+    whole). Returns the lines and how many lines between were left out by the cap, for the run's warning."""
 
     out = set(positions)
-    room = BETWEEN_CAP
+    left_out = 0
     by_page: dict[int, list[int]] = defaultdict(list)
     for position in positions:
         page = lines[position].page_number
@@ -178,12 +185,11 @@ def _with_lines_between(lines: Sequence[DocumentLine], positions: list[int], *, 
     for found in by_page.values():
         low, high = min(found), max(found)
         between = range(low, high + 1)
-        if not any(p in blocked for p in between) and room > 0:
-            extra = [p for p in between if p not in found and not skipped(p)][:room]
-            room -= len(extra)
-            out.update(found)
-            out.update(extra)
-    return sorted(out)
+        if not any(p in blocked for p in between):
+            extra = [p for p in between if p not in found and not skipped(p)]
+            left_out += max(0, len(extra) - BETWEEN_CAP)
+            out.update(extra[:BETWEEN_CAP])
+    return sorted(out), left_out
 
 
 def nothing_left(lines: Sequence[DocumentLine], positions: Sequence[int], cited: set[str]) -> bool:
@@ -575,6 +581,10 @@ def run(*, settings: Settings, client: LlmClient, ledger: Ledger, org_id: uuid.U
                                         new_fields)
     if conflicts:
         dropped[RECORD_CONFLICT] += conflicts
+    shortened = sorted(index for index in rows.cut if any(ask.index == index for ask in asks))
+    if shortened:
+        warnings.append("ai_extraction: Some lines of a long record were not shown to Sustentra's AI ("
+                        + ", ".join(f"{rows.cut[i]} in record {i}" for i in shortened) + ").")
     if skipped:
         plain = {"no_rows_of_its_own": "with no rows of their own", "nothing_left_on_its_row": "with nothing left to read"}
         warnings.append("ai_extraction: records not asked by Sustentra's AI: "

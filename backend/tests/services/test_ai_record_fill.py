@@ -802,3 +802,30 @@ def test_a_claim_lost_mid_call_keeps_nothing_of_that_call_and_the_next_pass_read
     last = _passes(store, claude, parser_output, items, calls_per_pass=None, ledger=FakeLedger())
     assert not last.reading and last.suggested == 60 and len(claude.calls) == 4  # call 2 was read again, once
     assert last.result == single.result
+
+
+def test_the_lines_between_are_bounded_per_page_so_a_three_page_bill_is_read_to_its_last_page() -> None:
+    lines = [(k // 100 + 1 if k < 300 else 4, "Account Number 4471-22 on file" if k == 279 else f"Charge line {k + 1} usage detail")
+             for k in range(300)]
+    lines += [(4, "Second bill supplier Harbor Gas"), (4, "Second bill period 2025-02-01")]
+    parser_output = parsed(lines)
+    b = [x["block_id"] for x in parser_output["text_blocks"]]
+    cites = [1, 100, 101, 200, 201, 300]  # the extractor cites the ends of each page
+    names = ["supplier_name", "service_period_start", "meter_number", "total_amount", "tariff_name", "rate_class"]
+    items = [item(name, 1, "x", b[k - 1]) for name, k in zip(names, cites, strict=True)]
+    items += [item("account_number", 1), item("supplier_name", 2, "Y", b[300]),
+              item("service_period_start", 2, "2025-02-01", b[301]), item("account_number", 2, "9", b[300])]
+    targets = [target(n, n) for n in dict.fromkeys(i["field_name"] for i in items)]
+    answers = [[] for _ in range(7)] + [[reading("R1", "account_number", "4471-22", "Account Number 4471-22", "L280")]]
+    outcome, _ = run(FakeClaude(*answers), parser_output, items, targets=targets)
+    assert by_key(outcome)[(1, "account_number")]["normalized_value"] == "4471-22"  # line 280, on page 3
+    assert not any("were not shown" in w for w in outcome.warnings)  # no page went over the bound
+
+
+def test_a_one_page_file_over_the_bound_says_which_lines_were_not_shown() -> None:
+    parser_output, items = _csv_log(3000)
+    claude = FakeClaude([])
+    outcome, _ = run(claude, parser_output, items, targets=BILL_TARGETS)
+    assert len(claude.calls) <= 8
+    (warning,) = [w for w in outcome.warnings if "were not shown to Sustentra's AI" in w]
+    assert "record 1" in warning and "Some lines of a long record" in warning
