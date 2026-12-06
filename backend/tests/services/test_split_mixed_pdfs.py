@@ -43,7 +43,7 @@ class PageClassifier:
         counts = {t: text.count(k) for k, t in KEYWORDS if k in text}
         if counts:  # the type most of the pages are about, as a whole-file read would say
             return {"status": "classified", "primary_canonical_type_id": max(counts, key=lambda t: counts[t]),
-                    "candidate_matches": [], "confidence": 0.9, "threshold": 0.5}
+                    "candidate_matches": [], "confidence": 0.6 if "FAINT" in text else 0.9, "threshold": 0.5}
         return {"status": "unclassified", "primary_canonical_type_id": None, "candidate_matches": [],
                 "confidence": None, "threshold": None}
 
@@ -72,7 +72,8 @@ def pdf(pages: list[str], path: Path, name: str = "bundle.pdf") -> bytes:
 def page(kind: str, n: int) -> str:
     return {"E": f"ELECTRICBILL page {n} Total Usage kWh", "G": f"GASBILL page {n} therms used",
             "R": f"REFRINVOICE page {n} refrigerant added", "L": f"LETTERPAGE page {n} Dear Sir",
-            "?": f"Remarks page {n} nothing here"}[kind]
+            "?": f"Remarks page {n} nothing here", "e": f"ELECTRICBILL FAINT page {n}",
+            "g": f"GASBILL FAINT page {n}"}[kind]
 
 
 @dataclass
@@ -270,14 +271,16 @@ def test_the_default_of_the_switch_is_off_and_an_unreadable_value_is_off() -> No
 
 
 def test_pages_with_no_confident_type_join_the_segment_before_and_a_letter_is_not_a_child(world: World) -> None:
-    kinds = ["?", "E", "?", "E", "L", "L", "G", "?"]  # a leading and trailing unsure page, a middle one, a two-page letter
+    kinds = ["?", "E", "?", "E", "L", "L", "?", "G", "G"]  # unsure pages first, between, after a letter; a two-page letter
     parent = world.upload(pdf([page(k, i + 1) for i, k in enumerate(kinds)], world.tmp))
     world.read(parent)
-    assert [c["parent_pages"] for c in world.children(parent)] == [{"from": 1, "to": 4}, {"from": 7, "to": 8}]
+    # page 7 is unsure and follows the letter: it is read with the gas bill, never lost, never called "not evidence"
+    assert [c["parent_pages"] for c in world.children(parent)] == [{"from": 1, "to": 4}, {"from": 7, "to": 9}]
     assert [world.run_of(c["document_id"])["canonical_type_id"] for c in world.children(parent)] == [ELEC, GAS]
     message = world.run_of(parent["document_id"])["halt_reason"]["message"]
     assert message.startswith("This file holds 2 documents, each added on its own: pages 1-4 (")
     assert message.endswith("Not evidence, so not added: pages 5-6 (document).")  # the letter's type has no name
+    assert "page 7" not in message.split("Not evidence")[1]
 
 
 def test_a_file_of_one_evidence_type_and_a_letter_is_not_split(world: World) -> None:
@@ -287,14 +290,14 @@ def test_a_file_of_one_evidence_type_and_a_letter_is_not_split(world: World) -> 
 
 
 def test_at_most_fifty_children_and_the_message_says_what_was_left(world: World) -> None:
-    kinds = ["E", "G"] * 30  # 60 segments
+    kinds = ["E", "E", "G", "G"] * 30  # 60 segments of two pages
     parent = world.upload(pdf([page(k, i + 1) for i, k in enumerate(kinds)], world.tmp))
     world.read(parent)
     assert len(world.children(parent)) == ds.MAX_CHILDREN
     message = world.run_of(parent["document_id"])["halt_reason"]["message"]
     assert message.startswith("This file holds 50 documents")
-    assert message.endswith("Only the first 50 documents were added; not added: page 51, page 52, page 53, page 54, "
-                            "page 55, page 56, page 57, page 58, page 59, page 60.")
+    assert "Only the first 50 documents were added; not added: pages 101-102, pages 103-104" in message
+    assert message.endswith("pages 119-120.") and message.count("pages 1") >= 10
 
 
 def test_hostile_files_are_read_as_they_are_today_and_never_split(world: World) -> None:
@@ -344,21 +347,77 @@ def test_other_files_than_pdfs_are_not_split(world: World) -> None:
 
 # --- the segments, as pure functions ------------------------------------------------------------------
 
+def pt(type_id: str, kind: str = "evidence", clear: bool = True) -> ds.PageType:
+    return ds.PageType(type_id, kind, clear)
+
+
 def test_segments_from_page_types() -> None:
-    found = {2: (ELEC, "evidence"), 3: (ELEC, "evidence"), 5: (GAS, "evidence"), 6: (NONE, "not_evidence")}
+    found = {2: pt(ELEC), 3: pt(ELEC), 5: pt(GAS), 6: pt(NONE, "not_evidence")}
     segments = ds.segments_of(found, [1, 2, 3, 4, 5, 6, 7], 7)
-    assert [(s.type_id, s.first, s.last, s.kind) for s in segments] == [
-        (ELEC, 1, 4, "evidence"), (GAS, 5, 5, "evidence"), (NONE, 6, 7, "not_evidence")]
+    # page 7 is unsure and follows a not-evidence page: it joins the evidence run before it, never the letter
+    assert [(s.type_id, s.first, s.last, s.kind) for s in segments] == [(ELEC, 1, 4, "evidence"), (GAS, 5, 7, "evidence")]
     plan = ds.plan(segments, 7)
-    assert plan is not None and [(s.first, s.last) for s in plan.children] == [(1, 4), (5, 5)]
-    assert ds.plan(ds.segments_of({1: (ELEC, "evidence"), 3: (ELEC, "evidence")}, [1, 3], 3), 3) is None  # one type
+    assert plan is not None and [(s.first, s.last) for s in plan.children] == [(1, 4), (5, 7)] and plan.other == ()
+    assert ds.plan(ds.segments_of({1: pt(ELEC), 3: pt(ELEC)}, [1, 3], 3), 3) is None  # one type
     assert ds.plan(ds.segments_of({}, [1, 2], 2), 2) is None  # nothing confident
 
 
+def test_an_unsure_page_after_a_not_evidence_page_joins_the_next_evidence_run_and_is_never_lost() -> None:
+    found = {1: pt(ELEC), 2: pt(NONE, "not_evidence"), 4: pt(GAS), 5: pt(GAS)}  # page 3 unsure, right after the letter
+    segments = ds.segments_of(found, [1, 2, 3, 4, 5], 5)
+    assert [(s.type_id, s.first, s.last, s.kind) for s in segments] == [
+        (ELEC, 1, 1, "evidence"), (NONE, 2, 2, "not_evidence"), (GAS, 3, 5, "evidence")]
+    # every page is in some segment, and no unsure page is ever in a not-evidence one
+    assert sorted(p for s in segments for p in range(s.first, s.last + 1)) == [1, 2, 3, 4, 5]
+    # a leading unsure page and an unsure page after the last letter
+    segments = ds.segments_of({2: pt(NONE, "not_evidence"), 3: pt(ELEC), 4: pt(ELEC), 5: pt(GAS), 6: pt(GAS)},
+                              [1, 2, 3, 4, 5, 6], 6)
+    assert [(s.type_id, s.first, s.last) for s in segments] == [(ELEC, 1, 4), (GAS, 5, 6)]
+
+
+def test_one_misread_page_inside_a_bundle_is_absorbed() -> None:
+    found = {1: pt(GAS), 2: pt(GAS), 3: pt(ELEC), 4: pt(GAS), 5: pt(GAS)}
+    segments = ds.segments_of(found, [1, 2, 3, 4, 5], 5)
+    assert [(s.type_id, s.first, s.last) for s in segments] == [(GAS, 1, 5)] and ds.plan(segments, 5) is None
+    # two misread pages in a row are a document of their own
+    found = {1: pt(GAS), 2: pt(GAS), 3: pt(ELEC), 4: pt(ELEC), 5: pt(GAS), 6: pt(GAS)}
+    assert len(ds.plan(ds.segments_of(found, list(range(1, 7)), 6), 6).children) == 3  # type: ignore[union-attr]
+
+
+def test_same_type_either_side_of_a_not_evidence_page_is_one_segment() -> None:
+    found = {1: pt(ELEC), 2: pt(NONE, "not_evidence"), 3: pt(ELEC), 4: pt(GAS)}
+    plan = ds.plan(ds.segments_of(found, [1, 2, 3, 4], 4), 4)
+    assert plan is not None and [(s.type_id, s.first, s.last) for s in plan.children] == [(ELEC, 1, 3), (GAS, 4, 4)]
+    assert plan.other == ()  # the terms page is inside the bill's own pages
+    assert ds.plan(ds.segments_of({1: pt(ELEC), 2: pt(NONE, "not_evidence"), 3: pt(ELEC)}, [1, 2, 3], 3), 3) is None
+
+
+def test_a_single_page_at_either_end_needs_a_clear_placing_or_an_ai_quote_on_that_page() -> None:
+    vague = {1: pt(ELEC, clear=False), 2: pt(GAS), 3: pt(GAS), 4: pt(GAS)}
+    assert ds.plan(ds.segments_of(vague, [1, 2, 3, 4], 4), 4) is None  # absorbed: one gas document
+    clear = {**vague, 1: pt(ELEC, clear=True)}
+    assert ds.plan(ds.segments_of(clear, [1, 2, 3, 4], 4), 4) is not None
+    assert ds.plan(ds.segments_of(vague, [1, 2, 3, 4], 4, [(1, ELEC)]), 4) is not None  # the AI quoted that page
+    assert ds.plan(ds.segments_of(vague, [1, 2, 3, 4], 4, [(2, ELEC)]), 4) is None  # a quote on another page does not count
+    tail = {1: pt(GAS), 2: pt(GAS), 3: pt(GAS), 4: pt(REFR, clear=False)}
+    assert ds.plan(ds.segments_of(tail, [1, 2, 3, 4], 4), 4) is None
+    # a two-page run at the end is not a singleton, clear or not
+    assert ds.plan(ds.segments_of({1: pt(GAS), 2: pt(GAS), 3: pt(REFR, clear=False), 4: pt(REFR, clear=False)},
+                                  [1, 2, 3, 4], 4), 4) is not None
+
+
+def test_the_ai_names_only_the_quote_page_and_one_page_either_side() -> None:
+    found = {1: pt(ELEC)}
+    filled = ds.fill_from_ai(found, [1, 2, 3, 4, 5], [(REFR, 1, 5, "high", 3), (GAS, 1, 5, "low", 5)])
+    assert sorted(filled) == [1, 2, 3, 4] and filled[3] == pt(REFR, clear=True) and filled[2].clear is False
+    assert filled[1] == pt(ELEC)  # a page the rules placed is never changed
+    assert ds.fill_from_ai(found, [1, 2], [(REFR, 1, 2, "high", None)]) == found
+
+
 def test_the_same_type_on_both_sides_of_another_makes_two_documents() -> None:
-    found = {1: (ELEC, "evidence"), 2: (GAS, "evidence"), 3: (ELEC, "evidence")}
-    plan = ds.plan(ds.segments_of(found, [1, 2, 3], 3), 3)
-    assert plan is not None and [(s.type_id, s.first, s.last) for s in plan.children] == [(ELEC, 1, 1), (GAS, 2, 2), (ELEC, 3, 3)]
+    found = {1: pt(ELEC), 2: pt(GAS), 3: pt(GAS), 4: pt(ELEC), 5: pt(ELEC)}
+    plan = ds.plan(ds.segments_of(found, [1, 2, 3, 4, 5], 5), 5)
+    assert plan is not None and [(s.type_id, s.first, s.last) for s in plan.children] == [(ELEC, 1, 1), (GAS, 2, 3), (ELEC, 4, 5)]
 
 
 def test_child_file_names() -> None:
@@ -451,7 +510,7 @@ def test_all_parts_reads_every_part_and_keeps_each_verdicts_pages() -> None:
     assert stopped_calls == 1 and stopped.canonical_type_id == ELEC  # decided by the first high-confidence part
     every, every_calls = run(True)
     assert every_calls == 3
-    assert every.segments == ((ELEC, 1, 1, "high"), (GAS, 2, 2, "high"), (REFR, 3, 3, "high"))
+    assert every.segments == ((ELEC, 1, 1, "high", 1), (GAS, 2, 2, "high", 2), (REFR, 3, 3, "high", 3))
 
 
 def test_a_default_read_is_unchanged_by_the_new_fields() -> None:
@@ -463,3 +522,147 @@ def test_a_default_read_is_unchanged_by_the_new_fields() -> None:
     assert combined.pages is None and combined.segments == ()
     assert combined.as_record(used=True, disagrees=False).keys() == {
         "canonical_type_id", "quote", "line", "reason_code", "page_number", "used", "disagrees", "review_required"}
+
+
+# --- noise guards, end to end -------------------------------------------------------------------------
+
+def test_one_misread_page_does_not_cut_a_gas_bundle(world: World) -> None:
+    parent = world.upload(pdf([page(k, i + 1) for i, k in enumerate("GGEGG")], world.tmp))
+    world.read(parent)
+    assert world.children(parent) == []
+    run = world.run_of(parent["document_id"])
+    assert run["halt_reason"] is None and run["canonical_type_id"] == GAS and world.counted(parent["document_id"]) == 1
+
+
+def test_a_bill_with_a_terms_page_is_not_cut(world: World) -> None:
+    for kinds in ("EELE", "ELE", "EEL"):
+        parent = world.upload(pdf([page(k, i + 1) for i, k in enumerate(kinds)], world.tmp))
+        world.read(parent)
+        assert world.children(parent) == [], kinds
+        assert world.run_of(parent["document_id"])["canonical_type_id"] == ELEC, kinds
+
+
+def test_a_bill_with_a_terms_page_and_a_gas_bill_makes_two_documents_not_three(world: World) -> None:
+    parent = world.upload(pdf([page(k, i + 1) for i, k in enumerate("ELEG")], world.tmp))
+    world.read(parent)
+    assert [c["parent_pages"] for c in world.children(parent)] == [{"from": 1, "to": 3}, {"from": 4, "to": 4}]
+    assert [world.run_of(c["document_id"])["canonical_type_id"] for c in world.children(parent)] == [ELEC, GAS]
+
+
+def test_a_vaguely_placed_end_page_does_not_cut_a_bundle_but_a_clear_one_does(world: World) -> None:
+    for kinds, children in (("eGGGG", 0), ("GGGGe", 0), ("EGGGG", 2), ("GGGGE", 2)):
+        parent = world.upload(pdf([page(k, i + 1) for i, k in enumerate(kinds)], world.tmp))
+        world.read(parent)
+        assert len(world.children(parent)) == children, kinds
+
+
+# --- a child whose read was never asked for -----------------------------------------------------------
+
+def test_a_child_made_but_never_asked_to_be_read_is_read_on_the_next_try(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    parent = six_pages(world)
+    real, calls = world.service._ask_read, {"n": 0}  # noqa: SLF001
+
+    def flaky(child: dict, parent_run: Any) -> None:
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise RuntimeError("queue down")
+        real(child, parent_run)
+
+    monkeypatch.setattr(world.service, "_ask_read", flaky)
+    run, _ = world.service.request(document=parent, org_id=ORG, requested_by="r@x.test", params=RunParams())
+    started = world.runs.start(run, "reader:1", 600)
+    assert started is not None
+    assert world.service.execute(started, resume=False).status == "retry"
+    monkeypatch.setattr(world.service, "_ask_read", real)
+    assert world.service.execute(started, resume=False).status == "completed"
+    children = world.children(parent)
+    assert len(children) == 3
+    assert [world.uploads.get_document(c["document_id"])["processing_status"] for c in children] == ["completed"] * 3
+    assert all(world.run_of(c["document_id"])["canonical_type_id"] for c in children)
+
+
+def test_a_part_that_already_has_a_run_is_not_read_again_by_a_re_read(world: World) -> None:
+    parent = six_pages(world)
+    world.read(parent)
+    runs_before = len(world.runs.latest_per_document("ENG-1"))
+    world.read(parent)
+    assert len(world.runs.latest_per_document("ENG-1")) == runs_before
+    assert all(world.run_of(c["document_id"]) for c in world.children(parent))
+
+
+# --- the switch off: no lookup for a file that was never split -----------------------------------------
+
+def test_with_the_switch_off_a_file_that_was_never_split_is_not_even_looked_up(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(DocumentProcessingService, "_split_enabled", staticmethod(lambda: False))
+    seen: list[str] = []
+    real = world.uploads.list_children
+    monkeypatch.setattr(world.uploads, "list_children", lambda i: (seen.append(i), real(i))[1])
+    parent = six_pages(world)
+    world.read(parent)
+    assert seen == []
+    # a split file says so on its own record, so it is still found and kept out of the totals
+    monkeypatch.setattr(DocumentProcessingService, "_split_enabled", staticmethod(lambda: True))
+    split_parent = six_pages(world)
+    world.read(split_parent)
+    assert world.uploads.get_document(split_parent["document_id"])["split_parts"] == 3
+    monkeypatch.setattr(DocumentProcessingService, "_split_enabled", staticmethod(lambda: False))
+    world.read(split_parent)
+    assert seen[-1] == split_parent["document_id"] and len(seen) == 2 and world.counted(split_parent["document_id"]) == 0
+
+
+# --- a set-aside file sets its parts aside --------------------------------------------------------------
+
+from backend.app.services import reviewed_evidence as re_  # noqa: E402
+
+
+def aside(decisions: dict, document_id: str) -> str | None:
+    return re_.set_aside_reason(decisions, document_id, re_.superseded_ids(decisions))
+
+
+def test_a_withdrawn_duplicate_or_superseded_file_sets_its_parts_aside_and_they_return_with_it() -> None:
+    parents = {"C1": "P1", "C2": "P1", "D1": "P2"}
+    base: dict[str, dict] = {"C2": {"note": "checked"}}
+    assert re_.inherit_for_parts(base, parents) == base and not re_.decides_set_aside(base)
+    withdrawn = re_.inherit_for_parts({**base, "P1": {"disposition": "withdrawn"}}, parents)
+    assert [aside(withdrawn, d) for d in ("P1", "C1", "C2", "D1")] == ["withdrawn", "withdrawn", "withdrawn", None]
+    assert withdrawn["C2"]["note"] == "checked"  # a part's own decision stays
+    duplicate = re_.inherit_for_parts({"P1": {"relationships": [{"kind": "duplicate", "otherDocumentId": "P2"}]}}, parents)
+    assert [aside(duplicate, d) for d in ("C1", "C2", "D1")] == ["duplicate", "duplicate", None]
+    reinstated = re_.inherit_for_parts({"P1": {"disposition": "active"}}, parents)  # the parent is back: so are its parts
+    assert [aside(reinstated, d) for d in ("P1", "C1", "C2")] == [None, None, None]
+
+
+def test_a_corrected_bundle_that_supersedes_the_first_does_not_count_twice() -> None:
+    parents = {"C1": "P1", "C2": "P1", "D1": "P2", "D2": "P2"}
+    decisions = re_.inherit_for_parts({"P2": {"relationships": [{"kind": "supersedes", "otherDocumentId": "P1"}]}}, parents)
+    assert [aside(decisions, d) for d in ("C1", "C2", "D1", "D2")] == ["superseded", "superseded", None, None]
+    # marked from the old file's side it is the same
+    old_side = re_.inherit_for_parts({"P1": {"relationships": [{"kind": "superseded_by", "otherDocumentId": "P2"}]}}, parents)
+    assert [aside(old_side, d) for d in ("C1", "D1")] == ["superseded", None]
+    # the corrected file is itself withdrawn: it replaces nothing, so the first file's parts count again
+    both = re_.inherit_for_parts({"P2": {"disposition": "withdrawn",
+                                         "relationships": [{"kind": "supersedes", "otherDocumentId": "P1"}]}}, parents)
+    assert [aside(both, d) for d in ("C1", "D1")] == [None, "withdrawn"]
+
+
+def test_the_engagements_decisions_carry_the_parents_through_to_the_parts(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    import asyncio
+
+    from backend.app.api import documents as documents_api
+    from backend.app.api import evidence_tree as tree_api
+    from backend.app.services import workpaper_item_service
+
+    parent = six_pages(world)
+    world.read(parent)
+    kids = world.children(parent)
+    items = [{"payload": {"documentId": parent["document_id"], "disposition": "withdrawn"}, "item_key": parent["document_id"]}]
+
+    async def fake_items(db: Any, engagement_id: Any, kind: str) -> list[dict]:
+        return items
+
+    monkeypatch.setattr(workpaper_item_service, "list_items", fake_items)
+    monkeypatch.setattr(documents_api, "_upload_service", world.uploads)
+    decisions = asyncio.run(tree_api.document_decisions(None, {"id": "ENG-1"}))  # type: ignore[arg-type]
+    assert all(decisions[k["document_id"]]["disposition"] == "withdrawn" for k in kids)
+    items.clear()  # reinstated: nothing is withdrawn, and no document is even listed
+    assert asyncio.run(tree_api.document_decisions(None, {"id": "ENG-1"})) == {}  # type: ignore[arg-type]

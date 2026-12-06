@@ -97,6 +97,15 @@ class DocumentUploadService:
             record["parent_pages"] = dict(parent_pages) if parent_pages else None
         return self._document_repository.save(record)
 
+    def mark_split(self, document_id: str, parts: int) -> dict | None:
+        """Record on a file that it was split into ``parts`` documents (``split_parts``). The file is then never read as one
+        document again, whatever the switch says. Saved once (the same count again changes nothing)."""
+
+        document = self._document_repository.get_by_id(document_id)
+        if document is None or document.get("split_parts") == parts:
+            return document
+        return self._document_repository.save({**document, "split_parts": parts})
+
     def list_children(self, parent_document_id: str) -> list[dict]:
         """The documents split off a file, oldest first."""
 

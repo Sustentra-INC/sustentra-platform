@@ -1321,6 +1321,7 @@ class PipelineOrchestrationService:
                      "parser_output": piece}))
 
             found = ds.page_types(parser_output, classify, has_targets, pages)
+            confirmed: list[tuple[int, str]] = []
             settings = getattr(self._ai_routing, "settings", None) or get_settings()
             if len(found) < len(pages) and settings.ai_suggestions_enabled:  # the rules are unsure of some pages
                 deadline = dp.deadline_for(settings, time.monotonic(), time.monotonic)
@@ -1330,7 +1331,8 @@ class PipelineOrchestrationService:
                 if routed.warning or routed.not_read or routed.reading or routed.status == "unavailable":
                     return None  # the unsure pages could not be named: read as one document, as today
                 found = ds.fill_from_ai(found, pages, routed.segments)
-            return ds.plan(ds.segments_of(found, pages, count), count)
+                confirmed = [(int(v[4]), str(v[0])) for v in routed.segments if v[3] == "high" and isinstance(v[4], int)]
+            return ds.plan(ds.segments_of(found, pages, count, confirmed), count)
         except Exception as exc:  # a split that cannot be worked out is a normal read, never a failed one
             logger.warning("split_plan_failed", extra={"error_type": type(exc).__name__})
             return None

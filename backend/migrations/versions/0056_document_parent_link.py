@@ -34,6 +34,11 @@ DOCUMENTS = "s1_documents"
 
 def upgrade() -> None:
     op.add_column(DOCUMENTS, sa.Column("parent_document_id", sa.Text(), nullable=True))
+    # A downgrade keeps ``parent_document_id`` in each record, so the column is filled from the record before the CHECK
+    # that ties them: a re-upgrade with children on file must not fail. Provider scope, so the forced RLS sees every row.
+    op.execute("SELECT set_config('app.is_provider', 'true', true)")
+    op.execute(f"UPDATE {DOCUMENTS} SET parent_document_id = record->>'parent_document_id' "
+               "WHERE record ? 'parent_document_id'")
     op.create_check_constraint(
         f"ck_{DOCUMENTS}_parent_document_id_matches", DOCUMENTS,
         "parent_document_id IS NOT DISTINCT FROM (record->>'parent_document_id')")

@@ -163,3 +163,17 @@ def test_the_upload_service_stores_the_link_only_on_a_part(seeded: None, tmp_pat
             assert [c["document_id"] for c in service.list_children(plain["document_id"])] == [part["document_id"]]
     finally:
         engine.dispose()
+
+
+def test_a_child_on_file_survives_down_and_up(seeded: None) -> None:
+    run("INSERT INTO s1_documents (org_id, document_id, engagement_id, evidence_id, processing_status, batch_id, "
+        "parent_document_id, record) VALUES ($1, 'C-1', 'ENG-1', 'EV-C1', 'completed', NULL, 'P-1', $2::jsonb)",
+        ORG_A, '{"document_id": "C-1", "engagement_id": "ENG-1", "evidence_id": "EV-C1", "processing_status": "completed", '
+        f'"org_id": "{ORG_A}", "parent_document_id": "P-1", "parent_pages": {{"from": 1, "to": 2}}}}')
+    down = alembic("downgrade", OLD)
+    assert down.returncode == 0, down.stderr
+    assert "parent_document_id" not in _columns()
+    up = alembic("upgrade", "head")  # the record still names its parent: the column is filled from it
+    assert up.returncode == 0, up.stderr
+    row = run("SELECT parent_document_id FROM s1_documents WHERE document_id = 'C-1'")[0]
+    assert row["parent_document_id"] == "P-1"

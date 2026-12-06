@@ -281,12 +281,15 @@ class DocumentProcessingService:
 
         if document.get("parent_document_id"):
             return None  # a part is never split again
+        enabled = self._split_enabled()
+        if not enabled and not document.get("split_parts"):
+            return None  # switch off, and never split: no lookup at all
         lister = getattr(self._uploads, "list_children", None)  # a seam without parts has none
         existing = [c for c in (lister(str(document["document_id"])) if lister is not None else [])
                     if isinstance(c.get("parent_pages"), dict)]
         planner = getattr(self._pipeline, "plan_split", None)
         plan = None
-        if planner is not None and self._split_enabled() and not params.canonical_type_id_override \
+        if planner is not None and enabled and not params.canonical_type_id_override \
                 and not self._chunked(path, document):
             plan = planner(local_file_path=str(path), document_id=str(document["document_id"]),
                            engagement_id=str(document["engagement_id"]), org_id=run.org_id,
@@ -295,17 +298,41 @@ class DocumentProcessingService:
             return None
         have = {(int(c["parent_pages"]["from"]), int(c["parent_pages"]["to"])) for c in existing}
         if plan is not None and have <= {(s.first, s.last) for s in plan.children}:
-            self._make_children(run, document, path, plan, have)
+            self._make_children(run, document, path, plan, existing)
+            self._mark_split(document, len(plan.children))
             return {"code": split.HALT_SPLIT, "message": split.message(plan, self._pipeline.type_name)}
         # children exist from an earlier read and this one would cut the file differently (or is not asked to split):
         # make nothing new, keep the parent out of the totals
+        self._ensure_reads(run, existing)
         return {"code": split.HALT_SPLIT, "message": split.children_message(existing)}
 
+    def _mark_split(self, document: dict[str, Any], parts: int) -> None:
+        """Say on the file's own record that it was split (``split_parts``), so a read with the switch off knows to look
+        for its parts and keeps the file out of the totals."""
+
+        marker = getattr(self._uploads, "mark_split", None)
+        if marker is not None:
+            marker(str(document["document_id"]), parts)
+
+    def _ensure_reads(self, run: ProcessingRun, children: list[dict[str, Any]]) -> None:
+        """A part that was made but whose read was never asked for (the request failed) is asked for now. A part that
+        has a run (any state) is left alone."""
+
+        if not children:
+            return
+        with_run = {r.document_id for r in self._runs.latest_per_document(run.engagement_id)}
+        for child in children:
+            if str(child["document_id"]) not in with_run:
+                self._ask_read(child, run)
+
     def _make_children(self, run: ProcessingRun, document: dict[str, Any], path: Any, plan: split.SplitPlan,
-                       have: set[tuple[int, int]]) -> None:
-        """Make a document of its own for each part not made yet (found by its pages), and ask for its read."""
+                       existing: list[dict[str, Any]]) -> None:
+        """Make a document of its own for each part not made yet (found by its pages), and ask for its read. A part made
+        earlier whose read was never asked for is asked for too. A failure raises: the read is tried again."""
 
         parent_id = str(document["document_id"])
+        have = {(int(c["parent_pages"]["from"]), int(c["parent_pages"]["to"])) for c in existing}
+        self._ensure_reads(run, existing)
         for segment in plan.children:
             if (segment.first, segment.last) in have:
                 continue

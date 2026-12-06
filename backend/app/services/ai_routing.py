@@ -216,9 +216,9 @@ class RoutingResult:
     reading: bool = False
     busy: bool = False  # ... because another reader has the next part
     # DB-10: the pages the verdict's part covered (first, last), and, on a combined result, every part's verified
-    # verdict as (type, first page, last page, confidence) in part order, so a document of several types can be split.
+    # verdict as (type, first page, last page, confidence, the page its quote is on) in part order, so a document of several types can be split.
     pages: tuple[int, int] | None = None
-    segments: tuple[tuple[str, int, int, str], ...] = ()
+    segments: tuple[tuple[str, int, int, str, int | None], ...] = ()
 
     def as_record(self, *, used: bool, disagrees: bool) -> dict[str, Any]:
         """The part of the answer stored on the pipeline run for the review page."""
@@ -466,7 +466,7 @@ def combine(verdicts: Sequence[RoutingResult]) -> RoutingResult:
     winner = max(order, key=lambda t: (weight[t], -order.index(t)))
     best = max((v for v in suggested if v.canonical_type_id == winner),
                key=lambda v: WEIGHT.get(str(v.confidence), 1))  # max keeps the first of equal ones
-    parts = tuple((str(v.canonical_type_id), v.pages[0], v.pages[1], str(v.confidence))
+    parts = tuple((str(v.canonical_type_id), v.pages[0], v.pages[1], str(v.confidence), v.page_number)
                   for v in suggested if v.pages is not None)
     return dataclasses.replace(best, other_types=tuple(t for t in order if t != winner), drops=drops, segments=parts)
 
