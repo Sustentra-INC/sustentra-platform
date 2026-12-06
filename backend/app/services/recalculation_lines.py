@@ -483,8 +483,8 @@ class _Builder:
             except (calc.CalculationError, EmissionFactorNotFoundError, fuel_units.UnitError, KeyError):
                 flags.add("calculation_failed")  # the line stays, with what could be calculated
                 printed = ", ".join(sorted({c.unit for c in mine}))
-                reason = (f"{sub[0]} in {printed or sub[-1]} could not be calculated and is not in the line's "
-                          f"total.") if len(sub) > 1 else "A calculation of this line failed."
+                where = f"{sub[0]} in {printed or sub[-1]}" if len(sub) > 1 else "This line"
+                why = f"{where} could not be calculated and is not in the line's total."
                 if family == "stationary" and source != DEFAULT_SOURCE_ID:
                     hhv = self.line_hhv(bucket, sub, source)
                     found = ef_source.availability(source, sub[0], sub[1], hhv=hhv)
@@ -494,8 +494,8 @@ class _Builder:
                             why = ef_source.mixed_line_why(why, source, sub[0], printed)
                         issue = ef_source.issue(source, sub[0], sub[1], why, str(found.missing), hhv)
                         flags.add(ef_source.reason_of(found.missing))
-                        reason = why
-                failed.append({"sub": list(sub), "message": reason})
+                failed.append({"sub": list(sub), "why": why,
+                               "message": why if why.startswith(where) else f"{where}: {why}"})
         line = bucket.line
         for s in subs:
             flags |= set(s.result.flags)

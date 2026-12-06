@@ -715,7 +715,7 @@ calculation_lines: [{
                   operator: "+"|"−", date_missing, crosses_period, outside_period,
                   period_boundary: null | {service_start, service_end, reporting_start, reporting_end,
                                            days_inside, days_total}}],   // BE-11k: quantity is signed; share_in_period is always 1
-          total: {quantity, unit},                            // the rows' unit, or the base unit when they mix (the first run's)
+          total: {quantity, unit},                            // the first calculated run's total (the rows' unit, or the base unit when they mix)
           runs: [{run, fuel, base_unit, total: {quantity, unit}, calculated}]},   // G2: a total per calculation, fixed order
   step2: {from_unit, to_unit, factor, source, result: {quantity, unit},   // factor 1 when no conversion
           distance: null | {quantity, unit: "mi", source},    // on-road mobile: an input, not a conversion

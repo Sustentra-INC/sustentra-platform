@@ -1590,7 +1590,8 @@ class EngagementRecalculationService:
             on_line.setdefault((str(self._line_of(record)), fuel, base, source), []).append(contribution)
         runs_on_line: dict[str, set[tuple[str, str]]] = {}  # G2: the (fuel, unit) runs each line holds
         for (line_key, fuel, base, _src) in on_line:
-            runs_on_line.setdefault(line_key, set()).add((fuel, base))
+            if line_key != "None":  # records on no line are not a mixed line
+                runs_on_line.setdefault(line_key, set()).add((fuel, base))
         line_hhv: dict[tuple[str, str, str, str], float | None] = {}
         for record, fuel, base, source, quantity, unit, prorate, flags, contribution in pending:
             hhv = None  # a heat content decided for the line opens Eq. 2 where the source has no per-unit factor

@@ -54,7 +54,7 @@ def _built(panel: str, line: dict[str, Any], context: dict[str, Any] | None) -> 
         return None
     if trace is not None:
         for failed in line.get("failed_runs") or []:  # G2: a run that could not be calculated is named, in run order
-            if all(str(failed["message"]) != b.message for b in trace.blocking):
+            if all(str(failed.get("why", failed["message"])) != b.message for b in trace.blocking):
                 trace.blocking.append(Blocking("calculation.run", str(failed["message"])))
         decisions.mark_decidable(trace)
     return trace

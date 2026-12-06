@@ -91,7 +91,7 @@ def test_subpart_c_keeps_the_mixed_flag_blocks_in_the_trace_and_says_to_move_the
         assert "move the ccf bills of Natural Gas to their own calculation line" in item["message"]
         assert "on this line to use Eq. 2" not in item["message"]
         assert made["trace"]["state"] == "partial"
-        assert [b["message"] for b in made["trace"]["blocking"]] == [item["message"]]
+        assert [b["message"] for b in made["trace"]["blocking"]] == ["Natural Gas in ccf: " + item["message"]]
 
 
 def test_a_failed_run_stays_in_step1_and_the_trace_names_it_in_the_unit_as_printed(
@@ -105,3 +105,32 @@ def test_a_failed_run_stays_in_step1_and_the_trace_names_it_in_the_unit_as_print
         assert [b["message"] for b in made["trace"]["blocking"]] == [
             "Propane in lb could not be calculated and is not in the line's total."]
         assert line["results"]["mass_t"]["CO2"] == pytest.approx(1000 * 5.72 / 1000, rel=1e-12)
+
+
+KC = [("GAS-CCF1", _bill("natural_gas", 800, "ccf")), ("GAS-CCF2", _bill("natural_gas", 750, "ccf")),
+      ("GAS-MMBTU", _bill("natural_gas", 750, "MMBtu"))]
+
+
+def _step1_boxes(trace: dict) -> dict[str, float]:
+    step = next(s for s in trace["steps"] if s["id"] == "activity")
+    return {b["id"]: b["recomputed"]["result"]["value"] for b in step["blocks"]}
+
+
+def test_the_trace_shows_each_calculations_activity_in_boxes_named_by_calculation(
+        act_as, wired: FakeStore) -> None:  # noqa: ANN001, F811
+    seen = []
+    for docs in (KC, list(reversed(KC))):
+        _, made = _lines(wired, act_as, docs)
+        boxes = _step1_boxes(made["trace"])
+        # 750 MMBtu, and 800 + 750 = 1,550 ccf: Step 1 adds up to the line's emissions
+        assert boxes == {"activity#natural-gas.MMBtu": 750.0, "activity#natural-gas.scf": 1550.0}
+        ids = {b["id"] for s in made["trace"]["steps"] for b in s["blocks"]}
+        assert "emissions.CO2#natural-gas.scf" in ids and "emissions.CO2#natural-gas.MMBtu" in ids
+        seen.append(ids)
+    assert seen[0] == seen[1]  # a note on the ccf calculation's box stays on it, whatever the upload order
+
+
+def test_a_single_calculation_keeps_its_unsuffixed_box_ids(act_as, wired: FakeStore) -> None:  # noqa: ANN001, F811
+    _, made = _lines(wired, act_as, [GAS[1]])
+    ids = {b["id"] for s in made["trace"]["steps"] for b in s["blocks"]}
+    assert {"activity", "emissions.CO2", "gwp.CO2"} <= ids
