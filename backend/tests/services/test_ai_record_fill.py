@@ -457,3 +457,14 @@ def test_a_short_cell_quote_fills_the_record_at_its_cell_and_a_partial_number_is
     assert filled["validation_flags"] == ["field_not_found", AI_SUGGESTED] or AI_SUGGESTED in filled["validation_flags"]
     assert by_key(outcome)[(7, "activity_quantity")]["normalized_value"] is None
     assert outcome.dropped == {"value_not_in_quote": 1}
+
+def test_record_fill_never_shows_a_hidden_sheet() -> None:
+    parser_output, items = fuel_log(12)
+    reference = build_source_reference("SRC-h", "DOC-1", sheet_name="Hidden", cell_or_range="A2", text_snippet="9999",
+                                       parser_block_ids=["xlsx-h"], source_kind="excel_cell")
+    parser_output["source_references"].append(reference)
+    parser_output["text_blocks"].append(build_text_block("xlsx-h", "9999", source_reference_id="SRC-h"))
+    parser_output["hidden_sheets"] = ["Hidden"]
+    claude = FakeClaude([])
+    run(claude, parser_output, items)
+    assert claude.calls and all("9999" not in c["content"] for c in claude.calls)
