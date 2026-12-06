@@ -5,6 +5,7 @@ workbook, a two-bill bundle as a PDF), never read from test sets."""
 
 from __future__ import annotations
 
+import re
 import time
 import tracemalloc
 from typing import Any
@@ -457,3 +458,239 @@ def test_a_short_cell_quote_fills_the_record_at_its_cell_and_a_partial_number_is
     assert filled["validation_flags"] == ["field_not_found", AI_SUGGESTED] or AI_SUGGESTED in filled["validation_flags"]
     assert by_key(outcome)[(7, "activity_quantity")]["normalized_value"] is None
     assert outcome.dropped == {"value_not_in_quote": 1}
+
+
+# --- DB-7: resume, long records, AI-only fields -----------------------------------------------------------------------
+
+import json  # noqa: E402
+
+from backend.app.repositories.ai_read_repository import InMemoryAiReadRepository  # noqa: E402
+from backend.app.services import ai_read_progress as arp  # noqa: E402
+
+def _passes(store: Any, claude: FakeClaude, parser_output: dict[str, Any], items: list[dict[str, Any]], *,
+            calls_per_pass: int | None, ledger: FakeLedger, targets: list[dict[str, Any]] = TARGETS,
+            gap: list[dict[str, Any]] | None = None, run_id: str = "RUN-1", cap: float = 100.0) -> AssistOutcome:
+    """One reader pass; ``calls_per_pass``: the pass's time allows this many calls, then the clock jumps."""
+
+    start = len(claude.calls)
+    clock = (lambda: 0.0) if calls_per_pass is None else (lambda: 0.0 if len(claude.calls) - start < calls_per_pass else 10_000.0)
+    service = AiExtraction(settings=settings(ai_monthly_cap_usd=cap), client_factory=lambda s: claude, ledger=ledger,
+                           clock=clock)
+    return service.assist(
+        parser_output=parser_output, extraction_result={"evidence_id": "EV-1", "document_id": "DOC-1",
+                                                        "candidate_count": len(items), "items": items},
+        extraction_targets=targets, canonical_type_id="CT-S1-MOBFUEL", file_name="fuel-log.xlsx", org_id=ORG,
+        engagement_id="ENG-1", started=0.0, gap_targets=lambda: gap or [],
+        progress=arp.ReadScope(store, ORG, "ENG-1", run_id, "DOC-1") if store is not None else None)
+
+
+def _stored(outcome: AssistOutcome) -> str:
+    return json.dumps({"result": outcome.result, "warnings": outcome.warnings, "suggested": outcome.suggested,
+                       "dropped": outcome.dropped, "cost": outcome.cost_microusd, "calls": outcome.windows_read,
+                       "not_read": outcome.not_read}, sort_keys=True, default=str)
+
+
+def _sixty() -> tuple[dict[str, Any], list[dict[str, Any]], list[list[dict[str, str]]]]:
+    parser_output, items = fuel_log(60, empty_quantity=tuple(range(1, 61)))
+    answers = [[quantity_reading(parser_output, r) for r in range(20 * c + 1, 20 * c + 21)] for c in range(3)]
+    return parser_output, items, answers
+
+
+def test_a_sixty_record_log_resumes_across_passes_with_three_calls_and_the_single_pass_result() -> None:
+    parser_output, items, answers = _sixty()
+    single_claude, single_ledger = FakeClaude(*answers), FakeLedger()
+    single = _passes(None, single_claude, parser_output, items, calls_per_pass=None, ledger=single_ledger)
+    assert len(single_claude.calls) == 3 and single.suggested == 60 and not single.reading
+
+    store, ledger, claude = InMemoryAiReadRepository(), FakeLedger(), FakeClaude(*answers)
+    first = _passes(store, claude, parser_output, items, calls_per_pass=1, ledger=ledger)
+    assert first.reading and len(claude.calls) == 1 and first.not_read == "records 21–60"
+    assert any(w.startswith("ai_reading") for w in first.warnings) and not any("ai_read_in_part" in w for w in first.warnings)
+    second = _passes(store, claude, parser_output, items, calls_per_pass=1, ledger=ledger)
+    assert second.reading and len(claude.calls) == 2  # batch 1 replayed, batch 2 read
+    third = _passes(store, claude, parser_output, items, calls_per_pass=1, ledger=ledger)
+    assert not third.reading and third.not_read is None
+    assert len(claude.calls) == 3 and len(ledger.rows) == 3  # three calls in all, each paid once
+    assert _stored(third) == _stored(single)  # candidates, flags, counts, cost and warnings: as one pass
+    state = store.get("RUN-1", arp.EXTRACTION)
+    assert (state.status, state.parts_done, state.parts_total) == ("complete", 3, 3)
+    again = _passes(store, claude, parser_output, items, calls_per_pass=1, ledger=ledger)  # the same run asked again
+    assert len(claude.calls) == 3 and _stored(again) == _stored(single)
+
+
+def test_an_older_save_without_the_records_digest_never_mixes_with_a_record_read() -> None:
+    parser_output, items, answers = _sixty()
+    store, ledger, claude = InMemoryAiReadRepository(), FakeLedger(), FakeClaude(*answers)
+    store_scope = arp.ReadScope(store, ORG, "ENG-1", "RUN-1", "DOC-1")
+    old = arp.open_log(store_scope, arp.EXTRACTION, "digest of a single-document read", 3)
+    assert old is not None and old.claim(1) and old.commit(1, {"found": [], "dropped": {}}, 1)
+    outcome = _passes(store, claude, parser_output, items, calls_per_pass=None, ledger=ledger)
+    assert len(claude.calls) == 3 and outcome.suggested == 60  # started clean: nothing replayed from the old digest
+
+
+def test_the_monthly_limit_reached_mid_file_names_the_records_not_read_and_ends_the_saved_read() -> None:
+    parser_output, items = fuel_log(50, empty_quantity=tuple(range(1, 51)))
+    answers = [[quantity_reading(parser_output, r) for r in range(1, 51)]]
+    store, claude = InMemoryAiReadRepository(), FakeClaude(*answers)
+    ledger = FakeLedger(spent=994_000)  # $1 limit: the first call fits, the second reaches it
+    outcome = _passes(store, claude, parser_output, items, calls_per_pass=None, ledger=ledger, cap=1.0)
+    assert len(claude.calls) == 2 and outcome.suggested == 40 and outcome.not_read == "records 41–50"
+    assert not outcome.reading and any(w.startswith("ai_read_in_part") for w in outcome.warnings)
+    state = store.get("RUN-1", arp.EXTRACTION)
+    assert (state.status, state.stop_reason, state.parts_done) == ("stopped", "limit", 2)
+    again = _passes(store, claude, parser_output, items, calls_per_pass=None, ledger=ledger, cap=1.0)
+    assert len(claude.calls) == 2 and again.not_read == "records 41–50" and again.suggested == 40  # replayed, no call
+
+
+# long records ---------------------------------------------------------------------------------------------------
+
+def _bill(n_lines: int, account_lines: dict[int, str]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """One record of ``n_lines`` lines on page 1 (line k is "Meter note k ..."), then a one-line second record on
+    page 2. Record 1 cites its first and last line, so all its lines between are its own."""
+
+    lines = [(1, account_lines.get(k, f"Meter note {k} reading line")) for k in range(1, n_lines + 1)]
+    lines += [(2, "Second bill supplier Harbor Gas"), (2, "Second bill period 2025-02-01")]
+    parser_output = parsed(lines)
+    blocks = [b["block_id"] for b in parser_output["text_blocks"]]
+    items = [item("supplier_name", 1, "Harbor", blocks[0]), item("service_period_start", 1, "2025-01-01", blocks[n_lines - 1]),
+             item("account_number", 1),
+             item("supplier_name", 2, "Harbor", blocks[n_lines]), item("service_period_start", 2, "2025-02-01", blocks[n_lines + 1]),
+             item("account_number", 2, "9-9", blocks[n_lines])]
+    return parser_output, items
+
+
+BILL_TARGETS = [target("supplier_name", "Supplier"), target("service_period_start", "Start", "date"),
+                target("account_number", "Account number")]
+
+
+def _at(parser_output: dict[str, Any], k: int) -> str:
+    return f"L{k}"
+
+
+def test_a_long_record_is_read_in_windows_to_its_last_line() -> None:
+    parser_output, items = _bill(95, {88: "Account Number 4471-22 on file"})
+    claude = FakeClaude([], [], [reading("R1", "account_number", "4471-22", "Account Number 4471-22", "L88")])
+    outcome, _ = run(claude, parser_output, items, targets=BILL_TARGETS)
+    assert len(claude.calls) == 3  # lines 1-40, 36-75, 71-95
+    shown = [[ln for ln in c["content"].split("\n") if re.match(r"L\d+: Meter|L\d+: Account", ln)] for c in claude.calls]
+    assert [len(w) for w in shown] == [40, 40, 25] and shown[2][0].startswith("L71:") and shown[2][-1].startswith("L95:")
+    assert all("part 1 of 3" in claude.calls[0]["content"] for _ in [0]) and "part 3 of 3" in claude.calls[2]["content"]
+    filled = by_key(outcome)[(1, "account_number")]
+    assert filled["normalized_value"] == "4471-22" and AI_SUGGESTED in filled["validation_flags"]
+    assert outcome.not_read is None and outcome.suggested == 1
+
+
+def test_two_windows_that_disagree_drop_both_values() -> None:
+    parser_output, items = _bill(95, {10: "Account Number 4471-22 on file", 88: "Account Number 4471-23 on file"})
+    claude = FakeClaude([reading("R1", "account_number", "4471-22", "Account Number 4471-22", "L10")], [],
+                        [reading("R1", "account_number", "4471-23", "Account Number 4471-23", "L88")])
+    outcome, _ = run(claude, parser_output, items, targets=BILL_TARGETS)
+    assert by_key(outcome)[(1, "account_number")]["normalized_value"] is None
+    assert outcome.dropped == {"record_conflict": 1} and outcome.suggested == 0
+
+
+def test_the_same_value_in_the_overlap_of_two_windows_is_kept_once() -> None:
+    parser_output, items = _bill(95, {38: "Account Number 4471-22 on file"})  # lines 36-40 are in windows 1 and 2
+    read_it = reading("R1", "account_number", "4471-22", "Account Number 4471-22", "L38")
+    outcome, _ = run(FakeClaude([read_it], [read_it], []), parser_output, items, targets=BILL_TARGETS)
+    assert by_key(outcome)[(1, "account_number")]["normalized_value"] == "4471-22" and outcome.suggested == 1
+    assert outcome.dropped == {}
+
+
+def test_a_long_record_resumes_window_by_window_with_the_single_pass_result() -> None:
+    parser_output, items = _bill(95, {88: "Account Number 4471-22 on file"})
+    answers = [[], [], [reading("R1", "account_number", "4471-22", "Account Number 4471-22", "L88")]]
+    single = _passes(None, FakeClaude(*answers), parser_output, items, calls_per_pass=None, ledger=FakeLedger(),
+                     targets=BILL_TARGETS)
+    store, claude, ledger = InMemoryAiReadRepository(), FakeClaude(*answers), FakeLedger()
+    outcomes = [_passes(store, claude, parser_output, items, calls_per_pass=1, ledger=ledger, targets=BILL_TARGETS)
+                for _ in range(3)]
+    assert [o.reading for o in outcomes] == [True, True, False] and len(claude.calls) == 3
+    assert _stored(outcomes[-1]) == _stored(single)
+
+
+def test_a_record_of_exactly_forty_lines_is_one_window_and_a_value_off_its_rows_is_not_taken() -> None:
+    assert [len(w) for w in arf.windows_of(range(40))] == [40]
+    assert [(w[0], w[-1]) for w in arf.windows_of(range(95))] == [(0, 39), (35, 74), (70, 94)]
+    assert [(w[0], w[-1]) for w in arf.windows_of(range(41))] == [(0, 39), (35, 40)]
+    parser_output, items = _bill(95, {})
+    claude = FakeClaude([reading("R2", "account_number", "7", "Second bill supplier Harbor Gas", "L96")], [], [])
+    outcome, _ = run(claude, parser_output, items, targets=BILL_TARGETS)
+    assert len(claude.calls) == 3 and by_key(outcome)[(2, "account_number")]["normalized_value"] == "9-9"
+    assert outcome.suggested == 0  # record 2 had nothing empty: the reply naming it was not asked for
+
+
+# AI-only fields -------------------------------------------------------------------------------------------------
+
+VEHICLE = target("vehicle_type", "Vehicle type", ai_only=True)
+ADDRESS = target("service_address", "Service address", ai_only=True)
+
+
+def test_an_ai_only_field_is_asked_of_each_record_and_added_as_a_new_suggested_candidate() -> None:
+    parser_output, items = fuel_log(3, empty_quantity=())
+    row = alias_of(parser_output, 3)  # record 2, sheet row 3: "... | tank 2"
+    claude = FakeClaude([reading("R2", "vehicle_type", "tank 2", "102.5 | tank 2", row)])
+    outcome, _ = _gap_run(claude, parser_output, items, [VEHICLE, ADDRESS])
+    content = claude.calls[0]["content"]
+    assert "Record R2. Fields to read: account_number, vehicle_type" in content and "service_address" not in content
+    new = [i for i in outcome.result["items"] if i["field_name"] == "vehicle_type"]
+    assert len(new) == 1 and len(outcome.result["items"]) == len(items) + 1
+    (added,) = new
+    assert (added["record_index"], added["record_key"], added["normalized_value"]) == (2, "r2", "tank 2")
+    assert added["candidate_id"] == "candidate::EV-1::DOC-1::vehicle_type::r2" and added["evidence_id"] == "EV-1"
+    assert AI_SUGGESTED in added["validation_flags"] and added["confidence"] <= 0.6
+    assert added["source_reference"]["cell_or_range"] == "E3" and added["source_reference"]["record_key"] == "r2"
+    assert outcome.result["candidate_count"] == len(items) + 1 and outcome.suggested == 1
+    assert not [i for i in outcome.result["items"] if i["field_name"] in ("service_address", "transaction_date")
+                and i not in items]  # a placement field is never made
+
+
+def _gap_run(claude: FakeClaude, parser_output: dict[str, Any], items: list[dict[str, Any]],
+             gap: list[dict[str, Any]]) -> tuple[AssistOutcome, FakeLedger]:
+    ledger = FakeLedger()
+    service = AiExtraction(settings=settings(), client_factory=lambda s: claude, ledger=ledger)
+    return service.assist(
+        parser_output=parser_output, extraction_result={"evidence_id": "EV-1", "document_id": "DOC-1",
+                                                        "candidate_count": len(items), "items": items},
+        extraction_targets=TARGETS, canonical_type_id="CT-S1-MOBFUEL", file_name="fuel-log.xlsx", org_id=ORG,
+        engagement_id="ENG-1", gap_targets=lambda: gap), ledger
+
+
+def test_an_ai_only_field_the_record_already_has_a_candidate_for_is_filled_in_place_not_added() -> None:
+    parser_output, items = fuel_log(3, empty_quantity=())
+    items.append(item("vehicle_type", 1))  # the rules left an empty candidate for record 1
+    claude = FakeClaude([reading("R1", "vehicle_type", "tank 1", "101.5 | tank 1", alias_of(parser_output, 2))])
+    outcome, _ = _gap_run(claude, parser_output, items, [VEHICLE])
+    mine = [i for i in outcome.result["items"] if i["field_name"] == "vehicle_type"]
+    assert len([i for i in mine if i["record_index"] == 1]) == 1 and mine[0]["normalized_value"] == "tank 1"
+    assert "Record R1. Fields to read: account_number, vehicle_type" in claude.calls[0]["content"]
+
+
+def test_a_value_for_a_record_or_field_that_was_not_asked_is_dropped_and_creates_nothing() -> None:
+    parser_output, items = fuel_log(3, empty_quantity=())
+    row = alias_of(parser_output, 2)
+    claude = FakeClaude([reading("R999", "vehicle_type", "tank 1", "101.5 | tank 1", row),
+                         reading("R1", "vehicle_type", "tank 2", "102.5 | tank 2", alias_of(parser_output, 3)),
+                         reading("R1", "vehicle_type", "tank 1", "", row), reading("R1", "vehicle_type", "tank 1", "   ", row)])
+    outcome, _ = _gap_run(claude, parser_output, items, [VEHICLE])
+    assert outcome.suggested == 0 and len(outcome.result["items"]) == len(items)
+    assert outcome.dropped["unknown_record"] == 1 and outcome.dropped["quote_not_in_record"] == 1
+    assert sum(outcome.dropped.values()) == 4  # and the empty and the spaces-only quotes are dropped too
+
+
+def test_no_ai_only_gap_means_the_same_asks_as_before() -> None:
+    parser_output, items = fuel_log(12)
+    claude = FakeClaude([])
+    run(claude, parser_output, items)
+    assert "vehicle_type" not in claude.calls[0]["content"]
+
+
+def test_a_log_of_no_records_and_a_log_of_one_record_take_the_single_document_path() -> None:
+    parser_output, _ = fuel_log(1)
+    none_claude = FakeClaude([])
+    outcome, _ = _gap_run(none_claude, parser_output, [], [VEHICLE])
+    assert outcome.result["items"] == [] or not any(i.get("record_index") for i in outcome.result["items"])
+    parser_output, items = fuel_log(1, empty_quantity=())
+    one_claude = FakeClaude([])
+    _gap_run(one_claude, parser_output, items, [VEHICLE])
+    assert "Record R1" not in "".join(c["content"] for c in one_claude.calls)  # the single-record prompt, not the records one

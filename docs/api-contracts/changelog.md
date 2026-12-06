@@ -1,5 +1,14 @@
 # Changelog
 
+## DB-7: Sustentra's AI help on files with many records resumes, reads long records whole and adds AI-only fields (5 Dec 2026)
+
+No route is new, no migration, no field or enum value is new. **Behaviour only: Sustentra's AI suggestions, each still accepted by a person.** Stacked on DB-6.1.
+
+- **Resume.** The multi-record read (logs, bundles of bills, fuel-card statements) keeps its progress like the single-document read (RD-1): each call is a part. A pass that runs out of time ends `reading` (`ai_read.state: "reading"`, `ai_reading` warning), and the next reader pass replays the calls already made (nothing asked or paid again) and goes on. The merge is the same in one pass or five. Saved progress from before this change has a different digest, so it is never mixed in.
+- **Long records.** A record's own rows were cut at 40 lines. They are now read in windows of 40 lines, each repeating the last 5 of the one before, so a bill that runs over a page is read to its end. The same empty fields are asked in every window; a value is kept when the windows agree and dropped (`record_conflict`) when two windows give different values. A bill's lines between its first and last own line of a page are its rows whatever their number (the 40-line limit on that span is gone).
+- **AI-only fields.** Fields only Sustentra's AI reads (the `ai_only` gap targets, for example vehicle type, model year) were never asked on multi-record files. They are now asked of each record that has no candidate for them, and a kept value is added as a new candidate of that record (`record_index`, `record_key`, `ai_suggested`, confidence at most 0.6). Placement fields (facility, address, dates) are never asked or added. The gap-target list is unchanged.
+- **Before -> after.** A log read in part stopped with `ai_read_in_part` and was never finished: now `ai_reading`, then complete. Records over 40 lines lost their later rows: now read. No total moves; nothing is accepted automatically.
+
 ## DB-6.1: short values on spreadsheet rows can be suggested by Sustentra's AI (5 Dec 2026)
 
 No route is new, no migration, no field changes. **Behaviour only: more Sustentra's AI suggestions, each still accepted by a person.** Stacked on "Sustentra's AI skips hidden sheets".

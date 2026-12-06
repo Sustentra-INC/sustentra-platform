@@ -625,14 +625,16 @@ class AiExtraction:
         if independent:
             extraction_result = ai_record_fill.blank_values(extraction_result)
         items: list[dict[str, Any]] = list(extraction_result.get("items") or [])
-        gaps = [t for t in gap_targets() if t.get("ai_only")]
+        ai_gaps = [t for t in gap_targets() if t.get("ai_only")]
+        gaps = list(ai_gaps)
         # A display-only rule field the bill did not print has no item: Claude may still fill it.
         gaps += [t for t in targets if t.get("field_id") in DISPLAY_ONLY_FIELDS]
         records = records_of(items)
         if len(records) > 1:  # several records: each record's own empty fields, from its own rows (MVP-238)
             return self._fill_records(settings, client, lines, parser_output, original if independent else
                                       extraction_result, targets, canonical_type_id, file_name, org_id,
-                                      engagement_id, started, independent)
+                                      engagement_id, started, independent, ai_gaps,
+                                      None if independent else progress)
         record = records[0] if records else None
         asked = ask_fields(items, targets, gaps, record)
         if not asked:
@@ -771,23 +773,30 @@ class AiExtraction:
                       parser_output: Mapping[str, Any], extraction_result: dict[str, Any],
                       targets: Sequence[Mapping[str, Any]], canonical_type_id: str, file_name: str,
                       org_id: uuid.UUID, engagement_id: str, started: float,
-                      independent: bool = False) -> AssistOutcome:
-        """A file with several records: ``ai_record_fill`` asks for each record's empty fields from its own rows."""
+                      independent: bool = False, ai_gaps: Sequence[Mapping[str, Any]] = (),
+                      progress: ai_read_progress.ReadScope | None = None) -> AssistOutcome:
+        """A file with several records: ``ai_record_fill`` asks for each record's empty fields from its own rows,
+        and for the AI-only fields (``ai_gaps``) of each record that has no candidate for them. The calls are the
+        parts of a resumable read (``progress``), as for a single document."""
 
         items = list(extraction_result.get("items") or [])
         fields = {str(t["field_id"]): _ask(t, "missing") for t in targets if t.get("field_id")}
+        ai_only = [str(t["field_id"]) for t in ai_gaps if t.get("field_id")]
+        for gap in ai_gaps:
+            if gap.get("field_id") and str(gap["field_id"]) not in fields:
+                fields[str(gap["field_id"])] = _ask(gap, "missing")
         ledger = self._ledger or DbLedger(feature=FEATURE)
         spend = dp.Spend(ledger, org_id, settings.ai_monthly_cap_usd)
         confidence_of = _confidence_of(parser_output)
         convention = pn.convention_of(line.text for line in lines)
         decimal_comma = convention.decimal_comma
         document_id = str(extraction_result.get("document_id") or parser_output.get("document_id") or "") or None
-        if spend.reached(fresh=False):
-            asks, _ = ai_record_fill.record_asks(lines, items, set(fields), ai_record_fill.record_rows(lines, items))
+        if progress is None and spend.reached(fresh=False):  # with progress the run itself stops (and says so)
+            asks, _ = ai_record_fill.record_asks(lines, items, set(fields), ai_record_fill.record_rows(lines, items),
+                                                 ai_only=ai_only)
             if not asks:
                 return AssistOutcome(extraction_result)
-            return AssistOutcome(extraction_result, [f"{CAP_REACHED}: this month's limit on Sustentra's AI and scans is "
-                                                     "reached, so the values were not read by Sustentra's AI."])
+            return AssistOutcome(extraction_result, [f"{CAP_REACHED}: {ai_record_fill.CAP_TEXT}"])
         filled = ai_record_fill.run(
             settings=settings, client=client, ledger=ledger, org_id=org_id, engagement_id=_uuid_or_none(engagement_id),
             document_id=document_id, lines=lines, extraction_result=extraction_result, targets=fields,
@@ -795,19 +804,21 @@ class AiExtraction:
             verify=lambda reading, by_name, own: verify_reading(reading, by_name, own, confidence_of, decimal_comma),
             min_quote=MIN_QUOTE, spend=spend, deadline=dp.deadline_for(settings, started, self._clock),
             worst_case_s=CALL_WORST_CASE_S, max_chars=part_chars(settings), clock=self._clock,
-            independent=independent)
+            independent=independent, ai_only=ai_only, progress=progress,
+            digest_of=lambda shown: ai_read_cache.digest(
+                FEATURE, settings, [VERIFY_VERSION, canonical_type_id, file_name, settings.ai_part_tokens, shown]))
         if filled is None:
             return AssistOutcome(extraction_result)
         warnings = list(filled.warnings)
         result = filled.result
-        if filled.calls:
+        if filled.calls or filled.replayed:
             warnings.append(_summary(Counter({"suggested": filled.suggested}), Counter(filled.dropped),
-                                     filled.cost_microusd, filled.calls, filled.planned))
+                                     filled.cost_microusd, filled.calls + filled.replayed, filled.planned))
             result = {**result, NUMBER_CONVENTION: convention.as_record()}
         logger.info("ai extraction: records suggested=%d dropped=%d calls=%d cost_microusd=%d", filled.suggested,
                     sum(filled.dropped.values()), filled.calls, filled.cost_microusd)
         return AssistOutcome(result, warnings, filled.suggested, filled.dropped, filled.cost_microusd,
-                             filled.calls, filled.not_read)
+                             filled.calls + filled.replayed, filled.not_read, filled.reading)
 
 
 def _pack(found: Sequence[Verified], dropped: Mapping[str, int]) -> dict[str, Any]:
