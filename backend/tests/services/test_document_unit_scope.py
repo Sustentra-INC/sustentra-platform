@@ -965,7 +965,7 @@ def _tou_months(on_peak: list[Any], off_peak: list[Any], heads: tuple[str, str] 
     return _elec(rows)
 
 
-@pytest.mark.parametrize("blank", ["", "-", "\u2014"])
+@pytest.mark.parametrize("blank", ["", "-", "\u2014", "N/A", "n/a", "*", "--"])
 @pytest.mark.parametrize("where", ["on_peak", "off_peak"])
 def test_a_blank_or_dash_time_of_use_part_is_zero_and_no_month_is_lost(blank: str, where: str) -> None:
     on_peak, off_peak = [2000, 2100, 2200, 2300], [3000, 3100, 3200, 3300]
@@ -1007,3 +1007,29 @@ def test_time_of_use_words_outside_electricity_keep_staging_behaviour(targets: l
 
 def test_fuel_column_not_found_is_not_informational() -> None:
     assert "fuel_column_not_found" not in INFORMATIONAL_FLAGS
+
+
+def test_a_bare_peak_header_beside_other_time_of_use_parts_is_a_part() -> None:
+    for heads, row, total in ((("Peak kWh", "Off-peak kWh"), [2000, 3000], 5), (("Peak kWh", "Off-peak kWh"), [1500, 500], 2)):
+        found = _tou_months([row[0]], [row[1]], heads)
+        assert len(found) == 1 and float(found[0]["normalized_value"]) == pytest.approx(total, rel=1e-12)
+        assert "summed_time_of_use" in found[0]["validation_flags"]
+    found = _elec([["Account", "Month", "Peak kWh", "Shoulder kWh", "Off-peak kWh"], ["A-1", "2025-01", 1000, 1500, 2500]])
+    assert float(found[0]["normalized_value"]) == pytest.approx(5, rel=1e-12)  # 1000 + 1500 + 2500 = 5000 kWh
+    # a demand column is no part
+    found = _elec([["Account", "Month", "Peak demand (kW)", "Peak kWh", "Off-peak kWh"], ["A-1", "2025-01", 40, 2000, 3000]])
+    assert float(found[0]["normalized_value"]) == pytest.approx(5, rel=1e-12)
+
+
+@pytest.mark.parametrize("heads", [("Total on-peak kWh", "Total off-peak kWh"),
+                                   ("On-peak kWh (all meters)", "Off-peak kWh (all meters)")])
+def test_total_or_all_beside_a_time_of_use_word_is_still_a_part(heads: tuple[str, str]) -> None:
+    found = _tou_months([2000], [3000], heads)
+    assert len(found) == 1 and float(found[0]["normalized_value"]) == pytest.approx(5, rel=1e-12)
+    assert "summed_time_of_use" in found[0]["validation_flags"]
+
+
+def test_a_plain_total_column_beside_parts_is_still_the_total() -> None:
+    found = _elec([["Account", "Month", "On-peak kWh", "Off-peak kWh", "Total kWh"], ["A-1", "2025-01", 2000, 3000, 4990]])
+    assert float(found[0]["normalized_value"]) == pytest.approx(4.99, rel=1e-12)
+    assert "summed_time_of_use" not in found[0]["validation_flags"]

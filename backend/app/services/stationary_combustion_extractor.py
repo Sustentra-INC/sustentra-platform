@@ -64,7 +64,8 @@ _NOT_USAGE_STRONG = re.compile(
     r"\b(?:variance|difference|diff|ytd|year to date|to date|prior|previous|last year|remaining|target|"
     r"inventory|balance|percent|on hand)\b|%|\bover\s*/\s*\(?under\)?|\bover\s*\(under\)|\(over\)\s*under")
 _TIME_OF_USE = re.compile(r"\b(?:on[- ]peak|off[- ]peak|mid[- ]peak|shoulder)\b")
-_TOTAL_WORD = re.compile(r"\b(?:total|both|all)\b|\+")
+_TOTAL_WORD = re.compile(r"\bboth\b|\+")  # a header that adds the parts up; "Total on-peak kWh" is still one part
+_BARE_PEAK = re.compile(r"\bpeak\b")  # "Peak kWh" beside "Off-peak kWh": the first of the time-of-use parts
 _NOT_USAGE_WEAK = re.compile(r"\b(?:solar|generated|exported)\b")
 _USAGE_WORD = re.compile(r"\b(?:actual|used|usage|consumption|consumed|delivered|billed|purchased|net)\b")
 _BLANK_PART = ("", "-", "\u2014", "\u2013")  # a time-of-use part printed as blank or a dash: zero use
@@ -2808,8 +2809,10 @@ class StationaryCombustionExtractor:
         if any(re.search(r"\d{3}|\d,\d|\d\.\d|\d/\d", t) for t in undated):
             return None  # header rows carry labels, not values
         scores: list[tuple[int, int]] = []
+        # "Peak kWh | Off-peak kWh": a bare Peak is a time-of-use part when the row has another part
+        drop_peak = self.SUMS_TIME_OF_USE and any(_TIME_OF_USE.search(t) and not _TOTAL_WORD.search(t) for t in texts)
         for index, text in enumerate(texts):
-            if self._not_usage(text):
+            if self._not_usage(text) or (drop_peak and _BARE_PEAK.search(text)):
                 continue  # variance, year to date, prior year, inventory, on-peak, solar...: never the usage column
             score = self._quantity_header_score(text)
             if score > 0:
@@ -2921,9 +2924,10 @@ class StationaryCombustionExtractor:
         """Cell positions of the time-of-use parts, all in the dimension of the first (kWh and MWh, never kW)."""
 
         found: list[tuple[int, str]] = []
+        has_parts = any(_TIME_OF_USE.search(t) and not _TOTAL_WORD.search(t) for t in texts)
         for i, t in enumerate(texts):
-            if (_TIME_OF_USE.search(t) and not _TOTAL_WORD.search(t) and not _NOT_USAGE_STRONG.search(t)
-                    and self._quantity_header_score(t) > 0):
+            if (((_TIME_OF_USE.search(t) or (has_parts and _BARE_PEAK.search(t))) and not _TOTAL_WORD.search(t))
+                    and not _NOT_USAGE_STRONG.search(t) and self._quantity_header_score(t) > 0):
                 unit = self._canonical_unit(t) or self._find_unit(t)
                 if unit is not None:
                     found.append((i, unit))
@@ -3102,7 +3106,7 @@ class StationaryCombustionExtractor:
             qty_cells = [qty_cell] if qty_cell is not None else []
             if "tou_sum" in columns:
                 # only time-of-use columns: the sum of this row's parts. A blank or dash part is 0 when another part is a
-                # number; the table ends only when every part is blank. Parts in another unit of the same dimension are
+                # number (blank, dash, N/A, *, text); the table ends only when no part is a number. Parts in another unit of the same dimension are
                 # converted (exact) to the first part's unit.
                 tou = self._tou_columns(header_texts)
                 first_unit = self._canonical_unit(header_texts[tou[0]]) or self._find_unit(header_texts[tou[0]])
@@ -3114,7 +3118,9 @@ class StationaryCombustionExtractor:
                         continue
                     n = parse_number(cell.text)
                     unit = self._canonical_unit(header_texts[index]) or self._find_unit(header_texts[index])
-                    if n is None or unit is None or first_unit is None:
+                    if n is None:
+                        continue  # "N/A", "*", text: no figure printed, counts as 0 while another part is a number
+                    if unit is None or first_unit is None:
                         bad = True
                         break
                     amounts.append(fuel_units.convert_exact(n[0], unit, first_unit))
