@@ -693,7 +693,7 @@ class EvidenceTreeService:
                  decisions: dict[str, dict[str, Any]] | None = None,
                  name_of: Callable[[str], str] = lambda login: login,
                  line_decisions: list[dict[str, Any]] | None = None, loaded: Loaded | None = None,
-                 recalculation: dict[str, Any] | None = None) -> dict[str, Any] | None:
+                 recalculation: dict[str, Any] | None = None, exact_months: bool = False) -> dict[str, Any] | None:
         """The line's schedule, or None when the engagement has no such line. ``line_decisions``: the reviewer's
         decisions on the calculation lines, so its recalculation is the very one Results runs. ``loaded`` and
         ``recalculation``: the results of ``load`` and of that recalculation for these same inputs, when the caller
@@ -772,6 +772,11 @@ class EvidenceTreeService:
         for entry in rows:
             if entry["record_key"] in flags:
                 entry["quality"] = flags[entry["record_key"]]
+        export_unit: str | None = None
+        if exact_months:  # the workpaper's months: in the line's own unit, not whichever bill loaded first
+            own = next((ln for ln in recalculation["calculation_lines"] if str(ln.get("key")) == line.key), None)
+            total = ((own or {}).get("step1") or {}).get("total") or {}
+            export_unit = cl.main_unit(covered, str(total["unit"]) if total.get("unit") else None)
         values.sort(key=lambda v: (v["service_period_start"] or "9999", str(v["file_name"] or "")))
         rows.sort(key=lambda r: (r["date"]["start"] or "9999", str(r["file_name"] or ""), r["record_key"]))
         extracted = [d.extracted_at for d, _ in on_line if d.extracted_at]
@@ -792,7 +797,9 @@ class EvidenceTreeService:
             # why nothing is calculated when Methodology review chose a GWP set the data cannot calculate
             "calculation_blocked": recalculation.get("gwp_blocked") or recalculation.get("period_blocked"),
             "reporting_period": {"start": _iso(loaded.period[0]), "end": _iso(loaded.period[1])},
-            "coverage": cl.month_coverage(loaded.period, covered),
+            "coverage": cl.month_coverage(loaded.period, covered, exact=exact_months, unit=export_unit),
+            **({"coverage_totals": cl.coverage_totals(loaded.period, covered, unit=export_unit)}
+               if exact_months else {}),
             "identifiers": self._identifiers(line, on_line),
             "identifier_groups": self._identifier_groups(line, on_line, loaded.facilities, decisions or {},
                                                               loaded.company),
