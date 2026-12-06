@@ -474,6 +474,45 @@ def test_a_stationary_record_that_cannot_be_calculated_stays_on_its_line_and_nam
     assert shown == {("P-GAL", "gal"), ("P-LB", "lb")}
 
 
+def test_a_credit_in_an_unusable_unit_does_not_take_the_valid_records_with_it() -> None:
+    store = FakeStore()
+    store.add_document("P-GAL", "CT-S1-FUELQTY", [_gas(1000, "gal", fuel="propane")])
+    store.add_document("P-LB", "CT-S1-FUELQTY", [_gas(-50, "lb", fuel="propane", start="2024-01-01", end="2024-01-31")])
+    result = _service(store).recalculate(_engagement(), _own)
+    stationary = result["categories"]["stationary_combustion"]
+    assert stationary["lines"][0]["mass_t"]["CO2"] == pytest.approx(1000 * 5.72 / 1000, rel=1e-12)
+    assert stationary["total_co2e"] == pytest.approx(5.74081, rel=1e-12)  # unchanged by the lb credit
+    kinds = [i["kind"] for i in result["needs_input"]]
+    assert kinds.count("fuel_line") == 1 and "no_figure" not in kinds
+    assert not any("0 or less" in i["message"] for i in result["needs_input"])
+    # the credit is shown, not counted: no "counted because you accepted it" for it, no overlap "counted twice"
+    assert result["outside_period_items"] == []
+    assert "counted twice" not in json.dumps(result)
+
+
+def test_a_credit_in_an_unusable_mobile_unit_keeps_the_gallons() -> None:
+    store = FakeStore()
+    store.add_document("M-GAL", "CT-S1-MOBFUEL", [_mobile_unit("diesel", 1000, "gal")])
+    store.add_document("M-MMBTU", "CT-S1-MOBFUEL", [_mobile_unit("diesel", -5, "MMBtu")])
+    result = _service(store).recalculate(_engagement(), _own)
+    assert result["categories"]["mobile_combustion"]["lines"][0]["mass_t"]["CO2"] == pytest.approx(
+        1000 * 10.21 / 1000, rel=1e-12)
+    assert [i["kind"] for i in result["needs_input"] if i["kind"] in ("mobile", "no_figure")] == ["mobile"]
+
+
+def test_a_failing_mobile_unit_raises_no_vehicle_group_item_and_keeps_the_calculators_other_reasons() -> None:
+    store = FakeStore()
+    store.add_document("M-GAL", "CT-S1-MOBFUEL", [_mobile_unit("diesel", 1000, "gal")])
+    store.add_document("M-MMBTU", "CT-S1-MOBFUEL", [_mobile_unit("diesel", 138, "MMBtu")])
+    group = {"fuel": "Diesel Fuel", "vehicle_type": "Industrial/Commercial Equipment", "factor_fuel_type": "Diesel",
+             "on_road": False, "label": "forklifts"}  # a lone non-road group uses all the fuel
+    result = _service(store).recalculate(_engagement(recalculation={"vehicle_groups": [group]}), _own)
+    assert [i["kind"] for i in result["needs_input"]] == ["mobile"]
+    from backend.app.services.engagement_recalculation_service import _unusable_message
+    entry = {"documents": [{"record": "R1", "unit": "gal"}]}
+    assert "Eq 2" in _unusable_message("Diesel Fuel", entry, ValueError("Eq 2 for Diesel Fuel needs the Table 1 fuel."))
+
+
 # --- comparison tolerance ------------------------------------------------------------------
 def test_comparison_uses_the_engagement_materiality_threshold() -> None:
     store = FakeStore()

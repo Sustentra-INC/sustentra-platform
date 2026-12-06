@@ -334,7 +334,7 @@ class _Builder:
         # (fuel, base) -> everything the category counted of it, to tell a line that holds all of a fuel
         self.fuel_totals: dict[tuple[str, ...], float] = {}
         for c in ledger.contributions:
-            if c.family == "mobile":
+            if c.family == "mobile" and c.in_total:
                 self.fuel_totals[c.sub] = self.fuel_totals.get(c.sub, 0.0) + fuel_units.convert_exact(
                     c.counted, c.unit, c.sub[1])
 
@@ -825,6 +825,8 @@ class _Builder:
         for c in sorted(bucket.contribs, key=lambda c: (_iso(c.start) or "9999", c.record.file_name or "")):
             field_ = c.record.fields["activity_quantity"]
             try:
+                if not c.in_total:  # G1: it could not be calculated, so it is in no total
+                    raise fuel_units.UnitError("not in a total")
                 in_total = c.counted if c.unit == total_unit else fuel_units.convert_exact(c.counted, c.unit,
                                                                                            total_unit)
             except fuel_units.UnitError:  # another run of the line, in a unit of another kind
