@@ -694,3 +694,14 @@ def test_a_log_of_no_records_and_a_log_of_one_record_take_the_single_document_pa
     one_claude = FakeClaude([])
     _gap_run(one_claude, parser_output, items, [VEHICLE])
     assert "Record R1" not in "".join(c["content"] for c in one_claude.calls)  # the single-record prompt, not the records one
+
+def test_record_fill_never_shows_a_hidden_sheet() -> None:
+    parser_output, items = fuel_log(12)
+    reference = build_source_reference("SRC-h", "DOC-1", sheet_name="Hidden", cell_or_range="A2", text_snippet="9999",
+                                       parser_block_ids=["xlsx-h"], source_kind="excel_cell")
+    parser_output["source_references"].append(reference)
+    parser_output["text_blocks"].append(build_text_block("xlsx-h", "9999", source_reference_id="SRC-h"))
+    parser_output["hidden_sheets"] = ["Hidden"]
+    claude = FakeClaude([])
+    run(claude, parser_output, items)
+    assert claude.calls and all("9999" not in c["content"] for c in claude.calls)

@@ -62,7 +62,7 @@ logger = logging.getLogger(__name__)
 FEATURE = "methodology_prefill"
 # Bump when any prompt, schema or checking rule of the read changes: a stored read made under another
 # version is not reused (see ``read_fingerprint``).
-PREFILL_PROMPT_VERSION = "2"  # 2: whole documents, read in parts (MVP-237)
+PREFILL_PROMPT_VERSION = "3"  # 2: whole documents, read in parts (MVP-237); 3: hidden sheets are not read
 PART_CHARS = 150_000  # characters of document text in one part (about 50,000 tokens)
 MAX_OUTPUT_TOKENS = 8_000  # the parts together (each is asked for PART_MAX_OUTPUT_TOKENS)
 PART_MAX_OUTPUT_TOKENS = 4_000  # one part

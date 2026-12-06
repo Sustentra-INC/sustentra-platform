@@ -15,6 +15,7 @@ No route is new, no migration, no field changes. **Behaviour only: more Sustentr
 
 - **Before.** A reading was dropped when its quote was under 8 characters, so a row whose only cell is `1307.6`, or a `Jan | 412` row quoted as `412`, was never suggested.
 - **Now.** On a spreadsheet row, the quote's length is no longer part of the proof: the cell is. A short quote is kept when the value is a whole token of exactly one cell the quote covers, and the suggestion carries that cell (`sheet_name`, `cell_or_range`). Same for the multi-record fill. Off a sheet row (PDF, Word, a merged range such as `B2:D2`) the 8-character rule is unchanged.
+- **Proved on the cited row only.** A short quote is kept only when it is found on the very row the reading cites: never on another line it happens to appear in, never on a merged range or a non-cell line, and never in row 1 of a sheet (the column headers). A long quote is unchanged.
 - **Still dropped.** `1307` as a quote for `1307.6` (`value_not_in_quote`); `412` when two cells of the row hold it (`ambiguous_quote`); a quote that is empty, spaces or only ` | `. The printed-number rules (decimal commas, `number_not_as_printed`) are not bypassed.
 - **Re-reads.** `VERIFY_VERSION` is 2: saved AI read progress checked under the old rule is read again once.
 - **Before -> after.** Row `B7 = 1307.6`, quote `1307.6`: dropped -> suggested at B7 (`ai_suggested`, confidence at most 0.6). No total moves.
@@ -24,7 +25,7 @@ No route is new, no migration, no field changes. **Behaviour only: more Sustentr
 No route is new, no migration, no field changes. **Behaviour only: Sustentra's AI suggestions.** Every AI read (document type, facility, values, the multi-record fill and the methodology read) is now shown only the sheets a client could see. A sheet the workbook hides (the parser's `hidden_sheets`, `.xlsx` and `.xls`) is left out of what the AI reads, as the rule readers already leave it out.
 
 - **No accepted value moves.** AI suggestions are never accepted by themselves. A suggestion that quoted a hidden sheet is no longer made; the visible sheets are read as before.
-- **Re-reads.** Each saved AI read is keyed by a digest of the lines the AI is shown, so a workbook with a hidden sheet is read again once (its lines changed) and every other file keeps its saved read. No version bump was needed.
+- **Re-reads.** Routing, facility and values reads are keyed by a digest of the lines the AI is shown, so a workbook with a hidden sheet is read again once and every other file keeps its saved read. Saved methodology prefills are keyed by file hashes and a prompt version, so `PREFILL_PROMPT_VERSION` is now 3: every saved prefill is read again once.
 - **Before -> after.** Workbook with `Diesel | 100` visible and `Diesel | 9999` on a hidden sheet: the AI was shown both; now only 100. No total moves.
 
 ## Document-unit and sheet-note scope, tightened: unit lines below a table, another table between, hidden rows (4 Dec 2026)
