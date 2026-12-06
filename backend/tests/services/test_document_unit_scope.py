@@ -1033,3 +1033,11 @@ def test_a_plain_total_column_beside_parts_is_still_the_total() -> None:
     found = _elec([["Account", "Month", "On-peak kWh", "Off-peak kWh", "Total kWh"], ["A-1", "2025-01", 2000, 3000, 4990]])
     assert float(found[0]["normalized_value"]) == pytest.approx(4.99, rel=1e-12)
     assert "summed_time_of_use" not in found[0]["validation_flags"]
+
+
+@pytest.mark.parametrize("total, expected_mwh", [(5100, 5.1), (5000, 5)])
+def test_a_total_header_naming_the_parts_is_read_beside_them_unflagged(total: int, expected_mwh: float) -> None:
+    found = _elec([["Account", "Month", "Billed kWh (on-peak + off-peak)", "On-peak kWh", "Off-peak kWh"],
+                   ["A-1", "2025-01", total, 2000, 3000]])
+    assert len(found) == 1 and float(found[0]["normalized_value"]) == pytest.approx(expected_mwh, rel=1e-12)
+    assert "summed_time_of_use" not in found[0]["validation_flags"]

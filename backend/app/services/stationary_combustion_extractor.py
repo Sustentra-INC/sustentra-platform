@@ -2812,7 +2812,7 @@ class StationaryCombustionExtractor:
         # "Peak kWh | Off-peak kWh": a bare Peak is a time-of-use part when the row has another part
         drop_peak = self.SUMS_TIME_OF_USE and any(_TIME_OF_USE.search(t) and not _TOTAL_WORD.search(t) for t in texts)
         for index, text in enumerate(texts):
-            if self._not_usage(text) or (drop_peak and _BARE_PEAK.search(text)):
+            if self._not_usage(text) or (drop_peak and _BARE_PEAK.search(text) and not _TOTAL_WORD.search(text)):
                 continue  # variance, year to date, prior year, inventory, on-peak, solar...: never the usage column
             score = self._quantity_header_score(text)
             if score > 0:
