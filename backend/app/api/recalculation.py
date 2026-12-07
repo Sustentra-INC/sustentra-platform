@@ -241,6 +241,20 @@ async def _notes_for_export(db: AsyncSession, engagement: dict) -> list[dict] | 
         return None
 
 
+async def _signoffs_for_export(db: AsyncSession, engagement: dict) -> list[dict] | None:
+    """The Sign-offs sheet's states (as the screens read them). If they cannot be read the workpaper is still sent,
+    and its Sign-offs sheet says so (None)."""
+
+    from backend.app.services import signoff_service
+
+    try:
+        async with db.begin_nested():
+            return await signoff_service.current_states(db, engagement)
+    except Exception:
+        logger.exception("workpaper Sign-offs sheet left out: sign-offs not read (engagement %s)", engagement["id"])
+        return None
+
+
 @router.get("/engagements/{engagement_id}/export")
 async def export_workpaper(
     engagement_id: str,
@@ -275,13 +289,15 @@ async def export_workpaper(
     request_id = getattr(request.state, "request_id", None)
     monthly = await _monthly_for_export(db, engagement, user, recalculation)
     notes = await _notes_for_export(db, engagement)
+    signoffs = await _signoffs_for_export(db, engagement)
     try:
         kept = await workpaper_copy_service.keep_for_download(
             copy_store(db),
             build=lambda: workpaper_export_service.build_workbook_with_fingerprint(
                 engagement=engagement, recalculation=recalculation, register=register, items=items,
                 exported_by=user.email, monthly=monthly,
-                monthly_unavailable=monthly is None, comments=notes, comments_unavailable=notes is None),
+                monthly_unavailable=monthly is None, comments=notes, comments_unavailable=notes is None,
+                signoffs=signoffs, signoffs_unavailable=signoffs is None),
             org_id=str(engagement["org_id"]), engagement_id=str(engagement["id"]),
             file_name=_file_name(engagement, datetime.now(UTC)), app_version=settings.git_sha,
             user_id=user.id, email=user.email, request_id=request_id, max_bytes=settings.workpaper_copy_max_bytes,

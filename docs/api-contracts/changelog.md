@@ -1,5 +1,14 @@
 # Changelog
 
+## E5 (R98b): a Sign-offs sheet in the Excel workpaper (7 Dec 2026)
+
+Stacked on B-10 (#520, same export file). No route is new, no migration. **No number changes**: every cell of every other sheet is identical with and without the new sheet (a test builds both and compares each cell, number format and link).
+
+- `GET /engagements/{id}/export` gains a sheet **Sign-offs** (after Notes, before Left out): the latest sign-off on each page, verification block and calculation line. Columns: Where (a line links to its Sources row), Kind, Signed by, Initials, Signed at, State (`Current` or `Changed since signing`), What changed since (the stale reason, e.g. "values, documents"), What it covered. A cancelled sign-off is not listed. Names and notes from people are written as text.
+- The state is the one the sign-off screens show (`signoff_service.current_states`), so the workpaper and the screens agree. If the sign-offs cannot be read the sheet carries a sentence saying so and the export still succeeds.
+- The content fingerprint covers the sheet, so a new sign-off, a cancel, or a change that makes a sign-off stale makes the next export a new saved copy.
+- Debo: nothing to wire (a sheet in the download).
+
 ## B-10: a Notes sheet in the Excel workpaper (6 Dec 2026)
 
 No route is new, no migration. **No number changes**: every cell of every existing sheet is identical with and without the new sheet (a test builds both and compares each cell, number format and link).
