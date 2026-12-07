@@ -264,7 +264,7 @@ def test_a_halted_re_read_keeps_the_earlier_values_and_says_so(act_as, wired: Fa
                    if r["document_id"] == "G1")
     assert row["halted"] is True and row["values"] > 0 and row["values_from_earlier_read"] is True
     assert row["halt_reason"] == ("The latest read stopped: We couldn't tell what kind of document this is. "
-                                  "Choose its type in Evidence. The values shown are from an earlier read.")
+                                  "Choose its type in Supporting documents. The values shown are from an earlier read.")
     assert "CT-S1" not in row["halt_reason"]
 
 
