@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import io
 import re
+import sys
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -306,3 +307,113 @@ def test_the_sanitizer_alone_on_tricky_markup() -> None:
                           "<img src=\"data:image/png;base64,iVBORw0KGgo=\"><img src=\"data:text/html;base64,AAAA\">")
     assert "<script" not in out and 'href="HTTP://ok.example"' in out and "data:text/html" not in out
     assert out.count("data:image/png") == 1
+
+
+# --- hostile Word packages: unpacked size, DOCTYPE in any form, nesting --------------------------------
+W_NS = ('xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
+        'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"')
+_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+_RELS_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
+
+
+def hostile_docx(*, styles: Any = None, footnotes: Any = None, styles_name: str = "word/styles.xml") -> bytes:
+    """A small, valid-looking package whose styles or footnotes part is built by the test (bytes, or an iterator of
+    byte chunks that are deflated as they come, so the test itself stays small)."""
+
+    def put(archive: zipfile.ZipFile, name: str, data: Any) -> None:
+        if isinstance(data, bytes):
+            archive.writestr(name, data)
+            return
+        with archive.open(name, "w", force_zip64=True) as stream:
+            for chunk in data:
+                stream.write(chunk)
+
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
+        archive.writestr("[Content_Types].xml", "<Types xmlns='http://schemas.openxmlformats.org/package/2006/content-types'/>")
+        archive.writestr("_rels/.rels", f'<Relationships xmlns="{_RELS_NS}"><Relationship Id="r1" Type="{_REL}/officeDocument" Target="word/document.xml"/></Relationships>')
+        archive.writestr("word/_rels/document.xml.rels", f'<Relationships xmlns="{_RELS_NS}">'
+                         f'<Relationship Id="s" Type="{_REL}/styles" Target="{styles_name.removeprefix("word/")}"/>'
+                         f'<Relationship Id="f" Type="{_REL}/footnotes" Target="footnotes.xml"/></Relationships>')
+        archive.writestr("word/document.xml", f"<w:document {W_NS}><w:body><w:p><w:r><w:t>Bill</w:t></w:r></w:p></w:body></w:document>")
+        put(archive, styles_name, styles if styles is not None else f"<w:styles {W_NS}/>".encode())
+        put(archive, "word/footnotes.xml", footnotes if footnotes is not None else f"<w:footnotes {W_NS}/>".encode())
+    return out.getvalue()
+
+
+def _repeat(head: bytes, unit: bytes, tail: bytes, total: int) -> Any:
+    yield head
+    block = unit * 4096
+    for _ in range(total // len(block) + 1):
+        yield block
+    yield tail
+
+
+def _bounded(env: dict, name: str, data: bytes) -> None:  # noqa: F811
+    import resource
+    import time
+
+    document = env["stored"](name, data, DOCX)
+    before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    started = time.monotonic()
+    response = rendered(env, document)
+    seconds = time.monotonic() - started
+    unit = 1024 * 1024 if sys.platform == "darwin" else 1024  # ru_maxrss: bytes on macOS, KB on Linux
+    grown = (resource.getrusage(resource.RUSAGE_SELF).ru_maxrss - before) / unit
+    assert response.status_code == 422, (name, response.status_code, response.text[:200])
+    assert seconds < 5, (name, seconds)
+    assert grown < 150, (name, grown)  # MB of peak growth
+
+
+def test_a_styles_or_footnotes_bomb_is_refused_fast_and_flat(env: dict) -> None:  # noqa: F811
+    head = f"<w:styles {W_NS}>".encode()
+    styles = _repeat(head, b'<w:style w:styleId="a"/>' * 4, b"</w:styles>", 120 * 1024 * 1024)
+    data = hostile_docx(styles=styles)
+    assert len(data) < 1_500_000  # a small file
+    _bounded(env, "styles-bomb.docx", data)
+    notes = _repeat(f"<w:footnotes {W_NS}><w:footnote w:id='1'><w:p><w:r><w:t>".encode(), b"x" * 64,
+                    b"</w:t></w:r></w:p></w:footnote></w:footnotes>", 120 * 1024 * 1024)
+    _bounded(env, "footnotes-bomb.docx", hostile_docx(footnotes=notes))
+    # a part named without .xml but named by a relationship is checked just the same
+    _bounded(env, "renamed-bomb.docx", hostile_docx(styles=_repeat(head, b'<w:style w:styleId="a"/>' * 4, b"</w:styles>",
+                                                                  120 * 1024 * 1024), styles_name="word/s.dat"))
+
+
+def test_a_doctype_is_refused_however_it_is_hidden(env: dict) -> None:  # noqa: F811
+    entity = b'<!DOCTYPE w:styles [<!ENTITY a "aaaa">]>'
+    root = f"<w:styles {W_NS}>&a;</w:styles>".encode()
+    cases = {
+        "padded.docx": hostile_docx(styles=b"<?xml version='1.0'?><!--" + b"x" * 9000 + b"-->" + entity + root),
+        "utf16.docx": hostile_docx(styles=(b"<?xml version='1.0' encoding='UTF-16'?>" + entity + root).decode().encode("utf-16")),
+        "plain-doctype.docx": hostile_docx(styles=entity + root),
+        "renamed.docx": hostile_docx(styles=entity + root, styles_name="word/s.dat"),
+        "footnotes.docx": hostile_docx(footnotes=b"<!--" + b"y" * 20000 + b"-->" + entity.replace(b"styles", b"footnotes") + root),
+    }
+    for name, data in cases.items():
+        document = env["stored"](name, data, DOCX)
+        response = rendered(env, document)
+        assert response.status_code == 422, (name, response.status_code)
+        assert isinstance(response.json()["detail"], str), name  # refused: unsafe, or too much to hold unread
+
+
+def test_a_normal_package_still_renders_after_the_stream_check(env: dict) -> None:  # noqa: F811
+    document = env["stored"]("small.docx", hostile_docx(), DOCX)
+    response = rendered(env, document)
+    assert response.status_code == 200 and "Bill" in response.json()["html"]
+
+
+def test_deeply_nested_html_is_refused_in_milliseconds(env: dict) -> None:  # noqa: F811
+    import time
+
+    html = b"<div>" * 100_000 + b"deep" + b"</div>" * 100_000
+    document = env["upload"]("deep.eml", eml_html(html), "message/rfc822")
+    started = time.monotonic()
+    response = rendered(env, document)
+    assert response.status_code == 422 and "too large" in response.json()["detail"]
+    assert time.monotonic() - started < 3
+    from backend.app.services.document_render_service import _check_depth
+
+    started = time.monotonic()
+    with pytest.raises(render.RenderTooLarge):
+        _check_depth("<div>" * 100_000)
+    assert time.monotonic() - started < 0.5

@@ -179,7 +179,7 @@ A **Word (`.docx`) or email (`.eml`)** file in its original layout (headings, li
                 { "line": 3, "block": 1, "start": 0, "end": 15 } ] }
 ```
 
-- `html` is a fragment: insert it with `innerHTML` (it is already sanitized: no scripts, styles, forms, frames, remote images or fetches; links are `http`, `https` or `mailto` only and carry `rel="noopener noreferrer"`; an image is shown only when the file itself carries it, as a `data:` PNG, JPEG or GIF of at most 1 MB). The page's own CSS styles it; fonts, colours and sizes from the file are not kept. Open links in a new tab.
+- `html` is a fragment. **Do not insert it with plain `innerHTML`: show it in a sandboxed iframe (`<iframe sandbox srcdoc="…">` with no `allow-scripts`, and open links in a new tab) or under a strict CSP (`script-src 'none'`).** The server sanitizes it as defence in depth ( no scripts, styles, forms, frames, remote images or fetches; links are `http`, `https` or `mailto` only and carry `rel="noopener noreferrer"`; an image is shown only when the file itself carries it, as a `data:` PNG, JPEG or GIF of at most 1 MB). The page's own CSS styles it; fonts, colours and sizes from the file are not kept. Open links in a new tab.
 - `format`: `docx` or `eml`. For an email: its headers, then the message (the sender's HTML when it had one, else its text line by line), then the names of its attachments, then each forwarded message the same way.
 - **Line map.** `lines` is the number of lines in `GET /documents/{id}/content` (`lines[n-1]`; a value's line reference or `parser_block_ids` position `n` is the same `n`). Every element that holds a line of text carries `data-b="<k>"` (0-based, document order). `line_map` has one entry per line: `{line, block, start, end}` means line `n` sits in the element `[data-b="k"]`, at characters `start` to `end` of that element's `textContent` (UTF-16 units, as `String.length` counts). A table row is one line (its cells joined) and one block, covering the whole row. Several lines in one element (a paragraph with line breaks) share a `block` with consecutive ranges. A line with no place has `"block": null` and `reason`: `header_or_footer` (a Word header or footer: in the lines view, not in the layout) or `not_found` (a converter reshaped the text; show it in the lines view). Whitespace is ignored when matching, so a range may include spaces the line did not have.
 - `truncated`: the lines list of `/content` was cut (same as there); the HTML is never cut.
@@ -552,7 +552,7 @@ Delete a line the reviewers added. Documents on it move to Unassigned supporting
 **PATCH /api/v1/engagements/{engagement_id}/evidence-fuels/{category}/{level2}**
 
 Rename a fuel (Level 2). Its id never changes. Body: `{ "name": "Natural gas (boilers)" }`. Response `200`: `{ "level2": { "category": "stationary", "level2": "natural-gas", "label": "Natural gas (boilers)" }, "evidenceLevel2Names": { "stationary:natural-gas": { "label": "…", "renamed_by": "<user id>", "renamed_at": "…" } } }`.
-Errors: `404 This fuel was already deleted. Reload Evidence to see the current fuels.`, `422` sentences (empty, too long, control characters; `An engagement can have at most N renamed fuels.`), `409 {"detail": {"code": "level2_name_taken", "message": "…"}}` and `{"code": "name_reserved", …}` (object details). Audit `evidence_level2_renamed`. Same name: no-op `200`.
+Errors: `404 This fuel was already deleted. Reload Supporting documents to see the current fuels.`, `422` sentences (empty, too long, control characters; `An engagement can have at most N renamed fuels.`), `409 {"detail": {"code": "level2_name_taken", "message": "…"}}` and `{"code": "name_reserved", …}` (object details). Audit `evidence_level2_renamed`. Same name: no-op `200`.
 
 **DELETE /api/v1/engagements/{engagement_id}/evidence-fuels/{category}/{level2}**
 
@@ -564,7 +564,7 @@ Move a document. Body (unknown fields rejected): `{ "from": "<placement_from of 
 `to` is a line key, `block:summary`, `block:unassigned`, `supporting:unassigned`, or `<category>:general`. `from` may be `"*"` only as the server uses it internally; send the row's `placement_from`.
 `reread`: `"reread"` or `"move_only"`. A document moved onto a line of another document type is read again as that type; if it sits in other places too, you must say which (`409` without it).
 Response `200`: `{ "document_id": "…", "payload": { … }, "reread": null | { "canonical_type_id": "CT-…", "type_name": "Mobile fuel consumption record" } }`. When `reread` is set, call `POST /api/v1/documents/{document_id}/processing-runs` with `canonical_type_id_override` set to it, then report the outcome with `reread-state`.
-Errors: `404 That document isn't on the Evidence page for this engagement.`, `409 This document was already moved from there. Reload Evidence to see where it is now.` (another tab moved it first; nothing saved), `409` sentence asking to choose re-read or move-only, `409` sentence about too many saved moves, `422 That line no longer exists. Reload Evidence and pick another place.`, `422 The document is already there.`. Audit `evidence_document_moved`. A repeat gets `409` (stale `from`): reload.
+Errors: `404 That document isn't in Supporting documents for this engagement.`, `409 This document was already moved from there. Reload Supporting documents to see where it is now.` (another tab moved it first; nothing saved), `409` sentence asking to choose re-read or move-only, `409` sentence about too many saved moves, `422 That line no longer exists. Reload Supporting documents and pick another place.`, `422 The document is already there.`. Audit `evidence_document_moved`. A repeat gets `409` (stale `from`): reload.
 
 **POST /api/v1/engagements/{engagement_id}/documents/{document_id}/reread-state**
 
@@ -573,7 +573,7 @@ Record what became of the read a move asked for. Body: `{ "state": "pending" | "
 **POST /api/v1/engagements/{engagement_id}/documents/{document_id}/facility**
 
 Place a bill on a Setup facility (wins over every rule). Body: `{ "facility_id": "fac-kc01", "expected_facility_id": null }`. `expected_facility_id`: the facility the page believes is saved now (`null` = none); if it differs, nothing is written. Response `200`: `{ "document_id": "…", "payload": { … } }`.
-Errors: `404` (document not on the page), `422 That kind of document is not placed on a facility.`, `422 That facility is not in Setup. Reload Evidence and pick another.`, `409 Another reviewer already chose a facility for this document. Reload Evidence to see it.`, `409 This document was moved by hand. Move it back to Unassigned first, or place it from the Evidence tree.`. Audit `evidence_document_facility_set` (`suggested: true` when it was Sustentra's AI's suggestion). Same facility again: no-op `200`.
+Errors: `404` (document not on the page), `422 That kind of document is not placed on a facility.`, `422 That facility is not in Setup. Reload Supporting documents and pick another.`, `409 Another reviewer already chose a facility for this document. Reload Supporting documents to see it.`, `409 This document was moved by hand. Move it back to Unassigned first, or place it from Supporting documents.`. Audit `evidence_document_facility_set` (`suggested: true` when it was Sustentra's AI's suggestion). Same facility again: no-op `200`.
 
 **POST /api/v1/engagements/{engagement_id}/evidence-folders** (201)
 
@@ -581,7 +581,7 @@ Add a Block 1 folder (one level). Body: `{ "name": "Prior year" }`. Response `20
 
 **PATCH /api/v1/engagements/{engagement_id}/evidence-folders/{folder_id}**
 
-Rename. Body `{ "name": "…" }`. Response `200`: `{ "folder": {…}, "evidenceFolders": [ … ] }`. Errors: `404 This folder was already deleted. Reload Evidence to see the current folders.`, `422`, `409` (name taken). Audit `evidence_folder_renamed`.
+Rename. Body `{ "name": "…" }`. Response `200`: `{ "folder": {…}, "evidenceFolders": [ … ] }`. Errors: `404 This folder was already deleted. Reload Supporting documents to see the current folders.`, `422`, `409` (name taken). Audit `evidence_folder_renamed`.
 
 **DELETE /api/v1/engagements/{engagement_id}/evidence-folders/{folder_id}**
 

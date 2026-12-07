@@ -35,6 +35,7 @@ import nh3
 
 from backend.app.adapters.parsers.docx_parser import DocxError, docx_parts
 from backend.app.adapters.parsers.email_parser import read_email_file
+from backend.app.adapters.parsers.zip_budget import ArchiveMalformed, ArchiveTooLarge, ArchiveUnsafe, scan_part
 from backend.app.adapters.parsers.email_reader import EmailError, EmailPackage
 from backend.app.services.parser_service import ParserService
 from backend.app.services.document_content_service import (
@@ -49,10 +50,13 @@ MAX_NODES = 400_000
 MAX_DEPTH = 200
 MAX_IMAGE_BYTES = 1_000_000  # one inline image
 MAX_IMAGES_TOTAL = 8_000_000  # all inline images of one file
-MAX_XML_PARTS = 2_000  # XML parts of a Word package looked at for a DOCTYPE
+MAX_XML_PARTS = 2_000  # entries of a Word package
+MAX_XML_BYTES = 20 * 1024 * 1024  # all XML of one Word package, unpacked
+MAX_XML_ELEMENTS = 1_000_000  # per part
 MATCH_WINDOW = 200  # blocks looked at for a line, from where the last line was found
 CACHE_ENTRIES = 16
 
+_TAG = re.compile(r"<(/?)([a-zA-Z][a-zA-Z0-9:-]*)[^<>]*>")  # linear: only a rough depth count
 _IMAGE_TYPES = ("image/png", "image/jpeg", "image/gif")
 _DATA_IMAGE = re.compile(r"^data:image/(?:png|jpeg|gif);base64,[A-Za-z0-9+/]+={0,2}$")
 _BLOCK_TAGS = frozenset({"p", "h1", "h2", "h3", "h4", "h5", "h6", "li", "tr", "td", "th", "div", "blockquote", "dt",
@@ -278,23 +282,94 @@ def _annotate(clean_html: str) -> tuple[str, list[str]]:
 
 
 # --- Word ------------------------------------------------------------------------------------------
-def _check_xml_parts(path: Path) -> None:
-    """mammoth reads every XML part of the package (styles, numbering, notes...), not only the ones the text reader
-    opens: refuse a DOCTYPE or an entity in any of them, and a package with too many parts. Only the first bytes of
-    a part are read."""
+class _Counted:
+    """A part's bytes as they are inflated, counted against the package's XML budget, so a header that
+    understates a part's size cannot get past it."""
 
+    def __init__(self, stream: Any, used: list[int]) -> None:
+        self.stream, self.used = stream, used
+
+    def read(self, size: int = -1) -> bytes:
+        data: bytes = self.stream.read(size)
+        self.used[0] += len(data)
+        if self.used[0] > MAX_XML_BYTES:
+            raise ArchiveTooLarge("The Word document's XML is too large to show in its original layout.")
+        return data
+
+
+_XML_PART_TYPES = ("/officedocument", "/styles", "/numbering", "/footnotes", "/endnotes", "/comments")
+
+
+def _referenced_parts(archive: zipfile.ZipFile, used: list[int]) -> set[str]:
+    """Parts that a relationship names as one mammoth reads as XML (the document, styles, numbering, notes), whatever
+    their file name: a name without ``.xml`` does not hide a part from the check."""
+
+    import posixpath
+    from xml.etree import ElementTree
+
+    found: set[str] = set()
+    for info in archive.infolist():
+        if not info.filename.lower().endswith(".rels"):
+            continue
+        with archive.open(info) as stream:
+            scan_part(_Counted(stream, used), max_elements=MAX_XML_ELEMENTS, strict=True)
+        with archive.open(info) as stream:
+            root = ElementTree.fromstring(stream.read(MAX_XML_BYTES))
+        base = posixpath.dirname(posixpath.dirname(info.filename))
+        for rel in root:
+            kind = str(rel.get("Type", "")).lower()
+            target = str(rel.get("Target", ""))
+            if rel.get("TargetMode") != "External" and kind.endswith(_XML_PART_TYPES) and target:
+                found.add(posixpath.normpath(target.lstrip("/") if target.startswith("/")
+                                             else posixpath.join(base, target)))
+    return found
+
+
+def _check_xml_parts(path: Path) -> None:
+    """mammoth opens every XML part of the package (styles, numbering, notes...), not only the ones the text reader
+    does. Before it runs, every such part (by name ``.xml`` / ``.rels``, or named by a relationship) is streamed through
+    the same expat check the readers use (``scan_part`` strict: well-formed, element budget, no DOCTYPE in any
+    encoding or position, no token that expat would buffer whole), and the XML of the whole package is capped at
+    ``MAX_XML_BYTES`` unpacked, counted as it inflates."""
+
+    used = [0]
     try:
         with zipfile.ZipFile(path) as archive:
-            parts = [i for i in archive.infolist() if i.filename.lower().endswith((".xml", ".rels"))]
-            if len(parts) > MAX_XML_PARTS:
+            infos = archive.infolist()
+            if len(infos) > MAX_XML_PARTS:
                 raise UnreadableContent("The Word document has too many parts to show in its original layout.")
-            for info in parts:
-                with archive.open(info) as stream:
-                    head = stream.read(8192).upper()
-                if b"<!DOCTYPE" in head or b"<!ENTITY" in head:
-                    raise UnreadableContent("The Word document contains content that can't be shown safely.")
+            named = _referenced_parts(archive, used)
+            for info in infos:
+                lowered = info.filename.lower()
+                if (lowered.endswith((".xml", ".rels")) or info.filename in named) and not info.is_dir():
+                    if lowered.endswith(".rels"):
+                        continue  # scanned above
+                    with archive.open(info) as stream:
+                        scan_part(_Counted(stream, used), max_elements=MAX_XML_ELEMENTS, strict=True)
     except zipfile.BadZipFile as exc:
         raise UnreadableContent("The file is not a valid .docx (it could not be opened).") from exc
+    except ArchiveTooLarge as exc:
+        raise UnreadableContent("This Word document is too large to show in its original layout.") from exc
+    except (ArchiveUnsafe, ArchiveMalformed) as exc:
+        raise UnreadableContent("The Word document contains content that can't be shown safely.") from exc
+    except Exception as exc:  # noqa: BLE001 - a damaged relationship file or part
+        raise UnreadableContent("The Word document could not be shown in its original layout.") from exc
+
+
+def _check_depth(html: str) -> None:
+    """Refuse markup nested deeper than ``MAX_DEPTH`` before any parser walks it (a cheap pass over the tags)."""
+
+    if len(html) > MAX_HTML_CHARS * 4:
+        raise RenderTooLarge("This document is too large to show in its original layout. Use the lines view.")
+    depth = 0
+    for match in _TAG.finditer(html):
+        closing, name, selfclosing = match.group(1), match.group(2).lower(), match.group(0).endswith("/>")
+        if closing:
+            depth = max(0, depth - 1)
+        elif not selfclosing and name not in _VOID:
+            depth += 1
+            if depth > MAX_DEPTH:
+                raise RenderTooLarge("This document is too large to show in its original layout. Use the lines view.")
 
 
 def _convert_image(image: Any) -> dict[str, str]:
@@ -424,6 +499,7 @@ def _render(path: Path, mime_type: str | None) -> dict[str, Any]:
             raise UnreadableContent(exc.message) from exc
         _email_images(package, images, [0])
         raw = _email_html(package)
+    _check_depth(raw)
     marked, texts = _annotate(sanitize(raw, images))
     return {"kind": "html", "format": "docx" if kind == "docx" else "eml", "html": marked, "blocks": len(texts),
             "lines": len(lines), "truncated": bool(content.get("truncated")),

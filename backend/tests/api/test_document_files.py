@@ -268,7 +268,7 @@ def test_a_failed_run_without_a_halt_is_still_a_server_error() -> None:
     assert (halted.status_code, halted.detail) == (422, "File could not be read.")
     raw = "Unsupported document type: the closest match was CT-S1-ONSGEN with confidence 0.41, below the 0.55 needed."
     unsupported = failed_run_error({"status": "failed", "halt_reason": {"code": "unsupported_document", "message": raw}})
-    assert unsupported.detail == "We couldn't tell what kind of document this is. Choose its type in Evidence."
+    assert unsupported.detail == "We couldn't tell what kind of document this is. Choose its type in Supporting documents."
     # A code nobody mapped never falls back to the raw sentence.
     unknown = failed_run_error({"status": "failed", "halt_reason": {"code": "new_halt", "message": raw}})
     assert (unknown.status_code, "CT-S1" in str(unknown.detail)) == (422, False)
