@@ -479,3 +479,177 @@ def test_an_added_value_survives_a_re_read_of_the_same_type_and_stops_applying_a
     assert added["review_decision_id"] not in {d["review_decision_id"] for d in reviews_for_latest_type(other, saved)}
     listed = client.get(f"/v1/documents/{DOCUMENT}/reviews").json()
     assert added["review_decision_id"] in {d["review_decision_id"] for d in listed}  # still listed
+
+
+# === phase 2: a figure the read missed entirely (a new record) ======================================================
+def _month(number: int, quantity: float | None, start: str, end: str) -> list[dict]:
+    items = gas_bill_items(quantity, record_index=number, plant="Kansas City Plant")
+    for one in items:
+        if one["field_name"] == "service_period_start":
+            one["normalized_value"] = start
+        if one["field_name"] == "service_period_end":
+            one["normalized_value"] = end
+    return items
+
+
+def _statement(env: Env) -> None:
+    """A two-month statement the read got right: January 100 and February 120 MMBtu, both accepted."""
+
+    items = [*_month(1, 100, "2025-01-01", "2025-01-31"), *_month(2, 120, "2025-02-01", "2025-02-28")]
+    env.store.results[DOCUMENT] = [extraction_result(items, str(ORG_A))]
+    env.service._repository._store.clear()  # type: ignore[attr-defined]
+    env.accept(items, skip=())
+    env.items = items  # type: ignore[attr-defined]
+
+
+MISSED = [("fuel_type", "natural_gas", None), ("activity_quantity", "80", "MMBtu"), ("activity_unit", "MMBtu", None),
+          ("service_period_start", "2025-03-01", None), ("service_period_end", "2025-03-31", None),
+          ("facility_name", "Kansas City Plant", None)]
+
+
+def _add_record(client: TestClient, record: list[tuple[str, str, str | None]], index: Any = "new",
+                location: Any = None) -> list[dict]:
+    """Add every field of a record the read missed: the first with ``"new"``, the rest on the index it answers."""
+
+    saved: list[dict] = []
+    for name, value, unit in record:
+        answer = add(client, field_name=name, value=value, unit=unit, record_index=index, location=location)
+        assert answer.status_code == 201, (name, answer.text)
+        saved.append(answer.json())
+        index = answer.json()["record_index"]
+    return saved
+
+
+def _co2(env: Env, *, others: bool = False) -> float:
+    result = _service(env.store).recalculate(_engagement(), lambda record: True)
+    return sum(line["mass_t"]["CO2"] for line in result["categories"]["stationary_combustion"]["lines"])
+
+
+def test_a_month_the_read_missed_is_a_new_record_that_counts_once_saved(env: Env, client: TestClient) -> None:
+    """Hand-worked. January 100 + February 120 MMBtu = 220 x 53.06 / 1000 = 11.6732 t CO2. March (80 MMBtu), which the read
+    missed, is added by hand: 300 x 53.06 / 1000 = 15.918 t, the difference being 80 x 53.06 / 1000 = 4.2448 t."""
+
+    _statement(env)
+    assert _co2(env) == pytest.approx(220 * KG_PER_MMBTU / 1000, rel=1e-12)
+    saved = _add_record(client, MISSED, location=PAGE)
+    assert {d["record_index"] for d in saved} == {3}  # one more than the highest index of the read
+    assert all(d["added_by_reviewer"] is True and d["reviewer_entered"] is True and d["decision"] == "edited" for d in saved)
+    assert all("::added-" in d["candidate_id"] and d["candidate_snapshot"]["validation_flags"] == ["added_by_reviewer"]
+               for d in saved)
+    assert len({d["candidate_id"] for d in saved}) == 6
+    assert saved[1]["reviewed_location"]["page_number"] == 1 and saved[1]["candidate_snapshot"]["raw_value"] is None
+    assert saved[1]["candidate_snapshot"]["source_reference"]["bounding_box"] == REGION  # the place is the source
+    assert _co2(env) == pytest.approx(300 * KG_PER_MMBTU / 1000, rel=1e-12)
+    assert _co2(env) - 220 * KG_PER_MMBTU / 1000 == pytest.approx(80 * KG_PER_MMBTU / 1000, rel=1e-9)
+    assert [e["metadata"]["phase"] for e in env.events] == [2] * 6
+    assert env.events[1]["metadata"]["record_index"] == 3 and "80" not in json.dumps(env.events[1]["metadata"])
+    # the Evidence tree counts the new record's six values as accepted: 12 read + 6 added
+    assert _accepted_on_the_line(env) == 18
+    # a later add on the same field of that record is a later decision on its candidate, not a second value
+    again = add(client, field_name="activity_quantity", value="90", unit="MMBtu", record_index=3, location=None).json()
+    assert again["candidate_id"] == saved[1]["candidate_id"]
+    assert _co2(env) == pytest.approx(310 * KG_PER_MMBTU / 1000, rel=1e-12)
+
+
+def test_accepting_an_added_value_uses_the_server_candidate_and_changes_nothing(env: Env, client: TestClient) -> None:
+    _statement(env)
+    saved = _add_record(client, MISSED)
+    quantity = saved[1]
+    forged = {**quantity["candidate_snapshot"], "normalized_value": 999999, "unit": "gal"}  # the client's own version
+    accepted = client.put(f"/v1/evidence/{EVIDENCE}/fields/activity_quantity/review",
+                          json={"candidate": forged, "decision": "accepted"})
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["reviewed_value"] == 80.0 and accepted.json()["reviewed_unit"] == "MMBtu"  # the stored snapshot
+    assert accepted.json()["candidate_snapshot"] == quantity["candidate_snapshot"]
+    assert _co2(env) == pytest.approx(300 * KG_PER_MMBTU / 1000, rel=1e-12)
+    unknown = {**quantity["candidate_snapshot"], "candidate_id": quantity["candidate_id"].replace("added-", "added-0")}
+    assert client.put(f"/v1/evidence/{EVIDENCE}/fields/activity_quantity/review",
+                      json={"candidate": unknown, "decision": "accepted"}).status_code == 404
+    # rejecting it takes it out of the numbers
+    client.put(f"/v1/evidence/{EVIDENCE}/fields/activity_quantity/review", json={
+        "candidate": quantity["candidate_snapshot"], "decision": "rejected", "reviewer_note": "misread"})
+    assert _co2(env) == pytest.approx(220 * KG_PER_MMBTU / 1000, rel=1e-12)
+
+
+def test_removing_the_added_record_puts_every_number_back(env: Env, client: TestClient) -> None:
+    _statement(env)
+    saved = _add_record(client, MISSED)
+    assert _co2(env) == pytest.approx(300 * KG_PER_MMBTU / 1000, rel=1e-12)
+    for decision in saved:
+        assert client.delete(f"{URL}/{decision['review_decision_id']}").status_code == 200
+    assert _co2(env) == pytest.approx(220 * KG_PER_MMBTU / 1000, rel=1e-12)  # to the digit
+    assert _accepted_on_the_line(env) == 12
+    records = group_reviewed_records(env.document, "CT-S1-FUELQTY", env.store.results[DOCUMENT][-1]["items"], env.saved())
+    assert sorted(r.record_index for r in records) == [1, 2]  # no record 3 any more
+    assert len(env.saved()) == 12 + 12  # the read's 12 accepts, the six adds and their six removals: nothing was deleted
+    assert env.events[-1]["event_type"] == "review_value_removed"
+
+
+def _quality(env: Env) -> list[dict]:
+    """The duplicate (Q-003) and overlap (Q-004) findings; a statement with months missing also has Q-001 findings."""
+
+    result = _service(env.store).recalculate(_engagement(), lambda record: True)
+    return [f for f in result["quality_checks"] if f["check"] in ("Q-003", "Q-004")]
+
+
+def test_a_hand_added_record_that_repeats_a_read_record_is_flagged_not_hidden(env: Env, client: TestClient) -> None:
+    """February (120 MMBtu) is added again by hand. It counts, as any record the checks only flag does: 340 x 53.06 / 1000 =
+    18.0404 t, and Q-004 says the same days are in the document twice (``overlapping_period``). Removed: 11.6732 t."""
+
+    _statement(env)
+    assert _quality(env) == []
+    repeat = [("fuel_type", "natural_gas", None), ("activity_quantity", "120", "MMBtu"), ("activity_unit", "MMBtu", None),
+              ("service_period_start", "2025-02-01", None), ("service_period_end", "2025-02-28", None),
+              ("facility_name", "Kansas City Plant", None)]
+    saved = _add_record(client, repeat)
+    assert _co2(env) == pytest.approx(340 * KG_PER_MMBTU / 1000, rel=1e-12)
+    found = [f for f in _quality(env) if f["check"] == "Q-004"]
+    assert [f["trigger"] for f in found] == ["overlapping_period"] and found[0]["detail"]["overlap_days"] == 28
+    assert len(found[0]["record_refs"]) == 2 and found[0]["documents"] == [DOCUMENT]
+    for decision in saved:
+        client.delete(f"{URL}/{decision['review_decision_id']}")
+    assert _quality(env) == [] and _co2(env) == pytest.approx(220 * KG_PER_MMBTU / 1000, rel=1e-12)
+
+
+def test_a_hand_added_record_that_repeats_another_documents_record_is_a_duplicate_risk(env: Env, client: TestClient) -> None:
+    _statement(env)
+    env.store.add_document("OTHER", "CT-S1-FUELQTY", [{
+        "fuel_type": ("natural_gas", None), "activity_quantity": (80, "MMBtu"), "activity_unit": ("MMBtu", None),
+        "service_period_start": ("2025-03-01", None), "service_period_end": ("2025-03-31", None),
+        "facility_name": ("Kansas City Plant", None)}], org_id=str(ORG_A))
+    assert _co2(env) == pytest.approx(300 * KG_PER_MMBTU / 1000, rel=1e-12)
+    assert _quality(env) == []
+    _add_record(client, MISSED)  # March 80 MMBtu again: the same facility, source, dates and amount as OTHER
+    assert _co2(env) == pytest.approx(380 * KG_PER_MMBTU / 1000, rel=1e-12)  # counted, flagged: the user decides
+    found = [f for f in _quality(env) if f["check"] == "Q-003"]
+    assert [f["trigger"] for f in found] == ["duplicate_counting_risk"]
+    assert sorted(found[0]["documents"]) == [DOCUMENT, "OTHER"]
+
+
+def test_phase_2_refusals(env: Env, client: TestClient) -> None:
+    _statement(env)
+    assert add(client, record_index=7).json() == {"detail": "record_not_found"}  # a record that exists nowhere
+    assert add(client, record_index="newer").status_code == 422
+    assert add(client, field_name="nitrogen_content", record_index="new").json() == {"detail": "field_not_on_type"}
+    assert add(client, record_index="new", value="  ").json() == {"detail": "value_required"}
+    assert add(client, record_index="new", value="lots").json() == {"detail": "value_invalid"}
+    assert [d for d in env.saved() if d.get("reviewer_entered")] == []  # nothing was saved
+    # a field the read's record lacks, on a record that exists: phase 2 on that record, not a new one
+    items = env.store.results[DOCUMENT][-1]["items"]
+    env.store.results[DOCUMENT][-1]["items"] = [i for i in items if not (
+        i["record_index"] == 2 and i["field_name"] == "activity_quantity")]
+    filled = add(client, record_index=2, value="120", location=None)
+    assert filled.status_code == 201 and filled.json()["added_by_reviewer"] is True and filled.json()["record_index"] == 2
+
+
+def test_a_re_read_that_makes_the_added_records_index_never_merges_two_records(env: Env, client: TestClient) -> None:
+    from backend.app.services.reviewed_evidence import items_with_added
+
+    _statement(env)
+    _add_record(client, MISSED)  # record 3
+    reread = [*_month(1, 100, "2025-01-01", "2025-01-31"), *_month(2, 120, "2025-02-01", "2025-02-28"),
+              *_month(3, 70, "2025-03-01", "2025-03-31")]  # the re-read now finds a record 3 of its own
+    merged = items_with_added(reread, env.saved())
+    assert sorted({i["record_index"] for i in merged}) == [1, 2, 3, 4]  # the added record moved after the read's
+    assert {i["record_index"] for i in merged if "added-" in i["candidate_id"]} == {4}
+    assert items_with_added(reread, []) is reread  # no added values: the items as they are

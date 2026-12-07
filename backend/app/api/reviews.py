@@ -28,6 +28,7 @@ from backend.app.services import category_lock, engagement_service, workpaper_it
 from backend.app.services.audit_log import write_audit_event_in_own_transaction
 from backend.app.services.review_decision_service import AuditContext, ReviewDecisionService
 from backend.app.services.reviewed_evidence import (
+    added_candidates,
     mark_review_targets,
     reviews_for_latest_type,
     without_retracted,
@@ -173,6 +174,12 @@ def review_field(
     if document is None:
         raise HTTPException(status_code=404, detail="Document not found.")
     refuse_archived_document(db, document)
+    if "::added-" in candidate_id:
+        # B-1 phase 2: a value a reviewer added has no read candidate; the one the server built is used, never the client's
+        stored = added_candidates(visible(_service.list_by_document(document_id), user)).get(candidate_id)
+        if stored is None:
+            raise HTTPException(status_code=404, detail="Added value not found.")
+        candidate = {**stored}
     reviewer_id = user.email
     _refuse_if_locked(db, document, payload.decision, user)
 

@@ -377,9 +377,9 @@ All decisions for an evidence id. Array of decisions.
 
 The newest decision for one value. Errors: `404 No review decision found for candidate.`
 
-### POST /api/v1/documents/{document_id}/added-values  `[merging: B-1 phase 1]`
+### POST /api/v1/documents/{document_id}/added-values  `[merging: B-1]`
 
-The highlighter. A reviewer selects a figure on the real document (a box on a page picture, a cell, a line) and saves it as the value of a field **the read already has**: fill a "not found" field, or correct a value while showing where it really is. Phase 1 only: a record or field the read did not produce at all (a month the read missed) is phase 2 and answers `404 record_not_found` / `422 field_not_on_type` for now.
+The highlighter. A reviewer selects a figure on the real document (a box on a page picture, a cell, a line) and saves it as the value of a field **the read already has**: fill a "not found" field, or correct a value while showing where it really is. **Phase 1** fills or corrects a candidate the read has. **Phase 2** (below) adds a figure the read missed entirely: a record, or a field of a record, it did not produce.
 
 - Who: writers (`s1_writer`: org_admin, org_member). provider_admin gets `403`.
 - It is **an `edited` review decision** on the read's own candidate for (`field_name`, `record_index`), saved by the same service as the review `PUT` (same record, lock and one-transaction audit event). The server takes the candidate from the document's latest read; the client sends none. So it counts exactly as a reviewer correction: it is the reviewer's own accepted value, a later decision on the same value replaces it (a second POST on the same field and record is a later decision, never a second value), and rejecting it with the review `PUT` on its `candidate_id` takes it out of the numbers.
@@ -398,8 +398,8 @@ The highlighter. A reviewer selects a figure on the real document (a box on a pa
 
 | Field | Rule |
 |---|---|
-| `field_name` | a field the read has a candidate for (every target field of the document's type has one, "not found" ones too). Else `422 field_not_on_type` |
-| `record_index` | the `record_index` of the candidate in `extraction-result/latest` (`null` on a single-record document, the same value the item carries). No such record: `404 record_not_found` |
+| `field_name` | a field of the document's type: the read has a candidate for it, or the type's extraction configuration lists it. Else `422 field_not_on_type` |
+| `record_index` | the `record_index` of the candidate in `extraction-result/latest` (`null` on a single-record document, the same value the item carries); **`"new"`** starts a new record (phase 2); the index a `"new"` answered adds a field to that record. A record that exists nowhere: `404 record_not_found` |
 | `value` | string or number, not blank (`422 value_required`). A numeric field takes a finite number (`"9,011.3"` is read as 9011.3 and stored as the number); a date field an ISO date (`2025-01-31`). Else `422 value_invalid`. At most 200 characters, no control characters. Never rounded |
 | `unit` | optional, at most 40. Send it for a field that was "not found" (the read had no unit); omitted, the read's unit stays |
 | `location` | one of the three kinds below, or `null` for a value typed with no place (the "+ Add a value" button). Checked against the stored file |
@@ -436,7 +436,7 @@ A `kind` that does not suit the file (a cell on a PDF, a page on a workbook) is 
 - **Numbers:** the value enters the recalculation once saved, like any `edited` decision. Nothing else moves: a second POST on the same value changes the totals by the difference only. No total changes anywhere unless a reviewer calls this route.
 - Idempotency: each call adds a decision (newest wins). Disable the button while sending. Never retry automatically except `busy_try_again`.
 
-### DELETE /api/v1/documents/{document_id}/added-values/{review_decision_id}  `[merging: B-1 phase 1]`
+### DELETE /api/v1/documents/{document_id}/added-values/{review_decision_id}  `[merging: B-1]`
 
 Take back a value a reviewer added. `review_decision_id` is the one POST answered. Writers only; the same refusals as POST (archived, being read, set aside, reference document, locked category).
 
@@ -444,6 +444,17 @@ Take back a value a reviewer added. `review_decision_id` is the one POST answere
 - Response `200`: the `retracted` decision (`reviewed_value` null).
 - Errors: `404 added_value_not_found` (not a decision of this document that a POST here made: a plain review decision cannot be removed this way, reject it with the review `PUT`), `409 already_removed`, and the POST's refusals. Audit `review_value_removed` (ids and `removed_review_decision_id`, never the value; "{actor} removed an added value for {field} on {file}").
 - Remove one of several adds on the same value: that one stops applying and the next latest applies (add 100, add 250, remove the 250: 100 counts).
+
+**Phase 2: a figure the read missed entirely (B-1).** When the read has no candidate for the field and record, the server builds the candidate itself (never one sent by the client): `candidate_id` `candidate::<evidence>::<document>::<field>::added-<12 hex>`, `raw_value: null`, `normalized_value` the value, `validation_flags: ["added_by_reviewer"]`, `source_reference` built from the place (`source_kind: "reviewer_added"`, `page_number` + `bounding_box`, or `sheet_name` + `cell_or_range`, or `line`), `record_index`. The same `edited` decision is saved on it with `added_by_reviewer: true`. The response also carries `record_index`.
+
+- **`record_index: "new"`** makes a new record: one more than the highest index of the read and of earlier added records (1 on a single-record read). Its answer's `record_index` is the index to send for the record's other fields (period start and end, quantity, unit, fuel, facility: one POST each). A record the reviewer builds has only the fields they add.
+- **A field the read's record lacks** (`record_index` an existing index): a new added candidate on that record, not a new record. A second POST on the same field of an added record is a later decision on its candidate (newest wins), never a second value.
+- **It is a record like any the read made.** The tree, the schedule, the recalculation, the export and the counts see it (`reviewed_evidence.items_with_added`), and it counts once saved (an `edited` decision is the reviewer's own accepted value). **The data quality checks run on it like on any record**: a hand-added record that repeats a record of the same document gets `Q-004 overlapping_period`, one that repeats a record of another document gets `Q-003 duplicate_counting_risk`, and a month it fills stops being a `Q-001 missing_month`. The checks only flag (as always): both records count until the user marks one a duplicate. Nothing is double-counted silently.
+- **Accept / reject it:** `PUT .../review` on its `candidate_id` works. For an `added-` candidate the server uses its stored candidate and ignores the one sent (accepting equals the value the POST saved; `404 Added value not found.` for an id that is not one). Rejecting takes it out of the numbers.
+- **Remove:** the same DELETE, one decision at a time (a record is removed by removing each field's value; when none is left the record is gone). The added candidate stays in the history.
+- **Re-reads:** an added value survives a re-read of the same type and stops applying after a read as another type (still listed). If a re-read now makes a record with the index an added record has, the added record is placed after the read's records so two records never merge.
+- Audit `review_value_added` with `phase: 2` and `record_index`.
+- Frontend: a record added by hand has no card in `extraction-result/latest`: build it from `GET /documents/{id}/reviews` (decisions with `added_by_reviewer: true`, grouped by `candidate_snapshot.record_index`, `reviewed_location` for the box), and from the Evidence tree records.
 
 **What the reviews routes now return (additive).** Every decision from `GET /documents/{id}/reviews`, `GET /evidence/{id}/reviews` and `GET /candidates/{id}/reviews/latest` carries `reviewed_location` (null), `added_by_reviewer` (false), `reviewer_entered` (false) and `retracts_review_decision_id` (null) when it has none, so decisions made before B-1 read the same way. A decision a reviewer removed carries `removed_by_decision_id` (the retraction's id) and, with the retraction itself, `applies_to_candidate_id: null`. **A decision with `decision: "retracted"` is a removal marker, not a value: do not draw a card for it, and leave decisions that carry `removed_by_decision_id` out of the cards.** `GET /candidates/{id}/reviews/latest` skips both (404 when nothing live is left). The review `PUT` refuses `decision: "retracted"` (`400`) and ignores the new keys: a client cannot write them.
 

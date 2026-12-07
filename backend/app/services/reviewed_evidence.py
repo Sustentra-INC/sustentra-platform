@@ -30,6 +30,7 @@ THERMAL = "CT-S2-THERMAL"
 REVIEWED = ("accepted", "edited")
 NOT_FOR_PLACEMENT = ("rejected", "needs_more_evidence")  # a decision that says do not use this value
 RETRACTED = "retracted"  # B-1: a reviewer took back a value they added; see ``without_retracted``
+ADDED_BY_REVIEWER = "added_by_reviewer"  # B-1 phase 2: validation flag of a candidate a reviewer made (the read had none)
 AI_SUGGESTED = "ai_suggested"  # validation flag of a value Claude read (services/ai_extraction.py)
 # Validation flag on a field whose edit or reject carried over a re-read where the extracted value changed.
 VALUE_CHANGED = "extracted_value_changed_since_review"
@@ -876,6 +877,47 @@ def without_retracted(reviews: Iterable[dict[str, Any]]) -> list[dict[str, Any]]
     return [d for d in decisions if d.get("decision") != RETRACTED and str(d.get("review_decision_id")) not in gone]
 
 
+def added_candidates(reviews: Iterable[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """The candidates reviewers made (B-1 phase 2) that still have a decision: candidate id -> the candidate as the
+    server built it when the first of its decisions was saved (the snapshot), in the order they were made. A candidate
+    whose every decision was taken back is not here."""
+
+    out: dict[str, dict[str, Any]] = {}
+    for decision in without_retracted(reviews):
+        snapshot = decision.get("candidate_snapshot")
+        if isinstance(snapshot, dict) and ADDED_BY_REVIEWER in (snapshot.get("validation_flags") or []):
+            out.setdefault(str(decision.get("candidate_id")), snapshot)
+    return out
+
+
+def items_with_added(items: list[dict[str, Any]], reviews: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The read's items followed by the values reviewers added that the read had no candidate for (B-1 phase 2), each as
+    an item, so a hand-added record is a record like any the read made: the tree, the schedule, the recalculation, the
+    data quality checks and the export see it, and a decision on it applies by its candidate id.
+
+    ``reviews`` are the decisions that can apply (a read as another type has voided the earlier ones). An added record
+    keeps the index it was given; if a re-read has since made a record with that index, the added record is put after the
+    read's records, in order, so a re-read never merges two records. Without added values ``items`` is returned as it is."""
+
+    reviews = list(reviews)
+    added = added_candidates(reviews)
+    known = {str(i.get("candidate_id")) for i in items}
+    fresh = [dict(snapshot) for cid, snapshot in added.items() if cid not in known]
+    if not fresh:
+        return items
+    taken = {i.get("record_index") for i in items if isinstance(i.get("record_index"), int)}
+    top = max((i for i in taken if isinstance(i, int)), default=0)
+    moved: dict[Any, int] = {}
+    for item in fresh:
+        index = item.get("record_index")
+        if isinstance(index, int) and index in taken:
+            if index not in moved:
+                top += 1
+                moved[index] = top
+            item["record_index"] = moved[index]
+    return [*items, *fresh]
+
+
 def resolve_decisions(items: list[dict[str, Any]], reviews: Iterable[dict[str, Any]]) -> list[Resolution]:
     """For each extracted item (same order), the reviewer decision that applies to it.
 
@@ -1068,6 +1110,8 @@ def group_reviewed_records(document: dict[str, Any], canonical_type_id: str, ite
     ``reviews``: the document's stored decisions, oldest first."""
 
     document_id = str(document.get("document_id"))
+    reviews = list(reviews)
+    items = items_with_added(items, reviews)  # B-1 phase 2: the records reviewers made by hand
     candidates: dict[int | None, dict[str, list[ReviewedField]]] = {}
     for item, resolved in zip(items, resolve_decisions(items, reviews)):
         review = resolved.decision

@@ -1,5 +1,14 @@
 # Changelog
 
+## B-1 phase 2: a figure the read missed entirely becomes a record (6 Dec 2026)
+
+Stacked on B-1 phase 1 (#524). No new route, no migration. **No number changes without a call to the route.** A new record adds exactly its own value, once saved; the hand-worked cases (fictional): January 100 + February 120 MMBtu = 220 x 53.06 / 1000 = 11.6732 t CO2; the missed March of 80 MMBtu added by hand: 300 x 53.06 / 1000 = 15.918 t (+4.2448 t); removed again: 11.6732 t. A February repeated by hand (120 MMBtu): 18.0404 t, flagged `Q-004 overlapping_period` (28 days), 11.6732 t once removed.
+
+- `POST /documents/{id}/added-values` accepts `record_index: "new"` and builds the candidate itself when the read has none (see supporting-documents.md, Phase 2). New response key `record_index`. `field_not_on_type` now also checks the type's extraction configuration.
+- Hand-added records go through the same review layer and the same data quality checks as read records (duplicates, overlaps, missing months). They are flagged, never hidden, never auto-resolved.
+- `PUT .../review` on an `added-` candidate uses the stored candidate (the client's is ignored).
+- `contracts/review_decision.schema.json` now lists `retracted` and the B-1 keys (`reviewed_location`, `added_by_reviewer`, `reviewer_entered`, `retracts_review_decision_id`) and `org_id`.
+
 ## B-1 phase 1: the highlighter, save a value the reviewer selected on the document, and take it back (6 Dec 2026)
 
 Two routes are new, no migration. **No number changes**: with no call to the new route every total is identical (decisions only gain optional keys). A number moves only from the added value itself, once saved, exactly as for any reviewer correction.

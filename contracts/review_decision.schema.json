@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://sustentra.local/contracts/review_decision.schema.json",
   "title": "ReviewDecision",
-  "description": "A persisted human reviewer decision on one PR6 extraction candidate. Records the reviewer's action, not approved evidence (approved evidence is projected later in PR8).",
+  "description": "A persisted human reviewer decision on one PR6 extraction candidate. Records the reviewer's action, not approved evidence (approved evidence is projected later in PR8). A 'retracted' decision (B-1) takes back a value a reviewer added: it carries no value and is a removal marker, not a value.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -47,7 +47,8 @@
         "accepted",
         "rejected",
         "edited",
-        "needs_more_evidence"
+        "needs_more_evidence",
+        "retracted"
       ]
     },
     "reviewed_value": {
@@ -83,6 +84,35 @@
     },
     "source_reference": {
       "type": "object"
+    },
+    "org_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Owning organization (SEC-001); null before org scoping."
+    },
+    "reviewed_location": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "B-1: where the reviewer says the value is, in source-reference form: {kind:'page',page_number,bounding_box:{x,y,width,height}} (fractions 0 to 1), {kind:'cell',sheet_name,cell_or_range} or {kind:'line',line}. Null when none was given."
+    },
+    "added_by_reviewer": {
+      "type": "boolean",
+      "description": "B-1 phase 2: the candidate was made by the server for a value the read had no candidate for."
+    },
+    "reviewer_entered": {
+      "type": "boolean",
+      "description": "B-1: the decision was made through POST /documents/{id}/added-values (the only ones DELETE can take back)."
+    },
+    "retracts_review_decision_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "B-1: on a 'retracted' decision, the decision it takes back (both then apply to nothing)."
     }
   }
 }

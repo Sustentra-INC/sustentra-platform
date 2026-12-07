@@ -218,3 +218,28 @@ def test_reviews_list_carries_the_place_and_the_removal(store: FakeStore) -> Non
     assert by_id[added["review_decision_id"]]["reviewed_location"]["page_number"] == 1
     assert by_id[added["review_decision_id"]]["removed_by_decision_id"] is not None
     assert [d["decision"] for d in listed.json()] == ["edited", "retracted"]
+
+
+def test_a_new_record_is_saved_with_its_events_removed_again_and_refused_when_archived(store: FakeStore) -> None:
+    engagement_id = make_engagement()
+    add_document(store, engagement_id, quantity=100)  # the read found one record, with no record index
+    first = add(field_name="activity_quantity", record_index="new", value="80")
+    assert first.status_code == 201, first.text
+    assert first.json()["record_index"] == 1 and first.json()["added_by_reviewer"] is True
+    second = add(field_name="service_period_start", record_index=1, value="2025-03-01", unit=None, location=None)
+    assert second.status_code == 201 and second.json()["record_index"] == 1
+    saved, events = rows(), audit(engagement_id)
+    assert [r["added_by_reviewer"] for r in saved] == [True, True] and len({r["candidate_id"] for r in saved}) == 2
+    assert all("::added-" in r["candidate_id"] for r in saved)
+    assert [e["metadata"]["phase"] for e in events] == [2, 2] and events[0]["metadata"]["record_index"] == 1
+    assert [r["_xmin"] for r in saved] == [e["x"] for e in events]  # each decision and its event in one commit
+    assert "80" not in json.dumps([e["metadata"] for e in events])
+    assert call("PATCH", f"{BASE}/{engagement_id}", "a_member", {"status": "archived"}).status_code == 200
+    refused = add(field_name="activity_quantity", record_index="new", value="5")
+    assert (refused.status_code, refused.json()) == (409, {"detail": "Engagement is archived."})
+    assert call("DELETE", f"{URL}/{first.json()['review_decision_id']}", "a_member").status_code == 409
+    assert call("PATCH", f"{BASE}/{engagement_id}", "a_member", {"status": "active"}).status_code == 200
+    removed = [call("DELETE", f"{URL}/{d.json()['review_decision_id']}", "a_member") for d in (first, second)]
+    assert [r.status_code for r in removed] == [200, 200]
+    assert [r["decision"] for r in rows()] == ["edited", "edited", "retracted", "retracted"]
+    assert [e["event_type"] for e in audit(engagement_id)] == ["review_value_added"] * 2 + ["review_value_removed"] * 2
