@@ -75,16 +75,18 @@ def test_a_source_that_could_not_value_the_line_is_not_listed_as_used() -> None:
     assert body["categories"]["stationary_combustion"] == [] and body["scopes"]["scope1"] == []
 
 
-def test_a_chosen_scope_2_source_is_not_claimed_until_scope_2_reads_it() -> None:
-    # Scope 2 still reads Hub 2025 whatever Methodology chose: the response says what it did, not what was chosen.
+def test_scope_2_lists_the_source_chosen_for_it_and_scope_1_keeps_its_own() -> None:
     store = mixed_store()
-    engagement_choice = {"s1": {"source_id": HUB25, "origin": "default", "flag": ef_source.NO_DECISION},
-                         "s2": {"source_id": HUB24, "origin": "methodology", "flag": None}}
+    choice = {"s1": {"source_id": HUB25, "origin": "default", "flag": ef_source.NO_DECISION},
+              "s2": {"source_id": HUB24, "origin": "methodology", "flag": None}}
     engagement = {"id": "ENG-1", "reporting_period_start": "2025-01-01", "reporting_period_end": "2025-12-31",
-                  "methodology_ef_sources": engagement_choice,
+                  "methodology_ef_sources": choice,
                   "settings": {"facilities": [KC, STL], "recalculation": {"grid_regions": REGIONS}}}
     response = EngagementRecalculationService(store, store, store).recalculate(engagement, _own, None)
-    assert used(response)["scopes"]["scope2_location"] == [H25]
+    body = used(response)
+    assert body["scopes"]["scope2_location"] == [H24] and body["scopes"]["scope2_market"] == [H24]
+    assert body["scopes"]["scope1"] == [H25]
+    assert body["categories"]["purchased_electricity_location_based"] == [H24]
 
 
 def test_refrigerants_read_no_factor_table() -> None:

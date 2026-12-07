@@ -1,5 +1,23 @@
 # Changelog
 
+## R-4: Scope 2 is calculated on the emission factor source chosen for it (6 Dec 2026)
+
+Stacked on R-3. No route is new, no migration. **Numbers move only for engagements whose Methodology review chose a Scope 2 source other than Hub 2025.** Until now the choice was stored and shown but Scope 2 (electricity, steam, heat) always read Hub 2025 (`TODO(BE-11x)`). Scope 1 numbers, and every engagement on the default (or with no choice), are identical before and after: proved over 81 runs of the repo's recalculation fixtures (9 fixtures x every Scope 1 source x every Scope 2 source), field by field (categories, scope totals, every calculation line's total, comparisons, open items). Of the 54 runs with a non-default Scope 2 source, 39 differ (15 on Hub 2024, 24 on Subpart C) and only in Scope 2; the rest are identical because they hold no Scope 2 electricity (Table 7 is the same in both Hubs) or no Scope 2 at all.
+
+- **Hub 2024 for Scope 2.** Electricity uses Hub 2024 Table 6 (eGRID rates), location-based and market-based (certificates and coverage unchanged). Steam and heat use Hub 2024 Table 7, which holds the same factors as Hub 2025 (66.33 kg CO2, 1.25 g CH4, 0.125 g N2O per MMBtu): **no steam or heat number changes**, only the factor's cited row (Table 7 row 402, was 410). The GWP set, Scope 1 fuels and mobile factors still read the default.
+- **Subpart C for Scope 2: no factor, so no number.** 40 CFR 98 Subpart C holds Tables C-1 and C-2 only. Scope 2 on it is never calculated on another source: electricity and steam/heat categories are not calculated, `scope_totals.scope2_location` and `scope2_market` are null when nothing else feeds them, the lines show their bills with no figure (`status`/`reason` `no_factor_in_source`, `results` null, `inputs_incomplete` true), and each affected category has an open item (below). Before this change those engagements got Hub 2025 numbers while Methodology showed Subpart C.
+- **New open item** in `needs_input`: `{kind: "scope2_ef_source", key: "scope2_ef_source:<purchased_electricity|purchased_steam|purchased_heating>", category, scope: "s2", ef_source, reason: "no_factor_in_source", missing: "table", options: [source ids that have the table], message}`. The remedy is the Scope 2 source on the Methodology review (it is not a line pick; Scope 2 lines have no per-line source). Suggested label: "Scope 2 source has no factors: choose another source". Steam billed by weight with no heat content on such an engagement shows the same item (and the heat-content item as before).
+- **`ef_sources_used`** (R-3) now lists the Scope 2 source for the Scope 2 categories; `[]` when blocked.
+- **Trace.** An electricity line's method citation names the source it was calculated on ("EPA GHG Emission Factors Hub 2024"); on the default it is unchanged.
+- **Before -> after (hand-worked, fictional bills; AR5; 2,204.62 lb per t; CO2e lb per MWh = CO2 + 28 CH4 + 265 N2O from the tables):**
+  - Rates: NYUP 241.563 (Hub 2025) -> 275.509 (Hub 2024); RFCE 597.073 -> 660.236; SPNO 867.541 -> 959.085; SRMW 1,247.042 -> 1,379.945.
+  - Kansas City 1,200 MWh NYUP: 131.485517 -> 149.962715 t CO2e. St Louis 800 MWh RFCE: 216.662463 -> 239.582695. Scope 2 location-based and market-based (no certificates): **348.147980 -> 389.545409 t** (+41.397429, +11.89%).
+  - Same facilities with a 60% consolidated share on Kansas City: 295.553773 -> 329.560323.
+  - Workbook example (Facility A 1,200 MWh NYUP, Facility B 800 MWh RFCE, 600 certificates = 30% coverage): location 348.147980 -> 389.545409; market 243.703586 -> 272.681786.
+  - Regions found from the ZIP code (Kansas City 64105 = SPNO 1,200 MWh, St Louis 63101 = SRMW 800 MWh): 472.212535 + 452.519527 = 924.732063 -> 522.040987 + 500.746614 = **1,022.787601 t** (+98.055538, +10.60%).
+  - Steam 1,250 MMBtu and hot water 340 MMBtu (82.997656 + 22.575363 = 105.573019 t), steam by weight 980 Mlb at 1,100 Btu/lb (71.577179 t): **unchanged** on Hub 2024. Scope 1 in every fixture: unchanged.
+  - Subpart C for Scope 2 on the same fixtures: 348.147980 -> not calculated (open item); 105.573019 -> not calculated; 71.577179 -> not calculated.
+
 ## R-3: the recalculation says which emission factor sources it used (6 Dec 2026)
 
 One field is new, no route, no migration. **No number changes.**
