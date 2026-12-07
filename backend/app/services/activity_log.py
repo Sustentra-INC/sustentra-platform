@@ -70,7 +70,6 @@ EVENT_LABELS: dict[str, str] = {
     "methodology_decision": "Methodology decision",
     "methodology_prefill": "Methodology suggestions",
     "methodology_prefill_reused": "Methodology suggestions reused",
-    "assistant_question": "Asked Sustentra's AI",  # B-8: a question's length and lookups only, never its words
     "calc_line_decision": "Calculation line decision",
     "company_workbook_located": "Company workbook read",  # BE-11m
     "company_value_decision": "Company value decision",  # BE-11c
@@ -140,6 +139,7 @@ NOT_ENGAGEMENT_EVENTS = frozenset({
     "org_created", "org_updated", "org_suspended", "org_activated", "org_settings_updated",
     "user_invited", "user_invite_resent", "users_bulk_invited", "invite_accepted", "user_role_changed",
     "user_suspended", "user_reactivated", "user_deleted", "provider_admin_created",
+    "assistant_question",  # B-8: spend and audit only (target_type engagement_assistant), kept out of the Activity feed
     "ai_read_restarted", "ai_read_resumed_completed",  # RD-1: ids and counts of a long read, no engagement id
 })
 
@@ -572,8 +572,6 @@ def _summary(event: str, a: str, meta: Mapping[str, Any], ctx: Context, *, autom
             tail = f": {_count(made, 'suggestion')}" if isinstance(made, int) else ""
             return (f"{AI} suggested methodology answers automatically{tail}" if automatic
                     else f"{a} asked {AI} to suggest methodology answers{tail}")
-        case "assistant_question":
-            return f"{a} asked {AI} a question about this engagement"
         case "methodology_prefill_reused":
             return f"{AI}'s earlier methodology suggestions were reused" if automatic else \
                 f"{a} reused {AI}'s earlier methodology suggestions"

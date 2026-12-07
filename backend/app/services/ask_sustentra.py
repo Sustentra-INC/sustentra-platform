@@ -38,11 +38,13 @@ MAX_HISTORY_TURNS = 12
 MAX_TURN = 4000
 MAX_MODEL_CALLS = 7  # lookups and answer attempts together, per question
 MAX_TOOL_CALLS = 4  # lookups in one round
-MAX_STEP_TOKENS = 1500  # per model call
+MAX_STEP_TOKENS = 4000  # per model call (only what is produced is billed)
 MAX_TOOL_CHARS = 14_000  # one lookup's result, as the model sees it
 MAX_EVIDENCE_CHARS = 70_000  # all lookups of one question; past it the model must answer
 MAX_ANSWER = 3000
-MAX_CHECK_FAILURES = 2  # an answer that fails the check is sent back this many times, then given up on
+MAX_CHECK_FAILURES = 2  # an answer that fails the check (or a reply that is cut off or not valid) is sent back this many times
+MAX_NO_DATA = 400  # a "the data does not answer" reply is one or two sentences
+MAX_SECONDS = 120  # per question, all calls and lookups together
 
 REQUEST_TYPES = ("missing_document", "replace_document", "missing_data", "clarify", "confirm_or_restate")
 
@@ -54,6 +56,7 @@ LIMIT_REACHED = ("This month's limit on Sustentra's AI has been reached, so it c
 OFF = "Sustentra's AI is switched off for this deployment."
 NOT_CONFIGURED = "Sustentra's AI is not set up for this deployment. Contact support."
 UNAVAILABLE = "Sustentra's AI could not answer just now. Try again in a moment."
+TIMEOUT = "Sustentra's AI took too long to answer that. Try a narrower question."
 MISCONFIGURED = "Sustentra's AI couldn't process this request (configuration). Contact support."
 
 TOOL_NAMES = ("get_engagement", "list_documents", "get_document_values", "get_evidence_tree", "get_line_schedule",
@@ -187,8 +190,14 @@ def doc_ref(document_id: str, *, page: Any = None, sheet: Any = None, cell: Any 
     if isinstance(page, int) and not isinstance(page, bool) and page > 0:
         return f"{base}#p{page}"
     if sheet or cell:
-        return f"{base}#{sheet or ''}!{cell or ''}"
+        return f"{base}#{_token(sheet)}!{_token(cell)}"
     return base
+
+
+def _token(part: Any) -> str:
+    """A sheet or cell name as part of a ref: spaces and brackets become ``_`` so the ref stays one token."""
+
+    return re.sub(r"[\s\[\]]+", "_", str(part or ""))[:100]
 
 
 @dataclass
@@ -211,17 +220,19 @@ class Evidence:
 
 # --- numbers -------------------------------------------------------------------------------------------------
 
-_NUMBER = re.compile(r"(?<![\w.])\d[\d,]*(?:\.\d+)?(?!\w)")
-# Words that carry a digit but state no figure about the engagement.
+# A figure starts where no letter, digit, underscore or dot precedes it and may have a unit stuck to it (98765tCO2e,
+# 12.5kWh): what follows is not looked at. Gas names (CO2, CH4) carry their digit after a letter, so they never match.
+_NUMBER = re.compile(r"(?<![\w.])(?:\d[\d,_]*(?:\.\d+)?|\.\d+)")
+# The few exact names that carry a digit but state no figure about the engagement.
 _EXEMPT = re.compile(
-    r"(?:\bscopes?\s*[123]\b|\bCO2e?\b|\bCH4\b|\bN2O\b|\bSF6\b|\bt?CO2e\b|\bISO\s*14064(?:-\d)?\b|\bSB\s*253\b|"
-    r"\bSB\s*219\b|\bAR[4-6]\b|\bGWP[-\s]?\d+\b)", re.IGNORECASE)
+    r"(?:\bscopes?\s*[123]\b|\bISO\s*14064(?:-\d)?\b|\bSB\s*(?:253|219)\b|\bAR[4-6]\b|\bGWP[-\s]?100\b)",
+    re.IGNORECASE)
 _LIST_ITEM = re.compile(r"^\s*(?:\d{1,2}[.)]|[-*•])\s+", re.MULTILINE)
 
 
 def _decimal(token: str) -> Decimal | None:
     try:
-        return Decimal(token.replace(",", ""))
+        return Decimal(token.replace(",", "").replace("_", ""))
     except InvalidOperation:
         return None
 
@@ -289,11 +300,22 @@ def _longest_list(node: Any, path: tuple[Any, ...] = ()) -> tuple[int, tuple[Any
     return best
 
 
+_SCIENTIFIC = re.compile(r"(?<![\w.])-?\d+(?:\.\d+)?[eE][-+]?\d+(?![\w.])")
+
+
+def dump(result: Any) -> str:
+    """JSON with small and large floats written in plain decimals (5.3e-05 as 0.000053), so a figure the model
+    states is compared with the number it was shown."""
+
+    text = json.dumps(result, ensure_ascii=False, default=str, separators=(",", ":"))
+    return _SCIENTIFIC.sub(lambda m: format(Decimal(m.group(0)), "f"), text)
+
+
 def fit(result: Any, limit: int = MAX_TOOL_CHARS) -> tuple[str, bool]:
     """The result as JSON, at most ``limit`` characters: the longest list is cut (a quarter off each time) until it
     fits, and the result says so (``truncated``: what was cut) so the model never takes a cut list for the whole."""
 
-    text = json.dumps(result, ensure_ascii=False, default=str, separators=(",", ":"))
+    text = dump(result)
     if len(text) <= limit or not isinstance(result, dict):
         return text[:limit] if len(text) > limit else text, False
     cut: dict[str, list[int]] = {}
@@ -310,7 +332,7 @@ def fit(result: Any, limit: int = MAX_TOOL_CHARS) -> tuple[str, bool]:
         cut[label] = [keep, cut.get(label, [keep, size])[1]]
         del node[keep:]
         work["truncated"] = {k: {"shown": v[0], "total": v[1]} for k, v in cut.items()}
-        text = json.dumps(work, ensure_ascii=False, default=str, separators=(",", ":"))
+        text = dump(work)
     return text, True
 
 
@@ -332,7 +354,8 @@ def system_prompt() -> str:
         "Rules for the final answer:",
         "- Look things up before answering anything about this engagement. Never answer from memory, and never invent "
         "a figure, a document, a facility, a request or a status. If the lookups do not answer the question, set "
-        "answerable to false and say plainly what is missing. If the question is not about this engagement or "
+        "answerable to false and say, in one or two short sentences with no refs and no figures, that the data does "
+        "not answer it and what is missing; say nothing else about the engagement. If the question is not about this engagement or "
         "greenhouse-gas verification, set answerable to false and decline in one sentence.",
         "- Every claim and every number must come from a lookup result and be cited right after it, in square "
         "brackets, with the ref that result gave (for example [doc:ID#p3], [line:KEY], [req:ID], [calc:KEY], "
@@ -407,6 +430,8 @@ def check_answer(step: Step, evidence: Evidence, *, looked_up: bool) -> tuple[li
         problems.append("These refs were not returned by any lookup of this question: "
                         + ", ".join(unknown[:8]) + ". Cite only refs the lookups gave you.")
     valid = [r for r in cited if r in evidence.refs]
+    if not step.answerable:
+        problems.extend(_no_data_problems(answer, cited))
     if step.answerable:
         if not looked_up:
             problems.append("You answered without looking anything up. Use the lookups first.")
@@ -418,6 +443,34 @@ def check_answer(step: Step, evidence: Evidence, *, looked_up: bool) -> tuple[li
         problems.append("These numbers are not in any lookup result: " + ", ".join(bad[:8])
                         + ". State only numbers the lookups returned, exactly as returned; do not compute.")
     return valid, problems
+
+
+_NEGATION = re.compile(r"\b(?:no|not|none|nothing|cannot|can't|couldn't|doesn't|does not|don't|do not|unable|without|"
+                       r"only answer|isn't|is not|aren't|are not)\b", re.IGNORECASE)
+_STATE_WORDS = re.compile(r"\b(?:verified|accepted|approved|complete[d]?|confirmed|signed|all clear|reviewed)\b",
+                          re.IGNORECASE)
+
+
+def _no_data_problems(answer: str, cited: Sequence[str]) -> list[str]:
+    """A reply that says the data does not answer has no source to check, so it may say only that: short, no
+    citations, no figures (checked with the answer's numbers), a negation, and no claim about the engagement's state."""
+
+    out: list[str] = []
+    if len(answer) > MAX_NO_DATA or cited or _STATE_WORDS.search(answer) or not _NEGATION.search(answer):
+        out.append("When answerable is false, say only, in one or two short sentences (at most "
+                   f"{MAX_NO_DATA} characters, no refs), that the data does not answer the question or what is missing. "
+                   "Make no statement about the engagement's state (verified, accepted, complete) and none about "
+                   "anything else.")
+    return out
+
+
+_URL = re.compile(r"(?:https?://|ftp://|www\.)\S+|\b[\w-]+(?:\.[\w-]+)+/\S*", re.IGNORECASE)
+
+
+def strip_urls(text: str) -> str:
+    """A draft is text for the client, never a link the model chose: web addresses are removed."""
+
+    return " ".join(_URL.sub(" ", text).split())
 
 
 def _draft_text(draft: DraftRequest) -> str:
@@ -456,7 +509,7 @@ def normalise_draft(draft: DraftRequest, contacts: Contacts, category_ok: Callab
     are always real ones: an unknown type becomes ``clarify``, an unknown category none, an unknown recipient is
     dropped. Never saved or sent."""
 
-    title, body = _clean(draft.title, 300), clean_answer(draft.body)[:2000]
+    title, body = _clean(strip_urls(draft.title), 300), clean_answer(strip_urls(draft.body))[:2000]
     if not title or not body:
         return None
     category = draft.category.strip()
@@ -475,6 +528,15 @@ class ModelFailed(Exception):
     def __init__(self, code: str) -> None:
         super().__init__(code)
         self.code = code
+
+
+class BadReply(Exception):
+    """The model's reply came back unusable: ``kind`` is ``invalid`` (not the schema) or ``incomplete`` (cut off).
+    Billed and recorded already; the loop asks again, as it does after a failed check."""
+
+    def __init__(self, kind: str) -> None:
+        super().__init__(kind)
+        self.kind = kind
 
 
 class LimitReached(Exception):
@@ -508,19 +570,29 @@ async def run(question: str, history: Sequence[Mapping[str, str]], *, ask: Asker
     done: list[tuple[ToolCall, str]] = []
     used: list[str] = []
     feedback: str | None = None
-    failures = 0
+    failures = 0  # replies that were unusable or failed the check
+    rejected = 0  # answers that failed the check: the next reply must be an answer
     calls = 0
     while True:
-        must_answer = calls >= MAX_MODEL_CALLS - 1 or evidence.chars >= MAX_EVIDENCE_CHARS or failures > 0
+        must_answer = calls >= MAX_MODEL_CALLS - 1 or evidence.chars >= MAX_EVIDENCE_CHARS or rejected > 0
         await check_limit()
         calls += 1
-        step = await ask(system, build_content(question, history, done, calls_left=MAX_MODEL_CALLS - calls + 1,
-                                               feedback=feedback, must_answer=must_answer))
+        try:
+            step = await ask(system, build_content(question, history, done, calls_left=MAX_MODEL_CALLS - calls + 1,
+                                                   feedback=feedback, must_answer=must_answer))
+        except BadReply as bad:
+            failures += 1
+            if failures > MAX_CHECK_FAILURES or calls >= MAX_MODEL_CALLS:
+                return Outcome(status="unverified", answer=UNVERIFIED, tools_used=used, model_calls=calls,
+                               tool_calls=len(done))
+            feedback = ("Your last reply was cut off before it ended. Answer again, shorter." if bad.kind == "incomplete"
+                        else "Your last reply was not valid JSON for the schema. Reply with exactly the schema.")
+            continue
         if step.tool_calls and not must_answer:
             for call in step.tool_calls[:MAX_TOOL_CALLS]:
                 result = await look(call, evidence)
                 done.append((call, result))
-                if call.tool not in used:
+                if call.tool in TOOL_NAMES and call.tool not in used:
                     used.append(call.tool)
             feedback = None
             continue
@@ -534,6 +606,7 @@ async def run(question: str, history: Sequence[Mapping[str, str]], *, ask: Asker
                 citations=[evidence.refs[r].public() for r in valid], draft_request=draft, tools_used=used,
                 model_calls=calls, tool_calls=len(done))
         failures += 1
+        rejected += 1
         if failures > MAX_CHECK_FAILURES or calls >= MAX_MODEL_CALLS:
             return Outcome(status="unverified", answer=UNVERIFIED, tools_used=used, model_calls=calls,
                            tool_calls=len(done))

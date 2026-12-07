@@ -16,6 +16,8 @@ No ``from __future__ import annotations``: FastAPI resolves these at runtime.
 
 import asyncio
 import logging
+import time
+from collections import deque
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Request
@@ -32,13 +34,45 @@ from backend.app.core.config import Settings, get_settings
 from backend.app.core.db import get_db_session, get_sessionmaker_dependency, set_tenant
 from backend.app.services import ai_usage
 from backend.app.services import ask_sustentra as ask
-from backend.app.services import ask_tools
+from backend.app.services import ask_tools, engagement_setup
 from backend.app.services.audit_log import write_audit_event
 
 logger = logging.getLogger("sustentra.ask")
 
 router = APIRouter(prefix="/v1", tags=["assistant"])
 LIMIT_CODE = "ai_limit_reached"
+TARGET = "engagement_assistant"  # not "engagement": the event is for spend and audit, not for the engagement's Activity feed
+MAX_PER_MINUTE = 20
+
+# One question in flight per person, and at most MAX_PER_MINUTE a minute (per process: the app runs one worker per
+# container, and the monthly limit is the ceiling across them).
+_in_flight: set[str] = set()
+_recent: dict[str, deque[float]] = {}
+
+
+def reset_throttle() -> None:
+    _in_flight.clear()
+    _recent.clear()
+
+
+def _throttle(user: CurrentUser) -> JSONResponse | None:
+    key, now = str(user.id), time.monotonic()
+    if key in _in_flight:
+        return _busy("ask_busy", "You already have a question being answered. Wait for it to finish.", 5)
+    stamps = _recent.setdefault(key, deque())
+    while stamps and now - stamps[0] >= 60:
+        stamps.popleft()
+    if len(stamps) >= MAX_PER_MINUTE:
+        return _busy("ask_rate_limited", "That is a lot of questions in a minute. Try again shortly.",
+                     max(1, int(60 - (now - stamps[0])) + 1))
+    stamps.append(now)
+    if len(_recent) > 5000:
+        _recent.clear()
+    return None
+
+
+def _busy(code: str, detail: str, wait: int) -> JSONResponse:
+    return JSONResponse(status_code=429, content={"detail": detail, "code": code}, headers={"Retry-After": str(wait)})
 
 
 class Turn(BaseModel):
@@ -85,7 +119,7 @@ async def _audit(sessions: async_sessionmaker[AsyncSession], request: Request, u
             await set_tenant(session, engagement["org_id"])
             await write_audit_event(
                 session, ask.EVENT, org_id=engagement["org_id"], actor_user_id=user.id, actor_role=user.role,
-                target_type="engagement", target_id=str(engagement["id"]),
+                target_type=TARGET, target_id=str(engagement["id"]),
                 request_id=getattr(request.state, "request_id", None),
                 ip_address=request.client.host if request.client else None,
                 user_agent=request.headers.get("user-agent"), metadata=metadata)
@@ -106,6 +140,19 @@ async def ask_sustentra(
     conversation so far (context only)."""
 
     engagement = await _visible(db, engagement_id, user)
+    limited = _throttle(user)
+    if limited is not None:
+        await db.commit()
+        return limited
+    _in_flight.add(str(user.id))
+    try:
+        return await _answer(engagement, body, request, user, db, sessions)
+    finally:
+        _in_flight.discard(str(user.id))
+
+
+async def _answer(engagement: dict[str, Any], body: AskBody, request: Request, user: CurrentUser, db: AsyncSession,
+                  sessions: async_sessionmaker[AsyncSession]) -> Any:
     settings = get_settings()
     org_id = engagement["org_id"]
     meta: dict[str, Any] = {"question_chars": len(body.question), "history_turns": len(body.history)}
@@ -145,7 +192,10 @@ async def ask_sustentra(
             await set_tenant(session, org_id)
             await ai_usage.record(session, org_id=org_id, engagement_id=engagement["id"], feature=ask.FEATURE,
                                   provider=client.provider, reply=reply, user_id=user.id)
-        if reply.outcome != "ok" or reply.output is None:
+        if reply.outcome in ("invalid", "incomplete"):  # asked again by the loop
+            logger.warning("ask_sustentra: model reply unusable outcome=%s", reply.outcome)
+            raise ask.BadReply(reply.outcome)
+        if reply.outcome != "ok" or reply.output is None:  # refused
             logger.warning("ask_sustentra: model reply unusable outcome=%s", reply.outcome)
             raise ask.ModelFailed("unavailable")
         return reply.output
@@ -156,10 +206,14 @@ async def ask_sustentra(
         return await ask_tools.look(context, call, evidence)
 
     history = [{"role": t.role, "text": t.text} for t in body.history]
+    contacts = ask.Contacts.of(engagement_setup.present_settings(engagement.get("settings"), engagement["id"]))
     try:
-        outcome = await ask.run(
-            body.question, history, ask=ask_model, look=look, check_limit=check_limit,
-            contacts=ask.Contacts.of(engagement.get("settings")), category_ok=ask_tools.category_checker(engagement))
+        outcome = await asyncio.wait_for(ask.run(
+            body.question, history, ask=ask_model, look=look, check_limit=check_limit, contacts=contacts,
+            category_ok=ask_tools.category_checker(engagement)), timeout=ask.MAX_SECONDS)
+    except TimeoutError:
+        await _audit(sessions, request, user, engagement, _meta(meta, "ask_timeout", [], totals["calls"], totals))
+        return _refuse(504, "ask_timeout", ask.TIMEOUT)
     except ask.LimitReached:
         await _audit(sessions, request, user, engagement, _meta(meta, LIMIT_CODE, [], totals["calls"], totals))
         return _refuse(409, LIMIT_CODE, ask.LIMIT_REACHED)

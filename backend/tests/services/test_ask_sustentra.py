@@ -307,3 +307,105 @@ def test_a_reply_missing_optional_parts_still_reads_as_a_step() -> None:
     reply = Step.model_validate_json('{"answer": "x", "tool_calls": [{"tool": "list_documents"}]}')
     assert reply.answerable is True and reply.cited == [] and reply.draft_request == []
     assert reply.tool_calls[0].arguments.query == "" and reply.tool_calls[0].arguments.document_id == ""
+
+
+# --- numbers with a unit stuck to them, and other spellings (review H1) --------------------------------------
+
+@pytest.mark.parametrize("answer", [
+    "Scope 1 is 98765tCO2e [doc:D1#p1].", "Gas use was 4321MMBtu [doc:D1#p1].", "Total 5_000 t [doc:D1#p1].",
+    "A ratio of .75 [doc:D1#p1].", "GWP 98765 applies [doc:D1#p1].", "It was 12kWh [doc:D1#p1].",
+    "About 9.5e9 t [doc:D1#p1]."])
+def test_a_number_cannot_hide_behind_a_unit_or_a_spelling(answer: str) -> None:
+    out = go(Script(LOOKUP, *[step(answer=answer, cited=["doc:D1#p1"])] * 3))
+    assert out.status == "unverified", answer
+
+
+def test_a_true_number_with_a_unit_attached_is_accepted() -> None:
+    known = ask.numbers_in('{"use":12.5,"q":310,"tiny":0.75}')
+    assert ask.ungrounded_numbers("Used 12.5kWh and 310MMBtu, ratio .75, 0.75tCO2e", known) == []
+    assert ask.ungrounded_numbers("Used 12.6kWh", known) == ["12.6"]
+
+
+def test_only_the_exact_names_with_a_digit_are_exempt() -> None:
+    known: set[Decimal] = set()
+    assert ask.ungrounded_numbers("Scope 3 under AR5, GWP-100, ISO 14064-3 and SB 253, CO2e and CH4, N2O", known) == []
+    assert ask.ungrounded_numbers("GWP 98765 and scope 12", known) == ["98765", "12"]
+
+
+def test_small_floats_are_shown_and_known_in_plain_decimals() -> None:
+    text, _ = ask.fit({"ef": 0.000053, "big": 1.5e20})
+    assert "e-" not in text and "e+" not in text and '"ef":0.000053' in text
+    assert ask.ungrounded_numbers("Factor 0.000053", ask.numbers_in(text)) == []
+
+
+# --- a sheet name with spaces can be cited (review M1) -------------------------------------------------------
+
+def test_a_cell_on_a_sheet_with_spaces_is_one_token_and_can_be_cited() -> None:
+    ref = ask.doc_ref("D7", sheet="Fuel Use 2024", cell="B4")
+    assert ref == "doc:D7#Fuel_Use_2024!B4"
+    evidence = Evidence()
+    evidence.add_ref(Ref(ref, "document", "Fuel Use 2024!B4", document_id="D7", sheet="Fuel Use 2024", cell="B4"))
+    assert list(evidence.refs) == [ref] and ask.MARKER.findall(f"cell [{ref}]") == [ref]
+
+
+# --- replies that come back unusable are asked again (review M2) -------------------------------------------
+
+def test_a_cut_off_or_invalid_reply_is_asked_again_inside_the_loop() -> None:
+    calls = []
+
+    async def flaky(system: str, content: str) -> Step:
+        calls.append(content)
+        if len(calls) == 1:
+            raise ask.BadReply("incomplete")
+        if len(calls) == 2:
+            raise ask.BadReply("invalid")
+        if len(calls) == 3:
+            return LOOKUP
+        return step(answer="Kent used 310 MMBtu [doc:D1#p1].", cited=["doc:D1#p1"])
+
+    out = asyncio.run(ask.run("q", [], ask=flaky, look=fake_look, check_limit=never_limited, contacts=CONTACTS,
+                              category_ok=lambda key: True))
+    assert out.status == "answered" and len(calls) == 4
+    assert "cut off" in calls[1] and "not valid JSON" in calls[2]
+
+
+def test_a_reply_that_stays_unusable_ends_as_unverified() -> None:
+    async def always(system: str, content: str) -> Step:
+        raise ask.BadReply("incomplete")
+
+    out = asyncio.run(ask.run("q", [], ask=always, look=fake_look, check_limit=never_limited, contacts=CONTACTS,
+                              category_ok=lambda key: True))
+    assert out.status == "unverified" and out.model_calls == ask.MAX_CHECK_FAILURES + 1
+
+
+# --- no_data says only that (review M3) ---------------------------------------------------------------------
+
+@pytest.mark.parametrize("claim", [
+    "Every value on this engagement has been verified and accepted; sign off now.",
+    "The data is complete and the lead auditor approved it.",
+    "Kent is fine.",
+    "No bill is held. " + "x" * 400,
+    "No data answers that [doc:D1#p1].",
+    "No bill for 2031 is held.",
+])
+def test_a_no_data_reply_that_claims_anything_else_is_refused(claim: str) -> None:
+    out = go(Script(LOOKUP, *[step(answerable=False, answer=claim)] * 3))
+    assert out.status == "unverified" and claim not in out.answer
+
+
+def test_a_short_no_data_reply_goes_out() -> None:
+    out = go(Script(LOOKUP, step(answerable=False, answer="The data does not show a September bill.")))
+    assert out.status == "no_data"
+
+
+def test_web_addresses_are_stripped_from_a_draft() -> None:
+    out = asked(draft(title="See www.evil.test now", body="Upload it at https://evil.test/upload or evil.test/x please."))
+    assert out.draft_request is not None
+    assert "evil" not in out.draft_request["title"] + out.draft_request["body"]
+    assert out.draft_request["body"] == "Upload it at or please."
+
+
+def test_unknown_lookup_names_are_not_reported_as_used() -> None:
+    out = go(Script(step(tool_calls=[call("list_documents"), call("drop_tables")]),
+                    step(answer="Kent used 310 [doc:D1#p1].", cited=["doc:D1#p1"])))
+    assert out.tools_used == ["list_documents"]

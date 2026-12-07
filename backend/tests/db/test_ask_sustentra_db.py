@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import time
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -49,13 +50,17 @@ class FakeModel:
     provider = "anthropic"
     model = "claude-sonnet-5-5"
 
-    def __init__(self, *replies: Any, cost: int = COST, fail: bool = False) -> None:
+    def __init__(self, *replies: Any, cost: int = COST, fail: bool = False, outcomes: list[str] | None = None,
+                 delay: float = 0.0) -> None:
         self.replies, self.cost, self.fail, self.contents = list(replies), cost, fail, []
+        self.outcomes, self.delay = list(outcomes or []), delay
         self.error: BaseException | None = None
 
     def structured(self, *, system: str, content: str, output_type: Any, max_tokens: int) -> StructuredReply[Any]:
         assert output_type is ask.Step and max_tokens == ask.MAX_STEP_TOKENS
         self.contents.append(content)
+        if self.delay:
+            time.sleep(self.delay)
         if self.fail:
             raise ConnectionError("the network is down")
         reply = self.replies.pop(0)
@@ -65,7 +70,8 @@ class FakeModel:
             self.error = exc
             print("FAKE MODEL SCRIPT ERROR", repr(exc))
             raise
-        return StructuredReply(outcome="ok", output=ask.Step.model_validate(step), model="claude-sonnet-5-5",
+        outcome = self.outcomes.pop(0) if self.outcomes else "ok"
+        return StructuredReply(outcome=outcome, output=ask.Step.model_validate(step) if outcome == "ok" else None, model="claude-sonnet-5-5",
                                usage=TokenUsage(input_tokens=2_000, output_tokens=300), cost_microusd=self.cost,
                                request_id="req-ask", stop_reason="end_turn")
 
@@ -94,6 +100,11 @@ def final(pick: Callable[[list[str]], tuple[str, list[str]]], **extra: Any) -> C
         return {"answer": text, "cited": cited, **extra}
 
     return build
+
+
+@pytest.fixture(autouse=True)
+def fresh_throttle() -> None:
+    assistant_api.reset_throttle()
 
 
 @pytest.fixture
@@ -134,7 +145,8 @@ def rows(sql: str, *args: Any) -> list[dict[str, Any]]:
 
 def audit_events(eid: str) -> list[dict[str, Any]]:
     found = rows("SELECT actor_user_id, actor_role, metadata, target_id FROM audit_logs "
-                 "WHERE event_type = 'assistant_question' AND target_id = $1 ORDER BY created_at", eid)
+                 "WHERE event_type = 'assistant_question' AND target_type = 'engagement_assistant' AND target_id = $1 "
+                 "ORDER BY created_at", eid)
     return [{**r, "metadata": json.loads(r["metadata"]) if isinstance(r["metadata"], str) else r["metadata"]}
             for r in found]
 
@@ -227,7 +239,7 @@ def test_the_lookups_never_show_another_engagements_or_another_organizations_doc
     model = FakeModel(
         tools(("list_documents", {}), ("get_evidence_tree", {}), ("get_document_values", {"document_id": "OTHER-ENG"}),
               ("get_document_values", {"document_id": "OTHER-ORG"}), ("get_document_values", {"document_id": "D0"})),
-        {"answerable": False, "answer": "Only D0 is on this engagement."})
+        {"answerable": False, "answer": "No other document is on this engagement."})
     use(monkeypatch, model)
     assert ask_it(eid).status_code == 200
     seen = model.contents[1]
@@ -463,12 +475,73 @@ def test_the_placeholder_chat_route_is_gone(wired: FakeStore) -> None:
     assert call("POST", "/api/v1/assistant/chat", "a_member", {"engagement_id": eid, "message": "hi"}).status_code in (404, 405)
 
 
-def test_the_question_shows_in_the_activity_log_without_its_words(wired: FakeStore, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_question_is_audited_but_kept_out_of_the_activity_feed(wired: FakeStore,
+                                                                    monkeypatch: pytest.MonkeyPatch) -> None:
     eid = engagement(wired, docs=1)
     use(monkeypatch, FakeModel({"answerable": False, "answer": f"{SECRET}-ANSWER nothing here."}))
     assert ask_it(eid, f"{SECRET} question").status_code == 200
+    assert len(audit_events(eid)) == 1
     feed = call("GET", path(eid, "activity"), "a_member")
     assert feed.status_code == 200, feed.text
-    items = [i for i in feed.json()["items"] if i["event_type"] == "assistant_question"]
-    assert len(items) == 1 and items[0]["label"] == "Asked Sustentra's AI"
-    assert "asked Sustentra's AI a question" in items[0]["summary"] and SECRET not in feed.text
+    assert not [i for i in feed.json()["items"] if i["event_type"] == "assistant_question"] and SECRET not in feed.text
+
+
+def test_an_unusable_reply_is_asked_again_and_each_call_is_recorded(wired: FakeStore,
+                                                                    monkeypatch: pytest.MonkeyPatch) -> None:
+    eid = engagement(wired, docs=1)
+    model = FakeModel({}, {}, {"answerable": False, "answer": "No data answers that."},
+                      outcomes=["incomplete", "invalid", "ok"])
+    use(monkeypatch, model)
+    body = ask_it(eid).json()
+    assert body["status"] == "no_data" and len(model.contents) == 3
+    assert [u["outcome"] for u in usage(eid)] == ["incomplete", "invalid", "ok"]
+    refused = FakeModel({}, outcomes=["refused"])
+    use(monkeypatch, refused)
+    assert ask_it(eid).status_code == 502
+
+
+def test_one_question_in_flight_per_person_and_a_rate_per_minute(wired: FakeStore,
+                                                                monkeypatch: pytest.MonkeyPatch) -> None:
+    eid = engagement(wired, docs=1)
+    assistant_api._in_flight.add(str(call("GET", "/api/v1/auth/me", "a_member").json()["id"]))
+    use(monkeypatch, FakeModel())
+    busy = ask_it(eid)
+    assert busy.status_code == 429 and busy.json()["code"] == "ask_busy" and "retry-after" in busy.headers
+    assistant_api.reset_throttle()
+    nope = {"answerable": False, "answer": "No data answers that."}
+    use(monkeypatch, FakeModel(*[nope] * assistant_api.MAX_PER_MINUTE))
+    for _ in range(assistant_api.MAX_PER_MINUTE):
+        assert ask_it(eid).status_code == 200
+    limited = ask_it(eid)
+    assert limited.status_code == 429 and limited.json()["code"] == "ask_rate_limited"
+    assert int(limited.headers["retry-after"]) >= 1
+    assert ask_it(eid, token="a_admin").status_code != 429  # another person has their own
+
+
+def test_a_question_that_takes_too_long_is_cut_off_with_a_504(wired: FakeStore, monkeypatch: pytest.MonkeyPatch) -> None:
+    eid = engagement(wired, docs=1)
+    monkeypatch.setattr(ask, "MAX_SECONDS", 0.3)
+    use(monkeypatch, FakeModel({"answerable": False, "answer": "No data answers that."}, delay=1.0))
+    response = ask_it(eid)
+    assert response.status_code == 504 and response.json()["code"] == "ask_timeout"
+    assert [e["metadata"]["outcome"] for e in audit_events(eid)] == ["ask_timeout"]
+    assert assistant_api._in_flight == set()  # released
+
+
+def test_the_old_single_client_contact_can_be_a_draft_recipient(wired: FakeStore, monkeypatch: pytest.MonkeyPatch) -> None:
+    eid = engagement(wired, docs=1, settings={"facilities": FACILITIES, "clientContact": {
+        "name": "Old Contact", "email": "old@client.test"}})
+    me = call("GET", f"{BASE}/{eid}", "a_member").json()["settings"]["clientContacts"][0]["id"]
+    draft = {"title": "Bill", "body": "Please send the bill.", "type": "missing_document", "category": "",
+             "recipients": [me]}
+
+    def pick(refs: list[str]) -> tuple[str, list[str]]:
+        return "Setup is as read [eng:setup].", ["eng:setup"]
+
+    use(monkeypatch, FakeModel(tools(("get_engagement", {})), final(pick, draft_request=[draft])))
+    out = ask_it(eid).json()["draft_request"]
+    assert out is not None and [r["name"] for r in out["recipients"]] == ["Old Contact"]
+
+
+def test_a_cell_on_a_sheet_with_spaces_cites_through_the_real_lookup(wired: FakeStore) -> None:
+    assert ask.doc_ref("D1", sheet="Fuel Use 2024", cell="B4") == "doc:D1#Fuel_Use_2024!B4"

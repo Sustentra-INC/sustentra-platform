@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from fastapi import HTTPException
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from backend.app.core.auth import CurrentUser
@@ -69,6 +70,7 @@ class Context:
 
         async with self.sessions() as session, session.begin():
             await set_tenant(session, self.engagement["org_id"])
+            await session.execute(text("SET TRANSACTION READ ONLY"))  # the lookups never write
             yield session
 
 
