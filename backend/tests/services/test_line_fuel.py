@@ -1,5 +1,6 @@
-"""B-11: a single-fuel line sets the fuel type of the records on it. Fictional bills; every expected number is worked
-by hand beside it (EPA Hub 2025: natural gas 53.06 kg CO2 per MMBtu, distillate fuel oil No. 2 73.96 kg per MMBtu)."""
+"""B-11: a single-fuel line sets the fuel type of a record only when a PERSON placed it there. Fictional bills; every
+expected number is worked by hand beside it (EPA Hub 2025: natural gas 53.06 kg CO2, 1 g CH4, 0.1 g N2O per MMBtu;
+distillate fuel oil No. 2 73.96 kg, 3 g, 0.6 g; GWP 28 for CH4 and 265 for N2O)."""
 
 from __future__ import annotations
 
@@ -9,16 +10,23 @@ import pytest
 
 from backend.app.services import calculation_lines as cl
 from backend.app.services.review_bulk_service import plan_accept_all
-from backend.tests.services.test_calculation_lines import GAS_KC, _engagement, _gas, _tree_service
+from backend.app.services.workpaper_export_service import build_workbook
+from backend.tests.services.test_calculation_lines import GAS_KC, GAS_STL, _engagement, _gas, _tree_service
 from backend.tests.services.test_engagement_recalculation_service import FakeStore, _own, _service
 
 OWN_WORDS = "s1:stationary:boiler-house:fac-kc01"
-# the Natural Gas line of the Kansas City plant, created by the reviewer (no bill names natural gas in these tests)
+DIESEL_KC = "s1:stationary:distillate-fuel-oil-no-2:fac-kc01"
+WHO = {"by": "Ana Reyes", "at": "2026-12-02T10:00:00+00:00"}
+# the Natural Gas line of the Kansas City plant, made by the reviewer (no bill names natural gas in these tests)
 NG_LINE = {"evidenceLines": cl.normalize_evidence_lines([{
     "category": "stationary", "level2_label": "Natural Gas", "anchor_kind": "facility", "anchor_id": "fac-kc01",
     "label": "Natural Gas, Kansas City Plant"}])}
-MOVE_DIESEL = {"A": {"placements": [{"from": "s1:stationary:distillate-fuel-oil-no-2:fac-kc01", "to": GAS_KC}]}}
-MOVE_TO_GAS = {"A": {"placements": [{"from": cl.SUPPORTING_UNASSIGNED, "to": GAS_KC}]}}
+
+
+def _moved(source: str, target: str, *, named: bool = True) -> dict:
+    """A reviewer's move of document A, as the move route stores it (the chain and who/when)."""
+
+    return {"A": {"placements": [{"from": source, "to": target}], **({"placedOn": {target: WHO}} if named else {})}}
 
 
 def _bill(fuel: str | None, quantity: float = 212, decision: str | None = "accepted") -> FakeStore:
@@ -45,61 +53,83 @@ def _run(store: FakeStore, decisions: dict | None = None, **settings: Any) -> di
     return _service(store).recalculate(_engagement(**settings), _own, decisions)
 
 
+def _category(result: dict) -> dict:
+    return result["categories"]["stationary_combustion"] or {"lines": [], "total_co2e": 0.0}
+
+
 def _co2(result: dict) -> float:
-    category = result["categories"]["stationary_combustion"]
-    return sum(line["mass_t"]["CO2"] for line in category["lines"]) if category else 0.0
+    return sum(line["mass_t"]["CO2"] for line in _category(result)["lines"])
+
+
+def _co2e(result: dict) -> float:
+    return _category(result)["total_co2e"]
 
 
 def _fields(result: dict) -> list[list[str]]:
     return [a["fields"] for a in result["awaiting_review"]]
 
 
-def test_before_after_unreviewed_natural_gas_on_the_natural_gas_line() -> None:
-    """The bill says natural gas, sits on the Natural Gas line, its fuel type is not accepted.
-    Before: waits on Fuel type, counts nothing. After: counts 212 x 53.06 / 1000 = 11.24872 t CO2."""
+def test_a_bill_the_system_placed_keeps_waiting_on_its_fuel_type() -> None:
+    """The rule-read fuel chose the line, so the line only repeats the reading: nobody decided it. Before and after
+    this change: waiting on Fuel type, 0 t."""
 
     result = _run(_bill("natural_gas", decision=None))
-    assert result["awaiting_review"] == [] and result["fuel_type_notes"] == [
-        {"document_id": "A", "record": "A.pdf", "source": "line", "line_key": GAS_KC, "line_fuel": "Natural Gas",
-         "differs": False, "decided": True, "own_value": None}]
-    assert _co2(result) == pytest.approx(212 * 53.06 / 1000, rel=1e-12)
-    accepted = _run(_bill("natural_gas"))  # the same bill with its fuel type accepted: the same number, no note
-    assert _co2(accepted) == pytest.approx(_co2(result), rel=1e-12)
-    assert accepted["categories"]["stationary_combustion"]["total_co2e"] == pytest.approx(
-        result["categories"]["stationary_combustion"]["total_co2e"], rel=1e-12)
-    assert "fuel_type_notes" not in accepted
+    assert _fields(result) == [["fuel_type"]] and _co2(result) == 0.0 and _co2e(result) == 0.0
+    assert "fuel_type_notes" not in result and result["documents_reviewed"] == 0
+    diesel = _run(_bill("diesel", decision=None))  # any fuel works alike
+    assert _fields(diesel) == [["fuel_type"]] and _co2(diesel) == 0.0 and "fuel_type_notes" not in diesel
+
+
+def test_a_bill_a_person_moved_onto_a_natural_gas_line_takes_the_lines_fuel() -> None:
+    """The bill says natural gas and the system put it on the Kansas City line; a reviewer moved it to the St Louis
+    Natural Gas line. 212 x 53.06 = 11,248.72 kg = 11.24872 t CO2; CH4 212 g x 28 = 0.005936 t, N2O 21.2 g x 265 =
+    0.005618 t: 11.260274 t CO2e (before: waits on Fuel type, 0 t)."""
+
+    store = _bill("natural_gas", decision=None)
+    result = _run(store, _moved(GAS_KC, GAS_STL))
+    assert result["awaiting_review"] == []
+    assert _co2(result) == pytest.approx(11.24872, rel=1e-12) and _co2e(result) == pytest.approx(11.260274, rel=1e-12)
+    assert result["fuel_type_notes"] == [
+        {"document_id": "A", "record": "A.pdf", "source": "line", "line_key": GAS_STL, "line_fuel": "Natural Gas",
+         "differs": False, "decided": True, "own_value": None, "placed_by": "Ana Reyes",
+         "placed_at": "2026-12-02T10:00:00+00:00"}]
+    assert result["documents_reviewed"] == 0  # never "fully reviewed": nobody accepted the fuel type
+    assert _run(_bill("natural_gas"))["documents_reviewed"] == 1  # the same bill with its fuel accepted
+    flags = _category(result)["lines"][0]["flags"]
+    assert "fuel_type_from_line" in flags and "fuel_type_differs_from_line" not in flags
+
+
+def test_a_move_saved_before_names_were_kept_still_counts_without_a_name() -> None:
+    result = _run(_bill("natural_gas", decision=None), _moved(GAS_KC, GAS_STL, named=False))
+    assert _co2(result) == pytest.approx(11.24872, rel=1e-12)
+    note = result["fuel_type_notes"][0]
+    assert note["placed_by"] is None and note["placed_at"] is None
 
 
 def test_a_document_that_states_no_fuel_takes_the_line_a_reviewer_put_it_on() -> None:
-    """No fuel on the bill, moved by the reviewer onto the Natural Gas line: 100 MMBtu x 53.06 / 1000 = 5.306 t CO2
-    (before: waiting on Fuel type, nothing counted)."""
+    """100 MMBtu: 5.306 t CO2 + 100 g x 28 = 0.0028 t + 10 g x 265 = 0.00265 t = 5.31145 t CO2e (before: 0)."""
 
     store = _bill(None, 100)
-    assert _co2(_run(store)) == 0.0  # parked in Unassigned: nothing counts, as before
-    result = _run(store, MOVE_TO_GAS, **NG_LINE)
-    assert result["awaiting_review"] == [] and _co2(result) == pytest.approx(100 * 53.06 / 1000, rel=1e-12)
+    assert _co2(_run(store)) == 0.0  # parked in Unassigned: nothing counts
+    result = _run(store, _moved(cl.SUPPORTING_UNASSIGNED, GAS_KC), **NG_LINE)
+    assert result["awaiting_review"] == []
+    assert _co2(result) == pytest.approx(5.306, rel=1e-12) and _co2e(result) == pytest.approx(5.31145, rel=1e-12)
     assert result["fuel_type_notes"][0]["line_key"] == GAS_KC
 
 
 def test_a_fuel_a_person_set_that_differs_from_the_line_is_kept_flagged_and_counted_as_their_fuel() -> None:
-    """Diesel accepted by a reviewer on a bill moved onto the Natural Gas line: 212 x 73.96 / 1000 = 15.67952 t CO2
-    (distillate fuel oil), not natural gas's 11.24872 t. Same number as before; only the flag is new."""
+    """Diesel accepted, bill moved onto the Natural Gas line: 212 x 73.96 = 15.67952 t CO2; 212 x 3 g x 28 = 0.017808 t,
+    212 x 0.6 g x 265 = 0.033708 t: 15.731036 t CO2e. Same numbers as before; only the flag is new."""
 
-    result = _run(_bill("diesel"), MOVE_DIESEL, **NG_LINE)
+    result = _run(_bill("diesel"), _moved(DIESEL_KC, GAS_KC), **NG_LINE)
     assert result["awaiting_review"] == []
-    assert _co2(result) == pytest.approx(212 * 73.96 / 1000, rel=1e-12)
-    assert result["fuel_type_notes"] == [
-        {"document_id": "A", "record": "A.pdf", "source": "document", "line_key": GAS_KC, "line_fuel": "Natural Gas",
-         "differs": True, "decided": True, "own_value": "diesel"}]
-    stationary = result["categories"]["stationary_combustion"]
-    assert "fuel_type_differs_from_line" in stationary["lines"][0]["flags"]
+    assert _co2(result) == pytest.approx(15.67952, rel=1e-12) and _co2e(result) == pytest.approx(15.731036, rel=1e-12)
+    assert result["fuel_type_notes"][0]["source"] == "document" and result["fuel_type_notes"][0]["differs"] is True
+    assert "fuel_type_differs_from_line" in _category(result)["lines"][0]["flags"]
 
 
 def test_a_stated_fuel_nobody_accepted_that_differs_from_the_line_is_kept_and_still_waits() -> None:
-    """The document says diesel, nobody accepted it, a reviewer moved it onto the Natural Gas line: it keeps its own
-    value, is flagged, still waits on Fuel type and counts nothing (before: the same, without the flag)."""
-
-    result = _run(_bill("diesel", decision=None), MOVE_DIESEL, **NG_LINE)
+    result = _run(_bill("diesel", decision=None), _moved(DIESEL_KC, GAS_KC), **NG_LINE)
     assert result["awaiting_review"] == [{"document_id": "A", "record": "A.pdf", "canonical_type_id": "CT-S1-FUELQTY",
                                           "fields": ["fuel_type"], "flags": ["fuel_type_differs_from_line"],
                                           "category": "stationary_combustion"}]
@@ -107,36 +137,81 @@ def test_a_stated_fuel_nobody_accepted_that_differs_from_the_line_is_kept_and_st
     assert result["fuel_type_notes"][0]["differs"] is True and result["fuel_type_notes"][0]["decided"] is False
 
 
+def test_a_pending_ai_suggestion_of_another_fuel_raises_the_flag() -> None:
+    """Nobody accepted anything; Sustentra's AI suggested diesel; a reviewer moved the bill onto the Natural Gas line.
+    The line's fuel counts (11.24872 t CO2) and the contrary suggestion is not ignored: flag + its value in the note."""
+
+    store = _bill("diesel", decision=None)
+    for item in store.results["A"][0]["items"]:
+        if item["field_name"] == "fuel_type":
+            item["validation_flags"] = ["ai_suggested"]
+    # an AI value is invisible to placement, so the bill starts unassigned and the reviewer moves it from there
+    result = _run(store, _moved(cl.SUPPORTING_UNASSIGNED, GAS_KC), **NG_LINE)
+    assert result["awaiting_review"] == [] and _co2(result) == pytest.approx(11.24872, rel=1e-12)
+    note = result["fuel_type_notes"][0]
+    assert note["source"] == "line" and note["differs"] is True and note["own_value"] == "diesel"
+    assert {"fuel_type_from_line", "fuel_type_differs_from_line"} <= set(_category(result)["lines"][0]["flags"])
+
+
 def test_a_rejected_fuel_type_is_not_overwritten_by_the_line() -> None:
-    result = _run(_bill("natural_gas", decision="rejected"))
+    result = _run(_bill("natural_gas", decision="rejected"), _moved(GAS_KC, GAS_STL))
     assert _fields(result) == [["fuel_type"]] and _co2(result) == 0.0 and "fuel_type_notes" not in result
 
 
 def test_a_line_named_in_the_reviewers_own_words_is_untouched() -> None:
     mine = cl.normalize_evidence_lines([{"category": "stationary", "level2_label": "Boiler house",
                                          "anchor_kind": "facility", "anchor_id": "fac-kc01", "label": "Boiler house"}])
-    result = _run(_bill("natural_gas", decision=None),
-                  {"A": {"placements": [{"from": GAS_KC, "to": OWN_WORDS}]}}, evidenceLines=mine)
+    result = _run(_bill("natural_gas", decision=None), _moved(GAS_KC, OWN_WORDS), evidenceLines=mine)
     assert _fields(result) == [["fuel_type"]] and _co2(result) == 0.0 and "fuel_type_notes" not in result
 
 
-def test_a_bill_on_no_line_still_waits_on_its_fuel_type() -> None:
-    store = _bill("natural_gas", decision=None)
-    result = _run(store, {"A": {"placements": [{"from": GAS_KC, "to": cl.SUPPORTING_UNASSIGNED}]}})
+def test_a_bill_a_person_moved_off_every_line_still_waits() -> None:
+    result = _run(_bill("natural_gas", decision=None), _moved(GAS_KC, cl.SUPPORTING_UNASSIGNED))
     assert _fields(result) == [["fuel_type"]] and "fuel_type_notes" not in result
 
 
 def test_the_schedule_and_the_recalculation_say_the_same() -> None:
     store = _bill("natural_gas", decision=None)
-    schedule = _tree_service(store).schedule(_engagement(), _own, GAS_KC)
-    assert schedule is not None and schedule["rows"][0]["waiting_on"] == [] and schedule["calculated"] is True
-    assert schedule["rows"][0]["fuel_type_source"]["source"] == "line"
+    auto = _tree_service(store).schedule(_engagement(), _own, GAS_KC)
+    assert auto is not None and auto["rows"][0]["waiting_on"] == ["Fuel type"] and auto["calculated"] is False
+    assert "fuel_type_source" not in auto["rows"][0]
+    placed = _tree_service(store).schedule(_engagement(), _own, GAS_STL, _moved(GAS_KC, GAS_STL))
+    assert placed is not None
+    row = placed["rows"][0]
+    assert row["waiting_on"] == [] and row["accepted"] is True and placed["calculated"] is True
+    assert row["fuel_type_source"] == {"source": "line", "label": "From the line", "line_key": GAS_STL,
+                                       "fuel": "Natural Gas", "placed_by": "Ana Reyes",
+                                       "placed_at": "2026-12-02T10:00:00+00:00"}
     kept = _bill("diesel", decision=None)
-    other = _tree_service(kept).schedule(_engagement(**NG_LINE), _own, GAS_KC, MOVE_DIESEL)
+    other = _tree_service(kept).schedule(_engagement(**NG_LINE), _own, GAS_KC, _moved(DIESEL_KC, GAS_KC))
     assert other is not None
-    row = other["rows"][0]
-    assert row["waiting_on"] == ["Fuel type"] and row["fuel_type_flags"] == ["fuel_type_differs_from_line"]
-    assert row["fuel_type_source"] == {"source": "document", "label": None, "line_key": GAS_KC, "fuel": "diesel"}
+    differing = other["rows"][0]
+    assert differing["waiting_on"] == ["Fuel type"] and differing["fuel_type_flags"] == ["fuel_type_differs_from_line"]
+    assert differing["fuel_type_source"]["source"] == "document" and differing["fuel_type_source"]["fuel"] == "diesel"
+
+
+def test_the_workpaper_says_where_the_fuel_came_from_and_never_calls_it_reviewed() -> None:
+    import io
+
+    from openpyxl import load_workbook
+
+    result = _run(_bill("natural_gas", decision=None), _moved(GAS_KC, GAS_STL))
+    plain = _run(_bill("natural_gas"))
+    register = {"documents": [], "values": []}
+
+    def book(recalculation: dict) -> Any:
+        data = build_workbook(engagement={"name": "Fictional Co"}, recalculation=recalculation, register=register,
+                              items=[], exported_by="a@example.test")
+        return load_workbook(io.BytesIO(data))
+
+    summary = {r[0].value: r[1].value for r in book(result)["Summary"].iter_rows(min_row=2, max_col=2)}
+    row = summary["Fuel type from the line (not accepted as a value)"]
+    assert row == "A.pdf: Natural Gas, from the line (placed by Ana Reyes, Dec 2, 2026)"
+    assert summary["Documents counted in the totals and fully reviewed (nothing open)"] == 0
+    assert "nobody accepted their fuel type" in (book(result)["Sources"]["A1"].value or "")
+    clean = {r[0].value for r in book(plain)["Summary"].iter_rows(min_row=2, max_col=1)}
+    assert "Fuel type from the line (not accepted as a value)" not in clean
+    assert "nobody accepted" not in (book(plain)["Sources"]["A1"].value or "")
 
 
 def test_accept_all_leaves_a_fuel_type_that_differs_from_its_line_even_with_include_flagged() -> None:
@@ -159,7 +234,7 @@ def test_accept_all_leaves_a_fuel_type_that_differs_from_its_line_even_with_incl
         "fuel_type", "facility_name", "service_period_start", "service_period_end"]  # no line, no hold: as before
 
 
-def test_accept_alls_line_test_names_the_fuel_types_that_differ_from_the_line_their_record_is_on() -> None:
+def test_accept_alls_line_test_only_looks_at_records_a_person_placed() -> None:
     from backend.app.api.review_bulk import _fuel_differs
 
     def differs(store: FakeStore, decisions: dict | None, fuel_value: str) -> Any:
@@ -171,8 +246,6 @@ def test_accept_alls_line_test_names_the_fuel_types_that_differ_from_the_line_th
         item = {"field_name": "fuel_type", "record_index": None, "normalized_value": fuel_value}
         return None if test is None else test(item)
 
-    # diesel stored on a bill sitting on the Natural Gas line: differs; natural gas on it: agrees
-    assert differs(_bill("diesel", decision=None), MOVE_DIESEL, "diesel") is True
-    assert differs(_bill("natural_gas", decision=None), None, "natural_gas") is False
-    # diesel on its own (distillate) line agrees with it
-    assert differs(_bill("diesel", decision=None), None, "diesel") is False
+    assert differs(_bill("diesel", decision=None), _moved(DIESEL_KC, GAS_KC), "diesel") is True
+    assert differs(_bill("natural_gas", decision=None), _moved(GAS_KC, GAS_STL), "natural_gas") is False
+    assert differs(_bill("diesel", decision=None), None, "diesel") is None  # the system's placement: no hold

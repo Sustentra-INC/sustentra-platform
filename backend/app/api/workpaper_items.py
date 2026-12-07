@@ -166,8 +166,8 @@ async def save_workpaper_item(
         # Also where it came from when it was saved or replaced from a request reply's file (``origin``), and the
         # ``supersedes`` that replace added: the reviewers' other relationships stay theirs to edit.
         payload = {k: v for k, v in payload.items() if k not in ("placements", "folderId", "rereadPending", "origin",
-                                                     "partialAccepted")}
-        for kept_key in ("placements", "folderId", "rereadPending", "origin", "partialAccepted"):
+                                                     "partialAccepted", "placedOn")}
+        for kept_key in ("placements", "folderId", "rereadPending", "origin", "partialAccepted", "placedOn"):
             if stored and kept_key in stored[0]["payload"]:
                 payload[kept_key] = stored[0]["payload"][kept_key]
         await _require_known_replacements(engagement, user, payload)

@@ -1,22 +1,28 @@
-"""B-11: a single-fuel calculation line sets the fuel type of the records on it.
+"""B-11: a single-fuel calculation line sets the fuel type of the records a person placed on it.
 
 The one rule for "does this record wait on its fuel type", used by the recalculation (and so by the schedule, the
-Evidence tree, the counts and the totals, which all read the recalculation's ``awaiting_review``) and by accept all:
+Evidence tree, the counts and the totals, which all read the recalculation's ``awaiting_review``) and by accept all.
 
-* A record on a single-fuel line (a stationary, biogenic or mobile line named after one EPA fuel, such as
-  ``s1:stationary:natural-gas:fac-a``) whose fuel type nobody has decided takes the line's fuel, as long as the document
-  does not state another one. It no longer waits on "Fuel type"; the source is the line (``from_line`` = the line key).
-* A fuel type a person accepted or edited, or that the document states, and that names another fuel than the line's, is
-  kept as it is and flagged ``fuel_type_differs_from_line``. A document's stated fuel nobody has accepted still waits (it is
-  not decided), a person's own value counts as it always did.
-* A fuel type a person rejected, or asked more evidence for, is not touched: the person's word stands.
-* A line with no single fuel (no line, a line the reviewer named in their own words, any other category) is untouched.
+The system places a bill by the fuel it reads in it, so an automatic placement is the reading again, never a decision:
+a bill the system placed keeps waiting on its fuel type until a person accepts it (accept all clears them in one click).
+Only a PERSON's placement counts (a reviewer moved the document onto the line: the stored ``placements`` decision).
+For a record a person placed on a single-fuel line (a stationary, biogenic or mobile line named after one EPA fuel):
+
+* a fuel type nobody has decided takes the line's fuel (``line_key`` says where from, ``placed_by``/``placed_at`` who and
+  when, when the move recorded them), as long as the document does not state another fuel;
+* a fuel type a person accepted or edited, or that the document states, naming another fuel than the line's, is kept and
+  flagged ``fuel_type_differs_from_line`` (a stated one nobody accepted still waits, a person's own counts as it always did);
+* a pending suggestion of Sustentra's AI naming another fuel raises the same flag; the line's fuel is used;
+* a fuel type a person rejected, or asked more evidence for, is not touched: the person's word stands.
+
+Anything else (no line, a line the reviewer named in their own words, a bill the system placed) is unchanged.
 
 Pure: no I/O.
 """
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -26,6 +32,7 @@ from backend.app.services.calculation_lines import CalculationLine, slug
 from backend.app.services.reviewed_evidence import MOBILE, REVIEWED, STATIONARY, ReviewedRecord, resolve_fuel_name
 
 DIFFERS_FLAG = "fuel_type_differs_from_line"
+FROM_LINE_FLAG = "fuel_type_from_line"
 FIELD = "fuel_type"
 
 
@@ -33,13 +40,17 @@ FIELD = "fuel_type"
 class FuelType:
     """What a record's fuel type is for the calculation. ``value`` is what is used (None: nothing usable yet),
     ``decided`` whether it counts as decided (a person's, or the line's), ``line_key`` the line it came from (set
-    only when the line gave it), ``differs`` whether the record's own value names another fuel than its line."""
+    only when the line gave it), ``differs`` whether a reading (the record's own value, the document's, or the AI's)
+    names another fuel than the line's, ``own`` that reading."""
 
     value: Any
     decided: bool
     line_key: str | None = None
     line_fuel: str | None = None
     differs: bool = False
+    own: Any = None
+    placed_by: str | None = None
+    placed_at: str | None = None
 
 
 def single_fuel(line: CalculationLine | None, ref: EmissionFactorReference, kind: str) -> str | None:
@@ -69,25 +80,31 @@ def _agrees(ref: EmissionFactorReference, kind: str, value: Any, record: Reviewe
 
 
 def fuel_type_of(record: ReviewedRecord, line: CalculationLine | None, ref: EmissionFactorReference,
-                 fuel_choices: dict[str, str]) -> FuelType:
-    """The record's fuel type under the rule above."""
+                 fuel_choices: dict[str, str], placed: Mapping[str, Any] | None = None) -> FuelType:
+    """The record's fuel type under the rule above. ``placed``: None when the system placed the record, else the
+    stored note of the person's move onto its line (``{"by": name, "at": time}``, either may be missing)."""
 
     item = record.fields.get(FIELD)
     own_decided = item is not None and item.status in REVIEWED
     kind = {STATIONARY: "stationary", MOBILE: "mobile"}.get(record.canonical_type_id)
     line_fuel = single_fuel(line, ref, kind) if kind and line is not None and line.family == kind else None
-    if line_fuel is None or line is None:
+    if line_fuel is None or line is None or placed is None or kind is None:
         return FuelType(item.value if own_decided and item is not None else None, own_decided)
+    by, at = placed.get("by"), placed.get("at")
     if own_decided and item is not None:
         blank = item.value is None or not str(item.value).strip()
-        differs = not blank and not _agrees(ref, str(kind), item.value, record, line_fuel, fuel_choices)
-        return FuelType(item.value, True, None, line_fuel, differs)
+        differs = not blank and not _agrees(ref, kind, item.value, record, line_fuel, fuel_choices)
+        return FuelType(item.value, True, None, line_fuel, differs, item.value if differs else None)
     if item is not None and item.status != "unreviewed":  # rejected, or more evidence asked: the person's word stands
         return FuelType(None, False, None, line_fuel)
     stated = None if item is None else item.extracted
-    if stated is None or not str(stated).strip() or _agrees(ref, str(kind), stated, record, line_fuel, fuel_choices):
-        return FuelType(line_fuel, True, line.key, line_fuel)
-    return FuelType(None, False, None, line_fuel, True)  # the document states another fuel: kept, still to be decided
+    if stated is not None and str(stated).strip() and not _agrees(ref, kind, stated, record, line_fuel, fuel_choices):
+        return FuelType(None, False, None, line_fuel, True, stated)  # the document states another fuel: kept, to be decided
+    suggested = None if item is None or not item.ai_pending else item.ai_value
+    ai_differs = suggested is not None and str(suggested).strip() != "" and not _agrees(
+        ref, kind, suggested, record, line_fuel, fuel_choices)
+    return FuelType(line_fuel, True, line.key, line_fuel, ai_differs, suggested if ai_differs else None,
+                    by if isinstance(by, str) else None, at if isinstance(at, str) else None)
 
 
 def differs_from_line(item: dict[str, Any], record_kind: str, unit: Any, line_fuel: str, ref: EmissionFactorReference,

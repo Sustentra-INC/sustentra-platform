@@ -104,8 +104,6 @@ class DocState:
     halt: dict[str, Any] = field(
         default_factory=lambda: {**NOT_HALTED, "read_outcome": None, "values_from_earlier_read": False,
                                  "partly_read": False, "partly_read_reason": [], "partly_read_resolved": None})
-    # B-11: set by accept all (``review_bulk``) for the one document it works on; never part of the tree
-    fuel_differs: Any = None
 
 
 @dataclass
@@ -698,14 +696,15 @@ class EvidenceTreeService:
     @staticmethod
     def _fuel_source(note: dict[str, Any] | None) -> dict[str, Any]:
         """B-11: where a record's fuel type came from, when it is not the record's own decided value: ``from the line``
-        (the line's single fuel, source line key) or the document's own value that names another fuel than the line's
+        (the line's single fuel, source line key, who placed it and when) or the document's own value that names another fuel than the line's
         (flag ``fuel_type_differs_from_line``). Nothing for any other record."""
 
         if note is None:
             return {}
         out: dict[str, Any] = {"fuel_type_source": {
             "source": note["source"], "label": "From the line" if note["source"] == "line" else None,
-            "line_key": note["line_key"], "fuel": note["line_fuel"] if note["source"] == "line" else note["own_value"]}}
+            "line_key": note["line_key"], "fuel": note["line_fuel"] if note["source"] == "line" else note["own_value"],
+            "placed_by": note.get("placed_by"), "placed_at": note.get("placed_at")}}
         if note["differs"]:
             out["fuel_type_flags"] = ["fuel_type_differs_from_line"]
         return out

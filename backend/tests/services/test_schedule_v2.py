@@ -221,41 +221,14 @@ def _fuel_unreviewed() -> FakeStore:
     return store
 
 
-def test_an_accepted_quantity_with_an_unreviewed_fuel_type_on_a_single_fuel_line_counts_from_the_line() -> None:
-    """B-11 (was: waiting on "Fuel type"). The bill sits on the Natural Gas line and the document says natural gas:
-    the line gives the fuel type, so the record counts and says where the fuel came from."""
-
+def test_an_accepted_quantity_with_an_unreviewed_fuel_type_does_not_count() -> None:
     schedule = _schedule(_fuel_unreviewed())
     row = schedule["rows"][0]
-    assert row["accepted"] is True and row["decision"] == "accepted" and row["waiting_on"] == []
-    assert row["fuel_type_source"] == {"source": "line", "label": "From the line", "line_key": GAS_KC,
-                                       "fuel": "Natural Gas"}
-    assert schedule["values"][0]["decision"] == "accepted" and schedule["values"][0]["waiting_on"] == []
-    assert schedule["values"][0]["fuel_type_source"]["line_key"] == GAS_KC
-    assert schedule["calculated"] is True
-
-
-BOILER = "s1:stationary:boiler-house:fac-kc01"  # a line the reviewer named in their own words: no single fuel
-
-
-def _on_boiler_house() -> tuple[FakeStore, dict, dict]:
-    """The same unreviewed-fuel bill, moved onto a line that is not named after one fuel."""
-
-    mine = cl.normalize_evidence_lines([{"category": "stationary", "level2_label": "Boiler house",
-                                         "anchor_kind": "facility", "anchor_id": "fac-kc01", "label": "Boiler house"}])
-    decisions = {"A": {"placements": [{"from": GAS_KC, "to": BOILER}]}}
-    return _fuel_unreviewed(), decisions, {"evidenceLines": mine}
-
-
-def test_a_fuel_type_that_waits_still_waits_on_a_line_with_no_single_fuel() -> None:
-    """B-11: the rule only changes records on a single-fuel line."""
-
-    store, decisions, settings = _on_boiler_house()
-    schedule = _tree_service(store).schedule(_engagement(**settings), _own, BOILER, decisions)
-    assert schedule is not None
-    row = schedule["rows"][0]
-    assert row["decision"] == "awaiting_other_fields" and row["waiting_on"] == ["Fuel type"]
-    assert "fuel_type_source" not in row
+    assert row["accepted"] is False and row["decision"] == "awaiting_other_fields"
+    assert row["waiting_on"] == ["Fuel type"]
+    assert schedule["values"][0]["decision"] == "awaiting_other_fields"
+    assert schedule["values"][0]["waiting_on"] == ["Fuel type"]
+    assert schedule["calculated"] is False
 
 
 def test_a_rejected_other_field_is_listed_as_rejected_not_waiting() -> None:
@@ -270,13 +243,9 @@ def test_a_rejected_other_field_is_listed_as_rejected_not_waiting() -> None:
 
 def test_the_coverage_month_follows_the_same_rule() -> None:
     months = {m["month"]: m for m in _schedule(_fuel_unreviewed())["coverage"]}
-    assert months["2025-03"]["status"] == "counted_in_part" and months["2025-03"]["waiting_on"] == []  # B-11: was not_reviewed
+    assert months["2025-03"]["status"] == "not_reviewed" and months["2025-03"]["quantity"] is None
+    assert months["2025-03"]["waiting_on"] == ["Fuel type"]
     assert months["2025-01"]["waiting_on"] == []
-    store, decisions, settings = _on_boiler_house()
-    other = _tree_service(store).schedule(_engagement(**settings), _own, BOILER, decisions)
-    assert other is not None
-    month = {m["month"]: m for m in other["coverage"]}["2025-03"]
-    assert month["status"] == "not_reviewed" and month["quantity"] is None and month["waiting_on"] == ["Fuel type"]
 
 
 def test_a_fully_reviewed_record_counts_and_the_line_is_calculated() -> None:

@@ -260,7 +260,11 @@ def test_a_move_is_saved_audited_and_answers_the_payload(store: FakeStore) -> No
     create_line(engagement_id)
     moved = move(engagement_id, "D0", GAS_KENT, PROPANE_KEY)
     assert moved.status_code == 200, moved.text
-    assert moved.json()["payload"] == {"documentId": "D0", "placements": [{"from": GAS_KENT, "to": PROPANE_KEY}]}
+    payload = moved.json()["payload"]
+    # B-11: who put the document on the line and when is kept with the decision
+    placed = payload.pop("placedOn")
+    assert list(placed) == [PROPANE_KEY] and placed[PROPANE_KEY]["by"] and placed[PROPANE_KEY]["at"]
+    assert payload == {"documentId": "D0", "placements": [{"from": GAS_KENT, "to": PROPANE_KEY}]}
     assert tree_lines(engagement_id)[PROPANE_KEY] == ["D0"]
     event = events(engagement_id)[-1]
     assert event["event_type"] == "evidence_document_moved" and event["actor_user_id"] == A_MEMBER

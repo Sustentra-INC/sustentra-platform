@@ -114,7 +114,7 @@ async def _lock_engagement(db: AsyncSession, engagement_id: str) -> dict[str, An
 
 
 async def _checked_document(db: AsyncSession, engagement: dict[str, Any], user: CurrentUser,
-                            document_id: str) -> tuple[Any, list[dict[str, Any]], bool]:
+                            document_id: str) -> tuple[Any, list[dict[str, Any]], bool, Any]:
     """The document where it stands on the Evidence page (the one definition of set aside and of Block 1), refused
     when accept-all may not touch it, and its extraction results."""
 
@@ -136,13 +136,13 @@ async def _checked_document(db: AsyncSession, engagement: dict[str, Any], user: 
     if evidence_id:
         require_evidence(evidence_id, user)
     results = visible(documents_api.current_pipeline_service().list_extraction_results_by_document(document_id), user)
-    state.fuel_differs = _fuel_differs(loaded, state, engagement, service.reference)
-    return state, results, _partly_read(state.document, decisions.get(document_id))
+    return (state, results, _partly_read(state.document, decisions.get(document_id)),
+            _fuel_differs(loaded, state, engagement, service.reference))
 
 
 def _fuel_differs(loaded: Any, state: Any, engagement: dict[str, Any], ref: Any) -> Any:
     """B-11: a test for a fuel type value of this document that names another fuel than the single-fuel line its
-    record sits on (None when no record of it sits on one). The same rule as the recalculation's (``line_fuel``)."""
+    record a person placed on it (None when no record of it is). The same rule as the recalculation's (``line_fuel``)."""
 
     kind = {STATIONARY: "stationary", MOBILE: "mobile"}.get(str(state.canonical_type_id))
     if kind is None:
@@ -150,9 +150,12 @@ def _fuel_differs(loaded: Any, state: Any, engagement: dict[str, Any], ref: Any)
     fuel_choices = parse_inputs(engagement.get("settings")).fuel_choices
     lines = {ln.key: ln for ln in loaded.lines}
     on_line: dict[Any, tuple[str, Any]] = {}  # record_index -> (the line's fuel, the record's quantity unit)
+    system = {s.target for s in state.default_slots}  # where the system put it: only a person's move counts
     for slot in state.slots:
         line = lines.get(slot.target)
-        fuel = line_fuel.single_fuel(line, ref, kind) if line is not None and line.family == kind else None
+        fuel = None
+        if slot.target not in system and line is not None and line.family == kind:
+            fuel = line_fuel.single_fuel(line, ref, kind)
         if fuel is None:
             continue
         for position in slot.records:
@@ -171,13 +174,13 @@ def _fuel_differs(loaded: Any, state: Any, engagement: dict[str, Any], ref: Any)
 
 def _plan(state: Any, results: list[dict[str, Any]], decisions: list[dict[str, Any]], user: CurrentUser,
           include_flagged: bool, field_keys: list[str] | None, engagement: dict[str, Any],
-          partly_read_now: bool = False) -> Plan:
+          partly_read_now: bool = False, fuel_differs: Any = None) -> Plan:
     # BE-14: a document placed in a locked emission category has nothing accepted in bulk (each value is skipped)
     locked = category_lock.locked_in_slots(engagement.get("settings"), [s.target for s in state.slots]) is not None
     return plan_accept_all(
         results, visible(decisions, user), include_flagged=include_flagged, field_keys=field_keys,
         document_id=state.document_id, evidence_id=str(state.document.get("evidence_id") or "") or None,
-        locked=locked, partly_read=partly_read_now, fuel_differs=getattr(state, "fuel_differs", None))
+        locked=locked, partly_read=partly_read_now, fuel_differs=fuel_differs)
 
 
 def _partly_read(document: dict[str, Any], decision: dict[str, Any] | None) -> bool:
@@ -214,9 +217,9 @@ async def accept_all_preview(
     the POST's ``expected_count``. Same refusals as the POST. ``field_keys`` is repeated (``?field_keys=a&field_keys=b``)."""
 
     engagement = await _visible_engagement(db, engagement_id, user, writing=False)
-    state, results, partly = await _checked_document(db, engagement, user, document_id)
+    state, results, partly, fuel_differs = await _checked_document(db, engagement, user, document_id)
     plan = _plan(state, results, reviews_api.current_service().list_by_document(document_id), user,
-                 include_flagged, field_keys, engagement, partly)
+                 include_flagged, field_keys, engagement, partly, fuel_differs)
     # a value whose record cannot be built is left by the POST as ``invalid``: the preview says so too
     service = reviews_api.current_service()
     records, unbuildable = service.prepare_accepts(plan.accept, user.email or "preview", None)
@@ -236,7 +239,7 @@ async def accept_all(
 ) -> Any:
     await _visible_engagement(db, engagement_id, user, writing=True)
     engagement = await _lock_engagement(db, engagement_id)
-    state, results, partly = await _checked_document(db, engagement, user, document_id)
+    state, results, partly, fuel_differs = await _checked_document(db, engagement, user, document_id)
 
     context = AuditContext(
         org_id=org_of(user),
@@ -267,7 +270,7 @@ async def accept_all(
 
     def plan(decisions: list[dict[str, Any]]) -> Plan:
         # called with the decisions as read under the document's lock
-        return _plan(state, results, decisions, user, body.include_flagged, body.field_keys, engagement, partly)
+        return _plan(state, results, decisions, user, body.include_flagged, body.field_keys, engagement, partly, fuel_differs)
 
     try:
         records, skipped = reviews_api.current_service().accept_document(

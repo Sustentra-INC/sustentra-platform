@@ -1134,7 +1134,7 @@ class EngagementRecalculationService:
             "uncounted_values": left_out,
             # Of those, the fully reviewed documents: nothing open on any record (see _documents_reviewed).
             # A partly reviewed document is not counted here, although its reviewed records feed the totals.
-            "documents_reviewed": self._documents_reviewed(records, needs_input, awaiting),
+            "documents_reviewed": self._documents_reviewed(records, needs_input, awaiting + self._from_line_open()),
             # Missing months, duplicates, overlapping and cross-year bills (formula library Q-001..Q-005).
             # Over every document that exists, placed or not: a bill not on a line yet is not a missing month.
             "quality_checks": findings,
@@ -1372,6 +1372,13 @@ class EngagementRecalculationService:
         attached = engagement.get("methodology_gwp")
         return attached if attached is not None else default_choice()
 
+    def _from_line_open(self) -> list[dict[str, Any]]:
+        """B-11: a document with a record whose fuel type came from its line is not "fully reviewed": a person has not
+        accepted that fuel type, so it counts with the documents that still have something to look at."""
+
+        return [{"document_id": r.document_id} for r, v in self.__dict__.get("_fuel_views", {}).values()
+                if v.line_key is not None]
+
     @staticmethod
     def _documents_reviewed(records: list[ReviewedRecord], needs_input: list[dict[str, Any]],
                             awaiting: list[dict[str, Any]]) -> int:
@@ -1591,12 +1598,36 @@ class EngagementRecalculationService:
             slot = filing.slot_of.get(id(record)) if filing is not None else None
             line = filing.known.get(slot.target) if filing is not None and slot is not None else None
             found = (record, line_fuel.fuel_type_of(record, line, self.reference,
-                                                    getattr(self, "_fuel_choices", None) or {}))
+                                                    getattr(self, "_fuel_choices", None) or {},
+                                                    self._placed_by_person(record, filing, slot)))
             views[id(record)] = found
         return found[1]
 
+    def _placed_by_person(self, record: ReviewedRecord, filing: Any, slot: Any) -> dict[str, Any] | None:
+        """B-11: the stored note of the move by which a person put this record on its line, or None when the system
+        placed it (the line the record's own reading chooses). A person's move is the document decision's
+        ``placements`` chain putting the record on another line than the one the system chose."""
+
+        if filing is None or slot is None:
+            return None
+        default = filing.placements.get(id(record))
+        decision = (getattr(self, "_decisions", None) or {}).get(record.document_id) or {}
+        if default is None or not decision.get("placements") or default.line_key == slot.target:
+            return None
+        notes = decision.get("placedOn")
+        note = notes.get(slot.target) if isinstance(notes, dict) else None
+        return note if isinstance(note, dict) else {}
+
+    def _fuel_flags(self, record: ReviewedRecord, flags: list[str]) -> list[str]:
+        """B-11: the record's flags with ``fuel_type_from_line`` (its fuel came from the line a person placed it on, not
+        from an accepted value) and ``fuel_type_differs_from_line``, where they apply."""
+
+        view = self._fuel_type(record)
+        return [*flags, *([line_fuel.FROM_LINE_FLAG] if view.line_key is not None else []),
+                *([line_fuel.DIFFERS_FLAG] if view.differs else [])]
+
     def _fuel_type_notes(self) -> list[dict[str, Any]]:
-        """B-11: the records whose fuel type came from their line, or names another fuel than their line's."""
+        """B-11: the records whose fuel type came from their line, or that name another fuel than their line's."""
 
         out: list[dict[str, Any]] = []
         for record, view in self.__dict__.get("_fuel_views", {}).values():
@@ -1605,9 +1636,8 @@ class EngagementRecalculationService:
             out.append({"document_id": record.document_id, "record": record.label,
                         "source": "line" if view.line_key is not None else "document",
                         "line_key": view.line_key or self._line_of(record), "line_fuel": view.line_fuel,
-                        "differs": view.differs, "decided": view.decided,
-                        "own_value": None if view.line_key is not None else (
-                            record.fields["fuel_type"].value if view.decided else record.fields["fuel_type"].extracted)})
+                        "differs": view.differs, "decided": view.decided, "own_value": view.own,
+                        "placed_by": view.placed_by, "placed_at": view.placed_at})
         return sorted(out, key=lambda n: (n["document_id"], n["record"]))
 
     def _require_reviewed(self, record: ReviewedRecord, names: tuple[str, ...], awaiting: list[dict[str, Any]]
@@ -1661,8 +1691,7 @@ class EngagementRecalculationService:
             fuel, flags = self._fuel_choice("stationary", code, unit, inputs, needs_input)
             if fuel is None:
                 continue
-            if self._fuel_type(record).differs:
-                flags = [*flags, line_fuel.DIFFERS_FLAG]
+            flags = self._fuel_flags(record, flags)
             dimension = fuel_units.dimension_of(unit)
             base = BASE_UNIT.get(dimension)
             if base is None:
@@ -1791,8 +1820,7 @@ class EngagementRecalculationService:
                 continue
             quantity, unit = amount
             fuel, flags = self._fuel_choice("mobile", str(self._fuel_type(record).value), unit, inputs, needs_input)
-            if self._fuel_type(record).differs:
-                flags = [*flags, line_fuel.DIFFERS_FLAG]
+            flags = self._fuel_flags(record, flags)
             if fuel is None:
                 continue
             base = BASE_UNIT.get(fuel_units.dimension_of(unit))
