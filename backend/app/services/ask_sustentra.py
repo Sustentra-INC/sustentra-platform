@@ -239,12 +239,37 @@ _LIST_ITEM = re.compile(r"^\s*(?:\d{1,2}[.)]|[-*•])\s+", re.MULTILINE)
 _DOTS = str.maketrans({"\u2024": ".", "\u3002": ".", "\uff0e": ".", "\ufe52": "."})
 
 
-def normal(text: str) -> str:
-    """Text as it is checked and returned: look-alike dots as dots, NFKC, and invisible format characters (zero-width
-    spaces and joiners, soft hyphen, word joiner, bidi marks: Unicode category Cf) removed."""
+_FILLERS = frozenset("\u3164\u115f\u1160\uffa0\u034f")  # Hangul fillers and the combining grapheme joiner
+_HIDDEN_CATEGORIES = frozenset({"Cf", "Mn", "Me", "Co", "Cn"})
 
-    text = unicodedata.normalize("NFKC", str(text or "").translate(_DOTS))
-    return "".join(c for c in text if unicodedata.category(c) != "Cf")
+
+def _invisible(c: str) -> bool:
+    """A character that shows nothing (or only changes its neighbour): format, combining and enclosing marks (zero-width
+    characters, soft hyphen, variation selectors), private use, unassigned, Hangul fillers, and any space but " "."""
+
+    category = unicodedata.category(c)
+    return (category in _HIDDEN_CATEGORIES or c in _FILLERS or "\ufe00" <= c <= "\ufe0f"
+            or "\U000e0100" <= c <= "\U000e01ef" or "\u180b" <= c <= "\u180f" or (category == "Zs" and c != " "))
+
+
+def _folded(text: str) -> str:
+    return unicodedata.normalize("NFKC", str(text or "").translate(_DOTS))
+
+
+def normal(text: str) -> str:
+    """Text as it is checked and returned: look-alike dots as dots, NFKC, and invisible characters removed (see
+    ``_invisible``; other spaces were already made plain spaces by NFKC)."""
+
+    return "".join(c for c in _folded(text) if not _invisible(c) or c == " ")
+
+
+def hides_digits(text: str) -> bool:
+    """True when an invisible character sits right next to a digit (9<ZWSP>8, 1<CGJ>2): a figure written that way
+    cannot be checked as shown, so the text is not accepted."""
+
+    folded = _folded(text)
+    return any(_invisible(c) and ((i > 0 and folded[i - 1].isdigit()) or (i + 1 < len(folded) and folded[i + 1].isdigit()))
+               for i, c in enumerate(folded))
 
 
 def _decimal(token: str) -> Decimal | None:
@@ -455,6 +480,10 @@ def check_answer(step: Step, evidence: Evidence, *, looked_up: bool) -> tuple[li
         elif not valid:
             problems.append("The answer cites no source. Cite each claim with a ref from a lookup, or set answerable "
                             "to false if the lookups do not answer the question.")
+    raw = step.answer + " " + " ".join(_draft_text(d) for d in step.draft_request)
+    if hides_digits(raw):
+        problems.append("The text has invisible characters next to digits, so its numbers cannot be checked. Write "
+                        "numbers plainly.")
     bad = ungrounded_numbers(answer + " " + " ".join(_draft_text(d) for d in step.draft_request), evidence.numbers)
     if bad:
         problems.append("These numbers are not in any lookup result: " + ", ".join(bad[:8])

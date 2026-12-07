@@ -604,3 +604,19 @@ def test_the_old_single_client_contact_can_be_a_draft_recipient(wired: FakeStore
 
 def test_a_cell_on_a_sheet_with_spaces_cites_through_the_real_lookup(wired: FakeStore) -> None:
     assert ask.doc_ref("D1", sheet="Fuel Use 2024", cell="B4") == "doc:D1#Fuel_Use_2024!B4"
+
+
+def test_private_use_markers_in_a_draft_give_a_normal_answer_not_a_500(wired: FakeStore,
+                                                                      monkeypatch: pytest.MonkeyPatch) -> None:
+    eid = engagement(wired, docs=1)
+    draft = {"title": "Bill", "body": "Send gas-bill.pdf \ue0009\ue001 now", "type": "clarify", "category": "",
+             "recipients": []}
+
+    def pick(refs: list[str]) -> tuple[str, list[str]]:
+        return "Setup is as read [eng:setup].", ["eng:setup"]
+
+    use(monkeypatch, FakeModel(tools(("get_engagement", {})), *[final(pick, draft_request=[draft])] * 3))
+    response = ask_it(eid)
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "unverified"  # digits next to private-use marks are not accepted
+    assert "\ue000" not in response.text

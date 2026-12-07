@@ -466,7 +466,7 @@ def test_scientific_notation_is_one_value_and_true_ones_are_accepted() -> None:
 
 
 def test_format_characters_are_removed_from_what_is_returned() -> None:
-    out = go(Script(LOOKUP, step(answer="Kent\u200b used 310\u00ad MMBtu [doc:D1#p1].", cited=["doc:D1#p1"],
+    out = go(Script(LOOKUP, step(answer="Kent\u200b used 310 MMBtu\u00ad [doc:D1#p1].", cited=["doc:D1#p1"],
                                  draft_request=[draft(title="Gas\u200b bill", body="Send the\u2060 bill.")])))
     assert out.answer == "Kent used 310 MMBtu [doc:D1#p1]." and out.draft_request is not None
     assert out.draft_request["title"] == "Gas bill" and out.draft_request["body"] == "Send the bill."
@@ -484,3 +484,33 @@ def test_look_alike_dots_do_not_hide_a_domain_and_whole_file_names_stay() -> Non
     for sneaky in ("evil\u2024test", "evil\u3002test", "evil\uff0etest", "evil\ufe52test"):
         assert "evil" not in ask.strip_urls(f"Upload to {sneaky} now"), sneaky
     assert ask.strip_urls("Send Kent.Cannery.pdf and gas-bill-0.pdf") == "Send Kent.Cannery.pdf and gas-bill-0.pdf"
+
+
+# --- more invisible characters next to digits (re-review 3) -----------------------------------------------
+
+@pytest.mark.parametrize("gap", ["\u034f", "\ufe0f", "\u3164", "\u115f", "\u1160", "\uffa0", "\u0301", "\u20dd",
+                                 "\U000e0100", "\u180b", "\ue000", "\u200b", "\u00ad", "\u2060"])
+def test_an_invisible_character_between_digits_makes_the_text_unchecked(gap: str) -> None:
+    answer = f"Total 9{gap}8{gap}7{gap}6{gap}5 t [doc:D1#p1]."
+    assert ask.hides_digits(answer), repr(gap)
+    out = go(Script(LOOKUP, *[step(answer=answer, cited=["doc:D1#p1"])] * 3))
+    assert out.status == "unverified", repr(gap)
+    drafted = step(answer="Kent used 310 [doc:D1#p1].", cited=["doc:D1#p1"],
+                   draft_request=[draft(body=f"Send 98{gap}765 please.")])
+    assert go(Script(LOOKUP, drafted, drafted, drafted)).status == "unverified", repr(gap)
+
+
+def test_invisible_characters_away_from_digits_are_only_removed() -> None:
+    assert not ask.hides_digits("Kent\u200b used 310 MMBtu\u00ad [doc:D1#p1].")
+    assert ask.normal("a\u3164b\u034fc\ufe0fd\ue000e") == "abcde"
+
+
+def test_private_use_characters_in_a_draft_cannot_break_the_link_stripper() -> None:
+    body = "Send gas-bill.pdf \ue0000\ue001 and \ue000999\ue001 now"
+    cleaned = ask.strip_urls(body)
+    assert cleaned == "Send gas-bill.pdf 0 and 999 now" and "\ue000" not in cleaned
+    bad = step(answer="Kent used 310 [doc:D1#p1].", cited=["doc:D1#p1"], draft_request=[draft(body=body)])
+    out = go(Script(LOOKUP, bad, bad, bad))  # digits next to private-use marks cannot be checked: refused, not a crash
+    assert out.status == "unverified"
+    ok = asked(draft(body="Send gas-bill.pdf \ue000x\ue001 now"))
+    assert ok.draft_request is not None and "\ue000" not in ok.draft_request["body"]
