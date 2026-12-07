@@ -1,5 +1,9 @@
 # Changelog
 
+## E8 (R34): a correction needs a reason (7 Dec 2026)
+
+`PUT /evidence/{evidence_id}/fields/{field_name}/review` with `decision: "edited"` and no `reviewer_note` (missing, empty or blank) now answers `422 {"detail": "reason_required"}` and stores nothing; before it answered 200. `reviewer_note` max is 1000 (was 500). Accept, reject (still `400`, a reason required), and needs_more_evidence are unchanged. No numbers move. Debo: the Correct form needs a required reason field (1-1000 characters) and should show the 422 as "Say why the value is corrected".
+
 ## B-4: server sentences name Supporting documents, not "Evidence" or "Extraction Review" (6 Dec 2026)
 
 Stacked on B-3. Wording only: no route, field, code, status or number changes. The frontend maps halts and findings by code, never by sentence. Debo: nothing to wire; the UI shows these sentences as written. One sentence of the frontend's own still names "Extraction Review" (`RecalculationInputs.tsx:172-173`, "Review it in Extraction Review to include it."): change it to "Open it from Supporting documents to review it." The Excel sheet named "Evidence" and "Setup" in the hints are unchanged.

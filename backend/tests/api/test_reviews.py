@@ -65,6 +65,7 @@ def test_put_review_stores_edited_decision(client):
             "reviewer_id": "reviewer-1",
             "reviewed_value": 30000,
             "reviewed_unit": "MMBtu",
+            "reviewer_note": "Bill page 2 shows 30,000",
         },
     )
     assert response.status_code == 200
@@ -195,9 +196,9 @@ def test_reject_without_a_reason_is_refused_and_nothing_is_stored(client, note):
     assert client.get("/v1/evidence/EV-1/reviews").json() == []
 
 
-def test_reject_reason_is_capped_at_500_characters(client):
-    assert _reject(client, "x" * 500).status_code == 200
-    assert _reject(client, "x" * 501).status_code == 422
+def test_reject_reason_is_capped_at_1000_characters(client):
+    assert _reject(client, "x" * 1000).status_code == 200
+    assert _reject(client, "x" * 1001).status_code == 422
 
 
 def test_a_rejected_value_can_be_put_back_by_a_later_accept(client):
@@ -221,3 +222,39 @@ def test_accept_does_not_need_a_reason(client):
         json={"candidate": _candidate(), "decision": "accepted"},
     )
     assert response.status_code == 200 and response.json()["reviewer_note"] is None
+
+
+def _edit(client, **extra):
+    return client.put(
+        "/v1/evidence/EV-1/fields/activity_quantity/review",
+        json={"candidate": _candidate(), "decision": "edited", "reviewed_value": 27500, "reviewed_unit": "MMBtu", **extra},
+    )
+
+
+def test_a_correction_needs_a_reason_and_keeps_the_extracted_value(client):
+    """E8 (R34): the e2e repro was an edit with no reviewer_note answering 200."""
+
+    for missing in ({}, {"reviewer_note": None}, {"reviewer_note": ""}, {"reviewer_note": "   \t "}):
+        refused = _edit(client, **missing)
+        assert (refused.status_code, refused.json()) == (422, {"detail": "reason_required"}), missing
+    assert client.get("/v1/evidence/EV-1/reviews").json() == []  # nothing was stored
+
+    saved = _edit(client, reviewer_note="  Meter read twice, bill shows 27,500  ")
+    assert saved.status_code == 200
+    body = saved.json()
+    assert body["reviewed_value"] == 27500 and body["reviewer_note"] == "Meter read twice, bill shows 27,500"
+    assert body["candidate_snapshot"]["normalized_value"] == 28100  # the extracted value stays on record
+
+
+def test_a_reason_of_1000_characters_is_kept_and_1001_is_refused(client):
+    assert _edit(client, reviewer_note="r" * 1000).status_code == 200
+    assert _edit(client, reviewer_note="r" * 1001).status_code == 422
+
+
+def test_accept_and_need_more_evidence_still_take_no_reason(client):
+    accepted = client.put(
+        "/v1/evidence/EV-1/fields/activity_quantity/review", json={"candidate": _candidate(), "decision": "accepted"})
+    assert accepted.status_code == 200 and accepted.json()["reviewer_note"] is None
+    more = client.put("/v1/evidence/EV-1/fields/activity_quantity/review",
+                      json={"candidate": _candidate(), "decision": "needs_more_evidence"})
+    assert more.status_code == 200
