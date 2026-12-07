@@ -1,5 +1,14 @@
 # Changelog
 
+## B-7: Setup saves in the Activity log record only real changes and show repeats once (6 Dec 2026)
+
+No route is new, no migration, no number changes. Events already logged are untouched (the table is add-only).
+
+- **`PATCH /engagements/{id}`** writes `engagement_updated` only when a stored value changed. Its `fields` list the top-level keys whose stored value changed (before: every key sent); `settings` is listed only when a settings key changed, with `changedKeys` as before. A save of the same values writes no event. `engagement_archived` is unchanged.
+- **`GET …/activity`**: runs of Setup saves by one person (each within 5 minutes of the one before, nothing else between) come back as one item with the new optional fields `count`, `first_at`, `event_ids` and the summary "{name} changed Setup ({n} saves): {keys}". A run is not split across pages. Suggested frontend text: show `summary` as is; `count` can drive a small "n saves" badge. The CSV export keeps one row per event.
+- The Setup sentence now names the other fields changed with settings ("changed Setup: assurance level, name").
+- **Frontend after (optional):** skip the PATCH when the payload equals the last saved answer.
+
 ## C-1: documents Sustentra's AI read only in part block bulk accept, export and sign-off until a person resolves them (6 Dec 2026)
 
 One route is new (`POST …/documents/{document_id}/partial-acceptance`), no migration. **No number changes: values accepted one by one count exactly as before** (proved on the existing recalculation fixtures: with every document read in part, the answer is identical key for key once the added `incomplete` fields are removed). Only the bulk path, the totals' marks, the export and the sign-off change.
