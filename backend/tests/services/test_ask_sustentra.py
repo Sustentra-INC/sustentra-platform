@@ -1,0 +1,309 @@
+"""Ask Sustentra's loop and its checks (B-8), with a scripted fake in place of the model: no AI call is made.
+
+The loop's guarantees are tested here without a database: the answer's sources and numbers are checked against what the
+lookups of that question returned, a bad answer is sent back and then given up on, the limit is checked before every
+call, and a draft request is built only from real contacts, categories and types.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable
+from decimal import Decimal
+from typing import Any
+
+import pytest
+
+from backend.app.services import ask_sustentra as ask
+from backend.app.services.ask_sustentra import Contacts, Evidence, Ref, Step, ToolCall
+
+CONTACTS = Contacts.of({"clientContacts": [
+    {"id": "c1", "name": "Dana Ortiz", "email": "dana@example.test"},
+    {"id": "c2", "name": "Lee Park", "email": "lee@example.test"}]})
+
+
+def call(tool: str, **arguments: str) -> dict[str, Any]:
+    return {"tool": tool, "arguments": arguments}
+
+
+def step(**fields: Any) -> Step:
+    return Step.model_validate(fields)
+
+
+class Script:
+    """The model, as a list of replies (or functions of the request's content)."""
+
+    def __init__(self, *replies: Step | Callable[[str], Step]) -> None:
+        self.replies = list(replies)
+        self.contents: list[str] = []
+
+    async def __call__(self, system: str, content: str) -> Step:
+        self.contents.append(content)
+        reply = self.replies.pop(0)
+        return reply(content) if callable(reply) else reply
+
+
+async def fake_look(call: ToolCall, evidence: Evidence) -> str:
+    """One lookup over a fictional bill: three sources, a quantity, a date."""
+
+    result = {"documents": [{"ref": "doc:D1#p1", "file_name": "gas-jan.pdf", "quantity": 310, "unit": "MMBtu",
+                             "period_end": "2025-02-15", "total_co2e_t": 16.465495}],
+              "line": {"ref": "line:s1:stationary:gas:f1", "label": "Natural Gas, Kent"}, "count": 1}
+    evidence.add_ref(Ref("doc:D1#p1", "document", "gas-jan.pdf, p. 1", document_id="D1", page=1))
+    evidence.add_ref(Ref("line:s1:stationary:gas:f1", "line", "Natural Gas, Kent", line_key="s1:stationary:gas:f1"))
+    text, _ = ask.fit(result)
+    evidence.take(text)
+    return text
+
+
+async def never_limited() -> None:
+    return None
+
+
+def go(script: Script, *, look: Any = fake_look, limit: Any = never_limited, history: list[dict[str, str]] | None = None,
+       category_ok: Callable[[str], bool] = lambda key: key == "root:documents") -> ask.Outcome:
+    return asyncio.run(ask.run("How much gas did Kent use?", history or [], ask=script, look=look, check_limit=limit,
+                               contacts=CONTACTS, category_ok=category_ok))
+
+
+LOOKUP = step(tool_calls=[call("list_documents")])
+
+
+# --- the happy path --------------------------------------------------------------------------------------
+
+def test_a_cited_answer_with_numbers_from_the_lookups_goes_out_with_its_sources() -> None:
+    script = Script(LOOKUP, step(answer="Kent used 310 MMBtu in the bill ending 2025-02-15 [doc:D1#p1].",
+                                 cited=["doc:D1#p1"]))
+    out = go(script)
+    assert out.status == "answered" and out.model_calls == 2 and out.tools_used == ["list_documents"]
+    assert out.answer == "Kent used 310 MMBtu in the bill ending 2025-02-15 [doc:D1#p1]."
+    assert out.citations == [{"ref": "doc:D1#p1", "kind": "document", "label": "gas-jan.pdf, p. 1", "document_id": "D1",
+                              "page": 1}]
+    assert out.draft_request is None
+    assert "gas-jan.pdf" in script.contents[1]  # the second request carries the first lookup's result
+
+
+def test_citations_are_the_cited_refs_in_the_answers_order_without_repeats() -> None:
+    answer = "The line [line:s1:stationary:gas:f1] has 310 [doc:D1#p1] in a bill [doc:D1#p1]."
+    out = go(Script(LOOKUP, step(answer=answer, cited=["doc:D1#p1", "line:s1:stationary:gas:f1"])))
+    assert [c["ref"] for c in out.citations] == ["line:s1:stationary:gas:f1", "doc:D1#p1"]
+
+
+def test_a_rounded_display_of_a_returned_number_is_still_grounded() -> None:
+    out = go(Script(LOOKUP, step(answer="Scope 1 was 16.5 t CO2e [doc:D1#p1] and 16.465 in detail [doc:D1#p1].",
+                                 cited=["doc:D1#p1"])))
+    assert out.status == "answered"
+
+
+# --- the data does not answer --------------------------------------------------------------------------------
+
+def test_saying_the_data_does_not_answer_needs_no_source_and_is_returned_as_no_data() -> None:
+    out = go(Script(LOOKUP, step(answerable=False, answer="No bill for September is held on this engagement.")))
+    assert out.status == "no_data" and out.citations == [] and "September" in out.answer
+
+
+def test_a_decline_without_any_lookup_is_allowed_only_as_not_answerable() -> None:
+    declined = step(answerable=False, answer="I only answer questions about this engagement.")
+    assert go(Script(declined)).status == "no_data"
+    sneaky = step(answerable=True, answer="It was 310 MMBtu.")
+    out = go(Script(sneaky, sneaky, sneaky))
+    assert out.status == "unverified" and out.model_calls == 3  # never answered from memory
+
+
+# --- an answer that fails the check is not trusted ----------------------------------------------------------
+
+def test_an_invented_number_is_sent_back_and_the_corrected_answer_is_used() -> None:
+    script = Script(LOOKUP,
+                    step(answer="Kent used 320 MMBtu [doc:D1#p1].", cited=["doc:D1#p1"]),
+                    step(answer="Kent used 310 MMBtu [doc:D1#p1].", cited=["doc:D1#p1"]))
+    out = go(script)
+    assert out.status == "answered" and "310" in out.answer and out.model_calls == 3
+    assert "failed the check" in script.contents[2] and "320" in script.contents[2]
+
+
+def test_an_answer_that_keeps_failing_is_never_returned() -> None:
+    bad = step(answer="Kent used 320 MMBtu [doc:D1#p1].", cited=["doc:D1#p1"])
+    out = go(Script(LOOKUP, bad, bad, bad))
+    assert out.status == "unverified" and out.answer == ask.UNVERIFIED and out.citations == []
+    assert "320" not in out.answer
+
+
+def test_a_ref_no_lookup_returned_is_refused_even_when_written_inline() -> None:
+    out = go(Script(LOOKUP, step(answer="Kent used 310 [doc:D9#p4].", cited=[]),
+                    step(answer="Kent used 310 [doc:D9#p4].", cited=[]), step(answer="x [doc:D9]", cited=[])))
+    assert out.status == "unverified"
+
+
+def test_a_claim_with_no_source_at_all_is_refused() -> None:
+    out = go(Script(LOOKUP, step(answer="Kent looks fine.", cited=[]), step(answer="Kent looks fine.", cited=[]),
+                    step(answer="Kent looks fine.", cited=[])))
+    assert out.status == "unverified"
+
+
+def test_digits_inside_refs_list_numbers_and_scope_names_are_not_claims() -> None:
+    answer = "1. Scope 1 uses CO2e figures [doc:D1#p1].\n2. Scope 2 is empty."
+    out = go(Script(LOOKUP, step(answer=answer, cited=["doc:D1#p1"])))
+    assert out.status == "answered"
+
+
+def test_the_conversation_is_not_evidence_for_a_number() -> None:
+    history = [{"role": "assistant", "text": "Kent used 999 MMBtu."}]
+    out = go(Script(LOOKUP, step(answer="As said, 999 MMBtu [doc:D1#p1].", cited=["doc:D1#p1"]),
+                    step(answer="As said, 999 MMBtu [doc:D1#p1].", cited=["doc:D1#p1"]),
+                    step(answer="As said, 999 MMBtu [doc:D1#p1].", cited=["doc:D1#p1"])), history=history)
+    assert out.status == "unverified"
+
+
+def test_a_number_that_is_only_a_prefix_of_a_returned_one_is_not_grounded() -> None:
+    assert ask.ungrounded_numbers("It was 16.4 and 4,654", {Decimal("16.465495"), Decimal("4654")}) == ["16.4"]
+    assert ask.ungrounded_numbers("It was 16.5 and 4,654", {Decimal("16.465495"), Decimal("4654")}) == []
+    assert ask.ungrounded_numbers("It was 17", {Decimal("16.465495")}) == ["17"]
+
+
+# --- the loop's bounds --------------------------------------------------------------------------------------
+
+def test_the_model_cannot_loop_forever_on_lookups() -> None:
+    script = Script(*[step(tool_calls=[call("list_documents")]) for _ in range(20)])
+    out = go(script)
+    assert out.model_calls == ask.MAX_MODEL_CALLS and out.status == "unverified"
+    assert "give the final answer now" in script.contents[-1].lower()
+
+
+def test_at_most_four_lookups_run_in_a_round() -> None:
+    ran: list[str] = []
+
+    async def counting(c: ToolCall, evidence: Evidence) -> str:
+        ran.append(c.tool)
+        return await fake_look(c, evidence)
+
+    many = step(tool_calls=[call("list_documents") for _ in range(9)])
+    go(Script(many, step(answer="Kent used 310 [doc:D1#p1].", cited=["doc:D1#p1"])), look=counting)
+    assert len(ran) == ask.MAX_TOOL_CALLS
+
+
+def test_the_limit_is_checked_before_every_call_and_stops_the_loop() -> None:
+    checked = []
+
+    async def limit() -> None:
+        checked.append(1)
+        if len(checked) == 2:
+            raise ask.LimitReached
+
+    script = Script(LOOKUP, step(answer="x"))
+    with pytest.raises(ask.LimitReached):
+        go(script, limit=limit)
+    assert len(checked) == 2 and len(script.replies) == 1  # the second call was never made
+
+
+def test_a_failed_model_call_is_not_swallowed() -> None:
+    async def broken(system: str, content: str) -> Step:
+        raise ask.ModelFailed("unavailable")
+
+    with pytest.raises(ask.ModelFailed):
+        asyncio.run(ask.run("q", [], ask=broken, look=fake_look, check_limit=never_limited, contacts=CONTACTS,
+                            category_ok=lambda key: True))
+
+
+def test_the_prompt_tells_the_model_the_rules_and_never_names_a_model() -> None:
+    prompt = ask.system_prompt()
+    for name in ask.TOOL_NAMES:
+        assert name in prompt
+    assert "never invent" in prompt.lower() and "square brackets" in prompt
+    assert "claude" not in prompt.lower() and "anthropic" not in prompt.lower() and "sonnet" not in prompt.lower()
+
+
+def test_history_and_question_reach_the_model_as_context() -> None:
+    script = Script(step(answerable=False, answer="Nothing."))
+    go(script, history=[{"role": "user", "text": "earlier question"}, {"role": "assistant", "text": "earlier reply"}])
+    content = script.contents[0]
+    assert "How much gas did Kent use?" in content and "Auditor: earlier question" in content
+    assert "Assistant: earlier reply" in content and "context only" in content
+
+
+# --- the draft request --------------------------------------------------------------------------------------
+
+def draft(**fields: Any) -> dict[str, Any]:
+    return {"title": "September gas bill", "body": "Please send the gas bill for the period ending 2025-02-15.",
+            "type": "missing_document", "category": "root:documents", "recipients": ["c1"], **fields}
+
+
+def asked(*drafts: dict[str, Any], answer: str = "Kent used 310 [doc:D1#p1]. A draft is attached.") -> ask.Outcome:
+    return go(Script(LOOKUP, step(answer=answer, cited=["doc:D1#p1"], draft_request=list(drafts))))
+
+
+def test_a_draft_has_a_title_body_type_category_and_real_recipients() -> None:
+    out = asked(draft())
+    assert out.draft_request == {
+        "title": "September gas bill", "body": "Please send the gas bill for the period ending 2025-02-15.",
+        "type": "missing_document", "category": "root:documents",
+        "recipients": [{"id": "c1", "name": "Dana Ortiz", "email": "dana@example.test"}], "client_contacts": ["c1"]}
+
+
+def test_a_draft_never_carries_an_unknown_category_type_or_recipient() -> None:
+    out = asked(draft(type="wire_money", category="cat-ffffffffffff", recipients=["c9", "lee park", "someone@evil.test"]))
+    assert out.draft_request is not None
+    assert out.draft_request["type"] == "clarify" and out.draft_request["category"] is None
+    assert [r["id"] for r in out.draft_request["recipients"]] == ["c2"]  # a name resolves to the real contact only
+
+
+def test_a_draft_without_a_title_or_body_is_dropped_and_only_the_first_is_kept() -> None:
+    assert asked(draft(title="  ")).draft_request is None
+    assert asked(draft(body="")).draft_request is None
+    out = asked(draft(title="First"), draft(title="Second"))
+    assert out.draft_request is not None and out.draft_request["title"] == "First"
+
+
+def test_a_draft_with_an_invented_number_fails_the_same_check_as_the_answer() -> None:
+    bad = draft(body="Please send the 2025-09 bill, about 777 MMBtu.")
+    out = go(Script(LOOKUP, *[step(answer="Kent used 310 [doc:D1#p1].", cited=["doc:D1#p1"], draft_request=[bad])] * 3))
+    assert out.status == "unverified" and out.draft_request is None
+
+
+def test_a_draft_is_clipped_to_the_request_limits() -> None:
+    out = asked(draft(title="T" * 900, body="B" * 5000))
+    assert out.draft_request is not None
+    assert len(out.draft_request["title"]) == 300 and len(out.draft_request["body"]) == 2000
+
+
+# --- a lookup's result as the model sees it -----------------------------------------------------------------
+
+def test_a_long_result_is_cut_and_says_so() -> None:
+    result = {"documents": [{"ref": f"doc:D{i}", "file_name": f"file-{i}.pdf", "note": "x" * 100} for i in range(500)],
+              "count": 500}
+    text, cut = ask.fit(result, 5000)
+    assert cut and len(text) <= 5000 and '"truncated"' in text and '"total":500' in text
+    assert '"count":500' in text
+
+
+def test_a_short_result_is_left_alone() -> None:
+    text, cut = ask.fit({"count": 1, "documents": [{"ref": "doc:D1"}]})
+    assert not cut and text == '{"count":1,"documents":[{"ref":"doc:D1"}]}'
+
+
+def test_ref_shapes_and_the_marker_pattern() -> None:
+    assert ask.doc_ref("D1", page=3) == "doc:D1#p3" and ask.doc_ref("D1") == "doc:D1"
+    assert ask.doc_ref("D1", sheet="Fuel", cell="B12") == "doc:D1#Fuel!B12"
+    assert ask.MARKER.findall("see [doc:D1#p3] and [line:a:b] but not [link](x) or [hello]") == ["doc:D1#p3", "line:a:b"]
+    evidence = Evidence()
+    evidence.add_ref(Ref("not a ref", "x", "x"))
+    evidence.add_ref(Ref("doc:ok", "document", "ok"))
+    assert list(evidence.refs) == ["doc:ok"]
+
+
+def test_the_step_schema_is_one_the_providers_structured_output_accepts() -> None:
+    """The wrapper sends ``anthropic.transform_schema`` of the output model: it must build, with every object closed."""
+
+    import anthropic
+
+    schema = anthropic.transform_schema(Step.model_json_schema())
+    text = str(schema)
+    assert schema["type"] == "object" and set(schema["required"]) == {"tool_calls", "answerable", "answer", "cited",
+                                                                      "draft_request"}
+    assert text.count("'additionalProperties': False") >= 4  # Step, ToolCall, ToolArgs and DraftRequest
+    assert "ToolArgs" in text and "DraftRequest" in text
+
+
+def test_a_reply_missing_optional_parts_still_reads_as_a_step() -> None:
+    reply = Step.model_validate_json('{"answer": "x", "tool_calls": [{"tool": "list_documents"}]}')
+    assert reply.answerable is True and reply.cited == [] and reply.draft_request == []
+    assert reply.tool_calls[0].arguments.query == "" and reply.tool_calls[0].arguments.document_id == ""

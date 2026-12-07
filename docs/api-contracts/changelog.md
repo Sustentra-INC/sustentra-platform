@@ -1,5 +1,18 @@
 # Changelog
 
+## B-8: Ask Sustentra answers questions about an engagement from its live data (6 Dec 2026)
+
+One route is new, one placeholder is removed, no migration. **No number changes**: the assistant only reads, through the same code the screens use (evidence tree, schedule, recalculation, requests, Methodology), and states only numbers those lookups returned.
+
+- **New:** `POST /api/v1/engagements/{engagement_id}/assistant/ask` with `{question, history?}`. Returns `{status, answer, citations[], draft_request, tools_used}`. `status` is `answered`, `no_data` or `unverified`. Every source in `answer` is written as `[ref]` and described in `citations[]` (document and page or cell, line key, request id, recalculation figure, Methodology field). Full shapes, refs and errors: [assistant.md](assistant.md).
+- **Read only.** It never saves, sends or changes anything. It may return a **draft request** (`title`, `body`, `type`, `category`, `recipients`, `client_contacts`): only real Setup client contacts, a real request type and a real category of the engagement. The person edits and sends it with the existing `POST …/requests`.
+- **Checked on the server, not trusted.** Each `[ref]` must be one a lookup of that question returned, an answer needs at least one, and every number in the answer or draft must appear in the lookups' results. A failing answer is sent back twice, then replaced by `status: "unverified"`. When the data does not answer, `status: "no_data"` and the answer says what is missing.
+- **Who:** `org_admin`, `org_member` (on the engagement), `provider_admin` (read). A client user and another organization get `404`. An archived engagement may be asked about.
+- **Spend:** uses the deployment's AI settings (`AI_PROVIDER`, `AI_MODEL`, key: no model is named here). Every model call is in the usage ledger (`ai_usage`, feature `ask_sustentra`) and counts toward `ai_monthly_cap_usd`, which is checked before every call. Over it: `409 {"detail": "<sentence>", "code": "ai_limit_reached"}` with no amount. AI off: `503 ai_off`; no key: `503 ai_not_configured`; provider failure: `502 ai_unavailable`.
+- **Audit:** one `assistant_question` event per question (Activity log label "Asked Sustentra's AI"): lengths, lookup names, counts and token totals only, never the question, history or answer.
+- **Removed:** `POST /api/v1/assistant/chat` (a placeholder returning a fixed sentence). Nothing called it.
+- **For Debo:** build the panel on `…/assistant/ask`; turn each `[ref]` into a chip from `citations`; show a draft as a prefilled new-request form. The demo route `app/api/assistant/route.ts` stays fixture-only.
+
 ## C-1: documents Sustentra's AI read only in part block bulk accept, export and sign-off until a person resolves them (6 Dec 2026)
 
 One route is new (`POST …/documents/{document_id}/partial-acceptance`), no migration. **No number changes: values accepted one by one count exactly as before** (proved on the existing recalculation fixtures: with every document read in part, the answer is identical key for key once the added `incomplete` fields are removed). Only the bulk path, the totals' marks, the export and the sign-off change.

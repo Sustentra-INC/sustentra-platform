@@ -28,7 +28,7 @@ Text shown to users says "Sustentra's AI", never a model or vendor name. Some re
 | [activity-log.md](activity-log.md) | Engagement activity log, Evidence activity, organization audit log |
 | [dashboard.md](dashboard.md) | Which calls feed the dashboard (it has no route of its own) |
 | [workpaper-and-output.md](workpaper-and-output.md) | Excel workpaper, kept copies, workpaper items (findings, examinations) |
-| [assistant.md](assistant.md) | The assistant's read-only view of Methodology suggestions |
+| [assistant.md](assistant.md) | Ask Sustentra: questions answered from the engagement's live data, with citations and draft requests; the read-only Methodology routes |
 | [members-and-invites.md](members-and-invites.md) | Org users, invites (with `engagement_ids`), engagement members, member directory, org settings |
 | [client-portal.md](client-portal.md) | Client contact invites, and the client's portal routes |
 | [tasks-and-notifications.md](tasks-and-notifications.md) | Tasks and the notification bell |
@@ -182,6 +182,5 @@ These exist in the app. Each is in the generated route table and is listed here 
 | `GET /api/v1/engagements/{engagement_id}/evidence`, `GET /api/v1/evidence/{evidence_id}` | placeholders returning a fixed demo payload |
 | `POST /api/v1/evidence/{evidence_id}/approved-evidence/project`, `GET /api/v1/evidence/{evidence_id}/approved-evidence/latest`, `GET /api/v1/approved-evidence/{approved_evidence_id}`, `GET /api/v1/engagements/{engagement_id}/approved-evidence` | the older approved-evidence projection; the recalculation reads decisions directly |
 | `POST /api/v1/methodology/s2/run` | the older S2 methodology engine |
-| `POST /api/v1/assistant/chat` | placeholder |
 
 They are described briefly in [supporting-documents.md](supporting-documents.md) and [assistant.md](assistant.md).

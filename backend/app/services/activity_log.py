@@ -70,6 +70,7 @@ EVENT_LABELS: dict[str, str] = {
     "methodology_decision": "Methodology decision",
     "methodology_prefill": "Methodology suggestions",
     "methodology_prefill_reused": "Methodology suggestions reused",
+    "assistant_question": "Asked Sustentra's AI",  # B-8: a question's length and lookups only, never its words
     "calc_line_decision": "Calculation line decision",
     "company_workbook_located": "Company workbook read",  # BE-11m
     "company_value_decision": "Company value decision",  # BE-11c
@@ -571,6 +572,8 @@ def _summary(event: str, a: str, meta: Mapping[str, Any], ctx: Context, *, autom
             tail = f": {_count(made, 'suggestion')}" if isinstance(made, int) else ""
             return (f"{AI} suggested methodology answers automatically{tail}" if automatic
                     else f"{a} asked {AI} to suggest methodology answers{tail}")
+        case "assistant_question":
+            return f"{a} asked {AI} a question about this engagement"
         case "methodology_prefill_reused":
             return f"{AI}'s earlier methodology suggestions were reused" if automatic else \
                 f"{a} reused {AI}'s earlier methodology suggestions"
