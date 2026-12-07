@@ -183,7 +183,7 @@ async def save_workpaper_item(
     now = request_service.stamp(datetime.now(timezone.utc))
     if kind == "document":
         payload = workpaper_item_service.stamp_notes(
-            payload, before_decision or None, author=actor.name, now=now)  # R-1: a note's author and time
+            payload, before_decision or None, author=actor.name, author_id=actor.user_id, now=now)  # R-1: a note's author and time
     elif kind in workpaper_item_service.SERVER_STAMPED:
         # R-1: who did it and when come from the session and the server clock, never from the payload.
         await engagement_service.lock_engagement(db, str(engagement["id"]))  # two first saves cannot both win

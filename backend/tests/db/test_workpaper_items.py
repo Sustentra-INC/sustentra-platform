@@ -329,3 +329,36 @@ def test_stored_values_are_left_alone_until_the_item_is_saved_again() -> None:
     save(engagement["id"], "finding", "old", {**FINDING, "registeredBy": "Forged"}, token="a_admin")
     kept = _payload(engagement["id"], "finding", "old")
     assert (kept["registeredBy"], kept["registeredAt"]) == ("Legacy Name", "2025-11-01T10:00:00Z")
+
+
+def test_notes_are_matched_by_author_id_and_keep_their_positions() -> None:
+    """Two users who share a name: one cannot remove the other's note. Older notes (no author_id) match by name."""
+
+    engagement = create()
+    asyncio.run(_admin("UPDATE users SET full_name = 'Same Name' WHERE id = ANY($1::uuid[])", [A_MEMBER, A_ADMIN]))
+    key = "DOC-3"
+    save(engagement["id"], "document", key, {"documentId": key, "notes": [{"id": "n-1", "text": "by member"}]},
+         token="a_member")
+    save(engagement["id"], "document", key,
+         {"documentId": key, "notes": [_payload(engagement["id"], "document", key)["notes"][0],
+                                      {"id": "n-2", "text": "by admin", "author_id": "forged"}]}, token="a_admin")
+    both = _payload(engagement["id"], "document", key)["notes"]
+    assert [n["id"] for n in both] == ["n-1", "n-2"]
+    assert both[0]["author_id"] == str(A_MEMBER) and both[1]["author_id"] == str(A_ADMIN)
+
+    # The admin (same name, other id) omits both: only their own note goes, and the member's stays in place.
+    save(engagement["id"], "document", key, {"documentId": key, "notes": []}, token="a_admin")
+    assert [n["id"] for n in _payload(engagement["id"], "document", key)["notes"]] == ["n-1"]
+
+    # Positions: member's note kept between the client's new notes.
+    save(engagement["id"], "document", key, {"documentId": key, "notes": [{"id": "n-3", "text": "x"}]},
+         token="a_admin")
+    assert [n["id"] for n in _payload(engagement["id"], "document", key)["notes"]] == ["n-1", "n-3"]
+
+    # An older note with no author_id is matched by name.
+    asyncio.run(_admin(
+        "UPDATE workpaper_items SET payload = jsonb_set(payload, '{notes}', "
+        "'[{\"id\": \"old\", \"text\": \"t\", \"author\": \"Same Name\", \"at\": \"2025-01-01T00:00:00.000Z\"}]') "
+        "WHERE item_key = $1", key))
+    save(engagement["id"], "document", key, {"documentId": key, "notes": []}, token="a_admin")
+    assert _payload(engagement["id"], "document", key)["notes"] == []

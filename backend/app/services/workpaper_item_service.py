@@ -135,12 +135,13 @@ def stamp_actors(
     return out, overridden
 
 
-def stamp_notes(payload: dict[str, Any], stored: dict[str, Any] | None, *, author: str, now: str) -> dict[str, Any]:
+def stamp_notes(payload: dict[str, Any], stored: dict[str, Any] | None, *, author: str, author_id: str, now: str) -> dict[str, Any]:
     """A document decision's ``notes[]`` with ``author`` and ``at`` set by the server.
 
     A note whose ``id`` is stored is kept exactly as stored (text, author and time: a save cannot change them); any
     other note gets the session user and the server's time. A stored note the browser leaves out is kept unless the
-    person saving is that note's author (a person may remove their own note, nobody else's)."""
+    person saving is that note's author (a person may remove their own note, nobody else's): matched by ``author_id``
+    when the note has one, by name only for older notes that have none. Kept notes stay at their original positions."""
 
     notes = payload.get("notes")
     if not isinstance(notes, list):
@@ -155,10 +156,15 @@ def stamp_notes(payload: dict[str, Any], stored: dict[str, Any] | None, *, autho
             out.append(by_id[note["id"]])
             sent_ids.add(note["id"])
         elif isinstance(note, dict):
-            out.append({**note, "author": author, "at": now})
+            out.append({**note, "author": author, "author_id": author_id, "at": now})
         else:
             out.append(note)
-    out.extend(n for n in old_notes if n.get("id") not in sent_ids and n.get("author") != author)
+    for position, note in enumerate(old_notes):
+        if note.get("id") in sent_ids:
+            continue
+        mine = note["author_id"] == author_id if note.get("author_id") else note.get("author") == author
+        if not mine:
+            out.insert(min(position, len(out)), note)
     return {**payload, "notes": out}
 
 
