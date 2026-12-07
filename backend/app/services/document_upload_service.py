@@ -52,6 +52,7 @@ class DocumentUploadService:
         uploaded_by_client: bool = False,
         parent_document_id: str | None = None,
         parent_pages: dict[str, int] | None = None,
+        pages_not_added: str | None = None,
     ) -> dict:
         """``parent_document_id`` and ``parent_pages`` (``{"from", "to"}``): the document is a part split off another
         file (DB-10). They are on the stored record only for such a document, so every other record is as it was."""
@@ -95,6 +96,8 @@ class DocumentUploadService:
         if parent_document_id:
             record["parent_document_id"] = parent_document_id
             record["parent_pages"] = dict(parent_pages) if parent_pages else None
+            if pages_not_added:  # C-1: written with the record, before any read of the part is asked for
+                record["split_pages_not_added"] = pages_not_added
         return self._document_repository.save(record)
 
     def mark_split(self, document_id: str, parts: int) -> dict | None:
@@ -105,6 +108,15 @@ class DocumentUploadService:
         if document is None or document.get("split_parts") == parts:
             return document
         return self._document_repository.save({**document, "split_parts": parts})
+
+    def mark_pages_not_added(self, document_id: str, pages: str) -> dict | None:
+        """Record on a part split off a file which pages of that file were not added as documents (``split_pages_not_added``),
+        so the part reads as partly read (C-1)."""
+
+        document = self._document_repository.get_by_id(document_id)
+        if document is None or document.get("split_pages_not_added") == pages:
+            return document
+        return self._document_repository.save({**document, "split_pages_not_added": pages})
 
     def list_children(self, parent_document_id: str) -> list[dict]:
         """The documents split off a file, oldest first."""

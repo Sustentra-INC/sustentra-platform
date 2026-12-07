@@ -20,6 +20,7 @@ from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.api import documents as documents_api
+from backend.app.api import partly_read as partly_read_api
 from backend.app.api import reviews as reviews_api
 from backend.app.api.engagements import _visible
 from backend.app.api.s1_access import can_see, s1_reader
@@ -177,6 +178,8 @@ async def get_line_trace(
     out = {"line_key": line_key, "trace": trace}
     if line.get("decisions"):
         out["decisions"] = line["decisions"]
+    if line.get("incomplete"):  # C-1: the line holds accepted values of a document read only in part
+        out["incomplete"], out["incomplete_documents"] = True, line.get("incomplete_documents") or []
     return out
 
 
@@ -239,6 +242,9 @@ async def export_workpaper(
     """
 
     engagement = await _visible(db, engagement_id, user)
+    stopped = await partly_read_api.refused(db, engagement, user)  # C-1: no workpaper while a document is partly read
+    if stopped is not None:
+        return stopped
     items = await workpaper_item_service.list_items(db, engagement["id"])
     service = _service()
     visible = lambda record: can_see(record, user)  # noqa: E731

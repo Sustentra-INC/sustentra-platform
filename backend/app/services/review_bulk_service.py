@@ -41,6 +41,7 @@ AI_READING = "ai_reading"  # never lifted by include_flagged
 DATE_MISSING = "date_missing"  # BE-15d: the record has no accepted date; left for the user (include_flagged lifts it)
 EMPTY = "empty"
 NOT_SELECTED = "not_selected"
+PARTLY_READ = "partly_read"  # C-1: the document's latest read stopped in it and nobody resolved that; never lifted by include_flagged
 CATEGORY_LOCKED = "category_locked"  # BE-14: the document is placed in a locked emission category
 INVALID = "invalid"  # a value a click on Accept would refuse (or no decision can hold): left, never coerced
 UNREADABLE_FLAGS = "invalid_flags"
@@ -137,6 +138,7 @@ def plan_accept_all(
     document_id: str | None = None,
     evidence_id: str | None = None,
     locked: bool = False,
+    partly_read: bool = False,
 ) -> Plan:
     """``results``: the document's extraction results, oldest first; ``reviews``: its decisions, oldest first.
 
@@ -145,7 +147,9 @@ def plan_accept_all(
     an AI reading (never accepted in bulk), flagged (unless ``include_flagged``), date missing (its record has no
     accepted date, BE-15d; unless ``include_flagged``). ``locked`` (the document is placed
     in a locked emission category): every value with no decision yet is left, ``category_locked``, whatever else
-    would have been said of it. ``field_keys`` name values by
+    would have been said of it. ``partly_read`` (C-1: the document's latest read stopped in it and nobody has
+    resolved that): every value with no decision yet is left, ``partly_read``, even with ``include_flagged``, after
+    ``category_locked``. ``field_keys`` name values by
     candidate id (the review screen's ``candidate:<id>`` key is accepted too)."""
 
     plan = Plan()
@@ -176,6 +180,8 @@ def plan_accept_all(
             plan.skipped.append({"field": key, "reason": AWAITING_EVIDENCE if awaiting else ALREADY_DECIDED})
         elif locked:
             plan.skipped.append({"field": key, "reason": CATEGORY_LOCKED})
+        elif partly_read:
+            plan.skipped.append({"field": key, "reason": PARTLY_READ})
         elif not is_acceptable_candidate(item, document_id, evidence_id):
             plan.skipped.append({"field": key, "reason": INVALID})
         elif is_empty(item.get("normalized_value")):

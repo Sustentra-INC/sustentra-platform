@@ -819,7 +819,7 @@ def test_the_lines_between_are_bounded_per_page_so_a_three_page_bill_is_read_to_
     answers = [[] for _ in range(7)] + [[reading("R1", "account_number", "4471-22", "Account Number 4471-22", "L280")]]
     outcome, _ = run(FakeClaude(*answers), parser_output, items, targets=targets)
     assert by_key(outcome)[(1, "account_number")]["normalized_value"] == "4471-22"  # line 280, on page 3
-    assert not any("were not shown" in w for w in outcome.warnings)  # no page went over the bound
+    assert not any("the record is longer than the lines" in w for w in outcome.warnings)  # no page went over the bound
 
 
 def test_a_one_page_file_over_the_bound_says_which_lines_were_not_shown() -> None:
@@ -827,5 +827,5 @@ def test_a_one_page_file_over_the_bound_says_which_lines_were_not_shown() -> Non
     claude = FakeClaude([])
     outcome, _ = run(claude, parser_output, items, targets=BILL_TARGETS)
     assert len(claude.calls) <= 8
-    (warning,) = [w for w in outcome.warnings if "were not shown to Sustentra's AI" in w]
-    assert "record 1" in warning and "Some lines of a long record" in warning
+    (warning,) = [w for w in outcome.warnings if "the record is longer than the lines" in w]
+    assert "record 1" in warning and warning.startswith("ai_read_in_part: Read in part:")

@@ -388,7 +388,7 @@ What accept-all would do now; writes nothing. Its `would_accept` is the number i
 { "would_accept": 12, "fields": ["candidate::…"], "skipped": [ { "field": "candidate::…", "reason": "flagged" } ], "held": { "flagged": 1 }, "document_id": "document::…" }
 ```
 
-`skipped[].reason`: `already_decided`, `awaiting_evidence`, `flagged`, `ai_reading` (Sustentra's AI reads are never accepted in bulk), `date_missing` (the value's record has no accepted service period, which includes one only suggested by Sustentra's AI and not yet decided: left for the user, who can accept it one at a time; `include_flagged` lifts it), `empty`, `not_selected`, `invalid`, `category_locked`. `held`: the number of values left, by reason (`would_accept` excludes them). The POST returns `held` too.
+`skipped[].reason`: `already_decided`, `awaiting_evidence`, `flagged`, `ai_reading` (Sustentra's AI reads are never accepted in bulk), `date_missing` (the value's record has no accepted service period, which includes one only suggested by Sustentra's AI and not yet decided: left for the user, who can accept it one at a time; `include_flagged` lifts it), `empty`, `not_selected`, `invalid`, `category_locked`, `partly_read` (C-1: the document's latest read stopped in it and nobody resolved that, see `partial-acceptance` below; never lifted by `include_flagged`). `held`: the number of values left, by reason (`would_accept` excludes them). The POST returns `held` too.
 
 - Errors (codes): `404 engagement_not_found`, `404` (sentence `Document not found.`), `409 engagement_archived`, `409 document_set_aside`, `409 reference_document` (a Block 1 document), `409 document_processing` (still being read).
 
@@ -406,10 +406,21 @@ Accept every value on the document that has no decision yet. Same as clicking Ac
 `include_flagged`: also accept values with a warning. `field_keys`: only these candidate ids (max 20,000), `null` = all. `expected_count`: the preview's `would_accept`; if the document changed and the number is different, nothing is accepted.
 
 - Response `200`: `{ "accepted": 12, "accepted_fields": ["candidate::…"], "skipped": [ { "field": "…", "reason": "…" } ], "document_id": "document::…" }`
-- Errors (codes): the preview's, plus `409 {"detail": "count_changed", "current_count": 9}` (re-preview and ask the user again), `409 busy_try_again`. Another org's document: `404 Document not found.`
+- Errors (codes): the preview's, plus `503 runs_unavailable` (C-1: the document's latest read could not be looked up, so nothing is accepted; retry), `409 {"detail": "count_changed", "current_count": 9}` (re-preview and ask the user again), `409 busy_try_again`. Another org's document: `404 Document not found.`
 - Side effects: one decision and audit event per value (as a single Accept) plus `review_values_bulk_accepted` (counts only). All in one transaction.
 - Idempotency: a second submit accepts 0 (`accepted: 0`). Safe to repeat.
 - UI notes: "Accept all N" button on the document review screen. Always pass `expected_count`.
+
+### POST /api/v1/engagements/{engagement_id}/documents/{document_id}/partial-acceptance  `[merging: C-1]`
+
+A person marks a partly read document "reviewed as is" (C-1). A document is partly read when its latest read stopped in it (`partly_read: true` on the document). Until each such document is resolved, accept all skips its values (`partly_read`), the totals that hold its accepted values read `incomplete: true`, and the workpaper export and the verification sign-off are refused (`409 partly_read_documents`). It is resolved by a full re-read, by withdrawing the document, or by this route. The mark belongs to the read that stopped (its pipeline run): a re-read that stops again needs its own. Nothing here changes a number.
+
+- Who: writers (`s1_writer`); provider admins get `403`. Body (unknown fields rejected): `{ "note": "the missing pages are an appendix" }`. The note is required (trimmed and whitespace collapsed; 1 to 1,000 characters).
+- Response `200`: `{ "document_id", "pipeline_run_id", "partly_read": true, "partly_read_resolved": { "by", "at", "note" } }`.
+- Errors (codes in `detail`): `404 engagement_not_found` (another org's too), `404` (sentence `Document not found.`), `409 engagement_archived`, `409 not_partly_read` (the latest read did not stop in the document: reload), `409 too_many_saved_changes`, `422` (missing, blank or too long note; unknown fields).
+- Idempotency: a second mark of the same read is `200`, changes nothing and writes no second audit event.
+- Side effects: the mark `{pipeline_run_id, by, user_id, at, note}` is saved on the document's decision (`partialAccepted`); one audit event `document_partial_accepted` (target: the engagement; metadata `{document_id, pipeline_run_id, note}`), shown in the activity log as "Partly read document accepted as is". The signed-off verification becomes stale (documents changed).
+- UI notes: show a "Read in part" chip with `partly_read_reason` while `partly_read` is true and `partly_read_resolved` is null; its action asks for the note. Show "Accepted as read by <by>, <at>" once resolved.
 
 ### POST /api/v1/engagements/{engagement_id}/documents/{document_id}/type-confirmation  `[merging: PR #506]`
 

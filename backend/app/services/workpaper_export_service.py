@@ -683,6 +683,31 @@ def _document_counts(recalculation: Mapping[str, Any], register: Mapping[str, An
     ]
 
 
+def _partly_read_rows(recalculation: Mapping[str, Any], register: Mapping[str, Any],
+                      items: list[dict[str, Any]]) -> list[list[Any]]:
+    """C-1: the Summary says "incomplete" for totals that hold accepted values of a document Sustentra's AI read only in
+    part and nobody resolved, and names each partly read document a person accepted as read (who, when, the note).
+    The export route refuses both while a document is unresolved, so the first only shows when a workbook is built
+    outside it; both leave the Summary as it was when no document was read in part."""
+
+    unresolved = [d for d in recalculation.get("partly_read_documents") or [] if isinstance(d, Mapping)]
+    rows: list[list[Any]] = []
+    if unresolved:
+        names = ", ".join(str(d.get("file_name") or d.get("document_id")) for d in unresolved)
+        rows.append(["INCOMPLETE", f"Totals are incomplete: Sustentra's AI read only part of {names}, and nobody has "
+                                   "accepted that yet."])
+    marks = {str((i.get("payload") or {}).get("documentId") or i.get("item_key")):
+             (i.get("payload") or {}).get("partialAccepted") for i in items if i.get("kind") == "document"}
+    for document in register.get("documents") or []:
+        mark = marks.get(str(document.get("document_id")))
+        if (document.get("partly_read") and isinstance(mark, Mapping) and mark.get("pipeline_run_id")
+                and str(mark["pipeline_run_id"]) == str(document.get("pipeline_run_id"))):
+            reason = "; ".join(document.get("partly_read_reason") or [])
+            rows.append([f"Read in part, accepted as is: {document.get('file_name')}",
+                         f"{mark.get('by')}, {mark.get('at')}: {mark.get('note')} ({reason})"])
+    return rows
+
+
 _SOURCES_FIRST_ROW = 3  # the Sources sheet has a note line, then its header
 _EVIDENCE_FIRST_ROW = 2
 
@@ -895,6 +920,7 @@ def build_workbook_with_fingerprint(
         *([["Inventory total, location-based (t CO2e)", node("inventory_location_total")],
            ["Inventory total, market-based (t CO2e)", node("inventory_market_total")]] if rollup else []),
         *_document_counts(recalculation, register, items),
+        *_partly_read_rows(recalculation, register, items),
         *([["WARNING", "Where each document sits could not be read: no value from the evidence is counted and "
                        "every total and difference is incomplete."]]
           if any(i.get("kind") == "record_placement" for i in recalculation.get("needs_input") or []) else []),

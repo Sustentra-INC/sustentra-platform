@@ -128,6 +128,7 @@ State object:
 | 404 | `line_not_found` | signing a `calc_line` the engagement does not have |
 | 409 | `already_signed` | already signed. The body also carries the current state: `{"detail": "already_signed", "current": <state>}` |
 | 409 | `not_signed` | cancelling something not signed |
+| 409 | `partly_read_documents` | C-1: `sign` (not `cancel`) on the Verification page, a block or a calculation line while a visible, not set-aside document was read only in part and nobody resolved it. The body also lists them: `{"detail": "partly_read_documents", "documents": [{document_id, file_name, reason}]}`. The Methodology page's sign-off is not held back |
 | 422 | `invalid_target_type`, `invalid_target_key`, `invalid_action`, `invalid_note` | |
 
 - Side effects: audit `signoff_signed` / `signoff_cancelled` (target and role; never the note). The signer's initials come from the Setup engagement team (matched by email, then name), else are derived from the name. The values the sign-off depends on are fingerprinted under the engagement lock in the same transaction.

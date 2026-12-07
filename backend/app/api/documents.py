@@ -28,7 +28,7 @@ from backend.app.core.db import get_db_session
 from backend.app.core.security import upload_too_large_detail
 from backend.app.repositories.document_chunk_repository import DocumentChunkRepository
 from backend.app.repositories.processing_run_repository import ProcessingRunRepository
-from backend.app.services import document_audit, engagement_service
+from backend.app.services import document_audit, engagement_service, partly_read
 from backend.app.services.document_content_service import (
     FocusError,
     UnreadableContent,
@@ -448,7 +448,8 @@ def with_halt(documents: list[dict]) -> list[dict]:
         out.append({**document, **with_read_outcome(
             document_halt(runs[engagement_id].get(str(document.get("document_id"))), document.get("processing_status")),
             document.get("processing_status"), codes[engagement_id].get(str(document.get("document_id"))),
-            document.get("ai_read"))})
+            document.get("ai_read")),
+            **partly_read.read_fields(runs[engagement_id].get(str(document.get("document_id"))), document)})
     return out
 
 
@@ -537,7 +538,7 @@ def document_view(visible_document: dict, *, confirmed_now: bool = False) -> dic
     return {**document, **with_read_outcome(
         document_halt(run, document.get("processing_status")), document.get("processing_status"),
         latest_error_codes(str(document.get("engagement_id") or "")).get(str(document.get("document_id"))),
-        document.get("ai_read"))}
+        document.get("ai_read")), **partly_read.read_fields(run, document)}
 
 
 @router.get("/documents/{document_id}/extraction-result/latest")

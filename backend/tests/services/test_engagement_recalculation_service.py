@@ -65,6 +65,10 @@ class FakeStore:
         """Each document's latest pipeline run (a test sets ``runs`` by document id; none by default)."""
         return dict(getattr(self, "runs", {}))
 
+    def latest_run_for_document(self, document: dict) -> dict | None:
+        """One document's latest pipeline run (accept all asks for it again each time, C-1)."""
+        return getattr(self, "runs", {}).get(str(document.get("document_id")))
+
 
 class SetupFromStoreService(EngagementRecalculationService):
     """The service with every document placed on a calculation line, for tests of the arithmetic.

@@ -79,7 +79,7 @@ from backend.app.services.ai_locator import (
     norm,
     row_lines,
 )
-from backend.app.services.ai_routing import CAP_REACHED, UNAVAILABLE, DbLedger, Ledger, new_client
+from backend.app.services.ai_routing import UNAVAILABLE, DbLedger, Ledger, new_client
 from backend.app.services.extraction_candidate_service import ExtractionCandidateService
 from backend.app.services.extraction_target_service import DISPLAY_ONLY_FIELDS
 
@@ -676,8 +676,8 @@ class AiExtraction:
         if capped and (log is None or log.done_at_open == 0):
             if log is not None:
                 log.stop(ai_read_progress.LIMIT)
-            return AssistOutcome(extraction_result, [f"{CAP_REACHED}: this month's limit on Sustentra's AI and scans is "
-                                                     "reached, so the values were not read by Sustentra's AI."])
+            return AssistOutcome(extraction_result, [dp.read_in_part(ai_record_fill.NO_VALUES, dp.LIMIT_REASON)],
+                                not_read=ai_record_fill.NO_VALUES)  # C-1: partly read
         system = system_prompt(asked, sheets=any(isinstance(line, RowLine) for line in lines))
         output_type = reading_output(tuple(by_name))
         confidence_of = _confidence_of(parser_output)
@@ -808,7 +808,8 @@ class AiExtraction:
                                                  ai_only=ai_only)
             if not asks:
                 return AssistOutcome(extraction_result)
-            return AssistOutcome(extraction_result, [f"{CAP_REACHED}: {ai_record_fill.CAP_TEXT}"])
+            return AssistOutcome(extraction_result, [dp.read_in_part(ai_record_fill.NO_VALUES, dp.LIMIT_REASON)],
+                                not_read=ai_record_fill.NO_VALUES)
         filled = ai_record_fill.run(
             settings=settings, client=client, ledger=ledger, org_id=org_id, engagement_id=_uuid_or_none(engagement_id),
             document_id=document_id, lines=lines, extraction_result=extraction_result, targets=fields,

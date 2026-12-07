@@ -300,6 +300,8 @@ class DocumentProcessingService:
         if plan is not None and have <= {(s.first, s.last) for s in plan.children}:
             self._make_children(run, document, path, plan, existing)
             self._mark_split(document, len(plan.children))
+            if plan.left_out:  # C-1: pages past the part limit are not read at all: each part says it is partly read
+                self._mark_parts_partly_read(document, ", ".join(split.pages_text(s.first, s.last) for s in plan.left_out))
             return {"code": split.HALT_SPLIT, "message": split.message(plan, self._pipeline.type_name)}
         # children exist from an earlier read and this one would cut the file differently (or is not asked to split):
         # make nothing new, keep the parent out of the totals
@@ -313,6 +315,16 @@ class DocumentProcessingService:
         marker = getattr(self._uploads, "mark_split", None)
         if marker is not None:
             marker(str(document["document_id"]), parts)
+
+    def _mark_parts_partly_read(self, document: dict[str, Any], pages: str) -> None:
+        """Say on each part of the file which pages of the file were not added as documents (``split_pages_not_added``)."""
+
+        lister = getattr(self._uploads, "list_children", None)
+        marker = getattr(self._uploads, "mark_pages_not_added", None)
+        if lister is None or marker is None:
+            return
+        for child in lister(str(document["document_id"])):
+            marker(str(child["document_id"]), pages)
 
     def _ensure_reads(self, run: ProcessingRun, children: list[dict[str, Any]]) -> None:
         """A part that was made but whose read was never asked for (the request failed) is asked for now. A part that
@@ -344,7 +356,8 @@ class DocumentProcessingService:
                 uploaded_by=str(document.get("uploaded_by") or run.requested_by),
                 org_id=run.org_id, batch_id=document.get("batch_id"),
                 uploaded_by_client=bool(document.get("uploaded_by_client")),
-                parent_document_id=parent_id, parent_pages=segment.pages)
+                parent_document_id=parent_id, parent_pages=segment.pages,
+                pages_not_added=", ".join(split.pages_text(s.first, s.last) for s in plan.left_out) or None)
             document_audit.record_automatic(document_audit.DOCUMENT_UPLOADED, run.org_id, child, via="split",
                                             parent_document_id=parent_id, parent_pages=segment.pages)
             self._ask_read(child, run)

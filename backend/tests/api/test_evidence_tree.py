@@ -90,7 +90,7 @@ def test_a_reader_gets_the_tree(act_as, wired: FakeStore) -> None:
     assert row["document_id"] == "G1" and row["file_name"] == "G1.pdf" and row["facility_id"] == "fac-kc01"
     assert set(row) == {"document_id", "file_name", "period_start", "period_end", "facility_id", "facility_name",
                         "facility_note", "facility_basis", "facility_candidates", "facility_suggestion", "processing_status", "halted", "halt_code", "not_evidence", "read_outcome",
-                        "halt_reason", "values_from_earlier_read", "detected_type", "also_in", "values", "accepted", "flags",
+                        "halt_reason", "values_from_earlier_read", "partly_read", "partly_read_reason", "partly_read_resolved", "detected_type", "also_in", "values", "accepted", "flags",
                         "placement_from", "value_family", "reread", "valuesToAccept", "fromRequest",
                         "uploaded_by_client"}
     assert row["fromRequest"] is None and row["valuesToAccept"] == 0  # not from a request: no dot, nothing waiting
