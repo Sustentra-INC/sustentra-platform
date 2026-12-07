@@ -73,7 +73,7 @@ def test_a_real_unsupported_halt_is_plain_on_every_run_endpoint(ctx: dict) -> No
         halt = response.json().get("halt_reason")
         if halt:
             assert halt["code"] == "unsupported_document"
-            assert halt["message"] == "We couldn't tell what kind of document this is. Choose its type in Evidence."
+            assert halt["message"] == "We couldn't tell what kind of document this is. Choose its type in Supporting documents."
     status = ctx["client"].get("/v1/pipeline/evidence/EV-U/status")
     assert status.status_code == 200 and not LEAK.search(json.dumps(status.json()["latest_pipeline_run"]))
 
