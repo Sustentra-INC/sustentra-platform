@@ -1,5 +1,18 @@
 # Changelog
 
+## B-3: request refusal sentences say "closed" and "Reopen" (6 Dec 2026)
+
+Wording only. No route, field, status code, error code or number changes. The 409 `detail` sentences of the request actions now use the screen's words (Close request, Reopen). Nothing to wire: the UI shows the server's sentence as written. `check_follow_up` is untouched.
+
+| Action and state | Old sentence | New sentence |
+|---|---|---|
+| edit, resolved | "{name} is resolved, so its text can't change. Raise a follow-up if more is needed." | "{name} is closed, so its text can't change. Reopen it if more is needed." |
+| resolve, resolved | "{name} is already resolved. Raise a follow-up if the problem came back." | "{name} is already closed. Reopen it if the problem came back." |
+| withdraw, resolved | "{name} is resolved and can't be withdrawn. Raise a follow-up if the problem came back." | "{name} is closed and can't be withdrawn. Reopen it if the problem came back." |
+| resolve, not yet sent | "{name} hasn't been sent yet, so it can't be resolved. Send it first, or withdraw it." | "{name} hasn't been sent yet, so it can't be closed. Send it first, or withdraw it." |
+| resolve, withdrawn | "{name} is withdrawn and can't be resolved." | "{name} is withdrawn and can't be closed." |
+| reopen, Methodology row already has an open request | "{name} can't be reopened: this Methodology row already has an open request. Resolve or withdraw that one first." | "{name} can't be reopened: this Methodology row already has an open request. Close or withdraw that one first." |
+
 ## C-1: documents Sustentra's AI read only in part block bulk accept, export and sign-off until a person resolves them (6 Dec 2026)
 
 One route is new (`POST …/documents/{document_id}/partial-acceptance`), no migration. **No number changes: values accepted one by one count exactly as before** (proved on the existing recalculation fixtures: with every document read in part, the answer is identical key for key once the added `incomplete` fields are removed). Only the bulk path, the totals' marks, the export and the sign-off change.

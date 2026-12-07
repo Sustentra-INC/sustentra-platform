@@ -53,18 +53,18 @@ _ALLOWED = {
 _REFUSALS = {
     ("edit", REQUESTED): "{name} was already sent, so its text can't change. "
                          "Withdraw it and add a new request instead.",
-    ("edit", RESOLVED): "{name} is resolved, so its text can't change. Raise a follow-up if more is needed.",
+    ("edit", RESOLVED): "{name} is closed, so its text can't change. Reopen it if more is needed.",
     ("edit", WITHDRAWN): "{name} is withdrawn, so its text can't change. Add a new request instead.",
     ("send", REQUESTED): "'{label}' was already sent{sent_in}, so nothing was sent.",
     ("send", RESOLVED): "'{label}' was already sent{sent_in}, so nothing was sent.",
     ("send", WITHDRAWN): "'{label}' is withdrawn, so nothing was sent.",
-    ("resolve", NOT_YET_SENT): "{name} hasn't been sent yet, so it can't be resolved. Send it first, or withdraw it.",
-    ("resolve", RESOLVED): "{name} is already resolved. Raise a follow-up if the problem came back.",
-    ("resolve", WITHDRAWN): "{name} is withdrawn and can't be resolved.",
+    ("resolve", NOT_YET_SENT): "{name} hasn't been sent yet, so it can't be closed. Send it first, or withdraw it.",
+    ("resolve", RESOLVED): "{name} is already closed. Reopen it if the problem came back.",
+    ("resolve", WITHDRAWN): "{name} is withdrawn and can't be closed.",
     ("reopen", NOT_YET_SENT): "{name} hasn't been sent yet, so there is nothing to reopen.",
     ("reopen", REQUESTED): "{name} is already open.",
     ("reopen", WITHDRAWN): "{name} is withdrawn and can't be reopened. Add a new request instead.",
-    ("withdraw", RESOLVED): "{name} is resolved and can't be withdrawn. Raise a follow-up if the problem came back.",
+    ("withdraw", RESOLVED): "{name} is closed and can't be withdrawn. Reopen it if the problem came back.",
     ("withdraw", WITHDRAWN): "{name} is already withdrawn.",
 }
 _UNKNOWN_STATE = "{name} is in a state this version doesn't recognise ('{state}'), so it can't be changed."
