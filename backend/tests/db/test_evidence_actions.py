@@ -693,7 +693,7 @@ def test_a_document_that_was_moved_by_hand_is_not_silently_re_placed(store: Fake
     refused = place(engagement_id, "F2")
     assert refused.status_code == 409
     assert refused.json()["detail"] == ("This document was moved by hand. Move it back to where it was filed first, "
-                                        "or place it from the Evidence tree.")
+                                        "or place it from Supporting documents.")
     assert tree_lines(engagement_id)[PROPANE_KEY] == ["D0"] and facility_events(engagement_id) == []
     assert move(engagement_id, "D0", PROPANE_KEY, "stationary:general").status_code == 200  # back: the chain is empty again
     assert place(engagement_id, "F2").status_code == 200
