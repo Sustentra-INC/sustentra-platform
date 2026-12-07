@@ -1,5 +1,52 @@
 # Changelog
 
+## B-4: server sentences name Supporting documents, not "Evidence" or "Extraction Review" (6 Dec 2026)
+
+Stacked on B-3. Wording only: no route, field, code, status or number changes. The frontend maps halts and findings by code, never by sentence. Debo: nothing to wire; the UI shows these sentences as written. One sentence of the frontend's own still names "Extraction Review" (`RecalculationInputs.tsx:172-173`, "Review it in Extraction Review to include it."): change it to "Open it from Supporting documents to review it." The Excel sheet named "Evidence" and "Setup" in the hints are unchanged.
+
+| Where | Old | New |
+|---|---|---|
+| Data quality, same file uploaded twice | "...Mark one as a duplicate on the Evidence screen." | "...Mark one as a duplicate in Supporting documents." |
+| Data quality, may be counted twice | "...Mark one as a duplicate on the Evidence screen if so." | "...Mark one as a duplicate in Supporting documents if so." |
+| Data quality, revised bill replaces one earlier bill | "...mark it as superseded on the Evidence screen, so that only the revised bill is counted." | "...mark it as superseded in Supporting documents, so that only the revised bill is counted." |
+| Data quality, revised bill and several candidates | "Mark which one it replaces as superseded on the Evidence screen, so that only the revised bill is counted." | "Mark which one it replaces as superseded in Supporting documents, so that only the revised bill is counted." |
+| Not-counted hint `not_on_a_line` | "Place {them} in Evidence." | "Place {them} in Supporting documents." |
+| `in_general` | "Move {them} from General onto a calculation line in Evidence." | "Move {them} from General onto a calculation line in Supporting documents." |
+| `awaiting_reread` | "Re-read in Evidence." | "Re-read in Supporting documents." |
+| `no_calculation_line` | "Answer the fuel or energy type question in Evidence." | "Answer the fuel or energy type question in Supporting documents." |
+| `fuel_shared_by_vehicle_groups` | "Choose the vehicle group in Evidence." | "Choose the vehicle group in Supporting documents." |
+| `identifier_on_several_facilities` | "Choose the facility in Evidence ({its} account or meter number is on more than one facility in Setup)." | "Choose the facility in Supporting documents ({its} ...)." |
+| `facility_ambiguous` | "Choose the facility in Evidence." | "Choose the facility in Supporting documents." |
+| `facility_suggested_not_confirmed` | "Confirm the suggested facility in Evidence." | "Confirm the suggested facility in Supporting documents." |
+| Open item, energy type not steam, hot water or chilled water | "...Correct it in Extraction Review to include this bill." | "...Open the bill from Supporting documents and correct it to include this bill." |
+| Open item, refrigerant recovered vs full charge | "Check both amounts in Extraction Review." | "Open the record from Supporting documents and check both amounts." |
+| Halt `unsupported_document` | "We couldn't tell what kind of document this is. Choose its type in Evidence." | "...Choose its type in Supporting documents." |
+| Evidence actions, stale move (409) | "...Reload Evidence to see where it is now." | "...Reload Supporting documents to see where it is now." |
+| Fuel already deleted (404) | "...Reload Evidence to see the current fuels." | "...Reload Supporting documents to see the current fuels." |
+| Folder already deleted (404) | "...Reload Evidence to see the current folders." | "...Reload Supporting documents to see the current folders." |
+| Line no longer exists (422) | "...Reload Evidence and pick another place." | "...Reload Supporting documents and pick another place." |
+| Facility not in Setup (422) | "...Reload Evidence and pick another." | "...Reload Supporting documents and pick another." |
+| Facility chosen by another reviewer (409) | "...Reload Evidence to see it." | "...Reload Supporting documents to see it." |
+| Document moved by hand (409) | "...or place it from the Evidence tree." | "...or place it from Supporting documents." |
+| Document not found for the engagement (404, 7 places) | "That document isn't on the Evidence page for this engagement." | "That document isn't in Supporting documents for this engagement." |
+| Activity label `request_file_saved` | "File saved to Evidence" | "File saved to Supporting documents" |
+| Activity sentence, file saved | "{who} saved a file from {request} to Evidence as {doc}" | "... to Supporting documents as {doc}" |
+| Activity sentence, arrivals dismissed | "{who} dismissed the new-arrival notices in Evidence" | "{who} dismissed the new-arrival notices in Supporting documents" |
+| Activity labels `evidence_line_created` / `_renamed` / `_deleted` | "Evidence line added / renamed / deleted" | "Calculation line added / renamed / deleted" |
+
+## B-3: request refusal sentences say "closed" and "Reopen" (6 Dec 2026)
+
+Wording only. No route, field, status code, error code or number changes. The 409 `detail` sentences of the request actions now use the screen's words (Close request, Reopen). Nothing to wire: the UI shows the server's sentence as written. `check_follow_up` is untouched.
+
+| Action and state | Old sentence | New sentence |
+|---|---|---|
+| edit, resolved | "{name} is resolved, so its text can't change. Raise a follow-up if more is needed." | "{name} is closed, so its text can't change. Reopen it if more is needed." |
+| resolve, resolved | "{name} is already resolved. Raise a follow-up if the problem came back." | "{name} is already closed. Reopen it if the problem came back." |
+| withdraw, resolved | "{name} is resolved and can't be withdrawn. Raise a follow-up if the problem came back." | "{name} is closed and can't be withdrawn. Reopen it if the problem came back." |
+| resolve, not yet sent | "{name} hasn't been sent yet, so it can't be resolved. Send it first, or withdraw it." | "{name} hasn't been sent yet, so it can't be closed. Send it first, or withdraw it." |
+| resolve, withdrawn | "{name} is withdrawn and can't be resolved." | "{name} is withdrawn and can't be closed." |
+| reopen, Methodology row already has an open request | "{name} can't be reopened: this Methodology row already has an open request. Resolve or withdraw that one first." | "{name} can't be reopened: this Methodology row already has an open request. Close or withdraw that one first." |
+
 ## C-1: documents Sustentra's AI read only in part block bulk accept, export and sign-off until a person resolves them (6 Dec 2026)
 
 One route is new (`POST …/documents/{document_id}/partial-acceptance`), no migration. **No number changes: values accepted one by one count exactly as before** (proved on the existing recalculation fixtures: with every document read in part, the answer is identical key for key once the added `incomplete` fields are removed). Only the bulk path, the totals' marks, the export and the sign-off change.
