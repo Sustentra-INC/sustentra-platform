@@ -1,5 +1,9 @@
 # Changelog
 
+## E9: `depends_on` on factors and the factor-source choice also while the source is the default (7 Dec 2026)
+
+Fix to match the contract. Before, a line whose scope source was not confirmed in Methodology (a fresh engagement, an unmapped or ambiguous text: line flag `ef_source_unconfirmed` / `ef_source_ambiguous`) left `depends_on` off `ef.<gas>`, `ef2.<gas>` and the `ef_source` choice, so no purple text on a fresh engagement. Now they carry `["ef_source"]` always (the `ef_source` choice only while `chosen_by` is `default`; a reviewer's pick, a reviewer-entered factor and every other input are unchanged). No numbers move. Debo: the panel can draw them purple with no extra condition; read the line flags if you need to say Methodology has not named a source.
+
 ## B-4: server sentences name Supporting documents, not "Evidence" or "Extraction Review" (6 Dec 2026)
 
 Stacked on B-3. Wording only: no route, field, code, status or number changes. The frontend maps halts and findings by code, never by sentence. Debo: nothing to wire; the UI shows these sentences as written. One sentence of the frontend's own still names "Extraction Review" (`RecalculationInputs.tsx:172-173`, "Review it in Extraction Review to include it."): change it to "Open it from Supporting documents to review it." The Excel sheet named "Evidence" and "Setup" in the hints are unchanged.
