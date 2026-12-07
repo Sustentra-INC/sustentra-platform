@@ -72,14 +72,12 @@ def test_a_member_reaches_their_engagement_and_documents(client: TestClient, wor
 @pytest.mark.parametrize("url", [
     "/v1/engagements/ENG-2/documents",
     "/v1/engagements/ENG-2/processing-runs",
-    "/v1/engagements/ENG-2/evidence",
     "/v1/engagements/ENG-2/approved-evidence",
     "/v1/documents/DOC-2",
     "/v1/documents/DOC-2/content",
     "/v1/documents/DOC-2/content?sheet=Sheet1&cell=B12",
     "/v1/documents/DOC-2/reviews",
     "/v1/documents/DOC-2/extraction-result/latest",
-    "/v1/evidence/EV-2",
     "/v1/evidence/EV-2/reviews",
     "/v1/evidence/EV-2/documents",
     "/v1/evidence/EV-2/approved-evidence/latest",
@@ -153,7 +151,6 @@ def test_a_hostile_id_is_a_404_not_a_500(client: TestClient, world: set[str]) ->
     "/v1/documents/{}",
     "/v1/documents/{}/content",
     "/v1/documents/{}/reviews",
-    "/v1/evidence/{}",
     "/v1/evidence/{}/reviews",
     "/v1/evidence/{}/documents",
     "/v1/pipeline/evidence/{}/status",
@@ -177,7 +174,7 @@ def test_someone_elses_record_and_a_random_id_get_the_identical_answer(client: T
 def test_the_wording_is_the_routes_own(client: TestClient, world: set[str]) -> None:
     assert client.get("/v1/documents/DOC-2").json()["detail"] == "Document not found."
     assert client.get("/v1/engagements/ENG-2/documents").json()["detail"] == "Engagement not found."
-    assert client.get("/v1/evidence/EV-2").json()["detail"] == "Evidence not found."
+    assert client.get("/v1/evidence/EV-2/documents").json()["detail"] == "Evidence not found."
 
 
 # --- fail closed ----------------------------------------------------------------------------------------
@@ -187,7 +184,7 @@ def test_a_document_with_no_engagement_id_is_refused_to_a_member_and_open_to_an_
     orphan = {**seeded_document("EV-O", ORG_A, "DOC-O"), "engagement_id": None}
     documents_api.configure_services(upload_service=owned_upload_service(tmp_path, [orphan]))
     assert client.get("/v1/documents/DOC-O").status_code == 404
-    assert client.get("/v1/evidence/EV-O").status_code == 404
+    assert client.get("/v1/evidence/EV-O/documents").status_code == 404
     act_as("org_admin", ORG_A)
     assert client.get("/v1/documents/DOC-O").status_code == 200
 
@@ -237,3 +234,12 @@ def test_routers_with_coded_errors_get_the_coded_engagement_refusal(client: Test
     assert client.get("/v1/engagements/ENG-2/documents").json() == {"detail": "Engagement not found."}
     random = client.get(f"/v1/engagements/{uuid.uuid4()}/comments")
     assert random.json() == {"detail": "engagement_not_found"}  # the same for an id that does not exist
+
+
+def test_the_demo_evidence_routes_are_gone(client: TestClient, world: set[str]) -> None:
+    """R-2: the two placeholder GETs that returned a fixed demo payload no longer exist, for a member or anyone."""
+
+    for url in ("/v1/engagements/ENG-1/evidence", "/v1/evidence/EV-1"):
+        response = client.get(url)
+        assert response.status_code in (404, 405), url
+        assert "demo" not in response.text

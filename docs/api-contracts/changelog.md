@@ -1,5 +1,12 @@
 # Changelog
 
+## R-2: the two demo evidence routes are removed (6 Dec 2026)
+
+Two routes are **removed**; nothing is added, no migration. `GET /api/v1/engagements/{engagement_id}/evidence` and `GET /api/v1/evidence/{evidence_id}` returned a fixed demo payload (`ev_demo_001`, `doc_demo_001`, `eng_demo_001`) for any engagement or evidence id. They now answer `404`.
+
+- **No caller:** nothing in `frontend/` (code, tests, e2e), `backend/` or the other docs called them. The real equivalents already exist under other routes: the Evidence tree and `GET /engagements/{id}/documents` for an engagement's documents, `GET /evidence/{evidence_id}/documents` for one evidence's documents.
+- Unchanged: `POST /evidence/{evidence_id}/approved-evidence/project`, `GET /evidence/{evidence_id}/approved-evidence/latest`, `GET /approved-evidence/{id}`, `GET /engagements/{id}/approved-evidence` and `/evidence/{id}/fields/{field}/review`.
+
 ## C-1: documents Sustentra's AI read only in part block bulk accept, export and sign-off until a person resolves them (6 Dec 2026)
 
 One route is new (`POST …/documents/{document_id}/partial-acceptance`), no migration. **No number changes: values accepted one by one count exactly as before** (proved on the existing recalculation fixtures: with every document read in part, the answer is identical key for key once the added `incomplete` fields are removed). Only the bulk path, the totals' marks, the export and the sign-off change.

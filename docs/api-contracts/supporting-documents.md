@@ -609,7 +609,6 @@ Not for the new screens (kept for older code and tests). Do not build UI on them
 
 | Route | Why |
 |---|---|
-| `GET /api/v1/engagements/{engagement_id}/evidence`, `GET /api/v1/evidence/{evidence_id}` | placeholders that return a fixed demo payload |
 | `POST /api/v1/evidence/{evidence_id}/approved-evidence/project`, `GET /api/v1/evidence/{evidence_id}/approved-evidence/latest`, `GET /api/v1/approved-evidence/{approved_evidence_id}`, `GET /api/v1/engagements/{engagement_id}/approved-evidence` | the older "approved evidence" projection (PR8). The recalculation reads decisions directly now |
 | `POST /api/v1/methodology/s2/run` | the older S2 methodology engine; not used by Methodology review |
 | `GET /api/v1/pipeline/runs/{pipeline_run_id}`, `GET /api/v1/pipeline/evidence/{evidence_id}/latest-run`, `GET /api/v1/pipeline/evidence/{evidence_id}/status`, `POST /api/v1/pipeline/local/process-document` | pipeline internals; `local/process-document` answers 404 on staging and prod |
