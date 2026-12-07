@@ -1,5 +1,11 @@
 # Changelog
 
+## E2 (R05b): a company's own GHG calculation workbook is typed CT-GHG-WORKBOOK, not a mobile fuel record (6 Dec 2026)
+
+No route or field change. Classifier signal only. A workbook of three or more visible sheets whose first visible sheet is the inventory summary (title naming a GHG inventory/summary/report, Scope 1 and Scope 2, tonnes CO2e as "t CO2e" or a "CO2e (MT)" column, a year, no bill labels) is `CT-GHG-WORKBOOK` (status `classified`, no review needed), and no evidence type is offered for its tabs. It sits in Block 1 with no values to accept. Debo: nothing to wire.
+
+Classifier corpus check (128 tracked sample documents, before and after): only `company_workbooks/sample_a_typical.xlsx` (`CT-S1-MOBFUEL` multi_type_candidate, 0.96 -> `CT-GHG-WORKBOOK` classified, 1.0) and `sample_b_messy.xlsx` (`CT-S1-MOBFUEL` 0.66 -> `CT-GHG-WORKBOOK` 0.8) change type. No emission total changes.
+
 ## B-4: server sentences name Supporting documents, not "Evidence" or "Extraction Review" (6 Dec 2026)
 
 Stacked on B-3. Wording only: no route, field, code, status or number changes. The frontend maps halts and findings by code, never by sentence. Debo: nothing to wire; the UI shows these sentences as written. One sentence of the frontend's own still names "Extraction Review" (`RecalculationInputs.tsx:172-173`, "Review it in Extraction Review to include it."): change it to "Open it from Supporting documents to review it." The Excel sheet named "Evidence" and "Setup" in the hints are unchanged.
