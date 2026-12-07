@@ -305,8 +305,9 @@ async def _notify(db: AsyncSession, engagement: Mapping[str, Any], recipients: S
 MAX_SUBJECT = 160  # the most an email subject shows (otp_delivery.MAX_SUBJECT_CHARS)
 MAX_MESSAGE = 6000
 MAX_RECIPIENTS = 10
-MESSAGE_FOOTER = ("Sent through Sustentra by your audit team. Replies to this email are not read: "
-                  "answer in Sustentra through the link above.")
+def message_footer(firm: str, with_link: bool) -> str:
+    return (f"Sent by {firm} through Sustentra. Replies to this email are not read"
+            + (": answer in Sustentra through the link above." if with_link else "."))
 _EMAIL_SHAPE = re.compile(r"^[^@\s,;<>\"'\\\x00-\x1f\x7f]+@[^@\s,;<>\"'\\\x00-\x1f\x7f]+\.[^@\s,;<>\"'\\\x00-\x1f\x7f]+\Z")
 
 
@@ -374,6 +375,33 @@ def stored_message(subject: str | None, body: str | None, recipients: Sequence[M
             "recipients": [{"contactId": r.contact_id, "name": r.name, "email": r.email} for r in recipients]}
 
 
+async def check_message_budget(db: AsyncSession, org_id: Any, user_id: Any, emails: int) -> None:
+    """Refuse (429 ``too_many_emails``, with Retry-After) a send whose typed-text emails would pass the hourly budget of
+    the person or of the org. Counted from the ``request_sent`` audit events of the last hour, under an org lock so two
+    sends at once cannot both pass. Called before anything is saved or sent."""
+
+    if emails <= 0:
+        return
+    cfg = get_settings()
+    await db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"), {"k": f"request-message:{org_id}"})
+    row = (await db.execute(
+        text("SELECT COALESCE(sum((metadata->>'message_emails_queued')::int), 0) AS org_total, "
+             "COALESCE(sum((metadata->>'message_emails_queued')::int) FILTER (WHERE actor_user_id = :uid), 0) AS mine, "
+             "extract(epoch FROM min(created_at) + interval '1 hour' - now()) AS wait "
+             "FROM audit_logs WHERE org_id = :org AND event_type = 'request_sent' "
+             "AND metadata ? 'message_emails_queued' AND created_at > now() - interval '1 hour'"),
+        {"org": org_id, "uid": user_id})).mappings().one()
+    if row["mine"] + emails > cfg.request_message_user_per_hour or row["org_total"] + emails > cfg.request_message_org_per_hour:
+        wait = max(60, min(3600, int(row["wait"] or 3600)))
+        raise NotificationError(429, "too_many_emails", {"Retry-After": str(wait)})
+
+
+def contact_names(engagement: Mapping[str, Any]) -> dict[str, str]:
+    shown = present_settings(engagement.get("settings"), engagement["id"]) or {}
+    return {c["id"]: _clip(str(c.get("name") or "").strip(), 200) for c in shown.get("clientContacts") or []
+            if isinstance(c, dict) and isinstance(c.get("id"), str)}
+
+
 async def org_name_of(db: AsyncSession, org_id: Any) -> str:
     name = (await db.execute(text("SELECT name FROM organizations WHERE id = :id"), {"id": org_id})).scalar()
     return _clip(" ".join(str(name or "").split()), 100) or "Your audit team"
@@ -396,7 +424,7 @@ def message_emails(engagement: Mapping[str, Any], asks: Sequence[Mapping[str, An
     ask_ids = tuple(str(a["id"]) for a in asks)
     addresses = {p.email for p in recipients if p.email}
     for person in recipients:
-        if person.email is None:
+        if person.email is None or any(o.to == person.email for o in out):  # one email per address, ever
             continue
         # One email per address: this message replaces the notice of the contact's portal account (whatever address
         # that account has) and any other notice that would go to the same address.
@@ -410,7 +438,7 @@ def message_emails(engagement: Mapping[str, Any], asks: Sequence[Mapping[str, An
             {"email_subject": subject or default_subject, "message": text_body, "link": link,
              "link_label": "Open the request in Sustentra" if one else "Open your requests in Sustentra",
              "reply_note": "" if person.portal_access else f"{org_name} will share a secure link to reply.",
-             "footer": MESSAGE_FOOTER},
+             "footer": message_footer(org_name, person.portal_access)},
             person.contact_id, ask_ids))
     clash = [p for p in rest if p.to.strip().lower() in addresses]
     for p in clash:

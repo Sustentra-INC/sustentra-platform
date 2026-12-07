@@ -593,6 +593,14 @@ async def send_requests(
             db, engagement, [(r.contactId, r.email) for r in body.recipients or []])
     except notifications.NotificationError as exc:
         raise HTTPException(status_code=exc.status, detail=exc.code) from exc
+    if (body.subject is not None or body.body is not None) and not message_to:
+        # typed text with nobody to send it to would be kept but never emailed: refuse rather than mislead
+        raise HTTPException(status_code=422, detail="recipients_required")
+    try:
+        await notifications.check_message_budget(db, engagement["org_id"], user.id,
+                                                 sum(1 for r in message_to if r.email))
+    except notifications.NotificationError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.code, headers=exc.headers) from exc
     number = await workpaper_item_service.next_request_number(db, engagement["id"])
     now = _now()
     with _rules():
@@ -640,9 +648,13 @@ async def send_requests(
         count = len(unreached)
         warnings.append(f"{count} request{'s have' if count != 1 else ' has'} nobody to notify: "
                         "no client contact with portal access and no assignee")
-    silent = [r.name or "a contact" for r in message_to if r.email is None]
+    silent = [r.name or "a contact" for r in message_to if r.email is None and not r.portal_access]
     if silent:
         warnings.append("Nothing was emailed to " + ", ".join(silent) + ": no email address on file in Setup")
+    standard = [r.name or "a contact" for r in message_to if r.email is None and r.portal_access]
+    if standard:
+        warnings.append("No email address in Setup for " + ", ".join(standard)
+                        + ", so they got the standard notice at their portal account, not your message")
     return SentRequest(requestNumber=number, sentAt=request_service.stamp(now), askIds=body.askIds, asks=asks,
                        unreached_ask_ids=unreached, warning="; ".join(warnings) or None, emails_queued=queued,
                        email_results=results)
@@ -656,12 +668,14 @@ async def _email_outcome(db: AsyncSession, engagement: dict[str, Any], ask: dict
     out = [EmailRecipientOut(contact_id=r.contact_id, name=r.name or None, kind="message",
                              status="queued" if r.email else "no_address", portal_access=r.portal_access)
            for r in message_to]
-    written = {r.contact_id for r in message_to}
-    tagged = notifications.contacts_of(ask)
-    for person in await notifications.client_users(db, engagement, tagged):
+    # a contact whose message could not go (no address) but who has portal access still got the standard notice
+    written = {r.contact_id for r in message_to if r.email}
+    names = notifications.contact_names(engagement)
+    for person in await notifications.client_users(db, engagement, notifications.contacts_of(ask)):
         if person["contact_id"] not in written:
-            out.append(EmailRecipientOut(contact_id=person["contact_id"], kind="notice", status="queued",
-                                         portal_access=True))
+            out.append(EmailRecipientOut(contact_id=person["contact_id"], name=names.get(person["contact_id"]) or None,
+                                         kind="notice", status="queued", portal_access=True))
+    tagged = notifications.contacts_of(ask)
     queued = any(r.status == "queued" for r in out)
     reason: Literal["no_recipients", "no_address", "no_portal_access"] | None = None
     if not queued:

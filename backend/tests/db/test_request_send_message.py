@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import json
 from typing import Any
+
+import pytest
 from urllib.parse import parse_qs, urlparse
 
 from backend.tests.db.test_client_portal import (  # noqa: F401 - `clear_mail` and `seeded` are autouse fixtures
@@ -260,3 +262,95 @@ def test_one_email_per_address_when_the_portal_account_address_differs_from_setu
     assert [(t, to) for t, to, _ in MAILS] == [("request_message", "dana.new@client.test")]  # no second, standard notice
     assert out["emails_queued"] == 1 and out["email_results"][0]["recipients"][0]["kind"] == "message"
     assert rows("SELECT email_status FROM notifications WHERE kind = 'request_sent'")[0]["email_status"] == "sent"
+
+
+def limit(monkeypatch: pytest.MonkeyPatch, **limits: int) -> None:
+    from backend.app.core.config import get_settings
+    from backend.app.services import request_notification_service as service
+
+    changed = get_settings().model_copy(update=limits)
+    monkeypatch.setattr(service, "get_settings", lambda: changed)
+
+
+def test_typed_emails_are_limited_per_person_and_refused_before_anything_is_saved(monkeypatch: pytest.MonkeyPatch) -> None:
+    limit(monkeypatch, request_message_user_per_hour=2)
+    engagement, ids = engagement_with_contacts()
+    for key in ("ASK-1", "ASK-2", "ASK-3"):
+        draft(engagement, key)
+    both = [{"contactId": ids[DANA["email"]]}, {"contactId": ids[SAM["email"]]}]
+    assert send(engagement, ["ASK-1"], subject="S", body="B", recipients=both).status_code == 200  # 2 of 2 used
+    assert len(messages()) == 2
+    over = send(engagement, ["ASK-2"], subject="S", body="B", recipients=[both[0]])
+    assert over.status_code == 429 and over.json()["detail"] == "too_many_emails", over.text
+    assert 60 <= int(over.headers["retry-after"]) <= 3600
+    assert len(messages()) == 2  # the stub got nothing more
+    state = rows("SELECT payload->>'state' AS s, payload ? 'sentMessage' AS kept FROM workpaper_items "
+                 "WHERE item_key = 'ASK-2'")[0]
+    assert (state["s"], state["kept"]) == ("not_yet_sent", False)  # nothing saved, no number used
+    assert rows("SELECT count(*) AS n FROM audit_logs WHERE event_type = 'request_sent'")[0]["n"] == 1
+    # a send with no typed email is not limited
+    assert send(engagement, ["ASK-3"]).status_code == 200
+
+
+def test_typed_emails_are_limited_per_org(monkeypatch: pytest.MonkeyPatch) -> None:
+    limit(monkeypatch, request_message_org_per_hour=1, request_message_user_per_hour=50)
+    engagement, ids = engagement_with_contacts()
+    for key in ("ASK-1", "ASK-2"):
+        draft(engagement, key)
+    one = [{"contactId": ids[DANA["email"]]}]
+    assert send(engagement, ["ASK-1"], subject="S", body="B", recipients=one).status_code == 200
+    # another member of the same org shares the org budget
+    other = req("POST", f"{BASE}/{engagement}/requests/send", "a_admin",
+                body={"askIds": ["ASK-2"], "subject": "S", "body": "B", "recipients": one})
+    assert other.status_code == 429 and len(messages()) == 1
+
+
+def test_typed_text_without_recipients_is_refused() -> None:
+    engagement, ids = engagement_with_contacts()
+    draft(engagement, "ASK-1")
+    for extra in ({"subject": "S"}, {"body": "B"}, {"subject": "S", "body": "B", "recipients": []}):
+        refused = send(engagement, ["ASK-1"], **extra)
+        assert refused.status_code == 422 and refused.json()["detail"] == "recipients_required", refused.text
+    assert MAILS == []
+    assert rows("SELECT payload->>'state' AS s FROM workpaper_items WHERE item_key = 'ASK-1'")[0]["s"] == "not_yet_sent"
+
+
+def test_every_message_names_the_firm_in_both_parts() -> None:
+    from backend.app.services.otp_delivery import render_email
+
+    engagement, ids = engagement_with_contacts()
+    invited_client(engagement, ids[DANA["email"]])
+    MAILS.clear()
+    draft(engagement, "ASK-1")
+    send(engagement, ["ASK-1"], subject="S", body="B",
+         recipients=[{"contactId": ids[DANA["email"]]}, {"contactId": ids[SAM["email"]]}])
+    org = rows("SELECT name FROM organizations WHERE id = (SELECT org_id FROM engagements WHERE id = $1)", engagement)[0]["name"]
+    assert len(messages()) == 2
+    for _, _, variables in messages():
+        rendered = render_email("request_message", variables)
+        assert f"Sent by {org} through Sustentra." in rendered.text_body
+        assert f"Sent by {org} through Sustentra." in rendered.html_body
+
+
+def test_a_portal_contact_without_a_setup_address_got_the_standard_notice_and_the_response_says_so() -> None:
+    engagement, ids = engagement_with_contacts()
+    invited_client(engagement, ids[DANA["email"]])
+    MAILS.clear()
+    set_contact_email(engagement, ids[DANA["email"]], "")
+    draft(engagement, "ASK-1")
+    out = send(engagement, ["ASK-1"], subject="S", body="B", recipients=[{"contactId": ids[DANA["email"]]}]).json()
+    assert [(t, to) for t, to, _ in MAILS] == [("request_notice", DANA["email"])]
+    result = out["email_results"][0]
+    assert out["emails_queued"] == 1 and result["queued"] is True and result["reason"] is None
+    assert [(r["kind"], r["status"], r["name"]) for r in result["recipients"]] == [
+        ("message", "no_address", DANA["name"]), ("notice", "queued", DANA["name"])]
+    assert "Nothing was emailed" not in out["warning"] and "standard notice" in out["warning"]
+
+
+def test_the_same_address_is_never_emailed_twice_in_one_send() -> None:
+    engagement, ids = engagement_with_contacts()
+    set_contact_email(engagement, ids[SAM["email"]], DANA["email"].upper())  # a legacy row sharing the address
+    draft(engagement, "ASK-1")
+    out = send(engagement, ["ASK-1"], subject="S", body="B",
+               recipients=[{"contactId": ids[DANA["email"]]}, {"contactId": ids[SAM["email"]]}]).json()
+    assert [to for _, to, _ in MAILS] == [DANA["email"]] and out["emails_queued"] == 1
