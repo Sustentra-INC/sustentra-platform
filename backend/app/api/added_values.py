@@ -534,6 +534,7 @@ def add_value(
     evidence_id = ""
     run_id = str(latest["pipeline_run_id"]) if latest.get("pipeline_run_id") else None
     for spec, target in plan:
+        group = uuid4().hex[:12]  # one highlight: its decisions (two, on twin readings) are taken back together
         item = target.item
         if item is not None:
             evidence_id = str(item.get("evidence_id") or document.get("evidence_id") or "")
@@ -552,14 +553,15 @@ def add_value(
             for key in ("record_index", "record_key"):
                 if item.get(key) is not None:
                     candidate[key] = item[key]
-            extra: dict[str, Any] = {"reviewed_location": place, "added_by_reviewer": False, "reviewer_entered": True}
+            extra: dict[str, Any] = {"reviewed_location": place, "added_by_reviewer": False, "reviewer_entered": True,
+                                     "entered_group": group}
         else:
             candidate = target.candidate or _new_candidate(
                 document, latest, items, target, spec.field_name, value, unit, place,
                 numbers.get(target.identity or "", fresh_number))
             evidence_id = str(candidate["evidence_id"])
             extra = {"reviewed_location": place, "added_by_reviewer": True, "reviewer_entered": True,
-                     "added_record": target.identity}
+                     "added_record": target.identity, "entered_group": group}
         entries.append({"candidate": candidate, "decision": "edited", "reviewer_id": user.email,
                         "reviewed_value": value, "reviewed_unit": unit or None, "reviewer_note": note or None,
                         "org_id": org_of(user), "extra": extra})
@@ -616,15 +618,22 @@ def remove_value(
         raise _refuse(409, "already_removed")
     evidence_id = str(target.get("evidence_id") or "")
     require_evidence(evidence_id, user)
+    group = target.get("entered_group")
+    gone = retracted_ids(decisions)
+    members = [d for d in decisions if d.get("reviewer_entered") and d.get("decision") == "edited"
+               and str(d.get("review_decision_id")) not in gone
+               and (d is target or (group and d.get("entered_group") == group))]
+    entries = [{"candidate": d["candidate_snapshot"], "decision": "retracted", "reviewer_id": user.email,
+                "org_id": org_of(user), "extra": {"retracts_review_decision_id": str(d["review_decision_id"])}}
+               for d in members]
     try:
-        return reviews_api.with_location_keys([service.submit_decision(
-            candidate=target["candidate_snapshot"], decision="retracted", reviewer_id=user.email, org_id=org_of(user),
-            audit=_audit(request, user, document, evidence_id, reviews_api._latest_run_id(evidence_id, document_id)),
-            extra={"retracts_review_decision_id": review_decision_id},
-        )])[0]
+        saved = service.submit_decisions(
+            entries, _audit(request, user, document, evidence_id, reviews_api._latest_run_id(evidence_id, document_id)))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except DBAPIError as exc:
         if is_lock_timeout(exc):
             raise _refuse(409, "busy_try_again") from None
         raise
+    shown = reviews_api.with_location_keys(saved, set())
+    return {**shown[0], **({"decisions": shown} if len(shown) > 1 else {})}

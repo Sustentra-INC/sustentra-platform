@@ -54,3 +54,6 @@ class ReviewDecision(BaseModel):
     # on one of its values. It never depends on a position: a re-read renumbers records, this does not. None on every
     # other decision (and on a value a reviewer added to a record the read made).
     added_record: str | None = None
+    # B-1: the id shared by the decisions saved for one highlight (one field of one add request; a highlight saved on two
+    # readings of a conflict makes two). DELETE takes back all of them together. None on every other decision.
+    entered_group: str | None = None

@@ -275,3 +275,50 @@ def test_two_new_records_at_once_are_two_records_and_one_request_can_carry_a_who
     saved = rows()[-3:]
     assert len({r["_xmin"] for r in saved}) == 1 and {r["added_record"] for r in saved} == {whole.json()["added_record"]}
     assert len(audit(engagement_id)) == 2 + 2 + 3
+
+
+def test_a_highlight_on_two_reviewed_readings_is_taken_back_whole(store: FakeStore) -> None:
+    """The read gave 400 and 450 for the quantity (AI conflict); the reviewer made both 460: 460 x 53.06 / 1000 = 24.4076 t.
+    A highlight of 470 is saved on both readings (one highlight). Deleting by the top-level id takes back both: the field is
+    settled at 460 again (not a conflict, not 0 t) and no added card is live."""
+
+    from backend.app.core.s1_scope import S1Scope, scoped
+    from backend.app.services.review_bulk_service import candidate_of
+    from backend.app.services.reviewed_evidence import group_reviewed_records
+
+    engagement_id = make_engagement()
+    add_document(store, engagement_id)
+    items = gas_bill_items(None)
+    first = {**items[1], "normalized_value": 400, "unit": "MMBtu", "validation_flags": ["ai_conflict"]}
+    second = {**first, "candidate_id": first["candidate_id"] + "::ai2", "normalized_value": 450}
+    items = [items[0], first, second, *items[2:]]
+    store.results[DOCUMENT] = [extraction_result(items, str(ORG_A))]
+    service = reviews_api.current_service()
+    with scoped(S1Scope.tenant(ORG_A)):
+        for one in (first, second):
+            service.submit_decision(candidate_of(one), "edited", "member@acme.test", 460.0, "MMBtu", org_id=str(ORG_A))
+
+    def settled() -> tuple[str, Any]:
+        with scoped(S1Scope.tenant(ORG_A)):
+            field = group_reviewed_records(store.documents[0], "CT-S1-FUELQTY", items,
+                                           service.list_by_document(DOCUMENT))[0].fields["activity_quantity"]
+        return field.status, field.value
+
+    assert settled() == ("edited", 460.0)
+    added = add(value="470", location=None)
+    assert added.status_code == 201, added.text
+    decisions = added.json()["decisions"]
+    assert len(decisions) == 2 and len({d["entered_group"] for d in decisions}) == 1
+    assert settled() == ("edited", 470.0)
+    listed = call("GET", f"/api/v1/documents/{DOCUMENT}/reviews", "a_member").json()
+    assert len([d for d in listed if d["live"] and d.get("reviewer_entered")]) == 2  # one highlight, two decisions
+
+    removed = call("DELETE", f"{URL}/{added.json()['review_decision_id']}", "a_member")
+    assert removed.status_code == 200, removed.text
+    assert len(removed.json()["decisions"]) == 2 and {d["decision"] for d in removed.json()["decisions"]} == {"retracted"}
+    assert settled() == ("edited", 460.0)  # back to the settled value: not a conflict
+    assert 460.0 * 53.06 / 1000 == pytest.approx(24.4076, rel=1e-12)
+    listed = call("GET", f"/api/v1/documents/{DOCUMENT}/reviews", "a_member").json()
+    assert not [d for d in listed if d["live"] and d.get("reviewer_entered")]  # no live added card
+    assert call("DELETE", f"{URL}/{decisions[1]['review_decision_id']}", "a_member").json() == {"detail": "already_removed"}
+    assert [e["event_type"] for e in audit(engagement_id)] == ["review_value_added"] * 2 + ["review_value_removed"] * 2

@@ -36,7 +36,7 @@ AUDIT_EVENT_TYPES = {
 ADDED_EVENT_TYPE = "review_value_added"
 # The keys a caller of ``submit_decision`` may add to the record (B-1); anything else is refused.
 EXTRA_KEYS = frozenset({"reviewed_location", "added_by_reviewer", "reviewer_entered", "retracts_review_decision_id",
-                        "added_record"})
+                        "added_record", "entered_group"})
 
 
 class CountChanged(Exception):

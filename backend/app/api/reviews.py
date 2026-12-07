@@ -248,7 +248,7 @@ def with_location_keys(decisions: list[dict], live: set[str] | None = None) -> l
     out = []
     for d in decisions:
         shown = {"reviewed_location": None, "added_by_reviewer": False, "reviewer_entered": False,
-                 "retracts_review_decision_id": None, "added_record": None, **d, "live": str(d.get("review_decision_id")) in live}
+                 "retracts_review_decision_id": None, "added_record": None, "entered_group": None, **d, "live": str(d.get("review_decision_id")) in live}
         if str(d.get("review_decision_id")) in taken_back:
             shown["removed_by_decision_id"] = taken_back[str(d.get("review_decision_id"))]
         out.append(shown)

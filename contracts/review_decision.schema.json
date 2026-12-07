@@ -120,6 +120,13 @@
         "null"
       ],
       "description": "B-1 phase 2: the stable identity (added-<12 hex>) of the record a reviewer built by hand; never changed by a re-read. Null otherwise."
+    },
+    "entered_group": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "B-1: shared by the decisions saved for one highlight (two when it was saved on two readings of a conflict); DELETE takes them all back together. Null otherwise."
     }
   }
 }
