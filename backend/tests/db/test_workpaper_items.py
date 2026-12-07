@@ -384,3 +384,37 @@ def test_notes_without_an_id_get_one_and_are_not_duplicated_by_later_saves() -> 
     for _ in range(3):
         save(engagement["id"], "document", key, {"documentId": key, "notes": [dict(old)]}, token="a_admin")
     assert _payload(engagement["id"], "document", key)["notes"] == [old]
+
+
+def test_duplicate_note_ids_and_duplicate_idless_legacy_notes_do_not_grow_over_saves() -> None:
+    engagement = create()
+    key = "DOC-5"
+    # Two identical legacy notes with no id, echoed back without one: the count stays constant over 3 saves.
+    legacy = {"text": "same", "author": "Legacy Person", "at": "2025-01-01T00:00:00.000Z"}
+    save(engagement["id"], "document", key, {"documentId": key})
+    asyncio.run(_admin(
+        "UPDATE workpaper_items SET payload = jsonb_set(payload, '{notes}', $2::jsonb) WHERE item_key = $1",
+        key, '[{"text": "same", "author": "Legacy Person", "at": "2025-01-01T00:00:00.000Z"}, '
+             '{"text": "same", "author": "Legacy Person", "at": "2025-01-01T00:00:00.000Z"}]'))
+    for _ in range(3):
+        save(engagement["id"], "document", key, {"documentId": key, "notes": [dict(legacy), dict(legacy)]})
+        assert _payload(engagement["id"], "document", key)["notes"] == [legacy, legacy]
+
+    # Two stored notes with one id, echoed: constant.
+    asyncio.run(_admin(
+        "UPDATE workpaper_items SET payload = jsonb_set(payload, '{notes}', $2::jsonb) WHERE item_key = $1",
+        key, '[{"id": "dup", "text": "a", "author": "L", "at": "t1"}, {"id": "dup", "text": "b", "author": "L", "at": "t2"}]'))
+    stored = _payload(engagement["id"], "document", key)["notes"]
+    for _ in range(3):
+        save(engagement["id"], "document", key, {"documentId": key, "notes": list(stored)})
+        assert _payload(engagement["id"], "document", key)["notes"] == stored
+
+    # One id sent twice by an API client: the second becomes a new note with a fresh id, then it is stable.
+    save(engagement["id"], "document", "DOC-6", {"documentId": "DOC-6", "notes": [{"id": "x", "text": "one"}]})
+    one = _payload(engagement["id"], "document", "DOC-6")["notes"]
+    save(engagement["id"], "document", "DOC-6", {"documentId": "DOC-6", "notes": [one[0], {**one[0], "text": "two"}]})
+    two = _payload(engagement["id"], "document", "DOC-6")["notes"]
+    assert len(two) == 2 and two[0] == one[0] and two[1]["id"] != "x" and two[1]["text"] == "two"
+    for _ in range(3):
+        save(engagement["id"], "document", "DOC-6", {"documentId": "DOC-6", "notes": list(two)})
+        assert _payload(engagement["id"], "document", "DOC-6")["notes"] == two

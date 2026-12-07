@@ -148,24 +148,34 @@ def stamp_notes(payload: dict[str, Any], stored: dict[str, Any] | None, *, autho
         return payload
     old = stored.get("notes") if isinstance(stored, dict) else None
     old_notes = [n for n in old if isinstance(n, dict)] if isinstance(old, list) else []
-    by_id = {n["id"]: i for i, n in enumerate(old_notes) if isinstance(n.get("id"), str)}
-    idless = {(n.get("author"), n.get("at"), n.get("text")): i for i, n in enumerate(old_notes)
-              if not isinstance(n.get("id"), str)}
+    by_id: dict[str, list[int]] = {}
+    idless: dict[tuple[Any, Any, Any], list[int]] = {}
+    for i, n in enumerate(old_notes):
+        if isinstance(n.get("id"), str):
+            by_id.setdefault(n["id"], []).append(i)
+        else:
+            idless.setdefault((n.get("author"), n.get("at"), n.get("text")), []).append(i)
     out: list[Any] = []
     matched: set[int] = set()
+    used_ids: set[str] = set()
     for note in notes:
         if not isinstance(note, dict):
             out.append(note)
             continue
-        found = by_id.get(note["id"]) if isinstance(note.get("id"), str) else None
-        if found is None and not isinstance(note.get("id"), str):
-            found = idless.get((note.get("author"), note.get("at"), note.get("text")))  # an echoed older note
-        if found is not None and found not in matched:
+        sent_id = note.get("id") if isinstance(note.get("id"), str) else None
+        pool = by_id.get(sent_id, []) if sent_id is not None else \
+            idless.get((note.get("author"), note.get("at"), note.get("text")), [])
+        found = next((i for i in pool if i not in matched), None)  # each stored note matches one echoed note
+        if found is not None:
             matched.add(found)
             out.append(old_notes[found])
-        else:
-            out.append({**note, "id": note["id"] if isinstance(note.get("id"), str) else f"n-{uuid.uuid4().hex}",
-                        "author": author, "author_id": author_id, "at": now})
+            if sent_id is not None:
+                used_ids.add(sent_id)
+            continue
+        new_id = sent_id if sent_id is not None and sent_id not in by_id and sent_id not in used_ids \
+            else f"n-{uuid.uuid4().hex}"
+        used_ids.add(new_id)
+        out.append({**note, "id": new_id, "author": author, "author_id": author_id, "at": now})
     for position, note in enumerate(old_notes):
         if position in matched:
             continue
