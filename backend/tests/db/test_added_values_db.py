@@ -322,3 +322,55 @@ def test_a_highlight_on_two_reviewed_readings_is_taken_back_whole(store: FakeSto
     assert not [d for d in listed if d["live"] and d.get("reviewer_entered")]  # no live added card
     assert call("DELETE", f"{URL}/{decisions[1]['review_decision_id']}", "a_member").json() == {"detail": "already_removed"}
     assert [e["event_type"] for e in audit(engagement_id)] == ["review_value_added"] * 2 + ["review_value_removed"] * 2
+
+
+def test_two_simultaneous_deletes_take_a_highlight_back_once(store: FakeStore) -> None:
+    """The group is read and the retractions written under the document's lock, so the second DELETE sees the first's
+    retractions: exactly one 200 and one 409, one retraction and one removal event per decision, never a second set."""
+
+    from backend.app.core.s1_scope import S1Scope, scoped
+    from backend.app.services.review_bulk_service import candidate_of
+
+    engagement_id = make_engagement()
+    add_document(store, engagement_id)
+    items = gas_bill_items(None)
+    first = {**items[1], "normalized_value": 400, "unit": "MMBtu", "validation_flags": ["ai_conflict"]}
+    second = {**first, "candidate_id": first["candidate_id"] + "::ai2", "normalized_value": 450}
+    store.results[DOCUMENT] = [extraction_result([items[0], first, second, *items[2:]], str(ORG_A))]
+    with scoped(S1Scope.tenant(ORG_A)):
+        for one in (first, second):
+            reviews_api.current_service().submit_decision(
+                candidate_of(one), "edited", "member@acme.test", 460.0, "MMBtu", org_id=str(ORG_A))
+
+    for round_ in range(3):  # a highlight of two decisions, then a single one, taken back by two requests at once
+        body = {"field_name": "activity_quantity", "record_index": None, "value": str(470 + round_), "unit": "MMBtu",
+                "location": None}
+        added = call("POST", URL, "a_member", body)
+        assert added.status_code == 201, added.text
+        ids = [d["review_decision_id"] for d in added.json()["decisions"]]
+        before_rows, before_events = len(rows()), len(audit(engagement_id))
+
+        async def both() -> list[Any]:
+            return await asyncio.gather(_call("DELETE", f"{URL}/{ids[0]}", "a_member"),
+                                        _call("DELETE", f"{URL}/{ids[-1]}", "a_admin"))
+
+        answers = asyncio.run(both())
+        assert sorted(a.status_code for a in answers) == [200, 409], [a.text for a in answers]
+        assert next(a for a in answers if a.status_code == 409).json() == {"detail": "already_removed"}
+        retracted = [r for r in rows()[before_rows:] if r["decision"] == "retracted"]
+        assert len(retracted) == len(ids) == 2 and {r["retracts_review_decision_id"] for r in retracted} == set(ids)
+        removals = [e for e in audit(engagement_id)[before_events:] if e["event_type"] == "review_value_removed"]
+        assert len(removals) == len(ids)  # one removal event per decision, none twice
+    # a single-decision highlight (no twin): the same, with one retraction
+    only = {"field_name": "service_period_start", "record_index": None, "value": "2025-01-02", "unit": None,
+            "location": None}
+    single = call("POST", URL, "a_member", only).json()["review_decision_id"]
+    before_rows = len(rows())
+
+    async def pair() -> list[Any]:
+        return await asyncio.gather(_call("DELETE", f"{URL}/{single}", "a_member"),
+                                    _call("DELETE", f"{URL}/{single}", "a_admin"))
+
+    answers = asyncio.run(pair())
+    assert sorted(a.status_code for a in answers) == [200, 409]
+    assert len([r for r in rows()[before_rows:] if r["decision"] == "retracted"]) == 1

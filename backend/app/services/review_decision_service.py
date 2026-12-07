@@ -180,6 +180,27 @@ class ReviewDecisionService:
             self._write_audit_after(record, event)
         return saved
 
+    def submit_locked(self, document_id: str, plan: Callable[[list[dict]], list[dict[str, Any]]],
+                      audit: AuditContext) -> list[dict]:
+        """``submit_decisions`` for a decision that depends on the document's decisions as they are (B-1: taking back a
+        highlight): ``plan(decisions)`` is given the decisions read UNDER the document's lock and returns the entries (the
+        keyword arguments of ``submit_decision``) to save, or raises to refuse. The records are added under the same lock,
+        with their events in the same transaction on Postgres, so two requests at once cannot both act on the same decisions:
+        the second reads what the first saved."""
+
+        def decide(decisions: list[dict]) -> tuple[list[dict], list[dict[str, Any]], Any]:
+            records = [self._decision_record(
+                e["candidate"], e["decision"], e["reviewer_id"], e.get("reviewed_value"), e.get("reviewed_unit"),
+                e.get("reviewer_note"), e.get("org_id"), extra=e.get("extra")) for e in plan(decisions)]
+            events = [audit_event_for(r, audit) for r in records]
+            return records, events, (records, events)
+
+        records, events = self._repository.run_locked(document_id, decide)
+        if records and not getattr(self._repository, "audits_atomically", False):
+            for record, event in zip(records, events):
+                self._write_audit_after(record, event)
+        return records
+
     def prepare_accepts(
         self, candidates: list[dict], reviewer_id: str, org_id: str | None
     ) -> tuple[list[dict], list[tuple[dict, str]]]:

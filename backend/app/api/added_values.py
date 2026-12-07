@@ -609,31 +609,39 @@ def remove_value(
     document = _visible_document(document_id, user)
     _guard_writable(db, document, user)
     service = reviews_api.current_service()
-    decisions = visible(service.list_by_document(document_id), user)
-    target = next((d for d in decisions if str(d.get("review_decision_id")) == review_decision_id
-                   and d.get("reviewer_entered") and d.get("decision") == "edited"), None)
-    if target is None:
+    first = next((d for d in visible(service.list_by_document(document_id), user)
+                  if str(d.get("review_decision_id")) == review_decision_id and d.get("reviewer_entered")
+                  and d.get("decision") == "edited"), None)
+    if first is None:
         raise _refuse(404, "added_value_not_found")
-    if review_decision_id in retracted_ids(decisions):
-        raise _refuse(409, "already_removed")
-    evidence_id = str(target.get("evidence_id") or "")
+    evidence_id = str(first.get("evidence_id") or "")
     require_evidence(evidence_id, user)
-    group = target.get("entered_group")
-    gone = retracted_ids(decisions)
-    members = [d for d in decisions if d.get("reviewer_entered") and d.get("decision") == "edited"
-               and str(d.get("review_decision_id")) not in gone
-               and (d is target or (group and d.get("entered_group") == group))]
-    entries = [{"candidate": d["candidate_snapshot"], "decision": "retracted", "reviewer_id": user.email,
-                "org_id": org_of(user), "extra": {"retracts_review_decision_id": str(d["review_decision_id"])}}
-               for d in members]
+
+    def plan(stored: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        # worked out from the decisions as read under the document's lock: a request that comes second sees the first's
+        # retractions and is refused, so a highlight is never taken back twice
+        decisions = visible(stored, user)
+        target = next((d for d in decisions if str(d.get("review_decision_id")) == review_decision_id), None)
+        gone = retracted_ids(decisions)
+        if target is None or review_decision_id in gone:
+            raise _refuse(409, "already_removed")
+        group = target.get("entered_group")
+        members = [d for d in decisions if d.get("reviewer_entered") and d.get("decision") == "edited"
+                   and str(d.get("review_decision_id")) not in gone
+                   and (d is target or (group and d.get("entered_group") == group))]
+        return [{"candidate": d["candidate_snapshot"], "decision": "retracted", "reviewer_id": user.email,
+                 "org_id": org_of(user), "extra": {"retracts_review_decision_id": str(d["review_decision_id"])}}
+                for d in members]
+
     try:
-        saved = service.submit_decisions(
-            entries, _audit(request, user, document, evidence_id, reviews_api._latest_run_id(evidence_id, document_id)))
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        saved = service.submit_locked(
+            document_id, plan,
+            _audit(request, user, document, evidence_id, reviews_api._latest_run_id(evidence_id, document_id)))
     except DBAPIError as exc:
         if is_lock_timeout(exc):
             raise _refuse(409, "busy_try_again") from None
         raise
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     shown = reviews_api.with_location_keys(saved, set())
     return {**shown[0], **({"decisions": shown} if len(shown) > 1 else {})}
