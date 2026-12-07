@@ -1580,6 +1580,7 @@ class EngagementRecalculationService:
                           ) -> bool:
         missing = [n for n in names if n in record.fields and record.fields[n].status not in REVIEWED]
         absent = [n for n in names if n not in record.fields]
+        missing += record.unaccepted_period_fields()  # E6: a service period nobody has accepted holds the record back
         if missing or absent:
             awaiting.append({"document_id": record.document_id, "record": record.label,
                              "canonical_type_id": record.canonical_type_id,

@@ -30,7 +30,7 @@ The engagement's emissions recalculated from the **reviewed** evidence. This is 
 | `tolerance_pct` | number | 5.0 |
 | `comparisons` | array | reported vs recalculated, below |
 | `needs_input` | array | engagement inputs still missing (grid region, fuel, refrigerant GWP, steam heat content, vehicle groups ...), and each unresolved possible duplicate (`kind: "possible_double_count"`, `key` and `finding_id` the finding's id, `category`, `message`): its category is never shown as complete |
-| `awaiting_review` | array | values that must be reviewed before they count |
+| `awaiting_review` | array | values that must be reviewed before they count. **E6:** `fields` may now list `service_period_start` / `service_period_end` for a stationary, electricity or steam/hot/chilled water record whose service period the rules read and nobody has accepted; the record is not counted until each is accepted (or edited). A period nothing was read for, one only Sustentra's AI suggested, or a rejected one is `date_missing` (the record counts undated, red dot), as before |
 | `excluded` | array | records left out, with a `reason` |
 | `not_recalculated` | string[] | sources the tool does not recalculate |
 | `documents_considered`, `documents_reviewed` | int | documents counted in the totals (on a calculation line), and of those the fully reviewed. Not "documents read": the export's Summary counts every uploaded document separately |

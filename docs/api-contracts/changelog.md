@@ -1,5 +1,11 @@
 # Changelog
 
+## E6 (R30): a service period must be accepted before the record counts (6 Dec 2026)
+
+No route, field or status code is new. A stationary, electricity or steam/hot/chilled water record whose service period was read by the rules and not yet accepted (or edited) by a person is no longer counted: it is listed in `awaiting_review` with `fields` `["service_period_start", "service_period_end"]` (or the one side still open), its category and scope read `incomplete`, and the Evidence tree shows it as waiting on "Service period start" / "Service period end" (`FIELD_LABELS`). Accept all (document and bulk) already accepts the period values together with the other fields of a record (a flagged period still needs a person, or `include_flagged`); once accepted the record counts as before. Unchanged: a period with nothing read, a period only Sustentra's AI suggested, and a rejected period are `date_missing` (the record counts undated, red dot); mobile transaction dates and refrigerant service dates; facility placement (automatic, waits on Claire G-21). Debo: show the two new field labels like any other open field.
+
+Before to after (hand-worked, a record with its period read by the rules and not accepted): 100 MMBtu natural gas, Hub Table 1 53.06 kg CO2, 1 g CH4, 0.1 g N2O per MMBtu: CO2 5.306 t, CH4 0.0001 t, N2O 0.00001 t, then not counted until the period is accepted (then 5.306 t again). 2 MWh electricity on eGRID NYUP (240.99 lb CO2/MWh, 2,204.62 lb per tonne): CO2 2 x 240.99 / 2204.62 = 0.21862271 t (location and market based), then not counted until accepted. Same when only one side is unaccepted. Engagements whose periods were all accepted do not move.
+
 ## B-4: server sentences name Supporting documents, not "Evidence" or "Extraction Review" (6 Dec 2026)
 
 Stacked on B-3. Wording only: no route, field, code, status or number changes. The frontend maps halts and findings by code, never by sentence. Debo: nothing to wire; the UI shows these sentences as written. One sentence of the frontend's own still names "Extraction Review" (`RecalculationInputs.tsx:172-173`, "Review it in Extraction Review to include it."): change it to "Open it from Supporting documents to review it." The Excel sheet named "Evidence" and "Setup" in the hints are unchanged.
