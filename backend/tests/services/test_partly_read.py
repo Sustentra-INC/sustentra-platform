@@ -236,3 +236,46 @@ def test_the_summary_names_totals_that_are_incomplete_and_each_document_a_person
                           "this month's limit on Sustentra's AI and scans is reached.)")
     # nothing read in part: the Summary is as it was
     assert _partly_read_rows({"partly_read_documents": []}, {"documents": [{"document_id": "X"}]}, []) == []
+
+
+# --- only what is in a total is marked (M2) ------------------------------------------------------------------------
+def test_a_record_awaiting_its_quantity_is_listed_but_marks_no_total() -> None:
+    store = FakeStore()
+    store.add_document("GAS-1", "CT-S1-FUELQTY", [_gas(1000)])
+    store.add_document("GAS-2", "CT-S1-FUELQTY", [_gas(500, start="2025-02-01", end="2025-02-28")])
+    store.reviews["GAS-2"] = [r for r in store.reviews["GAS-2"] if not r["candidate_id"].endswith("activity_quantity")]
+    partly(store, {"GAS-2"})
+    result = _service(store).recalculate(_engagement(), _own)
+    assert result["categories"]["stationary_combustion"]["lines"][0]["mass_t"]["CO2"] == pytest.approx(
+        1000 * 53.06 / 1000, rel=1e-12)                                       # GAS-2's 500 MMBtu counts nothing
+    assert [d["document_id"] for d in result["partly_read_documents"]] == ["GAS-2"]   # it still blocks export and sign-off
+    assert result["partly_read_documents"][0]["categories"] == [] and not _marked(result)
+
+
+def test_a_record_kept_on_its_line_but_in_no_total_marks_nothing() -> None:
+    store = FakeStore()
+    store.add_document("P-GAL", "CT-S1-FUELQTY", [_gas(1000, "gal", fuel="propane")])
+    store.add_document("P-LB", "CT-S1-FUELQTY", [_gas(2000, "lb", fuel="propane")])    # G1: on the line, in no total
+    partly(store, {"P-LB"})
+    assert not _marked(_service(store).recalculate(_engagement(), _own))
+    partly(store, {"P-GAL"})
+    marked = _service(store).recalculate(_engagement(), _own)
+    assert marked["calculation_lines"][0]["incomplete_documents"] == ["P-GAL.pdf"]
+
+
+def test_a_reported_figure_from_a_partly_read_summary_document_marks_the_comparison_it_feeds() -> None:
+    from backend.tests.services.test_reported_totals import comparison, summary_store
+    from backend.tests.services.recalc_store import recalculate
+
+    store = summary_store("accepted")
+    store.latest_runs_by_document = lambda engagement_id: {"sum": run("RUN-SUM", CUT)}  # type: ignore[attr-defined]
+    result = recalculate(store)
+    assert comparison(result, "scope1_total")["incomplete_documents"] == ["statement.pdf"]
+    assert comparison(result, "scope1_ch4")["incomplete"] is True
+    assert "incomplete" not in comparison(result, "scope2_location_total")
+    outputs = {o["key"]: o for o in result["rollup"]["final_outputs"]}
+    assert outputs["scope1_total"]["incomplete_documents"] == ["statement.pdf"]
+    assert [d["document_id"] for d in result["partly_read_documents"]] == ["sum"]
+    # no number: the answer is the baseline's once the marks are removed
+    store.latest_runs_by_document = lambda engagement_id: {}  # type: ignore[attr-defined]
+    assert strip(result) == strip(recalculate(store))

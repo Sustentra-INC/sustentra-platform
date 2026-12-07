@@ -106,6 +106,15 @@ class DocumentUploadService:
             return document
         return self._document_repository.save({**document, "split_parts": parts})
 
+    def mark_pages_not_added(self, document_id: str, pages: str) -> dict | None:
+        """Record on a part split off a file which pages of that file were not added as documents (``split_pages_not_added``),
+        so the part reads as partly read (C-1)."""
+
+        document = self._document_repository.get_by_id(document_id)
+        if document is None or document.get("split_pages_not_added") == pages:
+            return document
+        return self._document_repository.save({**document, "split_pages_not_added": pages})
+
     def list_children(self, parent_document_id: str) -> list[dict]:
         """The documents split off a file, oldest first."""
 

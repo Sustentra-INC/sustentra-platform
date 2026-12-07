@@ -23,9 +23,9 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 
 from backend.app.services import category_lock
-from backend.app.services.document_parts import READ_IN_PART
+from backend.app.services.document_parts import READ_IN_PART, read_in_part
 from backend.app.services.halt_text import plain_note
-from backend.app.services.pdf_scan_pages import SCAN_CAP_REACHED
+from backend.app.services.pdf_scan_pages import SCAN_CAP_REACHED, SCAN_UNCHECKED
 
 CODE = "partly_read_documents"  # the 409 ``detail``
 EVENT = "document_partial_accepted"
@@ -34,18 +34,27 @@ MAX_NOTE = 1000
 
 # A run's warnings that say part of the document was not read. ``ai_pages_skipped`` and ``ai_time_budget`` are the
 # words runs saved before the "Read in part" sentence used.
-PREFIXES = (f"{READ_IN_PART}:", "pages_unread:", f"{SCAN_CAP_REACHED}:", "ai_pages_skipped:", "ai_time_budget:")
+# ``scan_limit_unchecked``: a scan the OCR was not called for because the monthly limit could not be checked ("Not read ...
+# It will be retried"). Its pages were not read, so it is partly read until the retry reads them (a PDF also gets
+# ``pages_unread`` for the same pages).
+PREFIXES = (f"{READ_IN_PART}:", "pages_unread:", f"{SCAN_CAP_REACHED}:", f"{SCAN_UNCHECKED}:", "ai_pages_skipped:",
+            "ai_time_budget:")
+NOT_ADDED_KEY = "split_pages_not_added"  # on a document split off a file: the pages of that file not added as documents
+NOT_ADDED_REASON = "the file held more documents than are added as parts"
 
 
-def reasons_of(run: Mapping[str, Any] | None) -> list[str]:
+def reasons_of(run: Mapping[str, Any] | None, document: Mapping[str, Any] | None = None) -> list[str]:
     """The plain sentences (code removed) for what the document's latest run did not read; empty when it was read
-    whole. A stored run that does not look as expected is not partly read; this never raises."""
+    whole. ``document``: a part split off a file whose pages past the part limit were not added as documents says so on
+    its own record (``split_pages_not_added``). A stored run that does not look as expected is not partly read; this
+    never raises."""
 
     if not isinstance(run, Mapping):
         return []
     warnings = run.get("warnings")
-    if not isinstance(warnings, list):
-        return []
+    warnings = list(warnings) if isinstance(warnings, list) else []
+    if isinstance(document, Mapping) and document.get(NOT_ADDED_KEY):
+        warnings.append(read_in_part(str(document[NOT_ADDED_KEY]), NOT_ADDED_REASON))
     out: list[str] = []
     for warning in warnings:
         text = str(warning)
@@ -58,8 +67,8 @@ def reasons_of(run: Mapping[str, Any] | None) -> list[str]:
     return out
 
 
-def is_partly_read(run: Mapping[str, Any] | None) -> bool:
-    return bool(reasons_of(run))
+def is_partly_read(run: Mapping[str, Any] | None, document: Mapping[str, Any] | None = None) -> bool:
+    return bool(reasons_of(run, document))
 
 
 def resolution_of(run: Mapping[str, Any] | None, decision: Mapping[str, Any] | None) -> dict[str, Any] | None:
@@ -75,19 +84,21 @@ def resolution_of(run: Mapping[str, Any] | None, decision: Mapping[str, Any] | N
     return {k: found.get(k) for k in ("by", "at", "note")}
 
 
-def fields_of(run: Mapping[str, Any] | None, decision: Mapping[str, Any] | None = None) -> dict[str, Any]:
+def fields_of(run: Mapping[str, Any] | None, decision: Mapping[str, Any] | None = None,
+              document: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """The fields a document row carries: ``partly_read`` (its latest read stopped in it), ``partly_read_reason``
     (what was not read), ``partly_read_resolved`` (null, or who/when/note of the "reviewed as is")."""
 
-    reasons = reasons_of(run)
+    reasons = reasons_of(run, document)
     return {"partly_read": bool(reasons), "partly_read_reason": reasons,
             "partly_read_resolved": resolution_of(run, decision) if reasons else None}
 
 
-def blocks(run: Mapping[str, Any] | None, decision: Mapping[str, Any] | None) -> bool:
+def blocks(run: Mapping[str, Any] | None, decision: Mapping[str, Any] | None,
+           document: Mapping[str, Any] | None = None) -> bool:
     """Whether the document is partly read and nobody has resolved it (set aside is judged by the caller)."""
 
-    return is_partly_read(run) and resolution_of(run, decision) is None
+    return is_partly_read(run, document) and resolution_of(run, decision) is None
 
 
 def unresolved(documents: Iterable[Mapping[str, Any]], runs: Mapping[str, Mapping[str, Any]],
@@ -105,17 +116,17 @@ def unresolved(documents: Iterable[Mapping[str, Any]], runs: Mapping[str, Mappin
         if document_id in parents or document_id in (set_aside or {}):
             continue
         run = runs.get(document_id)
-        if blocks(run, decisions.get(document_id)):
+        if blocks(run, decisions.get(document_id), document):
             out.append({"document_id": document_id, "file_name": document.get("file_name"),
-                        "reason": "; ".join(reasons_of(run))})
+                        "reason": "; ".join(reasons_of(run, document))})
     return sorted(out, key=lambda d: (str(d["file_name"] or "").lower(), d["document_id"]))
 
 
-def read_fields(run: Mapping[str, Any] | None) -> dict[str, Any]:
+def read_fields(run: Mapping[str, Any] | None, document: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """``partly_read`` and ``partly_read_reason`` for a list that has no decisions at hand (the documents list and a
     document's own answer); the Evidence tree rows add who resolved it."""
 
-    reasons = reasons_of(run)
+    reasons = reasons_of(run, document)
     return {"partly_read": bool(reasons), "partly_read_reason": reasons}
 
 
@@ -148,15 +159,18 @@ def _total_categories(key: str) -> list[str]:
 
 
 def annotate(response: dict[str, Any], documents: list[dict[str, Any]], by_category: Mapping[str, list[str]],
-             by_line: Mapping[str, list[str]]) -> None:
+             by_line: Mapping[str, list[str]], by_reported: Mapping[str, list[str]] | None = None) -> None:
     """Mark a recalculation (in place), additively: ``partly_read_documents`` (every unresolved partly read document,
     always present) and, on each calculation line, category source, rollup node, scope total, comparison and final output
     that holds accepted values of such a document, ``incomplete: true`` with ``incomplete_documents`` (their file names).
-    ``by_category`` / ``by_line``: the file names of those documents by emission category and by calculation line key.
+    ``by_category`` / ``by_line``: the file names of those documents by emission category and by calculation line key
+    (only records that are in a total). ``by_reported``: by comparison key, the partly read summary documents whose
+    reported figure the comparison uses.
     No number, status or order changes."""
 
     response["partly_read_documents"] = documents
-    if not by_category:
+    reported = by_reported or {}
+    if not by_category and not reported:
         return
     for name in ("calculation_lines", "calculation_unplaced"):
         for line in response.get(name) or []:
@@ -179,12 +193,14 @@ def annotate(response: dict[str, Any], documents: list[dict[str, Any]], by_categ
                 "scope2_market" if key == "scope2_market" else key.replace("_location", "")), by_category))
     for item in response.get("comparisons") or []:
         if isinstance(item, dict):
-            _mark(item, _names_for(_total_categories(str(item.get("key"))), by_category))
+            _mark(item, [*_names_for(_total_categories(str(item.get("key"))), by_category),
+                         *reported.get(str(item.get("key")), ())])
     for item in rollup.get("final_outputs") or []:
         if not isinstance(item, dict):
             continue
         node = nodes.get(str(item.get("node")))
+        names = list(reported.get(str(item.get("key")), ()))
         if isinstance(node, dict) and node.get(INCOMPLETE):
-            _mark(item, node[NAMES])
+            _mark(item, [*node[NAMES], *names])
         else:
-            _mark(item, _names_for(_total_categories(str(item.get("key"))), by_category))
+            _mark(item, [*_names_for(_total_categories(str(item.get("key"))), by_category), *names])

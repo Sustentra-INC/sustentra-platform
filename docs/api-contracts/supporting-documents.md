@@ -406,7 +406,7 @@ Accept every value on the document that has no decision yet. Same as clicking Ac
 `include_flagged`: also accept values with a warning. `field_keys`: only these candidate ids (max 20,000), `null` = all. `expected_count`: the preview's `would_accept`; if the document changed and the number is different, nothing is accepted.
 
 - Response `200`: `{ "accepted": 12, "accepted_fields": ["candidate::…"], "skipped": [ { "field": "…", "reason": "…" } ], "document_id": "document::…" }`
-- Errors (codes): the preview's, plus `409 {"detail": "count_changed", "current_count": 9}` (re-preview and ask the user again), `409 busy_try_again`. Another org's document: `404 Document not found.`
+- Errors (codes): the preview's, plus `503 runs_unavailable` (C-1: the document's latest read could not be looked up, so nothing is accepted; retry), `409 {"detail": "count_changed", "current_count": 9}` (re-preview and ask the user again), `409 busy_try_again`. Another org's document: `404 Document not found.`
 - Side effects: one decision and audit event per value (as a single Accept) plus `review_values_bulk_accepted` (counts only). All in one transaction.
 - Idempotency: a second submit accepts 0 (`accepted: 0`). Safe to repeat.
 - UI notes: "Accept all N" button on the document review screen. Always pass `expected_count`.

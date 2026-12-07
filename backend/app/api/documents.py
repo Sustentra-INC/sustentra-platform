@@ -449,7 +449,7 @@ def with_halt(documents: list[dict]) -> list[dict]:
             document_halt(runs[engagement_id].get(str(document.get("document_id"))), document.get("processing_status")),
             document.get("processing_status"), codes[engagement_id].get(str(document.get("document_id"))),
             document.get("ai_read")),
-            **partly_read.read_fields(runs[engagement_id].get(str(document.get("document_id"))))})
+            **partly_read.read_fields(runs[engagement_id].get(str(document.get("document_id"))), document)})
     return out
 
 
@@ -538,7 +538,7 @@ def document_view(visible_document: dict, *, confirmed_now: bool = False) -> dic
     return {**document, **with_read_outcome(
         document_halt(run, document.get("processing_status")), document.get("processing_status"),
         latest_error_codes(str(document.get("engagement_id") or "")).get(str(document.get("document_id"))),
-        document.get("ai_read")), **partly_read.read_fields(run)}
+        document.get("ai_read")), **partly_read.read_fields(run, document)}
 
 
 @router.get("/documents/{document_id}/extraction-result/latest")

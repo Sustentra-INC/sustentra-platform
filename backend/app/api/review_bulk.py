@@ -41,7 +41,7 @@ from backend.app.core.auth import CurrentUser
 from backend.app.core.db import get_db_session
 from backend.app.repositories.s1_postgres import EvidenceOwnedElsewhere, is_lock_timeout
 from backend.app.services import calculation_lines as cl
-from backend.app.services import category_lock, engagement_service
+from backend.app.services import category_lock, engagement_service, partly_read
 from backend.app.services.review_bulk_service import Plan, plan_accept_all
 from backend.app.services.review_decision_service import AuditContext, CountChanged
 
@@ -112,13 +112,13 @@ async def _lock_engagement(db: AsyncSession, engagement_id: str) -> dict[str, An
 
 
 async def _checked_document(db: AsyncSession, engagement: dict[str, Any], user: CurrentUser,
-                            document_id: str) -> tuple[Any, list[dict[str, Any]]]:
+                            document_id: str) -> tuple[Any, list[dict[str, Any]], bool]:
     """The document where it stands on the Evidence page (the one definition of set aside and of Block 1), refused
     when accept-all may not touch it, and its extraction results."""
 
     service = tree_api._service()
     stamp = await service.cache_stamp(db, engagement)
-    loaded, _decisions = await tree_api.loaded_for(db, engagement, user, service, stamp)
+    loaded, decisions = await tree_api.loaded_for(db, engagement, user, service, stamp)
     state = next((d for d in loaded.docs if d.document_id == document_id), None)
     aside = next((d for d in loaded.aside if d.document_id == document_id), None)
     if state is None and aside is None:  # not this engagement's, or not visible to the caller's org
@@ -134,23 +134,30 @@ async def _checked_document(db: AsyncSession, engagement: dict[str, Any], user: 
     if evidence_id:
         require_evidence(evidence_id, user)
     results = visible(documents_api.current_pipeline_service().list_extraction_results_by_document(document_id), user)
-    return state, results
+    return state, results, _partly_read(state.document, decisions.get(document_id))
 
 
 def _plan(state: Any, results: list[dict[str, Any]], decisions: list[dict[str, Any]], user: CurrentUser,
-          include_flagged: bool, field_keys: list[str] | None, engagement: dict[str, Any]) -> Plan:
+          include_flagged: bool, field_keys: list[str] | None, engagement: dict[str, Any],
+          partly_read_now: bool = False) -> Plan:
     # BE-14: a document placed in a locked emission category has nothing accepted in bulk (each value is skipped)
     locked = category_lock.locked_in_slots(engagement.get("settings"), [s.target for s in state.slots]) is not None
     return plan_accept_all(
         results, visible(decisions, user), include_flagged=include_flagged, field_keys=field_keys,
         document_id=state.document_id, evidence_id=str(state.document.get("evidence_id") or "") or None,
-        locked=locked, partly_read=_partly_read(state))
+        locked=locked, partly_read=partly_read_now)
 
 
-def _partly_read(state: Any) -> bool:
-    """C-1: the document's latest read stopped in it and nobody has resolved that (the Evidence tree's own fields)."""
+def _partly_read(document: dict[str, Any], decision: dict[str, Any] | None) -> bool:
+    """C-1: the document's latest read stopped in it and nobody has resolved that. The run is read again here, never
+    taken from the cached Evidence tree, and a run that cannot be read refuses the request (503 ``runs_unavailable``):
+    accept all never accepts on a guess."""
 
-    return bool(state.halt.get("partly_read")) and not state.halt.get("partly_read_resolved")
+    try:
+        run = documents_api.current_pipeline_service().latest_run_for_document(document)
+    except Exception:  # noqa: BLE001 - any store failure: refuse, never accept
+        raise _refuse(503, "runs_unavailable") from None
+    return partly_read.blocks(run, decision, document)
 
 
 def _held(skipped: list[dict[str, Any]]) -> dict[str, int]:
@@ -175,9 +182,9 @@ async def accept_all_preview(
     the POST's ``expected_count``. Same refusals as the POST. ``field_keys`` is repeated (``?field_keys=a&field_keys=b``)."""
 
     engagement = await _visible_engagement(db, engagement_id, user, writing=False)
-    state, results = await _checked_document(db, engagement, user, document_id)
+    state, results, partly = await _checked_document(db, engagement, user, document_id)
     plan = _plan(state, results, reviews_api.current_service().list_by_document(document_id), user,
-                 include_flagged, field_keys, engagement)
+                 include_flagged, field_keys, engagement, partly)
     # a value whose record cannot be built is left by the POST as ``invalid``: the preview says so too
     service = reviews_api.current_service()
     records, unbuildable = service.prepare_accepts(plan.accept, user.email or "preview", None)
@@ -197,7 +204,7 @@ async def accept_all(
 ) -> Any:
     await _visible_engagement(db, engagement_id, user, writing=True)
     engagement = await _lock_engagement(db, engagement_id)
-    state, results = await _checked_document(db, engagement, user, document_id)
+    state, results, partly = await _checked_document(db, engagement, user, document_id)
 
     context = AuditContext(
         org_id=org_of(user),
@@ -228,7 +235,7 @@ async def accept_all(
 
     def plan(decisions: list[dict[str, Any]]) -> Plan:
         # called with the decisions as read under the document's lock
-        return _plan(state, results, decisions, user, body.include_flagged, body.field_keys, engagement)
+        return _plan(state, results, decisions, user, body.include_flagged, body.field_keys, engagement, partly)
 
     try:
         records, skipped = reviews_api.current_service().accept_document(

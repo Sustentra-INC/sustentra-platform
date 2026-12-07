@@ -90,7 +90,7 @@ async def accept_partly_read_document(
         return document, documents_api.current_pipeline_service().latest_run_for_document(document)
 
     document, run = await run_in_threadpool(read)
-    if not partly_read.is_partly_read(run):
+    if not partly_read.is_partly_read(run, document):
         raise _refuse(409, "not_partly_read")
     assert run is not None
     stored = await workpaper_item_service.get_items(db, engagement["id"], "document", [document_id], for_update=True)

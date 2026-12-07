@@ -66,7 +66,7 @@ from backend.app.core.config import Settings
 from backend.app.services import ai_read_progress
 from backend.app.services import document_parts as dp
 from backend.app.services.ai_locator import DocumentLine, RowLine, norm
-from backend.app.services.ai_routing import CAP_REACHED, UNAVAILABLE, Ledger
+from backend.app.services.ai_routing import UNAVAILABLE, Ledger
 
 logger = logging.getLogger(__name__)
 
@@ -78,7 +78,8 @@ MAX_HEADER_LINES = 6
 MAX_RECORD_LINES = 40  # a record's rows shown in one window; a longer record is read in overlapping windows
 BETWEEN_CAP = 200  # lines a record may take beyond the ones the extractor cited (the lines between its own, per record)
 WINDOW_OVERLAP = 5  # lines a window repeats from the one before, so a value at the seam is whole in one of them
-CAP_TEXT = "this month's limit on Sustentra's AI and scans is reached, so the values were not read by Sustentra's AI."
+LINES_REASON = "the record is longer than the lines Sustentra's AI is shown"
+NO_VALUES = "the values of this document"
 MAX_OUTPUT_TOKENS = 6_000
 UNKNOWN_RECORD = "unknown_record"
 FIELD_NOT_ASKED = "field_not_asked"
@@ -507,7 +508,7 @@ def run(*, settings: Settings, client: LlmClient, ledger: Ledger, org_id: uuid.U
         if (calls and spend.reached()) or (not calls and capped):
             not_read = left(batch)
             if not calls and not replayed:
-                warnings.append(f"{CAP_REACHED}: {CAP_TEXT}")
+                warnings.append(dp.read_in_part(NO_VALUES, dp.LIMIT_REASON))  # C-1: partly read (the ruling names the limit)
             else:
                 warnings.append(dp.read_in_part(not_read))
             if log is not None:
@@ -583,8 +584,8 @@ def run(*, settings: Settings, client: LlmClient, ledger: Ledger, org_id: uuid.U
         dropped[RECORD_CONFLICT] += conflicts
     shortened = sorted(index for index in rows.cut if any(ask.index == index for ask in asks))
     if shortened:
-        warnings.append("ai_extraction: Some lines of a long record were not shown to Sustentra's AI ("
-                        + ", ".join(f"{rows.cut[i]} in record {i}" for i in shortened) + ").")
+        # C-1: a coded "Read in part", so the document is partly read (accept all, export and sign-off wait on a person)
+        warnings.append(dp.read_in_part(", ".join(f"{rows.cut[i]} in record {i}" for i in shortened), LINES_REASON))
     if skipped:
         plain = {"no_rows_of_its_own": "with no rows of their own", "nothing_left_on_its_row": "with nothing left to read"}
         warnings.append("ai_extraction: records not asked by Sustentra's AI: "

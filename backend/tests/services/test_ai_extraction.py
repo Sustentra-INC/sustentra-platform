@@ -416,7 +416,7 @@ def test_no_client_no_organization_or_a_reached_cap_means_no_call() -> None:
     assert assist(None, [candidate("account_number")])[0].warnings == []
     claude = FakeClaude([read("account_number", "5521-8890", "Account Number 5521-8890", "L2")])
     outcome, ledger = assist(claude, [candidate("account_number")], ledger=FakeLedger(spent=1_000_000))
-    assert claude.calls == [] and ledger.rows == [] and [w[:15] for w in outcome.warnings] == ["ai_cap_reached:"]
+    assert claude.calls == [] and ledger.rows == [] and [w[:16] for w in outcome.warnings] == ["ai_read_in_part:"]
     service = AiExtraction(settings=settings(), client_factory=lambda s: claude, ledger=FakeLedger())
     outcome = service.assist(parser_output=parsed(), extraction_result=result(candidate("account_number")),
                              extraction_targets=TARGETS, canonical_type_id=TYPE, file_name="f", org_id=None,

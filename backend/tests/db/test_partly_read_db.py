@@ -249,3 +249,54 @@ def test_hostile_notes_are_kept_as_text(hostile: str) -> None:
     response = accept(engagement, note=hostile)
     assert response.status_code == 200, response.text
     assert response.json()["partly_read_resolved"]["note"] == " ".join(hostile.split())
+
+
+# --- warnings the real producers write ----------------------------------------------------------------------------
+def producer_warnings() -> dict[str, list[str]]:
+    from backend.tests.services.test_ai_extraction import FakeClaude, assist, candidate
+    from backend.tests.services.test_ai_record_fill import BILL_TARGETS, _csv_log
+    from backend.tests.services.test_ai_record_fill import run as fill_run
+    from backend.tests.services.test_ai_routing import FakeLedger
+
+    parser_output, items = _csv_log(3000)
+    cut, _ = fill_run(FakeClaude([]), parser_output, items, targets=BILL_TARGETS)
+    capped, _ = assist(FakeClaude([]), [candidate("account_number")], ledger=FakeLedger(spent=1_000_000))
+    return {"the 200-line cut": cut.warnings, "the limit before the first call": capped.warnings}
+
+
+@pytest.mark.parametrize("ending", ["the 200-line cut", "the limit before the first call"])
+def test_what_the_real_producers_write_blocks_export_and_sign_off(ending: str) -> None:
+    warnings = producer_warnings()[ending]
+    assert warnings
+    engagement = create()["id"]
+    seed_document(engagement, "D", *warnings)
+    for response in (sign(engagement), export(engagement)):
+        assert response.status_code == 409 and response.json()["detail"] == "partly_read_documents"
+        assert [d["document_id"] for d in response.json()["documents"]] == ["D"]
+    assert accept(engagement).status_code == 200
+    assert sign(engagement).status_code == 201 and export(engagement).status_code == 200
+
+
+# --- the mark cannot be forged ------------------------------------------------------------------------------------------
+def test_a_put_cannot_forge_the_mark_on_a_document_nobody_accepted() -> None:
+    engagement = create()["id"]
+    seed_document(engagement, "D", CUT)
+    forged = {"pipeline_run_id": "RUN-1", "by": "someone@example.com", "at": "2026-12-06T10:00:00+00:00", "note": "trust me"}
+    saved = call("PUT", f"{BASE}/{engagement}/workpaper-items/document/D", "a_member",
+                 {"payload": {"documentId": "D", "partialAccepted": forged}})
+    assert saved.status_code == 200 and "partialAccepted" not in saved.json()["payload"]
+    refused(export(engagement), "D")
+    assert events() == []
+
+
+# --- an archived engagement (M4: documented, behaviour unchanged) -----------------------------------------------------------
+def test_an_archived_engagement_with_an_unresolved_document_is_exported_only_after_reopening_marking_and_archiving() -> None:
+    engagement = create()["id"]
+    seed_document(engagement, "D", CUT)
+    assert call("PATCH", f"{BASE}/{engagement}", "a_member", {"status": "archived"}).status_code == 200
+    refused(export(engagement), "D")                                      # the export is still allowed, but waits on the mark
+    assert accept(engagement).status_code == 409                          # and the mark is refused while archived
+    assert call("PATCH", f"{BASE}/{engagement}", "a_member", {"status": "active"}).status_code == 200
+    assert accept(engagement).status_code == 200
+    assert call("PATCH", f"{BASE}/{engagement}", "a_member", {"status": "archived"}).status_code == 200
+    assert export(engagement).status_code == 200

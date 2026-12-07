@@ -288,7 +288,7 @@ class EvidenceTreeService:
                                  None, ai_read)
         newer = (isinstance(run, dict) and latest.get("pipeline_run_id") and run.get("pipeline_run_id")
                  and run["pipeline_run_id"] != latest["pipeline_run_id"])
-        partly = partly_read.fields_of(run, decision)
+        partly = partly_read.fields_of(run, decision, document)
         if halt["halted"] and newer and (latest.get("items") or []):
             return {**earlier_values(halt), **partly}
         return {**halt, "values_from_earlier_read": False, **partly}

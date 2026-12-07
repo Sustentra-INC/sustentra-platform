@@ -178,6 +178,8 @@ async def get_line_trace(
     out = {"line_key": line_key, "trace": trace}
     if line.get("decisions"):
         out["decisions"] = line["decisions"]
+    if line.get("incomplete"):  # C-1: the line holds accepted values of a document read only in part
+        out["incomplete"], out["incomplete_documents"] = True, line.get("incomplete_documents") or []
     return out
 
 

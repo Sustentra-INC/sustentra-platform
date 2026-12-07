@@ -19,6 +19,7 @@ from backend.tests.api.test_review_bulk import (
     _item,
     _post,
 )
+from backend.tests.api.test_recalculation import wired as recalculation_wired  # noqa: F401 - the recalculation fixture
 from backend.tests.api.test_review_bulk import env as bulk_env  # noqa: F401 - the accept-all fixture, under another name
 
 
@@ -150,3 +151,65 @@ def test_the_evidence_tree_the_documents_list_and_a_document_say_it(env: dict[st
     assert response.status_code == 200, response.text
     listed = {d["document_id"]: d for d in response.json()["items"]}
     assert listed["D"]["partly_read"] is True and listed["W"]["partly_read"] is False
+
+
+def test_the_line_trace_carries_the_mark_of_its_line(act_as: Any, request: pytest.FixtureRequest) -> None:
+    wired = request.getfixturevalue("recalculation_wired")
+    from fastapi.testclient import TestClient
+
+    from backend.app.main import app
+    from backend.tests.api.conftest import ORG_A
+
+    act_as("org_member", ORG_A)
+    key = "s2:purchased_energy:electricity:fac-facility-a"
+    with TestClient(app) as client:
+        plain = client.get(f"/v1/engagements/ENG-1/recalculation/lines/{key}/trace").json()
+        wired.runs = {"BILL-A": {"pipeline_run_id": "R1", "warnings": [CUT]}}
+        marked = client.get(f"/v1/engagements/ENG-1/recalculation/lines/{key}/trace").json()
+        body = client.get("/v1/engagements/ENG-1/recalculation").json()
+    assert "incomplete" not in plain
+    assert marked["incomplete"] is True and marked["incomplete_documents"] == ["BILL-A.pdf"]
+    assert marked["trace"] == plain["trace"]            # the working itself is the same
+    assert body["partly_read_documents"][0]["document_id"] == "BILL-A"
+
+
+def test_accept_all_never_reads_the_state_from_the_cached_tree(env: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    """A tree that was built when the runs could not be read says "not partly read" (``_latest_runs`` answers {}); accept
+    all asks the run again, so a stale tree cannot let values through."""
+
+    from backend.app.services.evidence_tree_service import EvidenceTreeService
+
+    env["add"]("D", _bill("D"))
+    run("D", "RUN-D", CUT)
+    monkeypatch.setattr(EvidenceTreeService, "_latest_runs", lambda self, engagement_id: {})
+    assert load(env)["D"]["partly_read"] is False                      # the stale tree
+    body = _post(env, "D").json()
+    assert body["accepted"] == 0 and {s["reason"] for s in body["skipped"]} == {"partly_read"}
+
+
+def test_accept_all_refuses_when_the_runs_cannot_be_read(env: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    env["add"]("D", _bill("D"))
+    run("D", "RUN-D", CUT)
+
+    def down(document: Any) -> None:
+        raise RuntimeError("store down")
+
+    monkeypatch.setattr(documents_api.current_pipeline_service(), "latest_run_for_document", down)
+    response = _post(env, "D")
+    assert response.status_code == 503 and response.json() == {"detail": "runs_unavailable"}
+    assert env["client"].get(PREVIEW.format(doc="D")).status_code == 503
+    assert env["repository"].list_all() == [] and env["audit"].events == []
+
+
+def test_the_200_line_cut_the_real_producer_writes_makes_accept_all_skip(env: dict[str, Any]) -> None:
+    from backend.tests.services.test_ai_record_fill import BILL_TARGETS, _csv_log
+    from backend.tests.services.test_ai_record_fill import run as fill_run
+    from backend.tests.services.test_ai_extraction import FakeClaude
+
+    parser_output, long_items = _csv_log(3000)
+    outcome, _ = fill_run(FakeClaude([]), parser_output, long_items, targets=BILL_TARGETS)
+    assert outcome.warnings
+    env["add"]("D", _bill("D"))
+    run("D", "RUN-D", *outcome.warnings)                      # the run as the pipeline would store those warnings
+    body = _post(env, "D").json()
+    assert body["accepted"] == 0 and body["held"] == {"partly_read": 6}
