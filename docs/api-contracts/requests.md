@@ -304,6 +304,14 @@ Full path: `GET /api/v1/engagements/{engagement_id}/requests/{ask_id}/replies/{r
 
 Full path: `GET /api/v1/engagements/{engagement_id}/requests/{ask_id}/replies/{reply_id}/files/{file_id}/preview`. PDF and PNG/JPEG only; inline. Errors: `404 file_not_found|file_missing`, `415 preview_not_available` (use download).
 
+### GET .../replies/{reply_id}/files/{file_id}/content  `[new, B-5]`
+
+Full path: `GET /api/v1/engagements/{engagement_id}/requests/{ask_id}/replies/{reply_id}/files/{file_id}/content`. What a CSV, Excel (`.xlsx`, `.xls`), Word, text or email reply file holds, in the same shape as `GET /documents/{id}/content` ([supporting-documents.md](supporting-documents.md)): `{ "kind": "sheets", "sheets": [...], "truncated": bool }` or `{ "kind": "lines", ... }`, with the same size limits. Who: `s1_reader` (same guard as preview). Query (optional): `sheet` (exact name) and `cell` (A1) open a workbook at that cell: only that sheet, a window of rows around it, and `focus`.
+
+- Errors: `404 file_not_found` (another request's file, a deleted reply's file, another engagement's), `404 engagement_not_found`, `404 file_missing`, `404 sheet_not_found`, `415` for a PDF or an image (use preview and pages), `422` when the file is unreadable or too large (`invalid_cell`, `sheet_required`, `focus_not_supported` as on the documents route).
+- Headers: `Cache-Control: private, no-store`. No audit (a view, like preview).
+- UI: on `415` from preview, or for csv, xlsx, xls, docx, txt and eml, call this route and render it with the existing document content view. Not added on the client portal.
+
 ### GET .../replies/{reply_id}/files/{file_id}/pages/{n}/image  `[live on staging]`
 
 Full path: `GET /api/v1/engagements/{engagement_id}/requests/{ask_id}/replies/{reply_id}/files/{file_id}/pages/{n}/image`. Page `n` (1-based) of a PDF as a PNG, or the image itself for `n` = 1 (`pageCount` is on the file). Errors: `404 page_not_found` (out of range or not a number), `404 file_not_found|file_missing`, `422 pdf_unreadable|page_unrenderable`.

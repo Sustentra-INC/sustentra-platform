@@ -1,5 +1,9 @@
 # Changelog
 
+## B-5: content of CSV, Excel, Word and email reply files (6 Dec 2026)
+
+One route is new: `GET /engagements/{engagement_id}/requests/{ask_id}/replies/{reply_id}/files/{file_id}/content` (documented in requests.md). No migration, no number changes, no audit. Same response and limits as `GET /documents/{id}/content`, with optional `sheet` / `cell`. A PDF or image answers `415` (use preview). The client portal is not given the route.
+
 ## C-1: documents Sustentra's AI read only in part block bulk accept, export and sign-off until a person resolves them (6 Dec 2026)
 
 One route is new (`POST …/documents/{document_id}/partial-acceptance`), no migration. **No number changes: values accepted one by one count exactly as before** (proved on the existing recalculation fixtures: with every document read in part, the answer is identical key for key once the added `incomplete` fields are removed). Only the bulk path, the totals' marks, the export and the sign-off change.
