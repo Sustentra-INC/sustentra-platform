@@ -148,19 +148,26 @@ def stamp_notes(payload: dict[str, Any], stored: dict[str, Any] | None, *, autho
         return payload
     old = stored.get("notes") if isinstance(stored, dict) else None
     old_notes = [n for n in old if isinstance(n, dict)] if isinstance(old, list) else []
-    by_id = {n["id"]: n for n in old_notes if isinstance(n.get("id"), str)}
+    by_id = {n["id"]: i for i, n in enumerate(old_notes) if isinstance(n.get("id"), str)}
+    idless = {(n.get("author"), n.get("at"), n.get("text")): i for i, n in enumerate(old_notes)
+              if not isinstance(n.get("id"), str)}
     out: list[Any] = []
-    sent_ids: set[str] = set()
+    matched: set[int] = set()
     for note in notes:
-        if isinstance(note, dict) and isinstance(note.get("id"), str) and note["id"] in by_id:
-            out.append(by_id[note["id"]])
-            sent_ids.add(note["id"])
-        elif isinstance(note, dict):
-            out.append({**note, "author": author, "author_id": author_id, "at": now})
-        else:
+        if not isinstance(note, dict):
             out.append(note)
+            continue
+        found = by_id.get(note["id"]) if isinstance(note.get("id"), str) else None
+        if found is None and not isinstance(note.get("id"), str):
+            found = idless.get((note.get("author"), note.get("at"), note.get("text")))  # an echoed older note
+        if found is not None and found not in matched:
+            matched.add(found)
+            out.append(old_notes[found])
+        else:
+            out.append({**note, "id": note["id"] if isinstance(note.get("id"), str) else f"n-{uuid.uuid4().hex}",
+                        "author": author, "author_id": author_id, "at": now})
     for position, note in enumerate(old_notes):
-        if note.get("id") in sent_ids:
+        if position in matched:
             continue
         mine = note["author_id"] == author_id if note.get("author_id") else note.get("author") == author
         if not mine:

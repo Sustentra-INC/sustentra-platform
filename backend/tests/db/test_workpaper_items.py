@@ -362,3 +362,25 @@ def test_notes_are_matched_by_author_id_and_keep_their_positions() -> None:
         "WHERE item_key = $1", key))
     save(engagement["id"], "document", key, {"documentId": key, "notes": []}, token="a_admin")
     assert _payload(engagement["id"], "document", key)["notes"] == []
+
+
+def test_notes_without_an_id_get_one_and_are_not_duplicated_by_later_saves() -> None:
+    engagement = create()
+    asyncio.run(_admin("UPDATE users SET full_name = 'Real Member' WHERE id = $1", A_MEMBER))
+    key = "DOC-4"
+    save(engagement["id"], "document", key, {"documentId": key, "notes": [{"text": "no id"}]})
+    first = _payload(engagement["id"], "document", key)["notes"]
+    assert len(first) == 1 and isinstance(first[0]["id"], str) and first[0]["id"]
+    # The browser echoes it back (with its id) three more times: no growth.
+    for _ in range(3):
+        save(engagement["id"], "document", key, {"documentId": key, "notes": _payload(engagement["id"], "document", key)["notes"]})
+    assert _payload(engagement["id"], "document", key)["notes"] == first
+
+    # An older stored note with no id, echoed without one, matches the stored copy (no duplicate, no re-stamp).
+    old = {"text": "older", "author": "Legacy Person", "at": "2025-01-01T00:00:00.000Z"}
+    asyncio.run(_admin(
+        "UPDATE workpaper_items SET payload = jsonb_set(payload, '{notes}', $2::jsonb) WHERE item_key = $1",
+        key, '[{"text": "older", "author": "Legacy Person", "at": "2025-01-01T00:00:00.000Z"}]'))
+    for _ in range(3):
+        save(engagement["id"], "document", key, {"documentId": key, "notes": [dict(old)]}, token="a_admin")
+    assert _payload(engagement["id"], "document", key)["notes"] == [old]
