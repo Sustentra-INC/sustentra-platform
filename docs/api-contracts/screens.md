@@ -92,7 +92,7 @@ The same statuses mean the same thing everywhere:
 - `409 busy_try_again` comes from the value review `PUT` and from accept-all. Two writes met at the same moment. Retry **once** after a short pause. If it comes again, show "Try again".
 - `409 count_changed` (accept-all): the document changed after the preview. Run the preview again and ask the user again.
 - `409 state_changed` (calculation line decisions): someone else changed it a moment ago. Reload the trace and schedule.
-- `409 This document was already moved from there` (placements) and `409 Another reviewer already chose a facility` (facility): another tab moved it first. Nothing was saved. Reload the Evidence tree.
+- `409 This document was already moved from there` (placements) and `409 Another reviewer already chose a facility` (facility): another tab moved it first. Nothing was saved. Reload Supporting documents.
 - **Stale sign-off** is not an HTTP error. A sign-off goes `stale: true` when anything it depends on changes. It stays the current sign-off. Re-read `GET /engagements/{engagement_id}/signoffs` after every change that could cause it, and show "signed, needs review again". To sign again, cancel first, then sign (`sign` on a stale one is `409 already_signed`).
 - Never send a stale Setup object: `PATCH /engagements/{engagement_id}` replaces the whole `settings`. See [the Do not list](README.md#do-not).
 - Reloading is the answer to every `404` and `409` that says "reload".
