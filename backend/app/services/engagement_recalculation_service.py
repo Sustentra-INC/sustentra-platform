@@ -109,17 +109,17 @@ NOT_ON_A_LINE_WHY = {
     "facility_suggested_not_confirmed": "Sustentra's AI suggested a facility and nobody has confirmed it",
 }
 NOT_ON_A_LINE_HINT = {
-    "not_on_a_line": "Place {them} in Evidence.",
-    "in_general": "Move {them} from General onto a calculation line in Evidence.",
-    "awaiting_reread": "Re-read in Evidence.",
-    "no_calculation_line": "Answer the fuel or energy type question in Evidence.",
+    "not_on_a_line": "Place {them} in Supporting documents.",
+    "in_general": "Move {them} from General onto a calculation line in Supporting documents.",
+    "awaiting_reread": "Re-read in Supporting documents.",
+    "no_calculation_line": "Answer the fuel or energy type question in Supporting documents.",
     "no_vehicle_group": "Add {it} in Setup.",
-    "fuel_shared_by_vehicle_groups": "Choose the vehicle group in Evidence.",
+    "fuel_shared_by_vehicle_groups": "Choose the vehicle group in Supporting documents.",
     "facility_not_in_setup": "Add {it} in Setup.",
-    "identifier_on_several_facilities": "Choose the facility in Evidence ({its} account or meter number is on "
+    "identifier_on_several_facilities": "Choose the facility in Supporting documents ({its} account or meter number is on "
                                         "more than one facility in Setup).",
-    "facility_ambiguous": "Choose the facility in Evidence.",
-    "facility_suggested_not_confirmed": "Confirm the suggested facility in Evidence.",
+    "facility_ambiguous": "Choose the facility in Supporting documents.",
+    "facility_suggested_not_confirmed": "Confirm the suggested facility in Supporting documents.",
 }
 
 
@@ -2023,7 +2023,7 @@ class EngagementRecalculationService:
                 needs_input.append({
                     "kind": "thermal_type", "key": record.label, "document_id": record.document_id, "category": source,
                     "message": f"{record.label}: the energy type '{record.reviewed('energy_type') or ''}' is not "
-                    "steam, hot water or chilled water. Correct it in Extraction Review to include this bill.",
+                    "steam, hot water or chilled water. Open the bill from Supporting documents and correct it to include this bill.",
                 })
                 continue
             source = THERMAL_SOURCE[kind]
@@ -2172,7 +2172,7 @@ class EngagementRecalculationService:
                         "document_id": record.document_id,
                         "message": f"{record.label}: {amounts['refrigerant_recovered']:g} {unit} recovered from "
                                    f"equipment with a full charge of {amounts['equipment_capacity']:g} {unit}. "
-                                   "Check both amounts in Extraction Review."})
+                                   "Open the record from Supporting documents and check both amounts."})
                     continue
                 entry = totals.setdefault(gas, {"unit": unit, "terms": dict.fromkeys(
                     ("P_N", "C_N", "P_S", "C_D", "R_D"), 0.0), "documents": []})

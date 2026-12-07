@@ -51,7 +51,7 @@ def test_the_halt_says_not_evidence_for_water_bill_and_index_only_for_the_ones_t
     index = document_halt(_run(INDEX_DOCX)["pipeline_run"])
     for halt in (water, index):
         assert (halt["halted"], halt["halt_code"], halt["not_evidence"]) == (True, "unsupported_document", True)
-        assert halt["halt_reason"] == "We couldn't tell what kind of document this is. Choose its type in Evidence."
+        assert halt["halt_reason"] == "We couldn't tell what kind of document this is. Choose its type in Supporting documents."
     other = document_halt({"status": "partial", "halt_reason": {"code": "unsupported_document", "message": "closest CT-X"}})
     assert (other["halted"], other["not_evidence"]) == (True, False)
     assert document_halt({"status": "partial", "halt_reason": {"code": "ocr_required", "message": "raw"}})["not_evidence"] is False
