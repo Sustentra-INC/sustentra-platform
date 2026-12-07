@@ -859,8 +859,11 @@ class EngagementRecalculationService:
                 records = [r for r in records
                            if getattr(filing.slot_of.get(id(r)), "target", None) not in no_figure]
         mark = (len(needs_input), len(awaiting))
-        self._stationary_source_ids: set[str] = set()  # R-3: the sources the counted fuel runs were calculated on
+        self._stationary_source_ids: set[str] = set()
         stationary = self._stationary(records, inputs, period, needs_input, awaiting)
+        # R-3: the sources the counted fuel runs were calculated on, kept now: the off-line pass below runs
+        # ``_stationary`` again on unassigned records and must not overwrite it
+        stationary_source_ids = set(self._stationary_source_ids)
         tag("stationary_combustion", *mark)
         mark = (len(needs_input), len(awaiting))
         mobile = self._mobile(records, inputs, period, needs_input, awaiting)
@@ -1107,7 +1110,7 @@ class EngagementRecalculationService:
                 {"id": s, "label": ef_source.label_of(s), "edition": ef_source.edition_of(s)}
                 for s in ef_source.SOURCE_IDS], "default": DEFAULT_SOURCE_ID},
             # R-3: the sources the numbers were actually calculated on, per scope and per category
-            "ef_sources_used": ef_sources_used.build(categories, self._stationary_source_ids),
+            "ef_sources_used": ef_sources_used.build(categories, stationary_source_ids),
             "period_blocked": period_blocked,
             "reporting_period": {"start": period[0].isoformat() if period[0] else None,
                                  "end": period[1].isoformat() if period[1] else None},

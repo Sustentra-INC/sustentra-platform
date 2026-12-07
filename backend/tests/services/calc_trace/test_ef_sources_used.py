@@ -94,3 +94,19 @@ def test_refrigerants_read_no_factor_table() -> None:
     body = ef_sources_used.build({"fugitive_refrigerants": Result(), "mobile_combustion": Result()}, [])
     assert body["categories"] == {"fugitive_refrigerants": [], "mobile_combustion": [H25]}
     assert body["scopes"]["scope1"] == [H25]
+
+
+def test_an_unassigned_fuel_bill_does_not_change_the_source_the_counted_lines_used() -> None:
+    # the St Louis coke line is on Subpart C (the whole category is calculated on it); one natural gas bill sits on
+    # no line, and its own pass over the unassigned records must not rewrite what was used
+    store = mmbtu_store(COKE)
+    stl = "s1:stationary:petroleum-coke-solid:fac-stl2"
+    store.add_document("S", "CT-S1-FUELQTY", [_gas(1000, "2025-01-01", "2025-12-31", plant="St Louis Plant",
+                                                  fuel=FUELS[COKE])])
+    store.add_document("U", "CT-S1-FUELQTY", [_gas(500, "2025-01-01", "2025-12-31", plant="Nowhere Plant",
+                                                  fuel=FUELS[NG])])
+    events = [event(COKE, CHOICE, "edited", CFR), event(stl, CHOICE, "edited", CFR)]
+    response = run(store, events=events)
+    assert all(i.get("ef_source") == CFR for i in response["categories"]["stationary_combustion"]["details"]["inputs"])
+    assert used(response)["categories"]["stationary_combustion"] == [C98]
+    assert used(response)["scopes"]["scope1"] == [C98]
