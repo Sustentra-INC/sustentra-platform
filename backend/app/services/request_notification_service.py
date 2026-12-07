@@ -319,6 +319,7 @@ class MessageRecipient:
     name: str
     email: str | None
     portal_access: bool
+    account_email: str | None = None  # the portal account's own address when it differs from the contact's
 
 
 @dataclass(frozen=True)
@@ -326,7 +327,7 @@ class MessageEmail:
     """One email of a send, for the background task: the notification row it also settles (when the contact has
     portal access, the BE-10 row), and the requests it is about."""
 
-    notification_id: uuid.UUID | None
+    notification_ids: tuple[uuid.UUID, ...]
     to: str
     variables: dict[str, Any]
     contact_id: str
@@ -354,13 +355,13 @@ async def resolve_recipients(db: AsyncSession, engagement: Mapping[str, Any],
         if contact_id and email and str(contact.get("email") or "").strip().lower() != email.strip().lower():
             raise NotificationError(422, "unknown_recipient")  # the id and the address name different people
         chosen.setdefault(contact["id"], contact)
-    portal = {u["contact_id"] for u in await client_users(db, engagement, list(chosen))}
+    portal = {u["contact_id"]: str(u["email"]).strip().lower() for u in await client_users(db, engagement, list(chosen))}
     out: list[MessageRecipient] = []
     for contact_id, contact in chosen.items():
         address = str(contact.get("email") or "").strip().lower()
         usable = address if address and len(address) <= 320 and _EMAIL_SHAPE.match(address) else None
         out.append(MessageRecipient(contact_id, _clip(str(contact.get("name") or "").strip(), 200), usable,
-                                    contact_id in portal))
+                                    contact_id in portal, portal.get(contact_id)))
     return out
 
 
@@ -373,8 +374,13 @@ def stored_message(subject: str | None, body: str | None, recipients: Sequence[M
             "recipients": [{"contactId": r.contact_id, "name": r.name, "email": r.email} for r in recipients]}
 
 
+async def org_name_of(db: AsyncSession, org_id: Any) -> str:
+    name = (await db.execute(text("SELECT name FROM organizations WHERE id = :id"), {"id": org_id})).scalar()
+    return _clip(" ".join(str(name or "").split()), 100) or "Your audit team"
+
+
 def message_emails(engagement: Mapping[str, Any], asks: Sequence[Mapping[str, Any]], recipients: Sequence[MessageRecipient],
-                   subject: str | None, body: str | None, pending: list[PendingEmail]) -> tuple[list[MessageEmail], list[PendingEmail]]:
+                   subject: str | None, body: str | None, pending: list[PendingEmail], org_name: str = "Your audit team") -> tuple[list[MessageEmail], list[PendingEmail]]:
     """The emails that carry the sender's own subject and body, one per recipient with an address however many requests
     were sent, and the BE-10 emails that are still to go. A recipient who also has a BE-10 notice (portal access) gets
     the message INSTEAD of the notice, on the same notification row, so nobody is emailed twice. The link is the
@@ -388,19 +394,30 @@ def message_emails(engagement: Mapping[str, Any], asks: Sequence[Mapping[str, An
     rest = list(pending)
     out: list[MessageEmail] = []
     ask_ids = tuple(str(a["id"]) for a in asks)
+    addresses = {p.email for p in recipients if p.email}
     for person in recipients:
         if person.email is None:
             continue
-        notice = next((p for p in rest if p.to.strip().lower() == person.email), None)
-        if notice is not None:
-            rest.remove(notice)
+        # One email per address: this message replaces the notice of the contact's portal account (whatever address
+        # that account has) and any other notice that would go to the same address.
+        mine = {person.email, person.account_email} - {None}
+        taken = [p for p in rest if p.to.strip().lower() in mine]
+        for p in taken:
+            rest.remove(p)
+        link = _full(client_link(engagement["id"], one)) if person.portal_access else ""
         out.append(MessageEmail(
-            notice.notification_id if notice is not None else None, person.email,
-            {"email_subject": subject or default_subject, "message": text_body,
-             "link": _full(client_link(engagement["id"], one)),
+            tuple(p.notification_id for p in taken), person.email,
+            {"email_subject": subject or default_subject, "message": text_body, "link": link,
              "link_label": "Open the request in Sustentra" if one else "Open your requests in Sustentra",
+             "reply_note": "" if person.portal_access else f"{org_name} will share a secure link to reply.",
              "footer": MESSAGE_FOOTER},
             person.contact_id, ask_ids))
+    clash = [p for p in rest if p.to.strip().lower() in addresses]
+    for p in clash:
+        rest.remove(p)
+    if clash and out:  # a notice to a listed address that no recipient claimed: its row is settled with that email
+        out[0] = MessageEmail((*out[0].notification_ids, *(p.notification_id for p in clash)), out[0].to,
+                              out[0].variables, out[0].contact_id, out[0].ask_ids)
     return out, rest
 
 
@@ -422,10 +439,10 @@ async def deliver_message_emails(sessionmaker: Any, sender: Any, org_id: Any, en
         try:
             async with sessionmaker() as session, session.begin():
                 await set_tenant(session, uuid.UUID(str(org_id)))
-                if item.notification_id is not None:
+                for notification_id in item.notification_ids:
                     await session.execute(
                         text("UPDATE notifications SET email_status = :s WHERE id = :id AND org_id = :org"),
-                        {"s": "sent" if delivered else "failed", "id": item.notification_id, "org": org_id})
+                        {"s": "sent" if delivered else "failed", "id": notification_id, "org": org_id})
                 await write_audit_event(
                     session, "request_message_sent" if delivered else "request_message_failed", org_id=org_id,
                     actor_user_id=actor.id, actor_role=actor.role, target_type="engagement", target_id=str(engagement_id),

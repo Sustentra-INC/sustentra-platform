@@ -13,7 +13,11 @@
             <tr>
               <td style="padding:20px;line-height:1.5;font-size:15px;word-break:break-word;overflow-wrap:anywhere;">
                 <div style="margin:0 0 16px 0;white-space:pre-wrap;">{{ message }}</div>
+                {% if link %}
                 <p style="margin:0 0 12px 0;"><a href="{{ link }}" style="color:#0f4c81;word-break:break-all;overflow-wrap:anywhere;">{{ link_label }}</a></p>
+                {% else %}
+                <p style="margin:0 0 12px 0;">{{ reply_note }}</p>
+                {% endif %}
                 <p style="margin:0;color:#6b7280;font-size:13px;">{{ footer }}</p>
               </td>
             </tr>

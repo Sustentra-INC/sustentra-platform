@@ -1,6 +1,10 @@
 {{ message }}
 
+{% if link %}
 {{ link_label }}:
 {{ link }}
+{% else %}
+{{ reply_note }}
+{% endif %}
 
 {{ footer }}

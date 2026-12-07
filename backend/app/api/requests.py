@@ -613,7 +613,8 @@ async def send_requests(
     asks = [await _save(db, engagement, ask_id, ask, user) for ask_id, ask in sent.items()]
     # BE-10: each tagged contact with portal access is told, one email however many requests.
     notices = await notifications.notify_sent(db, engagement, asks)
-    messages, notices = notifications.message_emails(engagement, asks, message_to, body.subject, body.body, notices)
+    messages, notices = notifications.message_emails(engagement, asks, message_to, body.subject, body.body, notices,
+                                                         await notifications.org_name_of(db, engagement["org_id"]))
     results = [await _email_outcome(db, engagement, ask, message_to) for ask in asks]
     queued = len(messages) + len(notices)
     await _audit(db, request, user, engagement, "request_sent", {

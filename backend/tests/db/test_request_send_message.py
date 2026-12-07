@@ -96,6 +96,8 @@ def test_the_rendered_email_carries_the_text_as_written_and_the_portal_link() ->
     from backend.app.services.otp_delivery import render_email
 
     engagement, ids = engagement_with_contacts()
+    invited_client(engagement, ids[DANA["email"]])
+    MAILS.clear()
     draft(engagement, "ASK-1")
     sent = send(engagement, ["ASK-1"], subject=SUBJECT + "\nBcc: x@evil.test", body=BODY,
                 recipients=[{"contactId": ids[DANA["email"]]}])
@@ -116,6 +118,15 @@ def test_a_contact_without_portal_access_is_emailed_with_the_portal_link_and_say
     out = sent.json()
     assert out["emails_queued"] == 1 and out["unreached_ask_ids"] == []
     assert out["email_results"][0]["recipients"][0]["portal_access"] is False
+    # no portal link they could not use: the email says a secure link will follow, naming the firm
+    variables = messages()[0][2]
+    org = rows("SELECT name FROM organizations WHERE id = (SELECT org_id FROM engagements WHERE id = $1)", engagement)[0]["name"]
+    assert variables["link"] == "" and variables["reply_note"] == f"{org} will share a secure link to reply."
+    from backend.app.services.otp_delivery import render_email
+
+    rendered = render_email("request_message", variables)
+    assert "/portal" not in rendered.text_body and "/portal" not in rendered.html_body
+    assert variables["reply_note"] in rendered.text_body and variables["reply_note"] in rendered.html_body
     assert out["asks"][0]["client_contacts"] == [ids[SAM["email"]]]  # tagged, so visible once invited
 
 
@@ -150,6 +161,8 @@ def test_one_recipient_with_an_address_and_one_without_emails_only_the_first() -
 
 def test_one_email_per_recipient_for_several_requests() -> None:
     engagement, ids = engagement_with_contacts()
+    invited_client(engagement, ids[DANA["email"]])
+    MAILS.clear()
     for key in ("ASK-1", "ASK-2"):
         draft(engagement, key)
     sent = send(engagement, ["ASK-1", "ASK-2"], subject="S", body="B", recipients=[{"contactId": ids[DANA["email"]]}])
@@ -235,3 +248,15 @@ def test_another_orgs_engagement_cannot_be_written_to() -> None:
     out = req("POST", f"{BASE}/{engagement}/requests/send", "b_member",
               body={"askIds": ["ASK-1"], "subject": "S", "body": "B", "recipients": [{"contactId": ids[DANA["email"]]}]})
     assert out.status_code == 404 and MAILS == []
+
+
+def test_one_email_per_address_when_the_portal_account_address_differs_from_setup() -> None:
+    engagement, ids = engagement_with_contacts()
+    invited_client(engagement, ids[DANA["email"]])  # the portal account is dana@client.test
+    MAILS.clear()
+    set_contact_email(engagement, ids[DANA["email"]], "dana.new@client.test")  # Setup now holds another address
+    draft(engagement, "ASK-1", client_contacts=[ids[DANA["email"]]])
+    out = send(engagement, ["ASK-1"], subject="S", body="B", recipients=[{"contactId": ids[DANA["email"]]}]).json()
+    assert [(t, to) for t, to, _ in MAILS] == [("request_message", "dana.new@client.test")]  # no second, standard notice
+    assert out["emails_queued"] == 1 and out["email_results"][0]["recipients"][0]["kind"] == "message"
+    assert rows("SELECT email_status FROM notifications WHERE kind = 'request_sent'")[0]["email_status"] == "sent"
