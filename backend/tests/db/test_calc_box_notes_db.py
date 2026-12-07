@@ -221,10 +221,11 @@ def test_a_locked_line_keeps_the_notes_it_had_and_the_trace_is_not_changed() -> 
     plain = call("GET", f"{BASE}/{eid}/recalculation/lines/{LINE}/trace", "a_member").json()["trace"]
     stripped = copy.deepcopy(plain)
     stripped.pop("company_values", None)  # BE-11c: the company column, added by the trace endpoint (display only)
+    assert stripped.pop("unplaced_notes") == []  # G2: the notes on boxes no longer shown (none here)
     for step in stripped["steps"]:
         for block in step["blocks"]:
             del block["notes_count"], block["notes_key"]
-    assert stripped == trace(LINE)  # only notes_count, notes_key and company_values were added
+    assert stripped == trace(LINE)  # only notes_count, notes_key, unplaced_notes and company_values were added
 
 
 def test_every_block_carries_the_key_to_post_and_it_works_as_given() -> None:

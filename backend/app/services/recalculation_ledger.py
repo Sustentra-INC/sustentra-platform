@@ -43,6 +43,9 @@ class Contribution:
     # BE-11k: facts about the record's dates for its Step 1 row (``period_facts``). A bill with no date still counts
     # when the user accepted it, and says so; a bill that crosses the reporting period, or lies outside it, is counted in full and says so.
     date_missing: bool = False
+    # G1: False for a record shown on its line whose fuel and unit could not be calculated: in no total, so it nets
+    # nothing, is not "counted in full", has no outside-period item and adds to no fuel total
+    in_total: bool = True
     crosses_period: bool = False
     outside_period: bool = False
     period_boundary: dict[str, Any] | None = None

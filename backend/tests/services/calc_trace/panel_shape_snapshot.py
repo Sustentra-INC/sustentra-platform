@@ -62,6 +62,23 @@ BE11K_USUAL = {"operator": "+", "date_missing": False, "crosses_period": False, 
                "outside_period_items": []}
 
 
+def without_g2_step1(value: Any) -> Any:
+    """G2, added since: the Step 1 total per calculation (``runs``) and each Step 1 row's ``run`` and ``counted_in_run``,
+    taken out of calculation lines only (a dict holding both ``step1`` and ``step3``), nowhere else."""
+
+    if isinstance(value, dict):
+        out = {k: without_g2_step1(v) for k, v in value.items()}
+        step1 = out.get("step1")
+        if "step3" in out and isinstance(step1, dict):
+            out["step1"] = {**{k: v for k, v in step1.items() if k != "runs"},
+                            **({"rows": [{k: v for k, v in r.items() if k not in ("run", "counted_in_run")}
+                                         for r in step1["rows"]]} if isinstance(step1.get("rows"), list) else {})}
+        return out
+    if isinstance(value, list):
+        return [without_g2_step1(v) for v in value]
+    return value
+
+
 def be11k_usual(key: str, value: Any) -> bool:
     return key in BE11K_USUAL and value == BE11K_USUAL[key] and type(value) is type(BE11K_USUAL[key])
 
@@ -103,7 +120,7 @@ def without_new(value: Any) -> Any:
     """``value`` as the engine gave it before BE-11a (and BE-11b's source fields): the new fields, blocks and the
     share-adjusted results taken out, the share's source worded as it was."""
 
-    return _strip(restore_share_source(value))
+    return _strip(restore_share_source(without_g2_step1(value)))
 
 
 if __name__ == "__main__":
