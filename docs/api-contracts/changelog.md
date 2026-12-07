@@ -1,5 +1,14 @@
 # Changelog
 
+## B-10: a Notes sheet in the Excel workpaper (6 Dec 2026)
+
+No route is new, no migration. **No number changes**: every cell of every existing sheet is identical with and without the new sheet (a test builds both and compares each cell, number format and link).
+
+- `GET /engagements/{id}/export` gains a sheet **Notes** (after Findings, before Left out). Columns: Where (the place in plain words, linked to a row of another sheet where one exists), Thread, Entry ("Note", then "Reply 1", "Reply 2" in the order written), Author, Written, Edited, Text. Notes on the same place form a thread; threads are ordered by their first note. Deleted notes are not listed. Moved examination notes keep their "[Moved from the examination note]" first line. The text is written as text (a note starting with `=` is never a formula) and cut at Excel's cell limit like every other text.
+- Where, in words: "Calculation line: <category>, <line>", "Data point review: <category>, <line>, facility <id>", "Document: <file>", "Request: <id>", "Methodology review, question: <field id>", and for other places the kind and key. Links: a calculation line, its data points and boxes go to the line's first Sources row; a document to its Evidence row; a request to its Requests row. No link when the row does not exist.
+- If the notes cannot be read, the file is still sent and the sheet says "The notes could not be read for this export, so none are listed here. Totals on the other sheets are unaffected."
+- The workpaper's content fingerprint now covers the Notes sheet, so adding, editing or deleting a note makes the next export a new saved copy (an unchanged workbook still reuses its copy).
+
 ## B-4: server sentences name Supporting documents, not "Evidence" or "Extraction Review" (6 Dec 2026)
 
 Stacked on B-3. Wording only: no route, field, code, status or number changes. The frontend maps halts and findings by code, never by sentence. Debo: nothing to wire; the UI shows these sentences as written. One sentence of the frontend's own still names "Extraction Review" (`RecalculationInputs.tsx:172-173`, "Review it in Extraction Review to include it."): change it to "Open it from Supporting documents to review it." The Excel sheet named "Evidence" and "Setup" in the hints are unchanged.
