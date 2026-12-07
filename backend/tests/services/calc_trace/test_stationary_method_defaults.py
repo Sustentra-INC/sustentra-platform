@@ -94,7 +94,8 @@ def test_eq1_eq2_on_the_bills_hhv_and_eq2_on_the_default_hhv_are_worked_by_hand(
     assert used["source"]["candidate_id"] == "B1:1:heat_content" and used["source"]["file_name"] == "B1.pdf"
     assert "assumption" not in on_bill["trace"]["inputs"]["hhv"]
 
-    on_default = line_of(run(store, line_decisions=[pick(g, "eq_2") for g in ALL_EQ2]), GAS_KC)
+    on_default = line_of(run(store, line_decisions=[*(pick(g, "eq_2") for g in ALL_EQ2), hhv_source("default")]),
+                         GAS_KC)  # E4: the typical heat content is now the reviewer's pick, not the default
     assert mass(on_default, "CO2") == pytest.approx(1026 * 53.06 / 1e3, rel=1e-12)  # 54.43956
     assert mass(on_default, "CH4") == pytest.approx(1026 * 1 / 1e6, rel=1e-12)
     used = on_default["trace"]["inputs"]["hhv"]
@@ -321,7 +322,7 @@ def test_a_reviewer_choice_made_before_the_company_method_was_known_is_not_stale
 
 def test_a_reviewer_choosing_eq2_with_a_company_on_eq1_is_taken() -> None:
     line = line_of(run(store_of(ONE), line_decisions=[pick("CO2", "eq_2")]), GAS_KC)
-    assert mass(line, "CO2") == pytest.approx(1026 * 53.06 / 1e3, rel=1e-12)
+    assert mass(line, "CO2") == pytest.approx(1030 * 53.06 / 1e3, rel=1e-12)  # E4: the accepted bill's 0.00103 is the default
     assert choice(line, "equation:CO2")["chosen_by"] == "reviewer"
 
 
@@ -433,7 +434,7 @@ def test_an_eq2_pick_saved_before_the_typical_heat_content_could_be_used_needs_r
     assert after["categories"] == run(store_of(ONE))["categories"]
     assert any(n["kind"] == "eq2_reconfirm" and n["key"] == GAS_KC for n in after["needs_input"])
     again = line_of(run(store_of(ONE), line_decisions=[pick("CO2", "eq_2")]), GAS_KC)  # choosing it again confirms
-    assert mass(again, "CO2") == pytest.approx(1026 * 53.06 / 1e3, rel=1e-12) and reasons(again) == []
+    assert mass(again, "CO2") == pytest.approx(1030 * 53.06 / 1e3, rel=1e-12) and reasons(again) == []  # E4: bill's
     entered = event(GAS_KC, HHV, "edited", 0.00104, "MMBtu/scf")  # an old pick with an HHV decided was applied: still is
     kept = line_of(run(store_of(ONE), line_decisions=[old, entered]), GAS_KC)
     assert mass(kept, "CO2") == pytest.approx(1040 * 53.06 / 1e3, rel=1e-12)
@@ -448,3 +449,52 @@ def test_a_refused_bill_hhv_is_named_even_when_another_bill_is_usable() -> None:
     assert "B2.pdf" in note and "outside" in note and "Check the unit" in note
     assert "no accepted heat content" not in note and "use the source's typical heat content" in note
     assert "B1.pdf" not in note.split("outside")[0]
+
+
+# --- E4 (R39): the accepted bill heat contents are the default; the typical one is the fallback -------------------
+def _eq2(store: FakeStore, *extra: dict[str, Any]) -> dict[str, Any]:
+    return line_of(run(store, line_decisions=[*(pick(g, "eq_2") for g in ALL_EQ2), *extra]), GAS_KC)
+
+
+def test_eq2_uses_the_accepted_bill_heat_content_with_no_pick() -> None:
+    line = _eq2(store_of(ONE))
+    assert mass(line, "CO2") == pytest.approx(1030 * 53.06 / 1e3, rel=1e-12)  # 54.6518, was 54.43956
+    assert (choice(line, "hhv_source")["chosen"], choice(line, "hhv_source")["chosen_by"]) == ("bill", "default")
+    assert line["trace"]["inputs"]["hhv"]["recomputed"]["source"]["kind"] == "document"
+
+
+def test_the_reviewer_can_still_switch_to_the_typical_heat_content() -> None:
+    line = _eq2(store_of(ONE), hhv_source("default"))
+    assert mass(line, "CO2") == pytest.approx(1026 * 53.06 / 1e3, rel=1e-12)
+    assert (choice(line, "hhv_source")["chosen"], choice(line, "hhv_source")["chosen_by"]) == ("default", "reviewer")
+
+
+def test_bills_not_accepted_or_not_all_accepted_leave_the_typical_heat_content() -> None:
+    typical = 1026 * 53.06 / 1e3
+    assert mass(_eq2(store_of(ONE, accepted=False)), "CO2") == pytest.approx(typical, rel=1e-12)  # read, not accepted
+    partial = store_of(("B1", 10_000, (0.00103, "MMBtu/scf")), ("B2", 30_000, None))  # one bill has none
+    assert mass(_eq2(partial), "CO2") == pytest.approx(4e6 * 0.001026 * 53.06 / 1e3, rel=1e-12)
+    out_of_band = store_of(("B1", 10_000, (1030, "MMBtu/scf")))  # a Btu slip: outside the band, refused
+    assert mass(_eq2(out_of_band), "CO2") == pytest.approx(typical, rel=1e-12)
+
+
+def test_an_entered_heat_content_still_wins_over_the_bills() -> None:
+    entered = event(GAS_KC, HHV, "edited", 0.00104, "MMBtu/scf")
+    assert mass(_eq2(store_of(ONE), entered), "CO2") == pytest.approx(1040 * 53.06 / 1e3, rel=1e-12)
+
+
+def test_eq1_lines_do_not_move() -> None:
+    line = line_of(run(store_of(ONE)), GAS_KC)
+    assert mass(line, "CO2") == pytest.approx(54.44, rel=1e-12)
+
+
+def test_e4_worked_example_on_the_therm_factor_of_a_real_bill_shape() -> None:
+    """1,000 ccf = 100,000 scf, Eq. 2 on all gases, CO2e = E x (53.06 + 1e-3 x 28 + 1e-4 x 265) / 1e3
+    = E x 0.0531145 (AR5 GWPs): typical 0.001026 -> E = 102.6 -> 5.4495477 t; the bill's 1.037 therm/ccf
+    (0.001037 MMBtu/scf) -> E = 103.7 -> 5.50797365 t."""
+
+    store = store_of(("B1", 1_000, (1.037, "therm/ccf")))
+    on_bill = _eq2(store)
+    on_typical = _eq2(store, hhv_source("default"))
+    assert on_typical["results"]["total_co2e_t"] == pytest.approx(5.4495477, rel=1e-12)
+    assert on_bill["results"]["total_co2e_t"] == pytest.approx(5.50797365, rel=1e-12)

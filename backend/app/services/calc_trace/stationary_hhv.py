@@ -9,7 +9,8 @@ Two sources, in the unit Step 2 leaves the line's fuel in (``MMBtu/<unit>``):
 * ``default``: the typical heat content of the line's emission factor source (Hub Table 1 or Subpart C C-1).
 
 Which one a line uses: the company's method (``company_method.hhv_basis``) or the reviewer's choice (``hhv_source``);
-without either, the source's. An HHV a reviewer enters for the line wins over both. This module only builds the offer; the
+without either, the bills' when every counted record has an accepted, in-band one (``Offer.complete``), else the
+source's (E4). An HHV a reviewer enters for the line wins over both. This module only builds the offer; the
 equation and the HHV it works with are chosen in ``stationary`` and ``decisions``.
 """
 

@@ -507,13 +507,19 @@ def company_of(context: dict[str, Any] | None) -> company.CompanyMethod:
 
 def begin(trace: LineTrace, context: dict[str, Any] | None) -> company.CompanyMethod:
     """The company's method read into the line's heat content source: a company that used the bills' heat content has
-    the line on it, when every counted bill has an accepted one. Returns the company's method."""
+    the line on it, when every counted bill has an accepted one. With no company method, the bills' heat contents are the
+    default when every counted record has an accepted, in-band one (E4), else the source's typical one. Returns the
+    company's method."""
 
     theirs = company_of(context)
     offer = (context or {}).get("hhv_offer")
     choice = next((c for c in trace.choices if c.id == hhv_source.CHOICE_ID), None)
     if choice is not None and offer is not None and theirs.basis() == hhv_source.BILL and offer.bill_usable:
         choice.chosen, choice.chosen_by = hhv_source.BILL, "company"
+    elif choice is not None and offer is not None and theirs.basis() is None and offer.complete:
+        # E4 (R39): with no heat content entered and no company method, every counted record having an accepted,
+        # in-band heat content on its bill makes those the default; the reviewer can still choose the typical one.
+        choice.chosen = hhv_source.BILL
     return theirs
 
 

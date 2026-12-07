@@ -1,5 +1,11 @@
 # Changelog
 
+## E4 (R39): Eq. 2 defaults to the accepted bill heat contents (6 Dec 2026)
+
+No route, field or status change. Reverses the default #509 left: on a stationary line with no company method and no HHV entered by the reviewer, the choice `hhv_source` is `bill` with `chosen_by: "default"` when every counted record of the line has an accepted, in-band (0.5x to 2x of the source's typical) heat content; otherwise it stays `default` (the source's typical one). The reviewer can still choose `default` (or `bill`). Per-record gaps, a refused value or a credit record keep the typical heat content as the default; `bill` with gaps remains the reviewer's pick. Only Eq. 2 gases move; Eq. 1 lines, lines without accepted bill heat contents and lines with a reviewer-entered HHV do not.
+
+Before to after (hand-worked, AR5 GWP 28 and 265; Eq. 2 factors 53.06 kg, 1 g, 0.1 g per MMBtu): 1,000 ccf (100,000 scf) on a bill printing 1.037 therm/ccf (0.001037 MMBtu/scf): CO2e 5.4495477 t (typical 0.001026: 102.6 MMBtu x 0.0531145) to 5.50797365 t (103.7 MMBtu x 0.0531145). 10,000 ccf at 0.00103 MMBtu/scf: CO2 54.43956 t to 54.6518 t, CH4 0.001026 t to 0.00103 t, N2O 0.0001026 t to 0.000103 t. 10,000 ccf at 0.00103 plus 30,000 ccf at 1.05 therm/ccf: CO2 217.75824 t to 221.7908 t. Frontend: the `hhv_source` choice may now arrive already on `bill`; show it as the default like any other choice.
+
 ## B-4: server sentences name Supporting documents, not "Evidence" or "Extraction Review" (6 Dec 2026)
 
 Stacked on B-3. Wording only: no route, field, code, status or number changes. The frontend maps halts and findings by code, never by sentence. Debo: nothing to wire; the UI shows these sentences as written. One sentence of the frontend's own still names "Extraction Review" (`RecalculationInputs.tsx:172-173`, "Review it in Extraction Review to include it."): change it to "Open it from Supporting documents to review it." The Excel sheet named "Evidence" and "Setup" in the hints are unchanged.
