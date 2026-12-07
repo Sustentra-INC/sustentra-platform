@@ -44,6 +44,7 @@ from backend.app.reference.emission_factor_loader import (
     emission_factor_source,
 )
 from backend.app.services import calculation_lines as cl
+from backend.app.services import line_fuel
 from backend.app.services import emissions_calculator as calc
 from backend.app.services import emissions_rollup as rollup
 from backend.app.services import (
@@ -827,6 +828,8 @@ class EngagementRecalculationService:
         overrides = {key: found for key, records_of in by_line.items()
                      if (found := ef_source.line_override(records_of)) is not None}
         self._filing = filing
+        self._fuel_views: dict[int, tuple[ReviewedRecord, line_fuel.FuelType]] = {}  # B-11: each record's fuel type, worked out once (``_fuel_type``)
+        self._fuel_choices = inputs.fuel_choices
         self._line_decisions = by_line
         self._ef_source_of: Callable[[ReviewedRecord], str] = self._source_of_record(filing, inputs.ef_source, overrides)
 
@@ -1118,6 +1121,7 @@ class EngagementRecalculationService:
             "comparisons": self._comparisons(inputs, totals, categories, incomplete, tolerance, not_in_scope),
             "needs_input": needs_input,
             "awaiting_review": awaiting,
+            **({"fuel_type_notes": notes} if (notes := self._fuel_type_notes()) else {}),  # B-11: only when there are any
             # BE-11k: bills wholly outside the reporting period that count because the user accepted them. An open
             # item to look at, never a reason for a category to read incomplete: the user decides.
             "outside_period_items": self._outside_period_items(period),
@@ -1576,14 +1580,50 @@ class EngagementRecalculationService:
                                        "no figure to show. Check the credits and corrections among them."})
         return True
 
+    def _fuel_type(self, record: ReviewedRecord) -> line_fuel.FuelType:
+        """B-11: the record's fuel type for the calculation (``line_fuel.fuel_type_of``), worked out once per record.
+        The one place that decides whether a record waits on its fuel type."""
+
+        views: dict[int, tuple[ReviewedRecord, line_fuel.FuelType]] = self.__dict__.setdefault("_fuel_views", {})
+        found = views.get(id(record))
+        if found is None:
+            filing = getattr(self, "_filing", None)
+            slot = filing.slot_of.get(id(record)) if filing is not None else None
+            line = filing.known.get(slot.target) if filing is not None and slot is not None else None
+            found = (record, line_fuel.fuel_type_of(record, line, self.reference,
+                                                    getattr(self, "_fuel_choices", None) or {}))
+            views[id(record)] = found
+        return found[1]
+
+    def _fuel_type_notes(self) -> list[dict[str, Any]]:
+        """B-11: the records whose fuel type came from their line, or names another fuel than their line's."""
+
+        out: list[dict[str, Any]] = []
+        for record, view in self.__dict__.get("_fuel_views", {}).values():
+            if view.line_key is None and not view.differs:
+                continue
+            out.append({"document_id": record.document_id, "record": record.label,
+                        "source": "line" if view.line_key is not None else "document",
+                        "line_key": view.line_key or self._line_of(record), "line_fuel": view.line_fuel,
+                        "differs": view.differs, "decided": view.decided,
+                        "own_value": None if view.line_key is not None else (
+                            record.fields["fuel_type"].value if view.decided else record.fields["fuel_type"].extracted)})
+        return sorted(out, key=lambda n: (n["document_id"], n["record"]))
+
     def _require_reviewed(self, record: ReviewedRecord, names: tuple[str, ...], awaiting: list[dict[str, Any]]
                           ) -> bool:
-        missing = [n for n in names if n in record.fields and record.fields[n].status not in REVIEWED]
-        absent = [n for n in names if n not in record.fields]
+        fuel = self._fuel_type(record) if line_fuel.FIELD in names else None
+        decided = fuel is not None and fuel.decided
+        missing = [n for n in names if n in record.fields and record.fields[n].status not in REVIEWED
+                   and not (n == line_fuel.FIELD and decided)]
+        absent = [n for n in names if n not in record.fields and not (n == line_fuel.FIELD and decided)]
         if missing or absent:
-            awaiting.append({"document_id": record.document_id, "record": record.label,
-                             "canonical_type_id": record.canonical_type_id,
-                             "fields": missing + absent})
+            item = {"document_id": record.document_id, "record": record.label,
+                    "canonical_type_id": record.canonical_type_id,
+                    "fields": missing + absent}
+            if fuel is not None and fuel.differs and not decided:
+                item["flags"] = [line_fuel.DIFFERS_FLAG]
+            awaiting.append(item)
             return False
         return True
 
@@ -1617,10 +1657,12 @@ class EngagementRecalculationService:
                                     "message": f"{record.label}: the fuel quantity or its unit is not a usable number."})
                 continue
             quantity, unit = amount
-            code = str(record.reviewed("fuel_type"))
+            code = str(self._fuel_type(record).value)
             fuel, flags = self._fuel_choice("stationary", code, unit, inputs, needs_input)
             if fuel is None:
                 continue
+            if self._fuel_type(record).differs:
+                flags = [*flags, line_fuel.DIFFERS_FLAG]
             dimension = fuel_units.dimension_of(unit)
             base = BASE_UNIT.get(dimension)
             if base is None:
@@ -1748,7 +1790,9 @@ class EngagementRecalculationService:
                                     "message": f"{record.label}: the fuel quantity or its unit is not a usable number."})
                 continue
             quantity, unit = amount
-            fuel, flags = self._fuel_choice("mobile", str(record.reviewed("fuel_type")), unit, inputs, needs_input)
+            fuel, flags = self._fuel_choice("mobile", str(self._fuel_type(record).value), unit, inputs, needs_input)
+            if self._fuel_type(record).differs:
+                flags = [*flags, line_fuel.DIFFERS_FLAG]
             if fuel is None:
                 continue
             base = BASE_UNIT.get(fuel_units.dimension_of(unit))

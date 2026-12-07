@@ -104,6 +104,8 @@ class DocState:
     halt: dict[str, Any] = field(
         default_factory=lambda: {**NOT_HALTED, "read_outcome": None, "values_from_earlier_read": False,
                                  "partly_read": False, "partly_read_reason": [], "partly_read_resolved": None})
+    # B-11: set by accept all (``review_bulk``) for the one document it works on; never part of the tree
+    fuel_differs: Any = None
 
 
 @dataclass
@@ -693,6 +695,21 @@ class EvidenceTreeService:
                 "status": "failed" if error else "pending", "error": error or None}
 
     # ------------------------------------------------------------------------------------
+    @staticmethod
+    def _fuel_source(note: dict[str, Any] | None) -> dict[str, Any]:
+        """B-11: where a record's fuel type came from, when it is not the record's own decided value: ``from the line``
+        (the line's single fuel, source line key) or the document's own value that names another fuel than the line's
+        (flag ``fuel_type_differs_from_line``). Nothing for any other record."""
+
+        if note is None:
+            return {}
+        out: dict[str, Any] = {"fuel_type_source": {
+            "source": note["source"], "label": "From the line" if note["source"] == "line" else None,
+            "line_key": note["line_key"], "fuel": note["line_fuel"] if note["source"] == "line" else note["own_value"]}}
+        if note["differs"]:
+            out["fuel_type_flags"] = ["fuel_type_differs_from_line"]
+        return out
+
     def schedule(self, engagement: dict[str, Any], can_see: Callable[[dict], bool], key: str,
                  decisions: dict[str, dict[str, Any]] | None = None,
                  name_of: Callable[[str], str] = lambda login: login,
@@ -717,6 +734,7 @@ class EvidenceTreeService:
                     engagement, can_see, decisions, line_decisions=line_decisions)
         waiting_by_record = {(str(a["document_id"]), str(a["record"])): list(a["fields"])
                              for a in recalculation["awaiting_review"]}
+        fuel_notes = {(str(n["document_id"]), str(n["record"])): n for n in recalculation.get("fuel_type_notes") or []}
         calculated = key in {str(ln["key"]) for ln in recalculation["calculation_lines"]}
         on_line = [(doc, [doc.records[i] for i in sorted(slot.records)])
                    for doc in loaded.docs for slot in doc.slots if slot.target == key
@@ -737,8 +755,10 @@ class EvidenceTreeService:
 
                 rejected = [label_of(f) for f in open_fields if f in record.fields and record.fields[f].status == "rejected"]
                 waiting = [label_of(f) for f in open_fields if label_of(f) not in rejected]
+                fuel_note = self._fuel_source(fuel_notes.get((doc.document_id, record.label)))
                 if item is None:
                     rows.append(self._row_of(doc, record, None, None, None, (start, end), name_of, [], [], line))
+                    rows[-1].update(fuel_note)
                     continue
                 thermal = record.canonical_type_id == THERMAL
                 unit_text = item.unit or record.best("activity_unit")
@@ -748,6 +768,7 @@ class EvidenceTreeService:
                 waiting, rejected = (waiting, rejected) if reviewed else ([], [])
                 held = bool(waiting or rejected)  # the recalculation does not count this record yet
                 rows.append(self._row_of(doc, record, item, shown, unit, (start, end), name_of, waiting, rejected, line))
+                rows[-1].update(fuel_note)
                 covered.append(cl.Covered(start, end, to_number(shown), unit, reviewed and not held,
                                           doc.document_id, tuple(waiting)))
                 who = name_of(item.reviewer) if item.reviewer else None
@@ -764,6 +785,7 @@ class EvidenceTreeService:
                     "waiting_on": waiting, "rejected_fields": rejected,
                     "_record_key": f"{doc.document_id}:{0 if record.record_index is None else record.record_index}",
                     "date_missing": record.date_missing,  # BE-15d: a red dot, not a warning
+                    **fuel_note,
                 })
                 history.extend(self._decision_entries(doc, record, name_of))
         # BE-15c: a record that may be counted twice (a possible duplicate, or overlapping days) says so, with the

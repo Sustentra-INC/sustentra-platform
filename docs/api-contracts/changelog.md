@@ -1,5 +1,21 @@
 # Changelog
 
+## B-11: a single-fuel line sets the fuel type of its records (6 Dec 2026)
+
+No route is new, no migration. **Some totals can move, only upward and only where a record was held back for its fuel type** (list below). A record on a single-fuel line (a stationary, biogenic or mobile line named after one EPA fuel, such as `s1:stationary:natural-gas:fac-a`) whose fuel type nobody has decided, and whose document does not state another fuel, no longer waits on "Fuel type": it takes the line's fuel, shown as "From the line". One rule (`services/line_fuel.py`), read by the recalculation, so the schedule, coverage months, Evidence tree counts and Results all agree.
+
+- **Rule.** Fuel type of a record on a single-fuel line: (1) accepted or edited by a person: kept, counted as it always was; if it names another fuel than the line's, flagged `fuel_type_differs_from_line`; (2) nobody decided, the document states nothing or the line's fuel: the line's fuel, `from the line`; (3) nobody decided and the document states another fuel: kept, still waiting, flagged; (4) rejected or "more evidence": untouched, still waiting. Lines with more than one fuel (a line the reviewer named in their own words) and records on no line: unchanged.
+- **Recalculation** `GET …/recalculation`: new `fuel_type_notes[]` (only when not empty), and `flags: ["fuel_type_differs_from_line"]` on an `awaiting_review` item and on the category line's `flags` where a differing fuel counts. Suggested labels: "Fuel type differs from the line: check which is right" (non-informational), "Fuel type taken from the line".
+- **Schedule** `GET …/calculation-lines/{key}/schedule`: `rows[]` and `values[]` carry `fuel_type_source` `{source: "line" | "document", label, line_key, fuel}` for those records, and `fuel_type_flags: ["fuel_type_differs_from_line"]` when it differs. `waiting_on` no longer lists "Fuel type" for a record the line gives it.
+- **Accept all** (preview and POST): a `fuel_type` value that names another fuel than the single-fuel line its record sits on is left (`skipped[].reason` `flagged`, `warning_codes: ["fuel_type_differs_from_line"]`), even with `include_flagged`. Accepting it one at a time still works.
+- **Before → after** (hand-worked in `tests/services/test_line_fuel.py`, `test_schedule_v2.py`; fictional 212 MMBtu bill, March 2025, Kansas City, Hub 2025: natural gas 53.06 kg CO2/MMBtu, distillate fuel oil No. 2 73.96):
+  1. Bill says natural gas, on the Natural Gas line, fuel type not accepted: waiting on Fuel type, 0 t CO2 → counted, 212 × 53.06 / 1000 = 11.24872 t CO2 (equal to the same bill with its fuel accepted). Schedule row: `accepted` false → true, `decision` `awaiting_other_fields` → `accepted`, `waiting_on` ["Fuel type"] → [], line `calculated` false → true, coverage month March `not_reviewed` (quantity null) → `counted_in_part`.
+  2. Bill states no fuel, a reviewer filed it on the Natural Gas line: waiting (fuel absent), 0 → 100 × 53.06 / 1000 = 5.306 t CO2 for a 100 MMBtu bill.
+  3. Fuel accepted by a person as diesel, bill on the Natural Gas line: 212 × 73.96 / 1000 = 15.67952 t CO2 before and after (not overwritten); new flag only.
+  4. Document states diesel, nobody accepted it, on the Natural Gas line: waiting, 0 t before and after; new flag `fuel_type_differs_from_line` on the item.
+  5. Fuel type rejected; a line named in the reviewer's own words; a bill on no line: unchanged (waiting).
+  Counts that follow: `documents_reviewed` rises by each document whose last open field was the fuel type; the Evidence tree's per-record waiting counts fall by the same records.
+
 ## B-4: server sentences name Supporting documents, not "Evidence" or "Extraction Review" (6 Dec 2026)
 
 Stacked on B-3. Wording only: no route, field, code, status or number changes. The frontend maps halts and findings by code, never by sentence. Debo: nothing to wire; the UI shows these sentences as written. One sentence of the frontend's own still names "Extraction Review" (`RecalculationInputs.tsx:172-173`, "Review it in Extraction Review to include it."): change it to "Open it from Supporting documents to review it." The Excel sheet named "Evidence" and "Setup" in the hints are unchanged.

@@ -41,7 +41,9 @@ from backend.app.core.auth import CurrentUser
 from backend.app.core.db import get_db_session
 from backend.app.repositories.s1_postgres import EvidenceOwnedElsewhere, is_lock_timeout
 from backend.app.services import calculation_lines as cl
-from backend.app.services import category_lock, engagement_service, partly_read
+from backend.app.services import category_lock, engagement_service, line_fuel, partly_read
+from backend.app.services.engagement_recalculation_service import parse_inputs
+from backend.app.services.reviewed_evidence import MOBILE, STATIONARY
 from backend.app.services.review_bulk_service import Plan, plan_accept_all
 from backend.app.services.review_decision_service import AuditContext, CountChanged
 
@@ -134,7 +136,37 @@ async def _checked_document(db: AsyncSession, engagement: dict[str, Any], user: 
     if evidence_id:
         require_evidence(evidence_id, user)
     results = visible(documents_api.current_pipeline_service().list_extraction_results_by_document(document_id), user)
+    state.fuel_differs = _fuel_differs(loaded, state, engagement, service.reference)
     return state, results, _partly_read(state.document, decisions.get(document_id))
+
+
+def _fuel_differs(loaded: Any, state: Any, engagement: dict[str, Any], ref: Any) -> Any:
+    """B-11: a test for a fuel type value of this document that names another fuel than the single-fuel line its
+    record sits on (None when no record of it sits on one). The same rule as the recalculation's (``line_fuel``)."""
+
+    kind = {STATIONARY: "stationary", MOBILE: "mobile"}.get(str(state.canonical_type_id))
+    if kind is None:
+        return None
+    fuel_choices = parse_inputs(engagement.get("settings")).fuel_choices
+    lines = {ln.key: ln for ln in loaded.lines}
+    on_line: dict[Any, tuple[str, Any]] = {}  # record_index -> (the line's fuel, the record's quantity unit)
+    for slot in state.slots:
+        line = lines.get(slot.target)
+        fuel = line_fuel.single_fuel(line, ref, kind) if line is not None and line.family == kind else None
+        if fuel is None:
+            continue
+        for position in slot.records:
+            record = state.records[position]
+            on_line[record.record_index] = (fuel, record.unit_of("activity_quantity") or record.best("activity_unit"))
+    if not on_line:
+        return None
+
+    def differs(item: dict[str, Any]) -> bool:
+        found = on_line.get(item.get("record_index"))
+        return (item.get("field_name") == line_fuel.FIELD and found is not None
+                and line_fuel.differs_from_line(item, kind, found[1], found[0], ref, fuel_choices))
+
+    return differs
 
 
 def _plan(state: Any, results: list[dict[str, Any]], decisions: list[dict[str, Any]], user: CurrentUser,
@@ -145,7 +177,7 @@ def _plan(state: Any, results: list[dict[str, Any]], decisions: list[dict[str, A
     return plan_accept_all(
         results, visible(decisions, user), include_flagged=include_flagged, field_keys=field_keys,
         document_id=state.document_id, evidence_id=str(state.document.get("evidence_id") or "") or None,
-        locked=locked, partly_read=partly_read_now)
+        locked=locked, partly_read=partly_read_now, fuel_differs=getattr(state, "fuel_differs", None))
 
 
 def _partly_read(document: dict[str, Any], decision: dict[str, Any] | None) -> bool:

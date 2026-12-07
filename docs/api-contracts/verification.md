@@ -30,7 +30,8 @@ The engagement's emissions recalculated from the **reviewed** evidence. This is 
 | `tolerance_pct` | number | 5.0 |
 | `comparisons` | array | reported vs recalculated, below |
 | `needs_input` | array | engagement inputs still missing (grid region, fuel, refrigerant GWP, steam heat content, vehicle groups ...), and each unresolved possible duplicate (`kind: "possible_double_count"`, `key` and `finding_id` the finding's id, `category`, `message`): its category is never shown as complete |
-| `awaiting_review` | array | values that must be reviewed before they count |
+| `awaiting_review` | array | values that must be reviewed before they count. B-11: a record on a single-fuel line no longer lists `fuel_type` (the line gives it); an item whose document states another fuel than its line's carries `flags: ["fuel_type_differs_from_line"]` |
+| `fuel_type_notes` | array | B-11, present only when not empty: the records whose fuel type is not their own decided value: `{document_id, record, source: "line" or "document", line_key, line_fuel, differs, decided, own_value}`. `source: "line"`: the line's single fuel was used (`own_value` null). `source: "document"`, `differs: true`: the record's own value names another fuel than the line's and is kept (`decided` says whether a person accepted it) |
 | `excluded` | array | records left out, with a `reason` |
 | `not_recalculated` | string[] | sources the tool does not recalculate |
 | `documents_considered`, `documents_reviewed` | int | documents counted in the totals (on a calculation line), and of those the fully reviewed. Not "documents read": the export's Summary counts every uploaded document separately |
