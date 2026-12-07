@@ -593,7 +593,6 @@ class EngagementRecalculationService:
         # R-4: the reference with Scope 2's tables read from the scope's chosen source (None: the default's own)
         self._scope2_view: EmissionFactorReference | None = None
         self._scope2_source_id = DEFAULT_SOURCE_ID
-        self._scope2_blocked_lines: set[str] = set()  # lines the Scope 2 source has no factor for
 
     @property
     def reference(self) -> EmissionFactorReference:
@@ -776,7 +775,6 @@ class EngagementRecalculationService:
         self._scope2_source_id = str(ef_choice["s2"]["source_id"])
         self._scope2_view = None if self._scope2_source_id == DEFAULT_SOURCE_ID else scope2_source.view(
             self._base_reference(), self._scope2_source_id)
-        self._scope2_blocked_lines = set()
         period = (_date(engagement.get("reporting_period_start")), _date(engagement.get("reporting_period_end")))
         decisions = decisions or {}
         self._suggested_facilities = {}

@@ -22,7 +22,7 @@ from typing import Any
 
 import pytest
 
-from backend.app.services import ef_source
+from backend.app.services import ef_source, scope2_source
 from backend.app.services.engagement_recalculation_service import EngagementRecalculationService
 from backend.tests.services.calc_trace.recalc_scenarios import GROUP_ROAD, REGIONS, mixed_store
 from backend.tests.services.test_calculation_lines import KC, STL
@@ -258,3 +258,23 @@ def test_scope_2_sources_used_follow_the_choice() -> None:
     assert [s["id"] for s in used["scopes"]["scope2_market"]] == [HUB24]
     assert [s["id"] for s in used["scopes"]["scope1"]] == [HUB25]
     assert [s["id"] for s in used["categories"]["purchased_electricity_location_based"]] == [HUB24]
+
+
+def test_a_blocked_category_raises_no_second_consolidated_share_item() -> None:
+    response = run(mixed_store(), CFR, consolidated_shares={"fac-kc01": 60.0}, **MIXED)
+    kinds = {n["key"] for n in response["needs_input"] if n["kind"] == "consolidated_share"}
+    assert "consolidated_share:electricity" not in kinds
+    assert any(n["kind"] == "scope2_ef_source" for n in response["needs_input"])
+
+
+def test_steam_fuel_and_efficiency_cites_the_scope_2_sources_table_1() -> None:
+    from backend.app.reference.emission_factor_loader import emission_factor_source
+    from backend.app.services.calc_trace import _thermal_ef
+
+    for source, edition in ((HUB24, "2024"), (HUB25, "2025")):
+        reference = emission_factor_source(source)
+        view = scope2_source.view(emission_factor_source(HUB25), source)
+        found = _thermal_ef.fuel_factors(view)
+        assert all(f"Hub {edition}" in str(cite.citation) for _, cite in found.values())
+        assert found["CO2"][0] == 53.06 == float(reference.stationary_fuel("Natural Gas")["per_energy"][
+            "co2_kg_per_mmbtu"])
