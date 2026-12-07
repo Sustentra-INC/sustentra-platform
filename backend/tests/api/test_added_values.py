@@ -127,7 +127,7 @@ def client(act_as: Any) -> TestClient:
 
 def add(client: TestClient, **over: Any) -> Any:
     body = {"field_name": "activity_quantity", "record_index": None, "value": "9011.3", "unit": "MMBtu",
-            "location": PAGE, **over}
+            "location": PAGE, "note": "Bill page 1 shows this figure", **over}  # a correction needs a reason (reason_required)
     return client.post(URL, json=body)
 
 
@@ -309,7 +309,7 @@ def test_body_refusals(env: Env, client: TestClient) -> None:
     refused(422, "value_invalid", value="1" * 201)
     refused(422, None, value=True)  # a boolean is not a value
     refused(422, None, value=None)
-    refused(422, None, note="x" * 501)
+    refused(422, None, note="x" * 1001)
     refused(422, None, unit="u" * 41)
     refused(422, "value_invalid", field_name="service_period_start", value="sometime in January")
     assert add(client, field_name="service_period_start", value="2025-01-02", unit=None, location=None).status_code == 201
@@ -892,3 +892,51 @@ def test_a_highlight_goes_on_both_readings_when_both_were_reviewed_to_the_same_v
     assert saved.status_code == 201 and len(saved.json()["decisions"]) == 2
     assert {d["candidate_id"] for d in saved.json()["decisions"]} == {first["candidate_id"], second["candidate_id"]}
     assert _co2(env) == pytest.approx(460 * KG_PER_MMBTU / 1000, rel=1e-12)
+
+
+# --- a correction needs a reason (E8) -------------------------------------------------------------------------------
+def test_a_highlight_that_replaces_a_value_needs_a_reason_and_one_that_adds_a_value_does_not(env: Env,
+                                                                                              client: TestClient) -> None:
+    # the reading missed the quantity: an addition, the note stays optional (and is kept trimmed when given)
+    assert add(client, note=None, location=None).status_code == 201
+    # a reviewer's own value stands on it now: a second highlight replaces it and says why
+    for blank in (None, "", "   "):
+        refused = add(client, value="120", note=blank, location=None)
+        assert (refused.status_code, refused.json()) == (422, {"detail": "reason_required"}), blank
+    assert add(client, value="120", note="  the bill says 120  ", location=None).json()["reviewer_note"] == "the bill says 120"
+    assert add(client, value="121", note="x" * 1000, location=None).status_code == 201  # 1000 is the longest
+    assert add(client, value="122", note="x" * 1001, location=None).status_code == 422
+    # a value the read HAD: replacing it needs a reason (fuel_type was read as natural_gas)
+    refused = add(client, field_name="fuel_type", value="propane", unit=None, note=None, location=None)
+    assert (refused.status_code, refused.json()) == (422, {"detail": "reason_required"})
+    ok = add(client, field_name="fuel_type", value="propane", unit=None, note="the bill is propane", location=None)
+    assert ok.status_code == 201 and ok.json()["reviewer_note"] == "the bill is propane"
+    saved = [d for d in env.saved() if d.get("reviewer_entered")]
+    assert [d["reviewed_value"] for d in saved].count("propane") == 1  # the refused ones wrote nothing
+
+
+def test_a_new_record_and_a_field_a_record_lacks_need_no_reason_but_correcting_them_later_does(env: Env,
+                                                                                               client: TestClient) -> None:
+    _statement(env)
+    items = [i for i in env.items if not (i["record_index"] == 2 and i["field_name"] == "activity_quantity")]  # type: ignore[attr-defined]
+    env.store.results[DOCUMENT] = [extraction_result(items, str(ORG_A))]
+    fill = add(client, record_index=2, value="120", note=None, location=None)  # a field the read's record lacks
+    assert fill.status_code == 201
+    record = _one_post_record(client, MISSED, note=None)  # a record the read missed
+    assert len(record["decisions"]) == 6
+    again = add(client, record_index=2, value="125", note=None, location=None)  # now a correction of a value
+    assert (again.status_code, again.json()) == (422, {"detail": "reason_required"})
+    again = add(client, record=record["added_record"], record_index=None, value="85", note=None, location=None)
+    assert again.json() == {"detail": "reason_required"}
+    assert add(client, record=record["added_record"], record_index=None, value="85", note="rechecked",
+               location=None).status_code == 201
+
+
+def test_a_highlight_on_two_reviewed_readings_needs_a_reason(env: Env, client: TestClient) -> None:
+    items = gas_bill_items(None, plant="Kansas City Plant")
+    first = {**items[1], "normalized_value": 400, "unit": "MMBtu", "validation_flags": ["ai_conflict"]}
+    second = {**first, "candidate_id": first["candidate_id"] + "::ai2", "normalized_value": 450}
+    env.store.results[DOCUMENT] = [extraction_result([items[0], first, second, *items[2:]], str(ORG_A))]
+    refused = add(client, note=None, location=None)  # both readings have values: a replacement
+    assert (refused.status_code, refused.json()) == (422, {"detail": "reason_required"})
+    assert add(client, note="the bill says 460", location=None).status_code == 201

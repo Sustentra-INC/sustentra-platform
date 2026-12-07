@@ -83,7 +83,7 @@ def add_document(store: FakeStore, engagement_id: str, quantity: Any = None) -> 
 
 def add(token: str = "a_member", **over: Any) -> Any:
     body = {"field_name": "activity_quantity", "record_index": None, "value": "9011.3", "unit": "MMBtu",
-            "location": PAGE, **over}
+            "location": PAGE, "note": "Bill page 1 shows this figure", **over}
     return call("POST", URL, token, body)
 
 
@@ -145,7 +145,8 @@ def test_a_later_add_on_the_same_candidate_is_a_later_decision_not_a_second_valu
 def test_two_adds_at_once_are_two_decisions_on_one_candidate(store: FakeStore) -> None:
     engagement_id = make_engagement()
     add_document(store, engagement_id)
-    body = {"field_name": "activity_quantity", "record_index": None, "value": "5", "unit": "MMBtu", "location": None}
+    body = {"field_name": "activity_quantity", "record_index": None, "value": "5", "unit": "MMBtu", "location": None,
+            "note": "Bill page 1 shows this figure"}
 
     async def both() -> list[Any]:
         return await asyncio.gather(_call("POST", URL, "a_member", body), _call("POST", URL, "a_admin", body))
@@ -344,7 +345,7 @@ def test_two_simultaneous_deletes_take_a_highlight_back_once(store: FakeStore) -
 
     for round_ in range(3):  # a highlight of two decisions, then a single one, taken back by two requests at once
         body = {"field_name": "activity_quantity", "record_index": None, "value": str(470 + round_), "unit": "MMBtu",
-                "location": None}
+                "location": None, "note": "the bill says so"}
         added = call("POST", URL, "a_member", body)
         assert added.status_code == 201, added.text
         ids = [d["review_decision_id"] for d in added.json()["decisions"]]
@@ -363,7 +364,7 @@ def test_two_simultaneous_deletes_take_a_highlight_back_once(store: FakeStore) -
         assert len(removals) == len(ids)  # one removal event per decision, none twice
     # a single-decision highlight (no twin): the same, with one retraction
     only = {"field_name": "service_period_start", "record_index": None, "value": "2025-01-02", "unit": None,
-            "location": None}
+            "location": None, "note": "the bill says so"}
     single = call("POST", URL, "a_member", only).json()["review_decision_id"]
     before_rows = len(rows())
 
@@ -374,3 +375,17 @@ def test_two_simultaneous_deletes_take_a_highlight_back_once(store: FakeStore) -
     answers = asyncio.run(pair())
     assert sorted(a.status_code for a in answers) == [200, 409]
     assert len([r for r in rows()[before_rows:] if r["decision"] == "retracted"]) == 1
+
+
+def test_a_correction_needs_a_reason_and_an_addition_does_not(store: FakeStore) -> None:
+    engagement_id = make_engagement()
+    add_document(store, engagement_id)  # the read missed the quantity; the fuel was read
+    assert add(note=None, location=None).status_code == 201  # an addition: the note is optional
+    for blank in (None, "  "):
+        refused = add(value="95", note=blank, location=None)  # now it replaces a reviewer's value
+        assert (refused.status_code, refused.json()) == (422, {"detail": "reason_required"})
+    refused = add(field_name="fuel_type", value="propane", unit=None, note=None, location=None)  # replaces what was read
+    assert (refused.status_code, refused.json()) == (422, {"detail": "reason_required"})
+    ok = add(field_name="fuel_type", value="propane", unit=None, note=" the bill is propane ", location=None)
+    assert ok.status_code == 201 and ok.json()["reviewer_note"] == "the bill is propane"
+    assert len(rows()) == 2 and len(audit(engagement_id)) == 2  # the refused ones wrote nothing

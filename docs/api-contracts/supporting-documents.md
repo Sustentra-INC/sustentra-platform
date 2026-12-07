@@ -392,7 +392,7 @@ The highlighter. A reviewer selects a figure on the real document (a box on a pa
   "value": "9011.3",
   "unit": "therm",
   "location": { "kind": "page", "page": 1, "region": { "x": 0.12, "y": 0.41, "width": 0.18, "height": 0.02 } },
-  "note": "optional, at most 500 characters"
+  "note": "the reason (1 to 1000 characters); required when the highlight replaces a value"
 }
 ```
 
@@ -403,7 +403,7 @@ The highlighter. A reviewer selects a figure on the real document (a box on a pa
 | `value` | string or number, not blank (`422 value_required`). A numeric field takes a finite number (`"9,011.3"` is read as 9011.3 and stored as the number; `"1_000"` is refused, and an integer field takes whole numbers only); a date field the whole text as an ISO date (`2025-01-31`: trailing words are refused). Else `422 value_invalid`. At most 200 characters, no control characters. Never rounded |
 | `unit` | optional, at most 40. Send it for a field that was "not found" (the read had no unit); omitted, the read's unit stays |
 | `location` | one of the three kinds below, or `null` for a value typed with no place (the "+ Add a value" button). Checked against the stored file |
-| `note` | optional, at most 500 characters |
+| `note` | the reason, 1 to 1000 characters after trimming. **Required (`422 reason_required`) when the highlight replaces a value the field already has**: the reading has a value for it, or a reviewer's accepted or edited value already stands on it (a second highlight too; for two readings of a conflict, if either has one). Optional for a value the reading missed (a field with no value, a field a read record lacks, a new record) |
 
 `location`:
 
@@ -431,7 +431,7 @@ A `kind` that does not suit the file (a cell on a PDF, a page on a workbook) is 
 
 `reviewed_location` is in source-reference form: `{kind: "page", page_number, bounding_box: {x, y, width, height}}`, `{kind: "cell", sheet_name, cell_or_range}` (`sheet_name` null for a CSV; the cell is written `B12`, upper case, no `$`) or `{kind: "line", line}`. The page box is the same shape and scale as a read value's `source_reference.bounding_box`, so `BackendPageView` draws it with the code it already has. The read's own `source_reference` on the candidate is **not** changed: draw `reviewed_location` for a value the reviewer placed.
 - `reviewer_entered: true` marks a decision made through this route (the only ones DELETE can take back). `added_by_reviewer` is `false` in phase 1 (it will be `true` for phase 2 values the read never had).
-- Errors (`{"detail": "<code>"}` unless a sentence is shown): `403 Forbidden`; `404 Document not found.` (also another org's); `409 Engagement is archived.` (sentence, as the review `PUT`); `409 document_processing` (being read); `409 document_set_aside`; `409 reference_document` (a Block 1 reference document); `409 category_locked` (the document is placed in a locked emission category; DELETE refuses too, because a removal moves a number); `409 document_not_read` (no read yet); `409 candidate_unusable`; `409 busy_try_again` (retry once); `404 record_not_found`; `404 page_not_found`; `422 field_not_on_type`, `value_required`, `value_invalid`, `location_invalid`, `file_unreadable`, or the cell codes above, or a validation array (unknown key, wrong type).
+- Errors (`{"detail": "<code>"}` unless a sentence is shown): `403 Forbidden`; `404 Document not found.` (also another org's); `409 Engagement is archived.` (sentence, as the review `PUT`); `409 document_processing` (being read); `409 document_set_aside`; `409 reference_document` (a Block 1 reference document); `409 category_locked` (the document is placed in a locked emission category; DELETE refuses too, because a removal moves a number); `409 document_not_read` (no read yet); `409 candidate_unusable`; `409 busy_try_again` (retry once); `404 record_not_found`; `404 page_not_found`; `422 field_not_on_type`, `value_required`, `reason_required`, `value_invalid`, `location_invalid`, `file_unreadable`, or the cell codes above, or a validation array (unknown key, wrong type).
 - Side effects: audit `review_value_added` (target: the engagement; ids, `field_name`, `record_index` when set, `has_location`, `page` when a page, `phase: 1`; **never the value, its unit, a cell or its text**), shown in the activity log as "{actor} added {field} on {file} (page {n})". The same transaction as the decision.
 - **Numbers:** the value enters the recalculation once saved, like any `edited` decision. Nothing else moves: a second POST on the same value changes the totals by the difference only. No total changes anywhere unless a reviewer calls this route.
 - Idempotency: each call adds a decision (newest wins). Disable the button while sending. Never retry automatically except `busy_try_again`.

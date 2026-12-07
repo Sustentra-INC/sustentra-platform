@@ -66,6 +66,7 @@ from backend.app.services.review_bulk_service import candidate_of, is_acceptable
 from backend.app.services.review_decision_service import AuditContext
 from backend.app.services.reviewed_evidence import (
     added_candidates,
+    ADDED_BY_REVIEWER,
     added_record_numbers,
     items_with_added,
     record_key_of,
@@ -78,7 +79,7 @@ from backend.app.services.reviewed_evidence import (
 
 router = APIRouter(prefix="/v1", tags=["reviews"])
 
-MAX_NOTE = 500
+MAX_NOTE = 1000
 MAX_VALUE_CHARS = 200
 MAX_UNIT_CHARS = 40
 MAX_SHEET_CHARS = 255
@@ -404,6 +405,24 @@ def _candidate_item(items: list[dict[str, Any]], decisions: list[dict[str, Any]]
     return same[:1]
 
 
+def _blank(value: Any) -> bool:
+    return value is None or (isinstance(value, str) and not value.strip())
+
+
+def _replaces_a_value(target: "Target", standing: dict[str, dict[str, Any] | None]) -> bool:
+    """Whether saving here corrects a value the field already has (so a reason is required): the reading has a value for
+    it, or a reviewer's accepted or edited value already stands on it (a second highlight on it too). A value the reading
+    missed (no candidate, or a candidate with no value and no reviewed value) is an addition and the note stays optional."""
+
+    for candidate in [c for c in (target.item, target.candidate, *target.twins) if c is not None]:
+        if not _blank(candidate.get("normalized_value")) and ADDED_BY_REVIEWER not in (candidate.get("validation_flags") or []):
+            return True
+        decided = standing.get(str(candidate.get("candidate_id")))
+        if decided is not None and decided.get("decision") in ("accepted", "edited"):
+            return True
+    return False
+
+
 def _source_of(document_id: str, place: dict[str, Any] | None) -> dict[str, Any]:
     shown = place or {}
     return {
@@ -514,6 +533,8 @@ def add_value(
     canonical = latest.get("canonical_type_id")
     added = added_candidates(decisions)
     numbers = added_record_numbers(items_with_added(items, decisions))
+    merged = items_with_added(items, decisions)  # the decision that stands on each candidate, judged in its record
+    standing = {str(i.get("candidate_id")): r.decision for i, r in zip(merged, resolve_decisions(merged, decisions))}
     fresh = f"added-{uuid4().hex[:12]}" if payload.record_index == "new" else None
     fresh_number = top_record_index(items) + len(numbers) + 1
 
@@ -543,6 +564,8 @@ def add_value(
         value = _checked_value(spec.value, _value_type(canonical, spec.field_name))
         unit = spec.unit.strip() if spec.unit else None
         note = spec.note.strip() if spec.note else None
+        if not note and _replaces_a_value(target, standing):
+            raise HTTPException(status_code=422, detail="reason_required")  # a correction says why
         place = None
         if spec.location is not None:
             _doc, path = stored_file(document_id, user)
