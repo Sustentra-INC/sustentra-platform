@@ -25,7 +25,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from backend.app.adapters.llm.base import LlmClient, LlmNotConfigured, LlmRequestRejected, StructuredReply, TokenUsage
+from backend.app.adapters.llm.base import LlmClient, LlmNotConfigured, LlmRequestRejected, StructuredReply
 from backend.app.adapters.llm.factory import get_llm
 from backend.app.api.engagements import _visible
 from backend.app.api.s1_access import s1_reader
@@ -144,15 +144,23 @@ async def ask_sustentra(
     if limited is not None:
         await db.commit()
         return limited
-    _in_flight.add(str(user.id))
+    key = str(user.id)
+    _in_flight.add(key)
+    calls: list[asyncio.Task[Any]] = []
     try:
-        return await _answer(engagement, body, request, user, db, sessions)
+        return await _answer(engagement, body, request, user, db, sessions, calls)
     finally:
-        _in_flight.discard(str(user.id))
+        # the slot is freed when the last model call ends, even one still running after a timeout answered
+        live = [t for t in calls if not t.done()]
+        if live:
+            waiter = asyncio.ensure_future(asyncio.wait(live))
+            waiter.add_done_callback(lambda _w: _in_flight.discard(key))
+        else:
+            _in_flight.discard(key)
 
 
 async def _answer(engagement: dict[str, Any], body: AskBody, request: Request, user: CurrentUser, db: AsyncSession,
-                  sessions: async_sessionmaker[AsyncSession]) -> Any:
+                  sessions: async_sessionmaker[AsyncSession], calls: list[asyncio.Task[Any]]) -> Any:
     settings = get_settings()
     org_id = engagement["org_id"]
     meta: dict[str, Any] = {"question_chars": len(body.question), "history_turns": len(body.history)}
@@ -173,25 +181,38 @@ async def _answer(engagement: dict[str, Any], body: AskBody, request: Request, u
         if ai_usage.cap_reached(spent_now, settings.ai_monthly_cap_usd):
             raise ask.LimitReached
 
+    deadline = time.monotonic() + ask.MAX_SECONDS
+
+    async def call_and_record(system: str, content: str) -> StructuredReply[ask.Step]:
+        """One model call and its ledger row, as one task that is shielded from the question's timeout: a call that
+        has started is always recorded, even after the 504 went back."""
+
+        reply = await asyncio.to_thread(client.structured, system=system, content=content,
+                                        output_type=ask.Step, max_tokens=ask.MAX_STEP_TOKENS)
+        totals["input"] += reply.usage.prompt_tokens
+        totals["output"] += reply.usage.output_tokens
+        async with sessions() as session, session.begin():  # whatever its outcome
+            await set_tenant(session, org_id)
+            await ai_usage.record(session, org_id=org_id, engagement_id=engagement["id"], feature=ask.FEATURE,
+                                  provider=client.provider, reply=reply, user_id=user.id)
+        return reply
+
     async def ask_model(system: str, content: str) -> ask.Step:
+        if deadline - time.monotonic() < ask.CALL_SECONDS:  # not enough time left for the call's own timeout
+            raise TimeoutError
+        totals["calls"] += 1
+        task = asyncio.ensure_future(call_and_record(system, content))
+        task.add_done_callback(lambda t: t.cancelled() or t.exception())  # never an unretrieved exception
+        calls.append(task)
         reply: StructuredReply[ask.Step] | None = None
         try:
-            reply = await asyncio.to_thread(client.structured, system=system, content=content, output_type=ask.Step,
-                                            max_tokens=ask.MAX_STEP_TOKENS)
+            reply = await asyncio.shield(task)
         except LlmRequestRejected as exc:
             logger.warning("ask_sustentra: model request rejected (%s) status=%s", type(exc).__name__, exc.status_code)
             raise ask.ModelFailed("misconfigured") from exc
         except Exception as exc:  # noqa: BLE001 - network, timeout, rate limit; never the prompt or the reply
             logger.warning("ask_sustentra: model call failed (%s)", type(exc).__name__)
             raise ask.ModelFailed("unavailable") from exc
-        usage: TokenUsage = reply.usage
-        totals["input"] += usage.prompt_tokens
-        totals["output"] += usage.output_tokens
-        totals["calls"] += 1
-        async with sessions() as session, session.begin():  # every call that came back is recorded, whatever its outcome
-            await set_tenant(session, org_id)
-            await ai_usage.record(session, org_id=org_id, engagement_id=engagement["id"], feature=ask.FEATURE,
-                                  provider=client.provider, reply=reply, user_id=user.id)
         if reply.outcome in ("invalid", "incomplete"):  # asked again by the loop
             logger.warning("ask_sustentra: model reply unusable outcome=%s", reply.outcome)
             raise ask.BadReply(reply.outcome)

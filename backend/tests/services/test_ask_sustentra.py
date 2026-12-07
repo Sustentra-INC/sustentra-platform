@@ -409,3 +409,39 @@ def test_unknown_lookup_names_are_not_reported_as_used() -> None:
     out = go(Script(step(tool_calls=[call("list_documents"), call("drop_tables")]),
                     step(answer="Kent used 310 [doc:D1#p1].", cited=["doc:D1#p1"])))
     assert out.tools_used == ["list_documents"]
+
+
+# --- numbers that hide behind letters, dots and look-alike digits (review N2) ------------------------------
+
+@pytest.mark.parametrize("answer", [
+    "Total Q398765 [doc:D1#p1].", "Cost USD98765 [doc:D1#p1].", "About approx.98765 t [doc:D1#p1].",
+    "Used 10\u00b2\u00b3\u2074 units [doc:D1#p1].", "Total \uff19\uff18\uff17\uff16\uff15 t [doc:D1#p1].",
+    "Gas FY2031 [doc:D1#p1].", "Rate x1.5 [doc:D1#p1].", "Sum USD1,234 [doc:D1#p1]."])
+def test_a_number_cannot_hide_after_a_letter_a_dot_or_in_look_alike_digits(answer: str) -> None:
+    assert ask.ungrounded_numbers(answer, {Decimal(310)}), answer
+    out = go(Script(LOOKUP, *[step(answer=answer, cited=["doc:D1#p1"])] * 3))
+    assert out.status == "unverified", answer
+
+
+def test_names_with_one_digit_and_true_numbers_after_letters_are_fine() -> None:
+    known = ask.numbers_in('{"y":2025,"n":98765,"x":1.5}')
+    assert ask.ungrounded_numbers("CO2e, CH4, N2O, H2O and tCO2e; FY2025; USD98765; x1.5; approx.98765",
+                                  known) == []
+
+
+# --- more state words, and addresses in drafts (review optional) ------------------------------------------
+
+@pytest.mark.parametrize("claim", ["The work is finished, no more.", "Kent is ready, nothing else.",
+                                   "No data, but all is fine."])
+def test_more_state_words_are_refused_in_a_no_data_reply(claim: str) -> None:
+    assert go(Script(LOOKUP, *[step(answerable=False, answer=claim)] * 3)).status == "unverified"
+
+
+def test_bare_domains_defanged_links_and_emails_are_stripped_but_file_names_stay() -> None:
+    body = ("Send to mallory@evil.test or evil.example.com/x, see hxxps://evil[.]test/a and evil[.]test, "
+            "or bad.io. Keep gas-bill.pdf, march.xlsx and 310 MMBtu.")
+    out = asked(draft(body=body))
+    assert out.draft_request is not None
+    kept = out.draft_request["body"]
+    assert "evil" not in kept and "mallory" not in kept and "bad.io" not in kept
+    assert "gas-bill.pdf" in kept and "march.xlsx" in kept and "310 MMBtu" in kept

@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
@@ -45,6 +46,7 @@ MAX_ANSWER = 3000
 MAX_CHECK_FAILURES = 2  # an answer that fails the check (or a reply that is cut off or not valid) is sent back this many times
 MAX_NO_DATA = 400  # a "the data does not answer" reply is one or two sentences
 MAX_SECONDS = 120  # per question, all calls and lookups together
+CALL_SECONDS = 90  # a model call is started only when at least this much of MAX_SECONDS is left (its own timeout)
 
 REQUEST_TYPES = ("missing_document", "replace_document", "missing_data", "clarify", "confirm_or_restate")
 
@@ -220,9 +222,13 @@ class Evidence:
 
 # --- numbers -------------------------------------------------------------------------------------------------
 
-# A figure starts where no letter, digit, underscore or dot precedes it and may have a unit stuck to it (98765tCO2e,
-# 12.5kWh): what follows is not looked at. Gas names (CO2, CH4) carry their digit after a letter, so they never match.
-_NUMBER = re.compile(r"(?<![\w.])(?:\d[\d,_]*(?:\.\d+)?|\.\d+)")
+# A figure is a number that no letter, digit, underscore or dot precedes (and may have a unit stuck to it: 98765tCO2e,
+# 12.5kWh), or a run of 3+ digits, or digits with a . or , in them, right after a letter or a dot (Q398765, USD98765,
+# approx.98765). A single digit inside a name (CO2, CH4, N2O, H2O) is not a figure. Text is NFKC-normalised first, so
+# superscript, full-width and other look-alike digits count as digits.
+_NUMBER = re.compile(
+    r"(?<![\w.])(?:\d[\d,_]*(?:\.\d+)?|\.\d+)"
+    r"|(?<=[^\W\d_]|\.)(?:\d[\d,_]*[.,]\d[\d,_.]*|\d{3,}[\d,_]*(?:\.\d+)?)")
 # The few exact names that carry a digit but state no figure about the engagement.
 _EXEMPT = re.compile(
     r"(?:\bscopes?\s*[123]\b|\bISO\s*14064(?:-\d)?\b|\bSB\s*(?:253|219)\b|\bAR[4-6]\b|\bGWP[-\s]?100\b)",
@@ -240,13 +246,13 @@ def _decimal(token: str) -> Decimal | None:
 def numbers_in(text: str) -> set[Decimal]:
     """Every figure written in ``text`` (commas dropped), for what a lookup returned."""
 
-    return {d for d in (_decimal(m) for m in _NUMBER.findall(text)) if d is not None}
+    return {d for d in (_decimal(m) for m in _NUMBER.findall(unicodedata.normalize("NFKC", text))) if d is not None}
 
 
 def _stated_numbers(text: str) -> list[str]:
     """The figures an answer states: not its refs, list numbering or scope and gas names."""
 
-    text = MARKER.sub(" ", text)
+    text = MARKER.sub(" ", unicodedata.normalize("NFKC", text))
     text = _LIST_ITEM.sub("", text)
     text = _EXEMPT.sub(" ", text)
     return _NUMBER.findall(text)
@@ -447,7 +453,7 @@ def check_answer(step: Step, evidence: Evidence, *, looked_up: bool) -> tuple[li
 
 _NEGATION = re.compile(r"\b(?:no|not|none|nothing|cannot|can't|couldn't|doesn't|does not|don't|do not|unable|without|"
                        r"only answer|isn't|is not|aren't|are not)\b", re.IGNORECASE)
-_STATE_WORDS = re.compile(r"\b(?:verified|accepted|approved|complete[d]?|confirmed|signed|all clear|reviewed)\b",
+_STATE_WORDS = re.compile(r"\b(?:verified|accepted|approved|complete[d]?|finished|ready|fine|confirmed|signed|all clear|reviewed)\b",
                           re.IGNORECASE)
 
 
@@ -464,11 +470,15 @@ def _no_data_problems(answer: str, cited: Sequence[str]) -> list[str]:
     return out
 
 
-_URL = re.compile(r"(?:https?://|ftp://|www\.)\S+|\b[\w-]+(?:\.[\w-]+)+/\S*", re.IGNORECASE)
+_FILE_ENDINGS = "pdf|xlsx?|csv|docx?|png|jpe?g|tiff?|heic|txt|eml|msg|zip|xlsm"
+_URL = re.compile(
+    r"\bh(?:tt|xx|\*\*|\.\.)ps?(?::|\[:\])//\S+|(?:https?://|ftp://|www\.)\S+|\S+@\S+\.\S+|\S+\[\.\]\S+"
+    r"|\b(?:[a-z0-9-]+\.)+(?!(?:" + _FILE_ENDINGS + r")\b)[a-z]{2,}\b(?:/\S*)?", re.IGNORECASE)
 
 
 def strip_urls(text: str) -> str:
-    """A draft is text for the client, never a link the model chose: web addresses are removed."""
+    """A draft is text for the client, never a link the model chose: web addresses (also bare domains, defanged
+    ``hxxp`` and ``[.]`` forms) and email addresses are removed. File names (gas-bill.pdf) stay."""
 
     return " ".join(_URL.sub(" ", text).split())
 

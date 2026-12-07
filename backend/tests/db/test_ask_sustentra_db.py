@@ -29,7 +29,7 @@ from backend.app.core.config import Settings
 from backend.app.core.security_primitives import hash_token
 from backend.app.services import ask_sustentra as ask
 from backend.app.services.engagement_recalculation_service import EngagementRecalculationService
-from backend.tests.db.test_engagements import ADMIN_URL, ORG_A, ORG_B, ORIGIN, _admin, call, pytestmark  # noqa: F401
+from backend.tests.db.test_engagements import ADMIN_URL, _call, ORG_A, ORG_B, ORIGIN, _admin, call, pytestmark  # noqa: F401
 from backend.tests.db.test_evidence_actions import BASE, add_gas, path, seeded, store  # noqa: F401
 from backend.tests.services.test_calculation_lines import _gas
 from backend.tests.services.test_engagement_recalculation_service import FakeStore
@@ -518,14 +518,38 @@ def test_one_question_in_flight_per_person_and_a_rate_per_minute(wired: FakeStor
     assert ask_it(eid, token="a_admin").status_code != 429  # another person has their own
 
 
-def test_a_question_that_takes_too_long_is_cut_off_with_a_504(wired: FakeStore, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_timed_out_question_still_records_its_call_and_holds_the_slot_until_it_ends(
+        wired: FakeStore, monkeypatch: pytest.MonkeyPatch) -> None:
     eid = engagement(wired, docs=1)
     monkeypatch.setattr(ask, "MAX_SECONDS", 0.3)
-    use(monkeypatch, FakeModel({"answerable": False, "answer": "No data answers that."}, delay=1.0))
-    response = ask_it(eid)
+    monkeypatch.setattr(ask, "CALL_SECONDS", 0.1)
+    use(monkeypatch, FakeModel({"answerable": False, "answer": "No data answers that."}, delay=1.5))
+    held: list[bool] = []
+
+    async def question_then_wait() -> Any:
+        """The server's loop stays alive after the 504 went back (as in production): the call finishes in it."""
+
+        answer = await _call("POST", path(eid, "assistant/ask"), "a_member", {"question": "What did Kent use?"})
+        held.append(bool(assistant_api._in_flight))  # the slot is still held while the call runs
+        await asyncio.sleep(2.0)
+        return answer
+
+    response = asyncio.run(question_then_wait())
     assert response.status_code == 504 and response.json()["code"] == "ask_timeout"
+    assert held == [True] and assistant_api._in_flight == set()  # released when the call ended
     assert [e["metadata"]["outcome"] for e in audit_events(eid)] == ["ask_timeout"]
-    assert assistant_api._in_flight == set()  # released
+    assert audit_events(eid)[0]["metadata"]["model_calls"] == 1
+    assert [(u["feature"], u["outcome"]) for u in usage(eid)] == [("ask_sustentra", "ok")]  # one ledger row
+
+
+def test_no_call_starts_without_its_own_timeout_left(wired: FakeStore, monkeypatch: pytest.MonkeyPatch) -> None:
+    eid = engagement(wired, docs=1)
+    monkeypatch.setattr(ask, "MAX_SECONDS", 5)
+    monkeypatch.setattr(ask, "CALL_SECONDS", 10)  # more than the whole budget: not even the first call may start
+    model = FakeModel({"answerable": False, "answer": "No data answers that."})
+    use(monkeypatch, model)
+    assert ask_it(eid).status_code == 504 and model.contents == [] and usage(eid) == []
+    assert assistant_api._in_flight == set()
 
 
 def test_the_old_single_client_contact_can_be_a_draft_recipient(wired: FakeStore, monkeypatch: pytest.MonkeyPatch) -> None:
