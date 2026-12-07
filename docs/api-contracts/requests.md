@@ -304,7 +304,7 @@ Full path: `GET /api/v1/engagements/{engagement_id}/requests/{ask_id}/replies/{r
 
 Full path: `GET /api/v1/engagements/{engagement_id}/requests/{ask_id}/replies/{reply_id}/files/{file_id}/preview`. PDF and PNG/JPEG only; inline. Errors: `404 file_not_found|file_missing`, `415 preview_not_available` (use download).
 
-### GET .../replies/{reply_id}/files/{file_id}/content  `[new, B-5]`
+### GET .../replies/{reply_id}/files/{file_id}/content  `[merging: B-5]`
 
 Full path: `GET /api/v1/engagements/{engagement_id}/requests/{ask_id}/replies/{reply_id}/files/{file_id}/content`. What a CSV, Excel (`.xlsx`, `.xls`), Word, text or email reply file holds, in the same shape as `GET /documents/{id}/content` ([supporting-documents.md](supporting-documents.md)): `{ "kind": "sheets", "sheets": [...], "truncated": bool }` or `{ "kind": "lines", ... }`, with the same size limits. Who: `s1_reader` (same guard as preview). Query (optional): `sheet` (exact name) and `cell` (A1) open a workbook at that cell: only that sheet, a window of rows around it, and `focus`.
 
