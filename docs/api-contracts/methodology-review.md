@@ -85,7 +85,7 @@ Conventions:
   `fields[]` is one record per fixed field, then the rows the reviewer added or the read found (oldest first). Extra keys per field: `display_state` and `shown` (always `true` for rows), and sometimes `shown_note`.
   - `display_state`: `has_value` (a suggestion, or a decision that is not a bare pending one), `not_detected` (a read finished and found nothing), `not_checked` (no read has covered it).
   - `shown`: required fields are always shown; optional fields (`required: false`: `boundary:acquisitions`, `boundary:leased_space`, `scope2:instruments`, `calculation:estimation`, `calculation:source_records`) are shown only once they have a value or the reviewer revealed them (`reveal`).
-  - `auto_read`: `null`, or `{ "state": "waiting" | "reading" | "skipped" | "failed" | "done", "file_names": ["…"], "reason": "…" | null }`; `done` adds `not_read` and `result`; `failed` may add `status`. A marker older than 10 minutes is not shown. `ai` says whether suggestions can be asked for now: `enabled`; otherwise `reason_code` is `off`, `not_configured`, `cap_reached` or `no_documents` and `reason` is the sentence to show. The reason sentences never state an amount. `provider`, `model`, `month_spend_usd`, `scan_spend_usd`, `scan_pages` and `cap_usd` are sent to Sustentra staff (`provider_admin`) only, never to an org_admin or org_member: the page must not show them (the spend line disappears on its own when they are absent).
+  - `auto_read`: `null`, or `{ "state": "waiting" | "reading" | "skipped" | "failed" | "done", "file_names": ["…"], "reason": "…" | null }`; `done` adds `not_read` and `result`; `failed` may add `status`. A marker older than 10 minutes is not shown. `ai` says whether suggestions can be asked for now: `enabled`; otherwise `reason_code` is `off`, `not_configured`, `cap_reached` or `no_documents` and `reason` is the sentence to show. The reason sentences never state an amount. `provider`, `model`, `month_spend_usd`, `scan_spend_usd`, `scan_pages` and `cap_usd` are sent to `provider_admin` (Sustentra staff) only, never to an org_admin or org_member. Show the spend line when they are present (staff keep it); it disappears on its own for customers when they are absent.
 - Errors: `404 Engagement not found.`
 - UI notes: the Methodology review screen. After any action, replace that one field's record with the action's response; reload `GET` after a prefill finishes.
 
@@ -116,7 +116,7 @@ Ask Sustentra's AI to propose values from the client's summary documents (report
 | 503 | the read could not start: "Sustentra's AI could not start reading the documents. Try again." |
 | 403, 404, 409 | the usual role / engagement / archived answers |
 
-- Side effects: AI calls are recorded in the usage ledger; audit `methodology_prefill` (outcome, counts and cost only) or `methodology_prefill_reused`.
+- Side effects: AI calls are recorded in the usage ledger; audit `methodology_prefill` (outcome and counts only; the cost is in the usage ledger, staff only) or `methodology_prefill_reused`.
 - Idempotency: safe to click twice (the second joins or reuses). Do not poll `prefill` itself; poll `auto-read`.
 - UI notes: the "Read documents again" / "Find suggestions" button; disable when `ai.enabled` is false and show `ai.reason`.
 

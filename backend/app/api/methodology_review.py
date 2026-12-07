@@ -29,7 +29,6 @@ import asyncio
 import json
 from collections import Counter
 import logging
-import re
 import time
 from datetime import UTC, datetime
 import uuid
@@ -112,6 +111,9 @@ class _HasId(Protocol):
 AUTOMATIC_ACTOR = "Sustentra's AI (automatic)"
 # An automatic read's marker older than this is stale (the process that wrote it stopped): not shown.
 AUTO_READ_FRESH_SECONDS = 600
+# What a finished read's marker may show a customer; never a price or a model id, even from an older marker.
+_RESULT_KEYS = ("suggested", "dropped", "kept_reviewer_decision", "documents_read", "failed_sections", "reused",
+                "read_at", "dropped_detail")
 
 
 @dataclass(frozen=True)
@@ -150,8 +152,8 @@ def auto_read_view(marker: Any, claim: Any = None, now: datetime | None = None) 
     view: dict[str, Any] = {"state": state, "file_names": list(marker.get("file_names") or []), "reason": reason}
     if state == "done":  # a finished read (MVP-237): what it read, and each document read in part with its sentence
         view["not_read"] = [d for d in marker.get("not_read") or [] if isinstance(d, dict)]
-        if isinstance(marker.get("result"), dict):
-            view["result"] = marker["result"]
+        if isinstance(marker.get("result"), dict):  # only what a customer may see: a marker stored earlier may hold more
+            view["result"] = {k: v for k, v in marker["result"].items() if k in _RESULT_KEYS}
     if state == "failed" and isinstance(marker.get("status"), int):
         view["status"] = marker["status"]
     return view
@@ -202,16 +204,25 @@ def _is_request_rejected(exc: BaseException) -> bool:
 
 
 def _reason(exc: BaseException) -> str:
-    """A short, safe reason for the response: provider error type and the first 120 characters of its
-    message (which describes the request, never the documents), with anything key-shaped removed."""
+    """A neutral word for what went wrong, safe for any customer: busy, rate limited, refused, timed out, not
+    available or failed. The provider's own message (it can name the vendor or the model, billing or token counts)
+    is never forwarded; ``_log_call_failure`` keeps it in the server log."""
 
     if not isinstance(exc, LlmProviderError):
-        return type(exc).__name__
-    if exc.status_code is None:
-        return exc.cause_name
-    message = re.sub(r"sk-[A-Za-z0-9_\-]+|[A-Za-z0-9_\-]{32,}", "[removed]", exc.message)
-    kind = "billing" if "credit balance" in message.lower() else str(exc.error_type or exc.status_code)
-    return f"{kind}: {message[:120]}".strip()
+        return "failed"
+    status = exc.status_code
+    text = f"{exc.cause_name} {exc.error_type or ''} {exc.message}".lower()
+    if "credit balance" in text or "billing" in text or "connection" in text or status in (402, 404):
+        return "not available"
+    if "timeout" in text or "timed out" in text or status in (408, 504):
+        return "timed out"
+    if status == 429:
+        return "rate limited"
+    if status in (503, 529) or "overloaded" in text:
+        return "busy"
+    if isinstance(exc, LlmRequestRejected) or status in (400, 401, 403, 422):
+        return "refused"
+    return "failed"
 
 
 def _log_call_failure(exc: BaseException, part: str = "") -> None:
@@ -1228,7 +1239,7 @@ async def _run_prefill(info: _RequestInfo | None, user: CurrentUser | _Caller, e
         errors = [r.error for r in results if r.error is not None]
         rejected = next((e for e in errors if _is_request_rejected(e)), None)
         if rejected is not None:
-            raise HTTPException(status_code=500, detail=f"{_CONFIG[:-1]} (provider: {_reason(rejected)}).") from rejected
+            raise HTTPException(status_code=500, detail=f"{_CONFIG[:-1]} ({_reason(rejected)}).") from rejected
         raise HTTPException(
             status_code=502, detail=f"Sustentra's AI could not be reached. Try again in a moment. ({_reason(errors[0])})"
         ) from errors[0]

@@ -9,7 +9,13 @@ from typing import Any
 
 import pytest
 
+from types import SimpleNamespace
+
+from backend.app.adapters.llm.base import LlmProviderError, LlmRequestRejected, LlmUnavailable
+from backend.app.api import documents as documents_api
 from backend.app.api import methodology_review as api
+from backend.app.api import reviews as reviews_api
+from backend.app.services import methodology_prefill as prefill
 from backend.app.core.auth import CurrentUser
 from backend.app.core.config import Settings
 from backend.app.services import ai_facility, ai_usage, audit_query, methodology_explanation
@@ -85,3 +91,74 @@ def test_audit_metadata_shown_to_an_org_admin_has_no_cost_or_model() -> None:
 
 def test_a_run_warning_states_no_cost() -> None:
     assert "$" not in _summary(Counter(suggested=1), Counter(), 123_400, 2, 2)
+
+
+# Realistic provider errors: what a customer is told never names the vendor or the model, nor billing or token counts.
+PROVIDER_ERRORS = [
+    LlmRequestRejected("BadRequestError: HTTP 400", cause_name="BadRequestError", status_code=400,
+                       error_type="invalid_request_error",
+                       message="Your credit balance is too low to access the Anthropic API. Please go to Plans & "
+                               "Billing to upgrade or purchase credits."),
+    LlmRequestRejected("NotFoundError: HTTP 404", cause_name="NotFoundError", status_code=404,
+                       error_type="not_found_error", message="model: model-x-2026"),
+    LlmUnavailable("RateLimitError: HTTP 429", cause_name="RateLimitError", status_code=429, error_type="rate_limit_error",
+                   message="This request would exceed the rate limit for your organization of 50,000 input tokens "
+                           "per minute. Anthropic"),
+    LlmUnavailable("APITimeoutError", cause_name="APITimeoutError"),
+    LlmUnavailable("APIConnectionError", cause_name="APIConnectionError"),
+    LlmUnavailable("OverloadedError: HTTP 529", cause_name="OverloadedError", status_code=529,
+                   error_type="overloaded_error", message="Overloaded"),
+    LlmProviderError("boom", cause_name="InternalServerError", status_code=500, error_type="api_error",
+                     message="Internal error at claude-sonnet-5-5 costing $0.04"),
+]
+FORBIDDEN = ("anthropic", "claude", "model", "$", "credit", "billing", "token", "50,000", "2026", "0.04")
+
+
+@pytest.mark.parametrize("error", PROVIDER_ERRORS)
+def test_a_provider_error_is_reduced_to_a_neutral_word(error: LlmProviderError) -> None:
+    word = api._reason(error)
+    assert word in {"busy", "rate limited", "refused", "timed out", "not available", "failed"}
+    assert not any(bad in word.lower() for bad in FORBIDDEN)
+
+
+def test_the_expected_kinds() -> None:
+    assert [api._reason(e) for e in PROVIDER_ERRORS] == [
+        "not available", "not available", "rate limited", "timed out", "not available", "busy", "failed"]
+    assert api._reason(RuntimeError("secret model-x $1")) == "failed"
+
+
+@pytest.mark.parametrize("error", PROVIDER_ERRORS)
+def test_failed_sections_and_the_details_carry_no_provider_text(error: LlmProviderError) -> None:
+    part = next(iter(prefill.PART_LABELS))
+    reply, failed = api._combine([prefill.PartResult(part=part, reply=None, error=error)])
+    assert reply is None
+    shown = " ".join([failed[0]["reason"], f"{api._CONFIG[:-1]} ({api._reason(error)}).",
+                      f"Sustentra's AI could not be reached. Try again in a moment. ({api._reason(error)})"]).lower()
+    assert not any(bad in shown for bad in FORBIDDEN)
+
+
+def test_an_older_done_marker_shows_no_cost_or_model() -> None:
+    now = api._now()
+    marker = {"state": "done", "file_names": ["a.pdf"], "reason": None, "at": api.stamp(now), "not_read": [],
+              "result": {"suggested": 2, "dropped": {}, "documents_read": [], "cost_usd": 0.0412, "model": "model-x",
+                         "failed_sections": [], "read_at": "2026-12-06T10:00:00.000Z", "dropped_detail": []}}
+    view = api.auto_read_view(marker, None, now)
+    assert view is not None and set(view["result"]) == {
+        "suggested", "dropped", "documents_read", "failed_sections", "read_at", "dropped_detail"}
+
+
+def test_the_latest_extraction_result_strips_the_model_from_the_facility_suggestion(monkeypatch: pytest.MonkeyPatch) -> None:
+    run = {"evidence_id": "e", "document_id": "d", "pipeline_run_id": "r", "canonical_type_id": "CT-S1-FUELQTY",
+           "status": "completed", "candidate_count": 0, "items": [], "created_at": "2026-12-06T10:00:00Z",
+           "facility_suggestion": {"facility_id": "f1", "quote": "Kent plant", "model": "model-x", "read_at": "t"}}
+    monkeypatch.setattr(documents_api, "_upload_service", SimpleNamespace(get_document=lambda _id: {"document_id": "d"}))
+    monkeypatch.setattr(documents_api, "_pipeline_service",
+                        SimpleNamespace(list_extraction_results_by_document=lambda _id: [run]))
+    monkeypatch.setattr(documents_api, "require_visible", lambda record, user, message: record)
+    monkeypatch.setattr(documents_api, "visible", lambda records, user: records)
+    monkeypatch.setattr(documents_api, "mark_reread_items", lambda items, reviews: items)
+    monkeypatch.setattr(documents_api, "reviews_for_latest_type", lambda results, reviews: [])
+    monkeypatch.setattr(reviews_api, "current_service", lambda: SimpleNamespace(list_by_document=lambda _id: []))
+    shown = documents_api.latest_extraction_result("d", user("org_member"))
+    assert shown["facility_suggestion"] == {"facility_id": "f1", "quote": "Kent plant", "read_at": "t"}
+    assert run["facility_suggestion"]["model"] == "model-x"  # the stored run keeps it
