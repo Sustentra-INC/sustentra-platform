@@ -123,7 +123,7 @@ Nothing here is approved to build. Thanishque decides, and this PR starts no fix
 
 | # | Item | Tag | Status | Evidence |
 |---|---|---|---|---|
-| 3.1 | Sidebar "Switch engagement" does nothing. Sky hit it on 6 Dec; treat as High. | FRONTEND-ONLY | open; first in the order | `S1Chrome.tsx:296`, a button with no handler |
+| 3.1 | Sidebar "Switch engagement" does nothing. Sky hit it on 6 Dec; treat as High. | FRONTEND-ONLY | done (branch `feat/engagement-switcher`): on staging the button lists `GET /engagements` and opens the picked one in place, on its Dashboard. The demo is unchanged: the button still does nothing there. | Was `S1Chrome.tsx:296` on `fc5f4915`. Now `S1Chrome.tsx:371-396` (button and popover), `S1Chrome.tsx:254-311` (`EngagementSwitcherPopover`), `S1WorkpaperApp.tsx:2144-2166` (backend wiring). Test: `tests/engagementSwitcher.test.tsx` |
 | 3.2 | "Account menu" does nothing | FRONTEND-ONLY | open | `S1Chrome.tsx:406`, a button with no handler |
 | 3.3 | "Keep me signed in" is ticked and not connected. The report says remove it. | FRONTEND-ONLY | open | On the demo's sign-in only: `DemoSignIn.tsx:69-72`. Not on staging's sign-in pages. |
 
@@ -242,6 +242,7 @@ Only decisions the 6 Dec report states. Add new ones with the date and who made 
 | 10 | 6 Dec 2026 | The engagement switcher is High, and the first fix after this PR. | Report sections 9 and START HERE |
 | 11 | 6 Dec 2026 | A provider admin is read-only across client organizations by design; the server keeps its 403 "Forbidden". | Report section 6 |
 | 12 | 6 Dec 2026 | Build only the frontend part of a BOTH item, and only after its backend ticket is live. | Report, header |
+| 13 | 7 Dec 2026 | Picking an engagement in the sidebar switcher opens it in place (as Setup's engagement picker does) and shows its Dashboard. | Debo |
 
 ## 5. Dependencies
 

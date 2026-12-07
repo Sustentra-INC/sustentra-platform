@@ -2141,6 +2141,29 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
         glossaryOpen={activeView.name === "glossary"}
         // Top-bar search: the documents and facilities already loaded, in both modes.
         search={{ evidence: evidenceView, facilities: engagement.facilities, onOpenDocument: openExtraction }}
+        // Backend mode: "Switch engagement" opens another engagement in place, on its Dashboard. The demo has one engagement.
+        switcher={
+          dataMode === "backend"
+            ? {
+                currentId: engagement.engagementId,
+                load: () =>
+                  listEngagements().then(
+                    (items) => {
+                      setEngagements(items);
+                      return items.map((item) => ({ id: item.id, name: item.name }));
+                    },
+                    (error: unknown) => {
+                      handleSessionEnded(error);
+                      throw error;
+                    }
+                  ),
+                onSelect: (id) => {
+                  history.replaceView({ name: "dashboard" });
+                  selectEngagement(id);
+                },
+              }
+            : undefined
+        }
       >
         {waitsForWorkspace && workspaceStatus !== "ready" ? (
           <WorkspaceStateGate status={workspaceStatus} problem={backendError} onRetry={retryWorkspace} />

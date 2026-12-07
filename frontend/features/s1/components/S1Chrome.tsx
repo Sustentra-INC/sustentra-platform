@@ -11,6 +11,7 @@ import { formatReportingPeriod } from "../utils/formatPeriod";
 import { useAssignTask } from "../../tasks/AssignTaskContext";
 import { NotificationBell } from "../../tasks/NotificationBell";
 import { ActionMenu, type ActionMenuEntry } from "./ActionMenu";
+import { AnchoredPopover } from "./AnchoredPopover";
 import { AssistantWidget, type AssistantConnection } from "./AssistantWidget";
 import { KeyHint } from "./KeyHint";
 import { SearchPanel, type SearchData, type SearchPage } from "./SearchPanel";
@@ -67,6 +68,15 @@ interface S1ChromeProps {
   navCounts?: Partial<Record<"evidence" | "requests" | "results", number>>;
   /** What top-bar search finds besides pages: the loaded documents and facilities. */
   search?: SearchData & { onOpenDocument: (documentId: string) => void };
+  /** Backend mode: the sidebar's "Switch engagement" lists the engagements the user can open. */
+  switcher?: EngagementSwitcher;
+}
+
+/** The engagements the user can open (GET /engagements), the open one, and how to open another. */
+export interface EngagementSwitcher {
+  currentId: string;
+  load: () => Promise<Array<{ id: string; name: string }>>;
+  onSelect: (id: string) => void;
 }
 
 const DESTINATIONS: Array<{ key: NavKey; label: string }> = [
@@ -107,6 +117,7 @@ export function S1Chrome({
   hiddenNav,
   navCounts,
   search,
+  switcher,
 }: S1ChromeProps) {
   // A tablet (768 to 1024 px) starts with the icon rail, so the screens keep their width. The toggle still opens it.
   const onTablet = useSyncExternalStore(subscribeTablet, isTablet, () => false);
@@ -184,6 +195,7 @@ export function S1Chrome({
         onOpenActivity={onOpenActivity}
         onOpenGlossary={onOpenGlossary}
         navCounts={navCounts}
+        switcher={switcher}
       />
       <section className="s1-main">
         <TopRow
@@ -238,6 +250,66 @@ export function S1Chrome({
 
 /* =============================== sidebar =============================== */
 
+/** The list under "Switch engagement": read again each time it opens; the open engagement is marked. */
+function EngagementSwitcherPopover({
+  switcher,
+  anchor,
+  onClose,
+}: {
+  switcher: EngagementSwitcher;
+  anchor: HTMLElement;
+  onClose: () => void;
+}) {
+  const [items, setItems] = useState<Array<{ id: string; name: string }> | null>(null);
+  const [failed, setFailed] = useState(false);
+  const load = useRef(switcher.load);
+  useEffect(() => {
+    let live = true;
+    load.current()
+      .then((list) => {
+        if (live) setItems(list);
+      })
+      .catch(() => {
+        if (live) setFailed(true);
+      });
+    return () => {
+      live = false;
+    };
+  }, []);
+  const others = items?.filter((item) => item.id !== switcher.currentId) ?? [];
+  return (
+    <AnchoredPopover anchor={anchor} label="Switch engagement" onClose={onClose} className="s1-filepop">
+      <div className="s1-filepop__body" role="radiogroup" aria-label="Switch engagement">
+        {failed ? (
+          <span className="s1-muted">Couldn&rsquo;t load engagements</span>
+        ) : items ? (
+          <div className="s1-filepop__list">
+            {items.map((item) => {
+              const on = item.id === switcher.currentId;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={on}
+                  className={`s1-dd__opt s1-filepop__opt${on ? " is-on" : ""}`}
+                  onClick={() => {
+                    onClose();
+                    if (!on) switcher.onSelect(item.id);
+                  }}
+                >
+                  {item.name}
+                </button>
+              );
+            })}
+            {others.length === 0 ? <span className="s1-muted">No other engagements</span> : null}
+          </div>
+        ) : null}
+      </div>
+    </AnchoredPopover>
+  );
+}
+
 function Sidebar({
   current,
   onNavigate,
@@ -250,6 +322,7 @@ function Sidebar({
   onOpenGlossary,
   glossaryOpen,
   navCounts,
+  switcher,
 }: {
   current?: NavKey;
   glossaryOpen?: boolean;
@@ -262,7 +335,9 @@ function Sidebar({
   onOpenActivity?: () => void;
   onOpenGlossary?: () => void;
   navCounts?: Partial<Record<"evidence" | "requests" | "results", number>>;
+  switcher?: EngagementSwitcher;
 }) {
+  const [switcherAnchor, setSwitcherAnchor] = useState<HTMLElement | null>(null);
   const initials = engagement.clientName
     .split(/\s+/)
     .slice(0, 2)
@@ -293,7 +368,14 @@ function Sidebar({
       </div>
 
       {/* Engagement switcher */}
-      <button className="s1-side__switcher" type="button" aria-label="Switch engagement">
+      <button
+        className="s1-side__switcher"
+        type="button"
+        aria-label="Switch engagement"
+        aria-haspopup={switcher ? "dialog" : undefined}
+        aria-expanded={switcher ? switcherAnchor !== null : undefined}
+        onClick={switcher ? (e) => setSwitcherAnchor(switcherAnchor ? null : e.currentTarget) : undefined}
+      >
         <span className="s1-side__switcher-av" aria-hidden="true">{initials}</span>
         <span className="s1-side__switcher-body">
           <span className="s1-side__switcher-name">{engagement.clientName}</span>
@@ -309,6 +391,9 @@ function Sidebar({
           </svg>
         </span>
       </button>
+      {switcher && switcherAnchor ? (
+        <EngagementSwitcherPopover switcher={switcher} anchor={switcherAnchor} onClose={() => setSwitcherAnchor(null)} />
+      ) : null}
 
       {/* Main nav */}
       <nav className="s1-side__nav" aria-label="Primary">
