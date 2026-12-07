@@ -1,6 +1,6 @@
 # Changelog
 
-## MVP-TBD: no customer sees what Sustentra's AI or scans cost, the limit or the model (6 Dec 2026)
+## No AI spend, limits or provider details for customers (6 Dec)
 
 No route is new, no migration, no number changes. **Fields are removed from customer responses** (a removal, ruled by the product owner: "we dont need the customers to see how much the pricing is"). **Note for Debo: the "Sustentra's AI $0.00 · Scans $0.00 (0 pages) · Limit $25.00" line on the Methodology review disappears on its own** (`spendWords` returns null when `month_spend_usd` is absent); no frontend change is needed. Customers never get `provider`, `model` or a dollar amount; only `provider_admin` (Sustentra staff) keeps the spend fields, so a staff view may still show the line.
 
