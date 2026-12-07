@@ -241,5 +241,5 @@ def test_the_demo_evidence_routes_are_gone(client: TestClient, world: set[str]) 
 
     for url in ("/v1/engagements/ENG-1/evidence", "/v1/evidence/EV-1"):
         response = client.get(url)
-        assert response.status_code in (404, 405), url
+        assert response.status_code == 404, url
         assert "demo" not in response.text

@@ -292,11 +292,8 @@ The reviewer's decisions on the client's stated boundary and methods. Each decis
     ones included; a refused call before the request is not. One `methodology_prefill` audit event with outcome,
     counts and cost only.
 
-### GET /v1/engagements/{engagement_id}/evidence
-List evidence entities produced under the engagement.
-
-### GET /v1/evidence/{evidence_id}
-Get one evidence record including candidate and review summary.
+### Removed in R-2
+`GET /v1/engagements/{engagement_id}/evidence` and `GET /v1/evidence/{evidence_id}` returned a fixed demo payload and are gone (404). Use `GET /v1/engagements/{engagement_id}/documents` and `GET /v1/evidence/{evidence_id}/documents`.
 
 ### PUT /v1/evidence/{evidence_id}/fields/{field_name}/review
 Persist reviewer decision for a candidate field.
