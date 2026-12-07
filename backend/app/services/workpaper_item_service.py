@@ -136,24 +136,29 @@ def stamp_actors(
 
 
 def stamp_notes(payload: dict[str, Any], stored: dict[str, Any] | None, *, author: str, now: str) -> dict[str, Any]:
-    """A document decision's ``notes[]`` with ``author`` and ``at`` set by the server: a note whose ``id`` is stored
-    keeps its stored entry (the browser cannot change its author or time); any other note gets the session user and
-    the server's time."""
+    """A document decision's ``notes[]`` with ``author`` and ``at`` set by the server.
+
+    A note whose ``id`` is stored is kept exactly as stored (text, author and time: a save cannot change them); any
+    other note gets the session user and the server's time. A stored note the browser leaves out is kept unless the
+    person saving is that note's author (a person may remove their own note, nobody else's)."""
 
     notes = payload.get("notes")
     if not isinstance(notes, list):
         return payload
     old = stored.get("notes") if isinstance(stored, dict) else None
-    by_id = {n["id"]: n for n in old if isinstance(n, dict) and isinstance(n.get("id"), str)} \
-        if isinstance(old, list) else {}
+    old_notes = [n for n in old if isinstance(n, dict)] if isinstance(old, list) else []
+    by_id = {n["id"]: n for n in old_notes if isinstance(n.get("id"), str)}
     out: list[Any] = []
+    sent_ids: set[str] = set()
     for note in notes:
-        if not isinstance(note, dict):
-            out.append(note)
-        elif isinstance(note.get("id"), str) and note["id"] in by_id:
-            out.append({**note, **{k: by_id[note["id"]][k] for k in ("author", "at") if k in by_id[note["id"]]}})
-        else:
+        if isinstance(note, dict) and isinstance(note.get("id"), str) and note["id"] in by_id:
+            out.append(by_id[note["id"]])
+            sent_ids.add(note["id"])
+        elif isinstance(note, dict):
             out.append({**note, "author": author, "at": now})
+        else:
+            out.append(note)
+    out.extend(n for n in old_notes if n.get("id") not in sent_ids and n.get("author") != author)
     return {**payload, "notes": out}
 
 

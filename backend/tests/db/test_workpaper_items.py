@@ -297,6 +297,27 @@ def test_document_notes_are_stamped_by_the_server_and_stored_ones_cannot_be_chan
     assert notes[1]["author"] == "Real Admin" and not notes[1]["at"].startswith("2001")
 
 
+def test_a_save_cannot_rewrite_or_delete_another_persons_stored_note() -> None:
+    engagement = create()
+    asyncio.run(_admin("UPDATE users SET full_name = 'Real Member' WHERE id = $1", A_MEMBER))
+    asyncio.run(_admin("UPDATE users SET full_name = 'Real Admin' WHERE id = $1", A_ADMIN))
+    save(engagement["id"], "document", "DOC-2", {"documentId": "DOC-2", "notes": [{"id": "n-1", "text": "original"}]})
+    stored = _payload(engagement["id"], "document", "DOC-2")["notes"][0]
+
+    # The text a save sends for a stored id is ignored.
+    save(engagement["id"], "document", "DOC-2",
+         {"documentId": "DOC-2", "notes": [{**stored, "text": "rewritten"}]}, token="a_admin")
+    assert _payload(engagement["id"], "document", "DOC-2")["notes"] == [stored]
+
+    # Another person leaving the note out does not delete it.
+    save(engagement["id"], "document", "DOC-2", {"documentId": "DOC-2", "notes": []}, token="a_admin")
+    assert _payload(engagement["id"], "document", "DOC-2")["notes"] == [stored]
+
+    # Its own author can remove it.
+    save(engagement["id"], "document", "DOC-2", {"documentId": "DOC-2", "notes": []}, token="a_member")
+    assert _payload(engagement["id"], "document", "DOC-2")["notes"] == []
+
+
 def test_stored_values_are_left_alone_until_the_item_is_saved_again() -> None:
     """Values already stored (saved before R-1) are kept when the same finding is saved again."""
 
