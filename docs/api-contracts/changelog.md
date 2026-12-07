@@ -1,5 +1,13 @@
 # Changelog
 
+## R-3: the recalculation says which emission factor sources it used (6 Dec 2026)
+
+One field is new, no route, no migration. **No number changes.**
+
+- **`GET …/recalculation` gains `ef_sources_used`** (additive): `{scopes: {scope1, scope2_location, scope2_market}, categories: {<category>: [...]}}`, every value an array of `{id, label, edition}`, for example `{"id": "epa_ghg_hub_2025", "label": "EPA GHG Emission Factors Hub 2025", "edition": "Hub 2025 (last modified January 15, 2025)"}`. It is what the counted lines were calculated on (Scope 1 fuel lines follow the scope's source and any line a reviewer moved), so Output can print it instead of the hardcoded "EF Hub 2025". The default source comes first. A category or scope with nothing counted lists `[]`; so does `fugitive_refrigerants`, which reads no factor table (its GWP set is `gwp_set`). Print "not set"/nothing for an empty list, never a default.
+- **Scope 2 and mobile list Hub 2025 today**, because they read it today, whatever Methodology chose for Scope 2. Following the Scope 2 choice is R-4; this field will then follow it with no contract change.
+- **Suggested wording for Output:** "Emission factors: " + the distinct `label`s of the scopes shown (with `edition` as a footnote); methodology text empty -> "not set".
+
 ## C-1: documents Sustentra's AI read only in part block bulk accept, export and sign-off until a person resolves them (6 Dec 2026)
 
 One route is new (`POST …/documents/{document_id}/partial-acceptance`), no migration. **No number changes: values accepted one by one count exactly as before** (proved on the existing recalculation fixtures: with every document read in part, the answer is identical key for key once the added `incomplete` fields are removed). Only the bulk path, the totals' marks, the export and the sign-off change.

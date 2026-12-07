@@ -55,7 +55,7 @@ from backend.app.services import reported_totals
 from backend.app.services.calc_trace import company_method as method_source
 from backend.app.services.calc_trace import stationary as stationary_trace
 from backend.app.services.calc_trace import steam as steam_trace
-from backend.app.services import ef_source
+from backend.app.services import ef_source, ef_sources_used
 from backend.app.services.methodology_gwp import GwpChoice, default_choice
 from backend.app.services.recalculation_ledger import BASE_UNIT, Contribution, Ledger
 from backend.app.services import data_quality_checks as quality
@@ -859,6 +859,7 @@ class EngagementRecalculationService:
                 records = [r for r in records
                            if getattr(filing.slot_of.get(id(r)), "target", None) not in no_figure]
         mark = (len(needs_input), len(awaiting))
+        self._stationary_source_ids: set[str] = set()  # R-3: the sources the counted fuel runs were calculated on
         stationary = self._stationary(records, inputs, period, needs_input, awaiting)
         tag("stationary_combustion", *mark)
         mark = (len(needs_input), len(awaiting))
@@ -1105,6 +1106,8 @@ class EngagementRecalculationService:
             "ef_sources": {"scopes": ef_choice, "options": [
                 {"id": s, "label": ef_source.label_of(s), "edition": ef_source.edition_of(s)}
                 for s in ef_source.SOURCE_IDS], "default": DEFAULT_SOURCE_ID},
+            # R-3: the sources the numbers were actually calculated on, per scope and per category
+            "ef_sources_used": ef_sources_used.build(categories, self._stationary_source_ids),
             "period_blocked": period_blocked,
             "reporting_period": {"start": period[0].isoformat() if period[0] else None,
                                  "end": period[1].isoformat() if period[1] else None},
@@ -1685,6 +1688,7 @@ class EngagementRecalculationService:
         if not usable:
             return None
         totals = usable
+        self._stationary_source_ids = {source for (_fuel, _base, source, _hhv) in totals}  # R-3
         for entry in totals.values():
             self._ledger.contributions.extend(entry.get("ledger", []))
         fuels = [self._fuel_of(fuel, base, entry["quantity"], source,
