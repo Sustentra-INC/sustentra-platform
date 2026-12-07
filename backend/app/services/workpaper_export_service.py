@@ -860,6 +860,12 @@ _NOTE_PLACE = {
 }
 
 
+def _plain_key(key: str) -> str:
+    """A target key in plain letters ("data_point:fuel-1" reads "Data point fuel 1"): no raw key in the Where column."""
+
+    return re.sub(r"[\s_:/.\-]+", " ", key).strip().capitalize() or key
+
+
 def _notes_rows(comments: Sequence[Mapping[str, Any]], recalculation: Mapping[str, Any], register: Mapping[str, Any],
                 items: list[dict[str, Any]], source_entries: list[tuple[list[Any], str | None, str | None]],
                 ) -> tuple[list[list[Any]], list[str | None]]:
@@ -906,6 +912,16 @@ def _notes_rows(comments: Sequence[Mapping[str, Any]], recalculation: Mapping[st
             facility = key[len(f"vr:{line_key}:"):] if kind == "data_point" and key.startswith(f"vr:{line_key}:") else None
             text = f"{word}: {line_name}" + (f", facility {facility}" if facility else "")
             return text, f"'Sources'!A{line_row}" if line_row is not None else None
+        if kind in ("methodology_field", "methodology_section"):
+            try:
+                found = (methodology_review.catalog_field(key) or methodology_review.row_field(key)
+                         if kind == "methodology_field" else dict(methodology_review.GROUPS).get(key.split(":")[0]))
+            except Exception:  # a key that names nothing known is shown in plain letters
+                found = None
+            label = found.get("label") if isinstance(found, Mapping) else found
+            return f"{word}: {label or _plain_key(key)}", None
+        if kind in ("page", "verification_block"):
+            return f"{word}: {_plain_key(key)}", None
         return f"{word}: {key}", None
 
     threads: dict[tuple[str, str], list[Mapping[str, Any]]] = {}

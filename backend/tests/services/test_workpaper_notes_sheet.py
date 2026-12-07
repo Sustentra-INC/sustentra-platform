@@ -70,7 +70,7 @@ def test_notes_are_listed_by_place_in_thread_order_with_replies_and_no_deleted_n
     assert rows[0][0] == "Calculation line: Stationary combustion, Natural gas, Harbor plant"
     assert rows[2][0] == "Document: =harbor-bill-b.pdf"
     assert rows[3][0].endswith("facility fac-harbor") and rows[3][0].startswith("Data point review: ")
-    assert rows[5][0] == "Methodology review, question: boundary"
+    assert rows[5][0].startswith("Methodology review, question: ") and rows[5][0] != "Methodology review, question: boundary"
 
 
 def test_links_point_at_rows_that_exist_and_text_stays_text() -> None:
@@ -100,3 +100,11 @@ def test_no_notes_gives_an_empty_sheet_and_unreadable_notes_say_so() -> None:
 
 def test_the_notes_sheet_is_protected_like_the_others() -> None:
     assert _build(comments=NOTES)["Notes"].protection.sheet is True
+
+
+def test_page_and_block_notes_say_their_place_in_plain_words() -> None:
+    sheet = _build(comments=[
+        _note("p1", "page", "results_summary", "On the page.", "2026-12-05T09:00:00+00:00"),
+        _note("b1", "verification_block", "block-2:fuel_use", "On a block.", "2026-12-05T10:00:00+00:00")])["Notes"]
+    assert [sheet.cell(row=r, column=1).value for r in (3, 4)] == [
+        "Page: Results summary", "Data point review, block: Block 2 fuel use"]
