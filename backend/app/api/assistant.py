@@ -47,6 +47,7 @@ MAX_PER_MINUTE = 20
 # One question in flight per person, and at most MAX_PER_MINUTE a minute (per process: the app runs one worker per
 # container, and the monthly limit is the ceiling across them).
 _in_flight: set[str] = set()
+_background: set[asyncio.Future[Any]] = set()  # slot-freeing waiters, kept so they are not collected while pending
 _recent: dict[str, deque[float]] = {}
 
 
@@ -89,11 +90,14 @@ class AskBody(BaseModel):
     history: list[Turn] = Field(default_factory=list, max_length=ask.MAX_HISTORY_TURNS)
 
 
-def new_client(settings: Settings) -> LlmClient | None:
-    """The AI client, or None when this deployment has none set up (tests replace this)."""
+def new_client(settings: Settings, timeout_s: float | None = None) -> LlmClient | None:
+    """The AI client, or None when this deployment has none set up (tests replace this). ``timeout_s``: the longest
+    one call may take (the time left for the question); no retries then, so it is the call's whole time."""
 
     try:
-        return get_llm(settings)
+        if timeout_s is None:
+            return get_llm(settings)
+        return get_llm(settings, timeout_s=timeout_s, max_retries=0)
     except LlmNotConfigured:
         return None
 
@@ -154,7 +158,13 @@ async def ask_sustentra(
         live = [t for t in calls if not t.done()]
         if live:
             waiter = asyncio.ensure_future(asyncio.wait(live))
-            waiter.add_done_callback(lambda _w: _in_flight.discard(key))
+            _background.add(waiter)
+
+            def freed(done: asyncio.Future[Any]) -> None:
+                _in_flight.discard(key)
+                _background.discard(done)
+
+            waiter.add_done_callback(freed)
         else:
             _in_flight.discard(key)
 
@@ -183,11 +193,12 @@ async def _answer(engagement: dict[str, Any], body: AskBody, request: Request, u
 
     deadline = time.monotonic() + ask.MAX_SECONDS
 
-    async def call_and_record(system: str, content: str) -> StructuredReply[ask.Step]:
+    async def call_and_record(system: str, content: str, left: float) -> StructuredReply[ask.Step]:
         """One model call and its ledger row, as one task that is shielded from the question's timeout: a call that
         has started is always recorded, even after the 504 went back."""
 
-        reply = await asyncio.to_thread(client.structured, system=system, content=content,
+        sized = new_client(settings, timeout_s=left) or client  # this call may take at most the time left
+        reply = await asyncio.to_thread(sized.structured, system=system, content=content,
                                         output_type=ask.Step, max_tokens=ask.MAX_STEP_TOKENS)
         totals["input"] += reply.usage.prompt_tokens
         totals["output"] += reply.usage.output_tokens
@@ -198,10 +209,11 @@ async def _answer(engagement: dict[str, Any], body: AskBody, request: Request, u
         return reply
 
     async def ask_model(system: str, content: str) -> ask.Step:
-        if deadline - time.monotonic() < ask.CALL_SECONDS:  # not enough time left for the call's own timeout
+        left = deadline - time.monotonic()
+        if left < ask.CALL_SECONDS:  # not enough time left for a call to finish in
             raise TimeoutError
         totals["calls"] += 1
-        task = asyncio.ensure_future(call_and_record(system, content))
+        task = asyncio.ensure_future(call_and_record(system, content, left))
         task.add_done_callback(lambda t: t.cancelled() or t.exception())  # never an unretrieved exception
         calls.append(task)
         reply: StructuredReply[ask.Step] | None = None

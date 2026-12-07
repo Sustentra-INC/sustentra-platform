@@ -118,7 +118,7 @@ def wired(store: FakeStore, monkeypatch: pytest.MonkeyPatch) -> FakeStore:  # no
 
 def use(monkeypatch: pytest.MonkeyPatch, model: FakeModel | None, settings: Settings = ON) -> None:
     monkeypatch.setattr(assistant_api, "get_settings", lambda: settings)
-    monkeypatch.setattr(assistant_api, "new_client", lambda s: model)
+    monkeypatch.setattr(assistant_api, "new_client", lambda s, timeout_s=None: model)
 
 
 def engagement(store: FakeStore, docs: int = 1, settings: dict[str, Any] | None = None,  # noqa: F811
@@ -540,6 +540,41 @@ def test_a_timed_out_question_still_records_its_call_and_holds_the_slot_until_it
     assert [e["metadata"]["outcome"] for e in audit_events(eid)] == ["ask_timeout"]
     assert audit_events(eid)[0]["metadata"]["model_calls"] == 1
     assert [(u["feature"], u["outcome"]) for u in usage(eid)] == [("ask_sustentra", "ok")]  # one ledger row
+
+
+def test_slow_calls_fit_the_budget_two_lookup_rounds_and_a_retry(wired: FakeStore,
+                                                                  monkeypatch: pytest.MonkeyPatch) -> None:
+    """The real budget is 150 s with 16 s calls; here it is scaled by 1/100 (1.5 s, 0.16 s calls, 0.3 s needed)."""
+
+    eid = engagement(wired, docs=1)
+    monkeypatch.setattr(ask, "MAX_SECONDS", 1.5)
+    monkeypatch.setattr(ask, "CALL_SECONDS", 0.3)
+    bad = {"answer": "Kent used 777 MMBtu [doc:D0#p1].", "cited": ["doc:D0#p1"]}
+
+    def good(content: str) -> dict[str, Any]:
+        return {"answer": "Kent used 310 MMBtu [doc:D0#p1].", "cited": ["doc:D0#p1"]}
+
+    model = FakeModel(tools(("list_documents", {})), tools(("get_document_values", {"document_id": "D0"})), bad, good,
+                      delay=0.16)
+    use(monkeypatch, model)
+    response = ask_it(eid)
+    assert response.status_code == 200 and response.json()["status"] == "answered", response.text
+    assert len(model.contents) == 4 and len(usage(eid)) == 4
+
+
+def test_each_call_is_given_the_time_left_as_its_timeout(wired: FakeStore, monkeypatch: pytest.MonkeyPatch) -> None:
+    eid = engagement(wired, docs=1)
+    seen: list[float | None] = []
+
+    def client_for(settings: Any, timeout_s: float | None = None) -> FakeModel:
+        seen.append(timeout_s)
+        return model
+
+    model = FakeModel({"answerable": False, "answer": "No data answers that."})
+    monkeypatch.setattr(assistant_api, "get_settings", lambda: ON)
+    monkeypatch.setattr(assistant_api, "new_client", client_for)
+    assert ask_it(eid).status_code == 200
+    assert seen[0] is None and seen[-1] is not None and 100 < seen[-1] <= ask.MAX_SECONDS
 
 
 def test_no_call_starts_without_its_own_timeout_left(wired: FakeStore, monkeypatch: pytest.MonkeyPatch) -> None:

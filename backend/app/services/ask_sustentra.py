@@ -45,8 +45,8 @@ MAX_EVIDENCE_CHARS = 70_000  # all lookups of one question; past it the model mu
 MAX_ANSWER = 3000
 MAX_CHECK_FAILURES = 2  # an answer that fails the check (or a reply that is cut off or not valid) is sent back this many times
 MAX_NO_DATA = 400  # a "the data does not answer" reply is one or two sentences
-MAX_SECONDS = 120  # per question, all calls and lookups together
-CALL_SECONDS = 90  # a model call is started only when at least this much of MAX_SECONDS is left (its own timeout)
+MAX_SECONDS = 150  # per question, all calls and lookups together
+CALL_SECONDS = 30  # a model call starts only with at least this much of MAX_SECONDS left; its timeout is the time left
 
 REQUEST_TYPES = ("missing_document", "replace_document", "missing_data", "clarify", "confirm_or_restate")
 
@@ -227,13 +227,24 @@ class Evidence:
 # approx.98765). A single digit inside a name (CO2, CH4, N2O, H2O) is not a figure. Text is NFKC-normalised first, so
 # superscript, full-width and other look-alike digits count as digits.
 _NUMBER = re.compile(
-    r"(?<![\w.])(?:\d[\d,_]*(?:\.\d+)?|\.\d+)"
-    r"|(?<=[^\W\d_]|\.)(?:\d[\d,_]*[.,]\d[\d,_.]*|\d{3,}[\d,_]*(?:\.\d+)?)")
+    r"(?<![\w.])(?:\d+(?:\.\d+)?[eE][-+]?\d+|\d[\d,_]*(?:\.\d+)?|\.\d+)"
+    r"|(?<=[^\W\d]|\.|_)(?:\d+(?:\.\d+)?[eE][-+]?\d+|\d[\d,_]*[.,]\d[\d,_.]*|\d{3,}[\d,_]*(?:\.\d+)?)")
 # The few exact names that carry a digit but state no figure about the engagement.
 _EXEMPT = re.compile(
     r"(?:\bscopes?\s*[123]\b|\bISO\s*14064(?:-\d)?\b|\bSB\s*(?:253|219)\b|\bAR[4-6]\b|\bGWP[-\s]?100\b)",
     re.IGNORECASE)
 _LIST_ITEM = re.compile(r"^\s*(?:\d{1,2}[.)]|[-*•])\s+", re.MULTILINE)
+
+
+_DOTS = str.maketrans({"\u2024": ".", "\u3002": ".", "\uff0e": ".", "\ufe52": "."})
+
+
+def normal(text: str) -> str:
+    """Text as it is checked and returned: look-alike dots as dots, NFKC, and invisible format characters (zero-width
+    spaces and joiners, soft hyphen, word joiner, bidi marks: Unicode category Cf) removed."""
+
+    text = unicodedata.normalize("NFKC", str(text or "").translate(_DOTS))
+    return "".join(c for c in text if unicodedata.category(c) != "Cf")
 
 
 def _decimal(token: str) -> Decimal | None:
@@ -246,13 +257,13 @@ def _decimal(token: str) -> Decimal | None:
 def numbers_in(text: str) -> set[Decimal]:
     """Every figure written in ``text`` (commas dropped), for what a lookup returned."""
 
-    return {d for d in (_decimal(m) for m in _NUMBER.findall(unicodedata.normalize("NFKC", text))) if d is not None}
+    return {d for d in (_decimal(m) for m in _NUMBER.findall(normal(text))) if d is not None}
 
 
 def _stated_numbers(text: str) -> list[str]:
     """The figures an answer states: not its refs, list numbering or scope and gas names."""
 
-    text = MARKER.sub(" ", unicodedata.normalize("NFKC", text))
+    text = MARKER.sub(" ", normal(text))
     text = _LIST_ITEM.sub("", text)
     text = _EXEMPT.sub(" ", text)
     return _NUMBER.findall(text)
@@ -413,13 +424,13 @@ def build_content(question: str, history: Sequence[Mapping[str, str]], evidence:
 # --- the checks ----------------------------------------------------------------------------------------------
 
 def _clean(text: str, limit: int) -> str:
-    return " ".join(str(text or "").replace("\x00", "").split())[:limit].strip()
+    return " ".join(normal(text).replace("\x00", "").split())[:limit].strip()
 
 
 def clean_answer(text: str) -> str:
     """The answer with its paragraphs and list lines kept: control characters gone, runs of blank lines folded."""
 
-    lines = [" ".join(line.replace("\x00", "").split()) for line in str(text or "").splitlines()]
+    lines = [" ".join(line.replace("\x00", "").split()) for line in normal(text).splitlines()]
     return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()[:MAX_ANSWER]
 
 
@@ -453,8 +464,9 @@ def check_answer(step: Step, evidence: Evidence, *, looked_up: bool) -> tuple[li
 
 _NEGATION = re.compile(r"\b(?:no|not|none|nothing|cannot|can't|couldn't|doesn't|does not|don't|do not|unable|without|"
                        r"only answer|isn't|is not|aren't|are not)\b", re.IGNORECASE)
-_STATE_WORDS = re.compile(r"\b(?:verified|accepted|approved|complete[d]?|finished|ready|fine|confirmed|signed|all clear|reviewed)\b",
-                          re.IGNORECASE)
+_STATE_WORDS = re.compile(
+    r"\b(?<!not )(?<!n't )(?<!no )(?:verified|accepted|approved|complete[d]?|finished|ready|fine|confirmed|signed|"
+    r"all clear|reviewed|sound)\b", re.IGNORECASE)
 
 
 def _no_data_problems(answer: str, cited: Sequence[str]) -> list[str]:
@@ -476,11 +488,23 @@ _URL = re.compile(
     r"|\b(?:[a-z0-9-]+\.)+(?!(?:" + _FILE_ENDINGS + r")\b)[a-z]{2,}\b(?:/\S*)?", re.IGNORECASE)
 
 
+_FILE = re.compile(r"(?<![\w/.-])[\w-]+(?:\.[\w-]+)*\.(?:" + _FILE_ENDINGS + r")\b", re.IGNORECASE)
+
+
 def strip_urls(text: str) -> str:
     """A draft is text for the client, never a link the model chose: web addresses (also bare domains, defanged
-    ``hxxp`` and ``[.]`` forms) and email addresses are removed. File names (gas-bill.pdf) stay."""
+    ``hxxp`` and ``[.]`` forms, look-alike dots) and email addresses are removed. Whole file names with a document
+    extension (Kent.Cannery.pdf, gas-bill.pdf) stay."""
 
-    return " ".join(_URL.sub(" ", text).split())
+    kept: list[str] = []
+
+    def keep(m: re.Match[str]) -> str:
+        kept.append(m.group(0))
+        return f"\ue000{len(kept) - 1}\ue001"
+
+    out = _URL.sub(" ", _FILE.sub(keep, normal(text)))
+    out = re.sub(r"\ue000(\d+)\ue001", lambda m: kept[int(m.group(1))], out)
+    return " ".join(out.split())
 
 
 def _draft_text(draft: DraftRequest) -> str:

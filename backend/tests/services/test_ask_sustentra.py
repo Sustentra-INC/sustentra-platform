@@ -445,3 +445,42 @@ def test_bare_domains_defanged_links_and_emails_are_stripped_but_file_names_stay
     kept = out.draft_request["body"]
     assert "evil" not in kept and "mallory" not in kept and "bad.io" not in kept
     assert "gas-bill.pdf" in kept and "march.xlsx" in kept and "310 MMBtu" in kept
+
+
+# --- invisible characters, underscores, scientific notation, look-alike dots (re-review) ---------------------
+
+@pytest.mark.parametrize("answer", [
+    "Total 9\u200b8\u200b7\u200b6\u200b5 t [doc:D1#p1].", "Total 98\u200b765 t [doc:D1#p1].",
+    "Total 1\u00ad2\u00ad3\u00ad4\u00ad5 t [doc:D1#p1].", "Total 1\u20602\u20603\u20604\u20605 t [doc:D1#p1].",
+    "Total t_98765 [doc:D1#p1].", "Total _98765 t [doc:D1#p1].", "Total 1e5 t [doc:D1#p1].",
+    "Total 1.2E+3 t [doc:D1#p1].", "Total 9e4 t [doc:D1#p1]."])
+def test_invisible_characters_underscores_and_scientific_notation_do_not_hide_a_number(answer: str) -> None:
+    assert ask.ungrounded_numbers(answer, {Decimal(310)}), answer
+    out = go(Script(LOOKUP, *[step(answer=answer, cited=["doc:D1#p1"])] * 3))
+    assert out.status == "unverified", answer
+
+
+def test_scientific_notation_is_one_value_and_true_ones_are_accepted() -> None:
+    assert ask.ungrounded_numbers("About 1.2E+3 and 1e5", {Decimal("1200"), Decimal("100000")}) == []
+    assert ask.numbers_in("1e5") == {Decimal("100000")}
+
+
+def test_format_characters_are_removed_from_what_is_returned() -> None:
+    out = go(Script(LOOKUP, step(answer="Kent\u200b used 310\u00ad MMBtu [doc:D1#p1].", cited=["doc:D1#p1"],
+                                 draft_request=[draft(title="Gas\u200b bill", body="Send the\u2060 bill.")])))
+    assert out.answer == "Kent used 310 MMBtu [doc:D1#p1]." and out.draft_request is not None
+    assert out.draft_request["title"] == "Gas bill" and out.draft_request["body"] == "Send the bill."
+    assert "\u200b" not in str(out) and "\u2060" not in str(out)
+
+
+def test_a_not_ready_no_data_reply_is_fine_but_a_positive_state_claim_is_not() -> None:
+    assert go(Script(LOOKUP, step(answerable=False, answer="No March bill was received, so the line is not ready."))
+              ).status == "no_data"
+    bad = step(answerable=False, answer="No problem found; the line is ready.")
+    assert go(Script(LOOKUP, bad, bad, bad)).status == "unverified"
+
+
+def test_look_alike_dots_do_not_hide_a_domain_and_whole_file_names_stay() -> None:
+    for sneaky in ("evil\u2024test", "evil\u3002test", "evil\uff0etest", "evil\ufe52test"):
+        assert "evil" not in ask.strip_urls(f"Upload to {sneaky} now"), sneaky
+    assert ask.strip_urls("Send Kent.Cannery.pdf and gas-bill-0.pdf") == "Send Kent.Cannery.pdf and gas-bill-0.pdf"
