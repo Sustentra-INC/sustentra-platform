@@ -693,8 +693,8 @@ def test_the_workpaper_export_has_a_sign_offs_sheet_with_the_latest_sign_offs(li
     assert response.status_code == 200, response.text
     sheet = load_workbook(io.BytesIO(response.content))["Sign-offs"]
     rows = [[c.value for c in r] for r in sheet.iter_rows(min_row=3)]
-    assert [(r[0], r[1], r[5], r[6]) for r in rows] == [
+    assert [(r[0], r[1], r[6], r[7]) for r in rows] == [
         ("Data point review (verification)", "Page", "Changed since signing", "values"),
         ("Methodology review", "Page", "Current", None),
         ("Data point review, block: scope1", "Data point review block", "Changed since signing", "values")]
-    assert all(r[2] and r[4] for r in rows)  # who and when
+    assert all(r[2] and r[4] == "Reviewer" and r[5].endswith(" UTC") for r in rows)  # who, role, when in UTC

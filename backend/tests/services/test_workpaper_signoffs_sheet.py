@@ -24,7 +24,7 @@ def _state(kind: str, key: str, *, name: str = "Avery Lane", initials: str = "AL
 
 STATES = [
     _state("calc_line", LINE, name="Sam Ortiz", initials="SO", at="2026-12-03T09:00:00+00:00"),
-    _state("page", "verification", stale=["values", "documents"]),
+    _state("page", "verification", at="2026-12-02T05:00:00-05:00", stale=["values", "documents"]),  # 10:00 UTC
     _state("verification_block", "scope1", at="2026-12-02T11:30:00+00:00"),
     _state("page", "methodology_review", name="=Mallory", initials="=M", at="2026-12-01T08:15:00+00:00"),
     _state("page", "verification", signed=False, at="2026-12-05T00:00:00+00:00"),  # cancelled: not listed
@@ -63,12 +63,12 @@ def test_the_latest_sign_off_of_each_page_block_and_line_is_listed_with_who_when
         ["Data point review, block: scope1", "Data point review block"],
         ["Stationary combustion, Natural gas, Harbor plant", "Calculation line"]]
     verification, methodology, block, line = rows
-    assert verification[2:5] == ["Avery Lane", "AL", "2026-12-02 10:00:00"]
-    assert verification[5:7] == ["Changed since signing", "values, documents"]
-    assert verification[7] == "values, calculation lines, methodology, engagement settings, documents"
-    assert methodology[5:8] == ["Current", None, "methodology"]
-    assert block[4] == "2026-12-02 11:30:00" and block[5] == "Current"
-    assert line[2:5] == ["Sam Ortiz", "SO", "2026-12-03 09:00:00"] and line[5] == "Current"
+    assert verification[2:6] == ["Avery Lane", "AL", "Reviewer", "2026-12-02 10:00:00 UTC"]  # 05:00 at -05:00
+    assert verification[6:8] == ["Changed since signing", "values, documents"]
+    assert verification[8] == "values, calculation lines, methodology, engagement settings, documents"
+    assert methodology[6:9] == ["Current", None, "methodology"]
+    assert block[5] == "2026-12-02 11:30:00 UTC" and block[6] == "Current"
+    assert line[2:6] == ["Sam Ortiz", "SO", "Reviewer", "2026-12-03 09:00:00 UTC"] and line[6] == "Current"
     assert len(rows) == 4  # the cancelled sign-off is not a sign-off
 
 
@@ -89,3 +89,12 @@ def test_no_sign_offs_gives_an_empty_sheet_and_unreadable_ones_say_so() -> None:
 
 def test_the_sign_offs_sheet_is_protected_like_the_others() -> None:
     assert _build(signoffs=STATES)["Sign-offs"].protection.sheet is True
+
+
+def test_a_moment_without_a_zone_is_taken_as_utc_and_the_zone_is_always_written() -> None:
+    from backend.app.services.workpaper_export_service import _when_utc
+
+    assert _when_utc("2026-12-02T10:00:00") == "2026-12-02 10:00:00 UTC"
+    assert _when_utc("2026-12-02T10:00:00Z") == "2026-12-02 10:00:00 UTC"
+    assert _when_utc("2026-12-02T23:30:00-05:00") == "2026-12-03 04:30:00 UTC"
+    assert _when_utc(None) is None

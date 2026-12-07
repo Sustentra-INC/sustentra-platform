@@ -248,6 +248,23 @@ def _when(value: Any) -> str:
     return str(value or "")[:19].replace("T", " ")
 
 
+def _when_utc(value: Any) -> str | None:
+    """A moment in UTC with the zone written: "2026-12-02 10:00:00 UTC". A time with no zone is taken as UTC. Anything
+    that is not a time is given as it was (cut as ``_when`` does), never guessed."""
+
+    moment: datetime | None = value if isinstance(value, datetime) else None
+    if moment is None and isinstance(value, str) and value.strip():
+        try:
+            moment = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+        except ValueError:
+            return _when(value)
+    if moment is None:
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    return moment.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S") + " UTC"
+
+
 _MONTH_ABBR = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 _ISO_DAY = re.compile(r"^(\d{4})-(\d{2})-(\d{2})")
 
@@ -952,8 +969,9 @@ def _notes_rows(comments: Sequence[Mapping[str, Any]], recalculation: Mapping[st
 
 _SIGNOFFS_UNAVAILABLE = ("The sign-offs could not be read for this export, so none are listed here. "
                          "Totals on the other sheets are unaffected.")
-_SIGNOFFS_HEADER = ["Where", "Kind", "Signed by", "Initials", "Signed at", "State", "What changed since", "What it covered"]
-_SIGNOFFS_WIDTHS = [52, 20, 24, 10, 20, 22, 36, 60]
+_SIGNOFFS_HEADER = ["Where", "Kind", "Signed by", "Initials", "Role", "Signed at (UTC)", "State", "What changed since",
+                    "What it covered"]
+_SIGNOFFS_WIDTHS = [52, 20, 24, 10, 12, 26, 22, 36, 60]
 _SIGNOFFS_NOTE = ("The latest sign-off on each page, block and calculation line of this engagement. A sign-off that was "
                   "cancelled is not listed. \"Changed since signing\" means something it covered was changed after it "
                   "was signed (the sign-off is then stale and needs signing again). The verification page, its blocks "
@@ -994,7 +1012,8 @@ def _signoff_rows(states: Sequence[Mapping[str, Any]], recalculation: Mapping[st
         stale = bool(state.get("stale"))
         listed.append((order.get(kind, 3), where.lower(), [
             where, _SIGNOFF_KIND.get(kind, _plain(kind)), by.get("name"), by.get("initials") or None,
-            _when(state.get("at")), "Changed since signing" if stale else "Current",
+            _plain(state.get("role")) if state.get("role") else None, _when_utc(state.get("at")),
+            "Changed since signing" if stale else "Current",
             state.get("stale_reason") if stale else None, covered], link))
     listed.sort(key=lambda t: (t[0], t[1]))
     return [t[2] for t in listed], [t[3] for t in listed]
