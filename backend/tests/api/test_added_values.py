@@ -653,3 +653,67 @@ def test_a_re_read_that_makes_the_added_records_index_never_merges_two_records(e
     assert sorted({i["record_index"] for i in merged}) == [1, 2, 3, 4]  # the added record moved after the read's
     assert {i["record_index"] for i in merged if "added-" in i["candidate_id"]} == {4}
     assert items_with_added(reread, []) is reread  # no added values: the items as they are
+# --- review fixes -------------------------------------------------------------------------------------------------
+def test_a_highlight_never_reopens_a_settled_ai_conflict(env: Env, client: TestClient) -> None:
+    """The read gave 400 and (AI) 450 for the quantity, both flagged ai_conflict. The reviewer rejected 400 and accepted
+    450: 450 x 53.06 / 1000 = 23.877 t. A highlight of 460 goes on the accepted reading (a second reviewed value would
+    make the field a conflict and drop the bill to 0 t): 460 x 53.06 / 1000 = 24.4076 t."""
+
+    items = gas_bill_items(None, plant="Kansas City Plant")
+    first = {**items[1], "normalized_value": 400, "unit": "MMBtu", "validation_flags": ["ai_conflict"]}
+    second = {**first, "candidate_id": first["candidate_id"] + "::ai2", "normalized_value": 450}
+    items = [items[0], first, second, *items[2:]]
+    env.store.results[DOCUMENT] = [extraction_result(items, str(ORG_A))]
+    env.service._repository._store.clear()  # type: ignore[attr-defined]
+    env.accept(items, skip=("activity_quantity",))
+    env.service.submit_decision(candidate_of(first), "rejected", "member@example.com", org_id=str(ORG_A))
+    env.service.submit_decision(candidate_of(second), "accepted", "member@example.com", org_id=str(ORG_A))
+
+    def total() -> float:
+        result = _service(env.store).recalculate(_engagement(), lambda record: True)
+        return sum(line["mass_t"]["CO2"] for line in result["categories"]["stationary_combustion"]["lines"])
+
+    assert total() == pytest.approx(450 * KG_PER_MMBTU / 1000, rel=1e-12)
+    saved = add(client, value="460", location=None)
+    assert saved.status_code == 201 and saved.json()["candidate_id"] == second["candidate_id"]
+    assert total() == pytest.approx(460 * KG_PER_MMBTU / 1000, rel=1e-12)  # 24.4076 t, not 0
+
+
+def test_live_marks_the_decision_a_card_is_built_from(env: Env, client: TestClient) -> None:
+    first, second = add(client, value="100").json(), add(client, value="250").json()
+    listed = {d["review_decision_id"]: d for d in client.get(f"/v1/documents/{DOCUMENT}/reviews").json()}
+    assert (listed[first["review_decision_id"]]["live"], listed[second["review_decision_id"]]["live"]) == (False, True)
+    assert second["live"] is True
+    client.put(f"/v1/evidence/{EVIDENCE}/fields/activity_quantity/review", json={
+        "candidate": second["candidate_snapshot"], "decision": "rejected", "reviewer_note": "wrong"})
+    listed = client.get(f"/v1/documents/{DOCUMENT}/reviews").json()
+    assert [d["review_decision_id"] for d in listed if d["live"] and d["reviewer_entered"]] == []  # no card
+    removed = client.delete(f"{URL}/{second['review_decision_id']}").json()
+    listed = {d["review_decision_id"]: d for d in client.get(f"/v1/documents/{DOCUMENT}/reviews").json()}
+    assert listed[removed["review_decision_id"]]["live"] is False and listed[second["review_decision_id"]]["live"] is False
+    assert all(d["live"] is False for d in listed.values() if d["reviewer_entered"])
+    older = [d for d in listed.values() if not d["reviewer_entered"] and d["decision"] == "accepted"]
+    assert older and all(d["live"] is True for d in older)  # the accepts of the other five fields
+    assert all(d["live"] is False for d in client.get(f"/v1/evidence/{EVIDENCE}/reviews").json()
+               if d["review_decision_id"] in (first["review_decision_id"], second["review_decision_id"]))
+
+
+def test_a_csv_cell_outside_the_data_a_date_with_trailing_words_and_odd_numbers_are_refused(env: Env,
+                                                                                            client: TestClient) -> None:
+    env.file("fuel.csv", make_csv)  # three rows of two columns
+    for cell in ("Z999", "C1", "A4"):
+        refused = add(client, location={"kind": "cell", "cell": cell})
+        assert (refused.status_code, refused.json()) == (422, {"detail": "cell_not_found"}), cell
+    assert add(client, location={"kind": "cell", "cell": "B3"}).status_code == 201
+    env.file("bill.pdf", make_pdf)
+    for text in ("2025-01-02 is not what the bill says", "2025-01-02T10:00", "Jan 2 2025"):
+        refused = add(client, field_name="service_period_start", value=text, unit=None, location=None)
+        assert (refused.status_code, refused.json()) == (422, {"detail": "value_invalid"}), text
+    assert add(client, field_name="service_period_start", value=" 2025-01-02 ", unit=None,
+               location=None).json()["reviewed_value"] == "2025-01-02"
+    assert add(client, value="1_000", location=None).json() == {"detail": "value_invalid"}
+    for bad, kind in (("1_000", "number"), (2024.5, "integer"), ("2024.5", "integer")):
+        with pytest.raises(Exception) as caught:
+            added_values._checked_value(bad, kind)
+        assert getattr(caught.value, "detail", None) == "value_invalid", (bad, kind)
+    assert added_values._checked_value("2024", "integer") == 2024.0 and added_values._checked_value(7, "integer") == 7
