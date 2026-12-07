@@ -28,7 +28,7 @@ from backend.app.api.engagements import _visible, require_open_engagement
 from backend.app.api.s1_access import can_see, s1_reader, s1_writer
 from backend.app.core.auth import CurrentUser
 from backend.app.core.db import get_db_session
-from backend.app.services import engagement_service, methodology_review, workpaper_item_service
+from backend.app.services import engagement_service, methodology_review, request_service, workpaper_item_service
 from backend.app.services.audit_log import write_audit_event
 from backend.app.services.request_origin import is_request_relationship
 from backend.app.services.workpaper_item_service import ITEM_KEY, MAX_PAYLOAD_BYTES
@@ -179,13 +179,21 @@ async def save_workpaper_item(
             payload["relationships"] = [*(r for r in sent if not is_request_relationship(r)), *kept] \
                 if isinstance(sent, list) else kept
     client_actor_ignored = False
-    if kind in workpaper_item_service.SERVER_STAMPED:
+    actor = request_service.actor_of(user)
+    now = request_service.stamp(datetime.now(timezone.utc))
+    if kind == "document":
+        payload = workpaper_item_service.stamp_notes(
+            payload, before_decision or None, author=actor.name, now=now)  # R-1: a note's author and time
+    elif kind in workpaper_item_service.SERVER_STAMPED:
         # R-1: who did it and when come from the session and the server clock, never from the payload.
+        await engagement_service.lock_engagement(db, str(engagement["id"]))  # two first saves cannot both win
         stored = await workpaper_item_service.get_items(db, engagement["id"], kind, [item_key], for_update=True)
-        full_name = user.full_name or " ".join(p for p in (user.first_name, user.last_name) if p)
-        payload, client_actor_ignored = workpaper_item_service.stamp_actors(
-            kind, payload, stored[0]["payload"] if stored else None,
-            name=full_name or user.email, login=user.email, now=datetime.now(timezone.utc).isoformat())
+        try:
+            payload, client_actor_ignored = workpaper_item_service.stamp_actors(
+                kind, payload, stored[0]["payload"] if stored else None,
+                name=actor.name, login=actor.login, now=now)
+        except ValueError:
+            raise HTTPException(status_code=422, detail="examinationState: not_examined, examined_no_exceptions or finding_raised.")
     row = await workpaper_item_service.save_item(
         db,
         org_id=engagement["org_id"],

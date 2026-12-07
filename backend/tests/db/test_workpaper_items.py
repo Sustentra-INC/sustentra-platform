@@ -205,6 +205,7 @@ def test_the_server_sets_who_registered_a_finding_and_when_ignoring_the_browser(
     first = _payload(engagement["id"], "finding", "finding-1")
     assert first["registeredBy"] == first["recordedBy"] == "Real Member"
     assert first["registeredAt"].startswith("20") and not first["registeredAt"].startswith("2001")
+    assert first["registeredAt"].endswith("Z") and len(first["registeredAt"]) == 24
     assert first["recordedAt"] == first["registeredAt"]
 
     # Another person edits it later: registration stays, the last save is theirs. Client values are ignored again.
@@ -222,30 +223,78 @@ def test_the_server_sets_who_registered_a_finding_and_when_ignoring_the_browser(
 def test_the_server_sets_who_examined_and_when_and_undo_clears_it() -> None:
     engagement = create()
     asyncio.run(_admin("UPDATE users SET full_name = NULL WHERE id = $1", A_MEMBER))
-    claimed = {"examinationState": "examined_no_exceptions", "nextActionWith": "none", "examinedBy": "Someone Else",
-               "examinedByLogin": "else@x.test", "examinedAt": "2001-01-01T00:00:00Z"}
-    save(engagement["id"], "examination", "calc:L1", claimed)
+    forged = {"examinedBy": "Someone Else", "examinedByLogin": "else@x.test", "examinedAt": "2001-01-01T00:00:00Z"}
+    state = {"nextActionWith": "none"}
+    save(engagement["id"], "examination", "calc:L1", {**state, "examinationState": "examined_no_exceptions", **forged})
     done = _payload(engagement["id"], "examination", "calc:L1")
     assert done["examinedBy"] == "member@acme.test"  # no full name: the login
     assert done["examinedByLogin"] == "member@acme.test"
     assert not done["examinedAt"].startswith("2001")
+    assert done["examinedAt"].endswith("Z") and len(done["examinedAt"]) == 24  # the format of every server time
 
-    # Saving again unchanged by another person keeps the original examiner and time.
-    save(engagement["id"], "examination", "calc:L1", {**claimed, "nextActionWith": "me"}, token="a_admin")
+    # Saved again in the same state by another person: the original examiner and time stay.
+    save(engagement["id"], "examination", "calc:L1",
+         {"nextActionWith": "me", "examinationState": "examined_no_exceptions"}, token="a_admin")
     again = _payload(engagement["id"], "examination", "calc:L1")
     assert (again["examinedBy"], again["examinedAt"]) == (done["examinedBy"], done["examinedAt"])
 
-    # A finding raised later keeps the examination stamp; undo (not_examined) removes it, even if the browser sends one.
-    save(engagement["id"], "examination", "calc:L1", {**claimed, "examinationState": "finding_raised"})
-    assert _payload(engagement["id"], "examination", "calc:L1")["examinedAt"] == done["examinedAt"]
-    save(engagement["id"], "examination", "calc:L1", {**claimed, "examinationState": "not_examined"})
+    # A finding raised later keeps the stored stamp with NO client fields sent.
+    save(engagement["id"], "examination", "calc:L1", {**state, "examinationState": "finding_raised"})
+    raised = _payload(engagement["id"], "examination", "calc:L1")
+    assert (raised["examinedBy"], raised["examinedAt"]) == (done["examinedBy"], done["examinedAt"])
+    # Back to examined after a finding: a new act, a new stamp.
+    save(engagement["id"], "examination", "calc:L1", {**state, "examinationState": "examined_no_exceptions"})
+    assert _payload(engagement["id"], "examination", "calc:L1")["examinedAt"] > done["examinedAt"]
+    # Undo removes it, even if the browser sends one.
+    save(engagement["id"], "examination", "calc:L1", {**state, "examinationState": "not_examined", **forged})
     cleared = _payload(engagement["id"], "examination", "calc:L1")
     assert not {"examinedBy", "examinedByLogin", "examinedAt"} & cleared.keys()
     assert cleared["recordedBy"]
 
-    # A state that is not examined stays unstamped when the browser claims nothing; claims alone cannot stamp wrongly.
-    save(engagement["id"], "examination", "calc:L2", {"examinationState": "not_examined", "nextActionWith": "none"})
+    # finding_raised on a new item never creates a stamp, whatever the browser claims.
+    save(engagement["id"], "examination", "calc:L2", {**state, "examinationState": "finding_raised", **forged})
     assert "examinedBy" not in _payload(engagement["id"], "examination", "calc:L2")
+    # An unknown state is refused.
+    assert save(engagement["id"], "examination", "calc:L3", {"examinationState": "bogus"}).status_code == 422
+    assert save(engagement["id"], "examination", "calc:L3", {"nextActionWith": "none"}).status_code == 422
+
+
+def test_a_forged_save_still_exports_the_servers_registered_by_and_at() -> None:
+    import io
+
+    from openpyxl import load_workbook
+
+    from backend.app.services.workpaper_export_service import build_workbook
+
+    engagement = create()
+    asyncio.run(_admin("UPDATE users SET full_name = 'Real Member' WHERE id = $1", A_MEMBER))
+    save(engagement["id"], "finding", "finding-1",
+         {**FINDING, "registeredBy": "Forger", "registeredAt": "2001-01-01T00:00:00Z"})
+    listed = items(engagement["id"], kind="finding").json()["items"]
+    book = load_workbook(io.BytesIO(build_workbook(
+        engagement={"name": "E", "client_name": "C", "settings": {}}, recalculation={}, register={}, items=listed,
+        exported_by="x")))
+    row = [r for r in book["Findings"].iter_rows(min_row=2, values_only=True)][0]
+    assert row[5] == "Real Member" and not str(row[6]).startswith("2001") and str(row[6]).startswith("20")
+
+
+def test_document_notes_are_stamped_by_the_server_and_stored_ones_cannot_be_changed() -> None:
+    engagement = create()
+    asyncio.run(_admin("UPDATE users SET full_name = 'Real Member' WHERE id = $1", A_MEMBER))
+    asyncio.run(_admin("UPDATE users SET full_name = 'Real Admin' WHERE id = $1", A_ADMIN))
+    forged = {"id": "n-1", "text": "first", "author": "Forger", "at": "2001-01-01T00:00:00.000Z"}
+    save(engagement["id"], "document", "DOC-1", {"documentId": "DOC-1", "notes": [forged]})
+    first = _payload(engagement["id"], "document", "DOC-1")["notes"]
+    assert first[0]["author"] == "Real Member" and not first[0]["at"].startswith("2001") and first[0]["at"].endswith("Z")
+
+    # Another person adds a note and tries to rewrite the first note's author and time.
+    again = {"documentId": "DOC-1", "notes": [
+        {**first[0], "author": "Someone Else", "at": "2002-02-02T00:00:00.000Z", "text": "first"},
+        {"id": "n-2", "text": "second", "author": "Forger", "at": "2001-01-01T00:00:00.000Z"}]}
+    save(engagement["id"], "document", "DOC-1", again, token="a_admin")
+    notes = _payload(engagement["id"], "document", "DOC-1")["notes"]
+    assert (notes[0]["author"], notes[0]["at"]) == (first[0]["author"], first[0]["at"])
+    assert notes[1]["author"] == "Real Admin" and not notes[1]["at"].startswith("2001")
 
 
 def test_stored_values_are_left_alone_until_the_item_is_saved_again() -> None:

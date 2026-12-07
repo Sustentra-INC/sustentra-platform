@@ -86,6 +86,9 @@ SERVER_STAMPED = {
 }
 
 
+EXAMINATION_STATES = ("not_examined", "examined_no_exceptions", "finding_raised")
+
+
 def stamp_actors(
     kind: str,
     payload: dict[str, Any],
@@ -97,11 +100,12 @@ def stamp_actors(
 ) -> tuple[dict[str, Any], bool]:
     """The payload with its actor and time fields set by the server, and whether the browser sent a different value.
 
-    * finding: ``registeredBy``/``registeredAt`` are the person and time of the first save (kept on later saves);
-      ``recordedBy``/``recordedAt`` are those of this save.
-    * examination: ``examinedBy``/``examinedByLogin``/``examinedAt`` are the person and time that put it in its
-      examined state (kept while the state is unchanged, removed when it goes back to ``not_examined``);
-      ``recordedBy``/``recordedAt`` are those of this save.
+    * finding: ``registeredBy``/``registeredAt`` are the person and time of the first save; each stored one is kept on
+      later saves, a missing one is filled in. ``recordedBy``/``recordedAt`` are those of this save.
+    * examination (decided by the state and what is stored, never by fields the browser sends):
+      ``examined_no_exceptions`` keeps the stored stamp if the stored state is the same, else stamps now;
+      ``finding_raised`` keeps any stored stamp and never creates one; ``not_examined`` removes it.
+      ``recordedBy``/``recordedAt`` are those of this save. An unknown state raises ``ValueError``.
 
     A value the browser sent for any of these is dropped. Values already stored are kept, never re-derived."""
 
@@ -113,23 +117,44 @@ def stamp_actors(
     out = {k: v for k, v in payload.items() if k not in fields}
     out["recordedBy"], out["recordedAt"] = name, now
     if kind == "finding":
-        if kept.get("registeredAt") and kept.get("registeredBy"):
-            out["registeredBy"], out["registeredAt"] = kept["registeredBy"], kept["registeredAt"]
-        else:
-            out["registeredBy"], out["registeredAt"] = name, now
+        out["registeredBy"] = kept.get("registeredBy") or name
+        out["registeredAt"] = kept.get("registeredAt") or now
     else:
         state = out.get("examinationState")
-        claims = state == "examined_no_exceptions" or bool(sent.get("examinedBy") or sent.get("examinedAt"))
-        if state != "not_examined" and claims:
-            same_act = bool(kept.get("examinedAt")) and kept.get("examinationState") == state
-            if same_act or (kept.get("examinedAt") and state != "examined_no_exceptions"):
-                out["examinedBy"], out["examinedAt"] = kept.get("examinedBy") or name, kept["examinedAt"]
-                if kept.get("examinedByLogin"):
-                    out["examinedByLogin"] = kept["examinedByLogin"]
-            else:
-                out["examinedBy"], out["examinedByLogin"], out["examinedAt"] = name, login, now
+        if state not in EXAMINATION_STATES:
+            raise ValueError("examinationState")
+        had = bool(kept.get("examinedAt"))
+        if state == "examined_no_exceptions" and not (had and kept.get("examinationState") == state):
+            out["examinedBy"], out["examinedByLogin"], out["examinedAt"] = name, login, now
+        elif state != "not_examined" and had:
+            out["examinedAt"] = kept["examinedAt"]
+            out["examinedBy"] = kept.get("examinedBy") or name
+            if kept.get("examinedByLogin"):
+                out["examinedByLogin"] = kept["examinedByLogin"]
     overridden = any(out.get(k) != v for k, v in sent.items() if k not in ("recordedBy", "recordedAt"))
     return out, overridden
+
+
+def stamp_notes(payload: dict[str, Any], stored: dict[str, Any] | None, *, author: str, now: str) -> dict[str, Any]:
+    """A document decision's ``notes[]`` with ``author`` and ``at`` set by the server: a note whose ``id`` is stored
+    keeps its stored entry (the browser cannot change its author or time); any other note gets the session user and
+    the server's time."""
+
+    notes = payload.get("notes")
+    if not isinstance(notes, list):
+        return payload
+    old = stored.get("notes") if isinstance(stored, dict) else None
+    by_id = {n["id"]: n for n in old if isinstance(n, dict) and isinstance(n.get("id"), str)} \
+        if isinstance(old, list) else {}
+    out: list[Any] = []
+    for note in notes:
+        if not isinstance(note, dict):
+            out.append(note)
+        elif isinstance(note.get("id"), str) and note["id"] in by_id:
+            out.append({**note, **{k: by_id[note["id"]][k] for k in ("author", "at") if k in by_id[note["id"]]}})
+        else:
+            out.append({**note, "author": author, "at": now})
+    return {**payload, "notes": out}
 
 
 def payload_size(payload: dict[str, Any]) -> int:
