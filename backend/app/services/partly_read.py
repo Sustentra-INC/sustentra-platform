@@ -19,6 +19,7 @@ the sign-off look at this. Pure: nothing is read or written here.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Mapping
 from typing import Any
 
@@ -39,6 +40,10 @@ MAX_NOTE = 1000
 # ``pages_unread`` for the same pages).
 PREFIXES = (f"{READ_IN_PART}:", "pages_unread:", f"{SCAN_CAP_REACHED}:", f"{SCAN_UNCHECKED}:", "ai_pages_skipped:",
             "ai_time_budget:")
+# Runs saved before C-1 word two endings without the "Read in part" code: the 200-line cut ("ai_extraction: Some lines of
+# a long record were not shown ...") and the AI value reads' limit-before-the-first-call ("ai_cap_reached: ... so the values
+# were not read by Sustentra's AI"). Matched on their text; the bare ``ai_cap_reached:`` prefix is type routing's, never matched.
+_OLD_WORDS = re.compile(r"^ai_extraction: Some lines of a long record were not shown|^ai_cap_reached: .*so the values were not read")
 NOT_ADDED_KEY = "split_pages_not_added"  # on a document split off a file: the pages of that file not added as documents
 NOT_ADDED_REASON = "the file held more documents than are added as parts"
 
@@ -58,7 +63,7 @@ def reasons_of(run: Mapping[str, Any] | None, document: Mapping[str, Any] | None
     out: list[str] = []
     for warning in warnings:
         text = str(warning)
-        if not text.startswith(PREFIXES):
+        if not (text.startswith(PREFIXES) or _OLD_WORDS.search(text)):
             continue
         plain = plain_note(text)
         sentence = plain.split(": ", 1)[1] if ": " in plain else plain

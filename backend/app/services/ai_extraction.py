@@ -676,7 +676,8 @@ class AiExtraction:
         if capped and (log is None or log.done_at_open == 0):
             if log is not None:
                 log.stop(ai_read_progress.LIMIT)
-            return AssistOutcome(extraction_result, [dp.read_in_part(ai_record_fill.NO_VALUES, dp.LIMIT_REASON)])  # C-1: partly read
+            return AssistOutcome(extraction_result, [dp.read_in_part(ai_record_fill.NO_VALUES, dp.LIMIT_REASON)],
+                                not_read=ai_record_fill.NO_VALUES)  # C-1: partly read
         system = system_prompt(asked, sheets=any(isinstance(line, RowLine) for line in lines))
         output_type = reading_output(tuple(by_name))
         confidence_of = _confidence_of(parser_output)
@@ -807,7 +808,8 @@ class AiExtraction:
                                                  ai_only=ai_only)
             if not asks:
                 return AssistOutcome(extraction_result)
-            return AssistOutcome(extraction_result, [dp.read_in_part(ai_record_fill.NO_VALUES, dp.LIMIT_REASON)])
+            return AssistOutcome(extraction_result, [dp.read_in_part(ai_record_fill.NO_VALUES, dp.LIMIT_REASON)],
+                                not_read=ai_record_fill.NO_VALUES)
         filled = ai_record_fill.run(
             settings=settings, client=client, ledger=ledger, org_id=org_id, engagement_id=_uuid_or_none(engagement_id),
             document_id=document_id, lines=lines, extraction_result=extraction_result, targets=fields,

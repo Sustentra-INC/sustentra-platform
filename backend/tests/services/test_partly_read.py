@@ -279,3 +279,69 @@ def test_a_reported_figure_from_a_partly_read_summary_document_marks_the_compari
     # no number: the answer is the baseline's once the marks are removed
     store.latest_runs_by_document = lambda engagement_id: {}  # type: ignore[attr-defined]
     assert strip(result) == strip(recalculate(store))
+
+
+# --- runs saved before C-1 (R2) ----------------------------------------------------------------------------------------
+OLD_CUT = "ai_extraction: Some lines of a long record were not shown to Sustentra's AI (lines 41-240 in record 1)."
+OLD_CAP = ("ai_cap_reached: this month's limit on Sustentra's AI and scans is reached, so the values were not read by "
+           "Sustentra's AI.")
+
+
+def test_runs_saved_before_c1_still_count_as_partly_read() -> None:
+    assert partly_read.is_partly_read(run("R", OLD_CUT)) and partly_read.is_partly_read(run("R", OLD_CAP))
+    assert partly_read.reasons_of(run("R", OLD_CAP)) == [OLD_CAP.split(": ", 1)[1]]
+
+
+def test_the_bare_ai_cap_reached_code_of_type_routing_is_never_matched() -> None:
+    routing = ("ai_cap_reached: this month's limit on Sustentra's AI and scans is reached, so the type was not read by "
+               "Sustentra's AI.")
+    assert not partly_read.is_partly_read(run("R", routing))
+    assert not partly_read.is_partly_read(run("R", "ai_cap_reached:"))
+    assert not partly_read.is_partly_read(run("R", "ai_extraction: records not asked by Sustentra's AI: 2 with no rows."))
+
+
+# --- a part is marked when it is made (R3) -------------------------------------------------------------------------------
+def test_a_part_is_written_with_its_unread_pages_before_any_read_is_asked_for() -> None:
+    from backend.app.services import document_split as split
+    from backend.app.services.document_processing_service import DocumentProcessingService
+
+    order: list[str] = []
+    saved: list[dict] = []
+
+    class Uploads:
+        def upload_document(self, **kw: object) -> dict:
+            order.append("made")
+            saved.append(kw)
+            return {"document_id": "C1", "engagement_id": "ENG-1"}
+
+    service = DocumentProcessingService.__new__(DocumentProcessingService)
+    service._uploads = Uploads()  # type: ignore[attr-defined]
+    service._runs = type("Runs", (), {"latest_per_document": lambda self, engagement: []})()  # type: ignore[attr-defined]
+    service._ask_read = lambda child, run: order.append("read asked")  # type: ignore[method-assign]
+    service._ensure_reads = lambda run, existing: None  # type: ignore[method-assign]
+    old_pdf = split.pdf_part_bytes
+    split.pdf_part_bytes = lambda path, first, last: b"%PDF"  # type: ignore[assignment]
+    try:
+        plan = split.SplitPlan(page_count=300, children=(split.Segment("T1", 1, 3, split.EVIDENCE),), other=(),
+                               left_out=(split.Segment("T2", 290, 295, split.EVIDENCE),))
+        run_ = type("R", (), {"org_id": "o", "requested_by": "u"})()
+        service._make_children(run_, {"document_id": "P", "engagement_id": "ENG-1", "file_name": "f.pdf"}, "p", plan, [])  # type: ignore[arg-type]
+    finally:
+        split.pdf_part_bytes = old_pdf
+    assert order == ["made", "read asked"] and saved[0]["pages_not_added"] == "pages 290-295"
+
+
+def test_the_upload_service_stores_the_unread_pages_on_the_new_part(tmp_path: Any) -> None:
+    from backend.app.repositories.document_repository import InMemoryDocumentRepository
+    from backend.app.services.document_upload_service import DocumentUploadService
+    from backend.app.services.local_storage_service import LocalStorageService
+
+    uploads = DocumentUploadService(storage_service=LocalStorageService(tmp_path / "u"),
+                                    document_repository=InMemoryDocumentRepository())
+    made = uploads.upload_document(engagement_id="ENG-1", file_name="p.pdf", content=b"%PDF", mime_type="application/pdf",
+                                   document_role="source_evidence", uploaded_by="x", parent_document_id="P",
+                                   parent_pages={"from": 1, "to": 3}, pages_not_added="pages 290-295")
+    assert uploads.get_document(made["document_id"])[partly_read.NOT_ADDED_KEY] == "pages 290-295"
+    plain = uploads.upload_document(engagement_id="ENG-1", file_name="q.pdf", content=b"%PDF", mime_type="application/pdf",
+                                    document_role="source_evidence", uploaded_by="x")
+    assert partly_read.NOT_ADDED_KEY not in plain

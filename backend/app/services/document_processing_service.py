@@ -356,7 +356,8 @@ class DocumentProcessingService:
                 uploaded_by=str(document.get("uploaded_by") or run.requested_by),
                 org_id=run.org_id, batch_id=document.get("batch_id"),
                 uploaded_by_client=bool(document.get("uploaded_by_client")),
-                parent_document_id=parent_id, parent_pages=segment.pages)
+                parent_document_id=parent_id, parent_pages=segment.pages,
+                pages_not_added=", ".join(split.pages_text(s.first, s.last) for s in plan.left_out) or None)
             document_audit.record_automatic(document_audit.DOCUMENT_UPLOADED, run.org_id, child, via="split",
                                             parent_document_id=parent_id, parent_pages=segment.pages)
             self._ask_read(child, run)
