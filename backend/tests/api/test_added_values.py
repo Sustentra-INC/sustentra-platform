@@ -21,6 +21,7 @@ from backend.app.repositories.review_repository import InMemoryReviewDecisionRep
 from backend.app.services.review_bulk_service import candidate_of
 from backend.app.services.review_decision_service import ReviewDecisionService
 from backend.app.services.reviewed_evidence import (
+    items_with_added,
     group_reviewed_records,
     resolve_decisions,
     reviews_for_latest_type,
@@ -819,3 +820,75 @@ def test_removing_a_hand_added_record_fully_undoes_it_even_after_an_acceptance(e
     assert sorted(r.record_index for r in records) == [1, 2]
     listed = client.get(f"/v1/documents/{DOCUMENT}/reviews").json()
     assert not [d for d in listed if d["live"] and d.get("added_record")]  # nothing of it is live
+
+
+# --- review fixes (round 3) ---------------------------------------------------------------------------------------
+def _keyed(number: int, quantity: float | None, start: str, end: str) -> list[dict]:
+    """A month as a real read gives it: every value carries its record's key (index, then period)."""
+
+    items = _month(number, quantity, start, end)
+    for one in items:
+        one["record_key"] = f"r{number}:{start}..{end}"
+    return items
+
+
+def _field(env: Env, items: list[dict], index: int, name: str) -> Any:
+    records = group_reviewed_records(env.document, "CT-S1-FUELQTY", items, env.saved())
+    return {r.record_index: r for r in records}[index].fields[name]
+
+
+def test_a_value_filled_into_a_read_record_follows_that_record_when_a_re_read_renumbers(env: Env, client: TestClient) -> None:
+    """Hand-worked (MMBtu x 53.06 / 1000). January 100 is read, February's quantity was not found and is filled with 120:
+    220 MMBtu = 11.6732 t. The re-read finds December (90) first: January is now record 2 and February record 3 (still no
+    quantity). The filled 120 stays on FEBRUARY (record 3), never on January (record 2). The reviewer accepts everything
+    the re-read shows: December 90 + January 100 + February 120 = 310 MMBtu = 16.4486 t, and January's own 100 is not masked."""
+
+    def lacking(items: list[dict]) -> list[dict]:  # the read made February's record with no quantity candidate at all
+        return [i for i in items if i["field_name"] != "activity_quantity"]
+
+    jan, feb = _keyed(1, 100, "2025-01-01", "2025-01-31"), lacking(_keyed(2, None, "2025-02-01", "2025-02-28"))
+    env.store.results[DOCUMENT] = [extraction_result([*jan, *feb], str(ORG_A))]
+    env.service._repository._store.clear()  # type: ignore[attr-defined]
+    for one in [*jan, *feb]:
+        env.service.submit_decision(candidate_of(one), "accepted", "member@example.com", org_id=str(ORG_A))
+    assert _co2(env) == pytest.approx(100 * KG_PER_MMBTU / 1000, rel=1e-12)
+    assert add(client, record_index=2, value="120", location=None).status_code == 201
+    assert _co2(env) == pytest.approx(220 * KG_PER_MMBTU / 1000, rel=1e-12)
+
+    dec = _keyed(1, 90, "2024-12-01", "2024-12-31")
+    reread = [*dec, *_keyed(2, 100, "2025-01-01", "2025-01-31"), *lacking(_keyed(3, None, "2025-02-01", "2025-02-28"))]
+    env.store.results[DOCUMENT].append(extraction_result(reread, str(ORG_A)))
+    merged = items_with_added(reread, env.saved())
+    filled = next(i for i in merged if "added-" in i["candidate_id"])
+    assert (filled["record_index"], filled["record_key"]) == (3, "r3:2025-02-01..2025-02-28")  # February's, not index 2
+    assert _field(env, reread, 2, "activity_quantity").status != "edited"  # January's quantity is not the fill
+    assert _field(env, reread, 3, "activity_quantity").value == 120.0
+    for one in reread:  # the reviewer accepts what the re-read shows (the review screen's own candidates)
+        env.service.submit_decision(candidate_of(one), "accepted", "member@example.com", org_id=str(ORG_A))
+    assert _field(env, reread, 2, "activity_quantity").status == "accepted" and _field(
+        env, reread, 2, "activity_quantity").value == 100
+    assert _co2(env) == pytest.approx((90 + 100 + 120) * KG_PER_MMBTU / 1000, rel=1e-12)
+    # a re-read with no February at all: the fill applies to nothing, and is still listed
+    env.store.results[DOCUMENT].append(extraction_result(dec, str(ORG_A)))
+    assert items_with_added(dec, env.saved()) == dec
+    assert [d for d in client.get(f"/v1/documents/{DOCUMENT}/reviews").json() if d.get("reviewer_entered")]
+
+
+def test_a_highlight_goes_on_both_readings_when_both_were_reviewed_to_the_same_value(env: Env, client: TestClient) -> None:
+    """The read gave 400 and 450 (AI conflict). The reviewer edited the first to 450 and accepted the second at 450:
+    450 x 53.06 / 1000 = 23.877 t. A highlight of 460 is saved on both, so the field stays settled: 24.4076 t, not 0."""
+
+    items = gas_bill_items(None, plant="Kansas City Plant")
+    first = {**items[1], "normalized_value": 400, "unit": "MMBtu", "validation_flags": ["ai_conflict"]}
+    second = {**first, "candidate_id": first["candidate_id"] + "::ai2", "normalized_value": 450}
+    items = [items[0], first, second, *items[2:]]
+    env.store.results[DOCUMENT] = [extraction_result(items, str(ORG_A))]
+    env.service._repository._store.clear()  # type: ignore[attr-defined]
+    env.accept(items, skip=("activity_quantity",))
+    env.service.submit_decision(candidate_of(first), "edited", "member@example.com", 450.0, "MMBtu", org_id=str(ORG_A))
+    env.service.submit_decision(candidate_of(second), "accepted", "member@example.com", org_id=str(ORG_A))
+    assert _co2(env) == pytest.approx(450 * KG_PER_MMBTU / 1000, rel=1e-12)
+    saved = add(client, value="460", location=None)
+    assert saved.status_code == 201 and len(saved.json()["decisions"]) == 2
+    assert {d["candidate_id"] for d in saved.json()["decisions"]} == {first["candidate_id"], second["candidate_id"]}
+    assert _co2(env) == pytest.approx(460 * KG_PER_MMBTU / 1000, rel=1e-12)

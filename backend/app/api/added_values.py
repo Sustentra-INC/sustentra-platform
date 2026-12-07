@@ -382,23 +382,26 @@ def _field_on_type(items: list[dict[str, Any]], canonical_type_id: Any, field_na
 
 
 def _candidate_item(items: list[dict[str, Any]], decisions: list[dict[str, Any]], field_name: str,
-                    record_index: int | None) -> dict[str, Any] | None:
-    """The read's candidate for the field and record, or None when it has none (phase 2). When the read made two for it
-    (a conflict between Sustentra's AI and the rules), the one whose latest decision is accepted or edited (a settled
-    conflict is never reopened: a second reviewed value would make the field a conflict again and drop it from the
-    totals), else the one that already carries a decision, else the first. So a second add is a later decision on the
-    same candidate, never a second value."""
+                    record_index: int | None) -> list[dict[str, Any]]:
+    """The read's candidates the value is saved on, none when the read has none for the field and record (phase 2). When
+    the read made two (a conflict between Sustentra's AI and the rules): every one whose latest decision is accepted or
+    edited (a settled conflict is never reopened: one reviewed value on one reading and another on its twin would make the
+    field a conflict again and drop it from the totals; two readings already reviewed to the same value get the same new
+    value), else the one that already carries a decision, else the first. So a second add is a later decision on the same
+    candidate, never a second value."""
 
     same = [i for i in items if i.get("field_name") == field_name and i.get("record_index") == record_index]
     if not same:
-        return None
+        return []
     if len(same) > 1:
         resolved = [r.decision for r in resolve_decisions(same, decisions)]
-        for wanted in (("accepted", "edited"), None):
-            found = [i for i, d in zip(same, resolved) if d is not None and (wanted is None or d.get("decision") in wanted)]
-            if found:
-                return found[0]
-    return same[0]
+        reviewed = [i for i, d in zip(same, resolved) if d is not None and d.get("decision") in ("accepted", "edited")]
+        if reviewed:
+            return reviewed  # every reviewed reading gets the value: one reviewed value on two readings is a conflict
+        decided = [i for i, d in zip(same, resolved) if d is not None]
+        if decided:
+            return decided[:1]
+    return same[:1]
 
 
 def _source_of(document_id: str, place: dict[str, Any] | None) -> dict[str, Any]:
@@ -416,8 +419,10 @@ class Target:
     candidate to make (phase 2) on a record the read made or a record a reviewer built (``identity``)."""
 
     def __init__(self, item: dict[str, Any] | None, candidate: dict[str, Any] | None = None,
-                 identity: str | None = None, read_index: int | None = None) -> None:
+                 identity: str | None = None, read_index: int | None = None,
+                 twins: list[dict[str, Any]] | None = None) -> None:
         self.item, self.candidate, self.identity, self.read_index = item, candidate, identity, read_index
+        self.twins = twins or []  # the other reviewed readings of the same field and record (same value saved on them)
 
 
 def _target(field_name: str, payload: AddedValueRequest, items: list[dict[str, Any]], decisions: list[dict[str, Any]],
@@ -437,9 +442,9 @@ def _target(field_name: str, payload: AddedValueRequest, items: list[dict[str, A
     else:
         read_indexes = {i.get("record_index") for i in items}
         if payload.record_index in read_indexes:
-            item = _candidate_item(items, decisions, field_name, payload.record_index)
-            if item is not None:
-                return Target(item)
+            found = _candidate_item(items, decisions, field_name, payload.record_index)
+            if found:
+                return Target(found[0], twins=found[1:])
             for cid, saved in added.items():  # a value a reviewer added to a record the read made, before
                 if saved.get("field_name") == field_name and not saved.get("added_record") \
                         and saved.get("record_index") == payload.record_index:
@@ -558,6 +563,12 @@ def add_value(
         entries.append({"candidate": candidate, "decision": "edited", "reviewer_id": user.email,
                         "reviewed_value": value, "reviewed_unit": unit or None, "reviewer_note": note or None,
                         "org_id": org_of(user), "extra": extra})
+        for twin in target.twins:  # the same value on every other reviewed reading of the field
+            twin_candidate = candidate_of(twin)
+            for key in ("record_index", "record_key"):
+                if twin.get(key) is not None:
+                    twin_candidate[key] = twin[key]
+            entries.append({**entries[-1], "candidate": twin_candidate})
     for entry in entries:
         require_evidence(str(entry["candidate"]["evidence_id"]), user)
     audit = _audit(request, user, document, evidence_id, run_id or reviews_api._latest_run_id(evidence_id, document_id))
@@ -569,7 +580,8 @@ def add_value(
         if is_lock_timeout(exc):  # another save of this document held its lock for 20 s: nothing was saved
             raise _refuse(409, "busy_try_again") from None
         raise
-    now = added_record_numbers(items_with_added(items, [*decisions, *saved]))
+    # numbered as the document stands now (another request may have added a record at the same moment)
+    now = added_record_numbers(items_with_added(items, visible(service.list_by_document(document_id), user)))
     shown = reviews_api.with_location_keys(saved, {str(d["review_decision_id"]) for d in saved})
     for decision in shown:
         identity = decision.get("added_record")

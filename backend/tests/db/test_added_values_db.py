@@ -258,6 +258,7 @@ def test_two_new_records_at_once_are_two_records_and_one_request_can_carry_a_who
     assert [a.status_code for a in answers] == [201, 201], [a.text for a in answers]
     identities = {a.json()["added_record"] for a in answers}
     assert len(identities) == 2  # two records, never one merged record
+    assert sorted(a.json()["record_index"] for a in answers) == [1, 2]  # each answer reports its own record's number
     for answer, month in zip(answers, ("2025-03-01", "2025-04-01")):  # each gets its period by its identity
         extra = add(field_name="service_period_start", record=answer.json()["added_record"], record_index=None,
                     value=month, unit=None, location=None)

@@ -793,6 +793,8 @@ def _decision_key(decisions: list[dict], position: int) -> str | None:
     best: tuple[int, str] | None = None
     for i, other in enumerate(decisions):
         key = record_key_of(other.get("candidate_snapshot"))
+        if key and ADDED_BY_REVIEWER in ((other.get("candidate_snapshot") or {}).get("validation_flags") or []):
+            continue  # a value added by hand sits on the index it was made on: after a re-read that may be another record
         if key and _index_of(other) == index and _doc_of(other) == doc \
                 and (best is None or abs(i - position) <= best[0]):
             best = (abs(i - position), key)
@@ -918,6 +920,12 @@ def items_with_added(items: list[dict[str, Any]], reviews: Iterable[dict[str, An
         return items
     top = top_record_index(items)
     number: dict[str, int] = {}
+    read_records: dict[str, tuple[Any, str]] = {}  # identity of a read record -> its index and key in this read
+    for read in items:
+        key = record_key_of(read)
+        if key and record_identity(key):
+            read_records.setdefault(str(record_identity(key)), (read.get("record_index"), key))
+    placed: list[dict[str, Any]] = []
     for item in fresh:
         identity = item.get("added_record")
         if identity:
@@ -926,7 +934,15 @@ def items_with_added(items: list[dict[str, Any]], reviews: Iterable[dict[str, An
                 number[identity] = top
             item["record_index"] = number[identity]
             item["record_key"] = f"r{number[identity]}:{identity}"
-    return [*items, *fresh]
+        elif record_identity(record_key_of(item)):
+            # a value added to a record the read made: it goes on the record that has the same identity in THIS read, not
+            # on whichever record sits at the old index (a re-read renumbers); no such record: it applies to nothing
+            found = read_records.get(str(record_identity(record_key_of(item))))
+            if found is None:
+                continue
+            item["record_index"], item["record_key"] = found
+        placed.append(item)
+    return [*items, *placed]
 
 
 def top_record_index(items: list[dict[str, Any]]) -> int:
