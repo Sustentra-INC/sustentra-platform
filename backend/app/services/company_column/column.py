@@ -19,6 +19,7 @@ from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime
 from typing import Any
 
+from backend.app.domain import fuel_units
 from backend.app.services import emissions_calculator as calc
 from backend.app.services import review_field
 from backend.app.services.calc_trace import ops
@@ -135,11 +136,28 @@ def recomputed_of(trace: Mapping[str, Any] | None, value_id: str) -> list[tuple[
     return [f for f in found if f is not None and isinstance(f[0], (int, float)) and not isinstance(f[0], bool)]
 
 
+def _converted(company: float, company_unit: str | None, mine_unit: Any) -> float | None:
+    """E3 (R70): the company's number in the recomputed unit when the two are units of one dimension (energy:
+    therm, Dth, MMBtu, kWh, MWh, GJ, Btu; gas volume; liquid volume; mass), exactly (decimal arithmetic, never
+    rounded). None when either is not a known unit, they measure different things, or one is a fuel equivalent."""
+
+    if not company_unit or not isinstance(mine_unit, str):
+        return None
+    mine_canon, own_canon = fuel_units.canonical_unit(mine_unit), fuel_units.canonical_unit(company_unit)
+    if mine_canon is None or own_canon is None:
+        return None
+    try:
+        return fuel_units.convert_exact(company, own_canon, mine_canon)
+    except fuel_units.UnitError:
+        return None
+
+
 def compare(value: Any, unit: str | None, recomputed: list[tuple[Any, Any]], tolerance_pct: float
             ) -> dict[str, Any] | None:
     """``recomputed − company`` in the recomputed value's unit, judged against the materiality tolerance. A share held
-    as a fraction is compared as a percentage; any other unit must be the same. None when there is nothing to
-    compare (no number, or no recomputed value)."""
+    as a fraction is compared as a percentage; a company number in another unit of the same dimension is converted
+    exactly to the recomputed unit (``converted_from``); units of different dimensions are ``not_comparable``. None
+    when there is nothing to compare (no number, or no recomputed value)."""
 
     if not isinstance(value, (int, float)) or isinstance(value, bool) or not recomputed:
         return None
@@ -153,6 +171,14 @@ def compare(value: Any, unit: str | None, recomputed: list[tuple[Any, Any]], tol
             return {"recomputed": float(mine), "recomputed_unit": mine_unit, "company": company,
                     "difference": judged["difference"], "difference_pct": judged["difference_pct"],
                     "status": judged["status"], "tolerance_pct": tolerance_pct}
+    for mine, mine_unit in recomputed:
+        converted = _converted(company, company_unit, mine_unit)
+        if converted is not None:
+            judged = calc.compare("company", converted, float(mine), tolerance_pct)
+            return {"recomputed": float(mine), "recomputed_unit": mine_unit, "company": converted,
+                    "difference": judged["difference"], "difference_pct": judged["difference_pct"],
+                    "status": judged["status"], "tolerance_pct": tolerance_pct,
+                    "converted_from": {"value": company, "unit": company_unit}}
     mine, mine_unit = recomputed[0]
     return {"recomputed": float(mine), "recomputed_unit": mine_unit, "company": company, "difference": None,
             "difference_pct": None, "status": "not_comparable", "tolerance_pct": tolerance_pct}

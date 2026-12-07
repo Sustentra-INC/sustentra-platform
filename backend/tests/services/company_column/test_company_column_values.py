@@ -191,7 +191,7 @@ def test_the_identity_is_the_facility_cells_own_text_and_can_be_accepted() -> No
     assert (accepted["decision"]["value"], accepted["decision"]["cell"]) == ("IRV", "C25")
 
 
-def test_a_kg_mass_is_kept_in_kg_and_never_compared_with_tonnes() -> None:
+def test_a_kg_mass_is_kept_in_kg_and_compared_with_tonnes_after_an_exact_conversion() -> None:
     kg = Found("mass.CO2", 5300.0, "kg", "Calc", "G25", "5300", "rules", "mass")
     state = {"located": located({"mass.CO2": kg}), "decisions": {}}
     CELLS[("DOC-1", "Calc", "G25")] = "5300"
@@ -203,4 +203,69 @@ def test_a_kg_mass_is_kept_in_kg_and_never_compared_with_tonnes() -> None:
         {"id": "emissions.CO2", "recomputed": {"result": {"value": 5.3, "unit": "t"}}}]}]}
     shown = by_id(column.company_values(state, None, traced, 5.0))["mass.CO2"]
     assert (shown["value"], shown["unit"]) == (5300.0, "kg")
-    assert shown["comparison"]["status"] == "not_comparable" and shown["comparison"]["difference"] is None
+    # E3: kg and t are one dimension: 5,300 kg = 5.3 t exactly, so the difference to the recomputed 5.3 t is 0
+    comparison = shown["comparison"]
+    assert (comparison["company"], comparison["recomputed_unit"], comparison["difference"]) == (5.3, "t", 0.0)
+    assert comparison["converted_from"] == {"value": 5300.0, "unit": "kg"} and comparison["status"] == "within_tolerance"
+
+
+def test_the_company_total_in_therms_is_compared_with_the_recomputed_mmbtu() -> None:
+    """E3 (R70), the e2e repro: a confirmed 33,599.33 therm against a recomputed total in MMBtu was `not_comparable`.
+    33,599.33 therm x 0.1 = 3,359.933 MMBtu; against a recomputed 3,360.0 MMBtu the difference is 0.067 MMBtu."""
+
+    judged = column.compare(33599.33, "therm", [(3360.0, "MMBtu")], 5.0)
+    assert judged is not None
+    assert judged["status"] == "within_tolerance" and judged["recomputed_unit"] == "MMBtu"
+    assert judged["company"] == pytest.approx(3359.933, rel=1e-12)
+    assert judged["difference"] == pytest.approx(0.067, rel=1e-9)
+    assert judged["difference_pct"] == pytest.approx(0.067 / 3359.933 * 100, rel=1e-9)
+    assert judged["converted_from"] == {"value": 33599.33, "unit": "therm"}
+    # a gap past the tolerance is judged on the converted number: 33,599.33 therm vs 4,000 MMBtu = +640.067 (19.05 %)
+    over = column.compare(33599.33, "therm", [(4000.0, "MMBtu")], 5.0)
+    assert over is not None and over["status"] == "exceeds_tolerance"
+    assert over["difference"] == pytest.approx(640.067, rel=1e-9)
+    # the same unit is untouched: no conversion block
+    same = column.compare(3359.933, "MMBtu", [(3360.0, "MMBtu")], 5.0)
+    assert same is not None and "converted_from" not in same
+
+
+@pytest.mark.parametrize(("value", "unit", "mine", "mine_unit", "expected"), [
+    (10.0, "therm", 1.0, "Dth", 1.0),  # 10 therm = 1 Dth = 1 MMBtu
+    (1500.0, "kWh", 2.0, "MWh", 1.5),  # 1,500 kWh = 1.5 MWh
+    (100.0, "L", 30.0, "gal", 26.41720524),  # 100 x 0.2641720524 gal
+    (2000.0, "lb", 2.0, "short_ton", 1.0),  # 2,000 x 0.45359237 kg = 907.18474 kg = 1 short ton
+    (3.0, "Mcf", 3000.0, "scf", 3000.0),
+    (1.0, "MMBtu", 2.0, "therm", 10.0),  # the other direction
+])
+def test_units_of_one_dimension_are_converted_exactly(value: float, unit: str, mine: float, mine_unit: str,
+                                                      expected: float) -> None:
+    judged = column.compare(value, unit, [(mine, mine_unit)], 5.0)
+    assert judged is not None and judged["status"] != "not_comparable"
+    assert judged["company"] == pytest.approx(expected, rel=1e-12)
+    assert judged["difference"] == pytest.approx(mine - expected, rel=1e-12, abs=1e-12)
+
+
+@pytest.mark.parametrize(("unit", "mine_unit"), [
+    ("therm", "gal"),  # energy vs volume
+    ("lb", "MMBtu"),  # mass vs energy
+    ("GGE", "DGE"),  # fuel equivalents are never converted
+    ("kg", "t CO2e"),  # a compound unit
+    ("kg/MMBtu", "kg/therm"),  # factors keep the same-unit rule
+    ("widget", "MMBtu"),
+])
+def test_units_of_different_dimensions_stay_not_comparable(unit: str, mine_unit: str) -> None:
+    judged = column.compare(100.0, unit, [(5.0, mine_unit)], 5.0)
+    assert judged is not None and judged["status"] == "not_comparable" and judged["difference"] is None
+    assert "converted_from" not in judged
+
+
+def test_the_confirmed_therm_total_shows_its_difference_through_company_values() -> None:
+    state = {"located": located({"activity.total": TOTAL}), "decisions": {}}
+    state["decisions"]["activity.total"] = decide(column.seeded(None, "activity.total", state["located"]),
+                                                 "activity.total", "accept")
+    in_mmbtu = {**trace(), "inputs": {**trace()["inputs"],
+                                      "activity.total": {"recomputed": {"value": 3360.0, "unit": "MMBtu"}}}}
+    shown = by_id(column.company_values(state, None, in_mmbtu, 5.0))["activity.total"]
+    assert (shown["value"], shown["unit"]) == (33599.33, "therm")  # the company's number stays as the company wrote it
+    assert shown["comparison"]["status"] == "within_tolerance"
+    assert shown["comparison"]["difference"] == pytest.approx(0.067, rel=1e-9)

@@ -1,5 +1,9 @@
 # Changelog
 
+## E3 (R70): the company column compares values in convertible units (7 Dec 2026)
+
+A company value whose unit converts to the recomputed unit within one dimension (therm, Dth, MMBtu, kWh, MWh, GJ, Btu; scf, ccf, Mcf, MMcf, m3; gal, L, bbl; kg, lb, short ton, metric ton) is now compared: the company number is converted exactly (decimal arithmetic, no rounding) and `comparison` gives `difference`, `difference_pct` and `status` in the recomputed unit. Additive field `comparison.converted_from {value, unit}` (only when a conversion happened); in that case `comparison.company` is the converted number. Example: 33,599.33 therm against a recomputed 3,360.0 MMBtu: company 3,359.933 MMBtu, difference 0.067. Different dimensions, compound units and GGE/DGE stay `not_comparable`. A confirmed kg mass against a recomputed t is now compared (it was `not_comparable`). No recalculated number changes. Debo: show the difference in `recomputed_unit`; `converted_from` can be a tooltip ("33,599.33 therm").
+
 ## B-4: server sentences name Supporting documents, not "Evidence" or "Extraction Review" (6 Dec 2026)
 
 Stacked on B-3. Wording only: no route, field, code, status or number changes. The frontend maps halts and findings by code, never by sentence. Debo: nothing to wire; the UI shows these sentences as written. One sentence of the frontend's own still names "Extraction Review" (`RecalculationInputs.tsx:172-173`, "Review it in Extraction Review to include it."): change it to "Open it from Supporting documents to review it." The Excel sheet named "Evidence" and "Setup" in the hints are unchanged.
