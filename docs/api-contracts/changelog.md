@@ -1,5 +1,14 @@
 # Changelog
 
+## B-9: Word and email files in their original layout (6 Dec 2026)
+
+One route is new: `GET /documents/{document_id}/rendered` (documented in supporting-documents.md). No migration, no number changes, no AI call. New dependencies `mammoth` and `nh3` (with mammoth's `cobble`), pinned with uv in `backend/requirements.txt` and `requirements-dev.txt`; no system dependency (no LibreOffice).
+
+- `.docx` is converted to HTML (mammoth); `.eml` shows its HTML body, else its text. Everything is sanitized with nh3 (allow-list of tags and attributes; no scripts, styles, forms, frames or remote images; links http, https or mailto; only the file's own images, as small `data:` images).
+- The response carries `line_map`: each numbered line of `GET …/content` (the line a value is read from) to the element (`data-b`) and the text range holding it, so the page can outline a value. Word headers and footers are not part of the layout (`reason: header_or_footer`).
+- Word packages go through the same zip budgets as reading, and every XML part is checked for a DOCTYPE before mammoth opens it. A layout over 100,000 blocks or 4,000,000 characters is refused (422), never cut.
+- Internal: `email_reader` keeps the sender's HTML body (`EmailPackage.body_html`) next to its text; `docx_parser.docx_parts` returns the header, body and footer lines (`docx_text` is unchanged).
+
 ## C-1: documents Sustentra's AI read only in part block bulk accept, export and sign-off until a person resolves them (6 Dec 2026)
 
 One route is new (`POST …/documents/{document_id}/partial-acceptance`), no migration. **No number changes: values accepted one by one count exactly as before** (proved on the existing recalculation fixtures: with every document read in part, the answer is identical key for key once the added `incomplete` fields are removed). Only the bulk path, the totals' marks, the export and the sign-off change.

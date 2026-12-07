@@ -168,6 +168,25 @@ Extra errors (all `{"detail": "<code>"}`):
 | `422` | `focus_not_supported` | the file is a CSV, Word, text or email file |
 | `415` / `422` | (text) | a PDF or image, or a workbook that cannot be opened safely: unchanged |
 
+### GET /api/v1/documents/{document_id}/rendered  `[merging: B-9]`
+
+A **Word (`.docx`) or email (`.eml`)** file in its original layout (headings, lists, tables, bold and italic, links, the file's own images), as sanitized HTML, with a map from the line references values carry to the elements. Same guard and scope as `/content` (`s1_reader`; another org's document is `404`). `Cache-Control: private, no-store`; the server keeps a small cache keyed by the stored file, so repeat views are cheap. Response `200`:
+
+```json
+{ "kind": "html", "format": "docx", "html": "<h1 data-b=\"0\">Gas bill</h1><p data-b=\"1\">Total 42 therms</p>…",
+  "blocks": 9, "lines": 7, "truncated": false,
+  "line_map": [ { "line": 1, "block": null, "reason": "header_or_footer" },
+                { "line": 3, "block": 1, "start": 0, "end": 15 } ] }
+```
+
+- `html` is a fragment: insert it with `innerHTML` (it is already sanitized: no scripts, styles, forms, frames, remote images or fetches; links are `http`, `https` or `mailto` only and carry `rel="noopener noreferrer"`; an image is shown only when the file itself carries it, as a `data:` PNG, JPEG or GIF of at most 1 MB). The page's own CSS styles it; fonts, colours and sizes from the file are not kept. Open links in a new tab.
+- `format`: `docx` or `eml`. For an email: its headers, then the message (the sender's HTML when it had one, else its text line by line), then the names of its attachments, then each forwarded message the same way.
+- **Line map.** `lines` is the number of lines in `GET /documents/{id}/content` (`lines[n-1]`; a value's line reference or `parser_block_ids` position `n` is the same `n`). Every element that holds a line of text carries `data-b="<k>"` (0-based, document order). `line_map` has one entry per line: `{line, block, start, end}` means line `n` sits in the element `[data-b="k"]`, at characters `start` to `end` of that element's `textContent` (UTF-16 units, as `String.length` counts). A table row is one line (its cells joined) and one block, covering the whole row. Several lines in one element (a paragraph with line breaks) share a `block` with consecutive ranges. A line with no place has `"block": null` and `reason`: `header_or_footer` (a Word header or footer: in the lines view, not in the layout) or `not_found` (a converter reshaped the text; show it in the lines view). Whitespace is ignored when matching, so a range may include spaces the line did not have.
+- `truncated`: the lines list of `/content` was cut (same as there); the HTML is never cut.
+- Errors: `404` (not found or another org's), `415` (not a Word or email file: use `/content` or the pages), `422` (the file cannot be opened, is a zip bomb or has a DOCTYPE, or is too large to draw: more than 100,000 blocks or 4,000,000 characters of HTML; use `/content`). `.doc`, `.msg`, `.txt`, spreadsheets, PDFs and images are `415` here.
+- Frontend after: show the rendered view for `.docx` and `.eml` (a toggle with the lines view); to outline a value, find `[data-b="k"]` and wrap characters `start..end` of its text.
+- **New dependencies:** `mammoth` (Word to HTML) and `nh3` (HTML sanitizer, Rust, prebuilt wheels), pinned in `backend/requirements.txt`.
+
 ### POST /api/v1/engagements/{engagement_id}/documents  `[live on staging]`
 
 Registers metadata for a file that is already stored. **Not for the UI** (the upload route does this); listed here for completeness. Body: `file_name`, `mime_type`, `storage_uri`, `document_role` (all required), optional `document_type`, `evidence_id`; `processing_status` and `uploaded_by` are ignored (a new document starts `queued`, the uploader is the signed-in user). `storage_uri` must be a stored file of **this engagement** of the caller's organization (`<org>/<engagement>/...`) that exists; anything else (another engagement's file, another org's, a made-up path) is `404` with `detail` `File not found.` (it was `400` for another org's file).
