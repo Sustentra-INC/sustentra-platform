@@ -269,3 +269,30 @@ def test_the_confirmed_therm_total_shows_its_difference_through_company_values()
     assert (shown["value"], shown["unit"]) == (33599.33, "therm")  # the company's number stays as the company wrote it
     assert shown["comparison"]["status"] == "within_tolerance"
     assert shown["comparison"]["difference"] == pytest.approx(0.067, rel=1e-9)
+
+
+@pytest.mark.parametrize(("value", "unit", "mine", "mine_unit", "expected"), [
+    (5300.0, "kg CO2e", 5.3, "t CO2e", 5.3),  # 5,300 x 1 / 1,000
+    (5.3, "tCO2e", 5300.0, "kg CO2e", 5300.0),
+    (2.0, "mtCO2e", 2000.0, "kg CO2e", 2000.0),  # mt = metric tonne
+    (1500000.0, "g", 1.5, "t", 1.5),  # 1,500,000 g = 1,500 kg = 1.5 t
+    (0.002, "kt", 2.0, "t", 2.0),
+    (2.0, "tonnes", 2000.0, "kg", 2000.0),
+    (2000.0, "lb", 1.0, "short ton", 1.0),
+    (1.0, "metric tons", 1000.0, "kg", 1000.0),
+])
+def test_mass_and_co2e_mass_units_convert_with_the_table_factors(value: float, unit: str, mine: float, mine_unit: str,
+                                                                 expected: float) -> None:
+    judged = column.compare(value, unit, [(mine, mine_unit)], 5.0)
+    assert judged is not None and judged["status"] != "not_comparable"
+    assert judged["company"] == pytest.approx(expected, rel=1e-12)
+    assert judged["difference"] == pytest.approx(mine - expected, rel=1e-12, abs=1e-12)
+
+
+@pytest.mark.parametrize(("unit", "mine_unit"), [
+    ("tons", "t"), ("ton", "kg"), ("t", "tons"),  # a bare ton is no unit (short or metric?)
+    ("kg", "kg CO2e"), ("t CO2e", "t"),  # fuel mass is not CO2e mass
+])
+def test_a_bare_ton_and_fuel_mass_against_co2e_mass_stay_not_comparable(unit: str, mine_unit: str) -> None:
+    judged = column.compare(100.0, unit, [(5.0, mine_unit)], 5.0)
+    assert judged is not None and judged["status"] == "not_comparable" and judged["difference"] is None
