@@ -86,6 +86,8 @@ EVENT_LABELS: dict[str, str] = {
     "request_created": "Request created",
     "request_edited": "Request edited",
     "request_sent": "Request sent",
+    "request_message_sent": "Request email sent",  # R-5
+    "request_message_failed": "Request email not delivered",  # R-5
     "request_resolved": "Request closed",
     "request_reopened": "Request reopened",
     "request_withdrawn": "Request withdrawn",
@@ -605,6 +607,10 @@ def _summary(event: str, a: str, meta: Mapping[str, Any], ctx: Context, *, autom
             return f"{a} edited {ask()}"
         case "request_sent":
             return f"{a} sent {_count(meta.get('count'), 'request')}"
+        case "request_message_sent":
+            return f"{a} emailed request {meta.get('request_number')} to a client contact"
+        case "request_message_failed":
+            return f"The email of request {meta.get('request_number')} to a client contact could not be delivered"
         case "request_resolved":
             return f"{a} closed {ask()}"
         case "request_reopened":

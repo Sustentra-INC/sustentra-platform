@@ -1,5 +1,15 @@
 # Changelog
 
+## R-5: "Send requests" keeps the edited message and emails it (7 Dec 2026)
+
+`POST …/requests/send` is additive; no migration, no number changes. Details in [requests.md](requests.md#post-apiv1engagementsengagement_idrequestssend--live-on-staging).
+
+- **Body (optional):** `subject`, `body`, `recipients[{contactId | email}]` (Setup client contacts only; `422 unknown_recipient`, `too_many_recipients`). Stored on every request as `sentMessage` and the recipients are tagged on it.
+- **Email:** one per recipient through the existing pipeline (SES on staging, Mailpit locally), new template `request_message`: the subject and body as edited, a portal link, a fixed footer. A recipient with portal access gets it instead of the standard notice. A contact without an address is not emailed and is named in `warning`.
+- **Response (new):** `emails_queued` and `email_results[]` (`{ask_id, queued, reason, recipients[{contact_id, name, kind, status, portal_access}]}`). `unreached_ask_ids` / `warning` as before. The UI must not say "sent" or "emailed" unless `queued` is true.
+- **New audit events:** `request_message_sent`, `request_message_failed` (ids only). `request_sent` metadata gains `message_kept`, `recipient_contact_ids`, `message_emails_queued`, `emails_queued` when a message was sent.
+- **Frontend (Debo):** `sendRequests` should post `subject`, `body` and `recipients` (`[{contactId}]` from the chosen client contact); the "To" box can then be a contact picker. Replace "Sustentra does not email the client yet".
+
 ## C-1: documents Sustentra's AI read only in part block bulk accept, export and sign-off until a person resolves them (6 Dec 2026)
 
 One route is new (`POST …/documents/{document_id}/partial-acceptance`), no migration. **No number changes: values accepted one by one count exactly as before** (proved on the existing recalculation fixtures: with every document read in part, the answer is identical key for key once the added `incomplete` fields are removed). Only the bulk path, the totals' marks, the export and the sign-off change.

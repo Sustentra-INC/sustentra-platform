@@ -42,7 +42,9 @@ Audit events (ids and counts, never text): ``request_people_changed``, ``request
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import re
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -57,6 +59,7 @@ from backend.app.core.config import get_settings
 from backend.app.services import request_service as rs
 from backend.app.services import workpaper_item_service
 from backend.app.services.engagement_setup import present_settings
+from backend.app.services.audit_log import write_audit_event
 from backend.app.services.task_service import PendingEmail, deliver_task_emails
 
 logger = logging.getLogger("sustentra.request_notifications")
@@ -295,6 +298,151 @@ async def _notify(db: AsyncSession, engagement: Mapping[str, Any], recipients: S
                 "email_subject": mail.subject or mail.headline, "headline": mail.headline, "detail": mail.detail,
                 "link": _full(mail.link_path), "link_label": mail.link_label, "footer": mail.footer}))
     return pending
+
+
+# --- R-5: the message a person wrote when sending requests ---------------------------------------------
+
+MAX_SUBJECT = 160  # the most an email subject shows (otp_delivery.MAX_SUBJECT_CHARS)
+MAX_MESSAGE = 6000
+MAX_RECIPIENTS = 10
+MESSAGE_FOOTER = ("Sent through Sustentra by your audit team. Replies to this email are not read: "
+                  "answer in Sustentra through the link above.")
+_EMAIL_SHAPE = re.compile(r"^[^@\s,;<>\"'\\\x00-\x1f\x7f]+@[^@\s,;<>\"'\\\x00-\x1f\x7f]+\.[^@\s,;<>\"'\\\x00-\x1f\x7f]+\Z")
+
+
+@dataclass(frozen=True)
+class MessageRecipient:
+    """A Setup client contact the message is for. ``email`` is None for a contact with no usable address (nothing is
+    emailed to it); ``portal_access`` says whether the contact can already sign in to the portal."""
+
+    contact_id: str
+    name: str
+    email: str | None
+    portal_access: bool
+
+
+@dataclass(frozen=True)
+class MessageEmail:
+    """One email of a send, for the background task: the notification row it also settles (when the contact has
+    portal access, the BE-10 row), and the requests it is about."""
+
+    notification_id: uuid.UUID | None
+    to: str
+    variables: dict[str, Any]
+    contact_id: str
+    ask_ids: tuple[str, ...]
+
+
+async def resolve_recipients(db: AsyncSession, engagement: Mapping[str, Any],
+                             wanted: Sequence[tuple[str | None, str | None]]) -> list[MessageRecipient]:
+    """The Setup client contacts named by id and/or email. Only contacts of this engagement's Setup can be written to
+    (422 ``unknown_recipient``): the endpoint never emails an address typed into the request. Duplicates collapse."""
+
+    if len(wanted) > MAX_RECIPIENTS:
+        raise NotificationError(422, "too_many_recipients")
+    shown = present_settings(engagement.get("settings"), engagement["id"]) or {}
+    contacts = [c for c in shown.get("clientContacts") or [] if isinstance(c, dict) and isinstance(c.get("id"), str)]
+    by_id = {c["id"]: c for c in contacts}
+    by_email = {str(c.get("email") or "").strip().lower(): c for c in contacts if str(c.get("email") or "").strip()}
+    chosen: dict[str, dict[str, Any]] = {}
+    for contact_id, email in wanted:
+        contact = by_id.get(contact_id) if contact_id else None
+        if contact is None and contact_id is None and email:
+            contact = by_email.get(email.strip().lower())
+        if contact is None:
+            raise NotificationError(422, "unknown_recipient")
+        if contact_id and email and str(contact.get("email") or "").strip().lower() != email.strip().lower():
+            raise NotificationError(422, "unknown_recipient")  # the id and the address name different people
+        chosen.setdefault(contact["id"], contact)
+    portal = {u["contact_id"] for u in await client_users(db, engagement, list(chosen))}
+    out: list[MessageRecipient] = []
+    for contact_id, contact in chosen.items():
+        address = str(contact.get("email") or "").strip().lower()
+        usable = address if address and len(address) <= 320 and _EMAIL_SHAPE.match(address) else None
+        out.append(MessageRecipient(contact_id, _clip(str(contact.get("name") or "").strip(), 200), usable,
+                                    contact_id in portal))
+    return out
+
+
+def stored_message(subject: str | None, body: str | None, recipients: Sequence[MessageRecipient]) -> dict[str, Any] | None:
+    """What a request keeps of the message it was sent with (null when the sender gave none of it)."""
+
+    if subject is None and body is None and not recipients:
+        return None
+    return {"subject": subject, "body": body,
+            "recipients": [{"contactId": r.contact_id, "name": r.name, "email": r.email} for r in recipients]}
+
+
+def message_emails(engagement: Mapping[str, Any], asks: Sequence[Mapping[str, Any]], recipients: Sequence[MessageRecipient],
+                   subject: str | None, body: str | None, pending: list[PendingEmail]) -> tuple[list[MessageEmail], list[PendingEmail]]:
+    """The emails that carry the sender's own subject and body, one per recipient with an address however many requests
+    were sent, and the BE-10 emails that are still to go. A recipient who also has a BE-10 notice (portal access) gets
+    the message INSTEAD of the notice, on the same notification row, so nobody is emailed twice. The link is the
+    portal's: the request itself when one was sent, else the engagement's requests."""
+
+    count = len(asks)
+    one = str(asks[0]["id"]) if count == 1 else None
+    default_subject = "Your audit team has sent you a request" if count == 1 else \
+        f"Your audit team has sent you {count} requests"
+    text_body = body or (f"Your audit team has sent you {'a request' if count == 1 else f'{count} requests'} in Sustentra.")
+    rest = list(pending)
+    out: list[MessageEmail] = []
+    ask_ids = tuple(str(a["id"]) for a in asks)
+    for person in recipients:
+        if person.email is None:
+            continue
+        notice = next((p for p in rest if p.to.strip().lower() == person.email), None)
+        if notice is not None:
+            rest.remove(notice)
+        out.append(MessageEmail(
+            notice.notification_id if notice is not None else None, person.email,
+            {"email_subject": subject or default_subject, "message": text_body,
+             "link": _full(client_link(engagement["id"], one)),
+             "link_label": "Open the request in Sustentra" if one else "Open your requests in Sustentra",
+             "footer": MESSAGE_FOOTER},
+            person.contact_id, ask_ids))
+    return out, rest
+
+
+async def deliver_message_emails(sessionmaker: Any, sender: Any, org_id: Any, engagement_id: Any, actor: CurrentUser,
+                                 request_number: int, emails: Sequence[MessageEmail], meta: Mapping[str, Any]) -> None:
+    """Background task, after the commit: send each message through the shared pipeline (SES on staging, Mailpit
+    locally), then record what became of it: the notification row's ``email_status`` and one audit event per email
+    (``request_message_sent`` / ``request_message_failed``; ids and the request number, never the text or the address).
+    Never raises."""
+
+    from backend.app.core.db import set_tenant
+
+    for item in emails:
+        try:
+            delivered = bool(await asyncio.to_thread(sender, "request_message", item.to, item.variables))
+        except Exception:  # noqa: BLE001 - an email problem must never break the send it follows
+            logger.error("request message email failed")
+            delivered = False
+        try:
+            async with sessionmaker() as session, session.begin():
+                await set_tenant(session, uuid.UUID(str(org_id)))
+                if item.notification_id is not None:
+                    await session.execute(
+                        text("UPDATE notifications SET email_status = :s WHERE id = :id AND org_id = :org"),
+                        {"s": "sent" if delivered else "failed", "id": item.notification_id, "org": org_id})
+                await write_audit_event(
+                    session, "request_message_sent" if delivered else "request_message_failed", org_id=org_id,
+                    actor_user_id=actor.id, actor_role=actor.role, target_type="engagement", target_id=str(engagement_id),
+                    request_id=meta.get("request_id"), ip_address=meta.get("ip_address"),
+                    user_agent=meta.get("user_agent"),
+                    metadata={"request_number": request_number, "contact_id": item.contact_id,
+                              "ask_ids": list(item.ask_ids)})
+        except Exception:  # noqa: BLE001
+            logger.error("could not record the request message email result")
+
+
+def schedule_message_emails(background: Any, sessions: Any, sender: Any, org_id: Any, engagement_id: Any,
+                            actor: CurrentUser, request_number: int, emails: Sequence[MessageEmail],
+                            meta: Mapping[str, Any]) -> None:
+    if emails:
+        background.add_task(deliver_message_emails, sessions, sender, org_id, engagement_id, actor, request_number,
+                            list(emails), dict(meta))
 
 
 # --- the events --------------------------------------------------------------------------------------
