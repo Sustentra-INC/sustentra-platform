@@ -22,6 +22,7 @@ No ``from __future__ import annotations``: FastAPI resolves these at runtime.
 """
 
 import math
+from datetime import date
 from pathlib import Path
 from typing import Annotated, Any, Literal, Union
 
@@ -168,12 +169,19 @@ def _checked_value(value: str | int | float, value_type: str | None) -> str | in
         if not finite:
             raise _refuse(422, "value_invalid")
     if value_type in NUMERIC_VALUE_TYPES:
+        if isinstance(value, str) and "_" in value:  # Python reads "1_000" as 1000: a person typed something else
+            raise _refuse(422, "value_invalid")
         number = to_number(value)
-        if number is None or not math.isfinite(number):
+        if number is None or not math.isfinite(number) or (value_type == "integer" and not float(number).is_integer()):
             raise _refuse(422, "value_invalid")
         return value if isinstance(value, (int, float)) else number
     if value_type in DATE_VALUE_TYPES:
-        if to_date(value) is None:
+        if value_type == "date":  # the whole text is the date: trailing words are not a date
+            try:
+                date.fromisoformat(str(value))
+            except ValueError:
+                raise _refuse(422, "value_invalid") from None
+        elif to_date(value) is None:
             raise _refuse(422, "value_invalid")
     return value
 
@@ -259,6 +267,10 @@ def validated_location(location: Any, document: dict[str, Any], path: Path) -> d
                 if location.sheet is not None:
                     raise _refuse(422, "location_invalid")
                 row, column = parse_cell(location.cell)
+                sheets = document_content(path, mime).get("sheets") or []  # inside the data the file has
+                rows = sheets[0].get("rows") if sheets else None
+                if not rows or row > max(r["number"] for r in rows) or column >= int(sheets[0].get("columns") or 0):
+                    raise _refuse(422, "cell_not_found")
             else:
                 if location.sheet is None:
                     raise _refuse(422, "sheet_required")
@@ -297,8 +309,9 @@ def _visible_document(document_id: str, user: CurrentUser) -> dict[str, Any]:
 def _candidate_item(items: list[dict[str, Any]], decisions: list[dict[str, Any]], field_name: str,
                     record_index: int | None) -> dict[str, Any]:
     """The read's candidate for the field and record. When the read made two for it (a conflict between Sustentra's AI
-    and the rules), the one that already carries a decision, else the first: so a second add is a later decision on the
-    same candidate, never a second value."""
+    and the rules), the one whose latest decision is accepted or edited (a settled conflict is never reopened: a second
+    reviewed value would make the field a conflict again and drop it from the totals), else the one that already carries
+    a decision, else the first. So a second add is a later decision on the same candidate, never a second value."""
 
     if not any(i.get("field_name") == field_name for i in items):
         raise HTTPException(status_code=422, detail="field_not_on_type")
@@ -306,8 +319,11 @@ def _candidate_item(items: list[dict[str, Any]], decisions: list[dict[str, Any]]
     if not same:
         raise HTTPException(status_code=404, detail="record_not_found")
     if len(same) > 1:
-        decided = [i for i, r in zip(same, resolve_decisions(same, decisions)) if r.decision is not None]
-        same = decided or same
+        resolved = [r.decision for r in resolve_decisions(same, decisions)]
+        for wanted in (("accepted", "edited"), None):
+            found = [i for i, d in zip(same, resolved) if d is not None and (wanted is None or d.get("decision") in wanted)]
+            if found:
+                return found[0]
     return same[0]
 
 
