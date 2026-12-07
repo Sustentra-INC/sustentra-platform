@@ -1,0 +1,220 @@
+"""B-1 phase 1 against Postgres: the highlighter's route through the real app, the real review decisions and audit tables,
+RLS and the engagement guards (archived, set aside, being read, locked category, roles, another org).
+
+The documents come from the recalculation tests' FakeStore (plugged in where the app reads documents and extraction
+results); the review decisions and audit events are the real tables. Fictional data only.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from backend.app.api import added_values
+from backend.app.api import documents as documents_api
+from backend.app.api import evidence_tree as tree_api
+from backend.app.api import reviews as reviews_api
+from backend.app.core.rate_limit import limiter
+from backend.app.repositories.review_repository import PostgresReviewDecisionRepository
+from backend.app.services.audit_log import write_audit_event_in_own_transaction
+from backend.app.services.evidence_tree_service import EvidenceTreeService
+from backend.app.services.review_decision_service import ReviewDecisionService
+from backend.tests.added_values_support import DOCUMENT, EVIDENCE, extraction_result, gas_bill_items, make_pdf
+from backend.tests.db.test_engagements import BASE, ORG_A, _admin, _call, _seed, call, pytestmark  # noqa: F401
+from backend.tests.services.test_engagement_recalculation_service import FakeStore
+
+URL = f"/api/v1/documents/{DOCUMENT}/added-values"
+PAGE = {"kind": "page", "page": 1, "region": {"x": 0.12, "y": 0.41, "width": 0.18, "height": 0.02}}
+KENT = {"facilityId": "F1", "name": "Kent Cannery"}
+
+
+@pytest.fixture(autouse=True)
+def seeded() -> None:
+    limiter.reset()
+    asyncio.run(_seed())
+    asyncio.run(_admin("TRUNCATE s1_review_decisions, s1_evidence_owners"))
+
+
+@pytest.fixture
+def store(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> FakeStore:
+    fake = FakeStore()
+    pdf = make_pdf(tmp_path / "bill.pdf")
+    monkeypatch.setattr(tree_api, "_service", lambda: EvidenceTreeService(fake, fake, fake))
+    for module in (documents_api, reviews_api):  # the review module bound this name when it was imported
+        monkeypatch.setattr(module, "current_pipeline_service", lambda: fake)
+
+    class Uploads:  # BE-9's guard and the route place a document through the upload service
+        def get_document(self, document_id: str) -> dict | None:
+            return next((d for d in fake.documents if d["document_id"] == document_id), None)
+
+        def list_documents(self, engagement_id: str) -> list[dict]:
+            return [d for d in fake.documents if d["engagement_id"] == engagement_id]
+
+        def list_documents_by_evidence(self, evidence_id: str) -> list[dict]:
+            return [d for d in fake.documents if d.get("evidence_id") == evidence_id]
+
+    monkeypatch.setattr(documents_api, "current_upload_service", lambda: Uploads())
+    monkeypatch.setattr(added_values, "stored_file", lambda document_id, user: (Uploads().get_document(document_id), pdf))
+    service = ReviewDecisionService(repository=PostgresReviewDecisionRepository(),
+                                    audit_writer=write_audit_event_in_own_transaction)
+    monkeypatch.setattr(reviews_api, "current_service", lambda: service)
+    monkeypatch.setattr(reviews_api, "_service", service)
+    return fake
+
+
+def make_engagement() -> str:
+    response = call("POST", BASE, "a_member", {"name": "FY2024", "reporting_period_start": "2025-01-01",
+                                               "reporting_period_end": "2025-12-31", "settings": {"facilities": [KENT]}})
+    assert response.status_code == 201, response.text
+    return response.json()["id"]
+
+
+def add_document(store: FakeStore, engagement_id: str, quantity: Any = None) -> None:
+    store.documents.append({"document_id": DOCUMENT, "engagement_id": engagement_id, "org_id": str(ORG_A),
+                            "evidence_id": EVIDENCE, "file_name": "bill.pdf", "mime_type": "application/pdf",
+                            "processing_status": "completed"})
+    store.results[DOCUMENT] = [extraction_result(gas_bill_items(quantity), str(ORG_A))]
+    store.reviews[DOCUMENT] = []
+
+
+def add(token: str = "a_member", **over: Any) -> Any:
+    body = {"field_name": "activity_quantity", "record_index": None, "value": "9011.3", "unit": "MMBtu",
+            "location": PAGE, **over}
+    return call("POST", URL, token, body)
+
+
+def rows() -> list[dict]:
+    found = asyncio.run(_admin(
+        "SELECT record, xmin::text AS x FROM s1_review_decisions WHERE document_id = $1 ORDER BY seq", DOCUMENT))
+    return [{**(json.loads(r["record"]) if isinstance(r["record"], str) else r["record"]), "_xmin": r["x"]} for r in found]
+
+
+def audit(engagement_id: str) -> list[dict]:
+    found = asyncio.run(_admin(
+        "SELECT event_type, actor_user_id, target_type, target_id, metadata, xmin::text AS x FROM audit_logs "
+        "WHERE event_type LIKE 'review_value%' AND target_id = $1 ORDER BY created_at, id", engagement_id))
+    return [{**dict(r), "metadata": json.loads(r["metadata"]) if isinstance(r["metadata"], str) else r["metadata"]}
+            for r in found]
+
+
+def test_add_and_remove_write_the_decision_and_its_event_in_one_transaction(store: FakeStore) -> None:
+    engagement_id = make_engagement()
+    add_document(store, engagement_id)
+    response = add(note="read off the bill")
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert body["decision"] == "edited" and body["reviewed_value"] == 9011.3 and body["reviewed_unit"] == "MMBtu"
+    assert body["reviewer_entered"] is True and body["reviewed_location"]["page_number"] == 1
+    saved = rows()
+    assert len(saved) == 1 and saved[0]["review_decision_id"] == body["review_decision_id"]
+    assert saved[0]["org_id"] == str(ORG_A) and saved[0]["reviewer_id"] == "member@acme.test"
+    assert saved[0]["reviewed_location"]["bounding_box"] == PAGE["region"]
+    events = audit(engagement_id)
+    assert [e["event_type"] for e in events] == ["review_value_added"]
+    assert events[0]["target_type"] == "engagement" and events[0]["metadata"]["phase"] == 1
+    assert events[0]["metadata"]["has_location"] is True and events[0]["metadata"]["page"] == 1
+    assert "9011.3" not in json.dumps(events[0]["metadata"])
+    assert saved[0]["_xmin"] == events[0]["x"]  # one commit: the decision and its event are never saved apart
+
+    removed = call("DELETE", f"{URL}/{body['review_decision_id']}", "a_member")
+    assert removed.status_code == 200, removed.text
+    assert removed.json()["decision"] == "retracted"
+    saved = rows()
+    assert [r["decision"] for r in saved] == ["edited", "retracted"]  # nothing deleted
+    assert saved[1]["retracts_review_decision_id"] == body["review_decision_id"]
+    events = audit(engagement_id)
+    assert [e["event_type"] for e in events] == ["review_value_added", "review_value_removed"]
+    assert saved[1]["_xmin"] == events[1]["x"]
+    assert call("DELETE", f"{URL}/{body['review_decision_id']}", "a_member").json() == {"detail": "already_removed"}
+    assert len(rows()) == 2 and len(audit(engagement_id)) == 2
+
+
+def test_a_later_add_on_the_same_candidate_is_a_later_decision_not_a_second_value(store: FakeStore) -> None:
+    engagement_id = make_engagement()
+    add_document(store, engagement_id)
+    first, second = add(value="100").json(), add(token="a_admin", value="250").json()
+    assert first["candidate_id"] == second["candidate_id"]
+    assert [r["reviewed_value"] for r in rows()] == [100.0, 250.0]
+    assert [e["event_type"] for e in audit(engagement_id)] == ["review_value_added"] * 2
+
+
+def test_two_adds_at_once_are_two_decisions_on_one_candidate(store: FakeStore) -> None:
+    engagement_id = make_engagement()
+    add_document(store, engagement_id)
+    body = {"field_name": "activity_quantity", "record_index": None, "value": "5", "unit": "MMBtu", "location": None}
+
+    async def both() -> list[Any]:
+        return await asyncio.gather(_call("POST", URL, "a_member", body), _call("POST", URL, "a_admin", body))
+
+    assert [r.status_code for r in asyncio.run(both())] == [201, 201]
+    assert len(rows()) == 2 and len({r["candidate_id"] for r in rows()}) == 1
+    assert len(audit(engagement_id)) == 2
+
+
+def test_an_archived_engagement_takes_no_add_and_no_removal(store: FakeStore) -> None:
+    engagement_id = make_engagement()
+    add_document(store, engagement_id)
+    added = add().json()
+    assert call("PATCH", f"{BASE}/{engagement_id}", "a_member", {"status": "archived"}).status_code == 200
+    refused = add()
+    assert (refused.status_code, refused.json()) == (409, {"detail": "Engagement is archived."})
+    refused = call("DELETE", f"{URL}/{added['review_decision_id']}", "a_member")
+    assert (refused.status_code, refused.json()) == (409, {"detail": "Engagement is archived."})
+    assert len(rows()) == 1 and len(audit(engagement_id)) == 1  # nothing was written
+    assert call("PATCH", f"{BASE}/{engagement_id}", "a_member", {"status": "active"}).status_code == 200
+    assert add().status_code == 201
+
+
+def test_roles_and_other_orgs(store: FakeStore) -> None:
+    engagement_id = make_engagement()
+    add_document(store, engagement_id)
+    assert add("provider").status_code == 403
+    refused = add("b_member")
+    assert (refused.status_code, refused.json()) == (404, {"detail": "Document not found."})
+    assert call("DELETE", f"{URL}/x", "b_member").status_code == 404
+    assert call("DELETE", f"{URL}/x", "provider").status_code == 403
+    assert rows() == [] and audit(engagement_id) == []
+    assert add("a_admin").status_code == 201
+
+
+def test_set_aside_being_read_and_locked_documents_are_refused(store: FakeStore) -> None:
+    engagement_id = make_engagement()
+    add_document(store, engagement_id)
+    added = add().json()  # one value to take back later
+    store.documents[0]["processing_status"] = "in_progress"
+    for refused in (add(), call("DELETE", f"{URL}/{added['review_decision_id']}", "a_member")):
+        assert (refused.status_code, refused.json()) == (409, {"detail": "document_processing"})
+    store.documents[0]["processing_status"] = "completed"
+
+    # a category that is locked: stationary is not enabled
+    saved = call("PATCH", f"{BASE}/{engagement_id}", "a_member", {"settings": {"facilities": [KENT],
+                                                                              "enabledCategories": ["mobile"]}})
+    assert saved.status_code == 200, saved.text
+    for refused in (add(), call("DELETE", f"{URL}/{added['review_decision_id']}", "a_member")):
+        assert (refused.status_code, refused.json()) == (409, {"detail": "category_locked"}), refused.text
+    assert call("PATCH", f"{BASE}/{engagement_id}", "a_member", {"settings": {"facilities": [KENT],
+                                                                              "enabledCategories": None}}).status_code == 200
+
+    withdrawn = call("PUT", f"{BASE}/{engagement_id}/workpaper-items/document/{DOCUMENT}", "a_member",
+                     {"payload": {"documentId": DOCUMENT, "disposition": "withdrawn"}})
+    assert withdrawn.status_code == 200, withdrawn.text
+    for refused in (add(), call("DELETE", f"{URL}/{added['review_decision_id']}", "a_member")):
+        assert (refused.status_code, refused.json()) == (409, {"detail": "document_set_aside"})
+    assert len(rows()) == 1 and len(audit(engagement_id)) == 1  # only the first add
+
+
+def test_reviews_list_carries_the_place_and_the_removal(store: FakeStore) -> None:
+    engagement_id = make_engagement()
+    add_document(store, engagement_id)
+    added = add().json()
+    call("DELETE", f"{URL}/{added['review_decision_id']}", "a_member")
+    listed = call("GET", f"/api/v1/documents/{DOCUMENT}/reviews", "a_member")
+    assert listed.status_code == 200, listed.text
+    by_id = {d["review_decision_id"]: d for d in listed.json()}
+    assert by_id[added["review_decision_id"]]["reviewed_location"]["page_number"] == 1
+    assert by_id[added["review_decision_id"]]["removed_by_decision_id"] is not None
+    assert [d["decision"] for d in listed.json()] == ["edited", "retracted"]

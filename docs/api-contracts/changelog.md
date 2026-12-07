@@ -1,5 +1,15 @@
 # Changelog
 
+## B-1 phase 1: the highlighter, save a value the reviewer selected on the document, and take it back (6 Dec 2026)
+
+Two routes are new, no migration. **No number changes**: with no call to the new route every total is identical (decisions only gain optional keys). A number moves only from the added value itself, once saved, exactly as for any reviewer correction.
+
+- **`POST /documents/{document_id}/added-values`** fills or corrects a field the read already has, with the reviewer's page and region (or sheet and cell, or line, or no place). It is an `edited` review decision on the read's own candidate (the same service, lock and audit transaction as the review `PUT`), so it goes through the same review layer: the tree counts the field as accepted, the schedule and the recalculation include it, a later decision on the same value replaces it, rejecting it takes it out. Writers only (provider_admin `403`); refused on an archived engagement (`409 Engagement is archived.`), a document being read (`document_processing`), set aside (`document_set_aside`), a reference document, a locked category (`category_locked`). Details in [supporting-documents.md](supporting-documents.md#added-values-post).
+- **`DELETE /documents/{document_id}/added-values/{review_decision_id}`** takes an added value back by adding a `retracted` decision (decisions are only ever added). The value returns to what it was before: an earlier decision applies again, else it is unreviewed.
+- **New optional keys on every decision** (`GET /documents/{id}/reviews`, `GET /evidence/{id}/reviews`, `GET /candidates/{id}/reviews/latest`, the review `PUT` response): `reviewed_location` (null), `added_by_reviewer` (false), `reviewer_entered` (false), `retracts_review_decision_id` (null). New value of `decision`: `retracted` (a removal marker: no card). A removed decision also carries `removed_by_decision_id`. Frontend: build "added by hand" cards from decisions with `reviewer_entered: true` that are not removed; draw `reviewed_location.bounding_box` on `BackendPageView` (fractions of the drawn page image); remove the demo-only `allowAddValue` gate and wire `onAddValue` to the POST (a place the reviewer drew), and "+ Add a value" to the POST with `location: null`.
+- **Activity log**: `review_value_added` ("Value added by a reviewer"; "{actor} added {field} on {file} (page {n})") and `review_value_removed` ("Added value removed"). Ids only, never the value.
+- **Not in this change (phase 2):** a value for a record or field the read did not produce (`record_index: "new"`), duplicate checks on such a record.
+
 ## C-1: documents Sustentra's AI read only in part block bulk accept, export and sign-off until a person resolves them (6 Dec 2026)
 
 One route is new (`POST …/documents/{document_id}/partial-acceptance`), no migration. **No number changes: values accepted one by one count exactly as before** (proved on the existing recalculation fixtures: with every document read in part, the answer is identical key for key once the added `incomplete` fields are removed). Only the bulk path, the totals' marks, the export and the sign-off change.

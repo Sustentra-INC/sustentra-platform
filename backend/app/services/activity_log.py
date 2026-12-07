@@ -64,6 +64,8 @@ EVENT_LABELS: dict[str, str] = {
     "review_value_accepted": "Value accepted",
     "review_value_edited": "Value edited",
     "review_value_rejected": "Value rejected",
+    "review_value_added": "Value added by a reviewer",  # B-1
+    "review_value_removed": "Added value removed",  # B-1
     "review_value_more_evidence_requested": "More evidence requested",
     "review_values_bulk_accepted": "Values accepted in bulk",
     # methodology and calculation lines
@@ -559,6 +561,14 @@ def _summary(event: str, a: str, meta: Mapping[str, Any], ctx: Context, *, autom
                     "review_value_more_evidence_requested": "asked for more evidence for"}[event]
             field = humanize(meta.get("field_name")) or "a value"
             return f"{a} {verb} {field} on {doc()}"
+        case "review_value_added":
+            field = humanize(meta.get("field_name")) or "a value"
+            page = meta.get("page")
+            where = f" (page {page})" if isinstance(page, int) and not isinstance(page, bool) else ""
+            return f"{a} added {field} on {doc()}{where}"
+        case "review_value_removed":
+            field = humanize(meta.get("field_name")) or "a value"
+            return f"{a} removed an added value for {field} on {doc()}"
         case "review_values_bulk_accepted":
             return f"{a} accepted {_count(meta.get('count'), 'value')} on {doc()}"
         case "methodology_decision":
