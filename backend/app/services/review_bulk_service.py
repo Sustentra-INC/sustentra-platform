@@ -36,7 +36,7 @@ AWAITING_EVIDENCE = "awaiting_evidence"  # needs_more_evidence: a request to the
 FLAGGED = "flagged"
 # never lifted by include_flagged: another sheet may repeat the value (possible_double_count), or the document's type is
 # in dispute until a person confirms it (type_unconfirmed, DB-5: only POST .../type-confirmation clears it)
-NEVER_BULK_FLAGS = frozenset({"possible_double_count", "type_unconfirmed"})
+NEVER_BULK_FLAGS = frozenset({"possible_double_count", "type_unconfirmed", "two_quantities"})  # two_quantities: E7, which of a bill's two quantities counts is a person's (or the company unit's) call
 AI_READING = "ai_reading"  # never lifted by include_flagged
 DATE_MISSING = "date_missing"  # BE-15d: the record has no accepted date; left for the user (include_flagged lifts it)
 EMPTY = "empty"
