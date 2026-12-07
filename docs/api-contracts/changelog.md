@@ -1,5 +1,24 @@
 # Changelog
 
+## B-6: value counts leave out empty fields nobody can decide (6 Dec 2026)
+
+No route or field is new, no migration. **Counts only; no emission number changes** (the recalculation reads only accepted fields, and an accepted field always counts).
+
+- **Rule.** In every `counts` object a field is a value only when at least one holds: it has a reviewer decision (accepted, edited, rejected, needs more evidence); it holds a read value, or Sustentra's AI read a value there that waits for acceptance; two disagreeing reads wait for a choice; a decision on an earlier read no longer applies; or the read flagged it `field_not_found` on a required field (the reviewer must enter it). An empty field with none of these is no longer counted: the review screen has no card for it and accept-all skips it (`empty`).
+- **What changes** (the same single `tally` feeds all of them):
+
+| Number | Where | Change |
+|---|---|---|
+| `values`, `to_review`, `pct_accepted` | `counts` on `blocks.*`, every scope, category, level2 and line of `GET …/evidence-tree` | lower `values` and `to_review` by the empty undecidable fields; `pct_accepted` rises |
+| `accepted`, `issues` | same | unchanged (a decided field always counts) |
+| `valuesToAccept` | each document row of the evidence tree | falls by the same fields |
+| `pendingFromRequests` (the red dot) | folders, lines and Setup facilities | falls by the same fields |
+| `waiting` | arrival banner of a document saved from a request | falls; the banner no longer appears for a document whose only waiting fields were empty |
+| `accepted_values` of a request's file | request file placement | unchanged |
+
+- **Hand-worked** (fictional bill, one record: quantity 100 found, optional meter id empty, required account number empty and flagged `field_not_found`): before `values 3, accepted 0, to_review 3, pct 0.0`; after `values 2, accepted 0, to_review 2, pct 0.0`. The reviewer enters the account number: before `3 / 1 / 2, 33.3`; after `2 / 1 / 1, 50.0`. Quantity accepted and two optional fields empty: before `1 of 3 = 33.3`; after `1 of 1 = 100.0`. A record of only empty fields: before `values 2, to_review 2`; after `0, 0`.
+- **Frontend after:** Findings should read the tree counts as the Dashboard does (`treeValueTotals`) so both screens show one number.
+
 ## C-1: documents Sustentra's AI read only in part block bulk accept, export and sign-off until a person resolves them (6 Dec 2026)
 
 One route is new (`POST …/documents/{document_id}/partial-acceptance`), no migration. **No number changes: values accepted one by one count exactly as before** (proved on the existing recalculation fixtures: with every document read in part, the answer is identical key for key once the added `incomplete` fields are removed). Only the bulk path, the totals' marks, the export and the sign-off change.

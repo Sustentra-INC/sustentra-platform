@@ -511,6 +511,18 @@ class ReviewedField:
     ai_reads: list[Any] = field(default_factory=list)
     # Sustentra's AI read a value here that nobody has decided yet (hidden from ``best()``, awaiting acceptance).
     ai_pending: bool = False
+    # The read missed a required field (``field_not_found``): nobody can see a value there, but the reviewer must
+    # enter one, so it counts as a value to review (see ``counts_as_value``).
+    not_found_required: bool = False
+
+    @property
+    def counts_as_value(self) -> bool:
+        """Whether this field is a value in the review counts (values / accepted / to review / issues). An empty
+        field nobody can decide is not: it counts only with a decision, a value (read, or pending from Sustentra's
+        AI), two disagreeing reads, or the ``field_not_found`` flag of a required field."""
+
+        return (self.status != "unreviewed" or not _blank(self.extracted) or self.ai_pending or self.conflict
+                or self.reread_changed or self.not_found_required)
 
 
 @dataclass
@@ -1075,7 +1087,8 @@ def group_reviewed_records(document: dict[str, Any], canonical_type_id: str, ite
             history=list(resolved.history) if with_history else [],
             reread_changed=resolved.reread_changed,
             flags=[VALUE_CHANGED] if resolved.value_changed else [], ai_reads=ai_reads,
-            ai_pending=ai_pending))
+            ai_pending=ai_pending,
+            not_found_required="field_not_found" in (item.get("validation_flags") or [])))
     grouped = {record: {name: _one_field(same) for name, same in fields.items()}
                for record, fields in candidates.items()}
     return [ReviewedRecord(document_id, document.get("file_name"), canonical_type_id, record_index, fields)
