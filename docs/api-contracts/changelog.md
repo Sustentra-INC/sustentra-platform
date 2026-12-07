@@ -12,6 +12,81 @@ No route is new, no migration, no number changes. **Fields are removed from cust
 - `GET /api/v1/orgs/{org_id}/audit-logs` (org_admin): `cost_usd`, `cost_microusd` and `model` are removed from event `metadata`, and `methodology_prefill` events are no longer written with `cost_usd`.
 - **Provider error text is never sent.** A failed read says only busy, rate limited, refused, timed out, not available or failed (the 500 detail, the 502 detail, `failed_sections[].reason` and `auto_read.reason`): never the provider's own message, which can name the vendor or the model, billing or token counts. The full message stays in the server log. `auto_read.result` is limited to `suggested, dropped, kept_reviewer_decision, documents_read, failed_sections, reused, read_at, dropped_detail`.
 - Unchanged, staff only: `GET /api/v1/admin/spend` and the `ai_usage` / `textract_usage` ledger.
+## R-4: Scope 2 is calculated on the emission factor source chosen for it (6 Dec 2026)
+
+Stacked on R-3. No route is new, no migration. **Numbers move only for engagements whose Methodology review chose a Scope 2 source other than Hub 2025.** Until now the choice was stored and shown but Scope 2 (electricity, steam, heat) always read Hub 2025 (`TODO(BE-11x)`). Scope 1 numbers, and every engagement on the default (or with no choice), are identical before and after: proved over 81 runs of the repo's recalculation fixtures (9 fixtures x every Scope 1 source x every Scope 2 source), field by field (categories, scope totals, every calculation line's total, comparisons, open items). Of the 54 runs with a non-default Scope 2 source, 39 differ (15 on Hub 2024, 24 on Subpart C) and only in Scope 2; the rest are identical because they hold no Scope 2 electricity (Table 7 is the same in both Hubs) or no Scope 2 at all.
+
+- **Hub 2024 for Scope 2.** Electricity uses Hub 2024 Table 6 (eGRID rates), location-based and market-based (certificates and coverage unchanged). Steam and heat use Hub 2024 Table 7, which holds the same factors as Hub 2025 (66.33 kg CO2, 1.25 g CH4, 0.125 g N2O per MMBtu): **no steam or heat number changes**, only the factor's cited row (Table 7 row 402, was 410). The GWP set, Scope 1 fuels and mobile factors still read the default.
+- **Subpart C for Scope 2: no factor, so no number.** 40 CFR 98 Subpart C holds Tables C-1 and C-2 only. Scope 2 on it is never calculated on another source: electricity and steam/heat categories are not calculated, `scope_totals.scope2_location` and `scope2_market` are null when nothing else feeds them, the lines show their bills with no figure (`status`/`reason` `no_factor_in_source`, `results` null, `inputs_incomplete` true), and each affected category has an open item (below). Before this change those engagements got Hub 2025 numbers while Methodology showed Subpart C.
+- **New open item** in `needs_input`: `{kind: "scope2_ef_source", key: "scope2_ef_source:<purchased_electricity|purchased_steam|purchased_heating>", category, scope: "s2", ef_source, reason: "no_factor_in_source", missing: "table", options: [source ids that have the table], message}`. The remedy is the Scope 2 source on the Methodology review (it is not a line pick; Scope 2 lines have no per-line source). Suggested label: "Scope 2 source has no factors: choose another source". Steam billed by weight with no heat content on such an engagement shows the same item (and the heat-content item as before).
+- **Subpart C also blocks steam lines that use no source table.** A steam line whose reviewer chose supplier-specific or CHP factors reads no emission factor table, yet on a Subpart C Scope 2 it is blocked like the rest (stricter than "where Subpart C has the factor"): Subpart C as the Scope 2 source is a misconfiguration, and the open item tells the reviewer to pick a Hub.
+- **Workpaper export.** The Summary's "Emission factors" row (was fixed text "EPA GHG Emission Factors Hub 2025") is now one row per scope from `ef_sources_used`: "Emission factors, Scope 1 / Scope 2 location-based / Scope 2 market-based", each "label (edition)", or "Not calculated"; when Scope 2 is blocked a "Scope 2 not calculated" row gives the open item's reason. A line with `no_factor_in_source` shows "Not counted: ..." on the Monthly sheet, and the Sources sheet's "Quantity counted" shows "not counted: <reason>" for any line with no figure (this also fixes lines whose records net to 0 or less, which showed their quantity). No number changes.
+- **Open items.** A Scope 2 family blocked on its source raises no second `consolidated_share` item. Steam "fuel and efficiency" now cites the Scope 2 source's Table 1 (same natural gas values in both Hubs, so no number moves).
+- **Note.** On a Subpart C Scope 2 the Scope 1 data-point comparisons gain `inputs_incomplete: true` (the engagement-wide rule: any open item makes comparisons incomplete); no Scope 1 number changes.
+- **`ef_sources_used`** (R-3) now lists the Scope 2 source for the Scope 2 categories; `[]` when blocked.
+- **Trace.** An electricity line's method citation names the source it was calculated on ("EPA GHG Emission Factors Hub 2024"); on the default it is unchanged.
+- **Before -> after (hand-worked, fictional bills; AR5; 2,204.62 lb per t; CO2e lb per MWh = CO2 + 28 CH4 + 265 N2O from the tables):**
+  - Rates: NYUP 241.563 (Hub 2025) -> 275.509 (Hub 2024); RFCE 597.073 -> 660.236; SPNO 867.541 -> 959.085; SRMW 1,247.042 -> 1,379.945.
+  - Kansas City 1,200 MWh NYUP: 131.485517 -> 149.962715 t CO2e. St Louis 800 MWh RFCE: 216.662463 -> 239.582695. Scope 2 location-based and market-based (no certificates): **348.147980 -> 389.545409 t** (+41.397429, +11.89%).
+  - Same facilities with a 60% consolidated share on Kansas City: 295.553773 -> 329.560323.
+  - Workbook example (Facility A 1,200 MWh NYUP, Facility B 800 MWh RFCE, 600 certificates = 30% coverage): location 348.147980 -> 389.545409; market 243.703586 -> 272.681786.
+  - Regions found from the ZIP code (Kansas City 64105 = SPNO 1,200 MWh, St Louis 63101 = SRMW 800 MWh): 472.212535 + 452.519527 = 924.732063 -> 522.040987 + 500.746614 = **1,022.787601 t** (+98.055538, +10.60%).
+  - Steam 1,250 MMBtu and hot water 340 MMBtu (82.997656 + 22.575363 = 105.573019 t), steam by weight 980 Mlb at 1,100 Btu/lb (71.577179 t): **unchanged** on Hub 2024. Scope 1 in every fixture: unchanged.
+  - Subpart C for Scope 2 on the same fixtures: 348.147980 -> not calculated (open item); 105.573019 -> not calculated; 71.577179 -> not calculated.
+
+## R-3: the recalculation says which emission factor sources it used (6 Dec 2026)
+
+One field is new, no route, no migration. **No number changes.**
+
+- **`GET …/recalculation` gains `ef_sources_used`** (additive): `{scopes: {scope1, scope2_location, scope2_market}, categories: {<category>: [...]}}`, every value an array of `{id, label, edition}`, for example `{"id": "epa_ghg_hub_2025", "label": "EPA GHG Emission Factors Hub 2025", "edition": "Hub 2025 (last modified January 15, 2025)"}`. It is what the counted lines were calculated on (Scope 1 fuel lines follow the scope's source and any line a reviewer moved), so Output can print it instead of the hardcoded "EF Hub 2025". The default source comes first. A category or scope with nothing counted lists `[]`; so does `fugitive_refrigerants`, which reads no factor table (its GWP set is `gwp_set`). Print "not set"/nothing for an empty list, never a default.
+- **Scope 2 and mobile list Hub 2025 today**, because they read it today, whatever Methodology chose for Scope 2. Following the Scope 2 choice is R-4; this field will then follow it with no contract change.
+- **Suggested wording for Output:** "Emission factors: " + the distinct `label`s of the scopes shown (with `edition` as a footnote); methodology text empty -> "not set".
+## B-4: server sentences name Supporting documents, not "Evidence" or "Extraction Review" (6 Dec 2026)
+
+Stacked on B-3. Wording only: no route, field, code, status or number changes. The frontend maps halts and findings by code, never by sentence. Debo: nothing to wire; the UI shows these sentences as written. One sentence of the frontend's own still names "Extraction Review" (`RecalculationInputs.tsx:172-173`, "Review it in Extraction Review to include it."): change it to "Open it from Supporting documents to review it." The Excel sheet named "Evidence" and "Setup" in the hints are unchanged.
+
+| Where | Old | New |
+|---|---|---|
+| Data quality, same file uploaded twice | "...Mark one as a duplicate on the Evidence screen." | "...Mark one as a duplicate in Supporting documents." |
+| Data quality, may be counted twice | "...Mark one as a duplicate on the Evidence screen if so." | "...Mark one as a duplicate in Supporting documents if so." |
+| Data quality, revised bill replaces one earlier bill | "...mark it as superseded on the Evidence screen, so that only the revised bill is counted." | "...mark it as superseded in Supporting documents, so that only the revised bill is counted." |
+| Data quality, revised bill and several candidates | "Mark which one it replaces as superseded on the Evidence screen, so that only the revised bill is counted." | "Mark which one it replaces as superseded in Supporting documents, so that only the revised bill is counted." |
+| Not-counted hint `not_on_a_line` | "Place {them} in Evidence." | "Place {them} in Supporting documents." |
+| `in_general` | "Move {them} from General onto a calculation line in Evidence." | "Move {them} from General onto a calculation line in Supporting documents." |
+| `awaiting_reread` | "Re-read in Evidence." | "Re-read in Supporting documents." |
+| `no_calculation_line` | "Answer the fuel or energy type question in Evidence." | "Answer the fuel or energy type question in Supporting documents." |
+| `fuel_shared_by_vehicle_groups` | "Choose the vehicle group in Evidence." | "Choose the vehicle group in Supporting documents." |
+| `identifier_on_several_facilities` | "Choose the facility in Evidence ({its} account or meter number is on more than one facility in Setup)." | "Choose the facility in Supporting documents ({its} ...)." |
+| `facility_ambiguous` | "Choose the facility in Evidence." | "Choose the facility in Supporting documents." |
+| `facility_suggested_not_confirmed` | "Confirm the suggested facility in Evidence." | "Confirm the suggested facility in Supporting documents." |
+| Open item, energy type not steam, hot water or chilled water | "...Correct it in Extraction Review to include this bill." | "...Open the bill from Supporting documents and correct it to include this bill." |
+| Open item, refrigerant recovered vs full charge | "Check both amounts in Extraction Review." | "Open the record from Supporting documents and check both amounts." |
+| Halt `unsupported_document` | "We couldn't tell what kind of document this is. Choose its type in Evidence." | "...Choose its type in Supporting documents." |
+| Evidence actions, stale move (409) | "...Reload Evidence to see where it is now." | "...Reload Supporting documents to see where it is now." |
+| Fuel already deleted (404) | "...Reload Evidence to see the current fuels." | "...Reload Supporting documents to see the current fuels." |
+| Folder already deleted (404) | "...Reload Evidence to see the current folders." | "...Reload Supporting documents to see the current folders." |
+| Line no longer exists (422) | "...Reload Evidence and pick another place." | "...Reload Supporting documents and pick another place." |
+| Facility not in Setup (422) | "...Reload Evidence and pick another." | "...Reload Supporting documents and pick another." |
+| Facility chosen by another reviewer (409) | "...Reload Evidence to see it." | "...Reload Supporting documents to see it." |
+| Document moved by hand (409) | "...or place it from the Evidence tree." | "...or place it from Supporting documents." |
+| Document not found for the engagement (404, 7 places) | "That document isn't on the Evidence page for this engagement." | "That document isn't in Supporting documents for this engagement." |
+| Activity label `request_file_saved` | "File saved to Evidence" | "File saved to Supporting documents" |
+| Activity sentence, file saved | "{who} saved a file from {request} to Evidence as {doc}" | "... to Supporting documents as {doc}" |
+| Activity sentence, arrivals dismissed | "{who} dismissed the new-arrival notices in Evidence" | "{who} dismissed the new-arrival notices in Supporting documents" |
+| Activity labels `evidence_line_created` / `_renamed` / `_deleted` | "Evidence line added / renamed / deleted" | "Calculation line added / renamed / deleted" |
+
+## B-3: request refusal sentences say "closed" and "Reopen" (6 Dec 2026)
+
+Wording only. No route, field, status code, error code or number changes. The 409 `detail` sentences of the request actions now use the screen's words (Close request, Reopen). Nothing to wire: the UI shows the server's sentence as written. `check_follow_up` is untouched.
+
+| Action and state | Old sentence | New sentence |
+|---|---|---|
+| edit, resolved | "{name} is resolved, so its text can't change. Raise a follow-up if more is needed." | "{name} is closed, so its text can't change. Reopen it if more is needed." |
+| resolve, resolved | "{name} is already resolved. Raise a follow-up if the problem came back." | "{name} is already closed. Reopen it if the problem came back." |
+| withdraw, resolved | "{name} is resolved and can't be withdrawn. Raise a follow-up if the problem came back." | "{name} is closed and can't be withdrawn. Reopen it if the problem came back." |
+| resolve, not yet sent | "{name} hasn't been sent yet, so it can't be resolved. Send it first, or withdraw it." | "{name} hasn't been sent yet, so it can't be closed. Send it first, or withdraw it." |
+| resolve, withdrawn | "{name} is withdrawn and can't be resolved." | "{name} is withdrawn and can't be closed." |
+| reopen, Methodology row already has an open request | "{name} can't be reopened: this Methodology row already has an open request. Resolve or withdraw that one first." | "{name} can't be reopened: this Methodology row already has an open request. Close or withdraw that one first." |
 
 ## C-1: documents Sustentra's AI read only in part block bulk accept, export and sign-off until a person resolves them (6 Dec 2026)
 
