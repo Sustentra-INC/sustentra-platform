@@ -136,3 +136,9 @@ def test_a_viewing_is_not_audited() -> None:
     engagement, reply = _reply([("books.csv", b"a,b\n1,2\n", "text/csv")])
     call("GET", file_url(engagement, reply, tail="content"), "a_member")
     assert audit("request_file_downloaded") == []
+
+
+def test_a_csv_reply_with_an_over_long_field_is_422_not_500() -> None:
+    engagement, reply = _reply([("long.csv", b"a,b\n1," + b"x" * 140_000 + b"\n", "text/csv")])
+    response = call("GET", file_url(engagement, reply, tail="content"), "a_member")
+    assert response.status_code == 422, response.text
