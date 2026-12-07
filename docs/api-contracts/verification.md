@@ -151,7 +151,7 @@ Audit: `calc_line_decision` with `line_key`, `target`, `id`, `side`, `action`, `
 ### POST /api/v1/engagements/{engagement_id}/calculation-lines/{line_key}/choices/{choice_id}  `[live on staging]`
 
 - Who: writers.
-- Body (unknown fields rejected): `{ "action": "choose", "option_id": "…", "reason": null }`; `action` is `accept`, `choose`, `reject` or `revert`; `option_id` (max 200) for `choose`; `reason` (max 2000).
+- Body (unknown fields rejected): `{ "action": "choose", "option_id": "…", "reason": null }`; `action` is `accept`, `choose`, `reject` or `revert`; `option_id` (max 1024) for `choose`; `reason` (max 2000).
 - Response `200`: as above.
 
 Choice `unit_conversion` (BE-11g): `option_id` is one of the trace's `unit_conversion` options (`none`, `therm_to_mmbtu`, `dth_to_mmbtu`, `ccf_to_scf`, `mcf_to_scf`, `lb_to_short_ton`, `metric_ton_to_short_ton`); only those valid for the line's unit are listed. `409 {detail, code: "no_factor_in_source"}` when its result unit has no factor in the line's source; `422` for a conversion of another unit.
@@ -159,7 +159,7 @@ Choice `unit_conversion` (BE-11g): `option_id` is one of the trace's `unit_conve
 ### POST /api/v1/engagements/{engagement_id}/calculation-lines/{line_key}/inputs/{input_id}/{side}  `[live on staging]`
 
 - Who: writers. `side` is `company` or `recomputed`. `input_id` is the input's `id` from the trace; for an input's row it is `<input>/<row id>`, which contains a slash: put it in the path unescaped.
-- Body (unknown fields rejected): `{ "action": "edit", "value": 1250, "unit": "gal", "reason": null, "document_id": null }`; `action` is `accept`, `edit`, `reject` or `revert`; `value` a number or text the rules check against the input; `unit` and `document_id` max 200; `reason` max 2000. A `document_id` must be a document of this engagement the caller can see (`404 Document not found.`).
+- Body (unknown fields rejected): `{ "action": "edit", "value": 1250, "unit": "gal", "reason": null, "document_id": null }`; `action` is `accept`, `edit`, `reject` or `revert`; `value` a number or text the rules check against the input; `unit` max 200; `document_id` max 1024; `reason` max 2000; the input id in the path (and a preview change's `id`) max 1024, since a Step 1 record's id is `activity.total/<document id>/<candidate id>`, 230+ characters on a real line; a text `value` stays at 200. A `document_id` must be a document of this engagement the caller can see (`404 Document not found.`).
 - Response `200`: as above.
 
 ### POST /api/v1/engagements/{engagement_id}/recalculation/lines/{line_key}/preview  `[new, BE-11n]`

@@ -1,5 +1,9 @@
 # Changelog
 
+## E1 (R79b): Step 1 records of real lines can be accepted, edited, rejected and previewed (7 Dec 2026)
+
+Bug fix, no new field. A Step 1 record's id is `activity.total/<document id>/<candidate id>` (217-232 characters on a real line) and the calculation-line decision routes capped ids at 200, so every per-record decision answered `422 "The input id is not valid."` and the preview `422 string_too_long`. The cap for ids (the path input id, a preview change's `id`, `option_id`, `document_id`) is now 1024. Reason (2000), note, unit (200) and text-value (200) limits are unchanged. No number changes. Debo: nothing to wire; the record buttons now work.
+
 ## B-4: server sentences name Supporting documents, not "Evidence" or "Extraction Review" (6 Dec 2026)
 
 Stacked on B-3. Wording only: no route, field, code, status or number changes. The frontend maps halts and findings by code, never by sentence. Debo: nothing to wire; the UI shows these sentences as written. One sentence of the frontend's own still names "Extraction Review" (`RecalculationInputs.tsx:172-173`, "Review it in Extraction Review to include it."): change it to "Open it from Supporting documents to review it." The Excel sheet named "Evidence" and "Setup" in the hints are unchanged.
