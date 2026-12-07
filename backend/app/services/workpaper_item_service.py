@@ -79,6 +79,59 @@ async def save_item(
     return _row(row)
 
 
+# Who did it and when are the server's to say (R-1): never read from a saved payload.
+SERVER_STAMPED = {
+    "finding": ("registeredBy", "registeredAt", "recordedBy", "recordedAt"),
+    "examination": ("examinedBy", "examinedByLogin", "examinedAt", "recordedBy", "recordedAt"),
+}
+
+
+def stamp_actors(
+    kind: str,
+    payload: dict[str, Any],
+    stored: dict[str, Any] | None,
+    *,
+    name: str,
+    login: str,
+    now: str,
+) -> tuple[dict[str, Any], bool]:
+    """The payload with its actor and time fields set by the server, and whether the browser sent a different value.
+
+    * finding: ``registeredBy``/``registeredAt`` are the person and time of the first save (kept on later saves);
+      ``recordedBy``/``recordedAt`` are those of this save.
+    * examination: ``examinedBy``/``examinedByLogin``/``examinedAt`` are the person and time that put it in its
+      examined state (kept while the state is unchanged, removed when it goes back to ``not_examined``);
+      ``recordedBy``/``recordedAt`` are those of this save.
+
+    A value the browser sent for any of these is dropped. Values already stored are kept, never re-derived."""
+
+    fields = SERVER_STAMPED.get(kind)
+    if fields is None:
+        return payload, False
+    kept = stored if isinstance(stored, dict) else {}
+    sent = {k: payload[k] for k in fields if k in payload}
+    out = {k: v for k, v in payload.items() if k not in fields}
+    out["recordedBy"], out["recordedAt"] = name, now
+    if kind == "finding":
+        if kept.get("registeredAt") and kept.get("registeredBy"):
+            out["registeredBy"], out["registeredAt"] = kept["registeredBy"], kept["registeredAt"]
+        else:
+            out["registeredBy"], out["registeredAt"] = name, now
+    else:
+        state = out.get("examinationState")
+        claims = state == "examined_no_exceptions" or bool(sent.get("examinedBy") or sent.get("examinedAt"))
+        if state != "not_examined" and claims:
+            same_act = bool(kept.get("examinedAt")) and kept.get("examinationState") == state
+            if same_act or (kept.get("examinedAt") and state != "examined_no_exceptions"):
+                out["examinedBy"], out["examinedAt"] = kept.get("examinedBy") or name, kept["examinedAt"]
+                if kept.get("examinedByLogin"):
+                    out["examinedByLogin"] = kept["examinedByLogin"]
+            else:
+                out["examinedBy"], out["examinedByLogin"], out["examinedAt"] = name, login, now
+    overridden = any(out.get(k) != v for k, v in sent.items() if k not in ("recordedBy", "recordedAt"))
+    return out, overridden
+
+
 def payload_size(payload: dict[str, Any]) -> int:
     """The payload's size as MAX_PAYLOAD_BYTES counts it: UTF-8 bytes, as it is stored."""
 

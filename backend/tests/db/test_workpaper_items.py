@@ -12,6 +12,8 @@ import pytest
 
 from backend.app.api.workpaper_items import ASKS_HAVE_ACTIONS
 from backend.tests.db.test_engagements import (  # noqa: F401 - `seeded` is an autouse fixture
+    A_ADMIN,
+    A_MEMBER,
     BASE,
     _admin,
     call,
@@ -44,7 +46,7 @@ def test_saved_items_come_back_after_a_reload() -> None:
     listed = items(engagement["id"]).json()["items"]
     assert [(i["kind"], i["item_key"]) for i in listed] == [
         ("finding", "finding-1"), ("finding", "finding-2"), ("examination", "RECALC-scope1_total")]
-    assert listed[0]["payload"] == FINDING
+    assert {k: v for k, v in listed[0]["payload"].items() if not k.startswith(("registered", "recorded"))} == FINDING
     assert [i["item_key"] for i in items(engagement["id"], kind="finding").json()["items"]] == [
         "finding-1", "finding-2"]
 
@@ -185,3 +187,75 @@ def test_document_decisions_have_their_own_event_and_findings_keep_theirs(monkey
     assert len(only) == 6
     assert call("GET", f"{BASE}/{eng}/activity", "b_member").status_code == 404
     assert save(eng, "document", doc, {"documentId": doc}, token="b_member").status_code == 404
+
+
+def _payload(engagement_id: str, kind: str, key: str) -> dict:
+    found = [i for i in items(engagement_id, kind=kind).json()["items"] if i["item_key"] == key]
+    return found[0]["payload"]
+
+
+def test_the_server_sets_who_registered_a_finding_and_when_ignoring_the_browser() -> None:
+    """R-1: registeredBy/At and recordedBy/At come from the session and the clock; the first registration is kept."""
+
+    engagement = create()
+    asyncio.run(_admin("UPDATE users SET full_name = 'Real Member' WHERE id = $1", A_MEMBER))
+    forged = {**FINDING, "registeredBy": "Somebody Else", "registeredAt": "2001-01-01T00:00:00Z",
+              "recordedBy": "Forger", "recordedAt": "2001-01-01T00:00:00Z"}
+    assert save(engagement["id"], "finding", "finding-1", forged).status_code == 200
+    first = _payload(engagement["id"], "finding", "finding-1")
+    assert first["registeredBy"] == first["recordedBy"] == "Real Member"
+    assert first["registeredAt"].startswith("20") and not first["registeredAt"].startswith("2001")
+    assert first["recordedAt"] == first["registeredAt"]
+
+    # Another person edits it later: registration stays, the last save is theirs. Client values are ignored again.
+    asyncio.run(_admin("UPDATE users SET full_name = 'Real Admin' WHERE id = $1", A_ADMIN))
+    save(engagement["id"], "finding", "finding-1", {**forged, "sentence": "Edited"}, token="a_admin")
+    second = _payload(engagement["id"], "finding", "finding-1")
+    assert second["sentence"] == "Edited"
+    assert (second["registeredBy"], second["registeredAt"]) == ("Real Member", first["registeredAt"])
+    assert second["recordedBy"] == "Real Admin" and second["recordedAt"] >= first["recordedAt"]
+
+    events = asyncio.run(_admin("SELECT metadata::text AS metadata FROM audit_logs WHERE event_type = 'workpaper_item_saved'"))
+    assert all("client_actor_ignored" in e["metadata"] and "Somebody" not in e["metadata"] for e in events)
+
+
+def test_the_server_sets_who_examined_and_when_and_undo_clears_it() -> None:
+    engagement = create()
+    asyncio.run(_admin("UPDATE users SET full_name = NULL WHERE id = $1", A_MEMBER))
+    claimed = {"examinationState": "examined_no_exceptions", "nextActionWith": "none", "examinedBy": "Someone Else",
+               "examinedByLogin": "else@x.test", "examinedAt": "2001-01-01T00:00:00Z"}
+    save(engagement["id"], "examination", "calc:L1", claimed)
+    done = _payload(engagement["id"], "examination", "calc:L1")
+    assert done["examinedBy"] == "member@acme.test"  # no full name: the login
+    assert done["examinedByLogin"] == "member@acme.test"
+    assert not done["examinedAt"].startswith("2001")
+
+    # Saving again unchanged by another person keeps the original examiner and time.
+    save(engagement["id"], "examination", "calc:L1", {**claimed, "nextActionWith": "me"}, token="a_admin")
+    again = _payload(engagement["id"], "examination", "calc:L1")
+    assert (again["examinedBy"], again["examinedAt"]) == (done["examinedBy"], done["examinedAt"])
+
+    # A finding raised later keeps the examination stamp; undo (not_examined) removes it, even if the browser sends one.
+    save(engagement["id"], "examination", "calc:L1", {**claimed, "examinationState": "finding_raised"})
+    assert _payload(engagement["id"], "examination", "calc:L1")["examinedAt"] == done["examinedAt"]
+    save(engagement["id"], "examination", "calc:L1", {**claimed, "examinationState": "not_examined"})
+    cleared = _payload(engagement["id"], "examination", "calc:L1")
+    assert not {"examinedBy", "examinedByLogin", "examinedAt"} & cleared.keys()
+    assert cleared["recordedBy"]
+
+    # A state that is not examined stays unstamped when the browser claims nothing; claims alone cannot stamp wrongly.
+    save(engagement["id"], "examination", "calc:L2", {"examinationState": "not_examined", "nextActionWith": "none"})
+    assert "examinedBy" not in _payload(engagement["id"], "examination", "calc:L2")
+
+
+def test_stored_values_are_left_alone_until_the_item_is_saved_again() -> None:
+    """Values already stored (saved before R-1) are kept when the same finding is saved again."""
+
+    engagement = create()
+    save(engagement["id"], "finding", "old", FINDING)
+    asyncio.run(_admin(
+        "UPDATE workpaper_items SET payload = payload || '{\"registeredBy\": \"Legacy Name\", \"registeredAt\": \"2025-11-01T10:00:00Z\"}'::jsonb "
+        "WHERE item_key = 'old'"))
+    save(engagement["id"], "finding", "old", {**FINDING, "registeredBy": "Forged"}, token="a_admin")
+    kept = _payload(engagement["id"], "finding", "old")
+    assert (kept["registeredBy"], kept["registeredAt"]) == ("Legacy Name", "2025-11-01T10:00:00Z")

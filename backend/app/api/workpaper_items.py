@@ -16,7 +16,7 @@ No ``from __future__ import annotations``: FastAPI resolves these at runtime.
 """
 
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Literal
 
 from fastapi.concurrency import run_in_threadpool
@@ -178,6 +178,14 @@ async def save_workpaper_item(
             sent = payload.get("relationships")
             payload["relationships"] = [*(r for r in sent if not is_request_relationship(r)), *kept] \
                 if isinstance(sent, list) else kept
+    client_actor_ignored = False
+    if kind in workpaper_item_service.SERVER_STAMPED:
+        # R-1: who did it and when come from the session and the server clock, never from the payload.
+        stored = await workpaper_item_service.get_items(db, engagement["id"], kind, [item_key], for_update=True)
+        full_name = user.full_name or " ".join(p for p in (user.first_name, user.last_name) if p)
+        payload, client_actor_ignored = workpaper_item_service.stamp_actors(
+            kind, payload, stored[0]["payload"] if stored else None,
+            name=full_name or user.email, login=user.email, now=datetime.now(timezone.utc).isoformat())
     row = await workpaper_item_service.save_item(
         db,
         org_id=engagement["org_id"],
@@ -189,6 +197,8 @@ async def save_workpaper_item(
     )
     event = "workpaper_item_saved"
     metadata: dict[str, Any] = {"kind": kind, "item_key": item_key}  # never the payload
+    if client_actor_ignored:
+        metadata["client_actor_ignored"] = True  # the browser named someone or a time; the server's own were stored
     if kind == "document":  # DA-6: a document's decision has its own event, so the feed can tell it from a finding
         event = "document_decision_saved"
         metadata = {**metadata, "document_id": item_key, "decision": document_decision_kind(before_decision, payload)}

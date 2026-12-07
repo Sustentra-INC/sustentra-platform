@@ -460,8 +460,10 @@ def test_a_document_save_from_a_stale_tab_cannot_undo_a_move_or_a_deletes_moves(
                  {"payload": {"documentId": "NEW", "placements": [{"from": "a", "to": "b"}], "note": "n"}})
     assert first.status_code == 200 and first.json()["payload"] == {"documentId": "NEW", "note": "n"}
     # the other kinds are untouched
-    assert call("PUT", path(engagement_id, "workpaper-items/finding/F-1"), "a_member",
-                {"payload": {"placements": [1]}}).json()["payload"] == {"placements": [1]}
+    saved = call("PUT", path(engagement_id, "workpaper-items/finding/F-1"), "a_member",
+                 {"payload": {"placements": [1]}}).json()["payload"]
+    assert saved["placements"] == [1]  # kept as sent; only the server's actor and time fields (R-1) are added
+    assert {k for k in saved if k != "placements"} == {"registeredBy", "registeredAt", "recordedBy", "recordedAt"}
 
 
 def test_a_first_document_save_racing_a_first_move_does_not_fail_or_deadlock(store: FakeStore) -> None:

@@ -1,5 +1,14 @@
 # Changelog
 
+## R-1: the server sets who and when on findings and examinations (6 Dec 2026)
+
+No route is new, no migration, no number changes. `PUT …/workpaper-items/{kind}/{item_key}` for `kind` = `finding` or `examination` now **ignores and overwrites** the actor and time fields of the payload with the session user and the server clock. A value the browser sent is dropped (the audit event `workpaper_item_saved` then carries `client_actor_ignored: true`, never the values).
+
+- **finding:** `registeredBy` and `registeredAt` are the person and time of the first save, kept on every later save (by anyone). New: `recordedBy`, `recordedAt` = the person and time of this save. A person is the user's full name, else their login.
+- **examination:** `examinedBy`, `examinedByLogin`, `examinedAt` are set when the state becomes `examined_no_exceptions` (or `finding_raised` for an item the browser sends as examined) and kept while the state does not change; removed when the state is `not_examined` (Undo). New: `recordedBy`, `recordedAt` as above.
+- **The "Examined by" picker:** the name the user picks is no longer stored; `examinedBy` is always the person who saved. If a different "performed by" is wanted it needs its own field (not in this change). For the frontend: stop sending these fields, and show `examinedBy`/`registeredBy` from the response; the client clock is no longer used.
+- Items saved before this change keep their stored values until saved again; a re-save of a finding keeps its stored `registeredBy`/`registeredAt`. The export's Findings sheet already prints `registeredBy`/`registeredAt`, so it now prints the server's values.
+
 ## C-1: documents Sustentra's AI read only in part block bulk accept, export and sign-off until a person resolves them (6 Dec 2026)
 
 One route is new (`POST …/documents/{document_id}/partial-acceptance`), no migration. **No number changes: values accepted one by one count exactly as before** (proved on the existing recalculation fixtures: with every document read in part, the answer is identical key for key once the added `incomplete` fields are removed). Only the bulk path, the totals' marks, the export and the sign-off change.
