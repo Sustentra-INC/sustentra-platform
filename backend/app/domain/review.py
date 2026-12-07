@@ -50,3 +50,7 @@ class ReviewDecision(BaseModel):
     # B-1: on a ``retracted`` decision, the decision it takes back. That decision and this one apply to nothing; an
     # earlier decision on the same value applies again. Both stay in the history.
     retracts_review_decision_id: str | None = None
+    # B-1 phase 2: the stable identity (``added-<12 hex>``) of the record a reviewer built by hand, on every decision made
+    # on one of its values. It never depends on a position: a re-read renumbers records, this does not. None on every
+    # other decision (and on a value a reviewer added to a record the read made).
+    added_record: str | None = None

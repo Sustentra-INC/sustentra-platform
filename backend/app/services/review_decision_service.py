@@ -35,7 +35,8 @@ AUDIT_EVENT_TYPES = {
 # B-1: an ``edited`` decision made through POST /documents/{id}/added-values has its own event.
 ADDED_EVENT_TYPE = "review_value_added"
 # The keys a caller of ``submit_decision`` may add to the record (B-1); anything else is refused.
-EXTRA_KEYS = frozenset({"reviewed_location", "added_by_reviewer", "reviewer_entered", "retracts_review_decision_id"})
+EXTRA_KEYS = frozenset({"reviewed_location", "added_by_reviewer", "reviewer_entered", "retracts_review_decision_id",
+                        "added_record"})
 
 
 class CountChanged(Exception):
@@ -160,6 +161,23 @@ class ReviewDecisionService:
         # event), then the event. A failed event is logged as an error, with the ids to repair it.
         saved = self._repository.save(data)
         self._write_audit_after(saved, event)
+        return saved
+
+    def submit_decisions(self, entries: list[dict[str, Any]], audit: AuditContext) -> list[dict]:
+        """Several decisions as one unit (B-1: the fields of one hand-added record): each entry is the keyword arguments of
+        ``submit_decision`` (``candidate``, ``decision``, ``reviewer_id``, ...). Every record is built and validated before
+        any is saved. On Postgres all the decisions and their events commit together; nothing is saved if one fails. The files
+        save them in order, then write the events (as ``submit_decision`` does)."""
+
+        records = [self._decision_record(
+            e["candidate"], e["decision"], e["reviewer_id"], e.get("reviewed_value"), e.get("reviewed_unit"),
+            e.get("reviewer_note"), e.get("org_id"), extra=e.get("extra")) for e in entries]
+        events = [audit_event_for(r, audit) for r in records]
+        if hasattr(self._repository, "save_many") and getattr(self._repository, "audits_atomically", False):
+            return list(self._repository.save_many(records, audits=events))
+        saved = [self._repository.save(r) for r in records]
+        for record, event in zip(saved, events):
+            self._write_audit_after(record, event)
         return saved
 
     def prepare_accepts(

@@ -867,14 +867,23 @@ def retracted_ids(reviews: Iterable[dict[str, Any]]) -> set[str]:
 def without_retracted(reviews: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
     """The decisions that can still apply: the ``retracted`` decisions themselves and the decisions they take back
     are left out (the same objects, in the same order). A value a reviewer added and then removed is back to what it
-    was before: an earlier decision on it applies again, and with none it is unreviewed. Nothing is deleted: the history
-    keeps both. A retraction of an unknown id takes nothing back."""
+    was before: an earlier decision on it applies again, and with none it is unreviewed. A candidate a reviewer made
+    (B-1 phase 2) whose every adding was taken back is gone with all its decisions, an acceptance of it included: removal
+    fully undoes. Nothing is deleted: the history keeps all of it. A retraction of an unknown id takes nothing back."""
 
     decisions = list(reviews)
     gone = retracted_ids(decisions)
     if not gone:
         return decisions
-    return [d for d in decisions if d.get("decision") != RETRACTED and str(d.get("review_decision_id")) not in gone]
+    entered: dict[str, list[str]] = {}
+    for d in decisions:
+        snapshot = d.get("candidate_snapshot")
+        if d.get("reviewer_entered") and d.get("decision") == "edited" and isinstance(snapshot, dict) \
+                and ADDED_BY_REVIEWER in (snapshot.get("validation_flags") or []):
+            entered.setdefault(str(d.get("candidate_id")), []).append(str(d.get("review_decision_id")))
+    dead = {cid for cid, ids in entered.items() if all(i in gone for i in ids)}
+    return [d for d in decisions if d.get("decision") != RETRACTED and str(d.get("review_decision_id")) not in gone
+            and str(d.get("candidate_id")) not in dead]
 
 
 def added_candidates(reviews: Iterable[dict[str, Any]]) -> dict[str, dict[str, Any]]:
@@ -895,9 +904,11 @@ def items_with_added(items: list[dict[str, Any]], reviews: Iterable[dict[str, An
     an item, so a hand-added record is a record like any the read made: the tree, the schedule, the recalculation, the
     data quality checks and the export see it, and a decision on it applies by its candidate id.
 
-    ``reviews`` are the decisions that can apply (a read as another type has voided the earlier ones). An added record
-    keeps the index it was given; if a re-read has since made a record with that index, the added record is put after the
-    read's records, in order, so a re-read never merges two records. Without added values ``items`` is returned as it is."""
+    A record a reviewer built is known by its stable identity (``added_record``, ``added-<12 hex>``), never by a position:
+    it is numbered after the read's records, in the order the records were made, and a re-read that finds more records only
+    moves the number (every item carries ``record_key`` ``r<number>:<identity>``, and a decision is matched to its record by
+    that identity), so two records never merge and no decision is lost. A value added to a record the read made keeps that
+    record's index. ``reviews`` are the decisions that can apply. Without added values ``items`` is returned as it is."""
 
     reviews = list(reviews)
     added = added_candidates(reviews)
@@ -905,17 +916,30 @@ def items_with_added(items: list[dict[str, Any]], reviews: Iterable[dict[str, An
     fresh = [dict(snapshot) for cid, snapshot in added.items() if cid not in known]
     if not fresh:
         return items
-    taken = {i.get("record_index") for i in items if isinstance(i.get("record_index"), int)}
-    top = max((i for i in taken if isinstance(i, int)), default=0)
-    moved: dict[Any, int] = {}
+    top = top_record_index(items)
+    number: dict[str, int] = {}
     for item in fresh:
-        index = item.get("record_index")
-        if isinstance(index, int) and index in taken:
-            if index not in moved:
+        identity = item.get("added_record")
+        if identity:
+            if identity not in number:
                 top += 1
-                moved[index] = top
-            item["record_index"] = moved[index]
+                number[identity] = top
+            item["record_index"] = number[identity]
+            item["record_key"] = f"r{number[identity]}:{identity}"
     return [*items, *fresh]
+
+
+def top_record_index(items: list[dict[str, Any]]) -> int:
+    """The highest record index among the items (0 when none has one)."""
+
+    return max([int(i["record_index"]) for i in items if isinstance(i.get("record_index"), int)], default=0)
+
+
+def added_record_numbers(items: list[dict[str, Any]]) -> dict[str, int]:
+    """Identity -> current record index of every hand-added record among ``items`` (from ``items_with_added``)."""
+
+    return {str(i["added_record"]): int(i["record_index"]) for i in items
+            if i.get("added_record") and isinstance(i.get("record_index"), int)}
 
 
 def resolve_decisions(items: list[dict[str, Any]], reviews: Iterable[dict[str, Any]]) -> list[Resolution]:

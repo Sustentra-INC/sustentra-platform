@@ -78,7 +78,7 @@ def test_model_has_no_approved_value_field():
 
 def test_schema_and_model_carry_the_b1_keys():
     schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
-    keys = {"reviewed_location", "added_by_reviewer", "reviewer_entered", "retracts_review_decision_id", "org_id"}
+    keys = {"reviewed_location", "added_by_reviewer", "reviewer_entered", "retracts_review_decision_id", "org_id", "added_record"}
     assert keys <= set(schema["properties"]) and not keys & set(schema["required"])
     model = ReviewDecision(**_valid_decision(
         decision="retracted", reviewed_value=None, retracts_review_decision_id="review-test-000",

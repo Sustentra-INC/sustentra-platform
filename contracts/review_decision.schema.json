@@ -113,6 +113,13 @@
         "null"
       ],
       "description": "B-1: on a 'retracted' decision, the decision it takes back (both then apply to nothing)."
+    },
+    "added_record": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "B-1 phase 2: the stable identity (added-<12 hex>) of the record a reviewer built by hand; never changed by a re-read. Null otherwise."
     }
   }
 }

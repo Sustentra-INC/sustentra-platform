@@ -233,7 +233,7 @@ def test_a_new_record_is_saved_with_its_events_removed_again_and_refused_when_ar
     assert all("::added-" in r["candidate_id"] for r in saved)
     assert [e["metadata"]["phase"] for e in events] == [2, 2] and events[0]["metadata"]["record_index"] == 1
     assert [r["_xmin"] for r in saved] == [e["x"] for e in events]  # each decision and its event in one commit
-    assert "80" not in json.dumps([e["metadata"] for e in events])
+    assert all(str(v) not in ("80", "80.0") for e in events for v in e["metadata"].values())  # no value (ids are random hex)
     assert call("PATCH", f"{BASE}/{engagement_id}", "a_member", {"status": "archived"}).status_code == 200
     refused = add(field_name="activity_quantity", record_index="new", value="5")
     assert (refused.status_code, refused.json()) == (409, {"detail": "Engagement is archived."})
@@ -243,3 +243,34 @@ def test_a_new_record_is_saved_with_its_events_removed_again_and_refused_when_ar
     assert [r.status_code for r in removed] == [200, 200]
     assert [r["decision"] for r in rows()] == ["edited", "edited", "retracted", "retracted"]
     assert [e["event_type"] for e in audit(engagement_id)] == ["review_value_added"] * 2 + ["review_value_removed"] * 2
+
+
+def test_two_new_records_at_once_are_two_records_and_one_request_can_carry_a_whole_record(store: FakeStore) -> None:
+    engagement_id = make_engagement()
+    add_document(store, engagement_id, quantity=100)
+    one = {"field_name": "activity_quantity", "record_index": "new", "value": "80", "unit": "MMBtu", "location": None}
+    two = {**one, "value": "90"}
+
+    async def both() -> list[Any]:
+        return await asyncio.gather(_call("POST", URL, "a_member", one), _call("POST", URL, "a_admin", two))
+
+    answers = asyncio.run(both())
+    assert [a.status_code for a in answers] == [201, 201], [a.text for a in answers]
+    identities = {a.json()["added_record"] for a in answers}
+    assert len(identities) == 2  # two records, never one merged record
+    for answer, month in zip(answers, ("2025-03-01", "2025-04-01")):  # each gets its period by its identity
+        extra = add(field_name="service_period_start", record=answer.json()["added_record"], record_index=None,
+                    value=month, unit=None, location=None)
+        assert extra.status_code == 201, extra.text
+    listed = call("GET", f"/api/v1/documents/{DOCUMENT}/reviews", "a_member").json()
+    now = {d["added_record"]: d["record_index_now"] for d in listed if d.get("added_record")}
+    assert set(now) == identities and sorted(now.values()) == [1, 2]
+    # a whole record in one request: all its decisions and events commit together
+    whole = add(field_name="fuel_type", record_index="new", value="natural_gas", unit=None, location=None,
+                more=[{"field_name": "service_period_end", "value": "2025-05-31"},
+                      {"field_name": "facility_name", "value": "Kent Cannery"}])
+    assert whole.status_code == 201, whole.text
+    assert len(whole.json()["decisions"]) == 3
+    saved = rows()[-3:]
+    assert len({r["_xmin"] for r in saved}) == 1 and {r["added_record"] for r in saved} == {whole.json()["added_record"]}
+    assert len(audit(engagement_id)) == 2 + 2 + 3

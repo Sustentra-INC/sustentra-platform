@@ -30,6 +30,7 @@ No ``from __future__ import annotations``: FastAPI resolves these at runtime.
 """
 
 import math
+import re
 from datetime import date
 from uuid import uuid4
 from pathlib import Path
@@ -65,7 +66,11 @@ from backend.app.services.review_bulk_service import candidate_of, is_acceptable
 from backend.app.services.review_decision_service import AuditContext
 from backend.app.services.reviewed_evidence import (
     added_candidates,
+    added_record_numbers,
+    items_with_added,
+    record_key_of,
     resolve_decisions,
+    top_record_index,
     retracted_ids,
     to_date,
     to_number,
@@ -129,17 +134,38 @@ class LineLocation(BaseModel):
 Location = Annotated[Union[PageLocation, CellLocation, LineLocation], Field(discriminator="kind")]
 
 
+ADDED_RECORD = re.compile(r"^added-[0-9a-f]{12}$")
+MAX_MORE = 30
+
+
+class MoreField(BaseModel):
+    """Another field of the same record, in the same request."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    field_name: StrictStr = Field(max_length=120)
+    value: StrictStr | StrictInt | StrictFloat
+    unit: StrictStr | None = Field(default=None, max_length=MAX_UNIT_CHARS)
+    location: Location | None = None
+    note: StrictStr | None = Field(default=None, max_length=MAX_NOTE)
+
+
 class AddedValueRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     field_name: StrictStr = Field(max_length=120)
     # The record the value belongs to, as in the read's items (``record_index``): null on a single-record document;
-    # "new" starts a new record the read did not have (phase 2); the index of a record added by hand adds to it.
+    # "new" starts a new record the read did not have (phase 2); the current index of a record added by hand adds to it.
     record_index: StrictInt | Literal["new"] | None = None
+    # Phase 2: the stable identity of a record added by hand (``added_record`` in the answer), never changed by a re-read.
+    # Use it instead of ``record_index`` to add to such a record.
+    record: StrictStr | None = Field(default=None, max_length=40)
     value: StrictStr | StrictInt | StrictFloat
     unit: StrictStr | None = Field(default=None, max_length=MAX_UNIT_CHARS)
     location: Location | None = None
     note: StrictStr | None = Field(default=None, max_length=MAX_NOTE)
+    # Other fields of the same record, saved with this one as one unit (a new record from several highlights at once).
+    more: list[MoreField] | None = Field(default=None, max_length=MAX_MORE)
 
 
 def _refuse(status: int, code: str) -> HTTPException:
@@ -375,41 +401,85 @@ def _candidate_item(items: list[dict[str, Any]], decisions: list[dict[str, Any]]
     return same[0]
 
 
-def _new_candidate(document: dict[str, Any], latest: dict[str, Any], items: list[dict[str, Any]],
-                   decisions: list[dict[str, Any]], payload: "AddedValueRequest", value: Any, unit: str | None,
-                   place: dict[str, Any] | None) -> dict[str, Any]:
-    """Phase 2: the candidate for a value the read has no candidate for, and the saved candidate of the same field and
-    record when a reviewer already added one (a later decision on it). Raises 404 ``record_not_found`` for a record that
-    does not exist."""
-
-    added = added_candidates(decisions)
-    indexes = [i.get("record_index") for i in items] + [c.get("record_index") for c in added.values()]
-    ints = [i for i in indexes if isinstance(i, int) and not isinstance(i, bool)]
-    if payload.record_index == "new":
-        index: int | None = max(ints, default=0) + 1
-    else:
-        index = payload.record_index
-        if index not in indexes:
-            raise HTTPException(status_code=404, detail="record_not_found")
-        for cid, saved in added.items():
-            if saved.get("field_name") == payload.field_name and saved.get("record_index") == index:
-                return {**saved, "candidate_id": cid}
-    evidence_id = str(document.get("evidence_id") or latest.get("evidence_id") or (items[0].get("evidence_id") if items else ""))
-    document_id = str(document["document_id"])
+def _source_of(document_id: str, place: dict[str, Any] | None) -> dict[str, Any]:
     shown = place or {}
-    source: dict[str, Any] = {
+    return {
         "source_reference_id": None, "document_id": document_id, "page_number": shown.get("page_number"),
         "sheet_name": shown.get("sheet_name"), "cell_or_range": shown.get("cell_or_range"),
         "bounding_box": shown.get("bounding_box"), "line": shown.get("line"), "text_snippet": None,
         "parser_block_ids": [], "source_kind": "reviewer_added",
     }
-    candidate = {
-        "candidate_id": f"candidate::{evidence_id}::{document_id}::{payload.field_name}::added-{uuid4().hex[:12]}",
-        "evidence_id": evidence_id, "document_id": document_id, "field_name": payload.field_name,
-        "display_label": _label_of(items, latest.get("canonical_type_id"), payload.field_name),
+
+
+class Target:
+    """Where one value goes: a read candidate (phase 1), a candidate a reviewer added earlier (a later decision on it) or a
+    candidate to make (phase 2) on a record the read made or a record a reviewer built (``identity``)."""
+
+    def __init__(self, item: dict[str, Any] | None, candidate: dict[str, Any] | None = None,
+                 identity: str | None = None, read_index: int | None = None) -> None:
+        self.item, self.candidate, self.identity, self.read_index = item, candidate, identity, read_index
+
+
+def _target(field_name: str, payload: AddedValueRequest, items: list[dict[str, Any]], decisions: list[dict[str, Any]],
+            added: dict[str, dict[str, Any]], numbers: dict[str, int], fresh: str | None) -> Target:
+    """The record and candidate a field goes to. ``fresh``: the identity of the record a ``"new"`` request makes (the same
+    for every field of the request). Raises 404 ``record_not_found`` for a record that exists nowhere, and 422
+    ``record_conflict`` when both ``record`` and ``record_index`` are given."""
+
+    if payload.record is not None:
+        if payload.record_index is not None:
+            raise HTTPException(status_code=422, detail="record_conflict")
+        identity: str | None = payload.record
+        if not ADDED_RECORD.match(payload.record) or payload.record not in numbers:
+            raise HTTPException(status_code=404, detail="record_not_found")
+    elif payload.record_index == "new":
+        identity = fresh
+    else:
+        read_indexes = {i.get("record_index") for i in items}
+        if payload.record_index in read_indexes:
+            item = _candidate_item(items, decisions, field_name, payload.record_index)
+            if item is not None:
+                return Target(item)
+            for cid, saved in added.items():  # a value a reviewer added to a record the read made, before
+                if saved.get("field_name") == field_name and not saved.get("added_record") \
+                        and saved.get("record_index") == payload.record_index:
+                    return Target(None, {**saved, "candidate_id": cid}, None, payload.record_index)
+            return Target(None, None, None, payload.record_index)  # a candidate to make on that record
+        identity = next((i for i, n in numbers.items() if n == payload.record_index), None)
+        if identity is None:
+            raise HTTPException(status_code=404, detail="record_not_found")
+    for cid, saved in added.items():
+        if saved.get("added_record") == identity and saved.get("field_name") == field_name:
+            return Target(None, {**saved, "candidate_id": cid}, identity)
+    return Target(None, None, identity)
+
+
+def _new_candidate(document: dict[str, Any], latest: dict[str, Any], items: list[dict[str, Any]], target: Target,
+                   field_name: str, value: Any, unit: str | None, place: dict[str, Any] | None,
+                   number: int | None) -> dict[str, Any]:
+    """The candidate for a value the read has no candidate for: made by the server, never taken from the client. On a record
+    a reviewer built it carries that record's identity and its current index; on a record the read made, that record's
+    index and key (so a re-read finds the record again)."""
+
+    evidence_id = str(document.get("evidence_id") or latest.get("evidence_id") or (items[0].get("evidence_id") if items else ""))
+    document_id = str(document["document_id"])
+    candidate: dict[str, Any] = {
+        "candidate_id": f"candidate::{evidence_id}::{document_id}::{field_name}::added-{uuid4().hex[:12]}",
+        "evidence_id": evidence_id, "document_id": document_id, "field_name": field_name,
+        "display_label": _label_of(items, latest.get("canonical_type_id"), field_name),
         "raw_value": None, "normalized_value": value, "unit": unit, "confidence": None,
-        "source_reference": source, "validation_flags": ["added_by_reviewer"], "record_index": index,
+        "source_reference": _source_of(document_id, place), "validation_flags": ["added_by_reviewer"],
     }
+    if target.identity:
+        candidate["added_record"] = target.identity
+        candidate["record_index"] = number
+        candidate["record_key"] = f"r{number}:{target.identity}"
+    else:
+        candidate["record_index"] = target.read_index
+        sibling = next((record_key_of(i) for i in items if i.get("record_index") == target.read_index
+                        and record_key_of(i)), None)
+        if sibling:
+            candidate["record_key"] = sibling
     return candidate
 
 
@@ -421,8 +491,10 @@ def add_value(
     user: CurrentUser = Depends(s1_writer),
     db: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> dict[str, Any]:
-    """Save the value a reviewer selected on the document as the value of a field the read has, with where it is.
-    Answers the saved decision (``reviewed_location`` and ``reviewer_entered: true`` among its keys)."""
+    """Save the value a reviewer selected on the document as the value of a field, with where it is: a candidate the
+    read has (phase 1), or one it did not (phase 2). ``more`` saves other fields of the same record with it, as one unit.
+    Answers the saved decision (the first one; every one in ``decisions`` when ``more`` is given), with ``record_index``
+    (the record's current index) and, for a record a reviewer built, ``added_record`` (its identity)."""
 
     document = _visible_document(document_id, user)
     _guard_writable(db, document, user)
@@ -434,51 +506,78 @@ def add_value(
     latest = results[-1]
     items = [i for i in (latest.get("items") or []) if isinstance(i, dict)]
     decisions = visible(service.list_by_document(document_id), user)
-    if not _field_on_type(items, latest.get("canonical_type_id"), payload.field_name):
-        raise HTTPException(status_code=422, detail="field_not_on_type")
-    item = None if payload.record_index == "new" else _candidate_item(items, decisions, payload.field_name,
-                                                                      payload.record_index)
-    evidence_id = str((item or {}).get("evidence_id") or document.get("evidence_id") or "")
-    if item is not None and (not evidence_id or not is_acceptable_candidate(item, document_id, evidence_id)):
-        raise _refuse(409, "candidate_unusable")
-    if item is not None:
-        require_evidence(evidence_id, user)
+    canonical = latest.get("canonical_type_id")
+    added = added_candidates(decisions)
+    numbers = added_record_numbers(items_with_added(items, decisions))
+    fresh = f"added-{uuid4().hex[:12]}" if payload.record_index == "new" else None
+    fresh_number = top_record_index(items) + len(numbers) + 1
 
-    value = _checked_value(payload.value, _value_type(latest.get("canonical_type_id"), payload.field_name))
-    unit = payload.unit.strip() if payload.unit else None
-    note = payload.note.strip() if payload.note else None
-    place = None
-    if payload.location is not None:
-        _doc, path = stored_file(document_id, user)
-        place = validated_location(payload.location, document, path)
+    specs: list[Any] = [payload, *(payload.more or [])]
+    plan: list[tuple[Any, Target]] = []
+    for spec in specs:
+        if not _field_on_type(items, canonical, spec.field_name):
+            raise HTTPException(status_code=422, detail="field_not_on_type")
+        plan.append((spec, _target(spec.field_name, payload, items, decisions, added, numbers, fresh)))
+    seen: set[str] = set()
+    for spec, target in plan:  # one value per field of a record in one request
+        key = f"{target.identity or target.read_index}:{spec.field_name}"
+        if key in seen:
+            raise HTTPException(status_code=422, detail="field_repeated")
+        seen.add(key)
 
-    phase2 = item is None
-    if item is None:
-        # The read has no candidate: the server builds it (or finds the one a reviewer added before for this record).
-        candidate = _new_candidate(document, latest, items, decisions, payload, value, unit, place)
-        evidence_id = str(candidate["evidence_id"])
-        if evidence_id:
-            require_evidence(evidence_id, user)
-    else:
-        # The candidate is the read's own (never the client's), with its record so a re-read finds the record again.
-        candidate = candidate_of(item)
-        for key in ("record_index", "record_key"):
-            if item.get(key) is not None:
-                candidate[key] = item[key]
+    entries: list[dict[str, Any]] = []
+    evidence_id = ""
+    run_id = str(latest["pipeline_run_id"]) if latest.get("pipeline_run_id") else None
+    for spec, target in plan:
+        item = target.item
+        if item is not None:
+            evidence_id = str(item.get("evidence_id") or document.get("evidence_id") or "")
+            if not evidence_id or not is_acceptable_candidate(item, document_id, evidence_id):
+                raise _refuse(409, "candidate_unusable")
+        value = _checked_value(spec.value, _value_type(canonical, spec.field_name))
+        unit = spec.unit.strip() if spec.unit else None
+        note = spec.note.strip() if spec.note else None
+        place = None
+        if spec.location is not None:
+            _doc, path = stored_file(document_id, user)
+            place = validated_location(spec.location, document, path)
+        if item is not None:
+            # The candidate is the read's own (never the client's), with its record so a re-read finds the record again.
+            candidate = candidate_of(item)
+            for key in ("record_index", "record_key"):
+                if item.get(key) is not None:
+                    candidate[key] = item[key]
+            extra: dict[str, Any] = {"reviewed_location": place, "added_by_reviewer": False, "reviewer_entered": True}
+        else:
+            candidate = target.candidate or _new_candidate(
+                document, latest, items, target, spec.field_name, value, unit, place,
+                numbers.get(target.identity or "", fresh_number))
+            evidence_id = str(candidate["evidence_id"])
+            extra = {"reviewed_location": place, "added_by_reviewer": True, "reviewer_entered": True,
+                     "added_record": target.identity}
+        entries.append({"candidate": candidate, "decision": "edited", "reviewer_id": user.email,
+                        "reviewed_value": value, "reviewed_unit": unit or None, "reviewer_note": note or None,
+                        "org_id": org_of(user), "extra": extra})
+    for entry in entries:
+        require_evidence(str(entry["candidate"]["evidence_id"]), user)
+    audit = _audit(request, user, document, evidence_id, run_id or reviews_api._latest_run_id(evidence_id, document_id))
     try:
-        return reviews_api.with_location_keys([service.submit_decision(
-            candidate=candidate, decision="edited", reviewer_id=user.email, reviewed_value=value,
-            reviewed_unit=unit or None, reviewer_note=note or None, org_id=org_of(user),
-            audit=_audit(request, user, document, evidence_id, str(latest["pipeline_run_id"])
-                         if latest.get("pipeline_run_id") else reviews_api._latest_run_id(evidence_id, document_id)),
-            extra={"reviewed_location": place, "added_by_reviewer": phase2, "reviewer_entered": True},
-        )])[0] | {"record_index": candidate.get("record_index")}
+        saved = service.submit_decisions(entries, audit)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except DBAPIError as exc:
         if is_lock_timeout(exc):  # another save of this document held its lock for 20 s: nothing was saved
             raise _refuse(409, "busy_try_again") from None
         raise
+    now = added_record_numbers(items_with_added(items, [*decisions, *saved]))
+    shown = reviews_api.with_location_keys(saved, {str(d["review_decision_id"]) for d in saved})
+    for decision in shown:
+        identity = decision.get("added_record")
+        decision["record_index"] = now.get(str(identity)) if identity else (decision["candidate_snapshot"].get("record_index"))
+    answer = {**shown[0]}
+    if len(shown) > 1:
+        answer["decisions"] = shown
+    return answer
 
 
 @router.delete("/documents/{document_id}/added-values/{review_decision_id}")

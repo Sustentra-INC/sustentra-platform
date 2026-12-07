@@ -29,6 +29,8 @@ from backend.app.services.audit_log import write_audit_event_in_own_transaction
 from backend.app.services.review_decision_service import AuditContext, ReviewDecisionService
 from backend.app.services.reviewed_evidence import (
     added_candidates,
+    added_record_numbers,
+    items_with_added,
     mark_review_targets,
     resolve_decisions,
     reviews_for_latest_type,
@@ -246,7 +248,7 @@ def with_location_keys(decisions: list[dict], live: set[str] | None = None) -> l
     out = []
     for d in decisions:
         shown = {"reviewed_location": None, "added_by_reviewer": False, "reviewer_entered": False,
-                 "retracts_review_decision_id": None, **d, "live": str(d.get("review_decision_id")) in live}
+                 "retracts_review_decision_id": None, "added_record": None, **d, "live": str(d.get("review_decision_id")) in live}
         if str(d.get("review_decision_id")) in taken_back:
             shown["removed_by_decision_id"] = taken_back[str(d.get("review_decision_id"))]
         out.append(shown)
@@ -272,13 +274,19 @@ def list_document_reviews(document_id: str, user: CurrentUser = Depends(s1_reade
         return with_location_keys(reviews, set())  # nothing was read: no decision applies to anything
     # A decision made before a read as another document type was stored applies to none of its values: still listed.
     applying = reviews_for_latest_type(results, reviews)
-    items = results[-1].get("items") or []
+    # the values a reviewer added with no read candidate (B-1 phase 2) are items too: they apply to their own candidate
+    items = items_with_added(results[-1].get("items") or [], applying)
     marked = iter(mark_review_targets(items, applying))
     kept = {id(d) for d in applying}
     live = {str(r.decision["review_decision_id"]) for r in resolve_decisions(items, applying)
             if r.decision and r.decision.get("review_decision_id")}
-    return with_location_keys(
+    numbers = added_record_numbers(items)
+    shown = with_location_keys(
         [next(marked) if id(d) in kept else {**d, "applies_to_candidate_id": None} for d in reviews], live)
+    for d in shown:  # a record built by hand: its identity is the key to group by, its index is only where it sits now
+        if d.get("added_record") and str(d["added_record"]) in numbers:
+            d["record_index_now"] = numbers[str(d["added_record"])]
+    return shown
 
 
 @router.get("/candidates/{candidate_id}/reviews/latest")
