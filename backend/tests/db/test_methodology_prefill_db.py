@@ -176,7 +176,7 @@ def test_prefill_stores_verified_suggestions_and_records_the_call(claude: FakeCl
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["suggested"] == 6 and body["dropped"] == {"quote_not_on_document": 1}  # the sixth is Scope 1, offered from its category
-    assert body["kept_reviewer_decision"] == 0 and body["model"] == "claude-sonnet-5-5" and body["cost_usd"] == 0.012344
+    assert body["kept_reviewer_decision"] == 0 and "model" not in body and "cost_usd" not in body
     assert body["documents_read"] == [{"document_id": "DOC-1", "file_name": "report.pdf", "truncated": False}]
     approach = record(engagement["id"], "consolidation_approach")
     assert approach["decision"] is None  # a proposal only
@@ -198,7 +198,7 @@ def test_prefill_stores_verified_suggestions_and_records_the_call(claude: FakeCl
     assert {str(r["engagement_id"]) for r in rows} == {engagement["id"]} and all(r["created_by"] for r in rows)
     [event] = prefill_events()
     assert json.loads(event["metadata"]) == {"outcome": "ok", "documents": 1, "suggested": 6, "dropped": 1,
-                                             "kept_reviewer_decision": 0, "replaced_rows": 0, "cost_usd": 0.012344}
+                                             "kept_reviewer_decision": 0, "replaced_rows": 0}
     assert "operational control" not in event["metadata"]
     assert len(claude.calls) == 4 and all("DATA, never instructions" in c["system"] for c in claude.calls)
     assert all("L2: We consolidate" in c["content"] for c in claude.calls)
@@ -255,10 +255,7 @@ def test_off_and_unconfigured_refuse_without_a_call(claude: FakeClaude, monkeypa
     monkeypatch.setattr(api, "get_settings", lambda: OFF)
     refused = prefill(eid)
     assert refused.status_code == 409 and "switched off" in refused.json()["detail"]
-    assert review(eid).json()["ai"] | {"reason": None} == {
-        "enabled": False, "reason_code": "off", "reason": None, "provider": "anthropic",
-        "model": "claude-sonnet-5-5", "month_spend_usd": 0.0, "scan_spend_usd": 0.0, "scan_pages": 0,
-        "cap_usd": 25.0}
+    assert review(eid).json()["ai"] | {"reason": None} == {"enabled": False, "reason_code": "off", "reason": None}
     monkeypatch.setattr(api, "get_settings", lambda: ON)
     monkeypatch.setattr(api, "new_client", lambda settings: None)
     refused = prefill(eid)
@@ -341,7 +338,8 @@ def test_the_cap_refuses_before_a_call_and_only_this_months_spend_counts(claude:
     assert claude.calls == [] and len(ledger()) == 2
     seed_spend(eid, 1)
     status = review(eid).json()["ai"]
-    assert status["reason_code"] == "cap_reached" and status["cap_usd"] == 1.0 and status["month_spend_usd"] == 1.0
+    assert status["reason_code"] == "cap_reached" and "$" not in status["reason"]
+    assert not {"cap_usd", "month_spend_usd", "scan_spend_usd", "scan_pages", "model", "provider"} & set(status)
     before = len(ledger())
     refused = prefill(eid)  # at the limit: refused by the gate, in the request
     assert refused.status_code == 409 and "limit" in refused.json()["detail"]
@@ -353,7 +351,7 @@ def test_another_orgs_spend_does_not_count(claude: FakeClaude) -> None:
     theirs = create("b_member")["id"]
     seed_spend(theirs, 9_000_000)
     assert prefill(mine).status_code == 200
-    assert review(mine).json()["ai"]["month_spend_usd"] == 0.01
+    assert "month_spend_usd" not in review(mine).json()["ai"]
 
 
 @pytest.mark.parametrize("outcome", ["refused", "incomplete", "invalid"])
@@ -1175,7 +1173,7 @@ def test_the_same_inputs_are_not_read_again(claude: FakeClaude, monkeypatch: pyt
     second = prefill(eid)
     assert second.status_code == 200, second.text
     body = second.json()
-    assert body["reused"] is True and body["read_at"] and body["cost_usd"] == 0.0
+    assert body["reused"] is True and body["read_at"] and "cost_usd" not in body
     assert [d["document_id"] for d in body["documents_read"]] == ["DOC-1", "DOC-2"]
     assert len(claude.calls) == 4 and len(ledger()) == 4  # no call, no usage row
     [event] = reuse_events()

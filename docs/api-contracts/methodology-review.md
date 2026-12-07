@@ -27,11 +27,11 @@ Conventions:
   "history": [ { "at": "…", "by": { "name": "Jane Doe", "login": "jane@acme.com" }, "action": "accept", "to": "Operational Control" } ],
   "value_history": [],
   "user_added": false,
-  "explanation": { "field_id": "consolidation_approach", "label": "Consolidation approach", "reason": "…", "reason_note": null, "read_at": "…", "model": "…", "items": [ { "label": null, "reason": "…", "quote": "…", "document_id": "document::…", "file_name": "ghg_report_2024.pdf", "page": 12, "location": "p. 12", "checks": [], "implied": [] } ] }
+  "explanation": { "field_id": "consolidation_approach", "label": "Consolidation approach", "reason": "…", "reason_note": null, "read_at": "…", "items": [ { "label": null, "reason": "…", "quote": "…", "document_id": "document::…", "file_name": "ghg_report_2024.pdf", "page": 12, "location": "p. 12", "checks": [], "implied": [] } ] }
 }
 ```
 
-  `suggestion` is `null` or the object above (a `model` key is also stored, and `explanation.model` repeats it: never show a model id; the UI says "Sustentra's AI"). `decision` is `null` (pending) or `{status: "pending" | "accepted" | "edited" | "rejected", value, reason?, by: {name, login}, at}`; a rejected decision has `value: null`. `history` is the newest 50 events (`action`: `accept`, `edit`, `reject`, `revert`, `add_row`, `remove_row`). `value_history` holds the decisions before the current one (oldest first, at most 10), for Revert. `user_added` is true for rows the reviewer added (only those can be deleted).
+  `suggestion` is `null` or the object above (no `model` key is returned, here or in `explanation`: the UI says "Sustentra's AI"). `decision` is `null` (pending) or `{status: "pending" | "accepted" | "edited" | "rejected", value, reason?, by: {name, login}, at}`; a rejected decision has `value: null`. `history` is the newest 50 events (`action`: `accept`, `edit`, `reject`, `revert`, `add_row`, `remove_row`). `value_history` holds the decisions before the current one (oldest first, at most 10), for Revert. `user_added` is true for rows the reviewer added (only those can be deleted).
 - **Allowed moves** (anything else is `409`):
 
 | From \ action | accept | edit | reject | revert |
@@ -78,14 +78,14 @@ Conventions:
   "catalog": [ { "field_id": "reporting_period", "group": "boundary", "group_label": "Organizational boundary", "label": "Reporting period", "kind": "date_range", "user_added": false, "required": true } ],
   "groups": [ { "group": "boundary", "label": "Organizational boundary" } ],
   "row_groups": [ "entities", "factor:scope1", "factor:scope2", "gwp" ],
-  "ai": { "enabled": true, "reason_code": null, "reason": null, "provider": "…", "model": "…", "month_spend_usd": 1.2, "scan_spend_usd": 0.3, "scan_pages": 40, "cap_usd": 25.0 }
+  "ai": { "enabled": true, "reason_code": null, "reason": null }
 }
 ```
 
   `fields[]` is one record per fixed field, then the rows the reviewer added or the read found (oldest first). Extra keys per field: `display_state` and `shown` (always `true` for rows), and sometimes `shown_note`.
   - `display_state`: `has_value` (a suggestion, or a decision that is not a bare pending one), `not_detected` (a read finished and found nothing), `not_checked` (no read has covered it).
   - `shown`: required fields are always shown; optional fields (`required: false`: `boundary:acquisitions`, `boundary:leased_space`, `scope2:instruments`, `calculation:estimation`, `calculation:source_records`) are shown only once they have a value or the reviewer revealed them (`reveal`).
-  - `auto_read`: `null`, or `{ "state": "waiting" | "reading" | "skipped" | "failed" | "done", "file_names": ["…"], "reason": "…" | null }`; `done` adds `not_read` and `result`; `failed` may add `status`. A marker older than 10 minutes is not shown. `ai` says whether suggestions can be asked for now: `enabled`; otherwise `reason_code` is `off`, `not_configured`, `cap_reached` or `no_documents` and `reason` is the sentence to show. `model` and `provider` are not for display.
+  - `auto_read`: `null`, or `{ "state": "waiting" | "reading" | "skipped" | "failed" | "done", "file_names": ["…"], "reason": "…" | null }`; `done` adds `not_read` and `result`; `failed` may add `status`. A marker older than 10 minutes is not shown. `ai` says whether suggestions can be asked for now: `enabled`; otherwise `reason_code` is `off`, `not_configured`, `cap_reached` or `no_documents` and `reason` is the sentence to show. The reason sentences never state an amount. `provider`, `model`, `month_spend_usd`, `scan_spend_usd`, `scan_pages` and `cap_usd` are sent to Sustentra staff (`provider_admin`) only, never to an org_admin or org_member: the page must not show them (the spend line disappears on its own when they are absent).
 - Errors: `404 Engagement not found.`
 - UI notes: the Methodology review screen. After any action, replace that one field's record with the action's response; reload `GET` after a prefill finishes.
 
@@ -103,10 +103,10 @@ Ask Sustentra's AI to propose values from the client's summary documents (report
 - Response `200`, at once (the read runs in the background): `{ "state": "started", "auto_read": { "state": "reading", "file_names": ["…"], "reason": null } }`. If a read is already running for this engagement: `{ "state": "joined", "auto_read": { … } }` (never a second read). If nothing changed since the last successful read, the answer is immediate with no AI call:
 
 ```json
-{ "reused": true, "read_at": "2026-11-29T09:58:00.000Z", "suggested": 0, "dropped": {}, "dropped_detail": [], "kept_reviewer_decision": 0, "documents_read": [ { "document_id": "…", "file_name": "…", "truncated": false } ], "cost_usd": 0.0, "model": null, "failed_sections": [] }
+{ "reused": true, "read_at": "2026-11-29T09:58:00.000Z", "suggested": 0, "dropped": {}, "dropped_detail": [], "kept_reviewer_decision": 0, "documents_read": [ { "document_id": "…", "file_name": "…", "truncated": false } ], "failed_sections": [] }
 ```
 
-  Then poll `GET .../auto-read` until `state` is `done` (it carries `result`: `{suggested, dropped: {reason: count}, kept_reviewer_decision, documents_read: [{document_id, file_name, truncated, not_read?, note?}], cost_usd, failed_sections, read_at, dropped_detail}` and `not_read`) or `failed` (with `reason`). Then reload `GET .../methodology-review`.
+  Then poll `GET .../auto-read` until `state` is `done` (it carries `result`: `{suggested, dropped: {reason: count}, kept_reviewer_decision, documents_read: [{document_id, file_name, truncated, not_read?, note?}], failed_sections, read_at, dropped_detail}` and `not_read`) or `failed` (with `reason`). Then reload `GET .../methodology-review`.
 - Errors (`detail` is a sentence for the user):
 
 | Status | When |

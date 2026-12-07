@@ -265,6 +265,11 @@ def _combine(results: list[prefill.PartResult]) -> tuple[StructuredReply[prefill
     return combined, failed
 
 
+CAP_REACHED_SENTENCE = "This month's limit on Sustentra's AI and scans has been reached."
+CAP_WOULD_BE_PASSED_SENTENCE = ("This month's limit on Sustentra's AI and scans would be passed by reading the "
+                                "documents, so they were not read.")
+
+
 def _gate(settings: Settings, spent_microusd: int, candidates: list[dict[str, Any]]) -> tuple[str | None, str | None]:
     """Why Claude cannot be asked now (code, sentence), or (None, None)."""
 
@@ -274,8 +279,7 @@ def _gate(settings: Settings, spent_microusd: int, candidates: list[dict[str, An
         return "not_configured", ("Suggestions from the documents are switched on, but Sustentra's AI is not set up "
                                   "for this deployment. Contact support.")
     if ai_usage.cap_reached(spent_microusd, settings.ai_monthly_cap_usd):
-        return "cap_reached", (f"This month's limit on Sustentra's AI and scans (${settings.ai_monthly_cap_usd:,.2f}) has been "
-                               "reached. Suggestions are available again next month, or the limit can be raised.")
+        return "cap_reached", CAP_REACHED_SENTENCE
     if not candidates:
         return "no_documents", prefill.NO_DOCUMENTS
     return None, None
@@ -300,10 +304,13 @@ async def ai_status(db: AsyncSession, engagement: dict[str, Any], user: CurrentU
     spent = ai_microusd + scan_microusd  # the one limit counts both
     candidates = await _candidates(db, engagement, user) if settings.ai_suggestions_enabled else []
     code, reason = _gate(settings, spent, candidates)
-    return {"enabled": code is None, "reason_code": code, "reason": reason, "provider": settings.ai_provider,
-            "model": settings.ai_model, "month_spend_usd": round(ai_microusd / ai_usage.MICRO, 2),
-            "scan_spend_usd": round(scan_microusd / ai_usage.MICRO, 2), "scan_pages": scan_pages,
-            "cap_usd": settings.ai_monthly_cap_usd}
+    status: dict[str, Any] = {"enabled": code is None, "reason_code": code, "reason": reason}
+    if user.role == "provider_admin":  # Sustentra staff only: no customer sees the price, the limit or the model
+        status.update({"provider": settings.ai_provider, "model": settings.ai_model,
+                       "month_spend_usd": round(ai_microusd / ai_usage.MICRO, 2),
+                       "scan_spend_usd": round(scan_microusd / ai_usage.MICRO, 2), "scan_pages": scan_pages,
+                       "cap_usd": settings.ai_monthly_cap_usd})
+    return status
 
 
 def _definition(field_id: str) -> dict[str, Any] | None:
@@ -1039,7 +1046,7 @@ def _done_extra(result: dict[str, Any]) -> dict[str, Any]:
     documents = result.get("documents_read") or []
     return {"not_read": [d for d in documents if d.get("not_read")],
             "result": {**{k: result.get(k) for k in ("suggested", "dropped", "kept_reviewer_decision", "documents_read",
-                                                      "cost_usd", "model", "failed_sections", "reused", "read_at")
+                                                      "failed_sections", "reused", "read_at")
                           if k in result},
                        "dropped_detail": list(result.get("dropped_detail") or [])[:100]}}
 
@@ -1069,8 +1076,7 @@ async def _reuse_last_read(request: Request | None, user: CurrentUser | _Caller,
     read = [{"document_id": str(d["document_id"]), "file_name": str(d.get("file_name") or ""), "truncated": False}
             for d in candidates]
     return {"reused": True, "read_at": meta["prefill_ran_at"], "suggested": 0, "dropped": {}, "dropped_detail": [],
-            "kept_reviewer_decision": 0, "documents_read": read, "cost_usd": 0.0, "model": None,
-            "failed_sections": []}
+            "kept_reviewer_decision": 0, "documents_read": read, "failed_sections": []}
 
 
 def _document_read(document: prefill.PrefillDocument, not_read: str | None,
@@ -1213,8 +1219,7 @@ async def _run_prefill(info: _RequestInfo | None, user: CurrentUser | _Caller, e
     if not results and whole.not_read and whole.reason != dp.LIMIT_REASON:
         raise HTTPException(status_code=503, detail=f"Sustentra's AI did not read the documents: {whole.reason}. Try again.")
     if not results and whole.not_read:  # the next part's cost would pass the limit: nothing was sent
-        raise _Declined("cap_reached", f"This month's limit on Sustentra's AI and scans (${settings.ai_monthly_cap_usd:,.2f}) "
-                                       "would be passed by reading the documents, so they were not read.")
+        raise _Declined("cap_reached", CAP_WOULD_BE_PASSED_SENTENCE)
     for result in results:
         if result.error is not None:  # no usage to record; type, status and provider message are logged, never content
             _log_call_failure(result.error, result.part)
@@ -1227,14 +1232,13 @@ async def _run_prefill(info: _RequestInfo | None, user: CurrentUser | _Caller, e
         raise HTTPException(
             status_code=502, detail=f"Sustentra's AI could not be reached. Try again in a moment. ({_reason(errors[0])})"
         ) from errors[0]
-    cost_usd = round((reply.cost_microusd or 0) / ai_usage.MICRO, 6)
     ok = reply.outcome == "ok" and reply.output is not None
     logger.info("methodology prefill: outcome=%s documents=%d cost_microusd=%s duration_ms=%d", reply.outcome,
                 len(documents), reply.cost_microusd, int((time.monotonic() - started) * 1000))
     if not ok or reply.output is None:
         async with _short_transaction(sessions, org_id) as failed:
             await _audit_prefill(failed, info, user, engagement, {
-                "outcome": reply.outcome, "documents": len(documents), "cost_usd": cost_usd})
+                "outcome": reply.outcome, "documents": len(documents)})
         raise _ReadFailed(409, _FAILED.get(reply.outcome, _FAILED["invalid"]))
     read = [_document_read(d, whole.not_read.get(d.document_id), whole.reason) for d in documents]
     try:
@@ -1251,8 +1255,8 @@ async def _run_prefill(info: _RequestInfo | None, user: CurrentUser | _Caller, e
             suggested, kept, replaced = await _store(
                 work, engagement, user, verified, dropped, read_groups, frozenset(d.document_id for d in documents))
             answer = {"suggested": suggested, "dropped": dict(dropped), "dropped_detail": dropped.detail,
-                      "kept_reviewer_decision": kept, "documents_read": read, "cost_usd": cost_usd,
-                      "model": reply.model, "failed_sections": failed_sections}
+                      "kept_reviewer_decision": kept, "documents_read": read,
+                      "failed_sections": failed_sections}
             await _update_meta(work, engagement, user, prefill_ran_at=stamp(_now()),
                                covered=[f["field_id"] for f in rules.CATALOG],
                                # a read with a failed part, or one the limit stopped, is not reusable: the next
@@ -1263,7 +1267,6 @@ async def _run_prefill(info: _RequestInfo | None, user: CurrentUser | _Caller, e
             await _audit_prefill(work, info, user, engagement, {
                 "outcome": "ok", "documents": len(documents), "suggested": suggested,
                 "dropped": sum(dropped.values()), "kept_reviewer_decision": kept, "replaced_rows": replaced,
-                "cost_usd": cost_usd,
                 **({"failed_sections": [f["section"] for f in failed_sections]} if failed_sections else {}),
                 **({"read_in_part": len(whole.not_read)} if whole.not_read else {})})
     except Exception as exc:  # the calls are already recorded; keep nothing and say so
@@ -1271,7 +1274,7 @@ async def _run_prefill(info: _RequestInfo | None, user: CurrentUser | _Caller, e
         try:
             async with _short_transaction(sessions, org_id) as failed:
                 await _audit_prefill(failed, info, user, engagement, {
-                    "outcome": "not_saved", "documents": len(documents), "cost_usd": cost_usd})
+                    "outcome": "not_saved", "documents": len(documents)})
         except Exception as audit_exc:  # best effort
             logger.error("methodology prefill: audit not written (%s)", type(audit_exc).__name__)
         raise _ReadFailed(502, _NOT_SAVED) from exc

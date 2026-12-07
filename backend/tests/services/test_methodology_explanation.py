@@ -36,7 +36,7 @@ def test_the_reason_is_stored_with_the_suggestion_and_shown_with_its_evidence_an
     assert item["document_id"] == "DOC-1"
     assert any("found on the document (report.pdf, page 1)" in c for c in item["checks"])
     assert "The wording matched: 'operational control' → Operational Control." in item["checks"]
-    assert shown["model"] == "claude-x" and shown["read_at"] == "2026-11-11T09:00:00.000Z"
+    assert "model" not in shown and shown["read_at"] == "2026-11-11T09:00:00.000Z"
 
 
 def test_a_reason_is_cut_to_240_characters_and_one_line() -> None:

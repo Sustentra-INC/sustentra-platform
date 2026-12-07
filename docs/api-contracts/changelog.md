@@ -1,5 +1,17 @@
 # Changelog
 
+## No customer sees what Sustentra's AI or scans cost, the limit or the model (6 Dec 2026)
+
+No route is new, no migration, no number changes. **Fields are removed from customer responses** (a removal, ruled by the product owner: "we dont need the customers to see how much the pricing is"). **Note for Debo: the "Sustentra's AI $0.00 · Scans $0.00 (0 pages) · Limit $25.00" line on the Methodology review disappears on its own** (`spendWords` returns null when `month_spend_usd` is absent); no frontend change is needed. Do not show `provider`, `model` or any dollar amount anywhere.
+
+- `GET …/methodology-review` `ai`: `month_spend_usd`, `scan_spend_usd`, `scan_pages`, `cap_usd`, `model` and `provider` are sent only to `provider_admin`. An org_admin or org_member gets `{enabled, reason_code, reason}`.
+- The cap sentences carry no amount. `reason` for `cap_reached` (the review's `ai`, the 409 of the read): "This month's limit on Sustentra's AI and scans has been reached." (was "...($25.00) has been reached. Suggestions are available again next month, or the limit can be raised."); the read refused before it starts: "This month's limit on Sustentra's AI and scans would be passed by reading the documents, so they were not read." Codes (`cap_reached`) are unchanged.
+- The read's answer (`POST …/methodology-review/prefill`, the reused answer, and `auto_read.result`) no longer carries `cost_usd` or `model`.
+- `suggestion.model` is not returned on a Methodology record (the review, `GET …/workpaper-items`), and `model` is gone from the explanations (`explanation` on a record, the assistant's `explanation`, a facility suggestion's explanation and `facility_suggestion` on the Evidence candidates). The model id stays in the stored record and the ledger.
+- Pipeline run warnings: the `ai_extraction:` summary no longer says `cost $x.xxxx` (older runs are scrubbed when shown, as before).
+- `GET /api/v1/orgs/{org_id}/audit-logs` (org_admin): `cost_usd`, `cost_microusd` and `model` are removed from event `metadata`, and `methodology_prefill` events are no longer written with `cost_usd`.
+- Unchanged, staff only: `GET /api/v1/admin/spend` and the `ai_usage` / `textract_usage` ledger.
+
 ## C-1: documents Sustentra's AI read only in part block bulk accept, export and sign-off until a person resolves them (6 Dec 2026)
 
 One route is new (`POST …/documents/{document_id}/partial-acceptance`), no migration. **No number changes: values accepted one by one count exactly as before** (proved on the existing recalculation fixtures: with every document read in part, the answer is identical key for key once the added `incomplete` fields are removed). Only the bulk path, the totals' marks, the export and the sign-off change.
