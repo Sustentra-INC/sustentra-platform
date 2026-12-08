@@ -71,6 +71,9 @@ Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the scr
 
 ## Verification
 
+- Resolve a possible duplicate or overlap on screen, with a reason — `frontend/features/s1/tests/qualityChecks.test.tsx` › "offers Not a duplicate and Separate meters, asks for a reason, and sends it"
+- A resolved duplicate shows who, when and why, and can be reopened — `frontend/features/s1/tests/qualityChecks.test.tsx` › "shows who resolved it, when and why, and offers Reopen"
+- Duplicate and overlap flags show on the records themselves — `frontend/features/s1/tests/qualityChecks.test.tsx` › "shows a record's own open flags with the server's sentence and the other document, and hides a resolved one"
 - Calculation panel for a line: header, lines table and total — `frontend/features/s1/tests/calculationPanels.test.tsx` › "renders the stationary panel from the response: header, lines table and total"
 - A line as stacked step blocks, numbers as sent — `frontend/features/s1/tests/calculationPanels.test.tsx` › "lays a line out as stacked step blocks, each with the numbers as the response gives them"
 - The GWP set chosen in Methodology review is named — `frontend/features/s1/tests/calculationPanels.test.tsx` › "names the GWP set chosen in Methodology review and offers no picker of its own"

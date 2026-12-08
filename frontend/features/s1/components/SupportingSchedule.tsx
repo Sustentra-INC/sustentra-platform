@@ -1,6 +1,7 @@
 "use client";
 
 import { NoteButton } from "./Notes";
+import { RecordQualityFlags } from "./QualityChecksPanel";
 import { cloneElement, Fragment, isValidElement, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
 
 import { useWindowedRows } from "../hooks/useWindowedRows";
@@ -272,6 +273,7 @@ export function SupportingSchedule({ engagementId, lineKey, onBack, backLabel = 
                           <td className="s1-sch-values__period">
                             <span>{formatPeriod(r.date)}</span>
                             {flag ? <span className="s1-sch-row__flag">{flag}</span> : null}
+                            <RecordQualityFlags flags={r.quality} onOpenDocument={onOpenDocument} />
                           </td>
                         ) : (
                           <td className={isNumeric(c.key) ? "s1-num" : ""}>

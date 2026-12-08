@@ -315,6 +315,8 @@ export interface CalcLineStep1Row {
   counted_quantity: number;
   /** counted_quantity in the line's total unit; null when the record's unit can't be converted. */
   counted_in_base: number | null;
+  /** Duplicate and overlap flags on this record; present only on a flagged record (verification.md). */
+  quality?: RecordQualityFlag[];
 }
 
 /** The company's side of a line: its annual activity run through the same steps and factors. */
@@ -577,6 +579,36 @@ export interface QualityCheck {
   records: string[];
   message: string;
   detail: Record<string, unknown>;
+  /** The finding's id, for the resolve route. Duplicate and overlap findings only (verification.md). */
+  id?: string;
+  /** Duplicate and overlap findings: still open, or what a reviewer resolved it as. */
+  open?: boolean;
+  resolved?: QualityResolved | null;
+}
+
+/** Who resolved a possible duplicate or overlap, when and as what: the server sets who and when. */
+export interface QualityResolved {
+  by: string;
+  at: string;
+  resolution: "not_duplicate" | "separate_meters";
+  reason: string;
+}
+
+export type QualityResolution = "not_duplicate" | "separate_meters" | "reopen";
+
+/** A duplicate or overlap flag on one record (schedule rows and values, calculation line records): verification.md. */
+export interface RecordQualityFlag {
+  finding_id: string;
+  flag: "possible_duplicate_of" | "overlaps_with";
+  trigger?: string;
+  severity?: string;
+  other_record_key?: string;
+  other_document_id?: string;
+  other_label?: string;
+  /** The server's sentence, shown as sent. */
+  reason: string;
+  resolved?: QualityResolved | null;
+  open?: boolean;
 }
 
 // ---------------------------------------------------------------------------------------
@@ -832,6 +864,19 @@ export function inScopeFieldsFrom(points: DataPointOption[], outOfScope: string[
 
 export function getRecalculation(engagementId: string): Promise<Recalculation> {
   return api<Recalculation>(`/engagements/${encodeURIComponent(engagementId)}/recalculation`);
+}
+
+/** Resolve a possible duplicate or overlap, or take the resolution back ("reopen"). A reason is required unless reopening. */
+export function resolveQualityFinding(
+  engagementId: string,
+  findingId: string,
+  resolution: QualityResolution,
+  reason?: string
+): Promise<{ finding_id: string; resolution: QualityResolution; resolved: QualityResolved | null }> {
+  return api(`/engagements/${encodeURIComponent(engagementId)}/quality-findings/${encodeURIComponent(findingId)}/resolve`, {
+    method: "POST",
+    body: resolution === "reopen" ? { resolution } : { resolution, reason },
+  });
 }
 
 export function getRecalculationReference(): Promise<RecalculationReference> {

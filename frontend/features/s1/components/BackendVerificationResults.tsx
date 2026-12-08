@@ -13,6 +13,7 @@ import {
   getRecalculation,
   gwpLabel,
   getRecalculationReference,
+  resolveQualityFinding,
   pluralCount,
   UNCOUNTED_REASON,
   uncountedHint,
@@ -294,7 +295,19 @@ export function BackendVerificationResults({
             </div>
           ) : null}
           {/* Folded, its count in the header: the boxes lead the page, as in the demo. */}
-          {result.quality_checks ? <QualityChecksPanel checks={result.quality_checks} initiallyOpen={false} /> : null}
+          {result.quality_checks ? (
+            <QualityChecksPanel
+              checks={result.quality_checks}
+              initiallyOpen={false}
+              // Resolving a pair changes what counts: the recalculation is read again.
+              onResolve={
+                canDecide
+                  ? (findingId, resolution, reason) =>
+                      resolveQualityFinding(engagementId, findingId, resolution, reason).then(() => setDecided((n) => n + 1))
+                  : undefined
+              }
+            />
+          ) : null}
           <RecalculationInputs
             key={`${engagementId}:${attempt}`}
             result={result}

@@ -1689,6 +1689,8 @@ html { font-size: 82%; }
 .s1-qc__sev--info { color: var(--state-na-fg); }
 .s1-qc__what { font-size: var(--text-sm); font-weight: var(--weight-strong); }
 .s1-qc__msg { margin: var(--sp-1) 0 0; font-size: var(--text-sm); max-width: 72ch; }
+.s1-qc__recordflag { display: block; }
+.s1-qc__resolve { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-top: var(--sp-2); font-size: var(--text-sm); }
 .s1-rc__group legend { padding: 0 var(--sp-1); font-size: var(--text-sm); text-transform: uppercase; letter-spacing: 0.04em; color: var(--ink-3); }
 .s1-rc__field { display: flex; flex-direction: column; gap: var(--sp-1); font-size: var(--text-sm); }
 .s1-rc__field--row { flex-direction: row; align-items: center; justify-content: space-between; gap: var(--sp-3); }
