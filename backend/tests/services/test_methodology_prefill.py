@@ -30,7 +30,7 @@ def doc(lines: list[tuple[int, str]] = REPORT, alias: str = "D1", document_id: s
 
 
 def answer(**lists: Any) -> mp.PrefillOutput:
-    empty: dict[str, Any] = {"choices": [], "gases": [], "texts": [], "estimations": [], "selections": [], "periods": [], "gwp": [], "entities": [], "factors": []}
+    empty: dict[str, Any] = {"choices": [], "gases": [], "texts": [], "estimations": [], "selections": [], "periods": [], "gwp": [], "entities": [], "factors": [], "years": []}
     return mp.PrefillOutput.model_validate({**empty, **lists})
 
 
@@ -633,10 +633,15 @@ def test_no_entry_that_holds_up_means_no_suggestion_and_more_than_ten_are_capped
 # --- multi-select: a quote per selected option -------------------------------------------------
 
 SEL_REPORT = [
-    (1, "We buy RECs for our Tualatin Plant and have a PPA with W\u00e4rmewerke K\u00e4serei for steam."),
-    (1, "Figures come from utility invoices and fuel card statements."),
-    (1, "Our residual mix factor is used for the rest."),
+    (1, "Activity data comes from utility invoices and meter readings for our Tualatin Plant, and from landlord reports for leased space."),
+    (1, "Fuel use comes from fuel card statements and fuel receipts."),
+    (1, "The shared areas follow our lease agreements."),
 ]
+
+# What a quote must name for an option to be tied to it (the word-boundary rules, whatever the option).
+REC_TERMS = ("rec", "recs", "eac", "eacs", "renewable energy certificate", "renewable energy certificates",
+             "renewable energy credit", "renewable energy credits", "energy attribute certificate")
+PPA_TERMS = ("ppa", "ppas", "vppa", "vppas", "power purchase agreement", "power purchase agreements")
 
 
 def selection(field_id: str, option: str, quote: str, line: str, wording: str = "") -> dict[str, str]:
@@ -645,27 +650,30 @@ def selection(field_id: str, option: str, quote: str, line: str, wording: str = 
 
 def test_each_selected_option_keeps_its_own_quote_and_wording() -> None:
     kept, dropped = check(answer(selections=[
-        selection("scope2:instruments", "RECs or other energy attribute certificates", "We buy RECs", "L1", "We buy RECs"),
-        selection("scope2:instruments", "PPA or VPPA", "a PPA with W\u00e4rmewerke K\u00e4serei", "L1", "a PPA with W\u00e4rmewerke K\u00e4serei"),
-        selection("scope2:instruments", "Residual mix", "residual mix factor is used", "L3", "invented words")]), [doc(SEL_REPORT)])
-    assert dict(dropped) == {} and [k.field_id for k in kept] == ["scope2:instruments"]
+        selection("calculation:source_records", "Utility invoices", "utility invoices and meter readings", "L1", "utility invoices"),
+        selection("calculation:source_records", "Meter readings", "utility invoices and meter readings", "L1", "meter readings"),
+        selection("calculation:source_records", "Lease agreements", "follow our lease agreements", "L3", "invented words")]),
+        [doc(SEL_REPORT)])
+    assert dict(dropped) == {} and [k.field_id for k in kept] == ["calculation:source_records"]
     [item] = kept
     assert item.suggestion["value"] == [
-        {"option": "RECs or other energy attribute certificates", "wording": "We buy RECs"},
-        {"option": "PPA or VPPA", "wording": "a PPA with W\u00e4rmewerke K\u00e4serei"},
-        {"option": "Residual mix", "wording": ""}]  # wording that is not in the quote is not kept
+        {"option": "Utility invoices", "wording": "utility invoices"},
+        {"option": "Meter readings", "wording": "meter readings"},
+        {"option": "Lease agreements", "wording": ""}]  # wording that is not in the quote is not kept
     assert [e["label"] for e in item.suggestion["evidence"]] == [v["option"] for v in item.suggestion["value"]]
 
 
 def test_an_option_the_quote_does_not_name_or_that_is_not_listed_is_dropped_alone() -> None:
     kept, dropped = check(answer(selections=[
-        selection("calculation:source_records", "Utility invoices", "utility invoices and fuel card statements", "L2"),
-        selection("calculation:source_records", "Meter readings", "utility invoices and fuel card statements", "L2"),  # not named
-        selection("calculation:source_records", "Fuel cards", "this sentence is not in the document", "L2"),  # not on the page
-        selection("calculation:source_records", "Carbon offsets", "utility invoices and fuel card statements", "L2"),  # not listed
-        selection("scope2:instruments", "None", "residual mix factor is used", "L3")]), [doc(SEL_REPORT)])
-    assert [v["option"] for v in kept[0].suggestion["value"]] == ["Utility invoices"]
-    assert dict(dropped) == {"value_not_in_quote": 1, "quote_not_on_document": 1, "invalid_value": 2}
+        selection("calculation:source_records", "Fuel cards", "fuel card statements and fuel receipts", "L2"),
+        selection("calculation:source_records", "Meter readings", "fuel card statements and fuel receipts", "L2"),  # not named
+        selection("calculation:source_records", "Landlord reports", "this sentence is not in the document", "L2"),  # not on the page
+        selection("calculation:source_records", "Carbon offsets", "fuel card statements and fuel receipts", "L2"),  # not listed
+        selection("calculation:source_records", "None", "fuel card statements and fuel receipts", "L2"),  # nothing to quote
+        selection("calculation:source_records", "Other", "fuel card statements and fuel receipts", "L2")]), [doc(SEL_REPORT)])
+    assert [v["option"] for v in kept[0].suggestion["value"]] == ["Fuel cards"]
+    # "Other" is the reviewer's own text: the AI is never asked for it, and a quote can't name it
+    assert dict(dropped) == {"value_not_in_quote": 2, "quote_not_on_document": 1, "invalid_value": 2}
 
 
 def test_the_selection_schema_only_knows_the_multiselect_fields() -> None:
@@ -673,31 +681,39 @@ def test_the_selection_schema_only_knows_the_multiselect_fields() -> None:
         answer(selections=[selection("exclusion:boundary", "Utility invoices", "utility invoices", "L2")])
     with pytest.raises(ValueError):
         answer(choices=[{"field_id": "scope2:instruments", "value": "Yes", **cite("L1", "We buy RECs")}])
+    with pytest.raises(ValueError):  # the instrument types are text now: no longer a selection
+        answer(selections=[selection("scope2:instruments", "PPA or VPPA", "a PPA", "L1")])
+    assert "scope2:instruments" in mp._TEXT_IDS and "scope2:instruments" not in mp._MULTI_IDS
+    assert "scope2:instruments" in mp.PART_PROMPTS["method"] and "base_year:policy" in mp.PART_PROMPTS["method"]
 
 
 # --- option names are whole words or phrases, and a negated mention is not a selection ------------
 
 def test_an_option_is_named_by_whole_words_not_by_a_piece_of_another_word() -> None:
+    for terms, line in (
+            (REC_TERMS, "Our records are reconciled each quarter."),
+            (REC_TERMS, "We check each site every month."),  # "each" holds "eac"
+            (REC_TERMS, "The directory records the receipts."),
+            (PPA_TERMS, "The happa festival is held in May.")):
+        assert mp.names_option(line, terms) == "no", line
     for option, field_id, line in (
-            ("RECs or other energy attribute certificates", "scope2:instruments", "Our records are reconciled each quarter."),
-            ("RECs or other energy attribute certificates", "scope2:instruments", "We check each site every month."),  # "each" holds "eac"
-            ("RECs or other energy attribute certificates", "scope2:instruments", "The directory records the receipts."),
             ("Lease agreements", "calculation:source_records", "Please release the report after the review."),
             ("Lease agreements", "calculation:source_records", "The leaseholder is named in the file."),
-            ("PPA or VPPA", "scope2:instruments", "The happa festival is held in May."),
             ("Fuel cards", "calculation:source_records", "Our fuel cardholders are listed.")):
         kept, dropped = check(answer(selections=[selection(field_id, option, line.rstrip("."), "L1")]), [doc([(1, line)])])
         assert kept == [] and dict(dropped) == {"value_not_in_quote": 1}, line
 
 
 def test_whole_terms_and_their_plurals_are_still_named() -> None:
+    for terms, line in (
+            (REC_TERMS, "We buy RECs for the plant."),
+            (REC_TERMS, "Each REC is retired in the registry."),
+            (REC_TERMS, "Renewable energy certificates (EACs) are used."),
+            (REC_TERMS, "We retire renewable energy credits each year."),
+            (REC_TERMS, "A Renewable Energy Credit is bought per MWh."),
+            (PPA_TERMS, "The plant has a virtual power purchase agreement (VPPA).")):
+        assert mp.names_option(line, terms) == "yes", line
     for option, field_id, line in (
-            ("RECs or other energy attribute certificates", "scope2:instruments", "We buy RECs for the plant."),
-            ("RECs or other energy attribute certificates", "scope2:instruments", "Each REC is retired in the registry."),
-            ("RECs or other energy attribute certificates", "scope2:instruments", "Renewable energy certificates (EACs) are used."),
-            ("RECs or other energy attribute certificates", "scope2:instruments", "We retire renewable energy credits each year."),
-            ("RECs or other energy attribute certificates", "scope2:instruments", "A Renewable Energy Credit is bought per MWh."),
-            ("PPA or VPPA", "scope2:instruments", "The plant has a virtual power purchase agreement (VPPA)."),
             ("Lease agreements", "calculation:source_records", "Figures come from lease agreements."),
             ("Fuel cards", "calculation:source_records", "Fuel cards are the source of fuel use."),
             ("Landlord reports", "calculation:source_records", "Landlord reports give the shared energy use.")):
@@ -706,22 +722,23 @@ def test_whole_terms_and_their_plurals_are_still_named() -> None:
 
 
 def test_a_negated_mention_is_dropped_and_counted_but_a_far_away_negation_is_not() -> None:
-    for line in ("We do not buy RECs for any site.", "No PPA is in place.", "The company has never used RECs.",
-                 "Sites without a PPA use the grid mix.", "We don't hold any RECs."):
-        kept, dropped = check(answer(selections=[selection(
-            "scope2:instruments", "PPA or VPPA" if "PPA" in line else "RECs or other energy attribute certificates",
-            line.rstrip("."), "L1")]), [doc([(1, line)])])
+    for line in ("We do not use fuel cards at any site.", "No fuel card is issued.", "The company has never used fuel cards.",
+                 "Sites without a fuel card use receipts.", "We don't hold any fuel cards."):
+        kept, dropped = check(answer(selections=[selection("calculation:source_records", "Fuel cards", line.rstrip("."), "L1")]),
+                              [doc([(1, line)])])
         assert kept == [] and dict(dropped) == {"negated": 1}, line
-    far = "Not all of our many sites are covered, but the Tualatin plant does buy RECs."  # "not" is more than 5 words back
-    kept, dropped = check(answer(selections=[selection(
-        "scope2:instruments", "RECs or other energy attribute certificates", far.rstrip("."), "L1")]), [doc([(1, far)])])
+    far = "Not all of our many sites are covered, but the Tualatin plant does use fuel cards."  # "not" is more than 5 words back
+    kept, dropped = check(answer(selections=[selection("calculation:source_records", "Fuel cards", far.rstrip("."), "L1")]),
+                          [doc([(1, far)])])
     assert len(kept) == 1 and not dropped
-    both = "We do not buy PPAs, but we do buy RECs."  # the RECs mention is far enough from "not"
+    both = "We do not use meter readings, but we do use fuel cards."  # the fuel cards mention is far enough from "not"
     kept, dropped = check(answer(selections=[
-        selection("scope2:instruments", "PPA or VPPA", both.rstrip("."), "L1"),
-        selection("scope2:instruments", "RECs or other energy attribute certificates", both.rstrip("."), "L1")]), [doc([(1, both)])])
-    assert [v["option"] for v in kept[0].suggestion["value"]] == ["RECs or other energy attribute certificates"]
+        selection("calculation:source_records", "Meter readings", both.rstrip("."), "L1"),
+        selection("calculation:source_records", "Fuel cards", both.rstrip("."), "L1")]), [doc([(1, both)])])
+    assert [v["option"] for v in kept[0].suggestion["value"]] == ["Fuel cards"]
     assert dict(dropped) == {"negated": 1}
+
+
 # --- gases: their own value set, the gas named in the quote ----------------------------------
 
 def gas(field_id: str, value: str, quote: str, line: str = "L1") -> dict[str, str]:
@@ -785,11 +802,8 @@ def test_a_quote_with_two_sets_and_two_horizons_pairs_each_set_with_the_horizon_
     assert len(kept) == 1
 
 
-def test_a_negated_renewable_energy_credit_is_dropped() -> None:
-    line = "We do not buy renewable energy credits."
-    kept, dropped = check(answer(selections=[selection(
-        "scope2:instruments", "RECs or other energy attribute certificates", line.rstrip("."), "L1")]), [doc([(1, line)])])
-    assert kept == [] and dict(dropped) == {"negated": 1}
+def test_a_negated_renewable_energy_credit_is_not_named() -> None:
+    assert mp.names_option("We do not buy renewable energy credits.", REC_TERMS) == "negated"
 
 
 # --- entities: a boundary sentence with no named entity, and optional percentages --------------------
@@ -1122,29 +1136,70 @@ def scope(option: str, quote: str, line: str, wording: str = "") -> dict[str, st
     return selection(rules.SCOPES_ID, option, quote, line, wording)
 
 
-def test_scopes_covered_is_a_catalog_multiselect_that_must_appear_and_offers_not_stated() -> None:
+def test_scopes_covered_is_a_catalog_multiselect_that_must_appear_and_has_the_three_options() -> None:
     definition = rules.catalog_field(rules.SCOPES_ID)
     assert definition is not None and definition["kind"] == "multiselect" and definition["required"] is True
-    assert definition["allowed"] == ["Scope 1", "Scope 2", "Scope 3", "Not stated"] and not definition.get("free")
+    assert definition["allowed"] == ["Scope 1", "Scope 2 location-based", "Scope 2 market-based"] and not definition.get("free")
     assert rules.SCOPES_ID in mp._MULTI_IDS  # the reply schema takes selections for it
+    option = mp.BoundaryPart.model_json_schema()["$defs"]["_ScopeSelection"]["properties"]["option"]
+    assert option["enum"] == ["Scope 1", "Scope 2 location-based", "Scope 2 market-based"]  # Scope 3 is not asked for
 
 
 def test_each_scope_the_document_names_is_kept_with_its_own_quote_and_wording() -> None:
     kept, dropped = check(answer(selections=[
         scope("Scope 1", "Scope 1 and Scope 2 emissions of Café Qüebec Holdings", "L1", "Scope 1"),
-        scope("Scope 2", "Scope 1 and Scope 2 emissions of Café Qüebec Holdings", "L1", "Scope 2"),
+        scope("Scope 2 location-based", "Scope 1 and Scope 2 emissions of Café Qüebec Holdings", "L1", "Scope 2"),
+        scope("Scope 2 market-based", "Scope 1 and Scope 2 emissions of Café Qüebec Holdings", "L1", "Scope 2"),
         scope("Scope 3", "Scope 3 is reported only for category 6, business air travel", "L3", "category 6, business air travel")]),
         [doc(SCOPE_REPORT)])
-    assert dict(dropped) == {} and [k.field_id for k in kept] == [rules.SCOPES_ID]
+    assert dict(dropped) == {"invalid_value": 1}  # Scope 3 is not an option any more: nothing is kept for it
+    assert [k.field_id for k in kept] == [rules.SCOPES_ID]
     [item] = kept
-    assert [v["option"] for v in item.suggestion["value"]] == ["Scope 1", "Scope 2", "Scope 3"]
-    assert item.suggestion["value"][2]["wording"] == "category 6, business air travel"
+    assert [v["option"] for v in item.suggestion["value"]] == ["Scope 1", "Scope 2 location-based", "Scope 2 market-based"]
+    assert item.suggestion["value"][1]["wording"] == "Scope 2"
     assert [e["quote"] for e in item.suggestion["evidence"]][0].startswith("Scope 1 and Scope 2")
     assert rules.validate_value(rules.catalog_field(rules.SCOPES_ID) or {}, item.suggestion["value"])  # it is a valid value
 
 
+def test_a_scope_2_quote_that_names_one_method_supports_only_that_option() -> None:
+    names = mp.names_scope
+    loc, mkt = "Scope 2 location-based", "Scope 2 market-based"
+    assert names("Scope 2 emissions are reported.", loc) == names("Scope 2 emissions are reported.", mkt) == "yes"  # no method: both
+    assert names("Scope 2 location-based emissions are 100 t.", loc) == "yes"
+    assert names("Scope 2 location-based emissions are 100 t.", mkt) == "no"
+    assert names("Scope 2 (market-based) is 80 t.", mkt) == "yes" and names("Scope 2 (market-based) is 80 t.", loc) == "no"
+    assert names("Scope 2 is 100 t location-based and 80 t market-based.", loc) == "yes"
+    assert names("Scope 2 is 100 t location-based and 80 t market-based.", mkt) == "yes"
+    assert names("Scope 1 is 5 t.", loc) == "no" and names("Scope 1 is 5 t.", "Scope 1") == "yes"
+    kept, dropped = check(answer(selections=[
+        scope(loc, "Scope 2 location-based emissions", "L7"), scope(mkt, "Scope 2 location-based emissions", "L7")]),
+        [doc([*SCOPE_REPORT, (1, "Scope 2 location-based emissions were 100 t.")])])
+    assert [v["option"] for v in kept[0].suggestion["value"]] == [loc] and dict(dropped) == {"value_not_in_quote": 1}
+
+
+def test_bare_location_or_market_does_not_name_a_scope_2_method() -> None:
+    loc, mkt = "Scope 2 location-based", "Scope 2 market-based"
+    q = "Scope 2 market-based emissions by location"
+    assert mp.names_scope(q, mkt) == "yes" and mp.names_scope(q, loc) == "no"  # only "market-based" names a method
+    q = "Scope 2 emissions from the market segment and by location are reported."
+    assert mp.names_scope(q, loc) == mp.names_scope(q, mkt) == "yes"  # neither is named: both
+    assert mp.names_scope("Scope 2 location based emissions", mkt) == "no"
+
+
+def test_a_reported_category_offers_the_scope_2_method_it_belongs_to() -> None:
+    line = "Purchased electricity is reported on a market basis: Scope 2."
+    kept, dropped = check(answer(choices=[category("category:market:electricity", "Yes", line.rstrip("."))]), [doc([(1, line)])])
+    scopes = next(k for k in kept if k.field_id == rules.SCOPES_ID)
+    assert [v["option"] for v in scopes.suggestion["value"]] == ["Scope 2 market-based"] and not dropped
+    line = "Our location-based electricity use is reported under Scope 2."
+    kept, _ = check(answer(choices=[category("category:location:electricity", "Yes", line.rstrip("."))]), [doc([(1, line)])])
+    scopes = next(k for k in kept if k.field_id == rules.SCOPES_ID)
+    assert [v["option"] for v in scopes.suggestion["value"]] == ["Scope 2 location-based"]
+
+
 def test_a_list_of_scopes_names_each_scope_in_it() -> None:
-    kept, dropped = check(answer(selections=[scope(f"Scope {n}", "Scope 1, Scope 2 and Scope 3 emissions of the group", "L2") for n in (1, 2, 3)]),
+    kept, dropped = check(answer(selections=[scope(o, "Scope 1, Scope 2 and Scope 3 emissions of the group", "L2")
+                                             for o in ("Scope 1", "Scope 2 location-based", "Scope 2 market-based")]),
                           [doc(SCOPE_REPORT)])
     assert dict(dropped) == {} and len(kept[0].suggestion["value"]) == 3
     for line, option, expected in [("Scopes 1 and 2", "Scope 2", "yes"), ("Scopes 1, 2 & 3", "Scope 3", "yes"),
@@ -1155,18 +1210,23 @@ def test_a_list_of_scopes_names_each_scope_in_it() -> None:
 
 
 def test_a_scope_the_document_calls_excluded_or_outside_the_boundary_is_not_chosen() -> None:
+    both = ("Scope 2 location-based", "Scope 2 market-based")
+    # Scope 3 is not an option: whatever the document says of it, nothing is kept for it
     for line, quote in ((4, "Scope 3 emissions are recognised as relevant but outside the 2024 reporting boundary"),
                         (6, "Scope 3 is excluded")):
         kept, dropped = check(answer(selections=[scope("Scope 3", quote, f"L{line}")]), [doc(SCOPE_REPORT)])
-        assert kept == [] and dict(dropped) == {"negated": 1}
+        assert kept == [] and dict(dropped) == {"invalid_value": 1}
     # the same line still gives the scopes it does cover
-    kept, dropped = check(answer(selections=[scope("Scope 1", "Direct emissions: Scopes 1 and 2. Scope 3 is excluded", "L6"),
-                                             scope("Scope 2", "Direct emissions: Scopes 1 and 2. Scope 3 is excluded", "L6"),
-                                             scope("Scope 3", "Direct emissions: Scopes 1 and 2. Scope 3 is excluded", "L6")]),
+    line6 = "Direct emissions: Scopes 1 and 2. Scope 3 is excluded"
+    kept, dropped = check(answer(selections=[scope("Scope 1", line6, "L6"), scope(both[0], line6, "L6"),
+                                             scope(both[1], line6, "L6"), scope("Scope 3", line6, "L6")]),
                           [doc(SCOPE_REPORT)])
-    assert [v["option"] for v in kept[0].suggestion["value"]] == ["Scope 1", "Scope 2"] and dict(dropped) == {"negated": 1}
+    assert [v["option"] for v in kept[0].suggestion["value"]] == ["Scope 1", *both] and dict(dropped) == {"invalid_value": 1}
     assert mp.names_scope("Scope 1 and 2 are included, not Scope 3", "Scope 2") == "yes"
     assert mp.names_scope("Scope 1 and 2 are reported but Scope 3 is excluded", "Scope 1") == "yes"
+    kept, dropped = check(answer(selections=[scope(both[1], "Scope 2 market-based emissions are excluded.".rstrip("."), "L1")]),
+                          [doc([(1, "Scope 2 market-based emissions are excluded.")])])
+    assert kept == [] and dict(dropped) == {"negated": 1}
 
 
 @pytest.mark.parametrize(("sentence", "negated", "kept"), [
@@ -1185,15 +1245,17 @@ def test_a_negation_covers_every_scope_in_its_clause_and_stops_at_the_sentence(s
     for option in ("Scope 1", "Scope 2", "Scope 3"):
         expected = "negated" if option in negated else "yes" if option in kept else "no"
         assert mp.names_scope(sentence, option) == expected, (sentence, option)
-    picks = [scope(o, sentence.rstrip("."), "L1") for o in (*negated, *kept)]
-    got, dropped = check(answer(selections=picks), [doc([(1, sentence)])])
-    assert [v["option"] for v in got[0].suggestion["value"]] == kept if kept else got == []
-    assert dropped.get("negated", 0) == len(negated)
+    options = {"Scope 1": ["Scope 1"], "Scope 2": ["Scope 2 location-based", "Scope 2 market-based"], "Scope 3": []}  # Scope 3 is not asked for
+    picks = [scope(o, sentence.rstrip("."), "L1") for name in (*negated, *kept) for o in options[name]]
+    got, dropped = check(answer(selections=picks), [doc([(1, sentence)])]) if picks else ([], {})
+    wanted = [o for name in kept for o in options[name]]
+    assert [v["option"] for v in got[0].suggestion["value"]] == wanted if wanted else got == []
+    assert dropped.get("negated", 0) == sum(len(options[name]) for name in negated)
 
 
 def test_a_scope_the_quote_does_not_name_or_not_stated_is_dropped() -> None:
     kept, dropped = check(answer(selections=[
-        scope("Scope 2", "Greenhouse gas emissions are shown in the table below", "L5"),  # no scope named
+        scope("Scope 2 location-based", "Greenhouse gas emissions are shown in the table below", "L5"),  # no scope named
         scope("Not stated", "Greenhouse gas emissions are shown in the table below", "L5"),  # nothing to quote: the reviewer's answer
         scope("Scope 4", "Scope 1 and Scope 2 emissions", "L1")]), [doc(SCOPE_REPORT)])
     assert kept == [] and dict(dropped) == {"value_not_in_quote": 1, "invalid_value": 2}
@@ -1207,9 +1269,11 @@ def test_a_document_that_names_no_scope_gives_no_scope_suggestion_and_the_row_re
     assert rules.display_state(record, meta) == "not_detected" and rules.display_state(record, rules.new_meta()) == "not_checked"
 
 
-def test_the_prompt_gives_the_scope_wording_cues_and_forbids_choosing_not_stated() -> None:
-    for cue in ("scopes:covered", "Scope 1", "Category 1", "direct", "indirect", "Operational Boundary", "Never choose \"Not stated\""):
+def test_the_prompt_gives_the_scope_wording_cues_and_asks_for_the_two_scope_2_methods() -> None:
+    for cue in ("scopes:covered", "Scope 1", "Category 1", "direct", "indirect", "Operational Boundary",
+                "Scope 2 location-based", "Scope 2 market-based", "Scope 3 is not asked for"):
         assert cue in mp.SYSTEM_PROMPT, cue
+    assert 'Never choose "Not stated"' not in mp.SYSTEM_PROMPT
 
 
 def test_the_use_note_orders_the_gwp_sets_before_anything_else() -> None:
@@ -1366,7 +1430,7 @@ def test_parts_with_suggestions_merge_into_one_prefill_output() -> None:
         "choices": [{"field_id": "category:scope1:mobile", "value": "Yes", **cite}], "gases": [], "texts": []})
     method = mp.MethodPart.model_validate({
         "texts": [{"field_id": "calculation:approach", "value": "Activity data times factors", **cite}],
-        "selections": [], "estimations": []})
+        "selections": [], "estimations": [], "years": []})
     factors = mp.FactorsPart.model_validate({"gwp": [], "factors": []})
     merged = mp.merge_parts({"boundary": boundary, "categories": categories, "factors": factors, "method": method})
     assert [c.field_id for c in merged.choices] == ["consolidation_approach", "category:scope1:mobile"]
@@ -1477,3 +1541,63 @@ def test_the_detail_matches_the_counts_when_answers_are_kept_and_dropped_togethe
     assert dropped and len(kept) == 2
     _detail_matches_counts(dropped)
     assert dropped.detail[0]["document"] == "report.pdf"
+
+
+# --- base year, recalculation policy, restatement and the instrument types (PR 1 of 4, Methodology boxes) -----------
+
+BASE_YEAR_REPORT = [
+    (1, "Our base year is 2019, the first year with complete data."),                                       # L1
+    (1, "We recalculate the base year when a structural change moves emissions by more than 5%."),        # L2
+    (1, "In 2024 we restated 2023 Scope 2 after a utility corrected its invoices."),                       # L3
+    (1, "We buy unbundled EACs and have a virtual PPA with Windkraft Nord."),                               # L4
+    (1, "The 2024 inventory was calculated with the operational control approach."),                       # L5
+]
+
+
+def year(value: int, quote: str, line: str) -> dict[str, Any]:
+    return {"field_id": "base_year:year", "value": value, **cite(line, quote)}
+
+
+def test_the_prompt_version_changed_with_the_new_questions() -> None:
+    assert mp.PREFILL_PROMPT_VERSION == "4"  # a stored read made under version 3 is read fresh, never reused
+
+
+def test_a_base_year_the_quote_prints_is_kept_as_a_whole_number() -> None:
+    kept, dropped = check(answer(years=[year(2019, "Our base year is 2019", "L1")]), [doc(BASE_YEAR_REPORT)])
+    assert dict(dropped) == {} and [k.field_id for k in kept] == ["base_year:year"]
+    assert kept[0].suggestion["value"] == 2019 and kept[0].suggestion["quote"] == "Our base year is 2019"
+    assert rules.validate_value(rules.catalog_field("base_year:year") or {}, kept[0].suggestion["value"]) == 2019
+    stored = rules.bound_suggestion(rules.catalog_field("base_year:year") or {}, kept[0].suggestion)
+    assert stored["value"] == 2019
+
+
+def test_a_base_year_not_printed_in_its_quote_or_out_of_range_is_dropped() -> None:
+    kept, dropped = check(answer(years=[year(2018, "Our base year is 2019", "L1")]), [doc(BASE_YEAR_REPORT)])
+    assert kept == [] and dict(dropped) == {"value_not_in_quote": 1}
+    kept, dropped = check(answer(years=[year(1985, "Our base year is 1985", "L1")]), [doc([(1, "Our base year is 1985.")])])
+    assert kept == [] and dict(dropped) == {"invalid_value": 1}  # before 1990
+    kept, dropped = check(answer(years=[year(2019, "this is not on the page", "L1")]), [doc(BASE_YEAR_REPORT)])
+    assert kept == [] and dict(dropped) == {"quote_not_on_document": 1}
+
+
+def test_the_texts_of_the_new_fields_are_read_as_text() -> None:
+    kept, dropped = check(answer(texts=[
+        {"field_id": "base_year:policy", "value": "Recalculated for structural changes above 5%",
+         **cite("L2", "recalculate the base year when a structural change moves emissions by more than 5%")},
+        {"field_id": "base_year:restatement", "value": "2023 Scope 2 restated after corrected utility invoices",
+         **cite("L3", "restated 2023 Scope 2 after a utility corrected its invoices")},
+        {"field_id": "scope2:instruments", "value": "unbundled EACs; a virtual PPA with Windkraft Nord",
+         **cite("L4", "unbundled EACs and have a virtual PPA with Windkraft Nord")}]), [doc(BASE_YEAR_REPORT)])
+    assert dict(dropped) == {} and [k.field_id for k in kept] == ["base_year:policy", "base_year:restatement", "scope2:instruments"]
+    assert kept[2].suggestion["value"] == "unbundled EACs; a virtual PPA with Windkraft Nord"
+    for item in kept:  # each is a valid value of its own field
+        assert rules.validate_value(rules.catalog_field(item.field_id) or {}, item.suggestion["value"])
+
+
+def test_a_year_comes_only_from_the_method_part() -> None:
+    assert "years" in mp.MethodPart.model_fields
+    assert not any("years" in part.model_fields for name, part in mp.PART_OUTPUTS.items() if name != "method")
+    merged = mp.merge_parts({"method": mp.MethodPart.model_validate({
+        "texts": [], "selections": [], "estimations": [],
+        "years": [{"field_id": "base_year:year", "value": 2019, **cite("L1", "Our base year is 2019")}]})})
+    assert [y.value for y in merged.years] == [2019]

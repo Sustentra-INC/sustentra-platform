@@ -285,8 +285,11 @@ def test_rows_read_not_checked_until_a_prefill_finishes_then_not_detected(claude
     before = review(eid).json()
     assert before["prefill_ran_at"] is None and set(states(eid).values()) == {"not_checked"}
     optional = {c["field_id"] for c in before["catalog"] if not c["required"]}
-    assert optional == {"boundary:acquisitions", "boundary:leased_space", "calculation:estimation", "calculation:source_records", "scope2:instruments"}  # every gas row is always shown
-    assert all(f["shown"] is (f["field_id"] not in optional) for f in before["fields"])
+    gases = {f"gas:{g}" for g in ("co2", "ch4", "n2o", "hfcs", "pfcs", "sf6", "nf3")}
+    assert optional == {"boundary:acquisitions", "boundary:leased_space", "calculation:estimation", "calculation:source_records",
+                        "scope2:instruments", "base_year:restatement", *gases}  # the sheet's "only if the company has a value" rows
+    # hidden until a value, except the instrument types, which show with their box (nothing is read in Scopes covered)
+    assert all(f["shown"] is (f["field_id"] not in optional - {"scope2:instruments"}) for f in before["fields"])
     assert prefill(eid).status_code == 200
     after = review(eid).json()
     assert after["prefill_ran_at"] is not None
@@ -755,74 +758,85 @@ SEL_LINES = ["We buy RECs for the Tualatin Plant and hold a PPA with W\u00e4rmew
              "Figures come from utility invoices and fuel card statements."]
 
 
-def test_instrument_types_show_only_when_a_market_based_category_is_yes_and_add_an_item_overrides(claude: FakeClaude) -> None:
+def test_instrument_types_show_with_the_market_box_and_add_an_item_overrides(claude: FakeClaude) -> None:
     eid = create()["id"]
-    assert INSTR not in shown_ids(eid) and RECORDS not in shown_ids(eid)
-    assert act(eid, "category:market:electricity", "edit", {"value": "No"}).status_code == 200
-    assert INSTR not in shown_ids(eid)  # a No is not a market-based number
+    assert INSTR in shown_ids(eid) and RECORDS not in shown_ids(eid)  # Scopes covered holds nothing: every scope box shows
+    only_scope_1 = [{"option": "Scope 1", "wording": ""}]
+    assert act(eid, "scopes:covered", "edit", {"value": only_scope_1}).status_code == 200
+    assert INSTR not in shown_ids(eid)  # the market-based box is not shown
     assert act(eid, "category:market:steam", "edit", {"value": "Yes"}).status_code == 200
+    assert INSTR not in shown_ids(eid)  # a market category no longer decides it: Scopes covered does
+    assert act(eid, "scopes:covered", "edit", {"value": [{"option": "Scope 2 market-based", "wording": ""}]}).status_code == 200
     assert INSTR in shown_ids(eid) and RECORDS not in shown_ids(eid)
-    assert act(eid, "category:market:steam", "edit", {"value": "Not detected"}).status_code == 200
-    assert INSTR not in shown_ids(eid)  # change of mind: hidden again, nothing was stored for it
+    assert act(eid, "scopes:covered", "edit", {"value": only_scope_1}).status_code == 200  # change of mind: hidden again
+    assert INSTR not in shown_ids(eid)
+    assert act(eid, INSTR, "reveal").status_code == 200 and INSTR in shown_ids(eid)  # "Add an item" overrides
     assert act(eid, RECORDS, "reveal").status_code == 200 and RECORDS in shown_ids(eid)
 
 
-def test_a_claude_yes_on_a_market_category_shows_the_row_until_the_reviewer_rejects_it(claude: FakeClaude, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_claude_market_based_yes_offers_that_scope_and_the_boxes_follow_until_the_reviewer_rejects_it(claude: FakeClaude, monkeypatch: pytest.MonkeyPatch) -> None:
     eid = create()["id"]
     monkeypatch.setattr(mp, "read_documents", lambda candidates, **kw: [doc(REPORT + [(3, t) for t in SEL_LINES])])
     claude.output = {**GOOD, "choices": [{"field_id": "category:market:electricity", "value": "Yes",
                                           **cite("L9", "RECs for the Tualatin Plant")}]}
     # the quote names no category term, but a Yes choice needs none: it is the category's own answer
     assert prefill(eid).status_code == 200
-    assert record(eid, "category:market:electricity")["suggestion"]["value"] == "Yes" and INSTR in shown_ids(eid)
-    assert act(eid, "category:market:electricity", "reject", {"reason": "Not stated"}).status_code == 200
-    assert INSTR not in shown_ids(eid)
+    assert record(eid, "category:market:electricity")["suggestion"]["value"] == "Yes"
+    assert [v["option"] for v in record(eid, "scopes:covered")["suggestion"]["value"]][-1] == "Scope 2 market-based"
+    shown = {b["box"]: b["shown"] for b in review(eid).json()["boxes"]}
+    assert shown["scope2_market"] and not shown["scope2_location"] and INSTR in shown_ids(eid)  # the AI's reading, undecided
+    assert act(eid, "scopes:covered", "reject", {"reason": "Not stated"}).status_code == 200
+    assert all(b["shown"] for b in review(eid).json()["boxes"]) and INSTR in shown_ids(eid)  # no value: every scope box shows
 
 
 def test_prefill_keeps_a_quote_per_option_and_the_reviewer_can_change_the_selection(claude: FakeClaude, monkeypatch: pytest.MonkeyPatch) -> None:
     eid = create()["id"]
     monkeypatch.setattr(mp, "read_documents", lambda candidates, **kw: [doc(REPORT + [(3, t) for t in SEL_LINES])])
-    claude.output = {**GOOD, "selections": [
-        {"field_id": INSTR, "option": "RECs or other energy attribute certificates", "wording": "We buy RECs", **cite("L9", "We buy RECs for the Tualatin Plant")},
-        {"field_id": INSTR, "option": "PPA or VPPA", "wording": "a PPA with W\u00e4rmewerke K\u00e4serei", **cite("L9", "a PPA with W\u00e4rmewerke K\u00e4serei")},
+    claude.output = {**GOOD, "texts": [
+        {"field_id": INSTR, "value": "We buy RECs; a PPA with W\u00e4rmewerke K\u00e4serei", **cite("L9", "We buy RECs for the Tualatin Plant and hold a PPA with W\u00e4rmewerke K\u00e4serei")}],
+        "selections": [
         {"field_id": RECORDS, "option": "Utility invoices", "wording": "", **cite("L10", "utility invoices and fuel card statements")},
         {"field_id": RECORDS, "option": "Fuel cards", "wording": "", **cite("L10", "utility invoices and fuel card statements")}]}
     assert prefill(eid).status_code == 200
     suggestion = record(eid, INSTR)["suggestion"]
     assert INSTR in shown_ids(eid) and RECORDS in shown_ids(eid)
-    assert [e["label"] for e in suggestion["evidence"]] == ["RECs or other energy attribute certificates", "PPA or VPPA"]
+    assert suggestion["value"] == "We buy RECs; a PPA with W\u00e4rmewerke K\u00e4serei"  # free text, with its quote
+    assert "RECs for the Tualatin Plant" in suggestion["quote"]
     assert [v["option"] for v in record(eid, RECORDS)["suggestion"]["value"]] == ["Utility invoices", "Fuel cards"]
     assert act(eid, INSTR, "accept").status_code == 200
-    chosen = [{"option": "PPA or VPPA", "wording": "our PPA \u2013 W\u00e4rmewerke"}, {"option": "Residual mix", "wording": ""}]
+    chosen = "Our PPA \u2013 W\u00e4rmewerke; residual mix"
     assert act(eid, INSTR, "edit", {"value": chosen}).status_code == 200 and record(eid, INSTR)["decision"]["value"] == chosen
-    assert act(eid, INSTR, "edit", {"value": [{"option": "Carbon offsets", "wording": ""}]}).status_code == 422
+    assert act(eid, INSTR, "edit", {"value": 12}).status_code == 422
     free = [{"option": "Utility invoices", "wording": ""}, {"option": "Lieferscheine \u7eb8\u8d28", "wording": "Papier-Belege"}]
     assert act(eid, RECORDS, "edit", {"value": free}).status_code == 200
     empty = act(eid, RECORDS, "edit", {"value": []})  # a decision needs an option
     assert empty.status_code == 422 and "choose at least one option" in empty.json()["detail"]
     assert record(eid, RECORDS)["decision"]["value"] == free
-    none_only = act(eid, INSTR, "edit", {"value": [{"option": "None", "wording": ""}]})  # None is the explicit empty answer
-    assert none_only.status_code == 200
-# --- gases covered: one row per gas, always shown (never hidden) -----------------------
+    assert act(eid, INSTR, "edit", {"value": "None"}).status_code == 200  # text: "None" is just a word
+
+
+# --- gases covered: one row, a line per gas; hidden while the documents are silent, then all seven show ------------
 
 GASES = ["gas:co2", "gas:ch4", "gas:n2o", "gas:hfcs", "gas:pfcs", "gas:sf6", "gas:nf3"]
 GAS_LINE = "The inventory covers CO₂, CH₄ and N₂O; SF6 and NF3 are not emitted at our Käserei sites (瑞士)."
 
 
-def test_the_seven_gas_rows_are_always_shown_and_keep_their_own_values(claude: FakeClaude) -> None:
+def test_the_seven_gas_rows_show_together_once_any_gas_has_a_value_and_keep_their_own_values(claude: FakeClaude) -> None:
     eid = create()["id"]
     body = review(eid).json()
     defs = {c["field_id"]: c for c in body["catalog"] if c["field_id"].startswith("gas:")}
     assert list(defs) == GASES
-    assert all(d["required"] is True and d["allowed"] == ["Included", "Declared absent", "Not mentioned"] for d in defs.values())
+    assert all(d["required"] is False and d["allowed"] == ["Included", "Declared absent", "Not mentioned"] for d in defs.values())
     assert [d["label"] for d in defs.values()] == ["Gas: CO2", "Gas: CH4", "Gas: N2O", "Gas: HFCs", "Gas: PFCs", "Gas: SF6", "Gas: NF3"]
-    assert set(GASES) <= shown_ids(eid)  # all seven, from the start
+    assert not set(GASES) & shown_ids(eid)  # sheet row 9, "only if the company has a value": hidden while the documents are silent
     assert {"group": "gases", "label": "Gases covered"} in body["groups"]
     # the category set and the gas set stay apart
     assert act(eid, "gas:co2", "edit", {"value": "Yes"}).status_code == 422
     assert act(eid, "gas:co2", "edit", {"value": "Not detected"}).status_code == 422
     assert act(eid, "category:scope1:mobile", "edit", {"value": "Included"}).status_code == 422
-    assert set(GASES) <= shown_ids(eid)
+    assert not set(GASES) & shown_ids(eid)  # the refusals wrote nothing
+    assert act(eid, "gas:hfcs", "edit", {"value": "Included"}).status_code == 200
+    assert set(GASES) <= shown_ids(eid)  # one gas has a value: all seven lines of the row show (a gas the documents do not mention reads Not mentioned)
 
 
 def test_prefill_with_a_quote_suggests_only_the_gases_it_found(claude: FakeClaude, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -841,10 +855,11 @@ def test_prefill_with_a_quote_suggests_only_the_gases_it_found(claude: FakeClaud
     assert states(eid)["gas:pfcs"] == "not_detected" and record(eid, "gas:pfcs")["shown"]
 
 
-def test_a_gas_needs_no_reveal_and_a_reviewer_can_set_not_mentioned_and_decide_a_gas(claude: FakeClaude) -> None:
+def test_adding_one_gas_shows_all_seven_and_a_reviewer_can_set_not_mentioned_and_decide_a_gas(claude: FakeClaude) -> None:
     eid = create()["id"]
-    assert act(eid, "gas:nf3", "reveal").status_code == 422  # already shown: nothing to add
-    assert record(eid, "gas:nf3")["shown"] and states(eid)["gas:nf3"] == "not_checked"
+    assert not record(eid, "gas:nf3")["shown"]
+    assert act(eid, "gas:nf3", "reveal").status_code == 200  # "Add an item" on the row
+    assert set(GASES) <= shown_ids(eid) and states(eid)["gas:nf3"] == "not_checked"
     assert act(eid, "gas:nf3", "edit", {"value": "Not mentioned"}).status_code == 200
     assert record(eid, "gas:nf3")["decision"]["value"] == "Not mentioned" and states(eid)["gas:nf3"] == "has_value"
     assert act(eid, "gas:hfcs", "edit", {"value": "Declared absent"}).status_code == 200
@@ -961,13 +976,13 @@ def test_scopes_covered_is_stored_with_a_quote_per_scope_and_reads_not_detected_
     pair = "Scope 1 and Scope 2 emissions"
     claude.output = {**empty, "selections": [
         {"field_id": "scopes:covered", "option": "Scope 1", "wording": "Scope 1", **cite("L1", pair)},
-        {"field_id": "scopes:covered", "option": "Scope 2", "wording": "", **cite("L1", pair)},
-        {"field_id": "scopes:covered", "option": "Scope 3", "wording": "", **cite("L2", "Scope 3 is excluded")}]}
+        {"field_id": "scopes:covered", "option": "Scope 2 location-based", "wording": "", **cite("L1", pair)},
+        {"field_id": "scopes:covered", "option": "Scope 2 market-based", "wording": "", **cite("L1", pair)}]}
     body = prefill(eid).json()
-    assert body["suggested"] == 1 and body["dropped"] == {"negated": 1}
+    assert body["suggested"] == 1 and body["dropped"] == {}
     scopes = record(eid, "scopes:covered")
-    assert [v["option"] for v in scopes["suggestion"]["value"]] == ["Scope 1", "Scope 2"]
-    assert [e["quote"] for e in scopes["suggestion"]["evidence"]] == [pair, pair]
+    assert [v["option"] for v in scopes["suggestion"]["value"]] == ["Scope 1", "Scope 2 location-based", "Scope 2 market-based"]
+    assert [e["quote"] for e in scopes["suggestion"]["evidence"]] == [pair, pair, pair]
     assert act(eid, "scopes:covered", "accept").json()["decision"]["value"] == scopes["suggestion"]["value"]
     # a document that names no scope: nothing is suggested and the row reads Not detected, never an invented value
     other = create()["id"]
@@ -975,7 +990,8 @@ def test_scopes_covered_is_stored_with_a_quote_per_scope_and_reads_not_detected_
     claude.output = empty
     assert prefill(other).json()["suggested"] == 0
     assert record(other, "scopes:covered")["suggestion"] is None and record(other, "scopes:covered")["display_state"] == "not_detected"
-    assert act(other, "scopes:covered", "edit", {"value": [{"option": "Not stated", "wording": ""}]}).status_code == 200
+    assert act(other, "scopes:covered", "edit", {"value": [{"option": "Not stated", "wording": ""}]}).status_code == 422  # not an option now
+    assert act(other, "scopes:covered", "edit", {"value": [{"option": "Scope 1", "wording": ""}]}).status_code == 200
 
 
 # --- GWP: a set inside other factors is never the fixed field (the shape of the staging re-reads) ---------------

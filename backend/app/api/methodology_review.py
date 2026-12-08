@@ -1,7 +1,7 @@
 """Methodology review: the reviewer's decisions on the client's stated boundary, categories,
 exclusions, factor sources, GWP and calculation methods (the page's fields).
 
-* GET    /v1/engagements/{id}/methodology-review                  fields, catalog, AI status (s1_reader)
+* GET    /v1/engagements/{id}/methodology-review                  fields, catalog, boxes, AI status (s1_reader)
 * GET    /v1/engagements/{id}/methodology-review/auto-read        the automatic read of summary documents, if one is waiting or running (s1_reader)
 * POST   /v1/engagements/{id}/methodology-review/{field_id}/accept  take the suggestion, or the current value
 * POST   /v1/engagements/{id}/methodology-review/{field_id}/edit    {value}
@@ -58,7 +58,7 @@ from backend.app.core.auth import CurrentUser
 from backend.app.core.config import Settings, get_settings
 from backend.app.core.db import get_db_session, get_sessionmaker_dependency, set_tenant
 from backend.app.core.s1_scope import S1Scope, scoped
-from backend.app.services import ai_usage, ef_source, engagement_service
+from backend.app.services import ai_usage, comment_service, ef_source, engagement_service
 from backend.app.services import document_parts as dp
 from backend.app.services import methodology_explanation as explanation
 from backend.app.services import methodology_prefill as prefill
@@ -177,7 +177,8 @@ def _public(record: dict[str, Any]) -> dict[str, Any]:
     out = rules.public(record)
     field = rules.catalog_field(str(record["field_id"])) or rules.row_field(str(record["field_id"]))
     if field is not None and isinstance(out.get("suggestion"), dict):
-        out["explanation"] = explanation.explain(field, out["suggestion"])
+        # from the suggestion as stored: its quotes are per entry, in the order the AI gave them
+        out["explanation"] = explanation.explain(field, record.get("suggestion"))
     return out
 
 
@@ -396,6 +397,17 @@ async def _audit(db: AsyncSession, request: Request, user: CurrentUser, engageme
     )
 
 
+async def _unplaced_notes(db: AsyncSession, engagement: dict[str, Any]) -> list[dict[str, Any]]:
+    """The live notes on a section key that is not a box of the page now (the old combined ``scope2`` group): one
+    entry per key, ``{notes_key, notes_count, latest_note_at}``. They are never moved to another box: a note stays
+    on the key it was written under (ruling Q2). Empty when every note sits on a box."""
+
+    counts = await comment_service.section_note_counts(db, engagement["id"])
+    return [{"notes_key": key, "notes_count": int(n),
+             "latest_note_at": getattr(n, "latest").isoformat() if getattr(n, "latest", None) is not None else None}
+            for key, n in sorted(counts.items()) if key not in rules.BOX_LABELS and int(n) > 0]
+
+
 @router.get("/engagements/{engagement_id}/methodology-review", response_model=dict[str, Any])
 async def get_methodology_review(
     engagement_id: str,
@@ -411,9 +423,6 @@ async def get_methodology_review(
         record = stored.get(f["field_id"]) or rules.new_record(f["field_id"])
         item = {**_public(record), "display_state": rules.display_state(record, meta),
                 "shown": rules.is_shown(f, record, meta, stored)}
-        note = rules.shown_note(f, record, meta, stored)
-        if note:
-            item["shown_note"] = note
         fields.append(item)
     catalog = [dict(f) for f in rules.CATALOG]
     for key, record in stored.items():  # rows the reviewer added, oldest first
@@ -428,6 +437,10 @@ async def get_methodology_review(
         "fields": fields,
         "catalog": catalog,
         "groups": [{"group": g, "label": label} for g, label in rules.GROUPS],
+        # the page's boxes in the sheet's order; each says which fields it holds and whether it is shown
+        "boxes": rules.page_boxes(stored),
+        # live notes on a section the page no longer has (the old combined Scope 2): counts only, never text
+        "unplaced_notes": await _unplaced_notes(db, engagement),
         "row_groups": list(rules.ROW_GROUPS),
         # BE-11e: the emission factor source each scope calculates with, and why it is the default when it is
         "ef_sources": ef_source.choice_from_records(stored),
@@ -454,15 +467,16 @@ async def _act(action: str, field_id: str, request: Request, user: CurrentUser, 
                db: AsyncSession, **inputs: Any) -> dict[str, Any]:
     field, record = await _locked(db, engagement, field_id, user)
     now, actor = _now(), actor_of(user)
+    latest_year = rules.period_end_year(engagement)  # the latest base year
     with _rules():
         if action == "accept":
-            updated = rules.accept(record, field, actor, now)
+            updated = rules.accept(record, field, actor, now, latest_year)
         elif action == "edit":
-            updated = rules.edit(record, field, inputs["value"], actor, now)
+            updated = rules.edit(record, field, inputs["value"], actor, now, latest_year)
         elif action == "reject":
             updated = rules.reject(record, field, inputs["reason"], actor, now)
         else:
-            updated = rules.revert(record, field, actor, now)
+            updated = rules.revert(record, field, actor, now, latest_year)
     saved = await _save(db, engagement, field_id, updated, user)
     restored = (saved.get("history") or [{}])[-1].get("restored") if action == "revert" else None
     await _audit(db, request, user, engagement, field_id, action, rules.status_of(saved), restored=restored)

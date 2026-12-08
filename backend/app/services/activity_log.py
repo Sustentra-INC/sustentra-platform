@@ -574,7 +574,9 @@ def _line(ctx: Context, key: Any) -> str:
 def _comment_target(ctx: Context, meta: Mapping[str, Any]) -> str:
     kind, key = str(meta.get("target_type") or ""), meta.get("target_key")
     if kind in ("methodology_field", "methodology_section"):
-        return _field({"field_id": key}) if kind == "methodology_field" else sentence_case(humanize(key))
+        if kind == "methodology_field":
+            return _field({"field_id": key})
+        return methodology_rules.BOX_LABELS.get(str(key)) or sentence_case(humanize(key))
     if kind == "calc_line":
         return _line(ctx, key)
     if kind == "document":

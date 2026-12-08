@@ -126,3 +126,37 @@ def test_lone_surrogates_are_refused() -> None:
     with pytest.raises(m.MethodologyInvalid, match="can't be saved"):
         m.validate_value(field("exclusion:boundary"), "a\ud800b")
     assert m.bound_suggestion(field("exclusion:boundary"), {**SUGGESTION, "value": "x", "quote": "a\ud800b"})["quote"] == "a?b"
+
+
+def test_the_new_fields_fit_twice_with_a_suggestion_and_a_long_history() -> None:
+    """PR 1 of 4 (Methodology boxes): the worst case of each new field (4-byte characters at the longest allowed
+    length) with a suggestion, a decision and 50 events stays inside the 32 KB record, and Revert still works."""
+
+    for field_id, big in (("base_year:policy", "😀" * m.MAX_TEXT), ("base_year:restatement", "😀" * m.MAX_TEXT),
+                          ("scope2:instruments", "😀" * m.MAX_TEXT)):
+        f = field(field_id)
+        record = {**m.new_record(field_id), "suggestion": {**SUGGESTION, "value": big, "quote": "😀" * 1000}}
+        for _ in range(60):
+            record = m.edit(record, f, big, ACTOR, NOW)
+            assert payload_size(record) <= MAX_PAYLOAD_BYTES
+        assert len(record["history"]) <= m.MAX_HISTORY
+    year = field(m.BASE_YEAR_ID)
+    record = {**m.new_record(m.BASE_YEAR_ID), "suggestion": {**SUGGESTION, "value": 2019}}
+    for n in range(60):
+        record = m.edit(record, year, 1990 + n % 30, ACTOR, NOW)
+    assert payload_size(record) < 8 * 1024 and len(record["history"]) == m.MAX_HISTORY
+    other = field("calculation:source_records")  # "Other" with ten free additions and the company's wording
+    value = [{"option": o, "wording": "😀" * m.MAX_WORDING} for o in m.SOURCE_RECORD_OPTIONS]
+    value += [{"option": f"Own {i}", "wording": "😀" * m.MAX_WORDING} for i in range(m.MAX_FREE_OPTIONS)]
+    cleaned = m.validate_value(other, value)
+    record = m.edit(m.edit(m.new_record(other["field_id"]), other, cleaned, ACTOR, NOW), other, cleaned, ACTOR, NOW)
+    assert payload_size(record) <= MAX_PAYLOAD_BYTES
+
+
+def test_a_scopes_value_with_a_stored_scope_2_fits_after_it_is_read_as_two_options() -> None:
+    f = field(m.SCOPES_ID)
+    stored = [{"option": "Scope 1", "wording": "😀" * m.MAX_WORDING}, {"option": "Scope 2", "wording": "😀" * m.MAX_WORDING}]
+    value = m.validate_value(f, stored)
+    assert [e["option"] for e in value] == ["Scope 1", "Scope 2 location-based", "Scope 2 market-based"]
+    record = m.edit(m.edit(m.new_record(m.SCOPES_ID), f, value, ACTOR, NOW), f, value, ACTOR, NOW)
+    assert payload_size(record) <= MAX_PAYLOAD_BYTES

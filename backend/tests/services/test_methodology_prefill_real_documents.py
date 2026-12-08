@@ -148,14 +148,16 @@ def test_a_footnote_mark_on_a_scope_does_not_change_which_scope_it_is() -> None:
         assert mp.names_scope(quote, option) == "yes", quote
 
 
-def test_scope_3_beside_location_based_figures_is_covered_and_footnotes_do_not_hide_it() -> None:
-    lines = [(2, "Scope 1 emissions¹ and Scope 2 emissions² (location-based) are reported in the table."),
+def test_location_based_figures_cover_the_location_option_only_and_footnotes_do_not_hide_them() -> None:
+    lines = [(2, "Scope 1 emissions\u00b9 and Scope 2 emissions\u00b2 (location-based) are reported in the table."),
              (2, "Scope 3 emissions are reported with the location-based figures for franchise restaurants.")]
     kept, dropped = check(answer(selections=[
-        selection("scopes:covered", "Scope 1", "Scope 1 emissions¹ and Scope 2 emissions²", "L1"),
-        selection("scopes:covered", "Scope 2", "Scope 1 emissions¹ and Scope 2 emissions²", "L1"),
+        selection("scopes:covered", "Scope 1", "Scope 1 emissions\u00b9 and Scope 2 emissions\u00b2", "L1"),
+        selection("scopes:covered", "Scope 2 location-based", "Scope 1 emissions\u00b9 and Scope 2 emissions\u00b2 (location-based)", "L1"),
+        selection("scopes:covered", "Scope 2 market-based", "Scope 1 emissions\u00b9 and Scope 2 emissions\u00b2 (location-based)", "L1"),  # names the other method
         selection("scopes:covered", "Scope 3", "Scope 3 emissions are reported with the location-based figures", "L2")]), [doc(lines)])
-    assert not dropped and [o["option"] for o in kept[0].suggestion["value"]] == ["Scope 1", "Scope 2", "Scope 3"]
+    assert dict(dropped) == {"value_not_in_quote": 1, "invalid_value": 1}  # Scope 3 is not an option any more
+    assert [o["option"] for o in kept[0].suggestion["value"]] == ["Scope 1", "Scope 2 location-based"]
 
 
 # --- 5. gases ----------------------------------------------------------------------------------------
@@ -212,18 +214,14 @@ OPTIONS = [
 
 
 def test_company_wording_selects_the_options_it_names() -> None:
-    rec = "RECs or other energy attribute certificates"
     kept, dropped = check(answer(selections=[
         selection("calculation:source_records", "Utility invoices", "utility bills/metered consumption", "L1"),
         selection("calculation:source_records", "Meter readings", "utility bills/metered consumption", "L1"),
         selection("calculation:source_records", "Fuel receipts or logs", "fuel receipts and invoices", "L1"),
-        selection("calculation:source_records", "Landlord reports", "landlords supply shared meters", "L2"),
-        selection("scope2:instruments", rec, "Unbundled EACs are retained", "L3"),
-        selection("scope2:instruments", "Residual mix", "Green-e and AIB residual factors", "L3")]), [doc(OPTIONS)])
+        selection("calculation:source_records", "Landlord reports", "landlords supply shared meters", "L2")]), [doc(OPTIONS)])
     assert not dropped
     by_field = {k.field_id: [v["option"] for v in k.suggestion["value"]] for k in kept}
     assert by_field["calculation:source_records"] == ["Utility invoices", "Meter readings", "Fuel receipts or logs", "Landlord reports"]
-    assert by_field["scope2:instruments"] == [rec, "Residual mix"]
     kept, dropped = check(answer(selections=[selection("calculation:source_records", "Utility invoices", "Utility and third-party invoices are the source", "L2")]), [doc(OPTIONS)])
     assert not dropped
 
@@ -236,5 +234,5 @@ def test_sub_metering_alone_is_not_a_meter_readings_source() -> None:
 # --- every value still traces to a quote ---------------------------------------------------------------
 
 def test_a_value_that_is_not_in_its_quote_is_still_dropped() -> None:
-    kept, dropped = check(answer(selections=[selection("scope2:instruments", "PPA or VPPA", "Unbundled EACs are retained", "L3")]), [doc(OPTIONS)])
+    kept, dropped = check(answer(selections=[selection("calculation:source_records", "Meter readings", "Unbundled EACs are retained", "L3")]), [doc(OPTIONS)])
     assert kept == [] and dict(dropped) == {"value_not_in_quote": 1}

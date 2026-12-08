@@ -36,7 +36,8 @@ def options(kept: list[Any]) -> list[str]:
     return [p["option"] for v in kept if v.field_id == "scopes:covered" for p in v.suggestion["value"]]
 
 
-@pytest.mark.parametrize("option,line,quote", [("Scope 1", "L2", "Scope 1"), ("Scope 2", "L4", "Scope 2")])
+@pytest.mark.parametrize("option,line,quote", [("Scope 1", "L2", "Scope 1"), ("Scope 2 location-based", "L4", "Scope 2"),
+                                              ("Scope 2 market-based", "L4", "Scope 2")])
 def test_a_heading_cell_quoted_whole_is_kept(option: str, line: str, quote: str) -> None:
     kept, dropped = pick(option, line, quote)
     assert not dropped and options(kept) == [option]
@@ -44,10 +45,9 @@ def test_a_heading_cell_quoted_whole_is_kept(option: str, line: str, quote: str)
 
 
 def test_a_footnote_digit_on_a_scope_heading_is_not_part_of_the_name() -> None:
-    kept, dropped = pick("Scope 3", "L8", "Scope 31")
-    assert not dropped and options(kept) == ["Scope 3"]
-    kept, dropped = pick("Scope 3", "L8", "Scope 31 29,000,500")  # a longer quote on the same line
-    assert not dropped
+    assert mp.names_scope("Scope 31", "Scope 3") == "yes" and mp.names_scope("Scope 31 29,000,500", "Scope 3") == "yes"
+    kept, dropped = pick("Scope 3", "L8", "Scope 31")  # Scope 3 is not an option any more: nothing is kept for it
+    assert kept == [] and dict(dropped) == {"invalid_value": 1}
     kept, dropped = pick("Scope 1", "L8", "Scope 31")  # the mark never makes it another scope
     assert kept == [] and dict(dropped) == {"value_not_in_quote": 1}
 
@@ -70,7 +70,7 @@ def test_a_subtotal_still_names_both_scopes() -> None:
 def test_a_short_quote_that_is_not_the_whole_cited_line_is_dropped() -> None:
     kept, dropped = pick("Scope 1", "L6", "Scope 1")  # inside "Subtotal: Scope 1 & 2", not the whole line
     assert kept == [] and dict(dropped) == {"quote_not_on_document": 1}
-    kept, dropped = pick("Scope 3", "L8", "Scope 3")  # "Scope 3" is not all of "Scope 31"
+    kept, dropped = pick("Scope 2 location-based", "L8", "Scope 2")  # "Scope 2" is not a line of its own there
     assert kept == [] and dict(dropped) == {"quote_not_on_document": 1}
 
 

@@ -70,7 +70,7 @@ def suggest(engagement_id: str, field_id: str, suggestion: dict[str, Any] = SUGG
 def test_get_lists_every_field_pending_with_the_catalog_and_ai_off() -> None:
     engagement = create()
     body = review(engagement["id"]).json()
-    assert len(body["fields"]) == len(body["catalog"]) == 36  # 34 + scopes:covered + boundary:entities
+    assert len(body["fields"]) == len(body["catalog"]) == 39  # 34 + scopes:covered + boundary:entities + the three base year fields
     assert [f["field_id"] for f in body["fields"]] == [c["field_id"] for c in body["catalog"]]
     assert all(f["suggestion"] is None and f["decision"] is None and f["history"] == [] for f in body["fields"])
     assert body["ai"]["enabled"] is False and body["ai"]["reason_code"] == "off" and body["ai"]["reason"]
@@ -179,7 +179,7 @@ def test_rows_can_be_added_edited_and_removed_when_the_reviewer_added_them() -> 
 
     listed = review(eid).json()
     assert listed["fields"][-1]["field_id"] == field_id and listed["catalog"][-1]["kind"] == "entity"
-    assert len(listed["fields"]) == 37  # 34 fixed + scopes:covered + boundary:entities + 1 row
+    assert len(listed["fields"]) == 40  # 34 fixed + scopes:covered + boundary:entities + 3 base year + 1 row
 
     blank = act(eid, field_id, "accept")
     assert blank.status_code == 422 and "name" in blank.json()["detail"]
@@ -249,7 +249,8 @@ def test_one_engagements_decisions_are_not_another_s() -> None:
 
 # --- optional rows: hidden until there is a value or the reviewer adds them ----------------------
 
-OPTIONAL_FIELDS = ("boundary:acquisitions", "boundary:leased_space", "calculation:estimation", "calculation:source_records", "scope2:instruments")  # the real optional rows (every gas row is always shown)
+OPTIONAL_FIELDS = ("boundary:acquisitions", "boundary:leased_space", "calculation:estimation", "calculation:source_records", "scope2:instruments",
+                   "base_year:restatement", *(f"gas:{g}" for g in ("co2", "ch4", "n2o", "hfcs", "pfcs", "sf6", "nf3")))  # the optional rows of the sheet (column F: only if the company has a value)
 OPTIONAL = "optional:test-row"  # the catalog has no optional field yet; the rules are tested with one
 
 
