@@ -34,6 +34,11 @@ No route is new, no migration, no number changes. **Fields are removed from cust
 - `GET /api/v1/orgs/{org_id}/audit-logs` (org_admin): `cost_usd`, `cost_microusd` and `model` are removed from event `metadata`, and `methodology_prefill` events are no longer written with `cost_usd`.
 - **Provider error text is never sent.** A failed read says only busy, rate limited, refused, timed out, not available or failed (the 500 detail, the 502 detail, `failed_sections[].reason` and `auto_read.reason`): never the provider's own message, which can name the vendor or the model, billing or token counts. The full message stays in the server log. `auto_read.result` is limited to `suggested, dropped, kept_reviewer_decision, documents_read, failed_sections, reused, read_at, dropped_detail`.
 - Unchanged, staff only: `GET /api/v1/admin/spend` and the `ai_usage` / `textract_usage` ledger.
+## B-5: content of CSV, Excel, Word and email reply files (6 Dec 2026)
+
+One route is new: `GET /engagements/{engagement_id}/requests/{ask_id}/replies/{reply_id}/files/{file_id}/content` (documented in requests.md). No migration, no number changes, no audit. Same response and limits as `GET /documents/{id}/content`, with optional `sheet` / `cell`. A PDF or image answers `415` (use preview). The client portal is not given the route.
+
+
 ## R-4: Scope 2 is calculated on the emission factor source chosen for it (6 Dec 2026)
 
 Stacked on R-3. No route is new, no migration. **Numbers move only for engagements whose Methodology review chose a Scope 2 source other than Hub 2025.** Until now the choice was stored and shown but Scope 2 (electricity, steam, heat) always read Hub 2025 (`TODO(BE-11x)`). Scope 1 numbers, and every engagement on the default (or with no choice), are identical before and after: proved over 81 runs of the repo's recalculation fixtures (9 fixtures x every Scope 1 source x every Scope 2 source), field by field (categories, scope totals, every calculation line's total, comparisons, open items). Of the 54 runs with a non-default Scope 2 source, 39 differ (15 on Hub 2024, 24 on Subpart C) and only in Scope 2; the rest are identical because they hold no Scope 2 electricity (Table 7 is the same in both Hubs) or no Scope 2 at all.
