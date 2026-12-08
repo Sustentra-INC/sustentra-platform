@@ -2,7 +2,7 @@
 
 ## E8 (R34): a correction needs a reason (7 Dec 2026)
 
-`PUT /evidence/{evidence_id}/fields/{field_name}/review` with `decision: "edited"` and no `reviewer_note` (missing, empty or blank) now answers `422 {"detail": "reason_required"}` and stores nothing; before it answered 200. `reviewer_note` max is 1000 (was 500). Accept, reject (still `400`, a reason required), and needs_more_evidence are unchanged. No numbers move. Debo: the Correct form needs a required reason field (1-1000 characters) and should show the 422 as "Say why the value is corrected".
+`PUT /evidence/{evidence_id}/fields/{field_name}/review` with `decision: "edited"` and no `reviewer_note` (missing, empty or blank) now answers `422 {"detail": "reason_required"}` and stores nothing; before it answered 200. `reviewer_note` max is 1000 (was 500). A reason with no visible character (spaces, U+200B, U+FEFF, U+2060, U+200E, U+180E and the like) also counts as missing; a control character other than newline and tab in any note (NUL would be a 500 in Postgres JSONB) answers `422 {"detail": "reason_invalid"}`. Accept, reject (still `400`, a reason required), and needs_more_evidence are otherwise unchanged. No numbers move. Debo: the Correct form needs a required reason field (1-1000 characters) and should show the 422 as "Say why the value is corrected".
 
 ## No AI spend, limits or provider details for customers (6 Dec)
 

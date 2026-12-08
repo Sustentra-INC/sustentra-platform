@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import unicodedata
+
 from typing import Any
 
 import anyio.from_thread
@@ -65,6 +67,22 @@ class ReviewDecisionRequest(BaseModel):
     reviewed_by: str | None = None
     approved_value: str | float | int | bool | None = None
     approved_unit: str | None = None
+
+
+_FILLERS = frozenset("\u180e\u3164\u115f\u1160\uffa0")  # look empty but are not in Cc/Cf/Zs/Zl/Zp
+
+
+def _has_visible_character(text: str) -> bool:
+    """At least one character a person can see: not a control, format (zero-width, BOM, direction marks), space or
+    separator character, and not one of the Hangul/Mongolian fillers."""
+
+    return any(unicodedata.category(ch) not in ("Cc", "Cf", "Zs", "Zl", "Zp") and ch not in _FILLERS for ch in text)
+
+
+def _has_control_character(text: str) -> bool:
+    """A control character other than newline and tab (NUL would be a 500 in Postgres JSONB)."""
+
+    return any(unicodedata.category(ch) == "Cc" and ch not in "\n\t" for ch in text)
 
 
 def _latest_run_id(evidence_id: str, document_id: str) -> str | None:
@@ -182,8 +200,10 @@ def review_field(
     note = payload.reviewer_note.strip() if payload.reviewer_note else None
     if payload.decision == "rejected" and not note:
         raise HTTPException(status_code=400, detail="Say why the value is rejected: a reason is required.")
-    if payload.decision == "edited" and not note:
-        # E8 (R34): a correction says why; the extracted value stays on record beside it
+    if note and _has_control_character(note):  # never stored: NUL is a 500 in Postgres JSONB
+        raise HTTPException(status_code=422, detail="reason_invalid")
+    if payload.decision == "edited" and (not note or not _has_visible_character(note)):
+        # E8 (R34): a correction says why, in at least one visible character; the extracted value stays on record
         raise HTTPException(status_code=422, detail="reason_required")
 
     try:

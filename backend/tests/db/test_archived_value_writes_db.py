@@ -77,3 +77,17 @@ def test_an_archived_engagement_takes_no_value_review_and_no_re_read() -> None:
     # re-opened: writes work again
     assert call("PATCH", f"/api/v1/engagements/{eng}", "a_member", json={"status": "active"}).status_code == 200
     assert _review("a_member", uploaded).status_code == 200
+
+
+@pytest.mark.usefixtures("stores")
+def test_a_correction_note_with_a_nul_is_a_422_never_a_500_and_stores_nothing() -> None:
+    """E8: NUL in a note is refused before the database (it is a 500 in Postgres JSONB)."""
+
+    uploaded = upload("a_member", engagement("a_member", "FY24")).json()
+    before = _reviews(uploaded["evidence_id"])
+    for decision, note in (("edited", "ok\x00"), ("edited", "\x00"), ("rejected", "bad\x00bill")):
+        response = call("PUT", f"/api/v1/evidence/{uploaded['evidence_id']}/fields/activity_quantity/review", "a_member",
+                        json={"candidate": _candidate(uploaded["evidence_id"], uploaded["document_id"]),
+                              "decision": decision, "reviewed_value": 5, "reviewer_note": note})
+        assert (response.status_code, response.json()) == (422, {"detail": "reason_invalid"}), (decision, note)
+    assert _reviews(uploaded["evidence_id"]) == before

@@ -258,3 +258,28 @@ def test_accept_and_need_more_evidence_still_take_no_reason(client):
     more = client.put("/v1/evidence/EV-1/fields/activity_quantity/review",
                       json={"candidate": _candidate(), "decision": "needs_more_evidence"})
     assert more.status_code == 200
+
+
+@pytest.mark.parametrize("note", [
+    "\u200b", "\ufeff", "\u2060", "\u200e", "\u180e", "\u3164", "\u115f", "\u1160", "\uffa0",  # invisible only
+    "\u00a0", "\u2003", "\u2028", "\u2029", " \u200b\u200b\ufeff ",  # spaces, separators, mixtures
+])
+def test_a_correction_reason_of_invisible_characters_only_is_reason_required(client, note):
+    refused = _edit(client, reviewer_note=note)
+    assert (refused.status_code, refused.json()) == (422, {"detail": "reason_required"})
+    assert client.get("/v1/evidence/EV-1/reviews").json() == []
+
+
+@pytest.mark.parametrize("note", ["ok\x00", "\x00", "a\x01b", "a\x7fb", "a\u0085b", "a\x1bb"])
+def test_a_control_character_in_a_note_is_a_422_and_nothing_is_stored(client, note):
+    for decision_body in ({"decision": "edited", "reviewed_value": 5}, {"decision": "rejected"}):
+        refused = client.put("/v1/evidence/EV-1/fields/activity_quantity/review",
+                             json={"candidate": _candidate(), "reviewer_note": note, **decision_body})
+        assert (refused.status_code, refused.json()) == (422, {"detail": "reason_invalid"}), (decision_body, note)
+    assert client.get("/v1/evidence/EV-1/reviews").json() == []
+
+
+def test_a_reason_with_a_visible_character_among_invisible_ones_and_with_newline_and_tab_is_kept(client):
+    saved = _edit(client, reviewer_note="\u200bok\u200b\nline two\tend")
+    assert saved.status_code == 200
+    assert saved.json()["reviewer_note"] == "\u200bok\u200b\nline two\tend"
