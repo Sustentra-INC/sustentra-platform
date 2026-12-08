@@ -19,6 +19,8 @@ Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the scr
 
 - Yellow highlights on the page, coloured by review state, the selected one ringed — `frontend/features/s1/tests/highlightStates.test.tsx` › "are drawn by review state, the selected one ringed, with no separate amber box"
 - Click a box on the page to pick its value — `frontend/features/s1/tests/pageMarks.test.tsx` › "draws a box for every value on the page and picks the one clicked"
+- Zoom the document page, 100% to 250% — `frontend/features/s1/tests/pageMarks.test.tsx` › "draws the page wider on Zoom in, up to 250%, and back on Zoom out"
+- A file with no page to draw says so and offers the download, never a drawn stand-in — `frontend/features/s1/tests/pageMarks.test.tsx` › "says the file has no page view and offers the download, with no drawn stand-in page"
 - Jump to source: opens the page and outlines the quote — `frontend/features/s1/tests/backendPageViewOpenAt.test.tsx` › "opens at that page and outlines every box of the selected quote"
 - Highlight in an Excel cell, on its sheet — `frontend/features/s1/tests/documentContent.test.tsx` › "marks a workbook value in its cell, on its sheet"
 - Highlight in a CSV file — `frontend/features/s1/tests/documentContent.test.tsx` › "finds a CSV value's cell in its row by the value's text"
@@ -41,6 +43,10 @@ Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the scr
 
 - Tree with the three blocks, scopes, document counts and % accepted — `frontend/features/s1/tests/evidenceTree.test.tsx` › "shows the three blocks, the scopes, document counts and % accepted"
 - Set aside group (withdrawn, duplicate, replaced) — `frontend/features/s1/tests/evidenceTree.test.tsx` › "shows the three blocks, the scopes, document counts and % accepted"
+- Set aside always shows, with "None yet" when empty — `frontend/features/s1/tests/evidenceTree.test.tsx` › "shows Set aside with None yet when nothing is set aside"
+- A document type the contract names shows by its name, never "Unmapped document type" — `frontend/features/s1/tests/copyCompliance.test.ts` › "names every document type the contract names, and prefers the server's name"
+- "New fuel" is offered in every category except a locked one — `frontend/features/s1/tests/evidenceTree.test.tsx` › "offers no New fuel in a locked category, and still offers it in the others"
+- Add to requests offers "replace document" first for a document dated before the engagement's own reporting period — `frontend/features/s1/tests/preselectRequestType.test.ts` › "offers replace document only when the document is dated before the engagement's reporting period"
 - Open a document from the tree — `frontend/features/s1/tests/evidenceTree.test.tsx` › "opens a document in the extraction review"
 - Move a document, asked first when it changes a calculation — `frontend/features/s1/tests/evidenceTree.test.tsx` › "asks before a move that changes a calculation, then saves it once"
 - A moved document is read again with its line — `frontend/features/s1/tests/rereadOnMove.test.tsx` › "saves the move, then queues the read with the line's type, and shows Re-reading as <type>… until it ends"
@@ -54,6 +60,7 @@ Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the scr
 
 ## Data point review (line schedule)
 
+- An accepted value whose record still waits on a field is listed, "Not counted yet — waiting on <field>" — `frontend/features/s1/tests/evidenceTree.test.tsx` › "lists an accepted value whose record still waits on a field, as Not counted yet"
 - Opening a line's schedule from a link — `frontend/features/s1/tests/scheduleDeepLink.test.tsx` › "waits for the workspace, then shows the schedule, never Evidence"
 
 ## Methodology review
@@ -65,6 +72,12 @@ Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the scr
 
 ## Verification
 
+- Verification work entered before the saved work has loaded is kept and saved — `frontend/features/s1/tests/workpaperSyncLateLoad.test.tsx` › "is kept when the load lands, and is then saved: a late load never overwrites it"
+- A failed Verification save is shown on Verification — `frontend/features/s1/tests/workpaperSyncLateLoad.test.tsx` › "is shown at the top of Verification"
+- Values awaiting review on Verification: one line per document, each opens its document — `frontend/features/s1/tests/recalculation.test.tsx` › "lists the values awaiting review one line per document, each opening its document, with the GWP set in the header"
+- Resolve a possible duplicate or overlap on screen, with a reason — `frontend/features/s1/tests/qualityChecks.test.tsx` › "offers Not a duplicate and Separate meters, asks for a reason, and sends it"
+- A resolved duplicate shows who, when and why, and can be reopened — `frontend/features/s1/tests/qualityChecks.test.tsx` › "shows who resolved it, when and why, and offers Reopen"
+- Duplicate and overlap flags show on the records themselves — `frontend/features/s1/tests/qualityChecks.test.tsx` › "shows a record's own open flags with the server's sentence and the other document, and hides a resolved one"
 - Calculation panel for a line: header, lines table and total — `frontend/features/s1/tests/calculationPanels.test.tsx` › "renders the stationary panel from the response: header, lines table and total"
 - A line as stacked step blocks, numbers as sent — `frontend/features/s1/tests/calculationPanels.test.tsx` › "lays a line out as stacked step blocks, each with the numbers as the response gives them"
 - The GWP set chosen in Methodology review is named — `frontend/features/s1/tests/calculationPanels.test.tsx` › "names the GWP set chosen in Methodology review and offers no picker of its own"
@@ -79,11 +92,16 @@ Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the scr
 - Add a note — `frontend/features/s1/tests/notes.test.tsx` › "adds a note with Cmd+Enter; the count comes from the summary; Escape closes and gives focus back"
 - Edit and delete your own note — `frontend/features/s1/tests/notes.test.tsx` › "lets the author edit (edited, with earlier versions) and delete after confirming (a tombstone); others only read"
 
+- Review sign-off on the Verification page, every box (biogenic too) and every calculation line — `frontend/features/s1/tests/signOff.test.tsx` › "sits on the page, every box (biogenic too) and every calculation line, and signing doesn't fold the box"
+- Notes on each box of a calculation line's trace — `frontend/features/s1/tests/tracePanel.test.tsx` › "puts a note button on each box that has a notes key, on the key as given"
+- The trace prints the server's display name and display unit — `frontend/features/s1/tests/tracePanel.test.tsx` › "prints the server's display name and display unit in place of the label and unit"
+
 ## Findings and conclusions (Output)
 
 - Download the workpaper — `frontend/features/s1/tests/workpaperDownload.test.tsx` › "fetches with the session, saves under the server's file name, revokes the URL and refreshes the list at once"
 - Download a saved copy — `frontend/features/s1/tests/workpaperDownload.test.tsx` › "downloads a saved copy the same way, with one download at a time"
 - Document counts: fully reviewed, then awaiting review — `frontend/features/s1/tests/backendOutput.test.tsx` › "counts fully reviewed documents, then the ones with values awaiting review"
+- Output names the emission factor sources the server lists — `frontend/features/s1/tests/backendOutput.test.tsx` › "names the emission factor sources the server lists, and 'Not set' when it lists none"
 
 ## Requests
 
@@ -106,7 +124,7 @@ Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the scr
 
 - "Values waiting for review" opens the first waiting value — `frontend/features/s1/tests/dashboardReviewLink.test.tsx` › "opens the review, not Evidence"
 - Counts: documents, blocked documents, requests, period — `frontend/features/s1/tests/dashboardReads.test.tsx` › "counts documents, blocked ones (failed status or failed run), requests across the three tabs, and the period"
-- "Blocking intake" card for documents that can't be read — no test yet
+- "Blocking intake" card for documents that can't be read — `frontend/features/s1/tests/dashboardReads.test.tsx` › "counts a halted document as blocked, whatever its status says, and not as readable"
 
 ## Activity log
 
