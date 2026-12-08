@@ -143,7 +143,7 @@ Nothing here is approved to build. Thanishque decides, and this PR starts no fix
 | 4.7a | No "Blocking intake" card: the Dashboard counts only `processing_status === "failed"` | FRONTEND-ONLY | open | `api/dashboard.ts:78-79`. Ticket S-21 changes it, on local branch `feat/s-group6` (`7f2ce3f7`), not on staging. |
 | 4.7b | Requests has no count badge | FRONTEND-ONLY | open | per audit 6 Dec, not re-checked |
 | 4.8 | Ask Sustentra's data-aware suggestions work in the demo only | BOTH (B-8) | blocked: B-8 not live. The frontend-only option touches coverage: ask Thanishque. | DEMO_ONLY.md part A |
-| 4.9a | "Unmapped document type" as a row label: the client knows only 5 type ids | FRONTEND-ONLY | open | `adapters/evidenceAdapter.ts:129-150` |
+| 4.9a | "Unmapped document type" as a row label: the client knows only 5 type ids | FRONTEND-ONLY | done (branch `feat/haul-2`): the fallback names the 18 types the contract lists (`supporting-documents.md:298-315`) as well as the 5. The contract gives no id for the workbook and methodology statement types, so those two are not added. An id the client does not know still reads "Unmapped document type". | `adapters/evidenceAdapter.ts:129-154`. Test: `tests/copyCompliance.test.ts` |
 | 4.9b | 810 against 905 values (Findings counts in the browser) | BOTH (B-6) | blocked: B-6 not live | `BackendOutputScreen.tsx:99` |
 | 4.9c | 9 against 6 Fresno documents in search: label them apart | FRONTEND-ONLY | open | `utils/searchIndex.ts:42-66`, per audit 6 Dec, not re-checked |
 | 4.9d | Methodology side-by-side view clips its right column | FRONTEND-ONLY | open | per audit 6 Dec, not re-checked |
