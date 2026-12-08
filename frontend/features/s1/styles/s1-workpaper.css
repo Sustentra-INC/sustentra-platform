@@ -4838,7 +4838,8 @@ button.s1-sch-bar:focus-visible { outline: var(--focus-ring); outline-offset: va
 .s1-vw-box__headrow:has(> .s1-vw-box__head:hover) { background: var(--accent-softer); }
 /* The icon sits on the row's centre line without making the row taller. */
 .s1-mr-card__notes, .s1-mb-notes { display: flex; align-items: center; height: 0; margin-inline-start: auto; }
-.s1-cp-notes-col { width: calc(var(--icon-button-size) + var(--sp-3)); text-align: right; }
+.s1-cp-notes-col { width: calc(var(--icon-button-size) + var(--sp-3)); text-align: right; white-space: nowrap; }
+.s1-cp-notes-col .s1-signoff { margin-right: var(--sp-2); vertical-align: middle; }
 .s1-notebtn { flex: none; color: var(--ink-3); }
 .s1-notebtn.has-notes { width: auto; gap: var(--sp-1); padding-inline: var(--sp-1-5); color: var(--accent); }
 .s1-dd__panel.s1-notepop { width: min(var(--notepop-w), calc(100vw - var(--sp-4-5) * 2)); padding: var(--sp-3-5); gap: var(--sp-3); z-index: calc(var(--z-modal) + 1); }

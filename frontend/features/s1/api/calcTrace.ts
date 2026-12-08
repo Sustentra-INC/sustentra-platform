@@ -222,6 +222,9 @@ export interface TraceBlock {
   /** Absent: the company did not report this block ("not reported" row). */
   company?: TraceOperation;
   recomputed?: TraceOperation;
+  /** The box's notes thread (comment target `calc_box`), posted exactly as given; null when the box takes no notes. */
+  notes_key?: string | null;
+  notes_count?: number;
 }
 
 export interface TraceStep {

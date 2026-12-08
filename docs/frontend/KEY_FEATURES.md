@@ -92,6 +92,9 @@ Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the scr
 - Add a note — `frontend/features/s1/tests/notes.test.tsx` › "adds a note with Cmd+Enter; the count comes from the summary; Escape closes and gives focus back"
 - Edit and delete your own note — `frontend/features/s1/tests/notes.test.tsx` › "lets the author edit (edited, with earlier versions) and delete after confirming (a tombstone); others only read"
 
+- Review sign-off on the Verification page, every box (biogenic too) and every calculation line — `frontend/features/s1/tests/signOff.test.tsx` › "sits on the page, every box (biogenic too) and every calculation line, and signing doesn't fold the box"
+- Notes on each box of a calculation line's trace — `frontend/features/s1/tests/tracePanel.test.tsx` › "puts a note button on each box that has a notes key, on the key as given"
+
 ## Findings and conclusions (Output)
 
 - Download the workpaper — `frontend/features/s1/tests/workpaperDownload.test.tsx` › "fetches with the session, saves under the server's file name, revokes the URL and refreshes the list at once"

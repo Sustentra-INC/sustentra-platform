@@ -37,6 +37,7 @@ import { TraceSection } from "./calc-trace/TraceSection";
 import { InfoTip } from "./InfoTip";
 import { Dropdown } from "./Dropdown";
 import { NoteButton } from "./Notes";
+import { SignOffControl } from "./SignOff";
 import { RecordExamination } from "./VerificationWorkspace";
 
 /**
@@ -1134,6 +1135,7 @@ export function CalculationPanels({
                                 )}
                               </td>
                               <td className="s1-cp-notes-col">
+                                <SignOffControl target={{ type: "calc_line", key: line.key }} name={`${line.level2} · ${line.label}`} compact />
                                 <NoteButton target={{ type: "calc_line", key: line.key }} name={`${line.level2} · ${line.label}`} />
                               </td>
                             </tr>

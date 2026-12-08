@@ -17,6 +17,7 @@ import type {
 import { differenceText, operandText, prettyUnit } from "./format";
 import { ChoicePills } from "./ChoicePills";
 export { ChoicePills };
+import { NoteButton } from "../Notes";
 import { ProvenanceLabel } from "../ProvenanceLabel";
 import { InputActions } from "./InputActions";
 import { NotAppliedNote, NotAppliedProvider } from "./NotApplied";
@@ -313,7 +314,7 @@ function BlockView({ block, step, trace, onOpenDocument }: { block: TraceBlock; 
   ].filter((a): a is string => Boolean(a)))];
   return (
     <div className={`s1-cp-block${unused ? " is-unused" : ""}`}>
-      {step.blocks.length > 1 || block.tag || assumed.length || choice ? (
+      {step.blocks.length > 1 || block.tag || assumed.length || choice || block.notes_key ? (
         <div className="s1-cp-block__head">
           <h6>{block.label}</h6>
           {block.tag && TAG_TEXT[block.tag] ? <span className="s1-cp-tag">{TAG_TEXT[block.tag]}</span> : null}
@@ -328,6 +329,7 @@ function BlockView({ block, step, trace, onOpenDocument }: { block: TraceBlock; 
             </span>
           ) : null}
           {choice ? <ChoicePills choice={choice} compact onOpenDocument={onOpenDocument} /> : null}
+          {block.notes_key ? <NoteButton target={{ type: "calc_box", key: block.notes_key }} name={name} /> : null}
         </div>
       ) : null}
       {summed?.rows?.length ? (
