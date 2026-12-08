@@ -225,7 +225,7 @@ def explain(field: Mapping[str, Any], suggestion: Mapping[str, Any] | None) -> d
     reason = next((i["reason"] for i in items if i["reason"]), None)
     return {"field_id": str(field["field_id"]), "label": str(field.get("label") or field["field_id"]),
             "reason": reason, "reason_note": None if reason else NO_REASON,
-            "read_at": suggestion.get("suggested_at"), "model": suggestion.get("model"), "items": items}
+            "read_at": suggestion.get("suggested_at"), "items": items}
 
 
 def as_text(explanation: Mapping[str, Any]) -> str:

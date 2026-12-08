@@ -615,6 +615,9 @@ def _source_entries(recalculation: Mapping[str, Any], register: Mapping[str, Any
         steam = line.get("steam") if isinstance(line.get("steam"), Mapping) else None
         # steam billed by weight with no enthalpy yet counts nothing: its bills show their quantity, marked so
         steam_waiting = f"not counted: {steam['awaiting']} awaiting review" if steam and steam.get("awaiting") else None
+        # a line with no figure (accepted records net to 0 or less, or its factor source has no factor) counts nothing
+        no_figure = (f"not counted: {_NO_FIGURE_WHY[str(line.get('status'))]}"
+                     if line.get("results") is None and str(line.get("status")) in _NO_FIGURE_WHY else None)
         for row in (step1.get("rows") if isinstance(step1, Mapping) else None) or []:
             if not isinstance(row, Mapping):
                 continue
@@ -627,7 +630,7 @@ def _source_entries(recalculation: Mapping[str, Any], register: Mapping[str, Any
             file_name, record = _split_record(next(iter(labels)) if len(labels) == 1 else None)
             rows.append(([category, name or None, row.get("file_name") or file_name or _NO_FILE, record,
                           row.get("quantity"), row.get("unit"), row.get("share_in_period"),
-                          waiting or (steam_waiting if row.get("kind") == "mass" else None) or counted,
+                          no_figure or waiting or (steam_waiting if row.get("kind") == "mass" else None) or counted,
                           pages.get((str(row.get("document_id")), str(row.get("candidate_id"))))],
                          counts_toward, str(row["document_id"]) if row.get("document_id") else None))
     for entry in entries:
@@ -701,6 +704,30 @@ def _fuel_from_line_rows(recalculation: Mapping[str, Any]) -> list[list[Any]]:
                      f"{note.get('record')}: {note.get('line_fuel')}, from the line (placed by {who})"
                      + ("; Sustentra's AI read another fuel (" + str(note.get("own_value")) + ")"
                         if note.get("differs") else "")])
+    return rows
+
+
+_NO_FIGURE_WHY = {"negative_activity_total": "the accepted records add up to 0 or less",
+                  "no_factor_in_source": "the emission factor source chosen for Scope 2 has no factor for it"}
+
+
+def _ef_source_rows(recalculation: Mapping[str, Any]) -> list[list[Any]]:
+    """R-3/R-4: the emission factor source each scope was calculated on, from ``ef_sources_used`` (never a fixed
+    name). A scope with nothing calculated says "Not calculated", with the open item's reason when Scope 2 is blocked
+    because its source has no factors."""
+
+    used = (recalculation.get("ef_sources_used") or {}).get("scopes")
+    if not isinstance(used, Mapping):
+        return [["Emission factors", "Not available"]]
+    labels = {"scope1": "Scope 1", "scope2_location": "Scope 2 location-based", "scope2_market": "Scope 2 market-based"}
+    blocked = [i for i in recalculation.get("needs_input") or [] if isinstance(i, Mapping)
+               and i.get("kind") == "scope2_ef_source"]
+    rows: list[list[Any]] = []
+    for key, label in labels.items():
+        found = [f"{e.get('label')} ({e.get('edition')})" for e in used.get(key) or [] if isinstance(e, Mapping)]
+        rows.append([f"Emission factors, {label}", "; ".join(found) if found else "Not calculated"])
+    if blocked:
+        rows.append(["Scope 2 not calculated", " ".join(dict.fromkeys(str(i.get("message")) for i in blocked))])
     return rows
 
 
@@ -791,7 +818,8 @@ MONTHLY_UNDATED = "No dates on the bill"
 MONTHLY_TOTAL = "Line total (activity, before ownership share)"
 MONTHLY_OTHER_UNIT = "In another unit (not added): "
 _NOT_COUNTED = {"locked": "Not counted: category locked",
-                "negative_activity_total": "Not counted: accepted records add up to 0 or less"}
+                "negative_activity_total": "Not counted: accepted records add up to 0 or less",
+                "no_factor_in_source": "Not counted: the emission factor source chosen for Scope 2 has no factor for it"}
 _MONTH_STATUS = {"counted": "Counted", "counted_in_part": "Counted in part", "not_reviewed": "Not reviewed",
                  "no_document": "No document"}
 
@@ -934,7 +962,7 @@ def build_workbook_with_fingerprint(
         ["Boundary approach", settings.get("boundaryApproach")],
         ["Materiality tolerance (%)", recalculation.get("tolerance_pct")],
         ["GWP basis", recalculation.get("gwp_label") or recalculation.get("gwp_set")],
-        ["Emission factors", "EPA GHG Emission Factors Hub 2025"],
+        *_ef_source_rows(recalculation),
         ["Scope 1 recalculated (t CO2e)", total("scope1")],
         ["Scope 2 location-based recalculated (t CO2e)", total("scope2_location")],
         ["Scope 2 market-based recalculated (t CO2e)", total("scope2_market")],

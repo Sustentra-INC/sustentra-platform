@@ -418,8 +418,20 @@ def origin_record(action: str, *, ask_id: str, reply_id: str, file_id: str, user
                if old_accepted_values_set_aside is not None else {})}
 
 
+def person_placed(old: DocState, decision: Mapping[str, Any] | None) -> dict[str, Any]:
+    """B-11: the notes (``placedOn``: who, when) of the places a PERSON put the document in: a move recorded by the move
+    route, or a pick recorded by a request file save. A document the system placed gives ``{}``."""
+
+    notes = (decision or {}).get("placedOn")
+    if not isinstance(notes, Mapping) or not (decision or {}).get("placements"):
+        return {}
+    system = {s.target for s in old.default_slots}
+    return {t: dict(n) for t, n in notes.items()
+            if isinstance(n, Mapping) and any(s.target == t for s in old.slots) and (t not in system or n.get("picked"))}
+
+
 def placement_payload(existing: Mapping[str, Any], document_id: str, folder: Folder, origin: dict[str, Any],
-                      supersedes: str | None = None) -> dict[str, Any]:
+                      supersedes: str | None = None, placed_on: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """The new document's decision: filed in ``folder`` (``*`` is every place it is in, whatever its read says), with
     its origin and, for a replace, the ``supersedes`` that sets the old document aside."""
 
@@ -428,6 +440,11 @@ def placement_payload(existing: Mapping[str, Any], document_id: str, folder: Fol
                     ro.ORIGIN_KEY: origin})
     if folder.folder_id:
         payload["folderId"] = folder.folder_id
+    # B-11: who put the document on this line and when. A save is the person's pick; a replace inherits the old
+    # document's note only when a person had placed that one (else the new one is system-placed and sets no fuel)
+    payload.pop("placedOn", None)
+    if placed_on:
+        payload["placedOn"] = dict(placed_on)
     if supersedes:
         relationships = [r for r in payload.get("relationships") or [] if isinstance(r, dict)]
         payload["relationships"] = [*relationships, {"kind": "supersedes", "otherDocumentId": supersedes,

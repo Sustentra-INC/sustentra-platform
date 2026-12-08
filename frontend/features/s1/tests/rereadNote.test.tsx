@@ -62,6 +62,7 @@ describe("the schedule after a re-read", () => {
 
   it("flags a row whose sibling field was rejected as not counted, and nothing on an unreviewed row (those are hidden)", () => {
     expect(rowFlag(row({ decision: "awaiting_other_fields", rejected_fields: ["Fuel type"] }))).toBe("Not counted — Fuel type rejected");
+    expect(rowFlag(row({ decision: "awaiting_other_fields", waiting_on: ["Fuel type"] }))).toBe("Not counted yet — waiting on Fuel type");
     expect(rowFlag(row({}))).toBeNull();
   });
 

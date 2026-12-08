@@ -1,6 +1,7 @@
 "use client";
 
 import { ProvenanceLabel } from "./ProvenanceLabel";
+import { RecordQualityFlags } from "./QualityChecksPanel";
 import {
   ArrowDownRight,
   ArrowUpRight,
@@ -36,6 +37,7 @@ import { TraceSection } from "./calc-trace/TraceSection";
 import { InfoTip } from "./InfoTip";
 import { Dropdown } from "./Dropdown";
 import { NoteButton } from "./Notes";
+import { SignOffControl } from "./SignOff";
 import { RecordExamination } from "./VerificationWorkspace";
 
 /**
@@ -412,6 +414,7 @@ function Step1Block({
                       source={{ kind: "document", file: name, documentId: r.document_id, candidateId: r.candidate_id ?? undefined }}
                       onOpen={onOpenDocument ? () => onOpenDocument(r.document_id, r.candidate_id ?? undefined) : undefined}
                     />
+                    <RecordQualityFlags flags={r.quality} onOpenDocument={onOpenDocument} />
                   </td>
                   <td>
                     <ProvenanceLabel source="human" action={r.review === "edited" ? "edited" : "accepted"} />
@@ -1132,6 +1135,7 @@ export function CalculationPanels({
                                 )}
                               </td>
                               <td className="s1-cp-notes-col">
+                                <SignOffControl target={{ type: "calc_line", key: line.key }} name={`${line.level2} · ${line.label}`} compact />
                                 <NoteButton target={{ type: "calc_line", key: line.key }} name={`${line.level2} · ${line.label}`} />
                               </td>
                             </tr>

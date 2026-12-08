@@ -137,9 +137,9 @@ def test_a_stated_fuel_nobody_accepted_that_differs_from_the_line_is_kept_and_st
     assert result["fuel_type_notes"][0]["differs"] is True and result["fuel_type_notes"][0]["decided"] is False
 
 
-def test_a_pending_ai_suggestion_of_another_fuel_raises_the_flag() -> None:
+def test_a_pending_ai_suggestion_of_another_fuel_keeps_the_record_waiting_for_a_person() -> None:
     """Nobody accepted anything; Sustentra's AI suggested diesel; a reviewer moved the bill onto the Natural Gas line.
-    The line's fuel counts (11.24872 t CO2) and the contrary suggestion is not ignored: flag + its value in the note."""
+    As for a stated differing fuel, the record waits (0 t, before and after) and is flagged until a person decides."""
 
     store = _bill("diesel", decision=None)
     for item in store.results["A"][0]["items"]:
@@ -147,10 +147,57 @@ def test_a_pending_ai_suggestion_of_another_fuel_raises_the_flag() -> None:
             item["validation_flags"] = ["ai_suggested"]
     # an AI value is invisible to placement, so the bill starts unassigned and the reviewer moves it from there
     result = _run(store, _moved(cl.SUPPORTING_UNASSIGNED, GAS_KC), **NG_LINE)
-    assert result["awaiting_review"] == [] and _co2(result) == pytest.approx(11.24872, rel=1e-12)
+    assert result["awaiting_review"] == [{"document_id": "A", "record": "A.pdf", "canonical_type_id": "CT-S1-FUELQTY",
+                                          "fields": ["fuel_type"], "flags": ["fuel_type_differs_from_line"],
+                                          "category": "stationary_combustion"}]
+    assert _co2(result) == 0.0 and _co2e(result) == 0.0
     note = result["fuel_type_notes"][0]
-    assert note["source"] == "line" and note["differs"] is True and note["own_value"] == "diesel"
-    assert {"fuel_type_from_line", "fuel_type_differs_from_line"} <= set(_category(result)["lines"][0]["flags"])
+    assert note["source"] == "document" and note["differs"] is True and note["own_value"] == "diesel"
+
+
+def _from_a_reply(target: str, note: dict | None) -> dict:
+    """A document filed from a request reply's file: ``placements`` to ``target`` and its origin, with the save's note."""
+
+    return {"A": {"placements": [{"from": cl.ALL_PLACES, "to": target}], "origin": {"action": "saved"},
+                  **({"placedOn": {target: note}} if note else {})}}
+
+
+def test_a_request_file_a_person_saved_onto_a_line_takes_its_fuel() -> None:
+    """The save records who picked the line and when. 212 x 53.06 = 11.24872 t CO2 / 11.260274 t CO2e (before: 0).
+    Picking the very line the bill reads onto counts too: the person chose it."""
+
+    pick = {"by": "Ana Reyes", "at": "2026-12-02T10:00:00+00:00", "picked": True}
+    for target in (GAS_STL, GAS_KC):
+        result = _run(_bill("natural_gas", decision=None), _from_a_reply(target, pick))
+        assert result["awaiting_review"] == [] and _co2e(result) == pytest.approx(11.260274, rel=1e-12)
+        assert result["fuel_type_notes"][0]["placed_by"] == "Ana Reyes"
+
+
+def test_a_replacement_of_a_system_placed_bill_is_system_placed_and_still_waits() -> None:
+    result = _run(_bill("natural_gas", decision=None), _from_a_reply(GAS_STL, None))
+    assert _fields(result) == [["fuel_type"]] and _co2(result) == 0.0 and "fuel_type_notes" not in result
+
+
+def test_a_replacement_inherits_the_old_bills_note_only_when_a_person_placed_the_old_one() -> None:
+    from backend.app.services import request_file_service as rfs
+
+    def old_state(decisions: dict) -> Any:
+        loaded = _tree_service(_bill("natural_gas", decision=None)).load(_engagement(), _own, decisions)
+        return next(d for d in loaded.docs if d.document_id == "A")
+
+    person = _moved(GAS_KC, GAS_STL)
+    assert rfs.person_placed(old_state(person), person["A"]) == {GAS_STL: WHO}
+    # the system placed the old one (no move): nothing to inherit
+    assert rfs.person_placed(old_state({}), {}) == {}
+    # a stale note on a place the bill is no longer in is not inherited
+    stale = {"A": {**_moved(GAS_KC, GAS_STL)["A"], "placedOn": {GAS_KC: WHO}}}
+    assert rfs.person_placed(old_state(stale), stale["A"]) == {}
+    folder = rfs.Folder(GAS_STL, ("Natural Gas",), GAS_STL)
+    made = rfs.placement_payload({}, "NEW", folder, {"action": "replaced"}, supersedes="A",
+                                 placed_on=rfs.person_placed(old_state(person), person["A"]))
+    assert made["placedOn"] == {GAS_STL: WHO}
+    assert "placedOn" not in rfs.placement_payload({"placedOn": {GAS_KC: WHO}}, "NEW", folder, {"action": "replaced"},
+                                                   supersedes="A", placed_on={})
 
 
 def test_a_rejected_fuel_type_is_not_overwritten_by_the_line() -> None:

@@ -12,7 +12,8 @@ import type { Examination, Finding } from "../types/verification";
  * loads them (and the engagement's requests) when an engagement opens, then saves exactly the
  * items that changed. Requests are loaded here but never saved here: the server's request
  * actions are the only way they change. Nothing is saved for an engagement until its own items
- * have loaded, so one engagement's work can never be written into another.
+ * have loaded, so one engagement's work can never be written into another. What a person enters
+ * while the load is on its way is kept and saved once it lands.
  */
 export function useWorkpaperSync({
   enabled,
@@ -47,13 +48,22 @@ export function useWorkpaperSync({
   const inflight = useRef<Map<string, Promise<void>>>(new Map());
   const [readyFor, setReadyFor] = useState<string | null>(null);
   const onErrorRef = useRef(onError);
+  // The items as they are now, for the load to read when it lands.
+  const current = useRef({ findings, examinations, documents });
   useEffect(() => {
     onErrorRef.current = onError;
+    current.current = { findings, examinations, documents };
   });
 
   useEffect(() => {
     if (!enabled || !engagementId) return;
     let live = true;
+    // What the screen held when this engagement's load began (another engagement's items, or nothing).
+    // Anything that differs from it when the load lands was entered meanwhile, for this engagement.
+    const before = new Map<string, string>();
+    for (const [kind, id, payload] of entries(current.current.findings, current.current.examinations, current.current.documents)) {
+      before.set(`${kind}|${id}`, JSON.stringify(payload));
+    }
     loadWorkpaper(engagementId)
       .then((loaded) => {
         if (!live) return;
@@ -62,9 +72,20 @@ export function useWorkpaperSync({
           snapshot.set(`${kind}|${id}`, JSON.stringify(payload));
         }
         saved.current = snapshot;
+        // Edits made while the load was on its way are kept over what the load brought, and are saved
+        // by the change check below once this engagement is ready: a late load never drops them.
+        const now = current.current;
+        const entered = (kind: WorkpaperKind, id: string, payload: object) => before.get(`${kind}|${id}`) !== JSON.stringify(payload);
+        const findingsEntered = now.findings.filter((f) => entered("finding", f.id, f));
+        const examinationsEntered = Object.entries(now.examinations).filter(([id, e]) => entered("examination", id, { dataPointId: id, ...e }));
+        const documentsEntered = Object.values(now.documents).filter((d) => entered("document", d.documentId, d));
+        const enteredIds = new Set(findingsEntered.map((f) => f.id));
         replaceAsks(loaded.asks);
-        replaceVerification(loaded.examinations, loaded.findings);
-        replaceDocuments(loaded.documents);
+        replaceVerification(
+          { ...loaded.examinations, ...Object.fromEntries(examinationsEntered) },
+          [...loaded.findings.filter((f) => !enteredIds.has(f.id)), ...findingsEntered]
+        );
+        replaceDocuments({ ...loaded.documents, ...Object.fromEntries(documentsEntered.map((d) => [d.documentId, d])) });
         setReadyFor(engagementId);
       })
       .catch((error: unknown) => {

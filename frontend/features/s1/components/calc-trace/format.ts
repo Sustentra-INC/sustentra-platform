@@ -47,7 +47,8 @@ export function operandText(operand: Pick<TraceOperand, "value" | "unit" | "colu
   if (!isNumber(value)) return "—";
   // A fraction shown as a percentage: the consolidated share, and any column declared in "%" (a screening factor).
   if ((column?.key === "share" || column?.unit === "%") && !operand.unit) return `${formatNumber(value * 100, { sig: 6 })}%`;
-  const unit = prettyUnit(operand.unit);
+  // The column's own unit is printed as the server asks (display_unit); any other unit as it is.
+  const unit = column?.display_unit && operand.unit === column.unit ? column.display_unit : prettyUnit(operand.unit);
   return `${formatNumber(value, column?.display)}${unit ? ` ${unit}` : ""}`;
 }
 

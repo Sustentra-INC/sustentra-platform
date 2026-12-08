@@ -12,7 +12,8 @@ For a record a person placed on a single-fuel line (a stationary, biogenic or mo
   when, when the move recorded them), as long as the document does not state another fuel;
 * a fuel type a person accepted or edited, or that the document states, naming another fuel than the line's, is kept and
   flagged ``fuel_type_differs_from_line`` (a stated one nobody accepted still waits, a person's own counts as it always did);
-* a pending suggestion of Sustentra's AI naming another fuel raises the same flag; the line's fuel is used;
+* a pending suggestion of Sustentra's AI naming another fuel is treated like a stated one: the record keeps waiting for
+  a person to accept or reject the fuel, flagged ``fuel_type_differs_from_line``;
 * a fuel type a person rejected, or asked more evidence for, is not touched: the person's word stands.
 
 Anything else (no line, a line the reviewer named in their own words, a bill the system placed) is unchanged.
@@ -103,7 +104,9 @@ def fuel_type_of(record: ReviewedRecord, line: CalculationLine | None, ref: Emis
     suggested = None if item is None or not item.ai_pending else item.ai_value
     ai_differs = suggested is not None and str(suggested).strip() != "" and not _agrees(
         ref, kind, suggested, record, line_fuel, fuel_choices)
-    return FuelType(line_fuel, True, line.key, line_fuel, ai_differs, suggested if ai_differs else None,
+    if ai_differs:  # Sustentra's AI read another fuel: as for a differing stated fuel, a person decides it first
+        return FuelType(None, False, None, line_fuel, True, suggested)
+    return FuelType(line_fuel, True, line.key, line_fuel, False, None,
                     by if isinstance(by, str) else None, at if isinstance(at, str) else None)
 
 
