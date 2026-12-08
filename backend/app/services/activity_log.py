@@ -146,6 +146,7 @@ NOT_ENGAGEMENT_EVENTS = frozenset({
     "org_created", "org_updated", "org_suspended", "org_activated", "org_settings_updated",
     "user_invited", "user_invite_resent", "users_bulk_invited", "invite_accepted", "user_role_changed",
     "user_suspended", "user_reactivated", "user_deleted", "provider_admin_created",
+    "assistant_question",  # B-8: spend and audit only (target_type engagement_assistant), kept out of the Activity feed
     "ai_read_restarted", "ai_read_resumed_completed",  # RD-1: ids and counts of a long read, no engagement id
 })
 

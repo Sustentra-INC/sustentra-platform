@@ -162,6 +162,20 @@ No route is new, no migration, no number changes. Events already logged are unto
 - **`GET …/activity`**: runs of Setup saves by one person (each within 5 minutes of the one before, nothing else between) come back as one item with the new optional fields `count`, `first_at`, `event_ids` and the summary "{name} changed Setup ({n} saves): {keys}". A run is not split across pages. Suggested frontend text: show `summary` as is; `count` can drive a small "n saves" badge. The CSV export keeps one row per event.
 - The Setup sentence now names the other fields changed with settings ("changed Setup: assurance level, name").
 - **Frontend after (optional):** skip the PATCH when the payload equals the last saved answer.
+## B-8: Ask Sustentra answers questions about an engagement from its live data (6 Dec 2026)
+
+One route is new, one placeholder is removed, no migration. **No number changes**: the assistant only reads, through the same code the screens use (evidence tree, schedule, recalculation, requests, Methodology), and states only numbers those lookups returned.
+
+- **New:** `POST /api/v1/engagements/{engagement_id}/assistant/ask` with `{question, history?}`. Returns `{status, answer, citations[], draft_request, tools_used}`. `status` is `answered`, `no_data` or `unverified`. Every source in `answer` is written as `[ref]` and described in `citations[]` (document and page or cell, line key, request id, recalculation figure, Methodology field). Full shapes, refs and errors: [assistant.md](assistant.md).
+- **Read only.** It never saves, sends or changes anything. It may return a **draft request** (`title`, `body`, `type`, `category`, `recipients`, `client_contacts`): only real Setup client contacts, a real request type and a real category of the engagement. The person edits and sends it with the existing `POST …/requests`.
+- **Checked on the server, not trusted.** Each `[ref]` must be one a lookup of that question returned, an answer needs at least one, and every number in the answer or draft must appear in the lookups' results. A failing answer is sent back twice, then replaced by `status: "unverified"`. When the data does not answer, `status: "no_data"` and the answer says what is missing.
+- **Who:** `org_admin`, `org_member` (on the engagement), `provider_admin` (read). A client user and another organization get `404`. An archived engagement may be asked about.
+- **Spend:** uses the deployment's AI settings (`AI_PROVIDER`, `AI_MODEL`, key: no model is named here). Every model call is in the usage ledger (`ai_usage`, feature `ask_sustentra`) and counts toward `ai_monthly_cap_usd`, which is checked before every call. Over it: `409 {"detail": "<sentence>", "code": "ai_limit_reached"}` with no amount. AI off: `503 ai_off`; no key: `503 ai_not_configured`; provider failure: `502 ai_unavailable`.
+- **Audit:** one `assistant_question` event per question (target type `engagement_assistant`, so it is **not** in the engagement Activity feed): lengths, known lookup names, counts and token totals only, never the question, history or answer.
+- **Throttle and time:** one question in flight per person (`429 ask_busy`), at most 20 a minute (`429 ask_rate_limited`, `Retry-After`), 150 seconds overall (`504 ask_timeout`). Unusable (cut off or invalid) model replies are asked again inside the 7-call budget.
+- **Only refs and numbers are verified**, not wording: show answers as plain text. `no_data` answers are limited to saying the data does not answer. Web addresses are removed from draft bodies. Figures are matched even with a unit attached (`98765tCO2e`).
+- **Removed:** `POST /api/v1/assistant/chat` (a placeholder returning a fixed sentence). Nothing called it.
+- **For Debo:** build the panel on `…/assistant/ask`; turn each `[ref]` into a chip from `citations`; show a draft as a prefilled new-request form. The demo route `app/api/assistant/route.ts` stays fixture-only.
 
 ## C-1: documents Sustentra's AI read only in part block bulk accept, export and sign-off until a person resolves them (6 Dec 2026)
 
