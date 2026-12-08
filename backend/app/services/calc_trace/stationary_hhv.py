@@ -31,6 +31,9 @@ from backend.app.services.reviewed_evidence import to_number
 CHOICE_ID = "hhv_source"
 FIELD = "heat_content"
 BAND = (0.5, 2.0)  # a bill's heat content is taken within this factor of the source's typical one (Btu is not MMBtu)
+# E4: the bills' heat contents become the line's DEFAULT only within this tighter factor of the source's typical one; a
+# reviewer can still choose a bill value that is outside it (but inside BAND).
+AUTO_BAND = (0.85, 1.20)
 
 
 @dataclass(frozen=True)
@@ -70,6 +73,41 @@ class Offer:
         has the source's typical one to use in its place."""
 
         return bool(self.bills) and (not self.gaps or self.default is not None)
+
+    def out_of_auto_band(self) -> list[BillHHV]:
+        """The accepted bill heat contents too far from the source's typical one to be the default (E4)."""
+
+        if self.default is None:
+            return []
+        return [b for b in self.bills if not self.default * AUTO_BAND[0] <= b.value <= self.default * AUTO_BAND[1]]
+
+    @property
+    def auto_usable(self) -> bool:
+        """The bills' heat contents are the line's default: every counted record has an accepted, in-band one, all
+        within ``AUTO_BAND`` of the source's typical one (E4)."""
+
+        return self.complete and not self.out_of_auto_band()
+
+    def why_not_auto(self) -> str | None:
+        """Why the bills' heat contents are not the line's default, in words (none accepted, partial, out of band, or
+        both), or None when they are."""
+
+        if self.auto_usable or self.records == 0:
+            return None
+        parts = []
+        if not self.bills and not self.refused:
+            parts.append("No bill on this line has an accepted heat content.")
+        elif self.gaps:
+            parts.append(f"{len(self.gaps)} of {self.records} bills have no usable accepted heat content"
+                         + (" (see below)." if self.refused else "."))
+        far = self.out_of_auto_band()
+        if far and self.default is not None:
+            shown = ", ".join(f"{b.file_name or b.document_id}: {b.value:g}" for b in far)
+            parts.append(f"{len(far)} accepted heat content(s) ({shown} {self.unit}) are outside "
+                         f"{AUTO_BAND[0]:g} to {AUTO_BAND[1]:g} times the source's typical {self.default:g}.")
+        if not parts:
+            return None
+        return " ".join(parts) + " The source's typical heat content is the default; choose the bills' to use them."
 
     @property
     def has_bills(self) -> bool:

@@ -498,3 +498,38 @@ def test_e4_worked_example_on_the_therm_factor_of_a_real_bill_shape() -> None:
     on_typical = _eq2(store, hhv_source("default"))
     assert on_typical["results"]["total_co2e_t"] == pytest.approx(5.4495477, rel=1e-12)
     assert on_bill["results"]["total_co2e_t"] == pytest.approx(5.50797365, rel=1e-12)
+
+
+# --- E4 review: the automatic default needs bill heat contents within 0.85 to 1.20 x the typical one ----------------
+def _assumption(line: dict[str, Any]) -> str:
+    return str(line["trace"]["inputs"]["hhv"].get("assumption") or "")
+
+
+def test_a_bill_heat_content_far_from_the_typical_one_is_not_the_default() -> None:
+    typical = 1026 * 53.06 / 1e3
+    for far in (0.00126, 0.00085):  # 1.228 x and 0.828 x of 0.001026: inside the 0.5 to 2 guard, outside the default band
+        line = _eq2(store_of(("B1", 10_000, (far, "MMBtu/scf"))))
+        assert mass(line, "CO2") == pytest.approx(typical, rel=1e-12)
+        assert (choice(line, "hhv_source")["chosen"], choice(line, "hhv_source")["chosen_by"]) == ("default", "default")
+        assert "outside 0.85 to 1.2 times" in _assumption(line) and "B1.pdf" in _assumption(line)
+    # the reviewer can still choose the bill's value
+    picked = _eq2(store_of(("B1", 10_000, (0.00126, "MMBtu/scf"))), hhv_source("bill"))
+    assert mass(picked, "CO2") == pytest.approx(1260 * 53.06 / 1e3, rel=1e-12)  # 66.8556
+
+
+def test_a_bill_heat_content_at_the_edge_of_the_band_is_the_default() -> None:
+    line = _eq2(store_of(("B1", 10_000, (0.00123, "MMBtu/scf"))))  # 1.1988 x typical
+    assert mass(line, "CO2") == pytest.approx(1230 * 53.06 / 1e3, rel=1e-12)  # 65.2638
+    assert choice(line, "hhv_source")["chosen"] == "bill"
+
+
+def test_the_trace_says_why_the_bills_were_not_the_default() -> None:
+    none = line_of(run(store_of(ONE, accepted=False), line_decisions=[pick(g, "eq_2") for g in ALL_EQ2]), GAS_KC)
+    assert "bills have no" not in _assumption(none)  # no accepted heat content at all: the line offers no choice to explain
+    partial = _eq2(store_of(("B1", 10_000, (0.00103, "MMBtu/scf")), ("B2", 30_000, None)))
+    assert "1 of 2 bills have no usable accepted heat content" in _assumption(partial)
+    mixed = _eq2(store_of(("B1", 10_000, (0.00126, "MMBtu/scf")), ("B2", 30_000, None)))
+    text = _assumption(mixed)
+    assert "1 of 2 bills have no usable" in text and "outside 0.85 to 1.2 times" in text
+    default = _eq2(store_of(ONE))
+    assert "outside" not in _assumption(default) and "bills have no" not in _assumption(default)
