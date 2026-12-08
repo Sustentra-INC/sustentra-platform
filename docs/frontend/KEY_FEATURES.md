@@ -112,6 +112,7 @@ Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the scr
 
 - Events newest first, paged to the end — `frontend/features/s1/tests/activityDrawer.test.tsx` › "answers 50 events newest first, and pages with next_cursor to the end without repeating one"
 - Filter by person — `frontend/features/s1/tests/activityDrawer.test.tsx` › "filters by person, and answers the contract's codes"
+- Sign-offs tab — `frontend/features/s1/tests/activityDrawer.test.tsx` › "shows the Sign-offs tab, and it asks for the sign-off events"
 - Export as CSV — `frontend/features/s1/tests/activityDrawer.test.tsx` › "exports the same events and filters as CSV, with formula cells made safe"
 
 ## Engagement setup
@@ -134,7 +135,6 @@ Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the scr
 
 These are listed so they are not forgotten. Each gets a test when it is brought back.
 
-- Activity log Sign-offs tab (section 2, row 4) — no test yet
 - Raise follow-up next to Reopen, if Claire wants both (section 2, row 6) — no test yet
 - Type the reporting period (section 2, row 7) — no test yet
 - Engagement team Login column (section 2, row 8) — no test yet
