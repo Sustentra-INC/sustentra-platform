@@ -61,14 +61,14 @@ def test_no_suggestion_has_no_explanation() -> None:
 
 
 def test_an_option_says_which_wording_matched() -> None:
-    documents = [doc([(1, "Energy attribute certificates: we buy RECs and sign a PPA for our power.")])]
+    documents = [doc([(1, "Records: we use utility invoices and fuel card statements for our power.")])]
     field, suggestion = stored(answer(selections=[
-        {"field_id": "scope2:instruments", "option": "PPA or VPPA", "wording": "", **cite("L1", "we buy RECs and sign a PPA for our power", "D1"),
-         "reason": "The report says it signs a PPA."}]), documents)
+        {"field_id": "calculation:source_records", "option": "Fuel cards", "wording": "", **cite("L1", "utility invoices and fuel card statements", "D1"),
+         "reason": "The report uses fuel card statements."}]), documents)
     shown = ex.explain(field, suggestion)
     assert shown is not None
-    assert "The wording matched: 'ppa' → PPA or VPPA." in shown["items"][0]["checks"]
-    assert shown["items"][0]["reason"] == "The report says it signs a PPA." and shown["items"][0]["label"] == "PPA or VPPA"
+    assert "The wording matched: 'fuel card' \u2192 Fuel cards." in shown["items"][0]["checks"]
+    assert shown["items"][0]["reason"] == "The report uses fuel card statements." and shown["items"][0]["label"] == "Fuel cards"
 
 
 def test_an_implied_start_date_says_so_and_how() -> None:

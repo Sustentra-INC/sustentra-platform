@@ -25,7 +25,7 @@ def field(field_id: str) -> dict:
 
 def test_catalog_has_every_field_with_a_valid_unique_key() -> None:
     ids = [f["field_id"] for f in m.CATALOG]
-    assert len(ids) == len(set(ids)) == 36  # 34 + scopes:covered + boundary:entities
+    assert len(ids) == len(set(ids)) == 39  # 34 + scopes:covered + boundary:entities + the three base year fields
     assert all(ITEM_KEY.match(i) for i in ids)
     for expected in ("reporting_period", "consolidation_approach", "category:scope1:fugitive",
                      "category:location:cooling", "category:market:steam", "category:biogenic:indirect",
@@ -351,27 +351,26 @@ def pick(option: str, wording: str = "") -> dict[str, str]:
     return {"option": option, "wording": wording}
 
 
-def test_the_two_multiselect_fields_have_their_options_and_are_optional() -> None:
+def test_the_instrument_types_are_free_text_that_follows_its_box_and_source_records_are_optional() -> None:
     instruments = field("scope2:instruments")
-    assert instruments["kind"] == "multiselect" and instruments["required"] is False and instruments["group"] == "scope2"
-    assert instruments["allowed"] == ["RECs or other energy attribute certificates", "PPA or VPPA",
-                                      "Green tariff or utility program", "Supplier-specific rate", "Residual mix", "None"]
-    assert instruments["shown_if_yes"] == [f"category:market:{k}" for k in ("electricity", "heating", "steam", "cooling")]
+    assert instruments["kind"] == "text" and instruments["required"] is False and instruments["group"] == "scope2"
+    assert "allowed" not in instruments and "shown_if_yes" not in instruments
+    assert instruments["box"] == "scope2_market" and instruments["shown_with_box"] == "scope2_market"
     records = field("calculation:source_records")
     assert records["free"] is True and records["required"] is False and "None" not in records["allowed"]
+    assert records["allowed"][-1] == "Other"  # sheet row 23: "Other (Text)"
 
 
 def test_options_are_checked_against_the_list_and_keep_the_companys_wording() -> None:
-    f = field("scope2:instruments")
-    good = [pick("ppa or vppa", "  our PPA with W\u00e4rmewerke K\u00e4serei "), pick("Residual mix")]
-    assert m.validate_value(f, good) == [pick("PPA or VPPA", "our PPA with W\u00e4rmewerke K\u00e4serei"), pick("Residual mix")]
-    assert m.validate_value(f, [pick("None")]) == [pick("None")]
-    for bad in ([], [pick("Carbon offsets")], [pick("PPA or VPPA"), pick(" ppa  OR vppa ")], [pick("None"), pick("PPA or VPPA")],
-                [pick("PPA or VPPA", "x" * 201)], [pick("")], [{"option": "PPA or VPPA"}], ["PPA or VPPA"], "PPA or VPPA", None,
-                [pick("PPA or VPPA", "a\x00b")]):
+    f = field("calculation:source_records")
+    good = [pick("utility INVOICES", "  our W\u00e4rme-Rechnungen K\u00e4serei "), pick("Other", "Lieferscheine")]
+    assert m.validate_value(f, good) == [pick("Utility invoices", "our W\u00e4rme-Rechnungen K\u00e4serei"),
+                                         pick("Other", "Lieferscheine")]
+    for bad in ([], [pick("Meter readings"), pick(" meter  READINGS ")], [pick("Meter readings", "x" * 201)], [pick("")],
+                [{"option": "Meter readings"}], ["Meter readings"], "Meter readings", None, [pick("Meter readings", "a\x00b")]):
         with pytest.raises(m.MethodologyInvalid) as error:
             m.validate_value(f, bad)
-        assert error.value.args[0].startswith("'Scope 2 instrument types (market-based)': ")
+        assert error.value.args[0].startswith("'Source records': ")
 
 
 def test_source_records_take_free_additions_up_to_a_limit() -> None:
@@ -393,36 +392,22 @@ def rec(field_id: str, value: object, status: str = "accepted") -> dict:
             "decision": {"status": status, "value": value, "by": {}, "at": "x"}}
 
 
-def test_market_based_scope2_is_reported_when_a_market_category_is_yes() -> None:
-    market = m.MARKET_CATEGORY_IDS
-    sugg = {"field_id": market[1], "decision": None, "history": [], "suggestion": {"value": "Yes"}}
-    assert not m.market_based_reported({})
-    assert m.market_based_reported({market[0]: rec(market[0], "Yes")})
-    assert m.market_based_reported({market[2]: rec(market[2], "Yes", "edited")})
-    assert m.market_based_reported({market[1]: sugg})  # undecided, Claude said Yes
-    assert not m.market_based_reported({market[0]: rec(market[0], "No")})
-    assert not m.market_based_reported({market[0]: rec(market[0], "Not detected")})
-    assert not m.market_based_reported({market[0]: rec(market[0], None, "rejected")})
-    assert not m.market_based_reported({market[1]: {**sugg, "decision": rec(market[1], "No")["decision"]}})  # decided No beats a Yes suggestion
-    assert not m.market_based_reported({market[1]: {**sugg, "decision": rec(market[1], None, "rejected")["decision"]}})
-
-
-def test_the_instrument_row_shows_on_a_market_yes_and_a_value_or_add_an_item_overrides_it() -> None:
+def test_the_instrument_row_shows_with_its_box_and_a_value_or_add_an_item_overrides_it() -> None:
     f = field("scope2:instruments")
     blank = m.new_record(f["field_id"])
     meta = m.new_meta()
-    market = m.MARKET_CATEGORY_IDS
-    assert not m.is_shown(f, blank, meta, {})
-    assert m.is_shown(f, blank, meta, {market[0]: rec(market[0], "Yes")})
-    assert m.is_shown(f, rec(f["field_id"], [pick("None")]), meta, {})  # it has a value
-    assert m.is_shown(f, blank, {**meta, "revealed": [f["field_id"]]}, {})  # the reviewer added it
-    assert not m.is_shown(field("calculation:source_records"), blank, meta, {market[0]: rec(market[0], "Yes")})
+    scopes = lambda *options: {m.SCOPES_ID: rec(m.SCOPES_ID, [pick(o) for o in options])}  # noqa: E731
+    assert m.is_shown(f, blank, meta, {})  # Scopes covered holds nothing: every scope box shows (ruling Q6)
+    assert m.is_shown(f, blank, meta, scopes("Scope 1", "Scope 2 market-based"))
+    assert not m.is_shown(f, blank, meta, scopes("Scope 1", "Scope 2 location-based"))  # its box is hidden
+    assert m.is_shown(f, rec(f["field_id"], "PPA"), meta, scopes("Scope 1"))  # it has a value
+    assert m.is_shown(f, blank, {**meta, "revealed": [f["field_id"]]}, scopes("Scope 1"))  # the reviewer added it
+    assert not m.is_shown(field("calculation:source_records"), blank, meta, {})  # nothing else follows a box
 
 
 def test_an_empty_selection_is_refused_and_none_is_not_a_free_option() -> None:
-    instruments = field("scope2:instruments")
-    with pytest.raises(m.MethodologyInvalid, match="or None if there are none"):
-        m.validate_value(instruments, [])
+    with pytest.raises(m.MethodologyInvalid, match="choose at least one option"):
+        m.validate_value(field(m.SCOPES_ID), [])
     records = field("calculation:source_records")
     with pytest.raises(m.MethodologyInvalid, match="reject this row"):
         m.validate_value(records, [])
@@ -433,19 +418,6 @@ def test_an_empty_selection_is_refused_and_none_is_not_a_free_option() -> None:
     assert m.validate_value(records, [pick(" METER   readings ")]) == [pick("Meter readings")]
     with pytest.raises(m.MethodologyInvalid, match="chosen twice"):
         m.validate_value(records, [pick("Meter readings"), pick("meter READINGS")])
-
-
-def test_a_conditional_row_shown_only_by_claudes_suggestion_says_so() -> None:
-    f = field("scope2:instruments")
-    meta = m.new_meta()
-    market = m.MARKET_CATEGORY_IDS
-    claude_only = {**m.new_record(f["field_id"]), "suggestion": {"value": [pick("PPA or VPPA")]}}
-    note = m.shown_note(f, claude_only, meta, {})
-    assert note == "Shown because Sustentra's AI found it, although no market-based category is Yes."
-    assert m.shown_note(f, claude_only, meta, {market[0]: rec(market[0], "Yes")}) is None  # the condition holds
-    assert m.shown_note(f, {**claude_only, "decision": rec(f["field_id"], [pick("None")])["decision"]}, meta, {}) is None
-    assert m.shown_note(f, claude_only, {**meta, "revealed": [f["field_id"]]}, {}) is None  # the reviewer added it
-    assert m.shown_note(field("calculation:source_records"), claude_only, meta, {}) is None
 
 
 def test_equity_and_financial_control_percentages_are_optional_per_entity() -> None:
@@ -517,20 +489,72 @@ def test_a_gwp_set_can_have_no_stated_horizon_and_a_use_note() -> None:
     assert [p["key"] for p in f["parts"]] == ["set", "horizon", "applies_to"] and f["parts"][2]["kind"] == "text"
 
 
-def test_not_stated_stands_alone_on_the_scopes_field_and_is_never_a_free_option() -> None:
+def test_scopes_covered_takes_the_three_options_and_refuses_scope_3_and_not_stated_on_a_new_save() -> None:
     scopes = field(m.SCOPES_ID)
-    assert m.validate_value(scopes, [pick("scope 2"), pick("Scope 1")]) == [pick("Scope 2"), pick("Scope 1")]
-    assert m.validate_value(scopes, [pick("not  STATED")]) == [pick("Not stated")]
-    with pytest.raises(m.MethodologyInvalid, match="or Not stated if the document does not say"):
-        m.validate_value(scopes, [])
-    with pytest.raises(m.MethodologyInvalid, match="'Not stated' can't be chosen together"):
-        m.validate_value(scopes, [pick("Not stated"), pick("Scope 3")])
+    assert scopes["allowed"] == ["Scope 1", "Scope 2 location-based", "Scope 2 market-based"]
+    assert m.validate_value(scopes, [pick("scope 2 MARKET-based"), pick("Scope 1")]) == [
+        pick("Scope 2 market-based"), pick("Scope 1")]
+    for old in ("Scope 3", "Not stated"):
+        with pytest.raises(m.MethodologyInvalid, match=f"'{old}' can't be chosen. Sustentra calculates Scope 1 and Scope 2"):
+            m.validate_value(scopes, [pick("Scope 1"), pick(old)])
     with pytest.raises(m.MethodologyInvalid, match="choose options from the list"):
         m.validate_value(scopes, [pick("Scope 4")])
     records = field("calculation:source_records")  # a field with free additions refuses it as an option of the reviewer's own
     with pytest.raises(m.MethodologyInvalid, match="'Not stated' can't be added"):
         m.validate_value(records, [pick("not stated")])
-    assert m.validate_value(field("scope2:instruments"), [pick("None")]) == [pick("None")]  # None still stands alone there
+
+
+def test_a_stored_scope_2_is_read_as_both_scope_2_options_and_never_rewritten() -> None:
+    stored = [pick("Scope 1", "our Scope 1"), pick("Scope 2", "purchased power")]
+    both = [pick("Scope 1", "our Scope 1"), pick("Scope 2 location-based", "purchased power"),
+            pick("Scope 2 market-based", "purchased power")]
+    assert m.upgrade_scopes(stored) == both and stored[1]["option"] == "Scope 2"
+    assert m.upgrade_scopes([pick("Scope 2"), pick("Scope 2 market-based")]) == [
+        pick("Scope 2 location-based"), pick("Scope 2 market-based")]  # an option already there is not repeated
+    assert m.upgrade_scopes([pick("Scope 3"), pick("Not stated")]) == [pick("Scope 3"), pick("Not stated")]
+    assert m.upgrade_scopes("not a list") == "not a list"
+    assert m.validate_value(field(m.SCOPES_ID), stored) == both  # Accept of an old suggestion works
+    record = {"field_id": m.SCOPES_ID, "suggestion": {"value": stored, "quote": "q"},
+              "decision": {"status": "accepted", "value": stored, "by": {}, "at": "x"},
+              "history": [{"action": "accept", "to": stored}], "value_history": [{"status": "edited", "value": stored}]}
+    shown = m.public(record)
+    assert shown["suggestion"]["value"] == both and shown["decision"]["value"] == both
+    assert shown["value_history"][0]["value"] == both and shown["history"][0]["to"] == both
+    assert record["decision"]["value"] == stored  # the stored record is untouched
+
+
+def test_revert_restores_a_stored_scope_3_that_a_new_save_refuses() -> None:
+    f = field(m.SCOPES_ID)
+    old = {"field_id": m.SCOPES_ID, "suggestion": None, "history": [],
+           "decision": {"status": "accepted", "value": [pick("Scope 1"), pick("Scope 3")], "by": {}, "at": "x"}}
+    edited = m.edit(old, f, [pick("Scope 1")], ACTOR, NOW)
+    back = m.revert(edited, f, ACTOR, NOW)
+    assert back["decision"]["value"] == [pick("Scope 1"), pick("Scope 3")] and m.status_of(back) == "accepted"
+    not_stated = {**old, "decision": {**old["decision"], "value": [pick("Not stated")]}}
+    assert m.revert(m.edit(not_stated, f, [pick("Scope 1")], ACTOR, NOW), f, ACTOR, NOW)["decision"]["value"] == [pick("Not stated")]
+    with pytest.raises(m.MethodologyInvalid, match="Scope 3' can't be chosen"):
+        m.accept({**m.new_record(m.SCOPES_ID), "suggestion": {"value": [pick("Scope 3")]}}, f, ACTOR, NOW)
+
+
+def test_a_stored_instrument_list_reads_as_text_and_a_revert_to_it_works() -> None:
+    f = field("scope2:instruments")
+    stored = [pick("RECs or other energy attribute certificates", "unbundled EACs"), pick("PPA or VPPA"), pick("Residual mix", "")]
+    text = "RECs or other energy attribute certificates (unbundled EACs); PPA or VPPA; Residual mix"
+    assert m.upgrade_instruments(stored) == text and m.upgrade_instruments([]) == "" and m.upgrade_instruments("x") == "x"
+    assert m.upgrade_instruments(["PPA"]) == ["PPA"] and m.upgrade_instruments([{"wording": "x"}]) == [{"wording": "x"}]  # not options: refused later as text
+    assert m.validate_value(f, stored) == text  # Accept of an old list suggestion works
+    assert m.validate_value(f, "  Our PPA with Windkraft  ") == "Our PPA with Windkraft"
+    assert m.validate_value(f, "") == ""
+    for bad in (7, None, "x" * 2001, "a\x00b"):
+        with pytest.raises(m.MethodologyInvalid, match="^'Scope 2 instrument types"):
+            m.validate_value(f, bad)
+    old = {"field_id": f["field_id"], "suggestion": None, "history": [],
+           "decision": {"status": "accepted", "value": stored, "by": {}, "at": "x"}}
+    edited = m.edit(old, f, "Green tariff", ACTOR, NOW)
+    back = m.revert(edited, f, ACTOR, NOW)
+    assert back["decision"]["value"] == text and m.status_of(back) == "accepted"
+    shown = m.public(old)
+    assert shown["decision"]["value"] == text and old["decision"]["value"] == stored
 
 
 # --- Revert goes back to the PREVIOUS value (Claire C-M3) ---------------------------------------

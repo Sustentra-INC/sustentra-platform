@@ -627,7 +627,7 @@ def test_the_fingerprint_covers_every_document_and_matches_when_nothing_changed(
     assert mp.read_fingerprint(list(reversed(seven)), storage=Storage(), provider="anthropic", model="m") == first
     changed = [*seven[:6], {**seven[6], "sha256": "hash-new"}]  # the seventh document (past the old cap of five)
     assert mp.read_fingerprint(changed, storage=Storage(), provider="anthropic", model="m") != first
-    assert mp.PREFILL_PROMPT_VERSION == "3"
+    assert int(mp.PREFILL_PROMPT_VERSION) >= 3  # bumped again by the Methodology boxes change (4)
 
 
 # --- 6. the ledger ---------------------------------------------------------------------------------------------

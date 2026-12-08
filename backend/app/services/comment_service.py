@@ -264,6 +264,19 @@ async def box_note_counts(db: AsyncSession, engagement_id: Any, line_key: str) -
     return {r["target_key"]: NoteCount(int(r["n"]), r["latest"]) for r in rows.mappings()}
 
 
+async def section_note_counts(db: AsyncSession, engagement_id: Any) -> dict[str, int]:
+    """Live (not deleted) notes per Methodology section key (``methodology_section``): ``{target_key: count}``, each
+    count also carrying ``latest`` as in ``box_note_counts``. Counts only, never a note's text."""
+
+    rows = await db.execute(
+        text("SELECT target_key, count(*) AS n, max(created_at) AS latest FROM engagement_comments "
+             "WHERE engagement_id = :eid AND target_type = 'methodology_section' AND deleted_at IS NULL "
+             "GROUP BY target_key"),
+        {"eid": engagement_id},
+    )
+    return {r["target_key"]: NoteCount(int(r["n"]), r["latest"]) for r in rows.mappings()}
+
+
 def with_note_counts(trace: dict[str, Any], line_key: str, counts: Mapping[str, int]) -> dict[str, Any]:
     """``notes_key`` (the ``target_key`` to post) and ``notes_count`` on every block of ``trace`` (in place; the
     caller's own copy). A number only, never a note's text. ``unplaced_notes``: the live notes of this line whose box

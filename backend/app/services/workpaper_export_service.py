@@ -437,6 +437,11 @@ def _method_answer(field: Mapping[str, Any], value: Any) -> str:
     """A methodology answer in words. Raises when the value is not the shape its field takes (the row is skipped)."""
 
     kind = field["kind"]
+    value = methodology_review.upgrade_value(str(field["field_id"]), value)  # saved before the options or shape changed
+    if kind == "year":
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise TypeError(kind)
+        return str(value)
     if kind in ("text", "enum"):
         if not isinstance(value, str):
             raise TypeError(kind)
@@ -990,7 +995,7 @@ def _notes_rows(comments: Sequence[Mapping[str, Any]], recalculation: Mapping[st
         if kind in ("methodology_field", "methodology_section"):
             try:
                 found = (methodology_review.catalog_field(key) or methodology_review.row_field(key)
-                         if kind == "methodology_field" else dict(methodology_review.GROUPS).get(key.split(":")[0]))
+                         if kind == "methodology_field" else methodology_review.BOX_LABELS.get(key) or dict(methodology_review.GROUPS).get(key.split(":")[0]))
             except Exception:  # a key that names nothing known is shown in plain letters
                 found = None
             label = found.get("label") if isinstance(found, Mapping) else found

@@ -64,19 +64,18 @@ def test_a_sentence_with_one_set_gives_no_made_up_default() -> None:
 
 # --- 2. scopes covered from what is reported ---------------------------------------------------------------
 
-def test_a_reported_scope_1_and_scope_2_category_offers_both_scopes_beside_scope_3() -> None:
+def test_a_reported_scope_1_and_scope_2_category_offers_each_scope_it_belongs_to() -> None:
     lines = [(2, "Stationary Combustion: restaurant equipment, boilers, furnaces and generators."),
              (2, "Purchased electricity is reported under the location-based and market-based methods."),
              (2, "Scope 3 emissions of franchise restaurants are reported separately.")]
     kept, dropped = check(answer(
         choices=[category("category:scope1:stationary", "Yes", "Stationary Combustion: restaurant equipment, boilers", "L1"),
-                 category("category:location:electricity", "Yes", "Purchased electricity is reported under the location-based", "L2")],
-        selections=[selection("scopes:covered", "Scope 3", "Scope 3 emissions of franchise restaurants are reported", "L3")]), [doc(lines)])
+                 category("category:location:electricity", "Yes", "Purchased electricity is reported under the location-based", "L2")]), [doc(lines)])
     assert not dropped
     scopes = next(k for k in kept if k.field_id == "scopes:covered")
-    assert [v["option"] for v in scopes.suggestion["value"]] == ["Scope 3", "Scope 1", "Scope 2"]
+    assert [v["option"] for v in scopes.suggestion["value"]] == ["Scope 1", "Scope 2 location-based"]  # not market-based: no market category
     by_option = {e["label"]: e for e in scopes.suggestion["evidence"]}
-    assert "Stationary Combustion" in by_option["Scope 1"]["quote"] and "location-based" in by_option["Scope 2"]["quote"]  # the category's own words
+    assert "Stationary Combustion" in by_option["Scope 1"]["quote"] and "location-based" in by_option["Scope 2 location-based"]["quote"]  # the category's own words
 
 
 def test_a_scope_the_reply_already_gives_is_not_given_twice_and_a_no_category_offers_nothing() -> None:
@@ -201,12 +200,13 @@ def test_a_gas_quote_that_starts_in_the_middle_of_a_word_is_found_over_lines_and
     assert kept == [] and dict(dropped) == {"quote_not_on_document": 1}  # a word in the middle must still be exact
 
 
-def test_a_scope_2_category_of_either_method_offers_scope_2() -> None:
+def test_a_scope_2_category_offers_the_scope_2_method_it_is_of() -> None:
     lines = [(2, "Purchased electricity: 120 MWh, location-based."), (2, "Purchased electricity: 80 MWh, market-based.")]
-    for field_id, line in (("category:location:electricity", "L1"), ("category:market:electricity", "L2")):
+    for field_id, line, option in (("category:location:electricity", "L1", "Scope 2 location-based"),
+                                   ("category:market:electricity", "L2", "Scope 2 market-based")):
         kept, dropped = check(answer(choices=[category(field_id, "Yes", "Purchased electricity: ", line)]), [doc(lines)])
         scopes = next(k for k in kept if k.field_id == "scopes:covered")
-        assert [v["option"] for v in scopes.suggestion["value"]] == ["Scope 2"], field_id
+        assert [v["option"] for v in scopes.suggestion["value"]] == [option], field_id
 
 
 def test_a_negated_embedded_is_no_exception_cue() -> None:

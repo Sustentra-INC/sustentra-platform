@@ -1115,7 +1115,7 @@ def test_methodology_prefill_never_reads_a_hidden_sheet_and_its_saved_reads_are_
     (doc,) = mp.read_documents([{"document_id": "DOC-1", "file_name": "f.xlsx", "org_id": "o", "storage_uri": "o/1"}],
                                storage=Storage(), parser=Parser())
     assert "9999" not in " ".join(line.text for line in doc.lines) and any("Diesel" in x.text for x in doc.lines)
-    assert mp.PREFILL_PROMPT_VERSION == "3"  # a prefill saved before hidden sheets were skipped is read again
+    assert int(mp.PREFILL_PROMPT_VERSION) >= 3  # a prefill saved before hidden sheets were skipped is read again
 
 
 # --- a short quote is proved on the cited row itself (review of DB-6.1) --------------------------------------------------

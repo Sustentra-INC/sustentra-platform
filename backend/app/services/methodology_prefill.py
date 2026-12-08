@@ -38,7 +38,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from backend.app.adapters.llm.base import LlmClient, StructuredReply
 from backend.app.services.ai_reason import clean_reason
@@ -62,7 +62,7 @@ logger = logging.getLogger(__name__)
 FEATURE = "methodology_prefill"
 # Bump when any prompt, schema or checking rule of the read changes: a stored read made under another
 # version is not reused (see ``read_fingerprint``).
-PREFILL_PROMPT_VERSION = "3"  # 2: whole documents, read in parts (MVP-237); 3: hidden sheets are not read
+PREFILL_PROMPT_VERSION = "4"  # 2: whole documents, read in parts (MVP-237); 3: hidden sheets are not read; 4: scopes split into Scope 2 location-based and market-based, instrument types as text, base year, recalculation policy and restatement
 PART_CHARS = 150_000  # characters of document text in one part (about 50,000 tokens)
 MAX_OUTPUT_TOKENS = 8_000  # the parts together (each is asked for PART_MAX_OUTPUT_TOKENS)
 PART_MAX_OUTPUT_TOKENS = 4_000  # one part
@@ -170,6 +170,11 @@ class FactorSuggestion(_Cited):
     edition: str  # "" when the document gives none
 
 
+class YearSuggestion(_Cited):
+    field_id: Literal["base_year:year"]
+    value: int  # the base year, four digits; it must be printed in the quote
+
+
 class PrefillOutput(_Strict):
     choices: list[ChoiceSuggestion]
     gases: list[GasSuggestion]
@@ -180,6 +185,7 @@ class PrefillOutput(_Strict):
     gwp: list[GwpSuggestion]
     entities: list[EntitySuggestion]
     factors: list[FactorSuggestion]
+    years: list[YearSuggestion] = Field(default_factory=list)
 
 
 # --- the three calls -----------------------------------------------------------------------------
@@ -207,7 +213,7 @@ class _BoundaryText(_Cited):
 
 class _ScopeSelection(_Cited):
     field_id: Literal["scopes:covered"]
-    option: Literal["Scope 1", "Scope 2", "Scope 3"]
+    option: Literal["Scope 1", "Scope 2 location-based", "Scope 2 market-based"]
     wording: str
 
 
@@ -227,7 +233,7 @@ class _MethodText(_Cited):
 
 
 class _MethodSelection(_Cited):
-    field_id: Literal["scope2:instruments", "calculation:source_records"]
+    field_id: Literal["calculation:source_records"]
     option: str
     wording: str
 
@@ -258,11 +264,22 @@ class FactorsPart(_Strict):
 
 
 class MethodPart(_Strict):
-    """Call (d): how emissions are calculated and estimated, acquisitions, leased space, tools, records."""
+    """Call (d): how emissions are calculated and estimated, acquisitions, leased space, tools, records, instrument types,
+    and the base year with its recalculation policy."""
 
     texts: list[_MethodText]
     selections: list[_MethodSelection]
     estimations: list[EstimationSuggestion]
+    years: list[YearSuggestion]
+
+    @model_validator(mode="before")
+    @classmethod
+    def _years_may_be_missing(cls, data: Any) -> Any:
+        # The provider schema requires ``years``; a reply recorded before it existed (or a caller that builds a part by
+        # hand) still validates and simply has no base year.
+        if isinstance(data, dict) and "years" not in data:
+            return {**data, "years": []}
+        return data
 
 
 PART_OUTPUTS: dict[str, type[_Strict]] = {
@@ -527,16 +544,6 @@ def match_text(text: str) -> str:
 # What a quote must name for an option to be tied to it: whole words or whole phrases, never a piece of
 # another word ("records" is not "REC", "release" is not a lease agreement).
 _OPTION_TERMS = {
-    "RECs or other energy attribute certificates": (
-        "rec", "recs", "eac", "eacs", "renewable energy certificate", "renewable energy certificates",
-        "renewable energy credit", "renewable energy credits",
-        "energy attribute certificate", "energy attribute certificates", "guarantee of origin", "guarantees of origin"),
-    "PPA or VPPA": ("ppa", "ppas", "vppa", "vppas", "power purchase agreement", "power purchase agreements"),
-    "Green tariff or utility program": ("green tariff", "green tariffs", "green power program", "utility program",
-                                        "green pricing"),
-    "Supplier-specific rate": ("supplier-specific", "supplier specific", "supplier emission factor"),
-    "Residual mix": ("residual mix", "residual mixes", "residual factor", "residual factors", "residual emission factor",
-                     "residual emission factors"),
     "Utility invoices": ("utility invoice", "utility invoices", "utility bill", "utility bills",
                          "utility and third-party invoices", "utility and third party invoices"),
     # "Utility bills/metered" names both records; "sub-metering" alone names neither.
@@ -652,7 +659,11 @@ _FUTURE = frozenset({"will", "shall", "plan", "plans", "planned", "intend", "int
 _BEFORE_SCOPE = _NEGATIONS | _FUTURE | {"excluded", "excluding", "exclude", "excludes", "omit", "omitted", "outside", "except"}
 _AFTER_SCOPE = _NEGATIONS | _FUTURE | {"excluded", "excludes", "excluding", "omitted", "outside", "except"}
 _AFTER_PHRASES = ("out of scope", "not in scope", "to be disclosed", "to be reported", "yet to", "not applicable")
-_SCOPE_ID = {"Scope 1": 1, "Scope 2": 2, "Scope 3": 3}
+_SCOPE_ID = {"Scope 1": 1, "Scope 2": 2, "Scope 2 location-based": 2, "Scope 2 market-based": 2, "Scope 3": 3}
+# The words that name which Scope 2 method a quote is about. A quote that names only the other method does not support
+# the option; one that names neither (a plain "Scope 2") or both supports both, as a stored "Scope 2" reads as both.
+_LOCATION_WORDS = re.compile(r"\blocation[- ]based\b|\blocation\b")
+_MARKET_WORDS = re.compile(r"\bmarket[- ]based\b|\bmarket\b")
 _SENTENCES = re.compile(r"(?<=[.!?;])\s+")
 _LIST_GAP = re.compile(r"^\s*(?:,|&|\+|/|and|or|,\s*and|,\s*or)?\s*$")
 _AFTER_END = re.compile(r",|:|\bscopes?\s*(?:[123]|one|two|three)\b")  # what a list says about itself ends at a comma or the next scope named
@@ -708,6 +719,12 @@ def names_scope(quote: str, option: str) -> str:
     to five words before the list in its clause, or within eight words after it, up to the next comma or the next scope named."""
 
     wanted = _SCOPE_ID.get(option)
+    if option in rules.SCOPE_2_BOTH:
+        text = match_text(quote)
+        names_location, names_market = bool(_LOCATION_WORDS.search(text)), bool(_MARKET_WORDS.search(text))
+        if (names_market and not names_location and option == rules.SCOPE_2_BOTH[0]) or (
+                names_location and not names_market and option == rules.SCOPE_2_BOTH[1]):
+            return "no"
     negated = False
     for sentence in _SENTENCES.split(_unmark_scopes(match_text(quote))):  # a footnote mark stuck to "Scope 2" is not a digit
         for start, end, numbers in _scope_groups(sentence):
@@ -1157,6 +1174,20 @@ _ITEMS = {
   changes (with its threshold), and an acquisition or sale named as a subsequent event.
   boundary:leased_space: how leased space or leased assets are treated in the boundary (leased
   vehicles, leased offices, landlord-paid utilities).
+  scope2:instruments: the contractual instruments the company uses for market-based Scope 2 (energy
+  attribute certificates or RECs, PPAs or VPPAs, green tariffs, supplier-specific rates, residual mix),
+  in the company's own words, copied from the quote. Leave it out if the documents name none.
+  base_year:policy: the company's policy for recalculating the base year (the triggers, such as
+  structural changes or methodology changes, and any threshold), in the company's own words.
+  base_year:restatement: a restatement the company discloses, with its reason (a prior-year figure
+  restated, a base year recalculated, and why), in the company's own words. Leave it out if none is
+  disclosed.
+""",
+    "base_year": """\
+- years, field_id base_year:year: the base year the company measures its emissions against, as four
+  digits. It must be printed in the quote, next to words that make it the base year ("base year 2019",
+  "our baseline year is 2019", "compared to a 2019 base"). Never the reporting year unless the document
+  says it is also the base year. Leave it out if the documents name none.
 """,
     "est": """\
 - estimations: how the company estimates missing or incomplete data, asked separately from the
@@ -1167,12 +1198,10 @@ _ITEMS = {
   source type must be printed in the quote. Leave it out if the documents do not say.
 """,
     "sel": """\
-- selections: for the multi-select fields (field_id scope2:instruments, the contractual instruments the
-  company uses for market-based Scope 2; calculation:source_records, the records its figures come
-  from), one item per option the documents state, with the option exactly as listed (instruments:
-  "RECs or other energy attribute certificates", "PPA or VPPA", "Green tariff or utility program",
-  "Supplier-specific rate", "Residual mix"; source records: "Utility invoices", "Meter readings",
-  "Fuel cards", "Fuel receipts or logs", "Landlord reports", "Lease agreements"). Each item cites its
+- selections: for the multi-select field calculation:source_records (the records the company's figures
+  come from), one item per option the documents state, with the option exactly as listed ("Utility
+  invoices", "Meter readings", "Fuel cards", "Fuel receipts or logs", "Landlord reports",
+  "Lease agreements"; never "Other"). Each item cites its
   own line, and the quote must name the option. "wording" is the company's own words for it, copied
   from the quote, or "". Do not choose an option the documents do not mention, or say the company does
   not use. Company wording maps to the options: "EACs" or "unbundled EACs" are the RECs option;
@@ -1185,15 +1214,16 @@ _ITEMS = {
 """,
     "scopes": """\
 - scopes covered (selections with field_id scopes:covered): one item per scope the inventory covers,
-  with the option exactly "Scope 1", "Scope 2" or "Scope 3", each citing its own line. Look for the
+  with the option exactly "Scope 1", "Scope 2 location-based" or "Scope 2 market-based", each citing its
+  own line. Scope 2 is two options: choose the method the document names for its Scope 2 figures; when it
+  names Scope 2 without saying which method, give both, each citing the same line. Scope 3 is not asked for. Look for the
   row labels of the main emissions table or one sentence or list that names the scopes ("Scope 1",
   "Scope 2", "Scope 3", "direct", "indirect"; ISO 14064-1 reports use "Category 1" to "Category 6"),
   often under Operational Boundary, Reporting Boundary, Introduction or Overview. The quote must
   name the scope, as "Scope 1" or in a list ("Scopes 1 and 2"). Choose a scope only when the
   document says it is reported or covered. Scope 1 and Scope 2 are covered when the report gives their
-  totals, rows or categories, even if no sentence says so: cite the line that reports them. A Scope 3 that is reported (a figure, a category, or
-  Scope 3 named beside the location-based Scope 2 figures) is covered, even in a passing sentence. A scope the document calls excluded, outside the
-  boundary, or only relevant is not covered: leave it out. Never choose "Not stated": if the
+  totals, rows or categories, even if no sentence says so: cite the line that reports them. A scope the
+  document calls excluded, outside the boundary, or only relevant is not covered: leave it out. If the
   documents name no scope, leave the field out. "wording" is the company's own label, or "".
 """,
     "gases": """\
@@ -1278,7 +1308,7 @@ _PART_ITEMS = {
     "boundary": ("choice_boundary", "ent_text", "scopes", "periods", "entities"),
     "categories": ("choice_categories", "gases", "texts_exclusion"),
     "factors": ("gwp", "factors"),
-    "method": ("texts_method", "sel", "est"),
+    "method": ("texts_method", "sel", "est", "base_year"),
 }
 
 
@@ -2054,7 +2084,7 @@ def verify(output: PrefillOutput, documents: Sequence[PrefillDocument], *, model
                 category_hits.append(derived)
     # A Scope 1 or Scope 2 category that is reported and quoted shows that scope is covered: the scope is offered with
     # the category's own quote (a reviewer sees the same words).
-    scope_of = {"scope1": "Scope 1", "location": "Scope 2", "market": "Scope 2"}
+    scope_of = {"scope1": "Scope 1", "location": "Scope 2 location-based", "market": "Scope 2 market-based"}
     scope_evidence: dict[str, tuple[ChoiceSuggestion, PrefillDocument, DocumentLine]] = {}
     for hit in category_hits:
         scope = scope_of.get(hit.field_id.split(":")[1])
@@ -2123,6 +2153,10 @@ def verify(output: PrefillOutput, documents: Sequence[PrefillDocument], *, model
         value = checked(gas.field_id, gas.value, gas)
         if value is not None:
             keep(gas, value, gas.field_id, None, terms=_GAS_TERMS[gas.field_id])
+    for base_year in output.years:  # the base year: a whole number the quote itself prints
+        value = checked(rules.BASE_YEAR_ID, base_year.value, base_year)
+        if value is not None:
+            keep(base_year, value, rules.BASE_YEAR_ID, None, words=(str(value),))
     for text in output.texts:
         if not norm(text.value):
             drop("empty_value", text.field_id, text)

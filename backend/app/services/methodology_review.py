@@ -29,6 +29,11 @@ was saved but cannot be restored (it no longer validates, or was too large to ke
 revert with a 409 sentence; it never quietly falls back. The history event of a revert says what was actually
 restored: ``restored`` is previous, detected or empty.
 
+Boxes: the screen is drawn as boxes (``BOXES``, in Claire's sheet order). Every catalog definition carries its ``box``;
+``page_boxes`` lists each box with its fields, its row groups and whether it is shown (the three scope boxes follow
+Scopes covered). A box is a view of the fields: nothing is stored on it, and the groups (``GROUPS``) stay as they were
+so a note or a request filed under a group keeps its place.
+
 Rows (entities, emission-factor sources) are added by the reviewer under a server-made id
 and removed only if the reviewer added them; a removed row is marked, never deleted, so the
 record stays complete. Refusals are plain sentences, because the frontend shows them as is.
@@ -40,8 +45,8 @@ import copy
 import json
 import re
 import uuid
-from collections.abc import Mapping, Sequence
-from datetime import date, datetime, timedelta
+from collections.abc import Mapping
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -96,16 +101,26 @@ MAX_EVIDENCE = 20  # per-entry quotes on one suggestion
 MAX_OPTION = 60
 MAX_WORDING = 200  # the company's own wording beside a selected option
 MAX_FREE_OPTIONS = 10  # free additions beside the listed options
+# The instrument types Scope 2 market-based was a list of; it is free text now (``scope2:instruments``), and a value saved
+# as a list is read as text (``upgrade_instruments``).
 INSTRUMENT_OPTIONS = ("RECs or other energy attribute certificates", "PPA or VPPA",
                       "Green tariff or utility program", "Supplier-specific rate", "Residual mix", "None")
+# "Other" (sheet row 23: "Other (Text)"): the company's own words go in the option's wording; free additions stay too.
 SOURCE_RECORD_OPTIONS = ("Utility invoices", "Meter readings", "Fuel cards", "Fuel receipts or logs",
-                         "Landlord reports", "Lease agreements")
-SCOPE_OPTIONS = ("Scope 1", "Scope 2", "Scope 3", "Not stated")
+                         "Landlord reports", "Lease agreements", "Other")
+# Scopes covered (sheet row 10, ruling Q5): exactly these three. Sustentra calculates Scope 1 and Scope 2 only.
+SCOPE_OPTIONS = ("Scope 1", "Scope 2 location-based", "Scope 2 market-based")
+# What an older save may hold: "Scope 2" is read as both Scope 2 options; "Scope 3" and "Not stated" are kept as stored
+# and shown, and only a Revert may bring one back.
+LEGACY_SCOPE_OPTIONS = ("Scope 2", "Scope 3", "Not stated")
+SCOPE_2_BOTH = ("Scope 2 location-based", "Scope 2 market-based")
 # Options that stand alone: the explicit answer for "the document names none", chosen by the reviewer (there is
 # nothing to quote for it), never together with another option and never one of the reviewer's own additions.
 STANDALONE_OPTIONS = ("None", "Not stated")
 SCOPES_ID = "scopes:covered"
-MARKET_CATEGORY_IDS = tuple(f"category:market:{key}" for key in ("electricity", "heating", "steam", "cooling"))
+INSTRUMENTS_ID = "scope2:instruments"
+BASE_YEAR_ID = "base_year:year"
+MIN_BASE_YEAR = 1990  # ruling Q7; the latest is the engagement's reporting-period end year
 MAX_EVIDENCE_QUOTE = 1000  # as long as the quote Claude is checked against
 # The quotes of one list suggestion. Sized so the record always fits MAX_PAYLOAD_BYTES with a decision of the
 # same field: when the quotes do not fit, the suggestion carries fewer entries, never an entry without its quote.
@@ -133,6 +148,7 @@ GROUPS = (
     ("factors", "Emission factors source"),
     ("gwp", "GWP factors source"),
     ("calculation", "Calculation methodology"),
+    ("base_year", "Base year and recalculation"),
 )
 
 # Row groups, where a reviewer can add rows: (field id prefix, kind, page group, label).
@@ -152,6 +168,47 @@ MethodologyInvalid = review_field.ReviewInvalid  # the input does not fit the fi
 
 
 _GROUP_LABELS = dict(GROUPS)
+
+# The boxes of the page, in the order of Claire's sheet (column A) and the rulings' list (Q1). A box is a view: it holds
+# fixed fields (``BOX_FIELDS``, in the sheet's row order) and row groups, and says whether it is shown. Scopes covered
+# sits inside the Organizational boundary box. Where a box is also a group it keeps the group's id, so a note filed
+# under the group stays on the box; ``scope2_location``, ``scope2_market`` and ``base_year`` are new ids (the old
+# combined ``scope2`` group has no box: its notes are listed as no longer shown, ``Q2``).
+BOXES = (
+    ("boundary", "Organizational boundary"),
+    ("gases", "Gases covered"),
+    ("scope1", "Scope 1 emission categories"),
+    ("scope2_location", "Scope 2 location-based"),
+    ("scope2_market", "Scope 2 market-based"),
+    ("biogenic", "Biogenic emissions"),
+    ("exclusions", "Exclusions"),
+    ("factors", "Emission factors source"),
+    ("gwp", "GWP source"),
+    ("calculation", "Calculation methodology"),
+    ("base_year", "Base year and recalculation"),
+)
+BOX_LABELS = dict(BOXES)
+_PURCHASED = ("electricity", "heating", "steam", "cooling")
+BOX_FIELDS: dict[str, tuple[str, ...]] = {
+    # sheet rows 3, 4, (5: the facility list, a later change; today's entity sentence stands in its place), 6, 7, 8, 10
+    "boundary": ("reporting_period", "consolidation_approach", "boundary:entities", "exclusion:boundary",
+                 "boundary:acquisitions", "boundary:leased_space", "scopes:covered"),
+    "gases": tuple(f"gas:{key}" for key, _ in GASES),  # row 9
+    "scope1": tuple(f"category:scope1:{k}" for k in ("stationary", "mobile", "process", "fugitive")),  # row 11
+    "scope2_location": tuple(f"category:location:{k}" for k in _PURCHASED),  # row 12
+    "scope2_market": (*(f"category:market:{k}" for k in _PURCHASED), "scope2:instruments"),  # rows 13, 14
+    "biogenic": ("category:biogenic:direct", "category:biogenic:indirect"),  # row 15
+    "exclusions": ("exclusion:inventory", "exclusion:materiality"),  # rows 17, 24
+    "factors": (),  # row 18: rows only
+    "gwp": ("gwp",),  # row 19
+    "calculation": ("calculation:approach", "calculation:process", "calculation:estimation",
+                    "calculation:source_records"),  # rows 20 to 23
+    "base_year": ("base_year:year", "base_year:policy", "base_year:restatement"),  # rows 25 to 27
+}
+_BOX_OF = {field_id: box for box, ids in BOX_FIELDS.items() for field_id in ids}
+# The scope boxes that follow Scopes covered (rows 11 to 13, column F), and the option each needs.
+SCOPE_BOX_OPTION = {"scope1": "Scope 1", "scope2_location": "Scope 2 location-based",
+                    "scope2_market": "Scope 2 market-based"}
 
 # The editors of a row kind, so a blank row can be drawn: key in the value, label, part kind.
 _PARTS: dict[str, list[dict[str, Any]]] = {
@@ -200,7 +257,8 @@ def _field(field_id: str, group: str, label: str, kind: str, allowed: Any = None
     and anything the spec does not list."""
 
     field: dict[str, Any] = {"field_id": field_id, "group": group, "group_label": _GROUP_LABELS[group],
-                             "label": label, "kind": kind, "user_added": False, "required": required}
+                             "label": label, "kind": kind, "user_added": False, "required": required,
+                             "box": _BOX_OF.get(field_id, group)}  # a row sits in the box of its group
     if allowed is not None:
         field["allowed"] = allowed
     if kind in _PARTS:
@@ -213,7 +271,7 @@ def _static_fields() -> list[dict[str, Any]]:
         _field("reporting_period", "boundary", "Reporting period", "date_range"),
         _field("consolidation_approach", "boundary", "Consolidation approach", "enum",
                list(CONSOLIDATION_APPROACHES)),
-        # Spec row 17: Scope 1 / Scope 2 / Scope 3 the inventory covers; "Not stated" is the reviewer's answer.
+        # Sheet row 10: Scope 1, Scope 2 location-based and Scope 2 market-based (ruling Q5).
         _field(SCOPES_ID, "boundary", "Scopes covered", "multiselect", list(SCOPE_OPTIONS)),
         # "Only if the company has a value" (spec rows 5 and 6): hidden until there is a value or "Add an item".
         _field("boundary:acquisitions", "boundary", "Acquisitions and divestitures", "text", required=False),
@@ -224,15 +282,18 @@ def _static_fields() -> list[dict[str, Any]]:
     entities = _field(BOUNDARY_SENTENCE_ID, "boundary", "Entities and facilities in the boundary", "text")
     entities["value_note"] = "Boundary sentence only"
     fields.append(entities)
-    # Spec row 11: only if the company reports a market-based Scope 2 number, which this page reads
-    # as at least one market-based category that is Yes (see ``market_based_reported``).
-    instruments = _field("scope2:instruments", "scope2", "Scope 2 instrument types (market-based)", "multiselect",
-                         list(INSTRUMENT_OPTIONS), required=False)
-    instruments["shown_if_yes"] = list(MARKET_CATEGORY_IDS)
+    # Sheet row 14: free text, only if the company reports a market-based Scope 2 number: the row shows with its
+    # box (Scope 2 market-based), once it has a value, or once the reviewer adds it.
+    instruments = _field(INSTRUMENTS_ID, "scope2", "Scope 2 instrument types (market-based)", "text", required=False)
+    instruments["shown_with_box"] = "scope2_market"
     fields.append(instruments)
-    # One row per gas. All seven are always on the page (Claire, 20 Nov: never hide a gas); a gas the
-    # documents do not mention reads "Not mentioned" on the page.
-    fields += [_field(f"gas:{key}", "gases", f"Gas: {name}", "enum", list(GAS_STATUSES)) for key, name in GASES]
+    # Sheet row 9 is one row, "Only if the company has a value": hidden when the documents are silent. When it is on
+    # the page every gas is a line of it (one line per gas, "Not mentioned" among the statuses; Claire, 20 Nov: never hide
+    # a gas), so a gas row follows the others: it shows once any gas has a value or the reviewer adds one.
+    for key, name in GASES:
+        gas = _field(f"gas:{key}", "gases", f"Gas: {name}", "enum", list(GAS_STATUSES), required=False)
+        gas["shown_with_any"] = list(GAS_IDS)
+        fields.append(gas)
     scope1 = {"stationary": "Stationary Combustion", "mobile": "Mobile Combustion",
               "process": "Process Emissions", "fugitive": "Fugitive Emissions"}
     for key, name in scope1.items():
@@ -259,11 +320,18 @@ def _static_fields() -> list[dict[str, Any]]:
         _field("calculation:estimation", "calculation", "Estimation method for missing data", "entry_list",
                required=False),
     ]
-    # Spec row 20: the listed records, and any the company names beyond them.
+    # Sheet row 23: the listed records (and "Other"), and any the company names beyond them.
     records = _field("calculation:source_records", "calculation", "Source records", "multiselect",
                      list(SOURCE_RECORD_OPTIONS), required=False)
     records["free"] = True
     fields.append(records)
+    # Sheet rows 25 to 27 (a new box): the year must appear (an integer, ruling Q7), the policy must appear, the
+    # restatement only if the company has a value.
+    fields += [
+        _field(BASE_YEAR_ID, "base_year", "Base year", "year"),
+        _field("base_year:policy", "base_year", "Recalculation policy", "text"),
+        _field("base_year:restatement", "base_year", "Restatement disclosed, with reason", "text", required=False),
+    ]
     return fields
 
 
@@ -317,6 +385,51 @@ def upgrade_entity_value(value: Any) -> Any:
     if value["operational_control"] in YES_NO and "control_quoted" not in value:
         out["control_quoted"] = value["operational_control"]
     return out
+
+
+def upgrade_scopes(value: Any) -> Any:
+    """A Scopes covered value saved before Scope 2 was split: its "Scope 2" is read as both Scope 2 options (the
+    company's wording kept on each; an option already there is not repeated). "Scope 3" and "Not stated" stay as
+    stored. Anything else is returned unchanged. Applied when a value is read and when it is validated; never written
+    back."""
+
+    if not isinstance(value, list) or not any(isinstance(e, dict) and e.get("option") == "Scope 2" for e in value):
+        return value
+    have = {e.get("option") for e in value if isinstance(e, dict)}
+    out: list[Any] = []
+    for entry in value:
+        if isinstance(entry, dict) and entry.get("option") == "Scope 2":
+            out += [{**entry, "option": option} for option in SCOPE_2_BOTH if option not in have]
+        else:
+            out.append(entry)
+    return out
+
+
+def upgrade_instruments(value: Any) -> Any:
+    """A Scope 2 instrument types value saved as a list of options is read as the text a person would write:
+    "RECs or other energy attribute certificates (their wording); PPA or VPPA" (an option with no wording of its own is
+    just the option). Text is returned unchanged. Applied when a value is read and when it is validated; never written
+    back."""
+
+    if not isinstance(value, list) or not all(isinstance(e, dict) and isinstance(e.get("option"), str) for e in value):
+        return value  # not a list of options as this field once stored them: left as it is, so it is refused as text
+    parts = []
+    for entry in value:
+        wording = entry.get("wording")
+        parts.append(f"{entry['option']} ({wording})" if isinstance(wording, str) and wording.strip() else entry["option"])
+    return "; ".join(parts)
+
+
+def upgrade_value(field_id: str, value: Any) -> Any:
+    """``value`` as it is shown now, for a field whose shape or options changed. Other fields: unchanged."""
+
+    if field_id == SCOPES_ID:
+        return upgrade_scopes(value)
+    if field_id == INSTRUMENTS_ID:
+        return upgrade_instruments(value)
+    if str(field_id).startswith("entity:"):
+        return upgrade_entity_value(value)
+    return value
 
 
 def blank_value(field_id: str) -> Any:
@@ -504,10 +617,56 @@ def _multiselect(field: Mapping[str, Any], value: Any) -> list[dict[str, str]]:
     return out
 
 
-def validate_value(field: Mapping[str, Any], value: Any) -> Any:
-    """The value cleaned for its field, or MethodologyInvalid with a sentence."""
+def period_end_year(engagement: Mapping[str, Any] | None) -> int:
+    """The latest base year: the year the engagement's reporting period ends, else the current year."""
+
+    end = (engagement or {}).get("reporting_period_end")
+    parsed = end if isinstance(end, date) else parse_iso_date(str(end)[:10]) if end else None
+    return parsed.year if parsed is not None else datetime.now(UTC).year
+
+
+def _year(field: Mapping[str, Any], value: Any, max_year: int) -> int:
+    """A year as a whole number, 1990 to ``max_year`` (the reporting period's end year). A four-digit string is read as
+    its number; anything else (blank, a decimal, a date, text) is refused."""
+
+    if isinstance(value, str) and re.fullmatch(r"[0-9]{4}", value.strip()):
+        value = int(value.strip())
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise _fail(field, "enter a year as four digits, for example 2019.")
+    if value < MIN_BASE_YEAR:
+        raise _fail(field, f"the year can't be before {MIN_BASE_YEAR}.")
+    if value > max_year:
+        raise _fail(field, f"the year can't be after {max_year}, the year the reporting period ends.")
+    return value
+
+
+def _scopes(field: Mapping[str, Any], value: Any, restoring: bool) -> list[dict[str, str]]:
+    """Scopes covered: the three options. A stored "Scope 2" is read as both Scope 2 options; "Scope 3" and
+    "Not stated" are refused on a new save (they are not options any more) but kept when a Revert restores them."""
+
+    value = upgrade_scopes(value)
+    if not restoring and isinstance(value, list):
+        old = next((e.get("option") for e in value if isinstance(e, dict) and e.get("option") in LEGACY_SCOPE_OPTIONS), None)
+        if old is not None:
+            raise _fail(field, f"'{old}' can't be chosen. Sustentra calculates Scope 1 and Scope 2, so choose from "
+                               + ", ".join(SCOPE_OPTIONS) + ".")
+    allowed = [*SCOPE_OPTIONS, *(o for o in LEGACY_SCOPE_OPTIONS if o != "Scope 2")] if restoring else list(SCOPE_OPTIONS)
+    return _multiselect({**field, "allowed": allowed}, value)
+
+
+def validate_value(field: Mapping[str, Any], value: Any, *, restoring: bool = False,
+                   max_year: int | None = None) -> Any:
+    """The value cleaned for its field, or MethodologyInvalid with a sentence. ``restoring``: a Revert putting back an
+    earlier decision, which may hold what a new save no longer may (a stored Scope 3). ``max_year``: the latest base
+    year (``period_end_year``), the current year when not given."""
 
     kind = field["kind"]
+    if field["field_id"] == SCOPES_ID:
+        return _scopes(field, value, restoring)
+    if kind == "year":
+        return _year(field, value, max_year if max_year is not None else datetime.now(UTC).year)
+    if field["field_id"] == INSTRUMENTS_ID:
+        value = upgrade_instruments(value)  # saved as a list before it was text: Accept and Revert of an old value work
     if kind == "multiselect":
         return _multiselect(field, value)
     if kind == "entry_list":
@@ -592,19 +751,20 @@ def new_row(field_id: str, actor: Actor, now: datetime) -> dict[str, Any]:
 status_of = review_field.status_of
 
 
-def _validator(field: Mapping[str, Any]) -> Any:
-    return lambda value: validate_value(field, value)
+def _validator(field: Mapping[str, Any], max_year: int | None = None, restoring: bool = False) -> Any:
+    return lambda value: validate_value(field, value, restoring=restoring, max_year=max_year)
 
 
-def accept(record: Mapping[str, Any], field: Mapping[str, Any], actor: Actor, now: datetime) -> dict[str, Any]:
+def accept(record: Mapping[str, Any], field: Mapping[str, Any], actor: Actor, now: datetime,
+           max_year: int | None = None) -> dict[str, Any]:
     """Take the suggestion's value, or the value already set on the field."""
 
-    return review_field.accept(record, field["label"], _validator(field), actor, now)
+    return review_field.accept(record, field["label"], _validator(field, max_year), actor, now)
 
 
 def edit(record: Mapping[str, Any], field: Mapping[str, Any], value: Any, actor: Actor,
-         now: datetime) -> dict[str, Any]:
-    return review_field.edit(record, _validator(field), value, actor, now)
+         now: datetime, max_year: int | None = None) -> dict[str, Any]:
+    return review_field.edit(record, _validator(field, max_year), value, actor, now)
 
 
 def reject(record: Mapping[str, Any], field: Mapping[str, Any], reason: Any, actor: Actor,
@@ -612,13 +772,15 @@ def reject(record: Mapping[str, Any], field: Mapping[str, Any], reason: Any, act
     return review_field.reject(record, field["label"], reason, actor, now)
 
 
-def revert(record: Mapping[str, Any], field: Mapping[str, Any], actor: Actor, now: datetime) -> dict[str, Any]:
+def revert(record: Mapping[str, Any], field: Mapping[str, Any], actor: Actor, now: datetime,
+           max_year: int | None = None) -> dict[str, Any]:
     """Go back to the PREVIOUS value (see the module docstring). When the previous decision was saved but cannot be
     restored (it no longer validates, is not a decision, or was too large to keep) the revert is refused with 409:
-    it never quietly falls back to the detected value or to empty."""
+    it never quietly falls back to the detected value or to empty. An earlier value that a new save no longer allows
+    (a stored Scope 3, a list of instrument types, which reads as text) is restored all the same."""
 
-    return review_field.revert(record, field["label"], _validator(field), lambda: blank_value(field["field_id"]),
-                               actor, now)
+    return review_field.revert(record, field["label"], _validator(field, max_year, restoring=True),
+                               lambda: blank_value(field["field_id"]), actor, now)
 
 
 def remove(record: Mapping[str, Any], field: Mapping[str, Any], actor: Actor, now: datetime) -> dict[str, Any]:
@@ -849,47 +1011,66 @@ def display_state(record: Mapping[str, Any], meta: Mapping[str, Any]) -> str:
     return NOT_DETECTED if record.get("field_id") in covered_ids else NOT_CHECKED
 
 
-def market_based_reported(records: Mapping[str, Mapping[str, Any]], ids: Sequence[str] = MARKET_CATEGORY_IDS) -> bool:
-    """Whether the company reports a market-based Scope 2 number, read from the page: at least one
-    of the market-based categories is Yes. A category counts when the reviewer accepted or edited
-    it to Yes, or, while still undecided, when Claude suggested Yes. A rejected category, or one
-    that is No or Not detected, does not."""
+def covered_scopes(records: Mapping[str, Mapping[str, Any]]) -> list[str] | None:
+    """The scope options Scopes covered holds now, or None when it holds nothing (ruling Q6): the reviewer's accepted or
+    edited value, else (while undecided) the AI's suggestion. A rejected field, or one with no suggestion, has no value.
+    A stored "Scope 2" counts as both Scope 2 options."""
 
-    for field_id in ids:
-        record = records.get(field_id)
-        if not record:
-            continue
-        decision = record.get("decision")
-        if decision and decision.get("status") in (ACCEPTED, EDITED):
-            if decision.get("value") == "Yes":
-                return True
-        elif (not decision or decision.get("status") == PENDING) and (record.get("suggestion") or {}).get("value") == "Yes":
-            return True
-    return False
+    record = records.get(SCOPES_ID)
+    if not record:
+        return None
+    decision = record.get("decision")
+    status = decision.get("status") if decision else None
+    if status in (ACCEPTED, EDITED):
+        value = decision.get("value") if decision else None
+    elif status in (None, PENDING):
+        value = (decision or {}).get("value") or (record.get("suggestion") or {}).get("value")
+    else:
+        return None
+    value = upgrade_scopes(value)
+    options = [e["option"] for e in value if isinstance(e, dict) and isinstance(e.get("option"), str)] \
+        if isinstance(value, list) else []
+    return options or None
+
+
+def box_shown(box: str, records: Mapping[str, Mapping[str, Any]]) -> bool:
+    """Whether a box is on the page. Only the three scope boxes can be hidden (sheet rows 11 to 13, column F): each is
+    shown when Scopes covered includes its scope; with no value in Scopes covered at all, all three show (ruling Q6)."""
+
+    wanted = SCOPE_BOX_OPTION.get(box)
+    if wanted is None:
+        return True
+    options = covered_scopes(records)
+    return options is None or wanted in options
+
+
+def page_boxes(records: Mapping[str, Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """The boxes of the page in the sheet's order: ``{box, label, field_ids, row_groups, shown, notes_key}``.
+    ``field_ids`` are the fixed fields in the sheet's row order; ``row_groups`` the groups whose rows sit in the box
+    (their rows come in ``fields`` with the box on their definition). ``notes_key`` is the ``target_key`` of a
+    ``methodology_section`` note on the box (the box id, which is the group id where a box is a group)."""
+
+    return [{"box": box, "label": label, "field_ids": list(BOX_FIELDS[box]),
+             "row_groups": [name for name, spec in ROW_GROUPS.items() if spec[2] == box],
+             "shown": box_shown(box, records), "notes_key": box}
+            for box, label in BOXES]
 
 
 def is_shown(field: Mapping[str, Any], record: Mapping[str, Any], meta: Mapping[str, Any],
              records: Mapping[str, Mapping[str, Any]] | None = None) -> bool:
-    """Must-appear rows always show. An optional one shows once it has a value or the reviewer
-    revealed it with "Add an item"; a conditional one (``shown_if_yes``) also shows while one of
-    the categories it depends on is Yes."""
+    """Must-appear rows always show. An optional one shows once it has a value or the reviewer revealed it with
+    "Add an item"; one that follows a box (``shown_with_box``) also shows while that box is shown, and one that is a
+    line of a row (``shown_with_any``, the gases) shows once any line of the row has a value or was added. Whether the
+    box itself is on the page is ``box_shown``: a row inside a hidden box goes with the box."""
 
     if bool(field.get("required", True)) or has_value(record) or field["field_id"] in meta.get("revealed", []):
         return True
-    depends: list[str] = field.get("shown_if_yes") or []
-    return bool(depends) and market_based_reported(records or {}, depends)
-
-
-def shown_note(field: Mapping[str, Any], record: Mapping[str, Any], meta: Mapping[str, Any],
-               records: Mapping[str, Mapping[str, Any]] | None = None) -> str | None:
-    """Why a conditional row is on the page when its condition is not met: only Claude's suggestion
-    is there (no decision, not added by the reviewer), so it is shown rather than hidden."""
-
-    depends: list[str] = field.get("shown_if_yes") or []
-    if (depends and record.get("suggestion") and not record.get("decision")
-            and field["field_id"] not in meta.get("revealed", []) and not market_based_reported(records or {}, depends)):
-        return "Shown because Sustentra's AI found it, although no market-based category is Yes."
-    return None
+    others = records or {}
+    revealed = meta.get("revealed", [])
+    if any(i in revealed or (i in others and has_value(others[i])) for i in field.get("shown_with_any") or []):
+        return True  # the lines of one row (the gases) show together
+    follows = field.get("shown_with_box")
+    return bool(follows) and box_shown(str(follows), others)
 
 
 def _without_model(suggestion: Any) -> Any:
@@ -900,6 +1081,9 @@ def _without_model(suggestion: Any) -> Any:
     return {k: v for k, v in suggestion.items() if k != "model"}
 
 
+_UPGRADED = (SCOPES_ID, INSTRUMENTS_ID)
+
+
 def public(record: Mapping[str, Any]) -> dict[str, Any]:
     """A stored record as the API returns it."""
 
@@ -907,10 +1091,17 @@ def public(record: Mapping[str, Any]) -> dict[str, Any]:
            "decision": record.get("decision"), "history": record.get("history", []),
            "value_history": record.get("value_history", []),
            "user_added": bool(record.get("user_added"))}
-    if str(record["field_id"]).startswith("entity:"):  # entity values saved before "Included" had its own key
+    field_id = str(record["field_id"])
+    if field_id.startswith("entity:") or field_id in _UPGRADED:
+        # Saved before the shape or the options changed (entity "Included", Scope 2 split, instrument types as text):
+        # read as the field is now, in the value of the suggestion, the decision, every earlier decision and every
+        # history event. The stored record is not touched.
         for key in ("suggestion", "decision"):
             if isinstance(out[key], dict) and "value" in out[key]:
-                out[key] = {**out[key], "value": upgrade_entity_value(out[key]["value"])}
-        out["value_history"] = [{**e, "value": upgrade_entity_value(e.get("value"))} if isinstance(e, dict) else e
+                out[key] = {**out[key], "value": upgrade_value(field_id, out[key]["value"])}
+        out["value_history"] = [{**e, "value": upgrade_value(field_id, e.get("value"))} if isinstance(e, dict) else e
                                 for e in out["value_history"]]
+        if field_id in _UPGRADED:
+            out["history"] = [{**e, "to": upgrade_value(field_id, e["to"])} if isinstance(e, dict) and "to" in e else e
+                              for e in out["history"]]
     return out
