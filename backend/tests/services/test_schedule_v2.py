@@ -179,7 +179,10 @@ def _decided(decision: str | None, **extra: object) -> FakeStore:
         store.reviews["A"] = [{"candidate_id": "A:1:activity_quantity", "decision": decision, "org_id": ORG,
                                "reviewer_id": "ana@example.com", "reviewed_at": "2025-04-02T10:00:00Z", **extra},
                               {"candidate_id": "A:1:fuel_type", "decision": "accepted", "org_id": ORG,
-                               "reviewed_value": "natural_gas"}]
+                               "reviewed_value": "natural_gas"},
+                              *({"candidate_id": f"A:1:{name}", "decision": "accepted", "org_id": ORG,
+                                 "reviewed_value": day} for name, day in
+                                (("service_period_start", "2025-01-01"), ("service_period_end", "2025-01-31")))]
     return store
 
 

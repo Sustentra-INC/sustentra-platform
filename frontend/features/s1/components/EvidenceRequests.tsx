@@ -1,6 +1,6 @@
 "use client";
 
-import { IconActivity, IconChevronDown, IconChevronRight, IconClose, IconCloudUpload, IconDownload, IconEvidence, IconGrip, IconLock, IconPlus, IconSearch, IconSend, IconSparkle, IconSwitch, IconTrash } from "./icons";
+import { IconActivity, IconArrowRight, IconChecklist, IconChevronDown, IconChevronRight, IconClose, IconCloudUpload, IconDownload, IconEvidence, IconGrip, IconLock, IconPlus, IconSearch, IconSend, IconSparkle, IconSwitch, IconTrash } from "./icons";
 import {
   deleteReply,
   getPlacementSuggestions,
@@ -91,7 +91,7 @@ import { useToast } from "./Toast";
  * The holds, load-bearing:
  *   1. Nothing sends from the product yet: Send assembles one message to copy or open in
  *      mail; "mark as sent" is a click; no internal id appears in the message.
- *   2. Nothing resolves on its own: closing is one click (S-18a); a problem
+ *   2. Nothing resolves on its own: closing is a click with an optional link and note; a problem
  *      that comes back is a new ask linked to the old, which stays closed.
  *   3. Row tints never carry meaning alone: the status label is always present.
  * Asks are raised on Supporting documents and Extraction review, or here. Every write routes
@@ -287,6 +287,7 @@ export function EvidenceRequests({
       <RequestsView
         {...props}
         requestTree={view}
+        treeFailed={loadProblem !== null}
         onOpenTab={(tab) => {
           first.current = tab;
           if (!trees[tab]) void read(tab, false);
@@ -353,8 +354,11 @@ function RequestsView({
   engagement,
   asks,
   coverage,
+  valuesToReview = 0,
+  onReview,
   onReviewRule,
   requestTree,
+  treeFailed = false,
   onOpenTab,
   onCreateCategory,
   onRenameCategory,
@@ -383,13 +387,15 @@ function RequestsView({
   asks: Ask[];
   /** What can and cannot be checked (shown only while SHOW_COVERAGE is on). */
   coverage: CoverageState;
-  /** Values read but not yet accepted or corrected. Not shown since W-04 (the Requests page has no review banner). */
+  /** Values read but not yet accepted or corrected: the review banner's count, shown while there is one. */
   valuesToReview?: number;
   onReview?: () => void;
   /** Opens the first value waiting on one check (a card that awaits review offers Review, not Request). */
   onReviewRule?: (rule: CoverageRule) => void;
   /** The three sub-tabs' trees from the server (requests.md): every node, key, placement, status and count. */
   requestTree: RequestTreeView;
+  /** The tree could not be read: a sub-tab with no tree lists the requests the page holds, with no folders. */
+  treeFailed?: boolean;
   /** A sub-tab was opened: its tree is read if it hasn't been. */
   onOpenTab?: (tab: RequestTab) => void;
   /** User categories (POST, PATCH, DELETE /request-categories) and moves (POST /requests/{id}/category). Each may
@@ -431,7 +437,7 @@ function RequestsView({
    *  has: the screen waits, and says so if one fails. */
   onSaveAsk: (draft: AskDraft, attached?: AttachedFiles) => MaybePromise<unknown>;
   onSend: (askIds: string[], lineNumbers: Record<string, number>) => MaybePromise<number>;
-  onResolve: (askId: string) => MaybePromise<void>;
+  onResolve: (askId: string, resolution: { link?: string | null; note?: string | null }) => MaybePromise<void>;
   onWithdraw: (askId: string, reason: string) => MaybePromise<void>;
   onEdit: (askId: string, whatIsNeeded: string) => MaybePromise<void>;
   /** Reopens a resolved request (POST .../reopen). Team only: the screen is the team's, and the route 404s for a client. */
@@ -514,6 +520,9 @@ function RequestsView({
   // The send window, as one opening of it: a new object each time it opens.
   const [sendWindow, setSendWindow] = useState<{ ids: string[] } | null>(null);
   const [withdrawFor, setWithdrawFor] = useState<string | null>(null);
+  const [resolveFor, setResolveFor] = useState<string | null>(null);
+  // Not-yet-sent requests ticked to go out together.
+  const [picked, setPicked] = useState<string[]>([]);
   const [editFor, setEditFor] = useState<string | null>(null);
   const [renameFor, setRenameFor] = useState<string | null>(null);
   // One menu open at a time, a request's or a folder's.
@@ -528,7 +537,7 @@ function RequestsView({
   // A change that did not go through, and the requests with a change on its way.
   const [problem, setProblem] = useState<string | null>(null);
   const [pendingIds, setPendingIds] = useState<string[]>([]);
-  // Closes in one click (S-18a): pending until the server answers, then settled. Either way the request shows Closed
+  // A close: pending until the server answers, then settled. Either way the request shows Closed
   // at once, before the tree is read again; a settled one only while the request itself is closed.
   const [closing, setClosing] = useState<Record<string, "pending" | "settled">>({});
   // Reopens in one click (S-18b), the same way: Awaiting client at once (a placeholder: the server works out the real
@@ -564,16 +573,17 @@ function RequestsView({
     );
   }
 
-  /** Close a request in one click: Closed at once, "Status changed." once the server agrees. A refusal puts the status
-   *  back and says why; already closed (409) counts as done, and the thread and tree are read again. */
-  function closeRequest(ask: Ask) {
+  /** Close a request, with what answered it and a note from the Close request dialog: Closed at once, "Status
+   *  changed." once the server agrees. A refusal puts the status back and says why; already closed (409) counts as
+   *  done, and the thread and tree are read again. */
+  function closeRequest(ask: Ask, resolution: { link: string | null; note: string | null }) {
     setReopening((cur) => without(cur, ask.id));
     const settled = () => {
       setClosing((cur) => ({ ...cur, [ask.id]: "settled" }));
       flash("Status changed.");
     };
     setClosing((cur) => ({ ...cur, [ask.id]: "pending" }));
-    changeRequest(ask.id, () => onResolve(ask.id), settled, (error) => {
+    changeRequest(ask.id, () => onResolve(ask.id, resolution), settled, (error) => {
       onOpenThread(ask.id);
       if ((error as { status?: unknown } | null)?.status === 409) {
         settled();
@@ -630,7 +640,9 @@ function RequestsView({
 
   const listed = useMemo(() => asks.filter((a) => placement.has(a.id)), [asks, placement]);
   const tabOf = (a: Ask): RequestTab => serverRow(a)?.tab ?? "documents";
-  const inTab = listed.filter((a) => tabOf(a) === tab);
+  // The tree read failed and this sub-tab has none: the requests the page holds that no tree has placed.
+  const heldOnly = treeFailed && !requestTree.loaded.has(tab);
+  const inTab = heldOnly ? asks.filter((a) => !placement.has(a.id)) : listed.filter((a) => tabOf(a) === tab);
   const q = search.trim().toLowerCase();
   const fileOf = (a: Ask) => serverRow(a)?.fileName ?? (a.source.documentId ? a.source.itemLabel : null);
   const matches = (a: Ask) =>
@@ -660,6 +672,8 @@ function RequestsView({
   /** The filter chips' counts: the sub-tab's statusCounts from the server. */
   const tabStatusCount = (s: AskStatus) => requestTree.tabs[tab]?.statusCounts?.[SERVER_STATUS[s]] ?? inTab.filter((a) => statusOf(a) === s).length;
   const notYetSent = sortAsks(inTab.filter((a) => a.state === "not_yet_sent"));
+  // The ticked ones still waiting to go out, in the page's order.
+  const pickedToSend = notYetSent.filter((a) => picked.includes(a.id));
 
   const isOpen = (n: GroupNode) =>
     openOverride[n.key] ?? (narrowed ? true : n.kind === "user" ? false : subtree(n, allByFolder).length > 0);
@@ -895,6 +909,15 @@ function RequestsView({
         </td>
         <td>
           <div className="s1-reqtree-label" style={{ "--reqtree-depth": depth } as React.CSSProperties}>
+            {ask.state === "not_yet_sent" ? (
+              <input
+                className="s1-checkbox"
+                type="checkbox"
+                checked={picked.includes(ask.id)}
+                aria-label={`Select ${ask.source.itemLabel}`}
+                onChange={() => setPicked((cur) => (cur.includes(ask.id) ? cur.filter((x) => x !== ask.id) : [...cur, ask.id]))}
+              />
+            ) : null}
             <div className="s1-reqtree-request">
               {editFor === ask.id ? (
                 <RenameField
@@ -996,7 +1019,7 @@ function RequestsView({
               }}
               onSend={(draft, key) => onPostReply(ask.id, draft.text, draft.files, key).then(() => undefined)}
               onDeleteReply={(replyId) => onDeleteReply(ask.id, replyId).then(() => undefined)}
-              onClose={() => closeRequest(ask)}
+              onClose={() => setResolveFor(ask.id)}
               onReopen={() => reopenRequest(ask)}
               reopenProblem={reopenProblem?.askId === ask.id ? reopenProblem.text : null}
             />
@@ -1124,7 +1147,7 @@ function RequestsView({
   const popFile = filePop ? findFile(filePop.askId, filePop.fileId) : null;
   const previewFile = preview ? findFile(preview.askId, preview.fileId) : null;
 
-  const rows = roots[tab].flatMap((n) => groupRows(n, 0));
+  const rows = heldOnly ? sortAsks(visible).flatMap((a) => requestRows(a, 0)) : roots[tab].flatMap((n) => groupRows(n, 0));
   const tabLabel = (t: RequestTab) => REQUEST_TABS.find((x) => x.tab === t)!.label;
   const isRequested = (rule: CoverageRule) =>
     asks.some((a) => a.source.origin === "data_point" && a.source.fieldKey === rule.ruleId && a.state !== "withdrawn");
@@ -1158,6 +1181,20 @@ function RequestsView({
           </button>
         </div>
       </header>
+
+      {valuesToReview > 0 ? (
+        <div className="s1-cr-review">
+          <span className="s1-cr-review__icon" aria-hidden>
+            <IconChecklist size={19} />
+          </span>
+          <span className="s1-cr-review__text">
+            {valuesToReview} {valuesToReview === 1 ? "value" : "values"} waiting for review
+          </span>
+          <button className="s1-button" type="button" onClick={onReview}>
+            Review now <IconArrowRight size={14} aria-hidden />
+          </button>
+        </div>
+      ) : null}
 
       {problem ? (
         <div className="s1-system-banner" role="alert">
@@ -1217,9 +1254,14 @@ function RequestsView({
                 <IconSearch size={15} aria-hidden />
                 <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search requests" aria-label="Search requests" />
               </label>
-              <button className="s1-button s1-button--pri s1-cr-send" type="button" disabled={notYetSent.length === 0} onClick={() => openSend(notYetSent.map((a) => a.id))}>
+              <button
+                className="s1-button s1-button--pri s1-cr-send"
+                type="button"
+                disabled={notYetSent.length === 0}
+                onClick={() => openSend((pickedToSend.length ? pickedToSend : notYetSent).map((a) => a.id))}
+              >
                 <IconSend size={14} aria-hidden />
-                Send {notYetSent.length} not yet sent
+                {pickedToSend.length ? `Send (${pickedToSend.length})` : `Send ${notYetSent.length} not yet sent`}
               </button>
             </div>
           </div>
@@ -1323,6 +1365,22 @@ function RequestsView({
           </div>
         </Dialog>
       ) : null}
+
+      {(() => {
+        const closingAsk = resolveFor ? asks.find((a) => a.id === resolveFor) : null;
+        if (!closingAsk) return null;
+        return (
+          <CloseRequestDialog
+            pending={pendingIds.includes(closingAsk.id)}
+            initialLink={threadOf(closingAsk.id)?.answer?.fileName ?? ""}
+            onCancel={() => setResolveFor(null)}
+            onClose={(link, note) => {
+              setResolveFor(null);
+              closeRequest(closingAsk, { link, note });
+            }}
+          />
+        );
+      })()}
 
       {newRequest ? (
         <NewRequestDialog
@@ -1893,6 +1951,55 @@ function StateCell({ ask, status, serverRecordsActor }: { ask: Ask; status: AskS
   );
 }
 
+/** "Close request" (one dialog for demo and live): what answered it (prefilled with the file saved or replaced from the
+ *  thread) and a note, both optional, sent with the resolve. */
+function CloseRequestDialog({
+  pending,
+  initialLink,
+  onCancel,
+  onClose,
+}: {
+  pending: boolean;
+  initialLink: string;
+  onCancel: () => void;
+  onClose: (link: string | null, note: string | null) => void;
+}) {
+  const [link, setLink] = useState(initialLink);
+  const [note, setNote] = useState("");
+  return (
+    <Dialog title="Close request" onClose={onCancel} size="md">
+      <form
+        className="s1-req-add__form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          onClose(link.trim() || null, note.trim() || null);
+        }}
+      >
+        <label className="s1-modal__field">
+          <span>
+            What answered it <span className="s1-optional">(optional)</span>
+          </span>
+          <input className="s1-input" value={link} maxLength={2000} autoFocus onChange={(e) => setLink(e.target.value)} placeholder="e.g. the re-sent file, or the client's reply" />
+        </label>
+        <label className="s1-modal__field">
+          <span>
+            Note <span className="s1-optional">(optional)</span>
+          </span>
+          <input className="s1-input" value={note} maxLength={2000} onChange={(e) => setNote(e.target.value)} />
+        </label>
+        <div className="s1-modal__actions">
+          <button className="s1-button" type="button" onClick={onCancel}>
+            Cancel
+          </button>
+          <button className="s1-button s1-button--pri" type="submit" disabled={pending}>
+            Close request
+          </button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
 function WithdrawBox({
   pending,
   onCancel,
@@ -2018,7 +2125,8 @@ function SendPanel({
             className="s1-button"
             type="button"
             onClick={() => {
-              void navigator.clipboard?.writeText(body).then(onCopied, onCopied);
+              // "Message copied" only once the copy went through; a refused or missing clipboard says nothing.
+              void navigator.clipboard?.writeText(body).then(onCopied, () => undefined);
             }}
           >
             Copy message

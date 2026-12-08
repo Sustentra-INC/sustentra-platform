@@ -219,19 +219,22 @@ def _csv(path: Path, budget: _Budget) -> dict[str, Any]:
     rows: list[dict[str, Any]] = []
     width = 0
     truncated = False
-    for number, values in enumerate(csv.reader(_decoded(path).splitlines()), start=1):
-        if number > MAX_SCANNED_ROWS:
-            truncated = True
-            break
-        if not any(str(v).strip() for v in values):
-            continue
-        truncated = truncated or len(values) > MAX_COLUMNS
-        cells = [_cell(v) for v in values[:MAX_COLUMNS]]
-        if not budget.take(cells):
-            truncated = True
-            break
-        width = max(width, len(cells))
-        rows.append({"number": number, "cells": cells})
+    try:
+        for number, values in enumerate(csv.reader(_decoded(path).splitlines()), start=1):
+            if number > MAX_SCANNED_ROWS:
+                truncated = True
+                break
+            if not any(str(v).strip() for v in values):
+                continue
+            truncated = truncated or len(values) > MAX_COLUMNS
+            cells = [_cell(v) for v in values[:MAX_COLUMNS]]
+            if not budget.take(cells):
+                truncated = True
+                break
+            width = max(width, len(cells))
+            rows.append({"number": number, "cells": cells})
+    except csv.Error as exc:  # a field longer than the csv module's limit (131,072 characters)
+        raise UnreadableContent("This CSV file could not be read (a field is too long).") from exc
     return {"kind": "sheets", "sheets": [{"name": None, "columns": width, "rows": rows}] if rows else [],
             "truncated": truncated}
 

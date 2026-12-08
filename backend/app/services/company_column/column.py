@@ -15,10 +15,13 @@ and re-reads the cell for the cell check (``cell_value``).
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime
+from decimal import Decimal
 from typing import Any
 
+from backend.app.domain import fuel_units
 from backend.app.services import emissions_calculator as calc
 from backend.app.services import review_field
 from backend.app.services.calc_trace import ops
@@ -135,11 +138,70 @@ def recomputed_of(trace: Mapping[str, Any] | None, value_id: str) -> list[tuple[
     return [f for f in found if f is not None and isinstance(f[0], (int, float)) and not isinstance(f[0], bool)]
 
 
+_BARE_TON = {"ton", "tons"}  # not a unit here (short or metric?): never converted, never compared
+_MASS_KG = {"g": Decimal("0.001"), "kg": Decimal("1"), "t": Decimal("1000"), "kt": Decimal("1000000")}
+_MASS_WORDS = {"gram": "g", "grams": "g", "kilogram": "kg", "kilograms": "kg", "tonne": "t", "tonnes": "t",
+               "metric ton": "t", "metric tons": "t", "mt": "t"}
+_CO2E = re.compile(r"^(?P<m>g|kg|t|kt|mt|tonnes?|metric tons?)\s*co2e$")
+
+
+def _co2e_mass(unit: str) -> str | None:
+    """``kg CO2e``, ``t CO2e``, ``tCO2e``, ``mtCO2e``, ``kt CO2e``, ``g CO2e`` -> the mass unit in front (metric)."""
+
+    found = _CO2E.match(" ".join(unit.lower().replace("\u2082", "2").replace("co\u2082", "co2").split()))
+    if found is None:
+        return None
+    word = found.group("m")
+    return _MASS_WORDS.get(word, word)
+
+
+def _mass_kg(unit: str) -> Decimal | None:
+    """Kilograms in one ``unit`` of mass (g, kg, t, kt, lb, short ton, metric ton, tonne), else None."""
+
+    key = " ".join(unit.lower().split())
+    if key in _MASS_KG:
+        return _MASS_KG[key]
+    canon = fuel_units.canonical_unit(unit)
+    if canon is None or fuel_units.dimension_of(canon) != fuel_units.MASS:
+        return None
+    return Decimal(str(fuel_units.convert_exact(1, canon, "kg")))
+
+
+def _converted(company: float, company_unit: str | None, mine_unit: Any) -> float | None:
+    """E3 (R70): the company's number in the recomputed unit when the two are units of one dimension, with the
+    conversion table's factors (decimal arithmetic, never rounded): energy (therm, Dth, MMBtu, kWh, MWh, GJ, Btu),
+    gas volume, liquid volume, mass (g, kg, t, kt, lb, short ton, metric ton) and CO2e mass (kg CO2e, t CO2e, tCO2e,
+    mtCO2e, ...). A bare "ton"/"tons" is no unit (not comparable). None when either side is not a known unit, they
+    measure different things, or one is a fuel equivalent."""
+
+    if not company_unit or not isinstance(mine_unit, str):
+        return None
+    names = {" ".join(u.lower().split()) for u in (company_unit, mine_unit)}
+    if names & _BARE_TON:
+        return None
+    own_co2e, mine_co2e = _co2e_mass(company_unit), _co2e_mass(mine_unit)
+    if own_co2e is not None or mine_co2e is not None:
+        if own_co2e is None or mine_co2e is None:  # kg of fuel is not kg CO2e
+            return None
+        return float(Decimal(str(company)) * _MASS_KG[own_co2e] / _MASS_KG[mine_co2e])
+    own_kg, mine_kg = _mass_kg(company_unit), _mass_kg(mine_unit)
+    if own_kg is not None and mine_kg is not None:  # g and kt are not in the fuel table
+        return float(Decimal(str(company)) * own_kg / mine_kg)
+    mine_canon, own_canon = fuel_units.canonical_unit(mine_unit), fuel_units.canonical_unit(company_unit)
+    if mine_canon is None or own_canon is None:
+        return None
+    try:
+        return fuel_units.convert_exact(company, own_canon, mine_canon)
+    except fuel_units.UnitError:
+        return None
+
+
 def compare(value: Any, unit: str | None, recomputed: list[tuple[Any, Any]], tolerance_pct: float
             ) -> dict[str, Any] | None:
     """``recomputed − company`` in the recomputed value's unit, judged against the materiality tolerance. A share held
-    as a fraction is compared as a percentage; any other unit must be the same. None when there is nothing to
-    compare (no number, or no recomputed value)."""
+    as a fraction is compared as a percentage; a company number in another unit of the same dimension is converted
+    exactly to the recomputed unit (``converted_from``); units of different dimensions are ``not_comparable``. None
+    when there is nothing to compare (no number, or no recomputed value)."""
 
     if not isinstance(value, (int, float)) or isinstance(value, bool) or not recomputed:
         return None
@@ -153,6 +215,14 @@ def compare(value: Any, unit: str | None, recomputed: list[tuple[Any, Any]], tol
             return {"recomputed": float(mine), "recomputed_unit": mine_unit, "company": company,
                     "difference": judged["difference"], "difference_pct": judged["difference_pct"],
                     "status": judged["status"], "tolerance_pct": tolerance_pct}
+    for mine, mine_unit in recomputed:
+        converted = _converted(company, company_unit, mine_unit)
+        if converted is not None:
+            judged = calc.compare("company", converted, float(mine), tolerance_pct)
+            return {"recomputed": float(mine), "recomputed_unit": mine_unit, "company": converted,
+                    "difference": judged["difference"], "difference_pct": judged["difference_pct"],
+                    "status": judged["status"], "tolerance_pct": tolerance_pct,
+                    "converted_from": {"value": company, "unit": company_unit}}
     mine, mine_unit = recomputed[0]
     return {"recomputed": float(mine), "recomputed_unit": mine_unit, "company": company, "difference": None,
             "difference_pct": None, "status": "not_comparable", "tolerance_pct": tolerance_pct}

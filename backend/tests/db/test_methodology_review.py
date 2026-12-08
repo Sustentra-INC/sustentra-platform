@@ -100,7 +100,7 @@ def test_edit_accept_reject_and_revert_record_the_session_user_and_audit_each() 
     accepted = act(eid, "category:scope1:stationary", "accept", token="a_admin")
     assert accepted.status_code == 200, accepted.text
     assert accepted.json()["decision"]["value"] == "Yes" and accepted.json()["decision"]["status"] == "accepted"
-    assert accepted.json()["suggestion"] == SUGGESTION
+    assert accepted.json()["suggestion"] == {k: v for k, v in SUGGESTION.items() if k != "model"}  # the model id is not shown
     assert accepted.json()["history"][0]["by"]["login"] == "admin@acme.test"
 
     suggest(eid, "category:scope1:mobile", {**SUGGESTION, "value": "No"})
