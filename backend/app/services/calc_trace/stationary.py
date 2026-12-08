@@ -507,13 +507,19 @@ def company_of(context: dict[str, Any] | None) -> company.CompanyMethod:
 
 def begin(trace: LineTrace, context: dict[str, Any] | None) -> company.CompanyMethod:
     """The company's method read into the line's heat content source: a company that used the bills' heat content has
-    the line on it, when every counted bill has an accepted one. Returns the company's method."""
+    the line on it, when every counted bill has an accepted one. With no company method, the bills' heat contents are the
+    default when every counted record has an accepted, in-band one (E4), else the source's typical one. Returns the
+    company's method."""
 
     theirs = company_of(context)
     offer = (context or {}).get("hhv_offer")
     choice = next((c for c in trace.choices if c.id == hhv_source.CHOICE_ID), None)
     if choice is not None and offer is not None and theirs.basis() == hhv_source.BILL and offer.bill_usable:
         choice.chosen, choice.chosen_by = hhv_source.BILL, "company"
+    elif choice is not None and offer is not None and theirs.basis() is None and offer.auto_usable:
+        # E4 (R39): with no heat content entered and no company method, every counted record having an accepted,
+        # in-band heat content on its bill makes those the default; the reviewer can still choose the typical one.
+        choice.chosen = hhv_source.BILL
     return theirs
 
 
@@ -574,7 +580,10 @@ def show_hhv(trace: LineTrace, context: dict[str, Any] | None, used: tuple[float
     if theirs.basis() == hhv_source.BILL and not offer.bill_usable:
         why = f" The company used the bills' heat content; {offer.why_no_bill()}"
     named = f" {' '.join(offer.refused)}" if offer.refused else ""
-    item.assumption = f"Default: {value:g} {unit} ({source.citation}) · not confirmed.{why}{named}"
+    choice = next((c for c in trace.choices if c.id == hhv_source.CHOICE_ID), None)
+    unused = offer.why_not_auto() if choice is not None and choice.chosen_by != "reviewer" else None
+    item.assumption = f"Default: {value:g} {unit} ({source.citation}) · not confirmed.{why}{named}" + (
+        f" {unused}" if unused else "")
 
 
 def hhv_offer(contribs: list[Any], to_unit: str, context: dict[str, Any]) -> hhv_source.Offer | None:
