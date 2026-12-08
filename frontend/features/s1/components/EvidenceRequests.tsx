@@ -2125,7 +2125,8 @@ function SendPanel({
             className="s1-button"
             type="button"
             onClick={() => {
-              void navigator.clipboard?.writeText(body).then(onCopied, onCopied);
+              // "Message copied" only once the copy went through; a refused or missing clipboard says nothing.
+              void navigator.clipboard?.writeText(body).then(onCopied, () => undefined);
             }}
           >
             Copy message

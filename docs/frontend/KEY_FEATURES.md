@@ -93,6 +93,7 @@ Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the scr
 - Close a request — `frontend/features/s1/tests/requestScreensServer.test.tsx` › "closes from the dialog: Closed at once in the row and the thread, then the pop-up once the server agrees"
 - Close a request with what answered it (link) and a note — `frontend/features/s1/tests/requestThreads.test.tsx` › "closes from the Close request dialog, sending what answered it and the note"
 - Pick which not-yet-sent requests go out together — `frontend/features/s1/tests/requestScreensServer.test.tsx` › "sends only the ticked not-yet-sent requests together, and every one again once none is ticked"
+- "Message copied" only when the copy worked — `frontend/features/s1/tests/requestScreensServer.test.tsx` › "says Message copied only when the copy worked"
 - Reopen a closed request — `frontend/features/s1/tests/requestReopen.test.tsx` › "names who reopened it on the row"
 - Notes on a request, also before it is sent — `frontend/features/s1/tests/requestNotes.test.tsx` › "takes a note on a request not yet sent, too"
 - Reply files: Preview, Download, Save to, Replace — `frontend/features/s1/tests/replyFileActions.test.tsx` › "offers Preview, Download, Save to and Replace on a reply file, and not on the raised-on chip"

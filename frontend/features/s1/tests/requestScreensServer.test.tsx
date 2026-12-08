@@ -1,7 +1,7 @@
 /* @vitest-environment jsdom */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState, type ComponentProps } from "react";
 
 import { AddToRequestsModal, type AddToRequestsTarget } from "../components/AddToRequestsModal";
@@ -251,6 +251,31 @@ describe("sending what is not yet sent", () => {
     view.unmount();
     renderRequests({}, [seedAsks[0], seedAsks[1], secondUnsent]);
     expect(openSend(OCTOBER)).toHaveTextContent("Send 1 request to Dana Whitfield");
+  });
+
+  it("says Message copied only when the copy worked", async () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    const original = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    try {
+      renderRequests({}, [seedAsks[0], seedAsks[1]]);
+      fireEvent.click(screen.getByRole("button", { name: /^Send 1 not yet sent/ }));
+      const copy = within(screen.getByRole("dialog", { name: "Send requests" })).getByRole("button", { name: "Copy message" });
+      await act(async () => fireEvent.click(copy));
+      expect(writeText).toHaveBeenCalledTimes(1);
+      expect(screen.getByText("Message copied")).toBeInTheDocument();
+
+      cleanup();
+      writeText.mockImplementation(() => Promise.reject(new Error("denied")));
+      renderRequests({}, [seedAsks[0], seedAsks[1]]);
+      fireEvent.click(screen.getByRole("button", { name: /^Send 1 not yet sent/ }));
+      await act(async () => fireEvent.click(within(screen.getByRole("dialog", { name: "Send requests" })).getByRole("button", { name: "Copy message" })));
+      expect(writeText).toHaveBeenCalledTimes(2);
+      expect(screen.queryByText("Message copied")).toBeNull();
+    } finally {
+      if (original) Object.defineProperty(navigator, "clipboard", original);
+      else delete (navigator as { clipboard?: unknown }).clipboard;
+    }
   });
 
   it("sends only the ticked not-yet-sent requests together, and every one again once none is ticked", () => {

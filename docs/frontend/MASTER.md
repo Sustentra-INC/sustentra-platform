@@ -172,7 +172,7 @@ Nothing here is approved to build. Thanishque decides, and this PR starts no fix
 | 9.H2 | "Examined by" picker: the browser sets who and when | BOTH (R-1) | blocked: R-1 not live | `verification/verificationStore.ts:64-65`, `:78` |
 | 9.H3 | Output always says "EPA GHG Emission Factors Hub 2025": read `ef_sources_used` | BOTH (R-3) | backend live (R-3, R-4) | `OutputScreen.tsx:139`, `:241-242` |
 | 9.H5a | "Send requests" drops the edited subject, body and recipients | BOTH (R-5) | blocked: R-5 not live | `api/requests.ts:150-159` |
-| 9.H5b | "Message copied" shows even when copying fails | FRONTEND-ONLY | open | `EvidenceRequests.tsx:2021` |
+| 9.H5b | "Message copied" shows even when copying fails | FRONTEND-ONLY | done (branch `feat/haul-1`): the pop-up shows only when the copy went through. A failed copy says nothing (no wording was given); the message stays in the box to copy by hand. | `components/EvidenceRequests.tsx:2129`. Test: `tests/requestScreensServer.test.tsx` |
 | 9.M1 | Assistant answers from canned text | BOTH (B-8) | blocked: B-8 not live | `AssistantWidget.tsx:159-226` (`LIVE_KB`) |
 | 9.M3 | A drawn page "Prepared for Cascade Provisions" stands in for a document | FRONTEND-ONLY | open | `ExtractionReview.tsx:1744` |
 | 9.M4 | Output counts computed in the browser | FRONTEND-ONLY | open | `BackendOutputScreen.tsx:99` |
