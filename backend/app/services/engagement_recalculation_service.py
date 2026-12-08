@@ -1185,6 +1185,13 @@ class EngagementRecalculationService:
                 if isinstance(node.get("gases"), dict):
                     node["gases"] = {g: {k: None for k in v} if isinstance(v, dict) else None
                                      for g, v in node["gases"].items()}
+        # R-6 (M11): every scope total and the inventory totals say whether they include categories counted as 0.
+        # Additive; no figure or status changes.
+        zero_flags = rollup.counted_as_zero_by_total(response["rollup"]["nodes"], response["rollup"]["categories"])
+        response["totals_counted_as_zero"] = zero_flags
+        for name, part in response["scope_totals"].items():
+            if part is not None and name in zero_flags:
+                part.update(zero_flags[name])
         response.update(calculation_lines=built.lines, calculation_unplaced=built.unplaced,
                         calculation_line_inputs=built.inputs)
         if events:

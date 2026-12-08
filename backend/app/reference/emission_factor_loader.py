@@ -48,14 +48,14 @@ EPA_UNIT_TO_CANONICAL = {"short ton": "short_ton", "scf": "scf", "gallon": "gal"
 # GWP sets the recalculation can use. AR5 is EPA Hub 2025 Table 11 (the set in the GHG
 # Required Data workbook's worked examples); AR6 is the combustion set in
 # reference-data/config/libraries/emission_factor_library.json; AR4 is the three combustion
-# gases below (the Hub JSON and the library hold no AR4 values). The engagement chooses one.
+# gases in reference-data/emission-factors/ipcc_ar4_gwp.json (the Hub JSON and the library hold no AR4 values).
+# The engagement chooses one. This is the one list of the sets: other modules import it.
 GWP_SETS = ("AR4", "AR5", "AR6")
 DEFAULT_GWP_SET = "AR5"
 
-# IPCC Fourth Assessment Report, 100-year GWPs of the combustion gases (WG1, Table 2.14).
+# IPCC Fourth Assessment Report, 100-year GWPs of the combustion gases (WG1, Table 2.14), with its citation.
 # Like AR6, AR4 has no HFC, PFC, SF6 or NF3 values here: a reviewer enters those (refrigerant_gwps).
-AR4_SOURCE = "IPCC AR4 WG1 Table 2.14 (100-year)"
-AR4_GWPS = {"co2": 1.0, "ch4": 25.0, "n2o": 298.0}
+AR4_PATH = _EF_DIR / "ipcc_ar4_gwp.json"
 
 # The gas groups reported separately (GHG Protocol / SB 253): CO2, CH4, N2O, HFCs, PFCs, SF6, NF3.
 GAS_GROUPS = ("CO2", "CH4", "N2O", "HFCs", "PFCs", "SF6", "NF3")
@@ -322,11 +322,20 @@ def _ar6_values() -> dict[str, tuple[float, str]]:
     return out
 
 
+@lru_cache(maxsize=1)
+def _ar4_values() -> tuple[dict[str, float], str]:
+    """The AR4 combustion GWPs by lower-case formula, and the source line every AR4 factor cites."""
+
+    data = json.loads(AR4_PATH.read_text(encoding="utf-8-sig"))
+    return {_norm(v["formula"]): float(v["gwp"]) for v in data["values"]}, str(data["source"])
+
+
 def _ar4_gwp(gas: str) -> Factor:
-    value = AR4_GWPS.get(_norm(gas))
+    values, source = _ar4_values()
+    value = values.get(_norm(gas))
     if value is None:
         raise EmissionFactorNotFoundError(f"The AR4 set has no GWP for {gas!r} (it covers CO2, CH4, N2O).")
-    return Factor(value, "kg CO2e per kg", AR4_SOURCE)
+    return Factor(value, "kg CO2e per kg", source)
 
 
 def _ar6_gwp(gas: str) -> Factor:

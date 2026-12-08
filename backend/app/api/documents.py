@@ -37,6 +37,7 @@ from backend.app.services.document_content_service import (
     document_content_at,
 )
 from backend.app.services import file_renderer as renderer
+from backend.app.services.uploader_names import with_uploader_names
 from backend.app.services.ai_read_progress import summary as ai_read_summary
 from backend.app.services.reviewed_evidence import (
     mark_reread_items,
@@ -492,7 +493,7 @@ async def list_documents(engagement_id: str, user: CurrentUser = Depends(s1_read
         lambda: with_halt(with_ai_read(visible(_upload_service.list_documents(engagement_id), user))))
     return {
         "engagement_id": engagement_id,
-        "items": await with_set_aside(db, engagement_id, items),
+        "items": await with_uploader_names(db, await with_set_aside(db, engagement_id, items)),
     }
 
 
@@ -517,8 +518,11 @@ def _type_confirmation_of(document: dict, *, always: bool = False) -> dict[str, 
 
 
 @router.get("/documents/{document_id}")
-def get_document(document_id: str, user: CurrentUser = Depends(s1_reader)) -> dict:
-    return document_view(require_visible(_upload_service.get_document(document_id), user, "Document not found."))
+async def get_document(document_id: str, user: CurrentUser = Depends(s1_reader),
+                       db: AsyncSession = Depends(get_db_session, scope="function")) -> dict:
+    view = await run_in_threadpool(
+        lambda: document_view(require_visible(_upload_service.get_document(document_id), user, "Document not found.")))
+    return (await with_uploader_names(db, [view]))[0]
 
 
 def document_view(visible_document: dict, *, confirmed_now: bool = False) -> dict:
@@ -674,11 +678,10 @@ def document_content_view(document_id: str, response: Response, sheet: str | Non
 
 
 @router.get("/evidence/{evidence_id}/documents")
-def list_evidence_documents(evidence_id: str, user: CurrentUser = Depends(s1_reader)) -> dict:
-    return {
-        "evidence_id": evidence_id,
-        "items": visible(_upload_service.list_documents_by_evidence(evidence_id), user),
-    }
+async def list_evidence_documents(evidence_id: str, user: CurrentUser = Depends(s1_reader),
+                                  db: AsyncSession = Depends(get_db_session, scope="function")) -> dict:
+    items = await run_in_threadpool(lambda: visible(_upload_service.list_documents_by_evidence(evidence_id), user))
+    return {"evidence_id": evidence_id, "items": await with_uploader_names(db, items)}
 
 
 def failed_run_error(run: dict) -> HTTPException:

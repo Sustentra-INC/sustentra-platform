@@ -12,6 +12,7 @@ No ``from __future__ import annotations``: FastAPI resolves these at runtime.
 """
 
 import json
+import re
 import uuid
 from datetime import date, datetime
 from typing import Any, Literal
@@ -219,8 +220,27 @@ async def setup_entry_error_handler(request: Request, exc: Exception) -> JSONRes
                         headers=getattr(exc, "headers", None))
 
 
+SCOPE3_NOT_AVAILABLE_MESSAGE = ("Scope 3 is not available yet. Sustentra calculates Scope 1 and Scope 2 only, "
+                                "so the data scope cannot include Scope 3.")
+_SCOPE3_RE = re.compile(r"(?<!\d)3(?!\d)")
+
+
+def _check_data_scope(settings: dict[str, Any], stored: dict[str, Any] | None) -> None:
+    """R-6 (M8): a data scope naming Scope 3 is refused until Scope 3 exists. A value an engagement already stored
+    is let through unchanged (the screen sends the whole settings back on every autosave): stored data is not touched."""
+
+    value = settings.get("dataScope")
+    if not isinstance(value, str) or not _SCOPE3_RE.search(value):
+        return
+    if isinstance(stored, dict) and stored.get("dataScope") == value:
+        return
+    raise HTTPException(status_code=422, detail={"code": "scope3_not_available",
+                                                 "message": SCOPE3_NOT_AVAILABLE_MESSAGE})
+
+
 async def _prepare_settings(db: AsyncSession, settings: dict[str, Any], org_id: Any,
                             stored: dict[str, Any] | None = None, engagement_id: Any = "") -> dict[str, Any]:
+    _check_data_scope(settings, stored)
     try:
         out = await prepare_setup_settings(db, settings, org_id, stored, engagement_id)
     except SetupSettingsError as exc:
