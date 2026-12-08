@@ -57,6 +57,7 @@ Listed so they aren't taken for demo features that "never worked".
 | `S1WorkpaperApp.tsx:807` | Documents are read automatically after upload. |
 | `S1WorkpaperApp.tsx:2014` | Coverage reads, and only if `SHOW_COVERAGE` is on (it is off: `constants/features.ts:8`). |
 | `S1WorkpaperApp.tsx:2146` (added on branch `feat/engagement-switcher`, after `fc5f4915`) | "Switch engagement" in the sidebar lists the engagements and opens one. In the demo the button does nothing, as before. |
+| `S1WorkpaperApp.tsx:524-528` and `:2158` (added on branch `feat/haul-1`, haul 1, after `fc5f4915`) | A provider admin's refused change reads "Provider admins can view but not change client engagements" instead of "Forbidden"; the sidebar's Account menu opens, with Sign out. The demo has no signed-in user: no account card, no provider admin. |
 
 ## C. Wiring: same screen, demo data or server data
 
