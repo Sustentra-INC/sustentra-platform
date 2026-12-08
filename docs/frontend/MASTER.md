@@ -147,7 +147,7 @@ Nothing here is approved to build. Thanishque decides, and this PR starts no fix
 | 4.9b | 810 against 905 values (Findings counts in the browser) | BOTH (B-6) | blocked: B-6 not live | `BackendOutputScreen.tsx:99` |
 | 4.9c | 9 against 6 Fresno documents in search: label them apart | FRONTEND-ONLY | open | `utils/searchIndex.ts:42-66`, per audit 6 Dec, not re-checked |
 | 4.9d | Methodology side-by-side view clips its right column | FRONTEND-ONLY | open | per audit 6 Dec, not re-checked |
-| 4.9e | Activity log repeats "changed Setup". Frontend, optional: skip a Setup save that changes nothing. | BOTH (B-7) | blocked: B-7 not live | per audit 6 Dec, not re-checked |
+| 4.9e | Activity log repeats "changed Setup". Frontend, optional: skip a Setup save that changes nothing. | BOTH (B-7) | frontend part done (branch `feat/haul-1`): a Setup save whose body equals the server's last answer is not sent. The server's part (one row with `count`) still waits on B-7, not live. | `api/engagements.ts:182` (`setupSaveChangesNothing`), `pages/S1WorkpaperApp.tsx:891-897`. Test: `tests/setupSaveReal.test.tsx` |
 | 4.9f | `?view=verification` goes to the Dashboard: add an alias for `results` | FRONTEND-ONLY | open | per audit 6 Dec, not re-checked |
 
 **Section 5: demo-only features (see DEMO_ONLY.md)**

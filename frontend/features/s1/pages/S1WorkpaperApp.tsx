@@ -96,6 +96,7 @@ import {
   createEngagement,
   engagementFromBackend,
   getEngagement,
+  setupSaveChangesNothing,
   setupSaveError,
   setupSavePayload,
   listEngagements,
@@ -887,9 +888,16 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     // Each section saves on its own: one that cannot be saved yet keeps its last saved value in this save, and the
     // rest go through. (The vehicle groups hold themselves back in SetupVehicleGroups.)
     const { payload, problems } = setupSavePayload(config, savedConfigOf(config.engagementId));
+    // Nothing differs from the server's last answer: no request (it would only log a Setup change that changed nothing).
+    const last = lastAnswer.current.get(config.engagementId);
+    if (last && setupSaveChangesNothing(payload, last)) {
+      failedSave.current = null;
+      setSetupSave((current) => ({ ...current, state: current.savedAt ? "saved" : "idle", problems, message: null, error: null }));
+      return;
+    }
     setSetupSave((current) => ({ ...current, state: "saving", problems, message: null, error: null }));
     try {
-      const row = await saveEngagement(payload, lastAnswer.current.get(config.engagementId)?.settings);
+      const row = await saveEngagement(payload, last?.settings);
       failedSave.current = null;
       takeAnswer(row);
       adoptSavedGroups(row);
