@@ -14,6 +14,7 @@ export function LiveOutputForTest({ demo = false, onError }: { demo?: boolean; o
     exportHref: "/api/v1/engagements/E1/export",
     savedCopiesFor: demo ? undefined : "E1",
     onError,
+    efSources: [],
     gwpBasis: "AR5", findings: [], basisLines: [],
   };
   return <OutputScreen live={live} />;

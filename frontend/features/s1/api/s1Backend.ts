@@ -345,8 +345,19 @@ export function signInAgainPath(next = "/"): string | null {
   return realm ? signInPath(realm, next) : null;
 }
 
+/** What a provider admin reads where the server answers its shared 403 "Forbidden": they are read-only across client
+ *  organizations by design (the report of 6 Dec, section 6, gives the words). */
+export const PROVIDER_ADMIN_READ_ONLY = "Provider admins can view but not change client engagements";
+
+// The signed-in user's role, set by the workpaper app: only a provider admin's "Forbidden" is reworded.
+let viewerRole: string | null = null;
+export function setViewerRole(role: string | null) {
+  viewerRole = role;
+}
+
 export function userFacingApiError(error: unknown): string {
   if (!(error instanceof Error)) return "Backend request failed.";
+  if (viewerRole === "provider_admin" && error instanceof ApiError && error.status === 403 && error.detail === "Forbidden") return PROVIDER_ADMIN_READ_ONLY;
   // A category not in scope for this engagement (locked-categories.md): the contract's meaning, nothing saved.
   if (error instanceof ApiError && error.status === 409) {
     const body = error.body as { detail?: unknown; code?: unknown } | null;

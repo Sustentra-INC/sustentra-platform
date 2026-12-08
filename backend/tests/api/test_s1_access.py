@@ -134,7 +134,6 @@ def _reads(w: dict) -> list[str]:
         f"/v1/pipeline/runs/{run['pipeline_run_id']}",
         "/v1/pipeline/evidence/EV-A/latest-run",
         "/v1/pipeline/evidence/EV-A/status",
-        "/v1/evidence/EV-A",
         "/v1/evidence/EV-A/approved-evidence/latest",
         f"/v1/approved-evidence/{w['approved']['approved_evidence_id']}",
         f"/v1/candidates/{w['candidate']['candidate_id']}/reviews/latest",

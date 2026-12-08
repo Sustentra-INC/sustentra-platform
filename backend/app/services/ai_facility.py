@@ -535,7 +535,7 @@ def explanation(found: Mapping[str, Any], facility_name: str, file_name: str, do
         checks.append(dp.read_in_part(read_in_part).split(": ", 1)[1])
     candidates = [c for c in found.get("candidates") or [] if isinstance(c, dict)] if found.get("several") else []
     return {"field_id": "facility", "label": "Facility", "reason": reason, "reason_note": None if reason else NO_REASON,
-            "read_at": found.get("read_at"), "model": found.get("model"),
+            "read_at": found.get("read_at"),
             **({"read_in_part": read_in_part} if read_in_part else {}),
             **({"candidates": [{"facility_id": str(c.get("facility_id") or ""), "quote": str(c.get("quote") or ""),
                                 "page": c.get("page_number") if isinstance(c.get("page_number"), int) else None}

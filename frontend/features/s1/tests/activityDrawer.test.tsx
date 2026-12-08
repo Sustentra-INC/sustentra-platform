@@ -175,12 +175,12 @@ describe("the Activity log drawer", () => {
     expect(loads).toHaveLength(1);
   }, 20000);
 
-  it("hides the Sign-offs tab while the feed writes no signoff_* events", async () => {
-    const { api } = demoActivityApi();
+  it("shows the Sign-offs tab, and it asks for the sign-off events", async () => {
+    const { api, loads } = demoActivityApi();
     render(<ActivityDrawer api={api} onClose={vi.fn()} />);
     await waitFor(() => expect(rows()).toBe(50), SOON);
-    expect(screen.queryByRole("tab", { name: "Sign-offs" })).toBeNull();
-    expect(screen.getByRole("tab", { name: "Notes" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "Sign-offs" }));
+    await waitFor(() => expect(loads.at(-1)?.filters.types).toEqual(["signoff_signed", "signoff_cancelled"]), SOON);
   }, 20000);
 
   it("exports with the current filters", async () => {
