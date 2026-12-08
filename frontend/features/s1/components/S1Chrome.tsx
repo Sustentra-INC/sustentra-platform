@@ -196,6 +196,7 @@ export function S1Chrome({
         onOpenGlossary={onOpenGlossary}
         navCounts={navCounts}
         switcher={switcher}
+        onSignOut={onSignOut}
       />
       <section className="s1-main">
         <TopRow
@@ -323,6 +324,7 @@ function Sidebar({
   glossaryOpen,
   navCounts,
   switcher,
+  onSignOut,
 }: {
   current?: NavKey;
   glossaryOpen?: boolean;
@@ -336,8 +338,11 @@ function Sidebar({
   onOpenGlossary?: () => void;
   navCounts?: Partial<Record<"evidence" | "requests" | "results", number>>;
   switcher?: EngagementSwitcher;
+  /** Signs the user out: the Account menu's one entry. Without it the account card does nothing. */
+  onSignOut?: () => void;
 }) {
   const [switcherAnchor, setSwitcherAnchor] = useState<HTMLElement | null>(null);
+  const [accountAnchor, setAccountAnchor] = useState<HTMLElement | null>(null);
   const initials = engagement.clientName
     .split(/\s+/)
     .slice(0, 2)
@@ -488,7 +493,14 @@ function Sidebar({
 
       {/* Account card */}
       {user && (
-        <button className="s1-side__account" type="button" aria-label="Account menu">
+        <button
+          className="s1-side__account"
+          type="button"
+          aria-label="Account menu"
+          aria-haspopup={onSignOut ? "dialog" : undefined}
+          aria-expanded={onSignOut ? accountAnchor !== null : undefined}
+          onClick={onSignOut ? (e) => setAccountAnchor((cur) => (cur ? null : e.currentTarget)) : undefined}
+        >
           <span className="s1-side__account-av" aria-hidden="true">
             {(user.firstName || user.email)[0]?.toUpperCase() ?? "?"}
           </span>
@@ -507,6 +519,25 @@ function Sidebar({
           </span>
         </button>
       )}
+
+      {user && onSignOut && accountAnchor ? (
+        <AnchoredPopover anchor={accountAnchor} label="Account menu" onClose={() => setAccountAnchor(null)} className="s1-filepop">
+          <div className="s1-filepop__body">
+            <div className="s1-filepop__list">
+              <button
+                type="button"
+                className="s1-dd__opt s1-filepop__opt"
+                onClick={() => {
+                  setAccountAnchor(null);
+                  onSignOut();
+                }}
+              >
+                Sign out
+              </button>
+            </div>
+          </div>
+        </AnchoredPopover>
+      ) : null}
 
       {/* Collapse toggle */}
       <button

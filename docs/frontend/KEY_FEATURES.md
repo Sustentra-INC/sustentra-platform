@@ -90,10 +90,16 @@ Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the scr
 - New request on the picked node — `frontend/features/s1/tests/newRequest.test.tsx` › "adds a not-yet-sent request with the picked node's key, and the tree lists it there"
 - Attach a file to a new request — `frontend/features/s1/tests/newRequest.test.tsx` › "sends the attachment with the request (DA-2), in live and the demo alike; the page keeps no copy of it"
 - Send all not-yet-sent requests, or one from its row — `frontend/features/s1/tests/requestScreensServer.test.tsx` › "sends every not-yet-sent request in the sub-tab from one button, and one from its row"
-- Close a request — `frontend/features/s1/tests/requestScreensServer.test.tsx` › "closes in one click: Closed at once in the row and the thread, then the pop-up once the server agrees"
+- Close a request — `frontend/features/s1/tests/requestScreensServer.test.tsx` › "closes from the dialog: Closed at once in the row and the thread, then the pop-up once the server agrees"
+- Close a request with what answered it (link) and a note — `frontend/features/s1/tests/requestThreads.test.tsx` › "closes from the Close request dialog, sending what answered it and the note"
+- Pick which not-yet-sent requests go out together — `frontend/features/s1/tests/requestScreensServer.test.tsx` › "sends only the ticked not-yet-sent requests together, and every one again once none is ticked"
+- "Message copied" only when the copy worked — `frontend/features/s1/tests/requestScreensServer.test.tsx` › "says Message copied only when the copy worked"
 - Reopen a closed request — `frontend/features/s1/tests/requestReopen.test.tsx` › "names who reopened it on the row"
 - Notes on a request, also before it is sent — `frontend/features/s1/tests/requestNotes.test.tsx` › "takes a note on a request not yet sent, too"
 - Reply files: Preview, Download, Save to, Replace — `frontend/features/s1/tests/replyFileActions.test.tsx` › "offers Preview, Download, Save to and Replace on a reply file, and not on the raised-on chip"
+- Requests the page holds are listed when the tree can't be read — `frontend/features/s1/tests/requestsPage.test.tsx` › "says so and lists the requests the page holds, with their status and no folders"
+- "N values waiting for review" on Requests, with Review now — `frontend/features/s1/tests/requestsPage.test.tsx` › "shows the count of values waiting for review, and Review now opens the review"
+- Sidebar badge on Requests: how many await your review — `frontend/features/s1/tests/requestsPage.test.tsx` › "shows how many requests await review, and nothing at 0"
 - Requests filed on their node, with status and counts — `frontend/features/s1/tests/requestsPage.test.tsx` › "files each request on one node, with its status, counts and the strip's tabCounts"
 
 ## Dashboard
@@ -106,6 +112,7 @@ Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the scr
 
 - Events newest first, paged to the end — `frontend/features/s1/tests/activityDrawer.test.tsx` › "answers 50 events newest first, and pages with next_cursor to the end without repeating one"
 - Filter by person — `frontend/features/s1/tests/activityDrawer.test.tsx` › "filters by person, and answers the contract's codes"
+- Sign-offs tab — `frontend/features/s1/tests/activityDrawer.test.tsx` › "shows the Sign-offs tab, and it asks for the sign-off events"
 - Export as CSV — `frontend/features/s1/tests/activityDrawer.test.tsx` › "exports the same events and filters as CSV, with formula cells made safe"
 
 ## Engagement setup
@@ -113,14 +120,21 @@ Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the scr
 - Reporting period picker — `frontend/features/s1/tests/dateRangePicker.test.tsx` › "renders trigger with formatted dates and day count"
 - Add team members from the directory — `frontend/features/s1/tests/teamMemberPicker.test.tsx` › "searches members by name or email, asks the server with q, and fills the row from the directory"
 - Invite an unknown address to the team — `frontend/features/s1/tests/teamMemberPicker.test.tsx` › "offers an invite for an unknown address, sends it, then adds them to the team"
+- Engagement team Login column — `frontend/features/s1/tests/setupSave.test.tsx` › "shows each team member's login, lets a typed member's login be corrected, and leaves a picked member's alone"
+- Data scope offers only what is calculated (Scope 1 & 2) — `frontend/features/s1/tests/setupScreen.test.tsx` › "offers only Scope 1 & 2 as the data scope, and keeps showing a scope an engagement was saved with"
 - Vehicle groups — `frontend/features/s1/tests/setupVehicleGroups.test.tsx` › "does not save a group until it is complete, then saves it beside the other recalculation inputs"
 - In-scope data points — `frontend/features/s1/tests/inScopeDataPoints.test.tsx` › "shows the live list in Setup and reports an unticked data point"
 - Read-only for Sustentra staff — `frontend/features/s1/tests/setupContract.test.tsx` › "is read-only for Sustentra staff: every field disabled, one line says so"
+- A Setup save that changes nothing is not sent — `frontend/features/s1/tests/setupSaveReal.test.tsx` › "sends no save when nothing changed since the server's last answer, and saves a real change once"
+- Setup says Saved only after a real save — `frontend/features/s1/tests/setupSaveReal.test.tsx` › "says Saving while a save is on its way, even when Save changes is clicked, and Saved at the server's time after"
 - Save status per section, with Retry — `frontend/features/s1/tests/setupSave.test.tsx` › "shows the reason on the section that failed, with Retry, while the others say Saved"
 
 ## Across the app
 
 - Switch engagement from the sidebar — `frontend/features/s1/tests/engagementSwitcher.test.tsx` › "lists the engagements from GET /engagements, marks the open one, and opens the picked one on its Dashboard"
+- Account menu in the sidebar, with Sign out — `frontend/features/s1/tests/chromeUser.test.tsx` › "opens the Account menu from the sidebar's account card, and Sign out there signs out"
+- A provider admin's refused change says why, not "Forbidden" — `frontend/features/s1/tests/s1Backend.test.ts` › "says provider admins can view but not change, instead of Forbidden"
+- ?view=verification opens Verification — `frontend/features/s1/tests/viewHistory.test.tsx` › "opens Verification from ?view=verification, as from ?view=results"
 - Search (⌘K) — `frontend/features/s1/tests/topbarSearch.test.tsx` › "toggles with ⌘K and Ctrl+K, clears the query, and closes on Escape"
 - Coverage checks stay behind one switch (SHOW_COVERAGE), off for now — `frontend/features/s1/tests/coverageHidden.test.tsx` › "ships with coverage hidden"
 
@@ -128,11 +142,5 @@ Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the scr
 
 These are listed so they are not forgotten. Each gets a test when it is brought back.
 
-- Close a request with what answered it (link) and a note (section 2, row 1) — no test yet
-- Pick which draft requests go out together (section 2, row 3) — no test yet
-- Activity log Sign-offs tab (section 2, row 4) — no test yet
-- Requests page lists the requests the app holds when the tree read fails (section 2, row 5) — no test yet
 - Raise follow-up next to Reopen, if Claire wants both (section 2, row 6) — no test yet
 - Type the reporting period (section 2, row 7) — no test yet
-- Engagement team Login column (section 2, row 8) — no test yet
-- "N values waiting for review" banner on Requests (section 2, row 9) — no test yet

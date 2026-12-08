@@ -15,6 +15,8 @@ import {
   submitFieldReview,
   uploadDocument,
   uploadDocumentWithProgress,
+  PROVIDER_ADMIN_READ_ONLY,
+  setViewerRole,
   userFacingApiError,
 } from "../api/s1Backend";
 import { MAX_UPLOAD_BYTES } from "../constants/uploads";
@@ -181,6 +183,27 @@ describe("signInAgainPath", () => {
   it("sends provider admins to the provider login", () => {
     rememberRealm({ kind: "provider" });
     expect(signInAgainPath()).toBe("/provider-admin/login?next=%2F");
+  });
+});
+
+describe("a provider admin's 403 (report 6 Dec, section 6)", () => {
+  afterEach(() => setViewerRole(null));
+  const forbidden = () => new ApiError(403, "Forbidden", { detail: "Forbidden" }, null);
+
+  it("says provider admins can view but not change, instead of Forbidden", () => {
+    setViewerRole("provider_admin");
+    expect(userFacingApiError(forbidden())).toBe("Provider admins can view but not change client engagements");
+    expect(PROVIDER_ADMIN_READ_ONLY).toBe("Provider admins can view but not change client engagements");
+  });
+
+  it("leaves everyone else's 403, and a provider admin's other errors, as the server sent them", () => {
+    setViewerRole("org_member");
+    expect(userFacingApiError(forbidden())).toBe("Forbidden");
+    setViewerRole(null);
+    expect(userFacingApiError(forbidden())).toBe("Forbidden");
+    setViewerRole("provider_admin");
+    expect(userFacingApiError(new ApiError(403, "Your role can't do this.", null, null))).toBe("Your role can't do this.");
+    expect(userFacingApiError(new ApiError(409, "Engagement is archived.", null, null))).toBe("Engagement is archived.");
   });
 });
 
