@@ -185,7 +185,31 @@ describe("Setup save: vehicle groups round-trip", () => {
 });
 
 describe("Setup: inputs keep focus while typing", () => {
-  // W-03: a team row is Name, Initial and Title (the login is no longer shown); the row keeps its element while typed in.
+  it("shows each team member's login, lets a typed member's login be corrected, and leaves a picked member's alone", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    renderSetup(
+      <Harness
+        onChange={onChange}
+        team={[
+          { name: "New member", login: "login1" },
+          { name: "Claire Quinn", login: "claire@acme.com", email: "claire@acme.com", userId: "u-1" },
+        ]}
+      />
+    );
+    const [typed, picked] = screen.getAllByLabelText("Login") as HTMLInputElement[];
+    expect(typed).toHaveValue("login1");
+    expect(picked).toHaveValue("claire@acme.com");
+    expect(picked).toHaveAttribute("readonly");
+
+    await user.clear(typed);
+    await user.type(typed, "ada@acme.com");
+    expect(screen.getAllByLabelText("Login")[0]).toBe(typed); // the same element, never re-created
+    expect(last(onChange).engagementTeam?.[0]).toMatchObject({ name: "New member", login: "ada@acme.com" });
+    expect(last(onChange).engagementTeam?.[1].login).toBe("claire@acme.com");
+  });
+
+  // W-03: a team row is Name, Initial and Title, and its Login again (haul 1, 2.8); the row keeps its element while typed in.
   it("the engagement team's title keeps focus across several keystrokes", async () => {
     const user = userEvent.setup();
     renderSetup(<Harness team={[{ name: "Ada", login: "ada@x.org" }, { name: "Bo", login: "bo@x.org" }]} />);

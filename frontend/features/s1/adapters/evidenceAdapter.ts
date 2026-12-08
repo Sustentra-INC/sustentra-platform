@@ -13,6 +13,10 @@ export interface BackendDocumentLike {
   evidence_id?: string | null;
   /** The read the upload queued, when the API runs reads in the background. */
   processing_run?: ProcessingRunView | null;
+  /** The latest read stopped with nothing to review (supporting-documents.md): blocked whatever the status says. */
+  halted?: boolean;
+  halt_code?: string | null;
+  halt_reason?: string | null;
 }
 
 export function mapBackendDocumentToEvidenceItem(
@@ -132,6 +136,25 @@ const CANONICAL_TYPE_DISPLAY_NAMES: Record<string, string> = {
   "CT-S1-REFRSVC": "Refrigerant service record",
   "CT-S2-ELEC": "Purchased electricity record",
   "CT-S2-THERMAL": "Purchased steam, heat or cooling record",
+  // The types read by field list, named as the contract names them (supporting-documents.md, "Document types read by field list").
+  "CT-S2-EAC": "Energy attribute certificate",
+  "CT-S2-PPA": "Power purchase agreement",
+  "CT-S2-SUPPFACTOR": "Supplier-specific emission rate",
+  "CT-S2-COC": "Chain-of-custody attestation",
+  "CT-S2-SELFGEN": "Self-generation certificate sale",
+  "CT-S1-TRANSACT": "Mobile transport activity record",
+  "CT-S1-MOBASSET": "Owned or controlled mobile asset register",
+  "CT-S1-FGASINV": "Fluorinated gas equipment inventory",
+  "CT-S1-ELECSF6": "Electrical equipment SF6 record",
+  "CT-S1-EQUIPLEAK": "Equipment leak inspection or repair record",
+  "CT-S1-GASFUG": "Gas transport, storage or processing fugitives record",
+  "CT-GHG-FACSRCLIST": "Facility and site inventory",
+  "CT-S1-EFREF": "Emission factor selection record",
+  "CT-S1-FUELPROP": "Fuel property or analysis record",
+  "CT-S1-DIRMON": "Direct emissions monitoring (CEMS) record",
+  "CT-S1-ONSGEN": "On-site generation operations record",
+  "CT-S1-MEASCAL": "Measurement calibration record",
+  "CT-S1-PROCACT": "Process production or activity record",
 };
 
 export function resolveCanonicalTypeDisplayName(

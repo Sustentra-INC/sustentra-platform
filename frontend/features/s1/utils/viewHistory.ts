@@ -101,7 +101,8 @@ export function parseViewFromSearch(search: string): WorkpaperView | null {
         ...(p.get("field") ? { field: p.get("field") as string, ...positive(p.get("entry"), "entry", 0) } : {}),
       };
     }
-    case "results":
+    // The screen is called Verification; its view is named "results". Both open it.
+    case "results": case "verification":
       return p.get("line") ? { name: "results", lineKey: p.get("line") as string } : { name: "results" };
     case "glossary":
       return { name: "glossary", previous: { name: "dashboard" } };

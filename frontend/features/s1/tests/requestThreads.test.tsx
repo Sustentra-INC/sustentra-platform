@@ -71,7 +71,7 @@ function setup({
   threadApi,
 }: {
   asks?: Ask[];
-  onResolve?: (askId: string) => void;
+  onResolve?: (askId: string, resolution: { link?: string | null; note?: string | null }) => void;
   onReopen?: (askId: string) => void;
   threadApi?: RequestThreadApi;
 } = {}) {
@@ -186,14 +186,32 @@ describe("Requests: the open request", () => {
     expect(within(kent).queryByRole("button", { name: "Close request" })).toBeNull();
   });
 
-  it("closes in one click: no dialog, only the request's id", () => {
+  it("closes from the Close request dialog, sending what answered it and the note", () => {
     const onResolve = vi.fn();
     setup({ onResolve });
     openThread("scan_0417.pdf");
     fireEvent.click(within(thread("scan_0417.pdf")).getByRole("button", { name: "Close request" }));
+    const dialog = screen.getByRole("dialog", { name: "Close request" });
+    expect(onResolve).not.toHaveBeenCalled();
+    fireEvent.change(within(dialog).getByLabelText(/What answered it/), { target: { value: "scan_0417_resent.pdf" } });
+    fireEvent.change(within(dialog).getByLabelText(/Note/), { target: { value: "Legible copy" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close request" }));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(onResolve).toHaveBeenCalledTimes(1);
-    expect(onResolve).toHaveBeenCalledWith(SCAN.id);
+    expect(onResolve).toHaveBeenCalledWith(SCAN.id, { link: "scan_0417_resent.pdf", note: "Legible copy" });
+  });
+
+  it("closes with neither when both are left empty, and Cancel closes nothing", () => {
+    const onResolve = vi.fn();
+    setup({ onResolve });
+    openThread("scan_0417.pdf");
+    fireEvent.click(within(thread("scan_0417.pdf")).getByRole("button", { name: "Close request" }));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Close request" })).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(onResolve).not.toHaveBeenCalled();
+    fireEvent.click(within(thread("scan_0417.pdf")).getByRole("button", { name: "Close request" }));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Close request" })).getByRole("button", { name: "Close request" }));
+    expect(onResolve).toHaveBeenCalledWith(SCAN.id, { link: null, note: null });
   });
 
   it("a closed request shows its closer and Reopen where Close request was, with no Raise follow-up", () => {

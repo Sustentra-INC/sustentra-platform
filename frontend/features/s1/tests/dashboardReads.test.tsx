@@ -60,6 +60,19 @@ describe("the dashboard's figures, from the §5 reads", () => {
     expect(treeDocumentsNeedingYou(TREE)).toBe(3);
   });
 
+  it("counts a halted document as blocked, whatever its status says, and not as readable", () => {
+    const doc = (id: string, extra: object = {}) => ({ document_id: id, file_name: `${id}.pdf`, uploaded_by: "x", uploaded_at: "", processing_status: "completed", ...extra });
+    const figures = dashboardFiguresFromReads({
+      documents: [
+        doc("A"),
+        doc("B", { halted: true, halt_code: "ocr_required", halt_reason: "Photo or scan." }),
+        doc("C", { halted: true, halt_code: "split_into_documents" }),
+        doc("D", { halted: false }),
+      ],
+    });
+    expect(figures).toMatchObject({ documents: 4, documentsReadable: 2, blockedDocuments: 1, blockedDocumentName: "B.pdf" });
+  });
+
   it("counts documents, blocked ones (failed status or failed run), requests across the three tabs, and the period", () => {
     const figures = dashboardFiguresFromReads(
       {

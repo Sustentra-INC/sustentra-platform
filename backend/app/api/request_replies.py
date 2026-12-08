@@ -21,7 +21,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Header, HTTPException, Request, Response, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Header, HTTPException, Query, Request, Response, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -32,6 +32,13 @@ from backend.app.api.s1_access import can_see, s1_reader, s1_writer
 from backend.app.core.auth import CurrentUser
 from backend.app.core.db import get_db_session, get_sessionmaker_dependency
 from backend.app.services import file_renderer as renderer
+from backend.app.services.document_content_service import (
+    FocusError,
+    UnreadableContent,
+    UnsupportedContent,
+    document_content,
+    document_content_at,
+)
 from backend.app.services import request_notification_service as notifications
 from backend.app.services import request_reply_service as replies
 from backend.app.services import request_service as rs
@@ -321,6 +328,44 @@ async def preview_file(
         raise _fail(exc) from exc
     except renderer.RenderError as exc:
         raise _render_failed(exc) from exc
+
+
+@router.get("/engagements/{engagement_id}/requests/{ask_id}/replies/{reply_id}/files/{file_id}/content")
+async def file_content(
+    engagement_id: str,
+    ask_id: str,
+    reply_id: str,
+    file_id: str,
+    response: Response,
+    sheet: str | None = Query(None, max_length=300),
+    cell: str | None = Query(None, max_length=40),
+    user: CurrentUser = Depends(s1_reader),
+    db: AsyncSession = Depends(get_db_session, scope="function"),
+) -> dict[str, Any]:
+    """B-5: what a CSV, Excel, Word, text or email reply file holds, as the documents route gives it
+    (``kind`` sheets or lines, ``truncated``; with ``sheet`` and ``cell`` a window around the cell and ``focus``).
+    A PDF or an image has pages: 415. A view, like preview: not audited."""
+
+    try:
+        _engagement_row, file, path = await _served(db, engagement_id, ask_id, reply_id, file_id, user)
+    except ReplyError as exc:
+        raise _fail(exc) from exc
+
+    def read() -> dict[str, Any]:
+        if sheet is None and cell is None:
+            return document_content(path, file.get("content_type"))
+        return document_content_at(path, file.get("content_type"), sheet, cell)
+
+    try:
+        content = await run_in_threadpool(read)
+    except FocusError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.code) from exc
+    except UnsupportedContent as exc:
+        raise HTTPException(status_code=415, detail=str(exc)) from exc
+    except UnreadableContent as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    response.headers.update(renderer.NO_STORE)
+    return content
 
 
 @router.get("/engagements/{engagement_id}/requests/{ask_id}/replies/{reply_id}/files/{file_id}/pages/{n}/image")

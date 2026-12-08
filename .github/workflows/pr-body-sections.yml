@@ -1,0 +1,32 @@
+name: pr-body-sections
+
+# A frontend PR into staging must say what a user can newly do and what they can no longer do
+# (docs/frontend/MASTER.md, rule 4). Fails when the body has no "## Added" or no "## Removed"
+# heading. "None" under a heading is fine.
+
+on:
+  pull_request:
+    branches: [staging]
+    paths: ["frontend/**"]
+    types: [opened, edited, reopened, synchronize]
+
+permissions:
+  contents: read
+
+jobs:
+  added-and-removed:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Body has "## Added" and "## Removed"
+        env:
+          BODY: ${{ github.event.pull_request.body }}
+        run: |
+          body="$(printf '%s' "$BODY" | tr -d '\r')"
+          missing=0
+          for section in Added Removed; do
+            if ! printf '%s\n' "$body" | grep -qE "^##[[:space:]]+${section}[[:space:]]*$"; then
+              echo "::error::The PR body has no \"## ${section}\" section. Use the PR template; write \"None\" if nothing."
+              missing=1
+            fi
+          done
+          exit $missing
