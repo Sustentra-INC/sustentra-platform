@@ -3011,7 +3011,7 @@ html, body { margin: 0; padding: 0; }
 .s1-people { display: flex; flex-direction: column; gap: var(--sp-2-5); }
 .s1-people__head, .s1-people__row { display: grid; align-items: center; gap: var(--sp-2-5); }
 .s1-people__row--contact { grid-template-columns: var(--setup-avatar) minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, 1fr) var(--button-h); }
-.s1-people__row--team { grid-template-columns: var(--setup-avatar) minmax(0, 1.4fr) var(--setup-initial-w) minmax(0, 1.6fr) var(--button-h); }
+.s1-people__row--team { grid-template-columns: var(--setup-avatar) minmax(0, 1.4fr) var(--setup-initial-w) minmax(0, 1.6fr) minmax(0, 1.4fr) var(--button-h); }
 .s1-people__head { padding: 0 var(--sp-2-5); font-size: var(--text-sm); font-weight: var(--weight-strong); color: var(--ink-3); }
 .s1-people__row { padding: var(--sp-2-5); border-radius: var(--r-card); background: var(--sf-sunken); }
 .s1-people__row .s1-input { min-width: 0; padding: 0 var(--setup-field-pad-x); border-radius: var(--r-ctl); text-overflow: ellipsis; }
@@ -3034,7 +3034,7 @@ html, body { margin: 0; padding: 0; }
 @media (max-width: 62.5rem) { /* narrow: the rows drop their avatars */
   .s1-people__avatar { display: none; }
   .s1-people__row--contact { grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, 1fr) var(--button-h); }
-  .s1-people__row--team { grid-template-columns: minmax(0, 1.4fr) var(--setup-initial-w-narrow) minmax(0, 1.6fr) var(--button-h); }
+  .s1-people__row--team { grid-template-columns: minmax(0, 1.4fr) var(--setup-initial-w-narrow) minmax(0, 1.6fr) minmax(0, 1.4fr) var(--button-h); }
   .s1-people__row--contact .s1-people__title, .s1-people__error--c2 { grid-column: 1; }
   .s1-people__row--contact .s1-people__phone, .s1-people__error--c3 { grid-column: 2; }
   .s1-people__error--c4 { grid-column: 3; }

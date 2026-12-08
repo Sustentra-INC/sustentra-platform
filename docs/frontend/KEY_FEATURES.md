@@ -120,6 +120,7 @@ Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the scr
 - Reporting period picker — `frontend/features/s1/tests/dateRangePicker.test.tsx` › "renders trigger with formatted dates and day count"
 - Add team members from the directory — `frontend/features/s1/tests/teamMemberPicker.test.tsx` › "searches members by name or email, asks the server with q, and fills the row from the directory"
 - Invite an unknown address to the team — `frontend/features/s1/tests/teamMemberPicker.test.tsx` › "offers an invite for an unknown address, sends it, then adds them to the team"
+- Engagement team Login column — `frontend/features/s1/tests/setupSave.test.tsx` › "shows each team member's login, lets a typed member's login be corrected, and leaves a picked member's alone"
 - Vehicle groups — `frontend/features/s1/tests/setupVehicleGroups.test.tsx` › "does not save a group until it is complete, then saves it beside the other recalculation inputs"
 - In-scope data points — `frontend/features/s1/tests/inScopeDataPoints.test.tsx` › "shows the live list in Setup and reports an unticked data point"
 - Read-only for Sustentra staff — `frontend/features/s1/tests/setupContract.test.tsx` › "is read-only for Sustentra staff: every field disabled, one line says so"
@@ -138,4 +139,3 @@ These are listed so they are not forgotten. Each gets a test when it is brought 
 
 - Raise follow-up next to Reopen, if Claire wants both (section 2, row 6) — no test yet
 - Type the reporting period (section 2, row 7) — no test yet
-- Engagement team Login column (section 2, row 8) — no test yet
