@@ -100,6 +100,7 @@ Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the scr
 - Download the workpaper — `frontend/features/s1/tests/workpaperDownload.test.tsx` › "fetches with the session, saves under the server's file name, revokes the URL and refreshes the list at once"
 - Download a saved copy — `frontend/features/s1/tests/workpaperDownload.test.tsx` › "downloads a saved copy the same way, with one download at a time"
 - Document counts: fully reviewed, then awaiting review — `frontend/features/s1/tests/backendOutput.test.tsx` › "counts fully reviewed documents, then the ones with values awaiting review"
+- Output names the emission factor sources the server lists — `frontend/features/s1/tests/backendOutput.test.tsx` › "names the emission factor sources the server lists, and 'Not set' when it lists none"
 
 ## Requests
 

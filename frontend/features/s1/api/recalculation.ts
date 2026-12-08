@@ -504,8 +504,20 @@ export function uncountedGroups(uncounted: UncountedValues | undefined) {
 
 export { plural as pluralCount };
 
+/** An emission factor source as the server names it (verification.md, `ef_sources_used`): `label` is the words to print. */
+export interface EfSourceUsed {
+  id: string;
+  label: string;
+  edition: string;
+}
+
 export interface Recalculation {
   engagement_id: string;
+  /** R-3: the factor sources the counted lines were calculated on, default first; `[]` where nothing is counted. */
+  ef_sources_used?: {
+    scopes: { scope1: EfSourceUsed[]; scope2_location: EfSourceUsed[]; scope2_market: EfSourceUsed[] };
+    categories: Record<string, EfSourceUsed[]>;
+  };
   /** The set the numbers use: the one chosen in Methodology review (AR5 when none is confirmed). */
   gwp_set: string | null;
   /** The Methodology review row that drove the choice (null: the default). */
@@ -773,6 +785,13 @@ export interface RollupStep {
 }
 
 /** The GWP set as Results and the workpaper name it (the server's wording, else the set alone). */
+/** The names of the factor sources the scopes were calculated on, each once, in the server's order; none when it lists none. */
+export function efSourceLabels(result: Pick<Recalculation, "ef_sources_used">): string[] {
+  const scopes = result.ef_sources_used?.scopes;
+  if (!scopes) return [];
+  return [...new Set([...(scopes.scope1 ?? []), ...(scopes.scope2_location ?? []), ...(scopes.scope2_market ?? [])].map((s) => s.label))];
+}
+
 export function gwpLabel(result: Pick<Recalculation, "gwp_set" | "gwp_label">): string {
   return result.gwp_label ?? result.gwp_set ?? "not set";
 }
