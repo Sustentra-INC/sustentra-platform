@@ -95,6 +95,7 @@ GHG_ACTIVITY_RE = re.compile(
     r"|\b(?:gallons?|litres?|liters?|therms?|ccf|mcf|kwh|mwh|mmbtu|dth|fuel type|odometer|run hours|meter reading)\b")
 # Fluorinated-gas inventory types match the word "inventory" alone; they are not bills, tickets or logs.
 FGAS_INVENTORY_TYPES = frozenset({"CT-S1-FGASINV", "CT-S1-EQUIPLEAK", "CT-S1-ELECSF6", "CT-S1-FGASPROC"})
+MAY_ALSO_BE_FLEET_LOG = "may also be a fleet fuel log \u2014 confirm the type"
 MAY_BE_REPORT = "may be a company GHG report \u2014 move it to Block 1 if so"
 WORKBOOK_TYPE = "CT-GHG-WORKBOOK"
 SUMMARY_PREFIX = "CT-GHG-"
@@ -227,6 +228,16 @@ class ClassificationService:
             if MAY_BE_REPORT in str(primary.get("reason") or ""):
                 review_required = True
                 notes = f"The document {MAY_BE_REPORT}."
+
+            if primary["canonical_type_id"] == WORKBOOK_TYPE:
+                # A company workbook whose sheets also read as a fleet fuel log: the workbook wins (nothing in its
+                # tabs is offered as a value) but the fuel record stays a candidate and the type is to be confirmed.
+                fleet = [c for c in scored_candidates
+                         if MAY_ALSO_BE_FLEET_LOG in str(c.get("reason") or "") and c not in selected_candidates]
+                if fleet:
+                    selected_candidates = [*selected_candidates, *fleet]
+                    review_required = True
+                    notes = f"The document {MAY_ALSO_BE_FLEET_LOG}."
 
             base_result.update(
                 {
@@ -427,6 +438,8 @@ class ClassificationService:
         label = "cue: company GHG workbook (inventory summary sheet and calculation tabs)"
         for candidate in candidates:
             if candidate["canonical_type_id"] != WORKBOOK_TYPE:
+                if candidate["canonical_type_id"] == MOBILE_TYPE and candidate["confidence"] >= candidate["threshold"]:
+                    candidate["reason"] = f"{candidate['reason']}; {MAY_ALSO_BE_FLEET_LOG}".strip("; ")
                 candidate["confidence"] = round(min(candidate["confidence"], candidate["threshold"] - 0.01), 4)
                 candidate["review_required"] = True
         of_type = [c for c in candidates if c["canonical_type_id"] == WORKBOOK_TYPE]

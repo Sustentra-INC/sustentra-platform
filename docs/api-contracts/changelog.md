@@ -4,6 +4,8 @@
 
 No route or field change. Classifier signal only. A workbook of three or more visible sheets whose first visible sheet is the inventory summary (title naming a GHG inventory/summary/report, Scope 1 and Scope 2, tonnes CO2e as "t CO2e" or a "CO2e (MT)" column, a year, no bill labels) is `CT-GHG-WORKBOOK` (status `classified`, no review needed), and no evidence type is offered for its tabs. It sits in Block 1 with no values to accept. Debo: nothing to wire.
 
+Review follow-up: when the workbook's tabs also read as a fleet fuel log, the document stays `classified` as `CT-GHG-WORKBOOK` (no values to accept) but `review_required` is true with note "The document may also be a fleet fuel log — confirm the type.", and the `CT-S1-MOBFUEL` candidate stays in `candidate_matches` (below its threshold, so it adds no targets). Claire's two samples both carry it.
+
 Classifier corpus check (128 tracked sample documents, before and after): only `company_workbooks/sample_a_typical.xlsx` (`CT-S1-MOBFUEL` multi_type_candidate, 0.96 -> `CT-GHG-WORKBOOK` classified, 1.0) and `sample_b_messy.xlsx` (`CT-S1-MOBFUEL` 0.66 -> `CT-GHG-WORKBOOK` 0.8) change type. No emission total changes.
 
 ## No AI spend, limits or provider details for customers (6 Dec)
