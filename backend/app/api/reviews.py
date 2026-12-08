@@ -27,7 +27,12 @@ from backend.app.repositories.s1_postgres import is_lock_timeout
 from backend.app.services import category_lock, engagement_service, workpaper_item_service
 from backend.app.services.audit_log import write_audit_event_in_own_transaction
 from backend.app.services.review_decision_service import AuditContext, ReviewDecisionService
-from backend.app.services.reviewed_evidence import mark_review_targets, reviews_for_latest_type
+from backend.app.services.reviewed_evidence import (
+    mark_review_targets,
+    resolve_decisions,
+    reviews_for_latest_type,
+    without_retracted,
+)
 
 router = APIRouter(prefix="/v1", tags=["reviews"])
 
@@ -211,9 +216,39 @@ def review_field(
         raise
 
 
+def latest_per_candidate(decisions: list[dict]) -> set[str]:
+    """Ids of the latest decision on each candidate that is neither taken back nor a taking back: what is live when
+    there is no read to judge the decisions by (an evidence's list)."""
+
+    latest: dict[str, str] = {}
+    for d in without_retracted(decisions):
+        if d.get("review_decision_id"):
+            latest[str(d.get("candidate_id"))] = str(d["review_decision_id"])
+    return set(latest.values())
+
+
+def with_location_keys(decisions: list[dict], live: set[str] | None = None) -> list[dict]:
+    """Every decision carries ``live`` (true only for the latest decision that applies to its candidate: the one a card
+    is built from; ``live`` is worked out as ``latest_per_candidate`` when not given) and the B-1 keys: ``reviewed_location`` (None when none was given, and for every decision made
+    before B-1), ``added_by_reviewer``, ``reviewer_entered`` and ``retracts_review_decision_id``; a decision a reviewer
+    removed also carries ``removed_by_decision_id``. Copies; the stored decisions are not changed."""
+
+    taken_back = {str(d["retracts_review_decision_id"]): d.get("review_decision_id") for d in decisions
+                  if d.get("decision") == "retracted" and d.get("retracts_review_decision_id")}
+    live = latest_per_candidate(decisions) if live is None else live
+    out = []
+    for d in decisions:
+        shown = {"reviewed_location": None, "added_by_reviewer": False, "reviewer_entered": False,
+                 "retracts_review_decision_id": None, **d, "live": str(d.get("review_decision_id")) in live}
+        if str(d.get("review_decision_id")) in taken_back:
+            shown["removed_by_decision_id"] = taken_back[str(d.get("review_decision_id"))]
+        out.append(shown)
+    return out
+
+
 @router.get("/evidence/{evidence_id}/reviews")
 def list_evidence_reviews(evidence_id: str, user: CurrentUser = Depends(s1_reader)) -> list[dict]:
-    return visible(_service.list_by_evidence(evidence_id), user)
+    return with_location_keys(visible(_service.list_by_evidence(evidence_id), user))
 
 
 @router.get("/documents/{document_id}/reviews")
@@ -227,15 +262,21 @@ def list_document_reviews(document_id: str, user: CurrentUser = Depends(s1_reade
 
     results = visible(pipeline_service().list_extraction_results_by_document(document_id), user)
     if not results:
-        return reviews
+        return with_location_keys(reviews, set())  # nothing was read: no decision applies to anything
     # A decision made before a read as another document type was stored applies to none of its values: still listed.
     applying = reviews_for_latest_type(results, reviews)
-    marked = iter(mark_review_targets(results[-1].get("items") or [], applying))
+    items = results[-1].get("items") or []
+    marked = iter(mark_review_targets(items, applying))
     kept = {id(d) for d in applying}
-    return [next(marked) if id(d) in kept else {**d, "applies_to_candidate_id": None} for d in reviews]
+    live = {str(r.decision["review_decision_id"]) for r in resolve_decisions(items, applying)
+            if r.decision and r.decision.get("review_decision_id")}
+    return with_location_keys(
+        [next(marked) if id(d) in kept else {**d, "applies_to_candidate_id": None} for d in reviews], live)
 
 
 @router.get("/candidates/{candidate_id}/reviews/latest")
 def latest_candidate_review(candidate_id: str, user: CurrentUser = Depends(s1_reader)) -> dict:
     own = visible(_service.list_by_candidate(candidate_id), user)
-    return require_visible(own[-1] if own else None, user, "No review decision found for candidate.")
+    live = without_retracted(own)  # B-1: an added value the reviewer took back is no longer a decision on it
+    return require_visible(with_location_keys(live[-1:])[0] if live else None, user,
+                           "No review decision found for candidate.")

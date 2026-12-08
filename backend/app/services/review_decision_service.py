@@ -30,7 +30,12 @@ AUDIT_EVENT_TYPES = {
     "edited": "review_value_edited",
     "rejected": "review_value_rejected",
     "needs_more_evidence": "review_value_more_evidence_requested",
+    "retracted": "review_value_removed",  # B-1: a reviewer took back a value they added
 }
+# B-1: an ``edited`` decision made through POST /documents/{id}/added-values has its own event.
+ADDED_EVENT_TYPE = "review_value_added"
+# The keys a caller of ``submit_decision`` may add to the record (B-1); anything else is refused.
+EXTRA_KEYS = frozenset({"reviewed_location", "added_by_reviewer", "reviewer_entered", "retracts_review_decision_id"})
 
 
 class CountChanged(Exception):
@@ -69,8 +74,20 @@ def audit_event_for(record: dict, context: AuditContext) -> dict[str, Any]:
         "pipeline_run_id": context.pipeline_run_id,
         "decision": record["decision"],
     }
+    event_type = AUDIT_EVENT_TYPES[record["decision"]]
+    if record.get("reviewer_entered") and record["decision"] == "edited":
+        # B-1: ids, the field, the record and whether a place was given: never the value, its unit or a cell's text
+        event_type = ADDED_EVENT_TYPE
+        ids["record_index"] = (record.get("candidate_snapshot") or {}).get("record_index")
+        place = record.get("reviewed_location")
+        ids["has_location"] = place is not None
+        if isinstance(place, dict) and isinstance(place.get("page_number"), int):
+            ids["page"] = place["page_number"]  # a page number is a place, not a value
+        ids["phase"] = 2 if record.get("added_by_reviewer") else 1
+    elif record["decision"] == "retracted":
+        ids["removed_review_decision_id"] = record.get("retracts_review_decision_id")
     return {
-        "event_type": AUDIT_EVENT_TYPES[record["decision"]],
+        "event_type": event_type,
         "org_id": context.org_id,
         "actor_user_id": context.actor_user_id,
         "actor_role": context.actor_role,
@@ -79,7 +96,7 @@ def audit_event_for(record: dict, context: AuditContext) -> dict[str, Any]:
         "request_id": context.request_id,
         "ip_address": context.ip_address,
         "user_agent": context.user_agent,
-        "metadata": {k: v for k, v in ids.items() if v is not None},
+        "metadata": {k: v for k, v in ids.items() if v is not None},  # False and 0 are kept
     }
 
 REQUIRED_CANDIDATE_FIELDS = (
@@ -128,8 +145,10 @@ class ReviewDecisionService:
         reviewer_note: str | None = None,
         org_id: str | None = None,
         audit: AuditContext | None = None,
+        extra: dict[str, Any] | None = None,
     ) -> dict:
-        data = self._decision_record(candidate, decision, reviewer_id, reviewed_value, reviewed_unit, reviewer_note, org_id)
+        data = self._decision_record(
+            candidate, decision, reviewer_id, reviewed_value, reviewed_unit, reviewer_note, org_id, extra=extra)
         if audit is None:
             return self._repository.save(data)
         event = audit_event_for(data, audit)
@@ -212,12 +231,20 @@ class ReviewDecisionService:
         reviewed_unit: str | None,
         reviewer_note: str | None,
         org_id: str | None,
+        extra: dict[str, Any] | None = None,
     ) -> dict:
-        """The validated record of one decision (not yet saved): the one place a decision's record is built."""
+        """The validated record of one decision (not yet saved): the one place a decision's record is built.
+        ``extra`` (B-1): the place a reviewer gave and the markers of an added or taken-back value; the PUT review
+        route never passes it, so a client cannot write these keys through it. ``retracted`` is allowed only with
+        ``retracts_review_decision_id``."""
 
         self._validate_candidate(candidate)
+        extra = dict(extra or {})
+        unknown = sorted(set(extra) - EXTRA_KEYS)
+        if unknown:
+            raise ValueError(f"Unknown decision key(s): {unknown}.")
 
-        if decision not in VALID_DECISIONS:
+        if decision not in VALID_DECISIONS and not (decision == "retracted" and extra.get("retracts_review_decision_id")):
             raise ValueError(
                 f"Invalid decision '{decision}'. Allowed: {sorted(VALID_DECISIONS)}."
             )
@@ -243,6 +270,7 @@ class ReviewDecisionService:
             "candidate_snapshot": copy.deepcopy(candidate),
             "source_reference": copy.deepcopy(candidate["source_reference"]),
             "org_id": org_id,
+            **extra,
         }
 
         # Validate against the strict domain model before persisting.
@@ -322,7 +350,7 @@ class ReviewDecisionService:
                 raise ValueError("edited decision requires a reviewed_value.")
             return reviewed_value, reviewed_unit
 
-        # rejected / needs_more_evidence: no reviewed value or unit.
+        # rejected / needs_more_evidence / retracted: no reviewed value or unit.
         if reviewed_value is not None or reviewed_unit is not None:
             raise ValueError(
                 f"'{decision}' decision must not include reviewed_value or reviewed_unit."

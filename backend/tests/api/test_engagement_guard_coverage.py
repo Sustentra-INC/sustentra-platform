@@ -37,6 +37,8 @@ CHILD_IDS = frozenset({"copy_id", "ask_id", "batch_id"})
 NESTED_BODY_FIELDS = frozenset({"approved_evidence"})
 # Inputs that are not guarded, each with the reason. (method, path regex, input name) -> why.
 ALLOWED: dict[tuple[str, str, str], str] = {
+    ("DELETE", r"^/(api/)?v1/documents/\{document_id\}/added-values/\{review_decision_id\}$", "review_decision_id"):
+        "B-1: found only among the decisions of the document in the path (guarded); another document's id is a 404",
     ("POST", r"^/(api/)?v1/orgs/\{org_id\}/tasks$", "engagement_id"):
         "org-scoped route; create_task refuses an engagement the caller cannot see (require_engagement_access)",
     ("GET", r"^/(api/)?v1/orgs/\{org_id\}/tasks(/mine)?$", "engagement_id"):

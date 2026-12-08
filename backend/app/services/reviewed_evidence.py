@@ -29,6 +29,7 @@ REFRIGERANT = "CT-S1-REFRSVC"
 THERMAL = "CT-S2-THERMAL"
 REVIEWED = ("accepted", "edited")
 NOT_FOR_PLACEMENT = ("rejected", "needs_more_evidence")  # a decision that says do not use this value
+RETRACTED = "retracted"  # B-1: a reviewer took back a value they added; see ``without_retracted``
 AI_SUGGESTED = "ai_suggested"  # validation flag of a value Claude read (services/ai_extraction.py)
 # Validation flag on a field whose edit or reject carried over a re-read where the extracted value changed.
 VALUE_CHANGED = "extracted_value_changed_since_review"
@@ -855,6 +856,26 @@ def effective_decision(item: dict[str, Any], decision: dict[str, Any], *,
     return EffectiveDecision(decision, True, value_changed=not unchanged, same_record=True)
 
 
+def retracted_ids(reviews: Iterable[dict[str, Any]]) -> set[str]:
+    """Ids of the decisions a ``retracted`` decision takes back (B-1)."""
+
+    return {str(d["retracts_review_decision_id"]) for d in reviews
+            if d.get("decision") == RETRACTED and d.get("retracts_review_decision_id")}
+
+
+def without_retracted(reviews: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The decisions that can still apply: the ``retracted`` decisions themselves and the decisions they take back
+    are left out (the same objects, in the same order). A value a reviewer added and then removed is back to what it
+    was before: an earlier decision on it applies again, and with none it is unreviewed. Nothing is deleted: the history
+    keeps both. A retraction of an unknown id takes nothing back."""
+
+    decisions = list(reviews)
+    gone = retracted_ids(decisions)
+    if not gone:
+        return decisions
+    return [d for d in decisions if d.get("decision") != RETRACTED and str(d.get("review_decision_id")) not in gone]
+
+
 def resolve_decisions(items: list[dict[str, Any]], reviews: Iterable[dict[str, Any]]) -> list[Resolution]:
     """For each extracted item (same order), the reviewer decision that applies to it.
 
@@ -863,7 +884,7 @@ def resolve_decisions(items: list[dict[str, Any]], reviews: Iterable[dict[str, A
     that identifies one record of the read. Decisions are matched within their own document only.
     The latest decision that applies wins."""
 
-    decisions = [d for d in reviews]
+    decisions = without_retracted(reviews)  # B-1: a value a reviewer added and removed is as if never added
     by_id: dict[str, list[int]] = {}
     by_field: dict[tuple[str, str], list[int]] = {}
     for i, d in enumerate(decisions):
