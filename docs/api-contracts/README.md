@@ -179,7 +179,6 @@ These exist in the app. Each is in the generated route table and is listed here 
 | `POST /api/v1/engagements/{engagement_id}/documents` | registers metadata for an already stored file; upload does this |
 | `POST /api/v1/documents/{document_id}/pipeline/process`, `POST /api/v1/pipeline/local/process-document` | read-now routes for local tools and tests; use `processing-runs`. `local/process-document` answers 404 on staging and prod |
 | `GET /api/v1/pipeline/runs/{pipeline_run_id}`, `GET /api/v1/pipeline/evidence/{evidence_id}/latest-run`, `GET /api/v1/pipeline/evidence/{evidence_id}/status` | pipeline internals |
-| `GET /api/v1/engagements/{engagement_id}/evidence`, `GET /api/v1/evidence/{evidence_id}` | placeholders returning a fixed demo payload |
 | `POST /api/v1/evidence/{evidence_id}/approved-evidence/project`, `GET /api/v1/evidence/{evidence_id}/approved-evidence/latest`, `GET /api/v1/approved-evidence/{approved_evidence_id}`, `GET /api/v1/engagements/{engagement_id}/approved-evidence` | the older approved-evidence projection; the recalculation reads decisions directly |
 | `POST /api/v1/methodology/s2/run` | the older S2 methodology engine |
 | `POST /api/v1/assistant/chat` | placeholder |

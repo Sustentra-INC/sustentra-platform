@@ -618,8 +618,6 @@ These routes exist in the backend and appear in no screen table above. Do not bu
 | `POST` | `/api/v1/pipeline/local/process-document` | Local tools and tests. `404` on staging and prod |
 | `GET` | `/api/v1/pipeline/runs/{pipeline_run_id}` | Pipeline internals |
 | `GET` | `/api/v1/pipeline/evidence/{evidence_id}/status` | Pipeline internals |
-| `GET` | `/api/v1/engagements/{engagement_id}/evidence` | Placeholder that returns a fixed demo payload |
-| `GET` | `/api/v1/evidence/{evidence_id}` | Placeholder that returns a fixed demo payload |
 | `POST` | `/api/v1/evidence/{evidence_id}/approved-evidence/project` | The older approved-evidence projection. The recalculation reads decisions directly |
 | `GET` | `/api/v1/evidence/{evidence_id}/approved-evidence/latest` | Same older projection |
 | `GET` | `/api/v1/approved-evidence/{approved_evidence_id}` | Same older projection |
