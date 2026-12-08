@@ -53,7 +53,8 @@ CHOICE, INPUT = "choice", "input"
 SIDES = ("company", "recomputed")
 CHOICE_ACTIONS = ("accept", "choose", "reject", "revert")
 INPUT_ACTIONS = ("accept", "edit", "reject", "revert")
-MAX_TEXT = 200  # a text value, a choice or input id
+MAX_TEXT = 200  # a text value
+MAX_ID = 1024  # a choice or input id: "<input>/<document id>/<candidate id>" of a real Step 1 record is ~232
 MAX_UNIT = 40
 MAX_NUMBER = 1e15
 EXTRAS = ("reason", "unit", "document_id", "kind", "basis")  # what a revert restores beyond status and value
@@ -142,7 +143,7 @@ def new_record(stream: str) -> dict[str, Any]:
 
 
 def clean_id(value: Any, what: str) -> str:
-    if not isinstance(value, str) or not value.strip() or len(value) > MAX_TEXT or _CONTROL.search(value):
+    if not isinstance(value, str) or not value.strip() or len(value) > MAX_ID or _CONTROL.search(value):
         raise ReviewInvalid(f"The {what} is not valid.")
     return value
 

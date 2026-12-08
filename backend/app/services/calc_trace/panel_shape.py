@@ -55,13 +55,13 @@ def total_name(line: dict[str, Any]) -> str:
     return f"Total {CO2E_UNIT} of {named}" if named else f"Total {CO2E_UNIT}"
 
 
-def depends_on(input_id: str, unconfirmed: bool = False) -> list[str] | None:
+def depends_on(input_id: str) -> list[str] | None:
     """The Methodology Review decisions an input's value follows: the factor follows the factor source, the GWP the
     GWP set, the share the consolidated share. The equation a gas is worked on is a per-line choice, not a
     Methodology decision, so it is not marked."""
 
     base = input_id.split("#", 1)[0]
-    if base.startswith(("ef2.", "ef.")) and not unconfirmed:
+    if base.startswith(("ef2.", "ef.")):
         return ["ef_source"]
     if base.startswith("gwp."):
         return ["gwp_set"]
@@ -81,14 +81,15 @@ def complete(trace: LineTrace, line: dict[str, Any]) -> None:
                 block.display_name = unit_source.BLOCK_NAME
                 if any(c.id == unit_source.CHOICE_ID for c in trace.choices):
                     block.choice_id = unit_source.CHOICE_ID
-    # BE-11e: a factor follows a Methodology decision only when the scope's source is one (confirmed and mapped)
-    unconfirmed = any(f in trace.flags for f in ("ef_source_unconfirmed", "ef_source_ambiguous"))
+    # E9: a factor and the factor-source choice always follow the Methodology decision, also while the scope's
+    # source is the default (nothing confirmed or mapped yet): the contract says so, and the panel draws them purple.
+    # The line's `ef_source_unconfirmed` / `ef_source_ambiguous` flag still says the decision is not made.
     for choice in trace.choices:
         choice.depends_on = (["method"] if choice.id == "method" else
-                             ["ef_source"] if choice.id == "ef_source" and choice.chosen_by == "default" and not unconfirmed
+                             ["ef_source"] if choice.id == "ef_source" and choice.chosen_by == "default"
                              else None)
     for item_id, item in trace.inputs.items():
-        item.depends_on = depends_on(item_id, unconfirmed)
+        item.depends_on = depends_on(item_id)
         entered = item.recomputed is not None and item.recomputed.source is not None \
             and item.recomputed.source.kind == "entered"
         if entered:  # a reviewer's own value no longer follows the Methodology decision

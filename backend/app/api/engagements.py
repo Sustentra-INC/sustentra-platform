@@ -431,7 +431,13 @@ async def update_engagement(
     row = await engagement_service.update_engagement(db, current["id"], changes)
     event = "engagement_archived" if changes.get("status") == "archived" else "engagement_updated"
     changed = _changed_keys(current.get("settings"), row.get("settings")) if "settings" in changes else []
-    await _audit(db, request, user, event, row, sorted(changes), changed)
+    # B-7: log what a save really changed. The Setup autosaves the whole form, so most saves change nothing
+    # (no event) or one field (only that field is named).
+    really = sorted(k for k in changes if (bool(changed) if k == "settings" else current.get(k) != row.get(k)))
+    if event == "engagement_archived":
+        await _audit(db, request, user, event, row, sorted(changes), changed)
+    elif really:
+        await _audit(db, request, user, event, row, really, changed if "settings" in really else None)
     if "settings" in changes:  # BE-8: a contact removed from Setup, or given another email, loses its portal access
         await client_portal_service.revoke_changed_contacts(
             db, row, current.get("settings"), row.get("settings"), user,

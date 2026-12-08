@@ -283,7 +283,7 @@ def test_bad_side_action_reason_and_document_id() -> None:
     with pytest.raises(ReviewInvalid, match="document id"):
         edit(new(), 1, side="company", document_id="D\x00")
     with pytest.raises(ReviewInvalid, match="document id"):
-        edit(new(), 1, side="company", document_id="D" * 201)
+        edit(new(), 1, side="company", document_id="D" * 1025)
 
 
 def test_a_long_history_stays_inside_the_size_limit_and_never_loses_the_last_value() -> None:
@@ -306,7 +306,7 @@ def test_item_keys_fit_the_workpaper_key_rule_for_any_line_key() -> None:
 
 def test_clean_id() -> None:
     assert c.clean_id("equation:CO2", "x") == "equation:CO2"
-    for bad in ("", "  ", None, 5, "a\x00b", "a\nb", "x" * 201):
+    for bad in ("", "  ", None, 5, "a\x00b", "a\nb", "x" * 1025):
         with pytest.raises(ReviewInvalid):
             c.clean_id(bad, "choice id")
 
