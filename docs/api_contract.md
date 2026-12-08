@@ -292,11 +292,8 @@ The reviewer's decisions on the client's stated boundary and methods. Each decis
     ones included; a refused call before the request is not. One `methodology_prefill` audit event with outcome,
     counts and cost only.
 
-### GET /v1/engagements/{engagement_id}/evidence
-List evidence entities produced under the engagement.
-
-### GET /v1/evidence/{evidence_id}
-Get one evidence record including candidate and review summary.
+### Removed in R-2
+`GET /v1/engagements/{engagement_id}/evidence` and `GET /v1/evidence/{evidence_id}` returned a fixed demo payload and are gone (404). Use `GET /v1/engagements/{engagement_id}/documents` and `GET /v1/evidence/{evidence_id}/documents`.
 
 ### PUT /v1/evidence/{evidence_id}/fields/{field_name}/review
 Persist reviewer decision for a candidate field.
@@ -577,8 +574,8 @@ decision (`payload.facilityId`, which wins over every rule), under the engagemen
 actor is the session's. Safe to repeat: when the document is already on that facility the answer is 200 with the saved
 payload and nothing is written or logged. `expected_facility_id` (null for none) is the facility the page believes the
 document is on; when it is sent and is not what is saved, 409 ("Another reviewer already chose a facility for this document.
-Reload Evidence to see it.") and nothing is written. A document with saved moves (`placements`) is 409 ("This document was
-moved by hand. Move it back to Unassigned first, or place it from the Evidence tree."). 422 for a facility that is not in Setup,
+Reload Supporting documents to see it.") and nothing is written. A document with saved moves (`placements`) is 409 ("This document was
+moved by hand. Move it back to Unassigned first, or place it from Supporting documents."). 422 for a facility that is not in Setup,
 for any other key in the body, and for a kind of document that is not placed on a facility (vehicle fuel, summaries); 404 for
 a document that is not on the Evidence page or an engagement of another org; writers only (a provider admin is 403).
 

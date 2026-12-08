@@ -460,8 +460,10 @@ def test_a_document_save_from_a_stale_tab_cannot_undo_a_move_or_a_deletes_moves(
                  {"payload": {"documentId": "NEW", "placements": [{"from": "a", "to": "b"}], "note": "n"}})
     assert first.status_code == 200 and first.json()["payload"] == {"documentId": "NEW", "note": "n"}
     # the other kinds are untouched
-    assert call("PUT", path(engagement_id, "workpaper-items/finding/F-1"), "a_member",
-                {"payload": {"placements": [1]}}).json()["payload"] == {"placements": [1]}
+    saved = call("PUT", path(engagement_id, "workpaper-items/finding/F-1"), "a_member",
+                 {"payload": {"placements": [1]}}).json()["payload"]
+    assert saved["placements"] == [1]  # kept as sent; only the server's actor and time fields (R-1) are added
+    assert {k for k in saved if k != "placements"} == {"registeredBy", "registeredAt", "recordedBy", "recordedAt"}
 
 
 def test_a_first_document_save_racing_a_first_move_does_not_fail_or_deadlock(store: FakeStore) -> None:
@@ -693,7 +695,7 @@ def test_a_document_that_was_moved_by_hand_is_not_silently_re_placed(store: Fake
     refused = place(engagement_id, "F2")
     assert refused.status_code == 409
     assert refused.json()["detail"] == ("This document was moved by hand. Move it back to where it was filed first, "
-                                        "or place it from the Evidence tree.")
+                                        "or place it from Supporting documents.")
     assert tree_lines(engagement_id)[PROPANE_KEY] == ["D0"] and facility_events(engagement_id) == []
     assert move(engagement_id, "D0", PROPANE_KEY, "stationary:general").status_code == 200  # back: the chain is empty again
     assert place(engagement_id, "F2").status_code == 200

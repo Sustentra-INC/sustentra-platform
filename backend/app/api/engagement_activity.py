@@ -61,6 +61,9 @@ class ActivityItem(BaseModel):
     label: str
     target: Target
     summary: str
+    count: int | None = None  # B-7: saves shown as this one row (only a run of Setup saves)
+    first_at: str | None = None
+    event_ids: list[str] | None = None
 
 
 class ActivityPage(BaseModel):
@@ -129,10 +132,12 @@ async def list_activity(
         size = log.check_limit(limit)
         filters = await _filters(types, user_id, from_, to, target_type, target_id)
         rows, more = await log.fetch_rows(db, engagement, filters, cursor=cursor, after=None, limit=size)
+        rows, more = await log.finish_last_group(db, engagement, filters, rows, more)
     except ActivityError as exc:
         raise _fail(exc) from exc
-    ctx = await _context(db, engagement, rows)
-    items = log.build_items(rows, ctx, str(engagement["id"]))
+    shown = log.group_saves(rows)  # repeated Setup saves by one person show once; the CSV keeps every event
+    ctx = await _context(db, engagement, shown)
+    items = log.build_items(shown, ctx, str(engagement["id"]))
     return ActivityPage(items=[ActivityItem(**i) for i in items],
                         next_cursor=log.next_cursor(engagement, filters, rows, more))
 
