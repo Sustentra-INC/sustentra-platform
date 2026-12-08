@@ -17,6 +17,7 @@ import type {
 import { differenceText, operandText, prettyUnit } from "./format";
 import { ChoicePills } from "./ChoicePills";
 export { ChoicePills };
+import { NoteButton } from "../Notes";
 import { ProvenanceLabel } from "../ProvenanceLabel";
 import { InputActions } from "./InputActions";
 import { NotAppliedNote, NotAppliedProvider } from "./NotApplied";
@@ -132,7 +133,7 @@ function OperationTable({ block, name, inputs, onOpenDocument }: { block: TraceB
   const single = isSingle(shape);
   const resultColumn = columns.get(shape.result.column);
   const label = (key: string) => columns.get(key)?.label ?? key;
-  const resultUnit = resultColumn?.is_result && resultColumn.unit ? ` (${prettyUnit(resultColumn.unit)})` : "";
+  const resultUnit = resultColumn?.is_result && resultColumn.unit ? ` (${resultColumn.display_unit ?? prettyUnit(resultColumn.unit)})` : "";
   const span = single ? 1 : shape.terms.length * 2 + 1;
   // No company number, or no company operation at all: the recomputed row shows no difference.
   const companyHasValue = hasValue(block.company);
@@ -275,7 +276,7 @@ function RowsTable({ block, input, name, onOpenDocument }: { block: TraceBlock; 
             );
           })}
           <tr className="s1-vw-steps__total">
-            <td colSpan={2}>{block.label}</td>
+            <td colSpan={2}>{block.display_name ?? block.label}</td>
             <td className="s1-vw-num">{total("company", block.company)}</td>
             <td className="s1-vw-num s1-cp-rec">{total("recomputed", block.recomputed)}</td>
           </tr>
@@ -296,7 +297,7 @@ function firstReader(trace: LineTrace, inputId: string): string | undefined {
 }
 
 function BlockView({ block, step, trace, onOpenDocument }: { block: TraceBlock; step: TraceStep; trace: LineTrace; onOpenDocument?: OpenDocument }) {
-  const name = `${step.title} · ${block.label}`;
+  const name = `${step.title} · ${block.display_name ?? block.label}`;
   const inputs = trace.inputs ?? {};
   // A block whose result is a summed input (twelve monthly bills, any number of parts) is drawn as that
   // input's rows and a total, never as a row of terms: the company gives one figure for the whole.
@@ -313,9 +314,9 @@ function BlockView({ block, step, trace, onOpenDocument }: { block: TraceBlock; 
   ].filter((a): a is string => Boolean(a)))];
   return (
     <div className={`s1-cp-block${unused ? " is-unused" : ""}`}>
-      {step.blocks.length > 1 || block.tag || assumed.length || choice ? (
+      {step.blocks.length > 1 || block.tag || assumed.length || choice || block.notes_key ? (
         <div className="s1-cp-block__head">
-          <h6>{block.label}</h6>
+          <h6>{block.display_name ?? block.label}</h6>
           {block.tag && TAG_TEXT[block.tag] ? <span className="s1-cp-tag">{TAG_TEXT[block.tag]}</span> : null}
           {assumed.map((a) => (
             <span key={a} className="s1-cp-tag s1-cp-tag--assumed">
@@ -328,6 +329,7 @@ function BlockView({ block, step, trace, onOpenDocument }: { block: TraceBlock; 
             </span>
           ) : null}
           {choice ? <ChoicePills choice={choice} compact onOpenDocument={onOpenDocument} /> : null}
+          {block.notes_key ? <NoteButton target={{ type: "calc_box", key: block.notes_key }} name={name} /> : null}
         </div>
       ) : null}
       {summed?.rows?.length ? (

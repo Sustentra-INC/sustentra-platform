@@ -51,12 +51,12 @@ MAX_DEPTH = 200
 MAX_IMAGE_BYTES = 1_000_000  # one inline image
 MAX_IMAGES_TOTAL = 8_000_000  # all inline images of one file
 MAX_XML_PARTS = 2_000  # entries of a Word package
-MAX_XML_BYTES = 20 * 1024 * 1024  # all XML of one Word package, unpacked
-MAX_XML_ELEMENTS = 1_000_000  # per part
+MAX_XML_BYTES = 4 * 1024 * 1024  # all XML of one Word package, unpacked (mammoth holds the tree: ~2 s, 35 MB per MB)
+MAX_XML_ELEMENTS = 150_000  # all XML of one Word package
+MAX_START_TAGS = 50_000  # tags of one body, counted before the sanitizer sees it
 MATCH_WINDOW = 200  # blocks looked at for a line, from where the last line was found
 CACHE_ENTRIES = 16
 
-_TAG = re.compile(r"<(/?)([a-zA-Z][a-zA-Z0-9:-]*)[^<>]*>")  # linear: only a rough depth count
 _IMAGE_TYPES = ("image/png", "image/jpeg", "image/gif")
 _DATA_IMAGE = re.compile(r"^data:image/(?:png|jpeg|gif);base64,[A-Za-z0-9+/]+={0,2}$")
 _BLOCK_TAGS = frozenset({"p", "h1", "h2", "h3", "h4", "h5", "h6", "li", "tr", "td", "th", "div", "blockquote", "dt",
@@ -298,11 +298,24 @@ class _Counted:
 
 
 _XML_PART_TYPES = ("/officedocument", "/styles", "/numbering", "/footnotes", "/endnotes", "/comments")
+_XML_HEAD_SKIP = b"\xef\xbb\xbf\xff\xfe\xfe\xff \t\r\n\x00"
 
 
-def _referenced_parts(archive: zipfile.ZipFile, used: list[int]) -> set[str]:
+def _clean_name(name: str) -> bool:
+    """A zip entry name as a real Word file writes it: no backslash, no leading slash, no ``.`` or ``..`` or empty
+    segment (mammoth joins paths as text, so ``word/../s.bin`` is an entry of its own that no normalizing check finds)."""
+
+    if not name or "\\" in name or name.startswith("/") or any(ord(ch) < 32 for ch in name):
+        return False
+    segments = name.split("/")
+    if segments[-1] == "":  # a directory entry
+        segments = segments[:-1]
+    return all(segment not in ("", ".", "..") for segment in segments)
+
+
+def _referenced_parts(archive: zipfile.ZipFile, used: list[int], elements: list[int]) -> set[str]:
     """Parts that a relationship names as one mammoth reads as XML (the document, styles, numbering, notes), whatever
-    their file name: a name without ``.xml`` does not hide a part from the check."""
+    their file name, in the two spellings a reader may look them up by (joined as text, and normalized)."""
 
     import posixpath
     from xml.etree import ElementTree
@@ -312,7 +325,7 @@ def _referenced_parts(archive: zipfile.ZipFile, used: list[int]) -> set[str]:
         if not info.filename.lower().endswith(".rels"):
             continue
         with archive.open(info) as stream:
-            scan_part(_Counted(stream, used), max_elements=MAX_XML_ELEMENTS, strict=True)
+            elements[0] += scan_part(_Counted(stream, used), max_elements=MAX_XML_ELEMENTS - elements[0], strict=True)
         with archive.open(info) as stream:
             root = ElementTree.fromstring(stream.read(MAX_XML_BYTES))
         base = posixpath.dirname(posixpath.dirname(info.filename))
@@ -320,56 +333,99 @@ def _referenced_parts(archive: zipfile.ZipFile, used: list[int]) -> set[str]:
             kind = str(rel.get("Type", "")).lower()
             target = str(rel.get("Target", ""))
             if rel.get("TargetMode") != "External" and kind.endswith(_XML_PART_TYPES) and target:
-                found.add(posixpath.normpath(target.lstrip("/") if target.startswith("/")
-                                             else posixpath.join(base, target)))
+                joined = target.lstrip("/") if target.startswith("/") else (f"{base}/{target}" if base else target)
+                found.update({joined, posixpath.normpath(joined)})
     return found
 
 
-def _check_xml_parts(path: Path) -> None:
-    """mammoth opens every XML part of the package (styles, numbering, notes...), not only the ones the text reader
-    does. Before it runs, every such part (by name ``.xml`` / ``.rels``, or named by a relationship) is streamed through
-    the same expat check the readers use (``scan_part`` strict: well-formed, element budget, no DOCTYPE in any
-    encoding or position, no token that expat would buffer whole), and the XML of the whole package is capped at
-    ``MAX_XML_BYTES`` unpacked, counted as it inflates."""
+def _looks_like_xml(archive: zipfile.ZipFile, info: zipfile.ZipInfo) -> bool:
+    with archive.open(info) as stream:
+        head = stream.read(64)
+    return head.lstrip(_XML_HEAD_SKIP).startswith(b"<")
 
-    used = [0]
+
+def _check_xml_parts(path: Path) -> None:
+    """mammoth opens XML parts the text reader does not (styles, numbering, notes, custom XML...), by names the
+    package chooses. Before it runs: an entry name that is not a plain relative path is refused; then every entry that
+    is not media (by name ``.xml`` / ``.rels``, named by a relationship, or whose bytes start like XML) is streamed
+    through the readers' expat check (``scan_part`` strict: well-formed, no DOCTYPE in any encoding or position, no
+    token expat would buffer whole). All of it together is capped at ``MAX_XML_BYTES`` unpacked (counted as it
+    inflates) and ``MAX_XML_ELEMENTS`` elements: this route holds the whole tree in memory."""
+
+    used, elements = [0], [0]
     try:
         with zipfile.ZipFile(path) as archive:
             infos = archive.infolist()
             if len(infos) > MAX_XML_PARTS:
                 raise UnreadableContent("The Word document has too many parts to show in its original layout.")
-            named = _referenced_parts(archive, used)
+            if not all(_clean_name(info.filename) for info in infos):
+                raise UnreadableContent("The Word document contains content that can't be shown safely.")
+            named = _referenced_parts(archive, used, elements)
             for info in infos:
                 lowered = info.filename.lower()
-                if (lowered.endswith((".xml", ".rels")) or info.filename in named) and not info.is_dir():
-                    if lowered.endswith(".rels"):
-                        continue  # scanned above
+                if info.is_dir() or lowered.endswith(".rels"):
+                    continue  # (relationship parts were scanned above)
+                if (lowered.endswith(".xml") or info.filename in named
+                        or (not lowered.startswith("word/media/") and _looks_like_xml(archive, info))):
                     with archive.open(info) as stream:
-                        scan_part(_Counted(stream, used), max_elements=MAX_XML_ELEMENTS, strict=True)
+                        elements[0] += scan_part(_Counted(stream, used), max_elements=MAX_XML_ELEMENTS - elements[0],
+                                                 strict=True)
     except zipfile.BadZipFile as exc:
         raise UnreadableContent("The file is not a valid .docx (it could not be opened).") from exc
+    except (ArchiveUnsafe, ArchiveMalformed) as exc:  # before ArchiveTooLarge, whose subclasses they are
+        raise UnreadableContent("The Word document contains content that can't be shown safely.") from exc
     except ArchiveTooLarge as exc:
         raise UnreadableContent("This Word document is too large to show in its original layout.") from exc
-    except (ArchiveUnsafe, ArchiveMalformed) as exc:
-        raise UnreadableContent("The Word document contains content that can't be shown safely.") from exc
+    except UnreadableContent:
+        raise
     except Exception as exc:  # noqa: BLE001 - a damaged relationship file or part
         raise UnreadableContent("The Word document could not be shown in its original layout.") from exc
 
 
+class _DepthCount(HTMLParser):
+    """Nesting and size of markup counted the way ``_Tree`` reads it (and so the way a browser does): a closing tag
+    closes only a tag that is open, ``<div/>`` still opens, comments and quoted ``<`` are not tags. Stops at the first
+    limit, so a hostile body costs a few milliseconds, not the sanitizer's quadratic pass."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.stack: list[str] = []
+        self.open: dict[str, int] = {}
+        self.starts = 0
+
+    def _start(self, tag: str, *, void: bool) -> None:
+        self.starts += 1
+        if self.starts > MAX_START_TAGS:
+            raise RenderTooLarge("This document is too large to show in its original layout. Use the lines view.")
+        if not void:
+            self.stack.append(tag)
+            self.open[tag] = self.open.get(tag, 0) + 1
+            if len(self.stack) > MAX_DEPTH:
+                raise RenderTooLarge("This document is too large to show in its original layout. Use the lines view.")
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self._start(tag, void=tag in _VOID)
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self._start(tag, void=tag in _VOID)
+
+    def handle_endtag(self, tag: str) -> None:
+        if self.open.get(tag):
+            while self.stack:
+                top = self.stack.pop()
+                self.open[top] -= 1
+                if top == tag:
+                    break
+
+
 def _check_depth(html: str) -> None:
-    """Refuse markup nested deeper than ``MAX_DEPTH`` before any parser walks it (a cheap pass over the tags)."""
+    """Refuse markup nested deeper than ``MAX_DEPTH`` or with more than ``MAX_START_TAGS`` tags, before sanitizing."""
 
     if len(html) > MAX_HTML_CHARS * 4:
         raise RenderTooLarge("This document is too large to show in its original layout. Use the lines view.")
-    depth = 0
-    for match in _TAG.finditer(html):
-        closing, name, selfclosing = match.group(1), match.group(2).lower(), match.group(0).endswith("/>")
-        if closing:
-            depth = max(0, depth - 1)
-        elif not selfclosing and name not in _VOID:
-            depth += 1
-            if depth > MAX_DEPTH:
-                raise RenderTooLarge("This document is too large to show in its original layout. Use the lines view.")
+    counter = _DepthCount()
+    counter.feed(html)
+    counter.close()
 
 
 def _convert_image(image: Any) -> dict[str, str]:

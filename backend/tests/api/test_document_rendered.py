@@ -316,7 +316,9 @@ _REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 _RELS_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
 
 
-def hostile_docx(*, styles: Any = None, footnotes: Any = None, styles_name: str = "word/styles.xml") -> bytes:
+def hostile_docx(*, styles: Any = None, footnotes: Any = None, styles_name: str = "word/styles.xml",
+                 notes_target: str = "footnotes.xml", notes_name: str = "word/footnotes.xml",
+                 extra: dict[str, bytes] | None = None) -> bytes:
     """A small, valid-looking package whose styles or footnotes part is built by the test (bytes, or an iterator of
     byte chunks that are deflated as they come, so the test itself stays small)."""
 
@@ -334,10 +336,12 @@ def hostile_docx(*, styles: Any = None, footnotes: Any = None, styles_name: str 
         archive.writestr("_rels/.rels", f'<Relationships xmlns="{_RELS_NS}"><Relationship Id="r1" Type="{_REL}/officeDocument" Target="word/document.xml"/></Relationships>')
         archive.writestr("word/_rels/document.xml.rels", f'<Relationships xmlns="{_RELS_NS}">'
                          f'<Relationship Id="s" Type="{_REL}/styles" Target="{styles_name.removeprefix("word/")}"/>'
-                         f'<Relationship Id="f" Type="{_REL}/footnotes" Target="footnotes.xml"/></Relationships>')
+                         f'<Relationship Id="f" Type="{_REL}/footnotes" Target="{notes_target}"/></Relationships>')
         archive.writestr("word/document.xml", f"<w:document {W_NS}><w:body><w:p><w:r><w:t>Bill</w:t></w:r></w:p></w:body></w:document>")
         put(archive, styles_name, styles if styles is not None else f"<w:styles {W_NS}/>".encode())
-        put(archive, "word/footnotes.xml", footnotes if footnotes is not None else f"<w:footnotes {W_NS}/>".encode())
+        put(archive, notes_name, footnotes if footnotes is not None else f"<w:footnotes {W_NS}/>".encode())
+        for name, data in (extra or {}).items():
+            archive.writestr(name, data)
     return out.getvalue()
 
 
@@ -417,3 +421,79 @@ def test_deeply_nested_html_is_refused_in_milliseconds(env: dict) -> None:  # no
     with pytest.raises(render.RenderTooLarge):
         _check_depth("<div>" * 100_000)
     assert time.monotonic() - started < 0.5
+
+
+# --- review round 2: entry names, scanning every non-media entry, the 4 MB / 150k budget, depth by HTMLParser --------
+ENTITY = b'<!DOCTYPE w:footnotes [<!ENTITY a "aaaa">]>'
+ENTITY_NOTES = ENTITY + f"<w:footnotes {W_NS}>&a;</w:footnotes>".encode()
+
+
+def _refused(env: dict, name: str, data: bytes, *, says: str = "safely") -> None:  # noqa: F811
+    import time
+
+    document = env["stored"](name, data, DOCX)
+    started = time.monotonic()
+    response = rendered(env, document)
+    assert response.status_code == 422, (name, response.status_code, response.text[:200])
+    assert says in response.json()["detail"], (name, response.json()["detail"])
+    assert time.monotonic() - started < 2, name
+
+
+def test_entry_names_with_dot_segments_backslashes_or_a_leading_slash_are_refused(env: dict) -> None:  # noqa: F811
+    # mammoth joins "word" + "/" + "../n.bin" as text, so the entry really is called "word/../n.bin"
+    _refused(env, "dotdot.docx", hostile_docx(footnotes=ENTITY_NOTES, notes_target="../n.bin", notes_name="word/../n.bin"))
+    _refused(env, "dotslash.docx", hostile_docx(footnotes=ENTITY_NOTES, notes_target="./n.bin", notes_name="word/./n.bin"))
+    _refused(env, "backslash.docx", hostile_docx(extra={"word\\notes.xml": b"<a/>"}))
+    _refused(env, "leading.docx", hostile_docx(extra={"/word/extra.xml": b"<a/>"}))
+    _refused(env, "double.docx", hostile_docx(extra={"word//extra.xml": b"<a/>"}))
+    bomb = _repeat(f"<w:footnotes {W_NS}>".encode(), b'<w:footnote w:id="1"/>' * 4, b"</w:footnotes>", 99 * 1024 * 1024)
+    _refused(env, "dotdot-bomb.docx", hostile_docx(footnotes=bomb, notes_target="../s.bin", notes_name="word/../s.bin"))
+
+
+def test_every_non_media_entry_is_scanned_even_when_nothing_names_it(env: dict) -> None:  # noqa: F811
+    _refused(env, "custom.docx", hostile_docx(extra={"customXml/item1.dat": ENTITY_NOTES}))
+    _refused(env, "utf16-unnamed.docx", hostile_docx(extra={"word/other.bin": ENTITY_NOTES.decode().encode("utf-16")}))
+    # media is not XML and is not scanned: a picture still passes
+    ok = env["stored"]("pic.docx", hostile_docx(extra={"word/media/image1.png": PNG_1PX}), DOCX)
+    assert rendered(env, ok).status_code == 200
+
+
+def test_the_xml_budget_for_this_route_is_4_mb_and_150k_elements(env: dict) -> None:  # noqa: F811
+    head = f"<w:styles {W_NS}>".encode()
+    big = _repeat(head, b"<w:style/>" * 8, b"</w:styles>", 5 * 1024 * 1024)  # over 4 MB, under the old 20 MB
+    _refused(env, "five-mb.docx", hostile_docx(styles=big), says="too large")
+    many = _repeat(head, b"<w:s/>", b"</w:styles>", 200_000 * 6)  # 200k elements, about 1.2 MB
+    _refused(env, "elements.docx", hostile_docx(styles=many), says="too large")
+    half = 2_500_000  # two parts, each under the cap alone, together over it
+    both = hostile_docx(styles=_repeat(head, b"<w:style/>", b"</w:styles>", half),
+                        footnotes=_repeat(f"<w:footnotes {W_NS}>".encode(), b"<w:n/>", b"</w:footnotes>", half))
+    _refused(env, "together.docx", both, says="too large")
+
+
+def test_a_doctype_says_unsafe_not_too_large(env: dict) -> None:  # noqa: F811
+    _refused(env, "doctype.docx", hostile_docx(footnotes=ENTITY_NOTES), says="safely")
+
+
+def test_markup_the_browser_would_nest_is_refused_fast_whatever_the_tags_look_like(env: dict) -> None:  # noqa: F811
+    import time
+
+    n = 60_000
+    cases = {
+        "stray-close": b"<div></b>" * n,
+        "void-close": b"<div></br>" * n,
+        "upper-slash": b"<DIV/>" * n,
+        "lt-in-attr": b'<div title="<">' * n,
+        "comment-closer": b"<div><!-- </div> -->" * n,
+    }
+    for name, html in cases.items():
+        document = env["upload"](f"{name}.eml", eml_html(html + b"x"), "message/rfc822")
+        started = time.monotonic()
+        response = rendered(env, document)
+        assert response.status_code == 422 and "too large" in response.json()["detail"], name
+        assert time.monotonic() - started < 2, (name, time.monotonic() - started)
+
+
+def test_a_normal_html_email_is_not_caught_by_the_tag_cap(env: dict) -> None:  # noqa: F811
+    html = b"<table>" + b"<tr><td>cell</td><td>1</td></tr>" * 2000 + b"</table>"
+    document = env["upload"]("big-table.eml", eml_html(html), "message/rfc822")
+    assert rendered(env, document).status_code == 200

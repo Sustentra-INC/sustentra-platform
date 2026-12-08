@@ -205,11 +205,15 @@ export interface TraceColumn {
   unit?: string;
   is_result: boolean;
   display?: { dp?: number; sig?: number };
+  /** The unit to print in place of `unit` (verification.md): "mt" for "t", "mtCO₂e" for "t CO2e". */
+  display_unit?: string;
 }
 
 export interface TraceBlock {
   id: string;
   label: string;
+  /** The name to print in place of `label`, when the server sets one: "Total mtCO₂e of <facility> / <fuel> / Scope 1". */
+  display_name?: string;
   tag?: TraceTag;
   /** The choice whose pills are shown above the block. */
   choice_id?: string;
@@ -222,6 +226,9 @@ export interface TraceBlock {
   /** Absent: the company did not report this block ("not reported" row). */
   company?: TraceOperation;
   recomputed?: TraceOperation;
+  /** The box's notes thread (comment target `calc_box`), posted exactly as given; null when the box takes no notes. */
+  notes_key?: string | null;
+  notes_count?: number;
 }
 
 export interface TraceStep {
@@ -240,6 +247,7 @@ export interface TraceBlocking {
 
 export interface TraceResult {
   unit: "t CO2e";
+  display_unit?: string;
   company: number | null;
   recomputed: number | null;
   difference: number | null;
