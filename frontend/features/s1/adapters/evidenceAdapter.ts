@@ -13,6 +13,10 @@ export interface BackendDocumentLike {
   evidence_id?: string | null;
   /** The read the upload queued, when the API runs reads in the background. */
   processing_run?: ProcessingRunView | null;
+  /** The latest read stopped with nothing to review (supporting-documents.md): blocked whatever the status says. */
+  halted?: boolean;
+  halt_code?: string | null;
+  halt_reason?: string | null;
 }
 
 export function mapBackendDocumentToEvidenceItem(

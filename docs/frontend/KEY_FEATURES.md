@@ -117,7 +117,7 @@ Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the scr
 
 - "Values waiting for review" opens the first waiting value — `frontend/features/s1/tests/dashboardReviewLink.test.tsx` › "opens the review, not Evidence"
 - Counts: documents, blocked documents, requests, period — `frontend/features/s1/tests/dashboardReads.test.tsx` › "counts documents, blocked ones (failed status or failed run), requests across the three tabs, and the period"
-- "Blocking intake" card for documents that can't be read — no test yet
+- "Blocking intake" card for documents that can't be read — `frontend/features/s1/tests/dashboardReads.test.tsx` › "counts a halted document as blocked, whatever its status says, and not as readable"
 
 ## Activity log
 
