@@ -1,6 +1,16 @@
 # Changelog
 
 ## B-1 phase 2: a figure the read missed entirely becomes a record (6 Dec 2026)
+## E5 (R98b): a Sign-offs sheet in the Excel workpaper (7 Dec 2026)
+
+Stacked on B-10 (#520, same export file). No route is new, no migration. **No number changes**: every cell of every other sheet is identical with and without the new sheet (a test builds both and compares each cell, number format and link).
+
+- `GET /engagements/{id}/export` gains a sheet **Sign-offs** (after Notes, before Left out): the latest sign-off on each page, verification block and calculation line. Columns: Where (a line links to its Sources row), Kind, Signed by, Initials, Role, Signed at (UTC, written with the zone: `2026-12-02 10:00:00 UTC`), State (`Current` or `Changed since signing`), What changed since (the stale reason, e.g. "values, documents"), What it covered. A cancelled sign-off is not listed. Names and notes from people are written as text.
+- The state is the one the sign-off screens show (`signoff_service.current_states`), so the workpaper and the screens agree. If the sign-offs cannot be read the sheet carries a sentence saying so and the export still succeeds.
+- The content fingerprint covers the sheet, so a new sign-off, a cancel, or a change that makes a sign-off stale makes the next export a new saved copy.
+- Debo: nothing to wire (a sheet in the download).
+
+## B-10: a Notes sheet in the Excel workpaper (6 Dec 2026)
 
 Stacked on B-1 phase 1 (#524). No new route, no migration. **No number changes without a call to the route.** A new record adds exactly its own value, once saved; the hand-worked cases (fictional): January 100 + February 120 MMBtu = 220 x 53.06 / 1000 = 11.6732 t CO2; the missed March of 80 MMBtu added by hand: 300 x 53.06 / 1000 = 15.918 t (+4.2448 t); removed again: 11.6732 t. A February repeated by hand (120 MMBtu): 18.0404 t, flagged `Q-004 overlapping_period` (28 days), 11.6732 t once removed.
 
