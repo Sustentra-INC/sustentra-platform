@@ -156,7 +156,7 @@ Nothing here is approved to build. Thanishque decides, and this PR starts no fix
 |---|---|---|---|---|
 | 5.1 | Highlighter / "+ Add a value" | BOTH (B-1) | blocked: B-1 not live | as 1.1 |
 | 5.2 | Reply file preview for CSV, Excel, Word and email. If B-5 is late: the browser CSV table from `/download`. | BOTH (B-5) | blocked: B-5 not live | `api/requestThreads.ts:104-110` (server preview: PDF, PNG, JPEG) |
-| 5.3 | Demo Evidence layout: collapsible summary row, Supporting section, "N unassigned documents" card | FRONTEND-ONLY | open | per audit 6 Dec, not re-checked |
+| 5.3 | Demo Evidence layout: collapsible summary row, Supporting section, "N unassigned documents" card | FRONTEND-ONLY | needs a decision (haul 2, 7 Dec): staging has its own layout, two tabs with folders ("Summary documents and workbook" / "Supporting evidence") and an "Unassigned documents" fold (`EvidenceTree.tsx:899-914`). The demo's layout puts both blocks on one page. The report does not say whether the demo's rows replace the tabs or sit beside them; replacing the tabs is a removal. | checked on `6a9c61b5` |
 
 **Section 6: Upload "Forbidden" for a provider admin**
 
