@@ -940,3 +940,28 @@ def test_a_highlight_on_two_reviewed_readings_needs_a_reason(env: Env, client: T
     refused = add(client, note=None, location=None)  # both readings have values: a replacement
     assert (refused.status_code, refused.json()) == (422, {"detail": "reason_required"})
     assert add(client, note="the bill says 460", location=None).status_code == 201
+
+
+INVISIBLE_NOTES = ["\u200b", "\ufeff", "\u2060", "\u200e", "\u180e", "\u3164", "\u00a0", "\u200b \ufeff"]
+
+
+@pytest.mark.parametrize("note", INVISIBLE_NOTES)
+def test_an_invisible_note_is_no_reason(env: Env, client: TestClient, note: str) -> None:
+    assert add(client, note=None, location=None).status_code == 201  # an addition first: the next one replaces a value
+    refused = add(client, value="120", note=note, location=None)
+    assert (refused.status_code, refused.json()) == (422, {"detail": "reason_required"}), repr(note)
+    assert len([d for d in env.saved() if d.get("reviewer_entered")]) == 1
+    env.service._repository._store.clear()  # type: ignore[attr-defined]
+    again = add(client, note=note, location=None)  # on an addition the note is optional: an invisible one is no note
+    assert again.status_code == 201 and again.json()["reviewer_note"] is None
+
+
+def test_a_control_character_in_a_note_or_unit_is_refused_never_a_500(env: Env, client: TestClient) -> None:
+    for note in ("ok\x00", "\x00", "ok\x1b", "a\rb"):
+        refused = add(client, note=note, location=None)
+        assert (refused.status_code, refused.json()) == (422, {"detail": "note_invalid"}), repr(note)
+    assert add(client, unit="MM\x00Btu", location=None).json() == {"detail": "unit_invalid"}
+    assert add(client, note=None, location=None, more=[{"field_name": "fuel_type", "value": "gas", "note": "x\x00"}]
+               ).json() == {"detail": "note_invalid"}
+    assert [d for d in env.saved() if d.get("reviewer_entered")] == []
+    assert add(client, note="read off\npage 1\tline 2", location=None).json()["reviewer_note"] == "read off\npage 1\tline 2"

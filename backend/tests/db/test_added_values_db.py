@@ -58,6 +58,7 @@ def store(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> FakeStore:
             return [d for d in fake.documents if d.get("evidence_id") == evidence_id]
 
     monkeypatch.setattr(documents_api, "current_upload_service", lambda: Uploads())
+    monkeypatch.setattr(reviews_api, "current_upload_service", lambda: Uploads())  # the review PUT bound this name
     monkeypatch.setattr(added_values, "stored_file", lambda document_id, user: (Uploads().get_document(document_id), pdf))
     service = ReviewDecisionService(repository=PostgresReviewDecisionRepository(),
                                     audit_writer=write_audit_event_in_own_transaction)
@@ -389,3 +390,20 @@ def test_a_correction_needs_a_reason_and_an_addition_does_not(store: FakeStore) 
     ok = add(field_name="fuel_type", value="propane", unit=None, note=" the bill is propane ", location=None)
     assert ok.status_code == 201 and ok.json()["reviewer_note"] == "the bill is propane"
     assert len(rows()) == 2 and len(audit(engagement_id)) == 2  # the refused ones wrote nothing
+
+
+def test_a_nul_in_a_note_is_a_422_not_a_500_on_postgres(store: FakeStore) -> None:
+    engagement_id = make_engagement()
+    add_document(store, engagement_id)
+    refused = add(note="ok\x00", location=None)
+    assert (refused.status_code, refused.json()) == (422, {"detail": "note_invalid"})
+    refused = add(note="fine", unit="MM\x00Btu", location=None)
+    assert (refused.status_code, refused.json()) == (422, {"detail": "unit_invalid"})
+    candidate = {k: v for k, v in gas_bill_items(None)[1].items() if k != "record_index"}
+    path = f"/api/v1/evidence/{EVIDENCE}/fields/activity_quantity/review"
+    put = call("PUT", path, "a_member", {"candidate": candidate, "decision": "rejected", "reviewer_note": "ok\x00"})
+    assert (put.status_code, put.json()) == (422, {"detail": "note_invalid"})
+    for invisible in ("\u200b", "\u3164"):
+        put = call("PUT", path, "a_member", {"candidate": candidate, "decision": "rejected", "reviewer_note": invisible})
+        assert put.status_code == 400
+    assert rows() == [] and audit(engagement_id) == []

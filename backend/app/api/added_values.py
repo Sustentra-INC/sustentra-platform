@@ -61,6 +61,7 @@ from backend.app.services.document_content_service import (
     parse_cell,
 )
 from backend.app.services.extraction_target_service import ExtractionTargetService
+from backend.app.services.note_text import NoteInvalid, clean_note, has_forbidden_control
 from backend.app.services.parser_service import ParserService
 from backend.app.services.review_bulk_service import candidate_of, is_acceptable_candidate
 from backend.app.services.review_decision_service import AuditContext
@@ -563,7 +564,12 @@ def add_value(
                 raise _refuse(409, "candidate_unusable")
         value = _checked_value(spec.value, _value_type(canonical, spec.field_name))
         unit = spec.unit.strip() if spec.unit else None
-        note = spec.note.strip() if spec.note else None
+        try:
+            note = clean_note(spec.note)  # None when it shows nothing: an invisible note is no reason
+        except NoteInvalid:
+            raise HTTPException(status_code=422, detail="note_invalid") from None
+        if unit and has_forbidden_control(unit):
+            raise HTTPException(status_code=422, detail="unit_invalid")
         if not note and _replaces_a_value(target, standing):
             raise HTTPException(status_code=422, detail="reason_required")  # a correction says why
         place = None

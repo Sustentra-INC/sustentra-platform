@@ -26,6 +26,7 @@ from backend.app.repositories import s1_stores
 from backend.app.repositories.s1_postgres import is_lock_timeout
 from backend.app.services import category_lock, engagement_service, workpaper_item_service
 from backend.app.services.audit_log import write_audit_event_in_own_transaction
+from backend.app.services.note_text import NoteInvalid, clean_note
 from backend.app.services.review_decision_service import AuditContext, ReviewDecisionService
 from backend.app.services.reviewed_evidence import (
     added_candidates,
@@ -193,7 +194,10 @@ def review_field(
         payload.reviewed_unit if payload.reviewed_unit is not None else payload.approved_unit
     )
 
-    note = payload.reviewer_note.strip() if payload.reviewer_note else None
+    try:
+        note = clean_note(payload.reviewer_note)  # trimmed; None when it shows nothing; a NUL would be a 500 in the JSONB
+    except NoteInvalid:
+        raise HTTPException(status_code=422, detail="note_invalid") from None
     if payload.decision == "rejected" and not note:
         raise HTTPException(status_code=400, detail="Say why the value is rejected: a reason is required.")
 
