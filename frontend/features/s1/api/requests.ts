@@ -159,9 +159,20 @@ export function sendRequests(
   return api<SentRequest>(`${base(engagementId)}/requests/send`, { method: "POST", body, signal });
 }
 
-/** Close a request in one click: the body is optional (requests.md) and none is sent. */
-export function resolveRequest(engagementId: string, askId: string, signal?: AbortSignal): Promise<Ask> {
-  return api<Ask>(`${one(engagementId, askId)}/resolve`, { method: "POST", signal });
+/** Close a request (requests.md): the body is optional. With a resolution, what answered it (`link`) and a `note` are
+ *  sent, a blank one as null; without one, no body. */
+export function resolveRequest(
+  engagementId: string,
+  askId: string,
+  resolution?: { link?: string | null; note?: string | null },
+  signal?: AbortSignal
+): Promise<Ask> {
+  if (!resolution) return api<Ask>(`${one(engagementId, askId)}/resolve`, { method: "POST", signal });
+  return api<Ask>(`${one(engagementId, askId)}/resolve`, {
+    method: "POST",
+    body: { link: resolution.link || null, note: resolution.note || null },
+    signal,
+  });
 }
 
 /** Reopen a resolved request (POST .../reopen, no body): back to `requested`, `resolution` cleared. The listed status is
