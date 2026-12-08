@@ -125,6 +125,7 @@ Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the scr
 - In-scope data points — `frontend/features/s1/tests/inScopeDataPoints.test.tsx` › "shows the live list in Setup and reports an unticked data point"
 - Read-only for Sustentra staff — `frontend/features/s1/tests/setupContract.test.tsx` › "is read-only for Sustentra staff: every field disabled, one line says so"
 - A Setup save that changes nothing is not sent — `frontend/features/s1/tests/setupSaveReal.test.tsx` › "sends no save when nothing changed since the server's last answer, and saves a real change once"
+- Setup says Saved only after a real save — `frontend/features/s1/tests/setupSaveReal.test.tsx` › "says Saving while a save is on its way, even when Save changes is clicked, and Saved at the server's time after"
 - Save status per section, with Retry — `frontend/features/s1/tests/setupSave.test.tsx` › "shows the reason on the section that failed, with Retry, while the others say Saved"
 
 ## Across the app

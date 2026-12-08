@@ -90,4 +90,35 @@ describe("Setup save on staging data", () => {
     await settle(900);
     expect(patches).toHaveLength(2);
   }, 20000);
+
+  it("Save changes with nothing to save sends nothing and says nothing it can't stand behind", async () => {
+    await openSetup();
+    // No save in this visit yet: the button sends nothing, and the page does not say Saved.
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await settle();
+    expect(patches).toHaveLength(0);
+    expect(saveState()).toBeNull();
+  }, 20000);
+
+  it("says Saving while a save is on its way, even when Save changes is clicked, and Saved at the server's time after", async () => {
+    await openSetup();
+    let release!: () => void;
+    hold = { promise: new Promise<void>((resolve) => (release = resolve)), release: () => release() };
+    fireEvent.change(nameField(), { target: { value: "FY2025 GHG inventory" } });
+    await settle(900);
+    expect(patches).toHaveLength(1);
+    expect(saveState()).toHaveTextContent("Saving…");
+
+    // Nothing is waiting, but the save has not come back: the page must not say Saved yet.
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await settle();
+    expect(saveState()).toHaveTextContent("Saving…");
+    expect(patches).toHaveLength(1);
+
+    hold.release();
+    hold = null;
+    await settle();
+    // The server's updated_at for this save (2:41 PM), not the browser's clock.
+    expect(saveState()).toHaveTextContent("Saved · 2:41 PM");
+  }, 20000);
 });

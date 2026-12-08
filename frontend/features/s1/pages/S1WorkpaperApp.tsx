@@ -871,7 +871,17 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
     if (config) void persistEngagement(config);
   }
 
-  /** "Save changes" and Retry: saves what is waiting, or what last failed; with neither, everything is already saved. */
+  // Setup saves on their way to the server.
+  const savesInFlight = useRef(0);
+
+  /** When the server last saved this engagement (its `updated_at`), or null if it has not answered yet. */
+  function serverSavedAt(engagementId: string): Date | null {
+    const at = new Date(lastAnswer.current.get(engagementId)?.updated_at ?? "");
+    return Number.isNaN(at.getTime()) ? null : at;
+  }
+
+  /** "Save changes" and Retry: saves what is waiting, or what last failed. With neither, a save still on its way is
+   *  left to finish, and otherwise the page keeps the time of its last real save: it never says Saved without one. */
   function saveSetupNow() {
     const waiting = pendingSave.current ?? failedSave.current;
     if (waiting) {
@@ -879,9 +889,10 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
       saveTimer.current = null;
       void persistEngagement(waiting);
-    } else {
-      setSetupSave((current) => ({ ...current, state: "saved", savedAt: new Date(), message: null }));
+      return;
     }
+    if (savesInFlight.current > 0) return;
+    setSetupSave((current) => (current.savedAt ? { ...current, state: "saved", message: null } : current));
   }
 
   async function persistEngagement(config: EngagementConfig) {
@@ -896,6 +907,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
       return;
     }
     setSetupSave((current) => ({ ...current, state: "saving", problems, message: null, error: null }));
+    savesInFlight.current += 1;
     try {
       const row = await saveEngagement(payload, last?.settings);
       failedSave.current = null;
@@ -908,7 +920,8 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
         setEngagement((current) => (settled && current === config ? withAnswer(current, row) : adoptSavedEntries(current, row)));
         if (pendingSave.current) pendingSave.current = adoptSavedEntries(pendingSave.current, row);
       }
-      setSetupSave({ state: "saved", savedAt: new Date(), problems, message: null });
+      // Saved at the server's time for this save. While another save is still on its way, the page keeps saying Saving.
+      if (savesInFlight.current === 1) setSetupSave({ state: "saved", savedAt: serverSavedAt(row.id) ?? new Date(), problems, message: null });
     } catch (error) {
       if (handleSessionEnded(error)) return;
       if (error instanceof ApiError && error.status === 404) {
@@ -942,6 +955,8 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             ? "Your role can view this engagement but not change it."
             : userFacingApiError(error),
       });
+    } finally {
+      savesInFlight.current -= 1;
     }
   }
 
