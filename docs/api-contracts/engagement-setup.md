@@ -172,7 +172,7 @@ Object with only these keys (others `422`): `grid_regions`, `fuel_choices`, `cer
 | 422 | `invalid_materiality` | not a percentage above 0 and up to 100, with at most 4 decimals |
 | 422 | `settings_too_large` | over 64 KB |
 
-- Side effects: audit `engagement_updated` (or `engagement_archived` when `status` becomes `archived`), with the names of the changed settings keys (never values). The engagement row is locked while settings are saved, so a Setup save and an Evidence action take turns and neither is lost. Saving changes `updated_at`, which invalidates cached Evidence and Results views (they reload).
+- Side effects: audit `engagement_updated` (or `engagement_archived` when `status` becomes `archived`), with the names of the changed settings keys (never values). **B-7:** `engagement_updated` is written only when a save really changed something, and its `fields` name only the top-level fields that changed (`settings` only when a settings key changed); a save of the same values writes no event. `engagement_archived` is unchanged. The engagement row is locked while settings are saved, so a Setup save and an Evidence action take turns and neither is lost. Saving changes `updated_at`, which invalidates cached Evidence and Results views (they reload).
 - Idempotency: sending the same body again is safe.
 - UI notes: Setup autosave. Debounce, send the complete settings, and replace local state with the response. If a save fails with `422`, keep the user's text and show the code's message; do not retry unchanged.
 

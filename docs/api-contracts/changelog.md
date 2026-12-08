@@ -144,6 +144,14 @@ No route or field is new, no migration. **Counts only; no emission number change
 
 - **Hand-worked** (fictional bill, one record: quantity 100 found, optional meter id empty, required account number empty and flagged `field_not_found`): before `values 3, accepted 0, to_review 3, pct 0.0`; after `values 2, accepted 0, to_review 2, pct 0.0`. The reviewer enters the account number: before `3 / 1 / 2, 33.3`; after `2 / 1 / 1, 50.0`. Quantity accepted and two optional fields empty: before `1 of 3 = 33.3`; after `1 of 1 = 100.0`. A record of only empty fields: before `values 2, to_review 2`; after `0, 0`.
 - **Frontend after:** Findings should read the tree counts as the Dashboard does (`treeValueTotals`) so both screens show one number.
+## B-7: Setup saves in the Activity log record only real changes and show repeats once (6 Dec 2026)
+
+No route is new, no migration, no number changes. Events already logged are untouched (the table is add-only).
+
+- **`PATCH /engagements/{id}`** writes `engagement_updated` only when a stored value changed. Its `fields` list the top-level keys whose stored value changed (before: every key sent); `settings` is listed only when a settings key changed, with `changedKeys` as before. A save of the same values writes no event. `engagement_archived` is unchanged.
+- **`GET …/activity`**: runs of Setup saves by one person (each within 5 minutes of the one before, nothing else between) come back as one item with the new optional fields `count`, `first_at`, `event_ids` and the summary "{name} changed Setup ({n} saves): {keys}". A run is not split across pages. Suggested frontend text: show `summary` as is; `count` can drive a small "n saves" badge. The CSV export keeps one row per event.
+- The Setup sentence now names the other fields changed with settings ("changed Setup: assurance level, name").
+- **Frontend after (optional):** skip the PATCH when the payload equals the last saved answer.
 
 ## C-1: documents Sustentra's AI read only in part block bulk accept, export and sign-off until a person resolves them (6 Dec 2026)
 
