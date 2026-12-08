@@ -264,7 +264,7 @@ def test_invalid_proposals_answer_like_the_decision_routes_and_save_nothing(act_
         for body in ({"changes": []}, {"changes": [ok] * 6}, {"changes": [ok, ok]}, {}, {"changes": [ok], "x": 1},
                      {"changes": [{**ok, "side": None}]}, {"changes": [{**ok, "option_id": "a"}]},
                      {"changes": [{**ok, "action": "choose"}]}, {"changes": [{**ok, "id": ""}]},
-                     {"changes": [{**ok, "id": "a\x00b"}]}, {"changes": [{**ok, "id": "x" * 201}]},
+                     {"changes": [{**ok, "id": "a\x00b"}]}, {"changes": [{**ok, "id": "x" * 1025}]},
                      {"changes": [{"target": "choice", "id": "method", "action": "choose", "side": "recomputed"}]},
                      {"changes": [{"target": "choice", "id": "method", "action": "edit"}]},
                      {"changes": [{"target": "choice", "id": "method", "action": "choose", "value": 3}]},
@@ -344,3 +344,47 @@ def test_the_preview_is_rate_limited_per_session_and_charged_per_change(act_as, 
         assert refused.status_code == 429 and int(refused.headers["Retry-After"]) >= 1
         assert preview(client, key, one).status_code == 429  # a refused request still counted: the window is spent
         assert client.get(RUN).status_code == 200  # reads are not counted
+
+
+LONG_DOCUMENT = "d3b6f1c2-8a4e-4f7b-9c21-5e0a7d9b1f44-" + "x" * 150 + ".pdf"  # a real document id plus its file name
+
+
+def test_a_record_of_a_real_length_id_can_be_accepted_edited_to_a_credit_rejected_and_previewed(  # noqa: ANN001
+        act_as, rows: Rows, wired: FakeStore) -> None:  # noqa: F811
+    """E1 (R79b): a Step 1 record id is ``<document id>/<candidate id>``, 217-232 characters on a real line; the
+    200-character cap made every record decision answer 422 "The input id is not valid.". Now up to 1024."""
+
+    add_fuel(wired, "natural_gas", 1000, "MMBtu", LONG_DOCUMENT)
+    add_fuel(wired, "natural_gas", 500, "MMBtu", "SECOND")  # the credit is netted against this one: 500 - 100 = 400
+    act_as("org_member", ORG_A)
+    with TestClient(app) as client:
+        key = line_of(client, "natural-gas")["key"]
+        item = client.get(f"{RUN}/lines/{key}/trace").json()["trace"]["inputs"]["activity.total"]
+        row = next(r["id"] for r in item["rows"] if LONG_DOCUMENT in r["id"])
+        target = f"activity.total/{row}"
+        assert len(row) > 200 and len(target) > 232 - 1 and len(target) <= 1024
+        unit = item["recomputed"]["unit"]
+        url = f"{BASE}/{key}/inputs/{target}/recomputed"
+
+        # preview of a credit: (500 - 100) MMBtu = 400 MMBtu, 0.4 x 53.1145 t per 1,000 MMBtu
+        credit = edit(target, -100, unit, reason="Credit note for January")
+        shown = preview(client, key, credit)
+        assert shown.status_code == 200, shown.text
+        assert shown.json()["after"]["line_total_co2e_t"] == pytest.approx(0.4 * (53.06 + 0.028 + 0.0265), rel=1e-12)
+        assert rows.events == []
+
+        # a record with nothing suggested has nothing to accept: the route answers 409 from the rules, not 422 for the id
+        assert client.post(url, json={"action": "accept"}).status_code == 409
+        edited = client.post(url, json={"action": "edit", "value": -100, "unit": unit, "reason": "Credit note for January"})
+        assert edited.status_code == 200, edited.text
+        assert line_of(client, "natural-gas")["results"]["total_co2e_t"] == pytest.approx(
+            0.4 * (53.06 + 0.028 + 0.0265), rel=1e-12)
+        assert client.post(url, json={"action": "revert"}).status_code == 200
+        rejected = client.post(url, json={"action": "reject", "reason": "Not ours"})
+        assert rejected.status_code == 200, rejected.text
+        assert [e["stream"] for e in rows.events] == [f"input|{target}|recomputed"] * 3
+
+        # the cap is still a cap
+        too_long = f"activity.total/{'y' * 1100}"
+        assert client.post(f"{BASE}/{key}/inputs/{too_long}/recomputed", json={"action": "accept"}).status_code == 422
+        assert preview(client, key, edit(too_long, 1, unit)).status_code == 422
