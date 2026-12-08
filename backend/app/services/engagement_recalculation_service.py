@@ -75,6 +75,7 @@ from backend.app.services.reviewed_evidence import (  # noqa: F401 - re-exported
     ReviewedField,
     ReviewedRecord,
     group_reviewed_records,
+    items_with_added,
     resolve_decisions,
     resolve_fuel_name,
     place_on_facility,
@@ -637,7 +638,7 @@ class EngagementRecalculationService:
                    if partly_read.is_partly_read(runs.get(document_id), document) else {}),
             })
             reviews = reviews_for_latest_type(results, read.reviews)
-            read_items = latest.get("items") or []
+            read_items = items_with_added(latest.get("items") or [], reviews)  # B-1 phase 2: records added by hand
             for item, resolved in zip(read_items, resolve_decisions(read_items, reviews)):
                 review = resolved.decision or {}
                 values.append({
@@ -1600,6 +1601,7 @@ class EngagementRecalculationService:
                           ) -> bool:
         missing = [n for n in names if n in record.fields and record.fields[n].status not in REVIEWED]
         absent = [n for n in names if n not in record.fields]
+        missing += record.unaccepted_period_fields()  # E6: a service period nobody has accepted holds the record back
         if missing or absent:
             awaiting.append({"document_id": record.document_id, "record": record.label,
                              "canonical_type_id": record.canonical_type_id,

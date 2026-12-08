@@ -673,3 +673,28 @@ def test_sign_and_cancel_show_in_the_activity_feed() -> None:
     assert got[1]["target"] == {"type": "page", "id": "verification"}
     assert got[1]["summary"].endswith("signed off the engagement")
     assert call("GET", f"{BASE}/{engagement}/activity", "b_member").status_code == 404
+
+
+def test_the_workpaper_export_has_a_sign_offs_sheet_with_the_latest_sign_offs(lines: list[str]) -> None:
+    """E5 (R98b) through the real app: the e2e report found no sign-off in any sheet."""
+
+    import io
+
+    from openpyxl import load_workbook
+
+    engagement = create()["id"]
+    assert post(engagement, note="Reviewed with the client").status_code == 201
+    assert post(engagement, "page", "methodology_review").status_code == 201
+    assert post(engagement, "verification_block", "scope1").status_code == 201
+    assert post(engagement, "verification_block", "scope2").status_code == 201
+    assert post(engagement, "verification_block", "scope2", "cancel").status_code == 201  # cancelled: not listed
+    add_value_decision(engagement, NOW)  # after the signing: everything on the verification side is now stale
+    response = call("GET", f"{BASE}/{engagement}/export", "a_member")
+    assert response.status_code == 200, response.text
+    sheet = load_workbook(io.BytesIO(response.content))["Sign-offs"]
+    rows = [[c.value for c in r] for r in sheet.iter_rows(min_row=3)]
+    assert [(r[0], r[1], r[6], r[7]) for r in rows] == [
+        ("Data point review (verification)", "Page", "Changed since signing", "values"),
+        ("Methodology review", "Page", "Current", None),
+        ("Data point review, block: scope1", "Data point review block", "Changed since signing", "values")]
+    assert all(r[2] and r[4] == "Reviewer" and r[5].endswith(" UTC") for r in rows)  # who, role, when in UTC

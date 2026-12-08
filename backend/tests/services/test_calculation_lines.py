@@ -752,6 +752,11 @@ def test_history_lists_every_decision_on_a_value() -> None:
         {"candidate_id": qty, "decision": "edited", "org_id": ORG, "reviewed_value": 300, "reviewed_unit": "MMBtu",
          "reviewer_id": "bo@example.com", "reviewed_at": "2025-04-02T10:00:00Z"},
         {"candidate_id": "BILL-A:1:fuel_type", "decision": "accepted", "org_id": ORG, "reviewed_value": "natural_gas"},
+        # E6: the service period counts only once accepted
+        {"candidate_id": "BILL-A:1:service_period_start", "decision": "accepted", "org_id": ORG,
+         "reviewed_value": "2025-01-16"},
+        {"candidate_id": "BILL-A:1:service_period_end", "decision": "accepted", "org_id": ORG,
+         "reviewed_value": "2025-02-15"},
     ]
     schedule = _tree_service(store).schedule(_engagement(), _own, GAS_KC)
     assert schedule is not None

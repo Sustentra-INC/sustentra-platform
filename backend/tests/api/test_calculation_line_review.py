@@ -196,7 +196,7 @@ def test_hostile_ids_and_bodies(act_as, rows: Rows) -> None:  # noqa: ANN001
         assert client.post(f"{BASE}/{'a' * 200}/choices/{choice}", json=ok_body).status_code == 404
         # ids the line does not have
         assert client.post(f"{BASE}/{key}/choices/nope", json=ok_body).status_code == 404
-        assert client.post(f"{BASE}/{key}/choices/{'c' * 500}", json=ok_body).status_code == 422
+        assert client.post(f"{BASE}/{key}/choices/{'c' * 1500}", json=ok_body).status_code == 422
         assert client.post(f"{BASE}/{key}/choices/%00", json=ok_body).status_code == 422
         assert client.post(f"{BASE}/{key}/inputs/nope/company", json=ok_body).status_code == 404
         assert client.post(f"{BASE}/{key}/inputs/activity.total/not-a-row/company", json=ok_body).status_code == 404

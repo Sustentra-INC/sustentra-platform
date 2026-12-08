@@ -32,7 +32,7 @@ ORG_A = uuid.UUID("aaaaaaaa-0000-4000-8000-00000000000a")
 ORG_B = uuid.UUID("bbbbbbbb-0000-4000-8000-00000000000b")
 
 # Existing S1 route tests that predate SEC-001: signed in as an org-A member.
-_S1_MODULES = {"test_documents", "test_evidence", "test_methodology", "test_pipeline", "test_reviews",
+_S1_MODULES = {"test_added_values", "test_documents", "test_evidence", "test_methodology", "test_pipeline", "test_reviews",
                "test_plain_pipeline_runs"}
 # Test modules that run the real engagement guard (BE-9).
 REAL_GUARD_MODULES = {"test_engagement_access", "test_engagement_guard_coverage"}
