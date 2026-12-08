@@ -230,3 +230,70 @@ def test_reconciliation_rows_follow_the_months_of_a_counting_line() -> None:
         ("2025-01", 160.0, "therms"), ("Outside the reporting period", 230.0, "therms"),
         ("No dates on the bill", 40.0, "therms"), ("Line total (activity, before ownership share)", 750.0, "therms")]
     assert rows[1][5] is None and "equal it" in sheet["A1"].value
+
+
+# --- R-4: the emission factor source of each scope, and lines the source has no factor for -------------------------
+H24 = {"id": "epa_ghg_hub_2024", "label": "EPA GHG Emission Factors Hub 2024",
+       "edition": "Hub 2024 (last modified June 5, 2024)"}
+H25 = {"id": "epa_ghg_hub_2025", "label": "EPA GHG Emission Factors Hub 2025",
+       "edition": "Hub 2025 (last modified January 15, 2025)"}
+BLOCKED_MESSAGE = "40 CFR Part 98 Subpart C (Tables C-1 and C-2) has no electricity (eGRID subregion) factors"
+
+
+def _summary(sheet: Any) -> dict[str, Any]:
+    return {r[0].value: r[1].value for r in sheet.iter_rows(min_row=2, max_col=2)}
+
+
+def test_the_summary_prints_each_scopes_source_from_ef_sources_used() -> None:
+    recalculation = _recalculation()
+    recalculation["ef_sources_used"] = {"scopes": {"scope1": [H25], "scope2_location": [H24],
+                                                   "scope2_market": [H24]}, "categories": {}}
+    summary = _summary(_build(recalculation)["Summary"])
+    assert "Emission factors" not in summary
+    assert summary["Emission factors, Scope 1"] == f"{H25['label']} ({H25['edition']})"
+    assert summary["Emission factors, Scope 2 location-based"] == f"{H24['label']} ({H24['edition']})"
+    assert summary["Emission factors, Scope 2 market-based"] == f"{H24['label']} ({H24['edition']})"
+    assert "Scope 2 not calculated" not in summary
+
+
+def test_a_blocked_scope_says_not_calculated_and_why() -> None:
+    recalculation = _recalculation()
+    recalculation["ef_sources_used"] = {"scopes": {"scope1": [H25], "scope2_location": [], "scope2_market": []},
+                                        "categories": {}}
+    recalculation["needs_input"] = [{"kind": "scope2_ef_source", "key": "scope2_ef_source:purchased_electricity",
+                                     "message": BLOCKED_MESSAGE + ", so it is not calculated."}]
+    summary = _summary(_build(recalculation)["Summary"])
+    assert summary["Emission factors, Scope 2 location-based"] == "Not calculated"
+    assert summary["Emission factors, Scope 2 market-based"] == "Not calculated"
+    assert summary["Emission factors, Scope 1"].startswith(H25["label"])
+    assert summary["Scope 2 not calculated"].startswith(BLOCKED_MESSAGE)
+
+
+def test_a_response_with_no_sources_used_does_not_claim_hub_2025() -> None:
+    recalculation = _recalculation()
+    summary = _summary(_build(recalculation)["Summary"])
+    assert summary["Emission factors"] == "Not available"
+
+
+def test_a_line_the_scope_2_source_has_no_factor_for_is_not_counted_in_monthly_and_sources() -> None:
+    recalculation = _recalculation()
+    recalculation["calculation_lines"] = [
+        {"key": "s2:purchased_energy:electricity:fac-a", "category": "purchased_energy", "level2": "Electricity",
+         "label": "Electricity, Harbor plant", "status": "no_factor_in_source", "reason": "no_factor_in_source",
+         "results": None, "flags": ["no_factor_in_source"],
+         "step1": {"rows": [{**_row("doc-1", "harbor-bill-a.pdf", 1200.0), "unit": "MWh"}]}},
+        {"key": "net-line", "category": "stationary", "level2": "Natural gas", "label": "Annex",
+         "status": "negative_activity_total", "results": None,
+         "step1": {"rows": [_row("doc-2", "=harbor-bill-b.pdf", -5.0)]}}]
+    counted = {"month": "2025-01", "status": "counted", "quantity": 1200.0, "unit": "MWh", "document_ids": ["doc-1"]}
+    book = _build(recalculation, monthly={"s2:purchased_energy:electricity:fac-a": [counted], "net-line": [counted]})
+    monthly = [[c.value for c in r] for r in book["Monthly"].iter_rows(min_row=3)]
+    assert [r[5] for r in monthly] == [
+        "Not counted: the emission factor source chosen for Scope 2 has no factor for it",
+        "Not counted: accepted records add up to 0 or less"]
+    assert all(r[3] is None for r in monthly)  # no quantity shown as counted
+    sources = [[c.value for c in r] for r in book["Sources"].iter_rows(min_row=3)]
+    by_line = {r[1]: r[7] for r in sources if r[1] and r[2]}
+    assert by_line["Electricity, Electricity, Harbor plant"] == (
+        "not counted: the emission factor source chosen for Scope 2 has no factor for it")
+    assert by_line["Natural gas, Annex"] == "not counted: the accepted records add up to 0 or less"

@@ -185,6 +185,29 @@ describe("recalculation inputs panel", () => {
     });
   });
 
+  it("lists the values awaiting review one line per document, each opening its document, with the GWP set in the header", () => {
+    const wait = (document_id: string, record: string, fields: string[]) => ({ document_id, record, canonical_type_id: "CT-S1-FUELQTY", fields });
+    const result: Recalculation = {
+      ...RESULT,
+      needs_input: [],
+      awaiting_review: [wait("D1", "d1.csv (record 1)", ["fuel_type"]), wait("D1", "d1.csv (record 2)", ["fuel_type", "activity_quantity"]), wait("D2", "jan.pdf", ["activity_quantity"])],
+    } as unknown as Recalculation;
+    const onOpenDocument = vi.fn();
+    render(<RecalculationInputs result={result} reference={REFERENCE} settings={{}} saving={false} error={null} onSave={vi.fn()} onOpenDocument={onOpenDocument} />);
+    const head = screen.getByRole("button", { name: /Recalculation inputs/ });
+    expect(head.textContent).toContain("3 awaiting review");
+    expect(within(head).getByTestId("results-gwp-set").textContent).toMatch(/^GWP set: /);
+    if (head.getAttribute("aria-expanded") !== "true") fireEvent.click(head);
+    const lines = Array.from(document.querySelectorAll(".s1-rc__asks li")).map((li) => li.textContent);
+    expect(lines).toEqual([
+      "d1.csv (record 1), d1.csv (record 2): fuel type, activity quantity not reviewed yet. Open it from Supporting documents to review it.",
+      "jan.pdf: activity quantity not reviewed yet. Open it from Supporting documents to review it.",
+    ]);
+    expect(document.body.textContent).not.toContain("Extraction Review");
+    fireEvent.click(screen.getByRole("button", { name: "jan.pdf" }));
+    expect(onOpenDocument).toHaveBeenCalledWith("D2");
+  });
+
   it("never says Complete beside values awaiting review: the badge only reports the entered inputs", () => {
     const result: Recalculation = {
       ...RESULT,
