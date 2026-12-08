@@ -39,7 +39,7 @@ from openpyxl.utils import get_column_letter
 from backend.app.reference.vocabulary_loader import load_default_vocabulary_library
 from backend.app.services import methodology_review
 from backend.app.services.calculation_lines import CATEGORY_LABEL, type_name
-from backend.app.services.emissions_rollup import FINAL_OUTPUTS, NODE_BY_KEY, SOURCE_BY_KEY
+from backend.app.services.emissions_rollup import FINAL_OUTPUTS, NODE_BY_KEY, SOURCE_BY_KEY, counted_as_zero_by_total
 from backend.app.services.reviewed_evidence import inherit_for_parts, set_aside_reason, superseded_ids
 
 _HEADER_FILL = PatternFill("solid", fgColor="E8EAF4")
@@ -1150,6 +1150,19 @@ def build_workbook_with_fingerprint(
         return value.get("co2e_t") if value.get("status") == "complete" else (
             f"{value.get('co2e_t'):.4f} (partial)" if value.get("co2e_t") is not None else "Not available")
 
+    zero_labels = {key: str(c.get("label") or key) for key, c in (rollup.get("categories") or {}).items()}
+    by_total = recalculation.get("totals_counted_as_zero") or (
+        counted_as_zero_by_total(rollup.get("nodes") or {}, rollup.get("categories")) if rollup else {})
+
+    def zero_note(name: str, label: str) -> list[list[Any]]:
+        """R-6 (M11): under a total that includes categories counted as 0, say which, in words. No figure changes."""
+
+        listed = (by_total.get(name) or {}).get("counted_as_zero") or []
+        if not listed:
+            return []
+        return [[f"  Note on {label}", "Includes categories counted as 0, not calculated: "
+                                       + _missing(listed, zero_labels)]]
+
     summary: list[list[Any]] = [
         ["Engagement", engagement.get("name")],
         ["Company", engagement.get("client_name")],
@@ -1163,10 +1176,15 @@ def build_workbook_with_fingerprint(
         ["GWP basis", recalculation.get("gwp_label") or recalculation.get("gwp_set")],
         *_ef_source_rows(recalculation),
         ["Scope 1 recalculated (t CO2e)", total("scope1")],
+        *zero_note("scope1", "Scope 1"),
         ["Scope 2 location-based recalculated (t CO2e)", total("scope2_location")],
+        *zero_note("scope2_location", "Scope 2 location-based"),
         ["Scope 2 market-based recalculated (t CO2e)", total("scope2_market")],
+        *zero_note("scope2_market", "Scope 2 market-based"),
         *([["Inventory total, location-based (t CO2e)", node("inventory_location_total")],
-           ["Inventory total, market-based (t CO2e)", node("inventory_market_total")]] if rollup else []),
+           *zero_note("inventory_location", "Inventory total, location-based"),
+           ["Inventory total, market-based (t CO2e)", node("inventory_market_total")],
+           *zero_note("inventory_market", "Inventory total, market-based")] if rollup else []),
         *_document_counts(recalculation, register, items),
         *_partly_read_rows(recalculation, register, items),
         *_fuel_from_line_rows(recalculation),

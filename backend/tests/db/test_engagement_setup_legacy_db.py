@@ -132,7 +132,7 @@ def test_old_ui_save_keeps_the_contact_list() -> None:
     clash = _patch(eng_id, {"clientContact": {"name": "X", "email": "C2@client.test"}})
     assert clash.status_code == 422 and clash.json()["detail"] == "contact_email_duplicate"
     # Old UI sends neither key.
-    none = _patch(eng_id, {"dataScope": "x"}).json()["settings"]
+    none = _patch(eng_id, {"scopeBoundaryStatement": "x"}).json()["settings"]
     assert [c["id"] for c in none["clientContacts"]] == ids and none["clientContact"]["email"] == "c1@client.test"
 
 
@@ -142,5 +142,5 @@ def test_size_cap_counts_what_is_stored() -> None:
                  "phone": "9" * 120} for n in range(25)]
     sent = len(json.dumps({"clientContacts": contacts}))
     # Fits as sent, but the 25 ids and the mirror added on save push it over the cap.
-    response = _patch(eng_id, {"clientContacts": contacts, "dataScope": "y" * (64 * 1024 - sent - 100)})
+    response = _patch(eng_id, {"clientContacts": contacts, "scopeBoundaryStatement": "y" * (64 * 1024 - sent - 100)})
     assert response.status_code == 422 and response.json()["detail"] == "settings_too_large"

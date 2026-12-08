@@ -674,6 +674,7 @@ def _output(output: FinalOutput, value: _NodeValue, reported: float | None, unit
         "recalculated": recalculated, "difference": None, "difference_pct": None, "tolerance_pct": tolerance,
         "within_threshold": None, "status": "", "reason": None, "completeness": value.status,
         "missing": value.missing, "counted_as_zero": value.counted_as_zero, "flags": list(value.flags),
+        "includes_counted_as_zero": bool(value.counted_as_zero),
     }
     if candidates:
         item["candidates"] = candidates
@@ -753,6 +754,7 @@ def build_rollup(categories: Mapping[str, calc.CategoryResult | None], *, open_i
             entry["gases"] = value.gases
         if node.kind != "memo":
             entry["counted_as_zero"] = value.counted_as_zero
+            entry["includes_counted_as_zero"] = bool(value.counted_as_zero)  # R-6 (M11)
         nodes[node.key] = entry
 
     sources: dict[str, Any] = {}
@@ -780,6 +782,28 @@ def build_rollup(categories: Mapping[str, calc.CategoryResult | None], *, open_i
         "steps": list(LAYOUT),
         "categories": sources, "nodes": nodes, "final_outputs": final_outputs, "checks": _checks(evaluator),
     }
+
+
+# The totals a reader sees as "the Scope 1 / Scope 2 / inventory number": response key -> roll-up node.
+COUNTED_AS_ZERO_TOTALS: dict[str, str] = {
+    "scope1": "scope1_total", "scope2_location": "scope2_location_total", "scope2_market": "scope2_market_total",
+    "inventory_location": "inventory_location_total", "inventory_market": "inventory_market_total",
+}
+
+
+def counted_as_zero_by_total(nodes: Mapping[str, Any], categories: Mapping[str, Any] | None = None
+                             ) -> dict[str, dict[str, Any]]:
+    """For each scope total and the two inventory (grand) totals: whether it includes categories counted as 0
+    (``not_built`` / ``no_evidence``) and which, as ``{source, label, reason}`` (``label`` is the category's display
+    name). Reads the roll-up nodes; never changes a number."""
+
+    labels = {key: str((c or {}).get("label") or key) for key, c in (categories or {}).items()}
+    out: dict[str, dict[str, Any]] = {}
+    for name, node_key in COUNTED_AS_ZERO_TOTALS.items():
+        listed = [{**m, "label": labels.get(m.get("source", ""), m.get("source"))}
+                  for m in (nodes.get(node_key) or {}).get("counted_as_zero") or []]
+        out[name] = {"includes_counted_as_zero": bool(listed), "counted_as_zero": listed}
+    return out
 
 
 def _checks(evaluator: _Evaluator) -> list[dict[str, Any]]:

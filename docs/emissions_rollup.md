@@ -17,7 +17,7 @@ Code: `backend/app/services/emissions_rollup.py` (pure, table-driven). TypeScrip
   - CO2e adds up within each category to the category total; the category totals add up to the scope total.
 - **Per-gas rows are in tonnes of gas,** under each of the three totals: Scope 1, Scope 2 location-based, Scope 2 market-based (three sets of 7).
 - **Scope 2 keeps every gas.** No Scope 2 method emits fluorinated gases, so HFCs, PFCs, SF6 and NF3 are placeholders (`basis: "structural_zero"`): 0, under both bases.
-- **Missing categories count as 0.** A category that is not built, or built but without evidence, is `not_available` and adds 0 to every total. The roll-up always runs and produces every total; a total lists such categories under `counted_as_zero`.
+- **Missing categories count as 0.** A category that is not built, or built but without evidence, is `not_available` and adds 0 to every total. The roll-up always runs and produces every total; a total lists such categories under `counted_as_zero` and carries `includes_counted_as_zero` (true when the list is not empty; R-6).
 - **Partial means open work.** A total is `partial` only while a category with evidence is still being worked on: open questions, missing vehicle groups, or a refrigerant whose make-up is unknown.
 - **A true 0** for a category itself needs the reviewer's confirmation that the company has none (`absent_sources`, with a reason).
 - **Biogenic CO2** is a placeholder (`not_available`) until its calculation is agreed. The calculator already gives biogenic CO2 for biomass fuels; `BIOGENIC_BUILT = True` reports it.

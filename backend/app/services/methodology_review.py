@@ -46,6 +46,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.app.reference.emission_factor_loader import GWP_SETS  # the one list of GWP sets
 from backend.app.services import review_field, workpaper_item_service
 from backend.app.services.request_service import Actor, stamp
 from backend.app.services.review_field import (  # the state machine lives in review_field; these names stay here
@@ -66,7 +67,6 @@ EF_SOURCE_IDS = ("epa_ghg_hub_2025", "epa_ghg_hub_2024", "epa_40cfr98_subpart_c"
 
 CONSOLIDATION_APPROACHES = ("Equity Share", "Financial Control", "Operational Control")
 INCLUSIONS = ("Yes", "No", "Not detected")
-GWP_SETS = ("AR4", "AR5", "AR6")
 # "Not stated": the set is named and the document gives no horizon for it ("AR5" alone).
 GWP_HORIZONS = ("100-year", "20-year", "500-year", "Not stated")
 GWP_SET_LABELS = {
