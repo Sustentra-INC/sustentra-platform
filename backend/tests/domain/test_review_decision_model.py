@@ -53,6 +53,7 @@ def test_schema_decision_enum():
         "rejected",
         "edited",
         "needs_more_evidence",
+        "retracted",  # B-1: a reviewer took back a value they added
     }
 
 
@@ -73,3 +74,15 @@ def test_model_has_no_approved_value_field():
     assert "reviewed_unit" in fields
     assert "approved_value" not in fields
     assert "approved_unit" not in fields
+
+
+def test_schema_and_model_carry_the_b1_keys():
+    schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+    keys = {"reviewed_location", "added_by_reviewer", "reviewer_entered", "retracts_review_decision_id", "org_id", "added_record", "entered_group"}
+    assert keys <= set(schema["properties"]) and not keys & set(schema["required"])
+    model = ReviewDecision(**_valid_decision(
+        decision="retracted", reviewed_value=None, retracts_review_decision_id="review-test-000",
+        reviewed_location={"kind": "line", "line": 2}, added_by_reviewer=True, reviewer_entered=True)).model_dump()
+    assert set(model) <= set(schema["properties"])  # every key the model writes is in the contract
+    old = ReviewDecision(**_valid_decision()).model_dump()  # a decision made without them reads as before
+    assert old["reviewed_location"] is None and old["added_by_reviewer"] is False and old["reviewer_entered"] is False

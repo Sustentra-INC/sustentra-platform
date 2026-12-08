@@ -149,7 +149,7 @@ Send drafts together as one numbered request. All or nothing.
 ## POST /api/v1/engagements/{engagement_id}/requests/{ask_id}/resolve  `[live on staging]`
 
 - Who: writers. Body (optional): `{ "link": "…", "note": "…" }` (each max 2000; blank becomes `null`). Response `200`: the request (`state: "resolved"`, `resolution` set).
-- Errors: `404 Request not found.`, `409` sentence (not yet sent / already resolved / withdrawn).
+- Errors: `404 Request not found.`, `409` sentence (not yet sent / already closed / withdrawn).
 - Side effects: audit `request_resolved`. Idempotency: a repeat is `409`.
 
 ## POST /api/v1/engagements/{engagement_id}/requests/{ask_id}/reopen  `[merging]`
@@ -157,7 +157,7 @@ Send drafts together as one numbered request. All or nothing.
 - Who: writers (org_admin, org_member on the engagement). Other org's engagement or request: `404`; provider_admin: `403 {"detail": "Forbidden"}`; client users: `404` (a client is refused on every team route like a stranger); archived engagement: `409`. No body.
 - Response `200`: the request (`state: "requested"`, `resolution: null`, `history` gains `{ "kind": "reopened", ... }`; the earlier `resolved` event stays). `requestNumber`, `lineNumber`, replies and files are unchanged.
 - Status rule: the status is not stored, it is worked out when listed (tree, thread, portal): `awaiting_review` when the latest non-deleted reply is from a client **and was written after the latest `reopened` event**, else `awaiting_client` (a reply the team had already resolved does not count again). Do not compute it from this response.
-- Errors (sentences, like the other request actions): `404 Request not found.`; `409` not resolved: `Request 3 is already open.` (requested), `... hasn't been sent yet, so there is nothing to reopen.` (draft), `... is withdrawn and can't be reopened. Add a new request instead.` (withdrawn stays closed); `409` a Methodology-row request whose row already has a newer open request: `... can't be reopened: this Methodology row already has an open request. Resolve or withdraw that one first.`; `404 That Methodology row is not on this engagement.` when the request's Methodology row was removed. Reopen and "mark for follow-up" on one row are serialised by a per-row lock, so a row never has two open requests
+- Errors (sentences, like the other request actions): `404 Request not found.`; `409` not resolved: `Request 3 is already open.` (requested), `... hasn't been sent yet, so there is nothing to reopen.` (draft), `... is withdrawn and can't be reopened. Add a new request instead.` (withdrawn stays closed); `409` a Methodology-row request whose row already has a newer open request: `... can't be reopened: this Methodology row already has an open request. Close or withdraw that one first.`; `404 That Methodology row is not on this engagement.` when the request's Methodology row was removed. Reopen and "mark for follow-up" on one row are serialised by a per-row lock, so a row never has two open requests
 - Side effects: audit `request_reopened` (`ask_id`, `request_number`); notifications of kind `request_reopened` (new, migration 0050; also a valid `kind` filter on `GET .../requests/activity`) after the commit: each tagged contact with portal access gets an in-app notification ("Request reopened: <title>", link to the portal request) and one email ("Your audit team has reopened a request.", no title), and each assignee gets an in-app notification and email ("<Name> reopened a request in Sustentra."); never the person who reopened it; an email failure never fails the call; the activity feed shows "<name> reopened the request for '<label>'". The row is locked, so two reopens at once: one `200`, one `409`. Idempotency: a repeat is `409` (already open). Resolve works again afterwards.
 
 ## POST /api/v1/engagements/{engagement_id}/requests/{ask_id}/withdraw  `[live on staging]`
@@ -306,6 +306,14 @@ Full path: `GET /api/v1/engagements/{engagement_id}/requests/{ask_id}/replies/{r
 ### GET .../replies/{reply_id}/files/{file_id}/preview  `[live on staging]`
 
 Full path: `GET /api/v1/engagements/{engagement_id}/requests/{ask_id}/replies/{reply_id}/files/{file_id}/preview`. PDF and PNG/JPEG only; inline. Errors: `404 file_not_found|file_missing`, `415 preview_not_available` (use download).
+
+### GET .../replies/{reply_id}/files/{file_id}/content  `[merging: B-5]`
+
+Full path: `GET /api/v1/engagements/{engagement_id}/requests/{ask_id}/replies/{reply_id}/files/{file_id}/content`. What a CSV, Excel (`.xlsx`, `.xls`), Word, text or email reply file holds, in the same shape as `GET /documents/{id}/content` ([supporting-documents.md](supporting-documents.md)): `{ "kind": "sheets", "sheets": [...], "truncated": bool }` or `{ "kind": "lines", ... }`, with the same size limits. Who: `s1_reader` (same guard as preview). Query (optional): `sheet` (exact name) and `cell` (A1) open a workbook at that cell: only that sheet, a window of rows around it, and `focus`.
+
+- Errors: `404 file_not_found` (another request's file, a deleted reply's file, another engagement's), `404 engagement_not_found`, `404 file_missing`, `404 sheet_not_found`, `415` for a PDF or an image (use preview and pages), `422` when the file is unreadable or too large (`invalid_cell`, `sheet_required`, `focus_not_supported` as on the documents route).
+- Headers: `Cache-Control: private, no-store`. No audit (a view, like preview).
+- UI: on `415` from preview, or for csv, xlsx, xls, docx, txt and eml, call this route and render it with the existing document content view. Not added on the client portal.
 
 ### GET .../replies/{reply_id}/files/{file_id}/pages/{n}/image  `[live on staging]`
 

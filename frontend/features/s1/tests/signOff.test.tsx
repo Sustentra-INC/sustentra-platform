@@ -257,7 +257,7 @@ describe("sign-off on Verification", () => {
     reported_data_points: [],
   };
 
-  it("sits on the three scope boxes only, and signing doesn't fold the box", async () => {
+  it("sits on the page, every box (biogenic too) and every calculation line, and signing doesn't fold the box", async () => {
     responses.byPath["/engagements/ENG-1/recalculation"] = { ...(liveExample as unknown as Recalculation), engagement_id: "ENG-1", calculation_lines: calcLines as unknown as CalculationLine[] };
     responses.byPath["/reference/recalculation"] = REFERENCE;
     const store = renderHook(() => useVerificationStore()).result;
@@ -268,11 +268,17 @@ describe("sign-off on Verification", () => {
     );
     const scope1 = await screen.findByRole("button", { name: "Review Scope 1: sign off as reviewer" });
     const reviews = screen.getAllByRole("button", { name: /^Review .*: sign off as reviewer$/ }).map((b) => b.getAttribute("aria-label"));
-    expect(reviews).toEqual([
+    expect(reviews.slice(0, 5)).toEqual([
+      "Review Verification: sign off as reviewer",
       "Review Scope 1: sign off as reviewer",
       "Review Scope 2, location-based: sign off as reviewer",
       "Review Scope 2, market-based: sign off as reviewer",
+      "Review Biogenic CO₂: sign off as reviewer",
     ]);
+    // One per calculation line, in the line's row.
+    const lineReviews = [...document.querySelectorAll(".s1-cp-notes-col .s1-signoff__review")];
+    expect(lineReviews.length).toBeGreaterThan(0);
+    expect(reviews.length).toBe(5 + lineReviews.length);
     const head = scope1.closest(".s1-vw-box__headrow")!.querySelector<HTMLButtonElement>(".s1-vw-box__head")!;
     const folded = head.getAttribute("aria-expanded");
     fireEvent.click(scope1);

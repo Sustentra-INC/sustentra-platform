@@ -30,7 +30,7 @@ PLAIN_HALT: dict[str, str] = {
     "password_protected": "Password-protected: ask the client for a copy without a password.",
     "scan_limit_reached": SCAN_LIMIT_SENTENCE,
     "scan_limit_unchecked": SCAN_UNCHECKED_SENTENCE,
-    "unsupported_document": "We couldn't tell what kind of document this is. Choose its type in Evidence.",
+    "unsupported_document": "We couldn't tell what kind of document this is. Choose its type in Supporting documents.",
     # Not a pipeline halt code: ``document_halt`` says it for a typed document whose type has no field list.
     "no_extraction_targets": "No values could be read from this document type yet.",
 }

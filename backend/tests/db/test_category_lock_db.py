@@ -96,9 +96,10 @@ def test_saving_the_page_back_unchanged_keeps_the_lock_and_null_unlocks(store: F
     engagement_id = make_engagement(store)
     enable(engagement_id, ["stationary"])
     got = call("GET", f"{BASE}/{engagement_id}").json()["settings"]
+    logged = len(audit(engagement_id))
     again = call("PATCH", f"{BASE}/{engagement_id}", "a_member", {"settings": got})  # what the autosave does
     assert again.status_code == 200 and again.json()["enabledCategories"] == ["stationary"]
-    assert "enabledCategories" not in audit(engagement_id)[-1]["changedKeys"]
+    assert len(audit(engagement_id)) == logged  # B-7: a save that changes nothing writes no event
     cleared = patch(engagement_id, None)
     assert cleared.status_code == 200 and cleared.json()["enabledCategories"] is None
     assert "enabledCategories" in audit(engagement_id)[-1]["changedKeys"]

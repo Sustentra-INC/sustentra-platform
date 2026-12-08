@@ -227,6 +227,20 @@ async def _monthly_for_export(db: AsyncSession, engagement: dict, user: CurrentU
         return None
 
 
+async def _notes_for_export(db: AsyncSession, engagement: dict) -> list[dict] | None:
+    """The Notes sheet's live notes. If they cannot be read the workpaper is still sent, and its Notes sheet says
+    so (None)."""
+
+    from backend.app.services import comment_service
+
+    try:
+        async with db.begin_nested():
+            return await comment_service.list_for_export(db, engagement)
+    except Exception:
+        logger.exception("workpaper Notes sheet left out: notes not read (engagement %s)", engagement["id"])
+        return None
+
+
 @router.get("/engagements/{engagement_id}/export")
 async def export_workpaper(
     engagement_id: str,
@@ -260,13 +274,14 @@ async def export_workpaper(
     settings = get_settings()
     request_id = getattr(request.state, "request_id", None)
     monthly = await _monthly_for_export(db, engagement, user, recalculation)
+    notes = await _notes_for_export(db, engagement)
     try:
         kept = await workpaper_copy_service.keep_for_download(
             copy_store(db),
             build=lambda: workpaper_export_service.build_workbook_with_fingerprint(
                 engagement=engagement, recalculation=recalculation, register=register, items=items,
                 exported_by=user.email, monthly=monthly,
-                monthly_unavailable=monthly is None),
+                monthly_unavailable=monthly is None, comments=notes, comments_unavailable=notes is None),
             org_id=str(engagement["org_id"]), engagement_id=str(engagement["id"]),
             file_name=_file_name(engagement, datetime.now(UTC)), app_version=settings.git_sha,
             user_id=user.id, email=user.email, request_id=request_id, max_bytes=settings.workpaper_copy_max_bytes,

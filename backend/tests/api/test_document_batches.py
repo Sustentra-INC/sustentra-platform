@@ -273,7 +273,7 @@ LEAK = re.compile(r"CT-S\d|(?<![\d.:])0\.41(?!\d)|(?<![\d.:])0\.55(?!\d)|Parser 
 
 @pytest.mark.parametrize(("code", "raw", "plain"), [
     ("unsupported_document", RAW_UNSUPPORTED,
-     "We couldn't tell what kind of document this is. Choose its type in Evidence."),
+     "We couldn't tell what kind of document this is. Choose its type in Supporting documents."),
     ("unreadable_document", RAW_UNREADABLE, "File could not be read."),
     ("ocr_required", "This is a photo or a scan without a text layer. Its text can be read once OCR (Textract)...",
      "Photo or scan: its text is read once OCR is switched on. Ask for a text PDF meanwhile."),
@@ -327,4 +327,4 @@ def test_the_processing_run_says_the_plain_sentence_for_a_halt(env: dict) -> Non
     runs = env["client"].get("/v1/engagements/ENG-1/processing-runs").json()["items"]
     failed = next(run for run in runs if run["document_id"] == document["document_id"])
     assert failed["error_code"] == "unsupported_document"
-    assert failed["error"] == "We couldn't tell what kind of document this is. Choose its type in Evidence."
+    assert failed["error"] == "We couldn't tell what kind of document this is. Choose its type in Supporting documents."

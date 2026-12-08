@@ -19,7 +19,7 @@ import type { ResultLine } from "../types/verificationResults";
 import { liveStatementFigures, type LiveStatementFigures } from "../utils/outputStatement";
 
 const liveOutput = (statement: LiveStatementFigures): LiveOutput => ({
-  statement, exportHref: "/api/v1/engagements/ENG-1/export", gwpBasis: "AR5", findings: [], basisLines: [],
+  statement, exportHref: "/api/v1/engagements/ENG-1/export", gwpBasis: "AR5", efSources: [], findings: [], basisLines: [],
 });
 import liveExample from "./fixtures/recalculationLive.json";
 import workbookExample from "./fixtures/recalculationWorkbookExample.json";
@@ -164,6 +164,20 @@ describe("the live statement", () => {
     expect(tile.textContent).toContain("Not compared yet");
     expect(tile.textContent).toContain("Reported total not entered");
     expect(tile.textContent).not.toContain("Open items remain");
+  });
+
+  it("names the emission factor sources the server lists, and 'Not set' when it lists none", async () => {
+    const hub = { id: "epa_ghg_hub_2024", label: "EPA GHG Emission Factors Hub 2024", edition: "Hub 2024" };
+    const cfr = { id: "epa_40cfr98_subpart_c", label: "EPA 40 CFR 98 Subpart C", edition: "Table C-1" };
+    const { unmount } = renderOutput({ ...RESULT, ef_sources_used: { scopes: { scope1: [hub, cfr], scope2_location: [hub], scope2_market: [] }, categories: {} } });
+    const term = await screen.findByText("Emission factors");
+    expect(term.parentElement?.textContent).toContain("EPA GHG Emission Factors Hub 2024, EPA 40 CFR 98 Subpart C");
+    expect(screen.getByText(/recalculated from reviewed evidence on the EPA GHG Emission Factors Hub 2024, EPA 40 CFR 98 Subpart C\./)).toBeTruthy();
+    expect(screen.queryByText(/Hub 2025/)).toBeNull();
+    unmount();
+    renderOutput({ ...RESULT, ef_sources_used: { scopes: { scope1: [], scope2_location: [], scope2_market: [] }, categories: {} } });
+    expect((await screen.findByText("Emission factors")).parentElement?.textContent).toContain("Not set");
+    expect(screen.queryByText(/Emission Factors Hub/)).toBeNull();
   });
 
   it("says 'Not set' for the boundary approach, without pointing to Setup (it has no such field)", async () => {
