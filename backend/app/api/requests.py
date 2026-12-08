@@ -47,6 +47,7 @@ from pydantic import (
     StringConstraints,
     ValidationError,
     field_validator,
+    model_validator,
 )
 from starlette.datastructures import UploadFile as StarletteUploadFile
 from sqlalchemy import text
@@ -125,9 +126,36 @@ class RequestEdit(_Body):
     whatIsNeeded: WhatIsNeeded
 
 
+class SendRecipient(_Body):
+    """R-5: a Setup client contact to email, by id or by the address Setup holds for it (never a free address)."""
+
+    contactId: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)] | None = None
+    email: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=320)] | None = None
+
+    @field_validator("email")
+    @classmethod
+    def _one_line(cls, value: str | None) -> str | None:
+        if value is not None and any(ch in value for ch in "\r\n\t,;<>"):
+            raise ValueError("one address only")
+        return value
+
+    @model_validator(mode="after")
+    def _named(self) -> "SendRecipient":
+        if self.contactId is None and self.email is None:
+            raise ValueError("contactId or email is required")
+        return self
+
+
 class RequestSend(_Body):
     askIds: list[AskId] = Field(min_length=1, max_length=200)
     lineNumbers: dict[str, StrictInt] | None = None
+    # R-5 (all optional): the message as the sender edited it. Kept on every request of the send and emailed to the
+    # recipients (Setup client contacts) through the notification pipeline.
+    subject: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1,
+                                              max_length=notifications.MAX_SUBJECT)] | None = None
+    body: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1,
+                                           max_length=notifications.MAX_MESSAGE)] | None = None
+    recipients: list[SendRecipient] | None = Field(default=None, max_length=notifications.MAX_RECIPIENTS)
 
     @field_validator("askIds")
     @classmethod
@@ -151,6 +179,24 @@ class RequestWithdraw(_Body):
     reason: Reason
 
 
+class EmailRecipientOut(BaseModel):
+    contact_id: str
+    name: str | None = None
+    kind: Literal["message", "notice"]  # message: the sender's own subject and body; notice: the standard BE-10 notice
+    status: Literal["queued", "no_address"]
+    portal_access: bool
+
+
+class EmailOutcome(BaseModel):
+    """Whether an email was queued for one request of the send. ``queued`` is true only when at least one email was
+    handed to the sender (it is delivered after the response; a failure shows in the activity log)."""
+
+    ask_id: str
+    queued: bool
+    reason: Literal["no_recipients", "no_address", "no_portal_access"] | None = None
+    recipients: list[EmailRecipientOut] = []
+
+
 class SentRequest(BaseModel):
     requestNumber: int
     sentAt: str
@@ -158,6 +204,8 @@ class SentRequest(BaseModel):
     asks: list[dict[str, Any]]
     unreached_ask_ids: list[str] = []  # sent, but nobody to notify (see ``warning``); empty when everyone is reachable
     warning: str | None = None
+    emails_queued: int = 0  # R-5: emails handed to the sender for this send (0: nothing was emailed)
+    email_results: list[EmailOutcome] = []  # R-5: per request, in askIds order
 
 
 @contextmanager
@@ -540,6 +588,19 @@ async def send_requests(
             detail=f"There is no request '{missing[0]}' in this engagement, so nothing was sent. "
                    "Reload the page to see the current requests.",
         )
+    try:
+        message_to = await notifications.resolve_recipients(
+            db, engagement, [(r.contactId, r.email) for r in body.recipients or []])
+    except notifications.NotificationError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.code) from exc
+    if (body.subject is not None or body.body is not None) and not message_to:
+        # typed text with nobody to send it to would be kept but never emailed: refuse rather than mislead
+        raise HTTPException(status_code=422, detail="recipients_required")
+    try:
+        await notifications.check_message_budget(db, engagement["org_id"], user.id,
+                                                 sum(1 for r in message_to if r.email))
+    except notifications.NotificationError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.code, headers=exc.headers) from exc
     number = await workpaper_item_service.next_request_number(db, engagement["id"])
     now = _now()
     with _rules():
@@ -550,26 +611,76 @@ async def send_requests(
             request_service.actor_of(user),
             now,
         )
+    # R-5: every request keeps the message it was sent with, and the contacts written to are tagged on it (so they
+    # see it in the portal once they have access).
+    kept = notifications.stored_message(body.subject, body.body, message_to)
+    if kept is not None or message_to:
+        for ask_id, ask in sent.items():
+            tagged = list(dict.fromkeys([*notifications.contacts_of(ask), *(r.contact_id for r in message_to)]))
+            sent[ask_id] = {**ask, "client_contacts": tagged, "sentMessage": {**(kept or {}), "sentAt": request_service.stamp(now)}}
     asks = [await _save(db, engagement, ask_id, ask, user) for ask_id, ask in sent.items()]
+    # BE-10: each tagged contact with portal access is told, one email however many requests.
+    notices = await notifications.notify_sent(db, engagement, asks)
+    messages, notices = notifications.message_emails(engagement, asks, message_to, body.subject, body.body, notices,
+                                                         await notifications.org_name_of(db, engagement["org_id"]))
+    results = [await _email_outcome(db, engagement, ask, message_to) for ask in asks]
+    queued = len(messages) + len(notices)
     await _audit(db, request, user, engagement, "request_sent", {
         "request_number": number,
         "ask_ids": body.askIds,
         "count": len(body.askIds),
+        # R-5: ids and counts only, never the subject, the text or an address
+        **({"message_kept": True, "recipient_contact_ids": [r.contact_id for r in message_to],
+            "message_emails_queued": len(messages), "emails_queued": queued} if kept is not None else {}),
     })
-    # BE-10: each tagged contact with portal access is told, one email however many requests.
-    emails = await notifications.notify_sent(db, engagement, asks)
-    notifications.schedule_emails(background, sessions, send_email, engagement["org_id"], emails)
+    notifications.schedule_emails(background, sessions, send_email, engagement["org_id"], notices)
+    notifications.schedule_message_emails(
+        background, sessions, send_email, engagement["org_id"], engagement["id"], user, number, messages,
+        {"request_id": getattr(request.state, "request_id", None),
+         "ip_address": request.client.host if request.client else None,
+         "user_agent": request.headers.get("user-agent")})
     unreached = [
-        ask_id for ask_id, ask in zip(body.askIds, asks, strict=True)
-        if not await notifications.has_recipient(db, engagement, ask)
+        ask_id for ask_id, outcome, ask in zip(body.askIds, results, asks, strict=True)
+        if not outcome.queued and not await notifications.has_recipient(db, engagement, ask)
     ]
-    warning = None
+    warnings: list[str] = []
     if unreached:
         count = len(unreached)
-        warning = (f"{count} request{'s have' if count != 1 else ' has'} nobody to notify: "
-                   "no client contact with portal access and no assignee")
+        warnings.append(f"{count} request{'s have' if count != 1 else ' has'} nobody to notify: "
+                        "no client contact with portal access and no assignee")
+    silent = [r.name or "a contact" for r in message_to if r.email is None and not r.portal_access]
+    if silent:
+        warnings.append("Nothing was emailed to " + ", ".join(silent) + ": no email address on file in Setup")
+    standard = [r.name or "a contact" for r in message_to if r.email is None and r.portal_access]
+    if standard:
+        warnings.append("No email address in Setup for " + ", ".join(standard)
+                        + ", so they got the standard notice at their portal account, not your message")
     return SentRequest(requestNumber=number, sentAt=request_service.stamp(now), askIds=body.askIds, asks=asks,
-                       unreached_ask_ids=unreached, warning=warning)
+                       unreached_ask_ids=unreached, warning="; ".join(warnings) or None, emails_queued=queued,
+                       email_results=results)
+
+
+async def _email_outcome(db: AsyncSession, engagement: dict[str, Any], ask: dict[str, Any],
+                         message_to: list[notifications.MessageRecipient]) -> EmailOutcome:
+    """What was queued for this request: the sender's message to the recipients with an address, and the standard
+    notice to the tagged contacts with portal access that were not written to (a contact is never emailed twice)."""
+
+    out = [EmailRecipientOut(contact_id=r.contact_id, name=r.name or None, kind="message",
+                             status="queued" if r.email else "no_address", portal_access=r.portal_access)
+           for r in message_to]
+    # a contact whose message could not go (no address) but who has portal access still got the standard notice
+    written = {r.contact_id for r in message_to if r.email}
+    names = notifications.contact_names(engagement)
+    for person in await notifications.client_users(db, engagement, notifications.contacts_of(ask)):
+        if person["contact_id"] not in written:
+            out.append(EmailRecipientOut(contact_id=person["contact_id"], name=names.get(person["contact_id"]) or None,
+                                         kind="notice", status="queued", portal_access=True))
+    tagged = notifications.contacts_of(ask)
+    queued = any(r.status == "queued" for r in out)
+    reason: Literal["no_recipients", "no_address", "no_portal_access"] | None = None
+    if not queued:
+        reason = "no_address" if out else ("no_portal_access" if tagged else "no_recipients")
+    return EmailOutcome(ask_id=str(ask["id"]), queued=queued, reason=reason, recipients=out)
 
 
 @router.patch("/engagements/{engagement_id}/requests/{ask_id}", response_model=dict[str, Any])
@@ -647,7 +758,7 @@ async def reopen_request(
                         and other.get("state") in _METHODOLOGY_OPEN):
                     raise RequestConflict(
                         f"{request_service.display_name(ask)} can't be reopened: this Methodology row already has an "
-                        "open request. Resolve or withdraw that one first.")
+                        "open request. Close or withdraw that one first.")
     saved = await _save(db, engagement, ask_id, reopened, user)
     await _audit(db, request, user, engagement, "request_reopened", {
         "ask_id": ask_id,

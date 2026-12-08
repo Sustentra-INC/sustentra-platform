@@ -18,7 +18,7 @@ from backend.app.domain import fuel_units
 from backend.app.reference.emission_factor_loader import EmissionFactorReference, default_emission_factor_reference
 from backend.app.services import ai_facility
 from backend.app.services import calculation_lines as cl
-from backend.app.services import category_lock, data_quality_checks, evidence_cache, request_origin
+from backend.app.services import category_lock, data_quality_checks, evidence_cache, partly_read, request_origin
 from backend.app.services.document_reads import DocumentReads, gc_paused
 from backend.app.services.ai_read_progress import summary as ai_read_summary
 from backend.app.services.halt_text import NOT_HALTED, document_halt, earlier_values, with_read_outcome
@@ -71,7 +71,9 @@ ACTIVITY_NOTES = {
 FIELD_LABELS = {"fuel_type": "Fuel type", "activity_quantity": "Activity quantity", "energy_type": "Energy type",
                 "refrigerant_type": "Refrigerant type", "refrigerant_added": "Refrigerant added",
                 "equipment_capacity": "Equipment capacity", "refrigerant_recovered": "Refrigerant recovered",
-                "service_type": "Service type", "technician": "Technician"}
+                "service_type": "Service type", "technician": "Technician",
+                "alternate_quantity": "Second quantity on the bill", "quantity_basis": "Quantity that counts",
+                "service_period_start": "Service period start", "service_period_end": "Service period end"}
 # A review decision -> the history action the page words ("edited" is "corrected", or "added" when the
 # extractor found nothing and the reviewer keyed the value).
 ACTIONS = {"accepted": "accepted", "edited": "corrected", "rejected": "rejected",
@@ -102,7 +104,8 @@ class DocState:
     # the document's latest pipeline run says its read stopped with nothing to review (``halted``, ``halt_code``,
     # ``halt_reason``: services/halt_text.document_halt)
     halt: dict[str, Any] = field(
-        default_factory=lambda: {**NOT_HALTED, "read_outcome": None, "values_from_earlier_read": False})
+        default_factory=lambda: {**NOT_HALTED, "read_outcome": None, "values_from_earlier_read": False,
+                                 "partly_read": False, "partly_read_reason": [], "partly_read_resolved": None})
 
 
 @dataclass
@@ -219,7 +222,8 @@ class EvidenceTreeService:
                                              with_history=True)
             state = DocState(document, document_id, canonical, _iso(latest.get("created_at")), records,
                              facility_suggestion=latest.get("facility_suggestion") or None,
-                             halt=self._halt(runs.get(document_id), document, latest, reading.get(document_id)))
+                             halt=self._halt(runs.get(document_id), document, latest, reading.get(document_id),
+                                             decisions.get(document_id)))
             if reason is not None:
                 set_aside.append({"document_id": document_id, "file_name": document.get("file_name"),
                                   "reason": reason})
@@ -277,17 +281,19 @@ class EvidenceTreeService:
 
     @staticmethod
     def _halt(run: dict[str, Any] | None, document: dict[str, Any], latest: dict[str, Any],
-              ai_read: dict[str, Any] | None = None) -> dict[str, Any]:
+              ai_read: dict[str, Any] | None = None, decision: dict[str, Any] | None = None) -> dict[str, Any]:
         """The row's halt fields. A halted read newer than the values the row still shows (a re-read that stopped
-        leaves no new values) says ``values_from_earlier_read``."""
+        leaves no new values) says ``values_from_earlier_read``. Also ``partly_read`` (C-1: the latest read stopped in
+        the document), ``partly_read_reason`` and ``partly_read_resolved`` (a person's "reviewed as is" for that read)."""
 
         halt = with_read_outcome(document_halt(run, document.get("processing_status")), document.get("processing_status"),
                                  None, ai_read)
         newer = (isinstance(run, dict) and latest.get("pipeline_run_id") and run.get("pipeline_run_id")
                  and run["pipeline_run_id"] != latest["pipeline_run_id"])
+        partly = partly_read.fields_of(run, decision, document)
         if halt["halted"] and newer and (latest.get("items") or []):
-            return earlier_values(halt)
-        return {**halt, "values_from_earlier_read": False}
+            return {**earlier_values(halt), **partly}
+        return {**halt, "values_from_earlier_read": False, **partly}
 
     def _reading_documents(self, documents: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
         """The AI read progress of each document whose latest run is queued again between reader passes (so
@@ -689,11 +695,27 @@ class EvidenceTreeService:
                 "status": "failed" if error else "pending", "error": error or None}
 
     # ------------------------------------------------------------------------------------
+    @staticmethod
+    def _fuel_source(note: dict[str, Any] | None) -> dict[str, Any]:
+        """B-11: where a record's fuel type came from, when it is not the record's own decided value: ``from the line``
+        (the line's single fuel, source line key, who placed it and when) or the document's own value that names another fuel than the line's
+        (flag ``fuel_type_differs_from_line``). Nothing for any other record."""
+
+        if note is None:
+            return {}
+        out: dict[str, Any] = {"fuel_type_source": {
+            "source": note["source"], "label": "From the line" if note["source"] == "line" else None,
+            "line_key": note["line_key"], "fuel": note["line_fuel"] if note["source"] == "line" else note["own_value"],
+            "placed_by": note.get("placed_by"), "placed_at": note.get("placed_at")}}
+        if note["differs"]:
+            out["fuel_type_flags"] = ["fuel_type_differs_from_line"]
+        return out
+
     def schedule(self, engagement: dict[str, Any], can_see: Callable[[dict], bool], key: str,
                  decisions: dict[str, dict[str, Any]] | None = None,
                  name_of: Callable[[str], str] = lambda login: login,
                  line_decisions: list[dict[str, Any]] | None = None, loaded: Loaded | None = None,
-                 recalculation: dict[str, Any] | None = None) -> dict[str, Any] | None:
+                 recalculation: dict[str, Any] | None = None, exact_months: bool = False) -> dict[str, Any] | None:
         """The line's schedule, or None when the engagement has no such line. ``line_decisions``: the reviewer's
         decisions on the calculation lines, so its recalculation is the very one Results runs. ``loaded`` and
         ``recalculation``: the results of ``load`` and of that recalculation for these same inputs, when the caller
@@ -713,6 +735,7 @@ class EvidenceTreeService:
                     engagement, can_see, decisions, line_decisions=line_decisions)
         waiting_by_record = {(str(a["document_id"]), str(a["record"])): list(a["fields"])
                              for a in recalculation["awaiting_review"]}
+        fuel_notes = {(str(n["document_id"]), str(n["record"])): n for n in recalculation.get("fuel_type_notes") or []}
         calculated = key in {str(ln["key"]) for ln in recalculation["calculation_lines"]}
         on_line = [(doc, [doc.records[i] for i in sorted(slot.records)])
                    for doc in loaded.docs for slot in doc.slots if slot.target == key
@@ -733,8 +756,10 @@ class EvidenceTreeService:
 
                 rejected = [label_of(f) for f in open_fields if f in record.fields and record.fields[f].status == "rejected"]
                 waiting = [label_of(f) for f in open_fields if label_of(f) not in rejected]
+                fuel_note = self._fuel_source(fuel_notes.get((doc.document_id, record.label)))
                 if item is None:
                     rows.append(self._row_of(doc, record, None, None, None, (start, end), name_of, [], [], line))
+                    rows[-1].update(fuel_note)
                     continue
                 thermal = record.canonical_type_id == THERMAL
                 unit_text = item.unit or record.best("activity_unit")
@@ -744,6 +769,7 @@ class EvidenceTreeService:
                 waiting, rejected = (waiting, rejected) if reviewed else ([], [])
                 held = bool(waiting or rejected)  # the recalculation does not count this record yet
                 rows.append(self._row_of(doc, record, item, shown, unit, (start, end), name_of, waiting, rejected, line))
+                rows[-1].update(fuel_note)
                 covered.append(cl.Covered(start, end, to_number(shown), unit, reviewed and not held,
                                           doc.document_id, tuple(waiting)))
                 who = name_of(item.reviewer) if item.reviewer else None
@@ -760,6 +786,7 @@ class EvidenceTreeService:
                     "waiting_on": waiting, "rejected_fields": rejected,
                     "_record_key": f"{doc.document_id}:{0 if record.record_index is None else record.record_index}",
                     "date_missing": record.date_missing,  # BE-15d: a red dot, not a warning
+                    **fuel_note,
                 })
                 history.extend(self._decision_entries(doc, record, name_of))
         # BE-15c: a record that may be counted twice (a possible duplicate, or overlapping days) says so, with the
@@ -772,6 +799,11 @@ class EvidenceTreeService:
         for entry in rows:
             if entry["record_key"] in flags:
                 entry["quality"] = flags[entry["record_key"]]
+        export_unit: str | None = None
+        if exact_months:  # the workpaper's months: in the line's own unit, not whichever bill loaded first
+            own = next((ln for ln in recalculation["calculation_lines"] if str(ln.get("key")) == line.key), None)
+            total = ((own or {}).get("step1") or {}).get("total") or {}
+            export_unit = cl.main_unit(covered, str(total["unit"]) if total.get("unit") else None)
         values.sort(key=lambda v: (v["service_period_start"] or "9999", str(v["file_name"] or "")))
         rows.sort(key=lambda r: (r["date"]["start"] or "9999", str(r["file_name"] or ""), r["record_key"]))
         extracted = [d.extracted_at for d, _ in on_line if d.extracted_at]
@@ -792,7 +824,9 @@ class EvidenceTreeService:
             # why nothing is calculated when Methodology review chose a GWP set the data cannot calculate
             "calculation_blocked": recalculation.get("gwp_blocked") or recalculation.get("period_blocked"),
             "reporting_period": {"start": _iso(loaded.period[0]), "end": _iso(loaded.period[1])},
-            "coverage": cl.month_coverage(loaded.period, covered),
+            "coverage": cl.month_coverage(loaded.period, covered, exact=exact_months, unit=export_unit),
+            **({"coverage_totals": cl.coverage_totals(loaded.period, covered, unit=export_unit)}
+               if exact_months else {}),
             "identifiers": self._identifiers(line, on_line),
             "identifier_groups": self._identifier_groups(line, on_line, loaded.facilities, decisions or {},
                                                               loaded.company),

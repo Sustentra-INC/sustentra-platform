@@ -106,6 +106,20 @@
           "items": {
             "$ref": "#/$defs/CompanyValue"
           }
+        },
+        "unplaced_notes": {
+          "type": "array",
+          "description": "G2: box notes whose key is not a box of the trace now (a line that goes from one calculation to two, or back). Added by the trace endpoint and the decision preview only. Counts only, never note text.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["notes_key", "notes_count", "latest_note_at"],
+            "properties": {
+              "notes_key": {"type": "string", "minLength": 1},
+              "notes_count": {"type": "integer", "minimum": 1},
+              "latest_note_at": {"type": ["string", "null"]}
+            }
+          }
         }
       }
     },

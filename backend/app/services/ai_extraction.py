@@ -65,7 +65,7 @@ from pydantic import BaseModel, ConfigDict, create_model
 
 from backend.app.adapters.llm.base import MAX_RETRIES, REQUEST_TIMEOUT_S, LlmClient
 from backend.app.core.config import Settings, get_settings
-from backend.app.services import ai_read_cache, ai_read_progress, ai_record_fill, ai_usage
+from backend.app.services import ai_read_cache, ai_read_progress, ai_record_fill
 from backend.app.services import document_parts as dp
 from backend.app.services import printed_numbers as pn
 from backend.app.services.ai_locator import (
@@ -79,7 +79,7 @@ from backend.app.services.ai_locator import (
     norm,
     row_lines,
 )
-from backend.app.services.ai_routing import CAP_REACHED, UNAVAILABLE, DbLedger, Ledger, new_client
+from backend.app.services.ai_routing import UNAVAILABLE, DbLedger, Ledger, new_client
 from backend.app.services.extraction_candidate_service import ExtractionCandidateService
 from backend.app.services.extraction_target_service import DISPLAY_ONLY_FIELDS
 
@@ -88,7 +88,7 @@ logger = logging.getLogger(__name__)
 FEATURE = "extraction"
 # Bump when the code that checks and normalises a reading (verify_reading, printed numbers, the decimal-comma rules)
 # changes: parts saved under the old code are then read again rather than merged with parts the new code checked.
-VERIFY_VERSION = 1
+VERIFY_VERSION = 2  # 2: a short quote is accepted on a sheet row when it resolves to one cell (DB-6.1)
 MIN_QUOTE = 8  # characters
 MAX_OUTPUT_TOKENS = 4_000
 RESERVED_TOKENS = 4_000 + MAX_OUTPUT_TOKENS  # the system prompt, the document header and the reply
@@ -143,7 +143,9 @@ def reading_output(names: tuple[str, ...]) -> type[BaseModel]:
 
 SHEET_RULE = """\
 - A spreadsheet line is one sheet row: its cells from left to right, separated by " | ". A value
-  is read from one cell. Quote the cell with its label (the words next to it on the row), copied exactly.
+  is read from one cell. Quote the cell with its label (the words next to it on the row), copied exactly; when
+  the cell holds only the value, the cell's own text is a good quote, however short (this
+  replaces the minimum length for a spreadsheet line).
   The sheet's first row is repeated above its rows as the likely column headers.
   A row can hold one figure per site, year or unit: read the one whose column header is what the field asks for. A
   company total is only in a total column or a total row, never one site's figure.
@@ -349,18 +351,37 @@ def verify_reading(reading: Any, by_name: Mapping[str, AskField], lines: Sequenc
     field_ = by_name.get(str(reading.field_name))
     if field_ is None:
         return "unknown_field"
-    if len(reading.quote.strip()) < MIN_QUOTE:
-        return "quote_not_on_document"
+    short = len(reading.quote.strip()) < MIN_QUOTE
+    if short and not _cites_a_sheet_row(reading.line, lines):
+        return "quote_not_on_document"  # off a sheet row the length of the quote is part of the proof
     found = locate(Suggestion.from_model({"value": reading.value, "quote": reading.quote, "line": reading.line}),
                    lines)
     if isinstance(found, NotLocated):
         return found.reason
+    if short and not _on_the_cited_row(reading.line, found.line):
+        return "quote_not_on_document"  # a short quote is proved by its cell on the cited row, never by another line
     if isinstance(found.line, RowLine):  # a sheet row: the reference is the one cell that holds the value
         cell = locate_cell(found.line, reading.quote, reading.value)
         if isinstance(cell, NotLocated):
             return cell.reason
         found = Located(line=cell, source_reference=copy.deepcopy(cell.source_reference))
     return _checked(field_, reading, found, confidence_of, decimal_comma)
+
+
+def _cites_a_sheet_row(alias: Any, lines: Sequence[DocumentLine]) -> bool:
+    """The reading cites a workbook row (a ``RowLine``). On one, a quote shorter than ``MIN_QUOTE`` is not refused
+    for its length: ``locate_cell`` must still tie the value to exactly one cell, which is the proof there."""
+    wanted = str(alias or "").strip().upper()
+    return any(isinstance(line, RowLine) for line in lines if line.alias == wanted)
+
+
+def _on_the_cited_row(alias: Any, line: DocumentLine) -> bool:
+    """A short quote was found on the very sheet row the reading cites, and that row is not the sheet's first row
+    (row 1: the column headers, shown again above every window; a header cell is never a value by a short quote)."""
+    if not isinstance(line, RowLine) or line.alias != str(alias or "").strip().upper():
+        return False
+    row = re.search(r"\d+", str(line.source_reference.get("cell_or_range") or ""))
+    return row is None or int(row.group()) != 1
 
 
 def _checked(field_: AskField, reading: Any, found: Located, confidence_of: Callable[[DocumentLine], float],
@@ -616,14 +637,16 @@ class AiExtraction:
         if independent:
             extraction_result = ai_record_fill.blank_values(extraction_result)
         items: list[dict[str, Any]] = list(extraction_result.get("items") or [])
-        gaps = [t for t in gap_targets() if t.get("ai_only")]
+        ai_gaps = [t for t in gap_targets() if t.get("ai_only")]
+        gaps = list(ai_gaps)
         # A display-only rule field the bill did not print has no item: Claude may still fill it.
         gaps += [t for t in targets if t.get("field_id") in DISPLAY_ONLY_FIELDS]
         records = records_of(items)
         if len(records) > 1:  # several records: each record's own empty fields, from its own rows (MVP-238)
             return self._fill_records(settings, client, lines, parser_output, original if independent else
                                       extraction_result, targets, canonical_type_id, file_name, org_id,
-                                      engagement_id, started, independent)
+                                      engagement_id, started, independent, ai_gaps,
+                                      None if independent else progress)
         record = records[0] if records else None
         asked = ask_fields(items, targets, gaps, record)
         if not asked:
@@ -653,8 +676,8 @@ class AiExtraction:
         if capped and (log is None or log.done_at_open == 0):
             if log is not None:
                 log.stop(ai_read_progress.LIMIT)
-            return AssistOutcome(extraction_result, [f"{CAP_REACHED}: this month's limit on Sustentra's AI and scans is "
-                                                     "reached, so the values were not read by Sustentra's AI."])
+            return AssistOutcome(extraction_result, [dp.read_in_part(ai_record_fill.NO_VALUES, dp.LIMIT_REASON)],
+                                not_read=ai_record_fill.NO_VALUES)  # C-1: partly read
         system = system_prompt(asked, sheets=any(isinstance(line, RowLine) for line in lines))
         output_type = reading_output(tuple(by_name))
         confidence_of = _confidence_of(parser_output)
@@ -762,23 +785,31 @@ class AiExtraction:
                       parser_output: Mapping[str, Any], extraction_result: dict[str, Any],
                       targets: Sequence[Mapping[str, Any]], canonical_type_id: str, file_name: str,
                       org_id: uuid.UUID, engagement_id: str, started: float,
-                      independent: bool = False) -> AssistOutcome:
-        """A file with several records: ``ai_record_fill`` asks for each record's empty fields from its own rows."""
+                      independent: bool = False, ai_gaps: Sequence[Mapping[str, Any]] = (),
+                      progress: ai_read_progress.ReadScope | None = None) -> AssistOutcome:
+        """A file with several records: ``ai_record_fill`` asks for each record's empty fields from its own rows,
+        and for the AI-only fields (``ai_gaps``) of each record that has no candidate for them. The calls are the
+        parts of a resumable read (``progress``), as for a single document."""
 
         items = list(extraction_result.get("items") or [])
         fields = {str(t["field_id"]): _ask(t, "missing") for t in targets if t.get("field_id")}
+        ai_only = [str(t["field_id"]) for t in ai_gaps if t.get("field_id")]
+        for gap in ai_gaps:
+            if gap.get("field_id") and str(gap["field_id"]) not in fields:
+                fields[str(gap["field_id"])] = _ask(gap, "missing")
         ledger = self._ledger or DbLedger(feature=FEATURE)
         spend = dp.Spend(ledger, org_id, settings.ai_monthly_cap_usd)
         confidence_of = _confidence_of(parser_output)
         convention = pn.convention_of(line.text for line in lines)
         decimal_comma = convention.decimal_comma
         document_id = str(extraction_result.get("document_id") or parser_output.get("document_id") or "") or None
-        if spend.reached(fresh=False):
-            asks, _ = ai_record_fill.record_asks(lines, items, set(fields), ai_record_fill.record_rows(lines, items))
+        if progress is None and spend.reached(fresh=False):  # with progress the run itself stops (and says so)
+            asks, _ = ai_record_fill.record_asks(lines, items, set(fields), ai_record_fill.record_rows(lines, items),
+                                                 ai_only=ai_only)
             if not asks:
                 return AssistOutcome(extraction_result)
-            return AssistOutcome(extraction_result, [f"{CAP_REACHED}: this month's limit on Sustentra's AI and scans is "
-                                                     "reached, so the values were not read by Sustentra's AI."])
+            return AssistOutcome(extraction_result, [dp.read_in_part(ai_record_fill.NO_VALUES, dp.LIMIT_REASON)],
+                                not_read=ai_record_fill.NO_VALUES)
         filled = ai_record_fill.run(
             settings=settings, client=client, ledger=ledger, org_id=org_id, engagement_id=_uuid_or_none(engagement_id),
             document_id=document_id, lines=lines, extraction_result=extraction_result, targets=fields,
@@ -786,19 +817,21 @@ class AiExtraction:
             verify=lambda reading, by_name, own: verify_reading(reading, by_name, own, confidence_of, decimal_comma),
             min_quote=MIN_QUOTE, spend=spend, deadline=dp.deadline_for(settings, started, self._clock),
             worst_case_s=CALL_WORST_CASE_S, max_chars=part_chars(settings), clock=self._clock,
-            independent=independent)
+            independent=independent, ai_only=ai_only, progress=progress,
+            digest_of=lambda shown: ai_read_cache.digest(
+                FEATURE, settings, [VERIFY_VERSION, canonical_type_id, file_name, settings.ai_part_tokens, shown]))
         if filled is None:
             return AssistOutcome(extraction_result)
         warnings = list(filled.warnings)
         result = filled.result
-        if filled.calls:
+        if filled.calls or filled.replayed:
             warnings.append(_summary(Counter({"suggested": filled.suggested}), Counter(filled.dropped),
-                                     filled.cost_microusd, filled.calls, filled.planned))
+                                     filled.cost_microusd, filled.calls + filled.replayed, filled.planned))
             result = {**result, NUMBER_CONVENTION: convention.as_record()}
         logger.info("ai extraction: records suggested=%d dropped=%d calls=%d cost_microusd=%d", filled.suggested,
                     sum(filled.dropped.values()), filled.calls, filled.cost_microusd)
         return AssistOutcome(result, warnings, filled.suggested, filled.dropped, filled.cost_microusd,
-                             filled.calls, filled.not_read)
+                             filled.calls + filled.replayed, filled.not_read, filled.reading)
 
 
 def _pack(found: Sequence[Verified], dropped: Mapping[str, int]) -> dict[str, Any]:
@@ -843,7 +876,7 @@ def _summary(counts: Counter[str], dropped: Counter[str], cost_microusd: int, pa
     reasons = ", ".join(f"{code} {n}" for code, n in sorted(dropped.items()))
     return (f"ai_extraction: ai_suggested {counts['suggested']}, ai_disagrees {counts['disagrees']}, "
             f"ai_conflict {counts['conflicts']}, dropped {sum(dropped.values())}" + (f" ({reasons})" if reasons else "")
-            + f", cost ${cost_microusd / ai_usage.MICRO:.4f}, parts {parts} of {planned}.")
+            + f", parts {parts} of {planned}.")
 
 
 def _uuid_or_none(value: str) -> uuid.UUID | None:

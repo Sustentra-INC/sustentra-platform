@@ -174,14 +174,20 @@ def source_choice(context: dict[str, Any], to_unit: str | None) -> Choice | None
     return Choice(sources.CHOICE_ID, "Emission factor source", options, chosen=str(info["default"]))
 
 
-def hhv_choice(offer: hhv_source.Offer, theirs: company.CompanyMethod | None) -> Choice:
+def hhv_choice(offer: hhv_source.Offer, theirs: company.CompanyMethod | None, blocked: bool = False) -> Choice:
     """Where Eq. 2's heat content comes from when the reviewer entered none: the bills' accepted ones, or the emission
     factor source's typical one. Offered only on a line with a bill heat content on it. ``chosen`` is the default; the
     line's own default (the company's) is worked in by ``decisions``."""
 
     why_bill = offer.why_no_bill()
+    available = offer.bill_usable
+    if blocked:  # C6: a line with no heat content to work on takes the bills' only when every one of them has one
+        available = offer.complete
+        if not available and why_bill is None:
+            why_bill = ("Every bill on this line needs an accepted heat content to calculate it from the bills: "
+                        f"{len(offer.gaps)} of {offer.records} do not have a usable one. " + " ".join(offer.refused)).strip()
     options = [
-        ChoiceOption(hhv_source.BILL, "Heat content on the bills", available=offer.bill_usable,
+        ChoiceOption(hhv_source.BILL, "Heat content on the bills", available=available,
                      why_unavailable=why_bill, citation=HUB),
         ChoiceOption(hhv_source.DEFAULT, "Typical heat content of the emission factor source",
                      available=offer.default is not None,
@@ -272,9 +278,16 @@ def build(line: dict[str, Any], context: dict[str, Any] | None = None) -> LineTr
 
     context = context or {}
     shape = _shape(line, context)
-    trace = _line.build("stationary", line, choices=_choices(line, shape, context),
-                        context={**context, "inputs": {**_inputs(line, shape, context), **context.get("inputs", {})}})
+    choices = _choices(line, shape, context)
     issue = (context.get("ef_source") or {}).get("issue")
+    offer = context.get("hhv_offer")
+    if issue and issue.get("missing") in ("unit", "hhv") and offer is not None and offer.has_bills \
+            and not any(c.id == hhv_source.CHOICE_ID for c in choices):
+        # C6: a line blocked for want of a heat content: the reviewer can put it on the bills' accepted ones
+        at = next((i for i, c in enumerate(choices) if c.id == sources.CHOICE_ID), len(choices))
+        choices.insert(at, hhv_choice(offer, context.get("company_method"), blocked=True))
+    trace = _line.build("stationary", line, choices=choices,
+                        context={**context, "inputs": {**_inputs(line, shape, context), **context.get("inputs", {})}})
     if trace is not None and trace.state == "blocked" and issue:  # no factor in the source: say so, never fall back
         # the generic "no accepted activity data" reason is not why this line is blocked; any other stays
         trace.blocking = [b for b in trace.blocking if b.input_id != "activity.total"] + [
@@ -494,13 +507,19 @@ def company_of(context: dict[str, Any] | None) -> company.CompanyMethod:
 
 def begin(trace: LineTrace, context: dict[str, Any] | None) -> company.CompanyMethod:
     """The company's method read into the line's heat content source: a company that used the bills' heat content has
-    the line on it, when every counted bill has an accepted one. Returns the company's method."""
+    the line on it, when every counted bill has an accepted one. With no company method, the bills' heat contents are the
+    default when every counted record has an accepted, in-band one (E4), else the source's typical one. Returns the
+    company's method."""
 
     theirs = company_of(context)
     offer = (context or {}).get("hhv_offer")
     choice = next((c for c in trace.choices if c.id == hhv_source.CHOICE_ID), None)
     if choice is not None and offer is not None and theirs.basis() == hhv_source.BILL and offer.bill_usable:
         choice.chosen, choice.chosen_by = hhv_source.BILL, "company"
+    elif choice is not None and offer is not None and theirs.basis() is None and offer.auto_usable:
+        # E4 (R39): with no heat content entered and no company method, every counted record having an accepted,
+        # in-band heat content on its bill makes those the default; the reviewer can still choose the typical one.
+        choice.chosen = hhv_source.BILL
     return theirs
 
 
@@ -549,6 +568,8 @@ def show_hhv(trace: LineTrace, context: dict[str, Any] | None, used: tuple[float
         return
     value, basis = used
     unit = str(item.recomputed.unit)
+    if (context or {}).get("ef_source", {}).get("hhv") is not None:
+        unit = offer.unit  # C6: Eq. 2 on a source's heat content is per the run's unit, which Step 1's total may not be in
     source = offer.source_of(basis)
     if basis == hhv_source.BILL:
         item.recomputed = Side(value, unit, "derived", source)
@@ -559,7 +580,10 @@ def show_hhv(trace: LineTrace, context: dict[str, Any] | None, used: tuple[float
     if theirs.basis() == hhv_source.BILL and not offer.bill_usable:
         why = f" The company used the bills' heat content; {offer.why_no_bill()}"
     named = f" {' '.join(offer.refused)}" if offer.refused else ""
-    item.assumption = f"Default: {value:g} {unit} ({source.citation}) · not confirmed.{why}{named}"
+    choice = next((c for c in trace.choices if c.id == hhv_source.CHOICE_ID), None)
+    unused = offer.why_not_auto() if choice is not None and choice.chosen_by != "reviewer" else None
+    item.assumption = f"Default: {value:g} {unit} ({source.citation}) · not confirmed.{why}{named}" + (
+        f" {unused}" if unused else "")
 
 
 def hhv_offer(contribs: list[Any], to_unit: str, context: dict[str, Any]) -> hhv_source.Offer | None:
@@ -585,3 +609,40 @@ def hhv_offer(contribs: list[Any], to_unit: str, context: dict[str, Any]) -> hhv
     if default is not None and not (math.isfinite(default) and default > 0):
         default = None
     return hhv_source.build(contribs, to_unit, default, cite, str(context.get("fuel")))
+
+
+def bill_basis_chosen(records: Mapping[str, Mapping[str, Any]] | None, theirs: company.CompanyMethod) -> bool:
+    """True when the line is on the bills' heat content: a reviewer's accepted or edited ``hhv_source`` choice says
+    ``bill``; with none (or a rejected one), the company's method does."""
+
+    record = (records or {}).get(f"choice|{hhv_source.CHOICE_ID}|")
+    decision = record.get("decision") if isinstance(record, Mapping) else None
+    if isinstance(decision, Mapping) and decision.get("status") in ("accepted", "edited"):
+        return decision.get("value") == hhv_source.BILL
+    return theirs.basis() == hhv_source.BILL
+
+
+def matching_hhv(records: Mapping[str, Mapping[str, Any]] | None, source: str, fuel: str, unit: str,
+                 contribs: list[Any], theirs: company.CompanyMethod) -> float | None:
+    """THE one lookup of a stationary line's heat content (MMBtu per ``unit``) for factor matching (C6). A heat content
+    a reviewer entered for the line wins (``ef_source.hhv_available``). Where there is none, a line on the bills' heat
+    content (``bill_basis_chosen``) uses the quantity-weighted bill value of its Offer, but only when
+
+    * the line is on a source other than the default, which has no factor in ``unit`` without a heat content (a line
+      that has a factor without one is never touched: no number that computes today moves);
+    * every counted record of the line has an accepted, in-band heat content (``Offer.complete``); and
+    * the source then has a factor for the line (the shared plausibility check of every heat content that drives a
+      number).
+
+    Otherwise None: the line stays an open item, as before."""
+
+    found = sources.hhv_available(records, unit)
+    if found is not None or "hhv" in site_decided(records) or source == DEFAULT_SOURCE_ID:
+        return found
+    if sources.availability(source, fuel, unit).available or not bill_basis_chosen(records, theirs):
+        return None
+    offer = hhv_offer(contribs, unit, {"fuel": fuel, "ef_source": {"effective": source}})
+    if offer is None or not offer.complete:
+        return None
+    value = offer.bill_value()
+    return value if sources.availability(source, fuel, unit, hhv=value).available else None

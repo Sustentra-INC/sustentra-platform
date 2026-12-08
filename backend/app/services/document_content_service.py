@@ -221,19 +221,22 @@ def _csv(path: Path, budget: _Budget) -> dict[str, Any]:
     rows: list[dict[str, Any]] = []
     width = 0
     truncated = False
-    for number, values in enumerate(csv.reader(_decoded(path).splitlines()), start=1):
-        if number > MAX_SCANNED_ROWS:
-            truncated = True
-            break
-        if not any(str(v).strip() for v in values):
-            continue
-        truncated = truncated or len(values) > MAX_COLUMNS
-        cells = [_cell(v) for v in values[:MAX_COLUMNS]]
-        if not budget.take(cells):
-            truncated = True
-            break
-        width = max(width, len(cells))
-        rows.append({"number": number, "cells": cells})
+    try:
+        for number, values in enumerate(csv.reader(_decoded(path).splitlines()), start=1):
+            if number > MAX_SCANNED_ROWS:
+                truncated = True
+                break
+            if not any(str(v).strip() for v in values):
+                continue
+            truncated = truncated or len(values) > MAX_COLUMNS
+            cells = [_cell(v) for v in values[:MAX_COLUMNS]]
+            if not budget.take(cells):
+                truncated = True
+                break
+            width = max(width, len(cells))
+            rows.append({"number": number, "cells": cells})
+    except csv.Error as exc:  # a field longer than the csv module's limit (131,072 characters)
+        raise UnreadableContent("This CSV file could not be read (a field is too long).") from exc
     return {"kind": "sheets", "sheets": [{"name": None, "columns": width, "rows": rows}] if rows else [],
             "truncated": truncated}
 
@@ -363,6 +366,10 @@ def _focused(name: str, rows: Iterator[tuple[int | None, dict[int, Any]]], row: 
         drawn.append({"number": number, "cells": cells})
     if exact and exhausted:
         declared = (used_row, used_column)
+    elif exact and row is not None and column is not None:
+        # Rows go on past what was read (the sheet is longer than the tail): its rows reach at least this far, so a
+        # blank cell of the window is a blank cell, not a missing one. The columns are those of the rows seen.
+        declared = (last + FOCUS_TAIL_ROWS, used_column)
     if row is not None and column is not None:
         # Outside the used range: nothing in the window, or beyond the sheet's own dimension when the content
         # seen agrees with it (a dimension the content already exceeds is not trusted).
@@ -403,6 +410,13 @@ def _focus_workbook(path: Path, sheet: str, row: int | None, column: int | None)
             # The sheet's own dimension (a lone A1 is how some writers say "unknown") ends before the cell: refused
             # without reading rows, so a far cell costs no more than opening the workbook.
             raise FocusError(422, "cell_not_found")
+        if not (rows_declared and columns_declared) or rows_declared * columns_declared <= 1:
+            # No dimension (or a lone A1, how some writers say "unknown"): the window alone cannot say whether the
+            # sheet goes on below it or has content elsewhere, so the rows are read from the top (whole rows) up to a
+            # bounded tail past the window, and the sheet's used range comes from what is seen (as for a .xls).
+            worksheet.reset_dimensions()  # a lone A1 would otherwise bound the read to that one cell
+            cells = worksheet.iter_rows(min_col=start + 1, max_col=end)  # the window's columns, which hold the target's
+            return _focused(worksheet.title, _openpyxl_rows_in(cells), row, column, exact=True)
         # Only the window is read: the rows before it are skipped, nothing after it is looked at.
         cells = worksheet.iter_rows(min_row=first, max_row=last, min_col=start + 1, max_col=end)
         return _focused(worksheet.title, _openpyxl_rows_in(cells), row, column, first_read=first,

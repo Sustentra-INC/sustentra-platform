@@ -186,7 +186,7 @@ def test_export_is_an_excel_workpaper_of_the_same_numbers(act_as, wired: FakeSto
     assert response.headers["content-disposition"].startswith("attachment;")
     book = load_workbook(io.BytesIO(response.content))
     assert book.sheetnames == ["Summary", "Final outputs", "Roll-up", "Categories", "Data points", "Warnings",
-                               "Method", "Working", "Sources", "Evidence", "Reviewed values", "Requests", "Findings", "Left out"]
+                               "Method", "Working", "Sources", "Monthly", "Evidence", "Reviewed values", "Requests", "Findings", "Notes", "Sign-offs", "Left out"]
     outputs = {row[1]: row for row in book["Final outputs"].iter_rows(min_row=2, values_only=True)}
     assert len(outputs) == 34  # Scope 2 rows 30-37 twice: location- and market-based
     electricity = outputs["Indirect emissions from purchased electricity (location-based)"]
@@ -336,3 +336,48 @@ def test_no_reporting_period_blocks_results_and_the_workpaper(act_as, wired: Fak
     assert body["scope_totals"]["scope2_location"] is None
     assert any(n["kind"] == "reporting_period" for n in body["needs_input"])
     assert export.status_code == 409 and export.json()["detail"]["code"] == "reporting_period_required"
+
+
+# --- DB-10: the parts of a split file follow their file into the totals -------------------------------------
+
+def _total(client: TestClient) -> float:
+    body = client.get("/v1/engagements/ENG-1/recalculation").json()
+    return float(body["categories"]["purchased_electricity_location_based"]["total_co2e"])
+
+
+def test_the_parts_of_a_withdrawn_or_superseded_file_do_not_count_and_come_back_with_it(
+        act_as, wired: FakeStore, monkeypatch: pytest.MonkeyPatch) -> None:
+    from backend.app.api import documents as documents_api
+
+    wired.add_document("PART-1", "CT-S2-ELEC", [_elec(100, "Facility A", "Albany, NY")], org_id=str(ORG_A))  # of PARENT-1
+    wired.add_document("PART-2", "CT-S2-ELEC", [_elec(100, "Facility A", "Albany, NY")], org_id=str(ORG_A))  # of PARENT-2
+    items: list[dict] = []
+
+    class Uploads:
+        def list_documents(self, engagement_id: str) -> list[dict]:
+            return [{"document_id": "PART-1", "parent_document_id": "PARENT-1"},
+                    {"document_id": "PART-2", "parent_document_id": "PARENT-2"}]
+
+    async def list_items(db, engagement_id, kind=None):  # noqa: ANN001, ANN202
+        return items if kind == "document" else []
+
+    monkeypatch.setattr(recalculation_api.workpaper_item_service, "list_items", list_items)
+    monkeypatch.setattr(documents_api, "_upload_service", Uploads())
+    act_as("org_member", ORG_A)
+
+    def item(document_id: str, **payload: object) -> dict:
+        return {"item_key": document_id, "payload": {"documentId": document_id, **payload}}
+
+    with TestClient(app) as client:
+        everything = _total(client)  # nothing set aside: BILL-A and both parts count (1,400 in all)
+        items[:] = [item("PARENT-1", disposition="withdrawn")]
+        assert _total(client) == pytest.approx(everything * 1300 / 1400, rel=1e-12)  # PART-1 is out
+        items[:] = []  # reinstated: it counts again
+        assert _total(client) == pytest.approx(everything, rel=1e-12)
+        # a corrected bundle supersedes the first: only the corrected file's part counts
+        items[:] = [item("PARENT-2", relationships=[{"kind": "supersedes", "otherDocumentId": "PARENT-1"}])]
+        assert _total(client) == pytest.approx(everything * 1300 / 1400, rel=1e-12)
+        # the corrected file is withdrawn: it replaces nothing, the first file's part counts and the second's does not
+        items[:] = [item("PARENT-2", disposition="withdrawn",
+                         relationships=[{"kind": "supersedes", "otherDocumentId": "PARENT-1"}])]
+        assert _total(client) == pytest.approx(everything * 1300 / 1400, rel=1e-12)

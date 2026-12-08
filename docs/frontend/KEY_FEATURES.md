@@ -1,0 +1,164 @@
+# Key features
+
+Draft. Thanishque confirms this list with the team.
+
+Every feature a user must not lose, one line each, with the test that guards it. CI runs
+`frontend/scripts/check-key-features.mjs` on every PR that touches `frontend/**`: it fails if a listed
+test file or test name is missing, or if a listed test fails. A line that ends "no test yet" prints a
+warning and does not fail.
+
+Line format (the script reads it, so keep it exact):
+
+    - Feature — `frontend/path/to/file.test.tsx` › "exact test name"
+    - Feature — no test yet
+
+Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the screens on staging
+`fc5f4915`. Removing a line needs the same sign-off as removing the feature (MASTER.md, rule 1).
+
+## Extraction review and the page view
+
+- Yellow highlights on the page, coloured by review state, the selected one ringed — `frontend/features/s1/tests/highlightStates.test.tsx` › "are drawn by review state, the selected one ringed, with no separate amber box"
+- Click a box on the page to pick its value — `frontend/features/s1/tests/pageMarks.test.tsx` › "draws a box for every value on the page and picks the one clicked"
+- Zoom the document page, 100% to 250% — `frontend/features/s1/tests/pageMarks.test.tsx` › "draws the page wider on Zoom in, up to 250%, and back on Zoom out"
+- A file with no page to draw says so and offers the download, never a drawn stand-in — `frontend/features/s1/tests/pageMarks.test.tsx` › "says the file has no page view and offers the download, with no drawn stand-in page"
+- Jump to source: opens the page and outlines the quote — `frontend/features/s1/tests/backendPageViewOpenAt.test.tsx` › "opens at that page and outlines every box of the selected quote"
+- Highlight in an Excel cell, on its sheet — `frontend/features/s1/tests/documentContent.test.tsx` › "marks a workbook value in its cell, on its sheet"
+- Highlight in a CSV file — `frontend/features/s1/tests/documentContent.test.tsx` › "finds a CSV value's cell in its row by the value's text"
+- Highlight in a Word file — `frontend/features/s1/tests/documentContent.test.tsx` › "marks a Word value's words in its line and picks every value read there"
+- Accept a single value — no test yet
+- Correct a value — `frontend/features/s1/tests/reviewReject.test.tsx` › "can be corrected after it was rejected"
+- Reject a value with a reason — `frontend/features/s1/tests/reviewReject.test.tsx` › "asks why, saves the reason, and shows the value as rejected and not used"
+- A card for a key value that was not found (enter the value) — `frontend/features/s1/tests/reviewValueAdapter.test.ts` › "gives the reviewer a card for a key value that was not found, and none for others"
+- Add to requests from a value — `frontend/features/s1/tests/requestScreensFixtureParity.test.tsx` › "draws the Add to requests window for a workspace document as it always has"
+- Flags and Sustentra's AI notes on values, never pre-accepted — `frontend/features/s1/tests/aiValueNote.test.tsx` › "maps the three flags and never pre-accepts a suggested value"
+- Who did it: Read by AI, Checked by system, a person — `frontend/features/s1/tests/provenanceLabels.test.tsx` › "reads Read by AI, Checked by system, and a person's action with their name"
+- Accept all on a document — `frontend/features/s1/tests/acceptAll.test.tsx` › "counts from the preview, lists its fields, sends one POST with that count, and records each accept"
+- Keyboard ↑/↓ through the values — `frontend/features/s1/tests/keyboardNavigation.test.ts` › "moves down without passing the final row"
+- Page filter chips — no test yet
+- Document-only view for a summary document — `frontend/features/s1/tests/summaryBlockReview.test.tsx` › "opens document-only with the summary note, and offers no values to accept"
+- A document still being read shows a loading state — `frontend/features/s1/tests/summaryDocumentViewer.test.tsx` › "a document still being read shows a loading state, not an empty page"
+- Review links open the same document and value — `frontend/features/s1/tests/reviewDeepLink.test.tsx` › "opens a generated review URL on the same document and value"
+
+## Supporting documents (Evidence) and Upload
+
+- Tree with the three blocks, scopes, document counts and % accepted — `frontend/features/s1/tests/evidenceTree.test.tsx` › "shows the three blocks, the scopes, document counts and % accepted"
+- Set aside group (withdrawn, duplicate, replaced) — `frontend/features/s1/tests/evidenceTree.test.tsx` › "shows the three blocks, the scopes, document counts and % accepted"
+- Set aside always shows, with "None yet" when empty — `frontend/features/s1/tests/evidenceTree.test.tsx` › "shows Set aside with None yet when nothing is set aside"
+- A document type the contract names shows by its name, never "Unmapped document type" — `frontend/features/s1/tests/copyCompliance.test.ts` › "names every document type the contract names, and prefers the server's name"
+- "New fuel" is offered in every category except a locked one — `frontend/features/s1/tests/evidenceTree.test.tsx` › "offers no New fuel in a locked category, and still offers it in the others"
+- Add to requests offers "replace document" first for a document dated before the engagement's own reporting period — `frontend/features/s1/tests/preselectRequestType.test.ts` › "offers replace document only when the document is dated before the engagement's reporting period"
+- Open a document from the tree — `frontend/features/s1/tests/evidenceTree.test.tsx` › "opens a document in the extraction review"
+- Move a document, asked first when it changes a calculation — `frontend/features/s1/tests/evidenceTree.test.tsx` › "asks before a move that changes a calculation, then saves it once"
+- A moved document is read again with its line — `frontend/features/s1/tests/rereadOnMove.test.tsx` › "saves the move, then queues the read with the line's type, and shows Re-reading as <type>… until it ends"
+- Move and New fuel dialogs — `frontend/features/s1/tests/evidenceTree.test.tsx` › "draws the Move and New fuel dialogs as it always has"
+- Withdraw a document, only after confirming — `frontend/features/s1/tests/withdrawDialog.test.tsx` › "withdraws only after Withdraw is clicked in the window"
+- Documents that arrived from requests are listed while values wait — `frontend/features/s1/tests/supportingArrivals.test.tsx` › "lists a document from a request while values wait, newest first"
+- Documents list (By document type) with its filters — no test yet
+- Upload: the file picker offers only what can be read — `frontend/features/s1/tests/uploadDialog.test.tsx` › "lets the file picker offer only what can be read"
+- Upload: the accepted extensions match the upload route — `frontend/features/s1/tests/uploadTypes.test.ts` › "accepts exactly the extensions the upload route accepts"
+- Upload: a retry stores one document — `frontend/features/s1/tests/uploadResilience.test.tsx` › "sends the same upload id on a retry of the same file, so one document is stored"
+
+## Data point review (line schedule)
+
+- An accepted value whose record still waits on a field is listed, "Not counted yet — waiting on <field>" — `frontend/features/s1/tests/evidenceTree.test.tsx` › "lists an accepted value whose record still waits on a field, as Not counted yet"
+- Opening a line's schedule from a link — `frontend/features/s1/tests/scheduleDeepLink.test.tsx` › "waits for the workspace, then shows the schedule, never Evidence"
+
+## Methodology review
+
+- Accept on a suggestion; Edit, Reject and the rest in the ⋯ menu; Revert on a decided row — `frontend/features/s1/tests/backendMethodologyReview.test.tsx` › "shows Accept as the only visible action on a suggestion; Edit, Reject and the rest sit in the ⋯ menu, Revert only on a decided one"
+- Accept all suggestions in a section, after a confirm — `frontend/features/s1/tests/backendMethodologyReview.test.tsx` › "accepts every suggestion in a section only after a confirm that says how many"
+- Raise a methodology request from a row — `frontend/features/s1/tests/backendMethodologyReview.test.tsx` › "offers the action on a row, opens the same Add to requests window and raises a methodology request"
+- Sections grouped and folded from their header — `frontend/features/s1/tests/backendMethodologyReview.test.tsx` › "sets the groups under Inventory Boundary and Methods, and folds a section from its header"
+
+## Verification
+
+- Verification work entered before the saved work has loaded is kept and saved — `frontend/features/s1/tests/workpaperSyncLateLoad.test.tsx` › "is kept when the load lands, and is then saved: a late load never overwrites it"
+- A failed Verification save is shown on Verification — `frontend/features/s1/tests/workpaperSyncLateLoad.test.tsx` › "is shown at the top of Verification"
+- Values awaiting review on Verification: one line per document, each opens its document — `frontend/features/s1/tests/recalculation.test.tsx` › "lists the values awaiting review one line per document, each opening its document, with the GWP set in the header"
+- Resolve a possible duplicate or overlap on screen, with a reason — `frontend/features/s1/tests/qualityChecks.test.tsx` › "offers Not a duplicate and Separate meters, asks for a reason, and sends it"
+- A resolved duplicate shows who, when and why, and can be reopened — `frontend/features/s1/tests/qualityChecks.test.tsx` › "shows who resolved it, when and why, and offers Reopen"
+- Duplicate and overlap flags show on the records themselves — `frontend/features/s1/tests/qualityChecks.test.tsx` › "shows a record's own open flags with the server's sentence and the other document, and hides a resolved one"
+- Calculation panel for a line: header, lines table and total — `frontend/features/s1/tests/calculationPanels.test.tsx` › "renders the stationary panel from the response: header, lines table and total"
+- A line as stacked step blocks, numbers as sent — `frontend/features/s1/tests/calculationPanels.test.tsx` › "lays a line out as stacked step blocks, each with the numbers as the response gives them"
+- The GWP set chosen in Methodology review is named — `frontend/features/s1/tests/calculationPanels.test.tsx` › "names the GWP set chosen in Methodology review and offers no picker of its own"
+- Examine a line, recorded as the signed-in person — `frontend/features/s1/tests/liveResults.test.tsx` › "opens the calculation panel on a row and records the signed-in person as examiner"
+- Register a finding on a line — `frontend/features/s1/tests/liveResults.test.tsx` › "registers a finding on a line from its calculation card, as Output and the Excel export list them"
+- Recalculation inputs list the values not reviewed yet — no test yet
+
+## Sign-off and notes (Methodology review, Verification and other pages)
+
+- Sign off with initials and time, cancel, sign again — `frontend/features/s1/tests/signOff.test.tsx` › "signs with initials and time, cancels after a confirm, and signs again"
+- A stale sign-off says it needs review again — `frontend/features/s1/tests/signOff.test.tsx` › "says a stale sign-off needs review again, with why, and signs it again (cancel, then sign)"
+- Add a note — `frontend/features/s1/tests/notes.test.tsx` › "adds a note with Cmd+Enter; the count comes from the summary; Escape closes and gives focus back"
+- Edit and delete your own note — `frontend/features/s1/tests/notes.test.tsx` › "lets the author edit (edited, with earlier versions) and delete after confirming (a tombstone); others only read"
+
+- Review sign-off on the Verification page, every box (biogenic too) and every calculation line — `frontend/features/s1/tests/signOff.test.tsx` › "sits on the page, every box (biogenic too) and every calculation line, and signing doesn't fold the box"
+- Notes on each box of a calculation line's trace — `frontend/features/s1/tests/tracePanel.test.tsx` › "puts a note button on each box that has a notes key, on the key as given"
+- The trace prints the server's display name and display unit — `frontend/features/s1/tests/tracePanel.test.tsx` › "prints the server's display name and display unit in place of the label and unit"
+
+## Findings and conclusions (Output)
+
+- Download the workpaper — `frontend/features/s1/tests/workpaperDownload.test.tsx` › "fetches with the session, saves under the server's file name, revokes the URL and refreshes the list at once"
+- Download a saved copy — `frontend/features/s1/tests/workpaperDownload.test.tsx` › "downloads a saved copy the same way, with one download at a time"
+- Document counts: fully reviewed, then awaiting review — `frontend/features/s1/tests/backendOutput.test.tsx` › "counts fully reviewed documents, then the ones with values awaiting review"
+- Output names the emission factor sources the server lists — `frontend/features/s1/tests/backendOutput.test.tsx` › "names the emission factor sources the server lists, and 'Not set' when it lists none"
+
+## Requests
+
+- New request on the picked node — `frontend/features/s1/tests/newRequest.test.tsx` › "adds a not-yet-sent request with the picked node's key, and the tree lists it there"
+- Attach a file to a new request — `frontend/features/s1/tests/newRequest.test.tsx` › "sends the attachment with the request (DA-2), in live and the demo alike; the page keeps no copy of it"
+- Send all not-yet-sent requests, or one from its row — `frontend/features/s1/tests/requestScreensServer.test.tsx` › "sends every not-yet-sent request in the sub-tab from one button, and one from its row"
+- Close a request — `frontend/features/s1/tests/requestScreensServer.test.tsx` › "closes from the dialog: Closed at once in the row and the thread, then the pop-up once the server agrees"
+- Close a request with what answered it (link) and a note — `frontend/features/s1/tests/requestThreads.test.tsx` › "closes from the Close request dialog, sending what answered it and the note"
+- Pick which not-yet-sent requests go out together — `frontend/features/s1/tests/requestScreensServer.test.tsx` › "sends only the ticked not-yet-sent requests together, and every one again once none is ticked"
+- "Message copied" only when the copy worked — `frontend/features/s1/tests/requestScreensServer.test.tsx` › "says Message copied only when the copy worked"
+- Reopen a closed request — `frontend/features/s1/tests/requestReopen.test.tsx` › "names who reopened it on the row"
+- Notes on a request, also before it is sent — `frontend/features/s1/tests/requestNotes.test.tsx` › "takes a note on a request not yet sent, too"
+- Reply files: Preview, Download, Save to, Replace — `frontend/features/s1/tests/replyFileActions.test.tsx` › "offers Preview, Download, Save to and Replace on a reply file, and not on the raised-on chip"
+- Requests the page holds are listed when the tree can't be read — `frontend/features/s1/tests/requestsPage.test.tsx` › "says so and lists the requests the page holds, with their status and no folders"
+- "N values waiting for review" on Requests, with Review now — `frontend/features/s1/tests/requestsPage.test.tsx` › "shows the count of values waiting for review, and Review now opens the review"
+- Sidebar badge on Requests: how many await your review — `frontend/features/s1/tests/requestsPage.test.tsx` › "shows how many requests await review, and nothing at 0"
+- Requests filed on their node, with status and counts — `frontend/features/s1/tests/requestsPage.test.tsx` › "files each request on one node, with its status, counts and the strip's tabCounts"
+
+## Dashboard
+
+- "Values waiting for review" opens the first waiting value — `frontend/features/s1/tests/dashboardReviewLink.test.tsx` › "opens the review, not Evidence"
+- Counts: documents, blocked documents, requests, period — `frontend/features/s1/tests/dashboardReads.test.tsx` › "counts documents, blocked ones (failed status or failed run), requests across the three tabs, and the period"
+- "Blocking intake" card for documents that can't be read — `frontend/features/s1/tests/dashboardReads.test.tsx` › "counts a halted document as blocked, whatever its status says, and not as readable"
+
+## Activity log
+
+- Events newest first, paged to the end — `frontend/features/s1/tests/activityDrawer.test.tsx` › "answers 50 events newest first, and pages with next_cursor to the end without repeating one"
+- Filter by person — `frontend/features/s1/tests/activityDrawer.test.tsx` › "filters by person, and answers the contract's codes"
+- Sign-offs tab — `frontend/features/s1/tests/activityDrawer.test.tsx` › "shows the Sign-offs tab, and it asks for the sign-off events"
+- Export as CSV — `frontend/features/s1/tests/activityDrawer.test.tsx` › "exports the same events and filters as CSV, with formula cells made safe"
+
+## Engagement setup
+
+- Reporting period picker — `frontend/features/s1/tests/dateRangePicker.test.tsx` › "renders trigger with formatted dates and day count"
+- Add team members from the directory — `frontend/features/s1/tests/teamMemberPicker.test.tsx` › "searches members by name or email, asks the server with q, and fills the row from the directory"
+- Invite an unknown address to the team — `frontend/features/s1/tests/teamMemberPicker.test.tsx` › "offers an invite for an unknown address, sends it, then adds them to the team"
+- Engagement team Login column — `frontend/features/s1/tests/setupSave.test.tsx` › "shows each team member's login, lets a typed member's login be corrected, and leaves a picked member's alone"
+- Data scope offers only what is calculated (Scope 1 & 2) — `frontend/features/s1/tests/setupScreen.test.tsx` › "offers only Scope 1 & 2 as the data scope, and keeps showing a scope an engagement was saved with"
+- Vehicle groups — `frontend/features/s1/tests/setupVehicleGroups.test.tsx` › "does not save a group until it is complete, then saves it beside the other recalculation inputs"
+- In-scope data points — `frontend/features/s1/tests/inScopeDataPoints.test.tsx` › "shows the live list in Setup and reports an unticked data point"
+- Read-only for Sustentra staff — `frontend/features/s1/tests/setupContract.test.tsx` › "is read-only for Sustentra staff: every field disabled, one line says so"
+- A Setup save that changes nothing is not sent — `frontend/features/s1/tests/setupSaveReal.test.tsx` › "sends no save when nothing changed since the server's last answer, and saves a real change once"
+- Setup says Saved only after a real save — `frontend/features/s1/tests/setupSaveReal.test.tsx` › "says Saving while a save is on its way, even when Save changes is clicked, and Saved at the server's time after"
+- Save status per section, with Retry — `frontend/features/s1/tests/setupSave.test.tsx` › "shows the reason on the section that failed, with Retry, while the others say Saved"
+
+## Across the app
+
+- Switch engagement from the sidebar — `frontend/features/s1/tests/engagementSwitcher.test.tsx` › "lists the engagements from GET /engagements, marks the open one, and opens the picked one on its Dashboard"
+- Account menu in the sidebar, with Sign out — `frontend/features/s1/tests/chromeUser.test.tsx` › "opens the Account menu from the sidebar's account card, and Sign out there signs out"
+- A provider admin's refused change says why, not "Forbidden" — `frontend/features/s1/tests/s1Backend.test.ts` › "says provider admins can view but not change, instead of Forbidden"
+- ?view=verification opens Verification — `frontend/features/s1/tests/viewHistory.test.tsx` › "opens Verification from ?view=verification, as from ?view=results"
+- Search (⌘K) — `frontend/features/s1/tests/topbarSearch.test.tsx` › "toggles with ⌘K and Ctrl+K, clears the query, and closes on Escape"
+- Coverage checks stay behind one switch (SHOW_COVERAGE), off for now — `frontend/features/s1/tests/coverageHidden.test.tsx` › "ships with coverage hidden"
+
+## Lost since 29 Nov, to bring back (report section 2; not on screen now)
+
+These are listed so they are not forgotten. Each gets a test when it is brought back.
+
+- Raise follow-up next to Reopen, if Claire wants both (section 2, row 6) — no test yet
+- Type the reporting period (section 2, row 7) — no test yet

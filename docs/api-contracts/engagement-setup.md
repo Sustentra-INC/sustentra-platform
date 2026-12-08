@@ -19,7 +19,8 @@ Accepted keys (any other key is `422`):
 | Key | Type | Notes |
 |---|---|---|
 | `facilities` | array of facility | see below |
-| `regulation`, `regulationJurisdiction`, `conclusionType`, `assuranceLevel`, `boundaryApproach`, `scopeBoundaryStatement`, `methodology`, `dataScope`, `assuranceStandard`, `verifierEmail` | any | free values the screen owns; stored as sent |
+| `regulation`, `regulationJurisdiction`, `conclusionType`, `assuranceLevel`, `boundaryApproach`, `scopeBoundaryStatement`, `methodology`, `assuranceStandard`, `verifierEmail` | any | free values the screen owns; stored as sent |
+| `dataScope` | string | which scopes the engagement covers. **R-6:** the only accepted value on create and update is exactly `"Scope 1 & 2"` (or, unchanged, the value the engagement already stored: an autosave of the whole settings is accepted and stored data is not touched). Anything else is `422`: `{"detail": {"code": "scope3_not_available", "message": "Scope 3 is not available yet. Sustentra calculates Scope 1 and Scope 2 only, so the data scope cannot include Scope 3."}}` when the value mentions a third scope (3 in any digit form, "three", "III"), else `{"code": "data_scope_invalid", "message": "The data scope must be \\"Scope 1 & 2\\"."}` (also for a non-string: list, object, number, null). Omit the key to leave it unset. Nothing downstream reads `dataScope`: the roll-up, the workpaper export and the sign-off snapshot (it is outside the sign-off staleness digest) never mention Scope 3 |
 | `clientContacts` | array of contact | up to 25. The first is mirrored into `clientContact` |
 | `clientContact` | object | older single-contact shape (`name`, `email`, `company`). Still accepted |
 | `engagementTeam` | array of team member | up to 50 |
@@ -57,7 +58,7 @@ The server validates only entries that are new or changed against what is stored
 
 ### recalculation (inputs the evidence does not carry)
 
-Object with only these keys (others `422`): `grid_regions`, `fuel_choices`, `certificates`, `reported`, `refrigerant_gwps`, `vehicle_groups`, `absent_sources`, `reported_units`, `steam_heat_content`, `reported_lines`, `reported_activity`, `consolidated_shares`. Typed definitions: `frontend/features/s1/types/engagement.ts` (`RecalculationSettings`). `gwp_set` is **not** accepted here (the GWP set is chosen in Methodology review): sending it is `422`. Every `vehicle_groups` entry gets a `group_id` from the server when new; send it back unchanged.
+Object with only these keys (others `422`): `grid_regions`, `fuel_choices`, `certificates`, `reported`, `refrigerant_gwps`, `vehicle_groups`, `absent_sources`, `reported_units`, `steam_heat_content`, `reported_lines`, `reported_activity`, `consolidated_shares`, `company_units` (E7: line key to the unit the company counts that line in, a unit Sustentra reads such as `therm`, `MMBtu`, `ccf`; wins over the unit of `reported_activity`; decides which of a bill's two printed quantities counts, unless a person chose). Typed definitions: `frontend/features/s1/types/engagement.ts` (`RecalculationSettings`). `gwp_set` is **not** accepted here (the GWP set is chosen in Methodology review): sending it is `422`. Every `vehicle_groups` entry gets a `group_id` from the server when new; send it back unchanged.
 
 ---
 
@@ -128,6 +129,7 @@ Object with only these keys (others `422`): `grid_regions`, `fuel_choices`, `cer
 | 401 | `Not authenticated` | |
 | 403 | `Forbidden` | provider_admin |
 | 422 | validation array (`loc`, `msg`) | blank name, unknown settings key (`Value error, unknown settings: x`), bad `recalculation` / `facilities` / `outOfScopeDataPoints`, end before start |
+| 422 | `{"code": "scope3_not_available" \| "data_scope_invalid", "message": …}` | R-6: `settings.dataScope` is not `"Scope 1 & 2"` (see the `dataScope` row) |
 | 422 | a code string, e.g. `invalid_materiality`, `contact_email_invalid`, `team_user_not_in_org`, `settings_too_large` | Setup rules (full list under PATCH) |
 
 - Side effects: audit `engagement_created`. If an org_member creates it, they are added as a member (audit `engagement_member_added`, `reason: "creator"`); other members must be added by an admin or a member (see [members-and-invites.md](members-and-invites.md)).
@@ -163,6 +165,7 @@ Object with only these keys (others `422`): `grid_regions`, `fuel_choices`, `cer
 |---|---|---|
 | 404 | `Engagement not found.` | |
 | 422 | validation array | blank/null `name`, null `status`/`settings`, status not `active`/`archived`, unknown key in `settings`, bad `recalculation`, `facilities`, `outOfScopeDataPoints` (`msg` carries the sentence) |
+| 422 | `{"code": "scope3_not_available" \| "data_scope_invalid", "message": …}` | R-6: `settings.dataScope` is changed to something other than `"Scope 1 & 2"` (a value already stored is accepted unchanged) |
 | 422 | `reporting_period_end must not be before reporting_period_start` | checked against the stored dates too |
 | 422 | `{"code": "reporting_period_required", "message": …}` | the change sets a reporting period date to `null` that is stored as a date. Legacy-tolerant (as BE-1): an engagement that already has no period stays readable, and any other field still saves; a `null` that equals the stored `null` passes. Only clearing a set date is refused |
 | 422 | sentence | a new reviewer line (`evidenceLines`) not anchored on a facility or vehicle group in the same settings, or one the system already makes (these only arise through the Evidence actions; a Setup autosave cannot trigger them because those keys are dropped) |
@@ -172,7 +175,7 @@ Object with only these keys (others `422`): `grid_regions`, `fuel_choices`, `cer
 | 422 | `invalid_materiality` | not a percentage above 0 and up to 100, with at most 4 decimals |
 | 422 | `settings_too_large` | over 64 KB |
 
-- Side effects: audit `engagement_updated` (or `engagement_archived` when `status` becomes `archived`), with the names of the changed settings keys (never values). The engagement row is locked while settings are saved, so a Setup save and an Evidence action take turns and neither is lost. Saving changes `updated_at`, which invalidates cached Evidence and Results views (they reload).
+- Side effects: audit `engagement_updated` (or `engagement_archived` when `status` becomes `archived`), with the names of the changed settings keys (never values). **B-7:** `engagement_updated` is written only when a save really changed something, and its `fields` name only the top-level fields that changed (`settings` only when a settings key changed); a save of the same values writes no event. `engagement_archived` is unchanged. The engagement row is locked while settings are saved, so a Setup save and an Evidence action take turns and neither is lost. Saving changes `updated_at`, which invalidates cached Evidence and Results views (they reload).
 - Idempotency: sending the same body again is safe.
 - UI notes: Setup autosave. Debounce, send the complete settings, and replace local state with the response. If a save fails with `422`, keep the user's text and show the code's message; do not retry unchanged.
 

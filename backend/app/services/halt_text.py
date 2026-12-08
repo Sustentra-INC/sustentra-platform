@@ -30,7 +30,7 @@ PLAIN_HALT: dict[str, str] = {
     "password_protected": "Password-protected: ask the client for a copy without a password.",
     "scan_limit_reached": SCAN_LIMIT_SENTENCE,
     "scan_limit_unchecked": SCAN_UNCHECKED_SENTENCE,
-    "unsupported_document": "We couldn't tell what kind of document this is. Choose its type in Evidence.",
+    "unsupported_document": "We couldn't tell what kind of document this is. Choose its type in Supporting documents.",
     # Not a pipeline halt code: ``document_halt`` says it for a typed document whose type has no field list.
     "no_extraction_targets": "No values could be read from this document type yet.",
 }
@@ -41,7 +41,7 @@ NO_TARGETS = "no_extraction_targets"
 NOT_EVIDENCE_MESSAGES = frozenset({NOT_EVIDENCE_MESSAGE, INDEX_MESSAGE, WATER_BILL_MESSAGE})  # a contract may be a PPA or tariff: it waits for a type
 
 # Halts whose server sentence is already plain (no ids, scores or parser output).
-_OWN_SENTENCE = frozenset({"document_too_long"})
+_OWN_SENTENCE = frozenset({"document_too_long", "split_into_documents"})
 
 
 def is_halt_code(code: str | None) -> bool:

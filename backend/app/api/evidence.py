@@ -35,35 +35,6 @@ class ApprovedEvidenceProjectionRequest(BaseModel):
     evidence_type: str
 
 
-@router.get("/engagements/{engagement_id}/evidence")
-def list_evidence(engagement_id: str, user: CurrentUser = Depends(s1_reader)) -> dict[str, object]:
-    # Placeholder (no evidence store yet): fixed demo payload, never another org's data.
-    return {
-        "engagement_id": engagement_id,
-        "items": [
-            {
-                "evidence_id": "ev_demo_001",
-                "document_id": "doc_demo_001",
-                "evidence_type": "utility_bill",
-                "review_status": "in_review"
-            }
-        ]
-    }
-
-
-@router.get("/evidence/{evidence_id}")
-def get_evidence(evidence_id: str, user: CurrentUser = Depends(s1_reader)) -> dict[str, object]:
-    require_evidence(evidence_id, user)
-    return {
-        "evidence_id": evidence_id,
-        "engagement_id": "eng_demo_001",
-        "document_id": "doc_demo_001",
-        "evidence_type": "utility_bill",
-        "review_status": "in_review",
-        "fields": []
-    }
-
-
 @router.post("/evidence/{evidence_id}/approved-evidence/project",
              dependencies=[Depends(body_guard("engagement_id", lambda b: b.get("engagement_id")))])
 def project_approved_evidence(

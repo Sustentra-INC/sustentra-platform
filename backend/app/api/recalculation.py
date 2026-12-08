@@ -20,6 +20,7 @@ from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.api import documents as documents_api
+from backend.app.api import partly_read as partly_read_api
 from backend.app.api import reviews as reviews_api
 from backend.app.api.engagements import _visible
 from backend.app.api.s1_access import can_see, s1_reader
@@ -107,10 +108,9 @@ async def run_recalculation(db: AsyncSession, engagement: dict, user: CurrentUse
         found = evidence_cache.RECALCULATION.get(key, stamp)
         if found is not None:
             return found
-    decisions = {
-        str(item["payload"].get("documentId") or item["item_key"]): item["payload"]
-        for item in await workpaper_item_service.list_items(db, engagement["id"], "document")
-    }
+    from backend.app.api import evidence_tree  # imports this module's neighbours, so not at the top
+
+    decisions = await evidence_tree.document_decisions(db, engagement)  # parts of a set-aside file are set aside too
     resolutions = {  # the user's resolutions of possible duplicates and overlaps, by finding id (BE-15c)
         str(item["item_key"]): item["payload"]
         for item in await workpaper_item_service.list_items(db, engagement["id"], "quality_resolution")
@@ -178,6 +178,8 @@ async def get_line_trace(
     out = {"line_key": line_key, "trace": trace}
     if line.get("decisions"):
         out["decisions"] = line["decisions"]
+    if line.get("incomplete"):  # C-1: the line holds accepted values of a document read only in part
+        out["incomplete"], out["incomplete_documents"] = True, line.get("incomplete_documents") or []
     return out
 
 
@@ -210,6 +212,49 @@ def _audit(request: Request, user: CurrentUser, engagement: dict, event: str, me
     }
 
 
+async def _monthly_for_export(db: AsyncSession, engagement: dict, user: CurrentUser,
+                              recalculation: dict) -> dict[str, list[dict]] | None:
+    """The Monthly sheet's schedules. If they cannot be read the workpaper is still sent, and its Monthly sheet
+    says it could not be produced (None)."""
+
+    from backend.app.api import evidence_tree
+
+    try:
+        async with db.begin_nested():  # a database error in these reads must not spoil the export's own transaction
+            return await evidence_tree.monthly_for_export(db, engagement, user, recalculation)
+    except Exception:
+        logger.exception("workpaper Monthly sheet left out: schedules not read (engagement %s)", engagement["id"])
+        return None
+
+
+async def _notes_for_export(db: AsyncSession, engagement: dict) -> list[dict] | None:
+    """The Notes sheet's live notes. If they cannot be read the workpaper is still sent, and its Notes sheet says
+    so (None)."""
+
+    from backend.app.services import comment_service
+
+    try:
+        async with db.begin_nested():
+            return await comment_service.list_for_export(db, engagement)
+    except Exception:
+        logger.exception("workpaper Notes sheet left out: notes not read (engagement %s)", engagement["id"])
+        return None
+
+
+async def _signoffs_for_export(db: AsyncSession, engagement: dict) -> list[dict] | None:
+    """The Sign-offs sheet's states (as the screens read them). If they cannot be read the workpaper is still sent,
+    and its Sign-offs sheet says so (None)."""
+
+    from backend.app.services import signoff_service
+
+    try:
+        async with db.begin_nested():
+            return await signoff_service.current_states(db, engagement)
+    except Exception:
+        logger.exception("workpaper Sign-offs sheet left out: sign-offs not read (engagement %s)", engagement["id"])
+        return None
+
+
 @router.get("/engagements/{engagement_id}/export")
 async def export_workpaper(
     engagement_id: str,
@@ -225,6 +270,9 @@ async def export_workpaper(
     """
 
     engagement = await _visible(db, engagement_id, user)
+    stopped = await partly_read_api.refused(db, engagement, user)  # C-1: no workpaper while a document is partly read
+    if stopped is not None:
+        return stopped
     items = await workpaper_item_service.list_items(db, engagement["id"])
     service = _service()
     visible = lambda record: can_see(record, user)  # noqa: E731
@@ -239,12 +287,17 @@ async def export_workpaper(
     register = service.evidence_register(str(engagement["id"]), visible)
     settings = get_settings()
     request_id = getattr(request.state, "request_id", None)
+    monthly = await _monthly_for_export(db, engagement, user, recalculation)
+    notes = await _notes_for_export(db, engagement)
+    signoffs = await _signoffs_for_export(db, engagement)
     try:
         kept = await workpaper_copy_service.keep_for_download(
             copy_store(db),
             build=lambda: workpaper_export_service.build_workbook_with_fingerprint(
                 engagement=engagement, recalculation=recalculation, register=register, items=items,
-                exported_by=user.email),
+                exported_by=user.email, monthly=monthly,
+                monthly_unavailable=monthly is None, comments=notes, comments_unavailable=notes is None,
+                signoffs=signoffs, signoffs_unavailable=signoffs is None),
             org_id=str(engagement["org_id"]), engagement_id=str(engagement["id"]),
             file_name=_file_name(engagement, datetime.now(UTC)), app_version=settings.git_sha,
             user_id=user.id, email=user.email, request_id=request_id, max_bytes=settings.workpaper_copy_max_bytes,

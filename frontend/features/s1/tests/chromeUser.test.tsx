@@ -50,6 +50,18 @@ describe("workpaper chrome: signed-in user (FE-006)", () => {
     expect(onSignOut).toHaveBeenCalledTimes(1);
   });
 
+  it("opens the Account menu from the sidebar's account card, and Sign out there signs out", () => {
+    const onSignOut = renderChrome(member);
+    const card = screen.getByRole("button", { name: "Account menu" });
+    expect(card).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(card);
+    expect(card).toHaveAttribute("aria-expanded", "true");
+    const menu = screen.getByRole("dialog", { name: "Account menu" });
+    fireEvent.click(within(menu).getByRole("button", { name: "Sign out" }));
+    expect(onSignOut).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("dialog", { name: "Account menu" })).toBeNull();
+  });
+
   it("links org admins to their org's admin pages", () => {
     renderChrome({ ...member, role: "org_admin" });
     expect(screen.getByRole("link", { name: "Admin" })).toHaveAttribute("href", "/org/acme");

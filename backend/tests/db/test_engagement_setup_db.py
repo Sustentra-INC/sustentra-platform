@@ -171,7 +171,7 @@ def test_materiality_rejects_bad_values(raw: Any) -> None:
 def test_huge_payload_is_still_capped() -> None:
     eng = create()
     big = [{"name": f"Person {n}", "email": f"p{n}@client.test", "company": "x" * 120} for n in range(25)]
-    response = _patch(eng["id"], {"clientContacts": big, "dataScope": "y" * (64 * 1024)})
+    response = _patch(eng["id"], {"clientContacts": big, "scopeBoundaryStatement": "y" * (64 * 1024)})
     assert response.status_code == 422
     assert _patch(eng["id"], {"clientContacts": big}).status_code == 200  # 25 full contacts fit under the cap
 

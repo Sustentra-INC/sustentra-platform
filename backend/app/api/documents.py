@@ -6,6 +6,7 @@ from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
+import anyio.from_thread
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, Response
@@ -27,7 +28,8 @@ from backend.app.core.db import get_db_session
 from backend.app.core.security import upload_too_large_detail
 from backend.app.repositories.document_chunk_repository import DocumentChunkRepository
 from backend.app.repositories.processing_run_repository import ProcessingRunRepository
-from backend.app.services import document_audit
+from backend.app.services import document_audit, engagement_service, partly_read
+from backend.app.services.document_render_service import render_document
 from backend.app.services.document_content_service import (
     FocusError,
     UnreadableContent,
@@ -36,6 +38,7 @@ from backend.app.services.document_content_service import (
     document_content_at,
 )
 from backend.app.services import file_renderer as renderer
+from backend.app.services.uploader_names import with_uploader_names
 from backend.app.services.ai_read_progress import summary as ai_read_summary
 from backend.app.services.reviewed_evidence import (
     mark_reread_items,
@@ -447,7 +450,8 @@ def with_halt(documents: list[dict]) -> list[dict]:
         out.append({**document, **with_read_outcome(
             document_halt(runs[engagement_id].get(str(document.get("document_id"))), document.get("processing_status")),
             document.get("processing_status"), codes[engagement_id].get(str(document.get("document_id"))),
-            document.get("ai_read"))})
+            document.get("ai_read")),
+            **partly_read.read_fields(runs[engagement_id].get(str(document.get("document_id"))), document)})
     return out
 
 
@@ -490,13 +494,46 @@ async def list_documents(engagement_id: str, user: CurrentUser = Depends(s1_read
         lambda: with_halt(with_ai_read(visible(_upload_service.list_documents(engagement_id), user))))
     return {
         "engagement_id": engagement_id,
-        "items": await with_set_aside(db, engagement_id, items),
+        "items": await with_uploader_names(db, await with_set_aside(db, engagement_id, items)),
     }
 
 
+def _type_confirmation_of(document: dict, *, always: bool = False) -> dict[str, Any] | None:
+    """The confirmation of the document's current type (the type of its latest read), or None. Never raises."""
+
+    org_id, document_id = document.get("org_id"), document.get("document_id")
+    if not org_id or not document_id or not (always or get_settings().s1_ai_routing_shadow):
+        return None  # no double-check, no hold, no extra lookups
+    try:
+        run = _pipeline_service.latest_run_for_document(document)
+        type_id = (run or {}).get("canonical_type_id")
+        row = _pipeline_service.type_confirmation_store.get(str(org_id), str(document_id), str(type_id)) \
+            if type_id else None
+    except Exception as exc:
+        logger.warning("type_confirmation_unavailable", extra={"error_type": type(exc).__name__})
+        return None
+    if row is None:
+        return None
+    return {"canonical_type_id": row["canonical_type_id"], "confirmed_by": row["confirmed_by"],
+            "confirmed_at": row["confirmed_at"]}
+
+
 @router.get("/documents/{document_id}")
-def get_document(document_id: str, user: CurrentUser = Depends(s1_reader)) -> dict:
-    document = with_ai_read([require_visible(_upload_service.get_document(document_id), user, "Document not found.")])[0]
+async def get_document(document_id: str, user: CurrentUser = Depends(s1_reader),
+                       db: AsyncSession = Depends(get_db_session, scope="function")) -> dict:
+    view = await run_in_threadpool(
+        lambda: document_view(require_visible(_upload_service.get_document(document_id), user, "Document not found.")))
+    return (await with_uploader_names(db, [view]))[0]
+
+
+def document_view(visible_document: dict, *, confirmed_now: bool = False) -> dict:
+    """One document as ``GET /documents/{id}`` shows it: with its read outcome and, when a person confirmed its type
+    after the AI double-check disagreed, ``type_confirmation`` (DB-5)."""
+
+    document = with_ai_read([visible_document])[0]
+    confirmation = _type_confirmation_of(document, always=confirmed_now)
+    if confirmation is not None:
+        document = {**document, "type_confirmation": confirmation}
     reader = getattr(_pipeline_service, "latest_run_for_document", None)
     try:
         run = reader(document) if reader is not None else None
@@ -506,7 +543,7 @@ def get_document(document_id: str, user: CurrentUser = Depends(s1_reader)) -> di
     return {**document, **with_read_outcome(
         document_halt(run, document.get("processing_status")), document.get("processing_status"),
         latest_error_codes(str(document.get("engagement_id") or "")).get(str(document.get("document_id"))),
-        document.get("ai_read"))}
+        document.get("ai_read")), **partly_read.read_fields(run, document)}
 
 
 @router.get("/documents/{document_id}/extraction-result/latest")
@@ -535,7 +572,9 @@ def latest_extraction_result(document_id: str, user: CurrentUser = Depends(s1_re
         "items": items,
         "created_at": latest.get("created_at"),
         # Claude's facility suggestion for a bill that names none (a suggestion, not a placement); absent otherwise
-        **({"facility_suggestion": latest["facility_suggestion"]} if latest.get("facility_suggestion") else {}),
+        # the model id stays in the stored record; no customer sees it
+        **({"facility_suggestion": {k: v for k, v in latest["facility_suggestion"].items() if k != "model"}}
+           if isinstance(latest.get("facility_suggestion"), dict) and latest["facility_suggestion"] else {}),
     }
 
 
@@ -639,12 +678,28 @@ def document_content_view(document_id: str, response: Response, sheet: str | Non
     return content
 
 
+@router.get("/documents/{document_id}/rendered")
+def document_rendered_view(document_id: str, response: Response, user: CurrentUser = Depends(s1_reader)) -> dict:
+    """B-9: a Word or email file in its original layout, as sanitized HTML (no scripts, styles or remote fetches),
+    with ``line_map``: where each numbered line of ``/content`` (the line a value is read from) sits in the HTML, as
+    a block number (``data-b``) and a text range. Other file types: 415 (use ``/content`` or the pages)."""
+
+    document, path = _stored_file(document_id, user)
+    try:
+        rendered = render_document(path, document.get("mime_type"))
+    except UnsupportedContent as exc:
+        raise HTTPException(status_code=415, detail=str(exc)) from exc
+    except UnreadableContent as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    response.headers.update(_NO_STORE)
+    return rendered
+
+
 @router.get("/evidence/{evidence_id}/documents")
-def list_evidence_documents(evidence_id: str, user: CurrentUser = Depends(s1_reader)) -> dict:
-    return {
-        "evidence_id": evidence_id,
-        "items": visible(_upload_service.list_documents_by_evidence(evidence_id), user),
-    }
+async def list_evidence_documents(evidence_id: str, user: CurrentUser = Depends(s1_reader),
+                                  db: AsyncSession = Depends(get_db_session, scope="function")) -> dict:
+    items = await run_in_threadpool(lambda: visible(_upload_service.list_documents_by_evidence(evidence_id), user))
+    return {"evidence_id": evidence_id, "items": await with_uploader_names(db, items)}
 
 
 def failed_run_error(run: dict) -> HTTPException:
@@ -678,6 +733,15 @@ def processable_document(document_id: str, user: CurrentUser) -> dict:
     return document
 
 
+def refuse_archived_document(db: AsyncSession, document: dict) -> None:
+    """A document of an archived engagement is not changed or re-read: 409 ``Engagement is archived.``, the answer
+    the other engagement writes give. Called from a worker thread (a sync route). A document with no engagement
+    is not checked."""
+
+    if anyio.from_thread.run(engagement_service.is_archived, db, document.get("engagement_id")):
+        raise HTTPException(status_code=409, detail="Engagement is archived.")
+
+
 def outcome_response(outcome: Outcome) -> dict:
     """What POST .../pipeline/process has always answered for a read: the pipeline's result,
     or 400 (refused input), 404 (document gone), 422 (a halt) and 500 (anything else)."""
@@ -701,12 +765,14 @@ def process_uploaded_document(
     payload: ProcessUploadedDocumentRequest,
     request: Request,
     user: CurrentUser = Depends(s1_writer),
+    db: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> dict:
     """Read the document now and answer with the pipeline's result. Kept for local tools and
     tests (POST .../processing-runs is the run-based call); it reads through the same
     executor, always inline, and the read is recorded as a processing run."""
 
     document = processable_document(document_id, user)
+    refuse_archived_document(db, document)
     service = processing_service()
     params = RunParams(
         canonical_type_id_override=payload.canonical_type_id_override,

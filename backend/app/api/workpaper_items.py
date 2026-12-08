@@ -16,7 +16,7 @@ No ``from __future__ import annotations``: FastAPI resolves these at runtime.
 """
 
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Literal
 
 from fastapi.concurrency import run_in_threadpool
@@ -28,7 +28,7 @@ from backend.app.api.engagements import _visible, require_open_engagement
 from backend.app.api.s1_access import can_see, s1_reader, s1_writer
 from backend.app.core.auth import CurrentUser
 from backend.app.core.db import get_db_session
-from backend.app.services import engagement_service, methodology_review, workpaper_item_service
+from backend.app.services import engagement_service, methodology_review, request_service, workpaper_item_service
 from backend.app.services.audit_log import write_audit_event
 from backend.app.services.request_origin import is_request_relationship
 from backend.app.services.workpaper_item_service import ITEM_KEY, MAX_PAYLOAD_BYTES
@@ -162,10 +162,12 @@ async def save_workpaper_item(
         stored = await workpaper_item_service.get_items(db, engagement["id"], "document", [item_key], for_update=True)
         # The same goes for the folder a summary document sits in (Evidence Block 1 folders) and for a re-read a
         # move asked for (``rereadPending``).
+        # And a person's "reviewed as is" of a partly read document (``partialAccepted``, kept by its own route only).
         # Also where it came from when it was saved or replaced from a request reply's file (``origin``), and the
         # ``supersedes`` that replace added: the reviewers' other relationships stay theirs to edit.
-        payload = {k: v for k, v in payload.items() if k not in ("placements", "folderId", "rereadPending", "origin")}
-        for kept_key in ("placements", "folderId", "rereadPending", "origin"):
+        payload = {k: v for k, v in payload.items() if k not in ("placements", "folderId", "rereadPending", "origin",
+                                                     "partialAccepted", "placedOn")}
+        for kept_key in ("placements", "folderId", "rereadPending", "origin", "partialAccepted", "placedOn"):
             if stored and kept_key in stored[0]["payload"]:
                 payload[kept_key] = stored[0]["payload"][kept_key]
         await _require_known_replacements(engagement, user, payload)
@@ -176,6 +178,22 @@ async def save_workpaper_item(
             sent = payload.get("relationships")
             payload["relationships"] = [*(r for r in sent if not is_request_relationship(r)), *kept] \
                 if isinstance(sent, list) else kept
+    client_actor_ignored = False
+    actor = request_service.actor_of(user)
+    now = request_service.stamp(datetime.now(timezone.utc))
+    if kind == "document":
+        payload = workpaper_item_service.stamp_notes(
+            payload, before_decision or None, author=actor.name, author_id=actor.user_id, now=now)  # R-1: a note's author and time
+    elif kind in workpaper_item_service.SERVER_STAMPED:
+        # R-1: who did it and when come from the session and the server clock, never from the payload.
+        await engagement_service.lock_engagement(db, str(engagement["id"]))  # two first saves cannot both win
+        stored = await workpaper_item_service.get_items(db, engagement["id"], kind, [item_key], for_update=True)
+        try:
+            payload, client_actor_ignored = workpaper_item_service.stamp_actors(
+                kind, payload, stored[0]["payload"] if stored else None,
+                name=actor.name, login=actor.login, now=now)
+        except ValueError:
+            raise HTTPException(status_code=422, detail="examinationState: not_examined, examined_no_exceptions or finding_raised.")
     row = await workpaper_item_service.save_item(
         db,
         org_id=engagement["org_id"],
@@ -187,6 +205,8 @@ async def save_workpaper_item(
     )
     event = "workpaper_item_saved"
     metadata: dict[str, Any] = {"kind": kind, "item_key": item_key}  # never the payload
+    if client_actor_ignored:
+        metadata["client_actor_ignored"] = True  # the browser named someone or a time; the server's own were stored
     if kind == "document":  # DA-6: a document's decision has its own event, so the feed can tell it from a finding
         event = "document_decision_saved"
         metadata = {**metadata, "document_id": item_key, "decision": document_decision_kind(before_decision, payload)}

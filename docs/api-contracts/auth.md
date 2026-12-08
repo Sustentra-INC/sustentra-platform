@@ -99,11 +99,12 @@ The signed-in user. Call it on every protected page load.
   "full_name": "Jane Doe",
   "role": "org_admin",
   "org_id": "9a770000-0000-4000-8000-000000000002",
-  "org_slug": "acme"
+  "org_slug": "acme",
+  "org_name": "Acme Foods"
 }
 ```
 
-`org_id` and `org_slug` are `null` for a provider admin. The name fields can be `null`.
+`org_id`, `org_slug` and `org_name` are `null` for a provider admin. `org_name` (R-6) is the organisation's display name, to show which organisation the person is signed in to; it is also `null` if the name could not be read. The name fields can be `null`.
 
 | Status | `detail` | When |
 |---|---|---|

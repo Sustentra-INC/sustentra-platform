@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable, Iterator
+from typing import Any
 
 import pytest
 
@@ -23,6 +24,7 @@ from backend.app.repositories.document_batch_repository import InMemoryDocumentB
 from backend.app.repositories.document_repository import InMemoryDocumentRepository
 from backend.app.repositories.document_chunk_repository import InMemoryDocumentChunkRepository
 from backend.app.repositories.processing_run_repository import InMemoryProcessingRunRepository
+from backend.app.services import engagement_service
 from backend.app.services.document_upload_service import DocumentUploadService
 from backend.app.services.local_storage_service import LocalStorageService
 
@@ -30,7 +32,7 @@ ORG_A = uuid.UUID("aaaaaaaa-0000-4000-8000-00000000000a")
 ORG_B = uuid.UUID("bbbbbbbb-0000-4000-8000-00000000000b")
 
 # Existing S1 route tests that predate SEC-001: signed in as an org-A member.
-_S1_MODULES = {"test_documents", "test_evidence", "test_methodology", "test_pipeline", "test_reviews",
+_S1_MODULES = {"test_added_values", "test_documents", "test_evidence", "test_methodology", "test_pipeline", "test_reviews",
                "test_plain_pipeline_runs"}
 # Test modules that run the real engagement guard (BE-9).
 REAL_GUARD_MODULES = {"test_engagement_access", "test_engagement_guard_coverage"}
@@ -168,9 +170,15 @@ def _engagements_exist(request: pytest.FixtureRequest) -> Iterator[None]:
     if request.module.__name__.rsplit(".", 1)[-1] not in REAL_GUARD_MODULES:
         for guard in (engagement_guard, *BODY_GUARDS):
             app.dependency_overrides[guard] = lambda: None
+    async def never_archived(db: Any, engagement_id: Any) -> bool:  # F1: the real check runs in tests/db
+        return False
+
+    saved_is_archived = engagement_service.is_archived
+    engagement_service.is_archived = never_archived  # type: ignore[assignment]
     try:
         yield
     finally:
+        engagement_service.is_archived = saved_is_archived  # type: ignore[assignment]
         app.dependency_overrides.pop(require_open_engagement, None)
         if own_session:
             app.dependency_overrides.pop(get_db_session, None)

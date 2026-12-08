@@ -566,9 +566,9 @@ def test_events_from_signoffs_replies_members_and_request_files_resolve(document
         "Claire Q. replied to the request for 'Boiler fuel invoices'",
         "Claire Q. deleted a reply on the request for 'Boiler fuel invoices'",
         "Claire Q. downloaded a file from the request for 'Boiler fuel invoices'",
-        "Claire Q. saved a file from the request for 'Boiler fuel invoices' to Evidence as reply_bill.pdf",
+        "Claire Q. saved a file from the request for 'Boiler fuel invoices' to Supporting documents as reply_bill.pdf",
         "Claire Q. replaced old_bill.pdf with reply_bill.pdf from the request for 'Boiler fuel invoices'",
-        "Claire Q. dismissed the new-arrival notices in Evidence"]
+        "Claire Q. dismissed the new-arrival notices in Supporting documents"]
     members = [i for i in got if i["event_type"].startswith("engagement_member")]
     assert [i["summary"] for i in members][:3] == [
         "Claire Q. added Dev Two to the engagement", "Claire Q. removed Dev Two from the engagement",
@@ -577,7 +577,7 @@ def test_events_from_signoffs_replies_members_and_request_files_resolve(document
     assert members[2]["target"]["name"] == "(deleted)"
     by_type = {i["event_type"]: i for i in got}
     assert by_type["signoff_signed"]["label"] == "Signed off" and by_type["signoff_signed"]["target"]["type"] == "verification_block"
-    assert by_type["request_file_saved"]["label"] == "File saved to Evidence"
+    assert by_type["request_file_saved"]["label"] == "File saved to Supporting documents"
     assert by_type["request_file_replaced"]["label"] == "Document replaced"
     assert by_type["request_reply_added"]["target"] == {"type": "request", "id": "ask-9", "name": "Boiler fuel invoices"}
     # the creator's own membership event (written by the real create) reads as such

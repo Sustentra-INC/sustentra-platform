@@ -324,3 +324,37 @@ def test_a_long_document_is_read_across_passes_on_the_real_store(engine: Engine)
     assert outcome.result == single.result and outcome.warnings == single.warnings  # JSON round trip included
     row = run(_admin, "SELECT status, parts_done, parts_total, passes FROM s1_ai_reads WHERE run_id = 'RUN-1'")[0]
     assert (row["status"], row["parts_done"], row["parts_total"], row["passes"]) == ("complete", 6, 6, 3)
+
+
+def test_a_sixty_record_log_is_read_across_passes_on_the_real_store(engine: Engine) -> None:
+    from backend.tests.services import test_ai_record_fill as trf
+    from backend.tests.services.test_ai_extraction import FakeClaude
+    from backend.tests.services.test_ai_routing import FakeLedger
+
+    parser_output, items = trf.fuel_log(60, empty_quantity=tuple(range(1, 61)))
+    answers = [[trf.quantity_reading(parser_output, r) for r in range(20 * c + 1, 20 * c + 21)] for c in range(3)]
+    org = str(ORG_A)
+
+    def read_pass(claude: Any, store: Any, per_pass: int | None) -> Any:
+        start = len(claude.calls)
+        clock = (lambda: 0.0) if per_pass is None else (lambda: 0.0 if len(claude.calls) - start < per_pass else 10_000.0)
+        service = AiExtraction(settings=settings(ai_monthly_cap_usd=100.0), client_factory=lambda s: claude,
+                               ledger=FakeLedger(), clock=clock)
+        return service.assist(
+            parser_output=parser_output, extraction_result={"evidence_id": "EV-1", "document_id": "DOC-1",
+                                                            "candidate_count": len(items), "items": items},
+            extraction_targets=trf.TARGETS, canonical_type_id="CT-S1-MOBFUEL", file_name="fuel-log.xlsx", org_id=org,
+            engagement_id="ENG-1", started=0.0,
+            progress=arp.ReadScope(store, org, "ENG-1", "RUN-1", "DOC-1") if store is not None else None)
+
+    single = read_pass(FakeClaude(*answers), None, None)
+    repo, claude = AiReadRepository(engine), FakeClaude(*answers)
+    outcome = None
+    for _ in range(10):
+        outcome = read_pass(claude, repo, 1)
+        if not outcome.reading:
+            break
+    assert outcome is not None and len(claude.calls) == 3 and outcome.suggested == 60
+    assert outcome.result == single.result and outcome.warnings == single.warnings  # JSON round trip included
+    row = run(_admin, "SELECT status, parts_done, parts_total, passes FROM s1_ai_reads WHERE run_id = 'RUN-1'")[0]
+    assert (row["status"], row["parts_done"], row["parts_total"], row["passes"]) == ("complete", 3, 3, 3)

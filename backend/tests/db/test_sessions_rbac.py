@@ -138,7 +138,7 @@ def test_me_with_valid_cookie_returns_user() -> None:
     assert response.status_code == 200
     assert response.json() == {
         "id": str(ADMIN_ID), "email": "admin@acme.test", "first_name": "Ada", "last_name": "Admin",
-        "full_name": "Ada Admin", "role": "org_admin", "org_id": str(ORG), "org_slug": "acme",
+        "full_name": "Ada Admin", "role": "org_admin", "org_id": str(ORG), "org_slug": "acme", "org_name": "Acme",
     }
 
 

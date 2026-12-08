@@ -645,7 +645,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
       >
         {category.level2s.map((l2) => level2Node(scope.scope, category, l2))}
         {generalNode(scope, category)}
-        {props.writesEnabled && !filtered ? (
+        {props.writesEnabled && !filtered && !category.locked ? (
           <button className="s1-linklike s1-et-add" type="button" onClick={() => setDialog({ kind: "newFuel", scope: scope.scope, scopeLabel: scope.label, category })}>
             <Plus aria-hidden /> New fuel
           </button>
@@ -915,8 +915,8 @@ export function EvidenceTree(props: EvidenceTreeProps) {
       ) : null}
 
       {/* Set aside is of either kind of document, so it shows on both tabs, last. */}
-      {tree.set_aside.length ? (
-        <Fold id="b:set-aside" depth={0} open={isOpen("b:set-aside")} onToggle={toggle} title="Set aside" subtitle="Withdrawn, duplicate or replaced: not used in any line">
+      <Fold id="b:set-aside" depth={0} open={isOpen("b:set-aside")} onToggle={toggle} title="Set aside" subtitle="Withdrawn, duplicate or replaced: not used in any line">
+        {tree.set_aside.length ? (
           <div className="s1-et-docs">
             {tree.set_aside.map((d) => (
               <div key={d.document_id} className="s1-et-doc">
@@ -927,8 +927,10 @@ export function EvidenceTree(props: EvidenceTreeProps) {
               </div>
             ))}
           </div>
-        </Fold>
-      ) : null}
+        ) : (
+          <p className="s1-et-none">None yet</p>
+        )}
+      </Fold>
       </div>
 
       {dialog?.kind === "move" ? (

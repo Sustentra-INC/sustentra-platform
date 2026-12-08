@@ -46,6 +46,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.app.reference.emission_factor_loader import GWP_SETS  # the one list of GWP sets
 from backend.app.services import review_field, workpaper_item_service
 from backend.app.services.request_service import Actor, stamp
 from backend.app.services.review_field import (  # the state machine lives in review_field; these names stay here
@@ -66,7 +67,6 @@ EF_SOURCE_IDS = ("epa_ghg_hub_2025", "epa_ghg_hub_2024", "epa_40cfr98_subpart_c"
 
 CONSOLIDATION_APPROACHES = ("Equity Share", "Financial Control", "Operational Control")
 INCLUSIONS = ("Yes", "No", "Not detected")
-GWP_SETS = ("AR4", "AR5", "AR6")
 # "Not stated": the set is named and the document gives no horizon for it ("AR5" alone).
 GWP_HORIZONS = ("100-year", "20-year", "500-year", "Not stated")
 GWP_SET_LABELS = {
@@ -892,10 +892,18 @@ def shown_note(field: Mapping[str, Any], record: Mapping[str, Any], meta: Mappin
     return None
 
 
+def _without_model(suggestion: Any) -> Any:
+    """The stored suggestion keeps the model id for the ledger; no customer sees which model read the document."""
+
+    if not isinstance(suggestion, dict):
+        return suggestion
+    return {k: v for k, v in suggestion.items() if k != "model"}
+
+
 def public(record: Mapping[str, Any]) -> dict[str, Any]:
     """A stored record as the API returns it."""
 
-    out = {"field_id": record["field_id"], "suggestion": record.get("suggestion"),
+    out = {"field_id": record["field_id"], "suggestion": _without_model(record.get("suggestion")),
            "decision": record.get("decision"), "history": record.get("history", []),
            "value_history": record.get("value_history", []),
            "user_added": bool(record.get("user_added"))}

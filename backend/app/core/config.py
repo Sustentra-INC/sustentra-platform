@@ -101,6 +101,9 @@ class Settings(BaseSettings):
     task_create_per_hour: int = Field(default=60, ge=1)
     task_per_assignee_per_hour: int = Field(default=20, ge=1)
     task_action_per_hour: int = Field(default=120, ge=1)
+    # R-5: emails carrying text a person typed (request send), counted from the audit log in the last hour.
+    request_message_user_per_hour: int = Field(default=50, ge=1)
+    request_message_org_per_hour: int = Field(default=200, ge=1)
 
     # Per-IP limit shared by all /api/v1/auth/* endpoints except /me.
     auth_rate_limit: str = "100/5 minutes"
@@ -129,6 +132,10 @@ class Settings(BaseSettings):
     # is also shown to Claude, which may only add the warning ai_type_disagrees, never change the
     # type. Off by default; it costs a call per part read (one for most documents). Needs AI_SUGGESTIONS_ENABLED.
     s1_ai_routing_shadow: bool = False
+    # One PDF that holds several document types is split into child documents (services/document_split.py, DB-10): each
+    # part is added on its own and the file itself counts nothing. Off by default. Page by page the rules decide; where
+    # they are unsure and AI_SUGGESTIONS_ENABLED is on, Sustentra's AI reads the document in parts (extra calls).
+    s1_split_mixed_pdfs: bool = False
     # Whole-document reads (services/document_parts.py, MVP-237): every AI read (type, values, facility,
     # methodology) cuts the whole document into parts of at most AI_PART_TOKENS input tokens (the prompt and the
     # reply included) and reads every part; the monthly limit is checked before each one. The values read also
@@ -144,10 +151,10 @@ class Settings(BaseSettings):
     def _strip(cls, value: str) -> str:
         return value.strip()
 
-    @field_validator("s1_ai_routing_shadow", mode="before")
+    @field_validator("s1_ai_routing_shadow", "s1_split_mixed_pdfs", mode="before")
     @classmethod
     def _unreadable_shadow_switch_is_off(cls, value: object) -> object:
-        """A blank or unreadable S1_AI_ROUTING_SHADOW leaves the double-check off; it must not stop the app."""
+        """A blank or unreadable S1_AI_ROUTING_SHADOW or S1_SPLIT_MIXED_PDFS leaves it off; it must not stop the app."""
 
         if isinstance(value, bool):
             return value

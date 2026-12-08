@@ -102,7 +102,9 @@ def document_lines(parser_output: Mapping[str, Any]) -> list[DocumentLine]:
     """The parser's text blocks as numbered lines, each tied to its parser source_reference.
 
     One line per text block: a visual line for PDFs and Textract, a cell for workbooks, a
-    row for CSV. Blank blocks are skipped and get no number.
+    row for CSV. Blank blocks are skipped and get no number. Blocks on a sheet named in the parser's
+    ``hidden_sheets`` are left out, so no AI read (routing, facility, values, record fill, methodology)
+    is shown them and every read-cache digest, built from these lines, follows.
     """
     document_id = str(parser_output.get("document_id") or "")
     references = {
@@ -110,9 +112,12 @@ def document_lines(parser_output: Mapping[str, Any]) -> list[DocumentLine]:
         for reference in parser_output.get("source_references") or []
         if isinstance(reference, Mapping) and reference.get("source_reference_id")
     }
+    hidden = {str(name) for name in parser_output.get("hidden_sheets") or []}  # not what the client saw: never read
     lines: list[DocumentLine] = []
     for block in parser_output.get("text_blocks") or []:
         if not isinstance(block, Mapping) or not block.get("block_id"):
+            continue
+        if hidden and str((references.get(block.get("source_reference_id") or "") or {}).get("sheet_name") or "") in hidden:
             continue
         raw = str(block.get("text") or "")
         text = " ".join(raw.split())

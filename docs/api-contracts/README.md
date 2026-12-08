@@ -28,7 +28,7 @@ Text shown to users says "Sustentra's AI", never a model or vendor name. Some re
 | [activity-log.md](activity-log.md) | Engagement activity log, Evidence activity, organization audit log |
 | [dashboard.md](dashboard.md) | Which calls feed the dashboard (it has no route of its own) |
 | [workpaper-and-output.md](workpaper-and-output.md) | Excel workpaper, kept copies, workpaper items (findings, examinations) |
-| [assistant.md](assistant.md) | The assistant's read-only view of Methodology suggestions |
+| [assistant.md](assistant.md) | Ask Sustentra: questions answered from the engagement's live data, with citations and draft requests; the read-only Methodology routes |
 | [members-and-invites.md](members-and-invites.md) | Org users, invites (with `engagement_ids`), engagement members, member directory, org settings |
 | [client-portal.md](client-portal.md) | Client contact invites, and the client's portal routes |
 | [tasks-and-notifications.md](tasks-and-notifications.md) | Tasks and the notification bell |
@@ -167,7 +167,7 @@ Rules that protect staging data. The server cannot refuse these, so the frontend
 11. **Do not hide a failure.** On `409` and `422` show the sentence (or your text for the code) and keep the user's input. On `401` go to sign-in. On `404` for an engagement, go back to the engagement list. On `5xx`, say it failed and let the user retry.
 12. **Do not trust the role in the UI for security.** Hide controls by role, but expect `403` and `404` anyway.
 13. **Do not show model names, vendor names or ids.** The UI says "Sustentra's AI".
-14. **Engagements are archived, never deleted.** Most writes on an archived engagement answer `409` (`Engagement is archived.` or `engagement_archived`): upload, Evidence actions, Methodology, requests, comments, sign-off, workpaper items. Not every write checks it: `PATCH /engagements/{id}` (needed to reactivate), engagement member changes, value review decisions, processing runs and tasks still work. Do not rely on `409` to keep an archived engagement quiet: disable those controls in the UI when `status` is `archived`. Reads and `GET .../export` always work.
+14. **Engagements are archived, never deleted.** Most writes on an archived engagement answer `409` (`Engagement is archived.` or `engagement_archived`): upload, Evidence actions, Methodology, requests, comments, sign-off, workpaper items. Not every write checks it: `PATCH /engagements/{id}` (needed to reactivate), engagement member changes and tasks still work. Value review decisions and re-reads (`PUT /evidence/{id}/fields/{field}/review`, `POST /documents/{id}/processing-runs`, `POST /documents/{id}/pipeline/process`) answer `409 Engagement is archived.` since 5 Dec. Do not rely on `409` to keep an archived engagement quiet: disable those controls in the UI when `status` is `archived`. Reads and `GET .../export` always work.
 15. **Test with staging's own test data**, never with a client's real documents.
 
 ## Internal and legacy routes (not for the UI)
@@ -179,9 +179,7 @@ These exist in the app. Each is in the generated route table and is listed here 
 | `POST /api/v1/engagements/{engagement_id}/documents` | registers metadata for an already stored file; upload does this |
 | `POST /api/v1/documents/{document_id}/pipeline/process`, `POST /api/v1/pipeline/local/process-document` | read-now routes for local tools and tests; use `processing-runs`. `local/process-document` answers 404 on staging and prod |
 | `GET /api/v1/pipeline/runs/{pipeline_run_id}`, `GET /api/v1/pipeline/evidence/{evidence_id}/latest-run`, `GET /api/v1/pipeline/evidence/{evidence_id}/status` | pipeline internals |
-| `GET /api/v1/engagements/{engagement_id}/evidence`, `GET /api/v1/evidence/{evidence_id}` | placeholders returning a fixed demo payload |
 | `POST /api/v1/evidence/{evidence_id}/approved-evidence/project`, `GET /api/v1/evidence/{evidence_id}/approved-evidence/latest`, `GET /api/v1/approved-evidence/{approved_evidence_id}`, `GET /api/v1/engagements/{engagement_id}/approved-evidence` | the older approved-evidence projection; the recalculation reads decisions directly |
 | `POST /api/v1/methodology/s2/run` | the older S2 methodology engine |
-| `POST /api/v1/assistant/chat` | placeholder |
 
 They are described briefly in [supporting-documents.md](supporting-documents.md) and [assistant.md](assistant.md).

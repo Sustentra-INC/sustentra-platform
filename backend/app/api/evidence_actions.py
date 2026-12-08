@@ -65,7 +65,7 @@ BLOCK_NAMES = {
 }
 # A document in one of these states is already being read: moving it asks for no new read.
 NO_REREAD_STATES = frozenset({"queued", "in_progress"})
-STALE_MOVE = "This document was already moved from there. Reload Evidence to see where it is now."
+STALE_MOVE = "This document was already moved from there. Reload Supporting documents to see where it is now."
 
 
 # --- request bodies ---------------------------------------------------------------------
@@ -180,8 +180,11 @@ async def _audit(db: AsyncSession, request: Request, user: CurrentUser, event: s
 
 
 async def _load(db: AsyncSession, engagement: dict[str, Any], user: CurrentUser) -> tuple[Loaded, dict[str, dict[str, Any]]]:
-    decisions = await tree_api.document_decisions(db, engagement)
-    return tree_api._service().load(engagement, lambda record: can_see(record, user), decisions), decisions
+    stored = await tree_api.stored_document_decisions(db, engagement)
+    effective = await tree_api.document_decisions(db, engagement)  # parts of a set-aside file are shown set aside
+    # The decisions handed back are the saved ones: every route that writes saves from them, so a part never gets its
+    # file's withdraw written onto it, and comes back when the file does.
+    return tree_api._service().load(engagement, lambda record: can_see(record, user), effective), stored
 
 
 def _next_chain(chain: list[Any], move: dict[str, str], doc: DocState, known: set[str]) -> list[Any]:
@@ -419,7 +422,7 @@ def _fuel(loaded: Loaded, category: str, level2: str) -> list[cl.CalculationLine
 
     group = [ln for ln in loaded.lines if ln.category == category and ln.level2 == level2]
     if category not in cl.CATEGORY_SCOPE or not group:
-        raise HTTPException(status_code=404, detail="This fuel was already deleted. Reload Evidence to see the current fuels.")
+        raise HTTPException(status_code=404, detail="This fuel was already deleted. Reload Supporting documents to see the current fuels.")
     return group
 
 
@@ -484,8 +487,8 @@ async def delete_fuel(
 
     engagement = await _locked(db, engagement_id)
     # Server scope: the fuel's documents move whoever may see them, so none is left filed on a deleted line.
-    decisions = await tree_api.document_decisions(db, engagement)
-    loaded = tree_api._service().load(engagement, lambda record: True, decisions)
+    decisions = await tree_api.stored_document_decisions(db, engagement)  # saved, for the writes below
+    loaded = tree_api._service().load(engagement, lambda record: True, await tree_api.document_decisions(db, engagement))
     group = _fuel(loaded, category, level2)
     system_keys = {line.key for line in loaded.system}
     if any(ln.key in system_keys or not ln.created_by_user for ln in group):
@@ -526,12 +529,12 @@ async def move_document(
     (``reread``: "reread" or "move_only"): 409 without it. "move_only" moves just this placement."""
 
     if not workpaper_item_service.ITEM_KEY.match(document_id):
-        raise HTTPException(status_code=404, detail="That document isn't on the Evidence page for this engagement.")
+        raise HTTPException(status_code=404, detail="That document isn't in Supporting documents for this engagement.")
     engagement = await _locked(db, engagement_id)
     loaded, decisions = await _load(db, engagement, user)
     doc = next((d for d in loaded.docs if d.document_id == document_id), None)
     if doc is None:
-        raise HTTPException(status_code=404, detail="That document isn't on the Evidence page for this engagement.")
+        raise HTTPException(status_code=404, detail="That document isn't in Supporting documents for this engagement.")
     source, target = body.from_, body.to
     if source not in {s.target for s in doc.slots}:
         # BE-15h: a caller that still names "supporting:unassigned" for a document the system now files in its
@@ -542,7 +545,7 @@ async def move_document(
         source = by_category[0]
     known = {line.key for line in loaded.lines}
     if target not in known and target not in cl.FIXED_TARGETS:
-        raise HTTPException(status_code=422, detail="That line no longer exists. Reload Evidence and pick another place.")
+        raise HTTPException(status_code=422, detail="That line no longer exists. Reload Supporting documents and pick another place.")
     if source == target:
         raise HTTPException(status_code=422, detail="The document is already there.")
     if target not in cl.GENERAL_TARGETS:  # BE-14: a locked category's lines take no document (its General can: no numbers)
@@ -567,6 +570,12 @@ async def move_document(
     if "folderId" in existing and not cl.in_summary_block(
             cl.apply_placements(doc.default_slots, chain, known)):
         existing = {k: v for k, v in existing.items() if k != "folderId"}  # it leaves Block 1, so it leaves its folder
+    # B-11: who put the document on this line and when, kept with the decision (a single-fuel line gives the fuel type
+    # of a record only because a person placed it there); a later move onto another line keeps the earlier notes
+    earlier = existing.get("placedOn")
+    placed = {**(earlier if isinstance(earlier, dict) else {}),
+              target: {"by": user.full_name or user.email, "at": _now()}}
+    existing = {**existing, "placedOn": dict(list(placed.items())[-cl.MAX_PLACEMENT_MOVES:])}
     payload = await _save_chain(db, engagement, user, document_id, existing, chain)
     await _audit(db, request, user, DOCUMENT_MOVED, engagement,
                  {"document_id": document_id, "from": source, "to": target,
@@ -594,9 +603,9 @@ async def set_reread_state(
     409 when no re-read is waiting on the document (``done`` is always fine)."""
 
     if not workpaper_item_service.ITEM_KEY.match(document_id):
-        raise HTTPException(status_code=404, detail="That document isn't on the Evidence page for this engagement.")
+        raise HTTPException(status_code=404, detail="That document isn't in Supporting documents for this engagement.")
     engagement = await _locked(db, engagement_id)
-    decisions = await tree_api.document_decisions(db, engagement)
+    decisions = await tree_api.stored_document_decisions(db, engagement)
     existing = decisions.get(document_id) or {}
     pending = existing.get("rereadPending")
     if not isinstance(pending, dict):
@@ -644,7 +653,7 @@ def _folder_name_or_422(raw: str, folders: list[dict[str, Any]], except_id: str 
 def _folder_or_404(folders: list[dict[str, Any]], folder_id: str) -> dict[str, Any]:
     found = next((f for f in folders if f["id"] == folder_id), None)
     if found is None:
-        raise HTTPException(status_code=404, detail="This folder was already deleted. Reload Evidence to see the "
+        raise HTTPException(status_code=404, detail="This folder was already deleted. Reload Supporting documents to see the "
                                                     "current folders.")
     return found
 
@@ -748,12 +757,12 @@ async def set_document_folder(
     is not on the page. Answers with the saved payload."""
 
     if not workpaper_item_service.ITEM_KEY.match(document_id):
-        raise HTTPException(status_code=404, detail="That document isn't on the Evidence page for this engagement.")
+        raise HTTPException(status_code=404, detail="That document isn't in Supporting documents for this engagement.")
     engagement = await _locked(db, engagement_id)
     loaded, decisions = await _load(db, engagement, user)
     doc = next((d for d in loaded.docs if d.document_id == document_id), None)
     if doc is None:
-        raise HTTPException(status_code=404, detail="That document isn't on the Evidence page for this engagement.")
+        raise HTTPException(status_code=404, detail="That document isn't in Supporting documents for this engagement.")
     if not cl.in_summary_block(doc.slots):
         raise HTTPException(status_code=422, detail="Only documents in Summary documents and workbook can go in a folder.")
     folders = _stored_folders(engagement)
@@ -796,17 +805,17 @@ async def set_document_facility(
     actor is the session's. 422 when the facility is not in Setup; 404 for a document that is not on the page."""
 
     if not workpaper_item_service.ITEM_KEY.match(document_id):
-        raise HTTPException(status_code=404, detail="That document isn't on the Evidence page for this engagement.")
+        raise HTTPException(status_code=404, detail="That document isn't in Supporting documents for this engagement.")
     engagement = await _locked(db, engagement_id)
     loaded, decisions = await _load(db, engagement, user)
     doc = next((d for d in loaded.docs if d.document_id == document_id), None)
     if doc is None:
-        raise HTTPException(status_code=404, detail="That document isn't on the Evidence page for this engagement.")
+        raise HTTPException(status_code=404, detail="That document isn't in Supporting documents for this engagement.")
     if doc.canonical_type_id not in FACILITY_TYPES:
         raise HTTPException(status_code=422, detail="That kind of document is not placed on a facility.")
     facility = next((f for f in loaded.facilities if str(f.get("facilityId")) == body.facility_id), None)
     if facility is None:
-        raise HTTPException(status_code=422, detail="That facility is not in Setup. Reload Evidence and pick another.")
+        raise HTTPException(status_code=422, detail="That facility is not in Setup. Reload Supporting documents and pick another.")
     existing = decisions.get(document_id) or {}
     # Claude's suggestion as the page shows it (the same rule as the Evidence tree row), judged before this decision
     shown = EvidenceTreeService._suggestion(
@@ -817,10 +826,10 @@ async def set_document_facility(
     if "expected_facility_id" in body.model_fields_set and (existing.get("facilityId") or None) != (
             body.expected_facility_id or None):
         raise HTTPException(status_code=409, detail="Another reviewer already chose a facility for this document. "
-                                                     "Reload Evidence to see it.")
+                                                     "Reload Supporting documents to see it.")
     if existing.get("placements"):
         raise HTTPException(status_code=409, detail="This document was moved by hand. Move it back to where it was filed first, "
-                                                     "or place it from the Evidence tree.")
+                                                     "or place it from Supporting documents.")
     payload = {**existing, "documentId": document_id, "facilityId": body.facility_id}
     if workpaper_item_service.payload_size(payload) > workpaper_item_service.MAX_PAYLOAD_BYTES:
         raise HTTPException(status_code=409, detail="This document has too many saved changes to save another.")

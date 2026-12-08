@@ -43,8 +43,10 @@ import socket
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from backend.app.core.config import get_settings
 from backend.app.repositories.processing_run_repository import ProcessingRun
-from backend.app.services import ai_read_progress, auto_read
+from backend.app.services import ai_read_progress, auto_read, document_audit
+from backend.app.services import document_split as split
 from backend.app.services.document_parts import READING
 
 logger = logging.getLogger("sustentra.processing")
@@ -218,7 +220,10 @@ class DocumentProcessingService:
         params = RunParams.of(run)
         try:
             chunked: dict[str, Any] = {}
-            if self._chunking is not None:
+            halt = self._split_halt(run, document, path, params)
+            if halt is not None:  # one file, several documents: the parts are read on their own, this one counts nothing
+                chunked = {"halt_override": halt}
+            elif self._chunking is not None:
                 step = self._chunking.step(run, self._worker_id, document, path)
                 if step.kind == "waiting":
                     return Outcome("waiting")
@@ -250,6 +255,124 @@ class DocumentProcessingService:
                 "document_id": run.document_id, "run_id": run.run_id, "error_type": type(exc).__name__})
             return Outcome("retry", error_code="worker_error", error=WORKER_ERROR_MESSAGE, detail=str(exc))
         return _from_pipeline_result(result)
+
+    # --- one file, several documents (DB-10) --------------------------------------------------
+
+    @staticmethod
+    def _split_enabled() -> bool:
+        return bool(get_settings().s1_split_mixed_pdfs)
+
+    def _chunked(self, path: Any, document: dict[str, Any]) -> bool:
+        """Whether the reader reads this PDF in page chunks (a long file): those are not split."""
+
+        chunking = self._chunking
+        if chunking is None or not getattr(chunking.settings, "enabled", False):
+            return False
+        from backend.app.services.document_chunk_service import pdf_page_count
+
+        count = pdf_page_count(path)
+        return count is not None and count > chunking.settings.threshold_pages
+
+    def _split_halt(self, run: ProcessingRun, document: dict[str, Any], path: Any,
+                    params: RunParams) -> dict[str, str] | None:
+        """The halt for a file that holds several document types, after making the children it needs; ``None`` to
+        read the file as one document. A file that already has children is never read as one document again (the
+        children count, never the parent and the children both), whatever the switch says now."""
+
+        if document.get("parent_document_id"):
+            return None  # a part is never split again
+        enabled = self._split_enabled()
+        if not enabled and not document.get("split_parts"):
+            return None  # switch off, and never split: no lookup at all
+        lister = getattr(self._uploads, "list_children", None)  # a seam without parts has none
+        existing = [c for c in (lister(str(document["document_id"])) if lister is not None else [])
+                    if isinstance(c.get("parent_pages"), dict)]
+        planner = getattr(self._pipeline, "plan_split", None)
+        plan = None
+        if planner is not None and enabled and not params.canonical_type_id_override \
+                and not self._chunked(path, document):
+            plan = planner(local_file_path=str(path), document_id=str(document["document_id"]),
+                           engagement_id=str(document["engagement_id"]), org_id=run.org_id,
+                           mime_type=document.get("mime_type"), file_name=document.get("file_name"))
+        if plan is None and not existing:
+            return None
+        have = {(int(c["parent_pages"]["from"]), int(c["parent_pages"]["to"])) for c in existing}
+        if plan is not None and have <= {(s.first, s.last) for s in plan.children}:
+            self._make_children(run, document, path, plan, existing)
+            self._mark_split(document, len(plan.children))
+            if plan.left_out:  # C-1: pages past the part limit are not read at all: each part says it is partly read
+                self._mark_parts_partly_read(document, ", ".join(split.pages_text(s.first, s.last) for s in plan.left_out))
+            return {"code": split.HALT_SPLIT, "message": split.message(plan, self._pipeline.type_name)}
+        # children exist from an earlier read and this one would cut the file differently (or is not asked to split):
+        # make nothing new, keep the parent out of the totals
+        self._ensure_reads(run, existing)
+        return {"code": split.HALT_SPLIT, "message": split.children_message(existing)}
+
+    def _mark_split(self, document: dict[str, Any], parts: int) -> None:
+        """Say on the file's own record that it was split (``split_parts``), so a read with the switch off knows to look
+        for its parts and keeps the file out of the totals."""
+
+        marker = getattr(self._uploads, "mark_split", None)
+        if marker is not None:
+            marker(str(document["document_id"]), parts)
+
+    def _mark_parts_partly_read(self, document: dict[str, Any], pages: str) -> None:
+        """Say on each part of the file which pages of the file were not added as documents (``split_pages_not_added``)."""
+
+        lister = getattr(self._uploads, "list_children", None)
+        marker = getattr(self._uploads, "mark_pages_not_added", None)
+        if lister is None or marker is None:
+            return
+        for child in lister(str(document["document_id"])):
+            marker(str(child["document_id"]), pages)
+
+    def _ensure_reads(self, run: ProcessingRun, children: list[dict[str, Any]]) -> None:
+        """A part that was made but whose read was never asked for (the request failed) is asked for now. A part that
+        has a run (any state) is left alone."""
+
+        if not children:
+            return
+        with_run = {r.document_id for r in self._runs.latest_per_document(run.engagement_id)}
+        for child in children:
+            if str(child["document_id"]) not in with_run:
+                self._ask_read(child, run)
+
+    def _make_children(self, run: ProcessingRun, document: dict[str, Any], path: Any, plan: split.SplitPlan,
+                       existing: list[dict[str, Any]]) -> None:
+        """Make a document of its own for each part not made yet (found by its pages), and ask for its read. A part made
+        earlier whose read was never asked for is asked for too. A failure raises: the read is tried again."""
+
+        parent_id = str(document["document_id"])
+        have = {(int(c["parent_pages"]["from"]), int(c["parent_pages"]["to"])) for c in existing}
+        self._ensure_reads(run, existing)
+        for segment in plan.children:
+            if (segment.first, segment.last) in have:
+                continue
+            child = self._uploads.upload_document(
+                engagement_id=str(document["engagement_id"]),
+                file_name=split.child_file_name(str(document.get("file_name") or ""), segment.first, segment.last),
+                content=split.pdf_part_bytes(path, segment.first, segment.last), mime_type="application/pdf",
+                document_role=str(document.get("document_role") or "source_evidence"),
+                uploaded_by=str(document.get("uploaded_by") or run.requested_by),
+                org_id=run.org_id, batch_id=document.get("batch_id"),
+                uploaded_by_client=bool(document.get("uploaded_by_client")),
+                parent_document_id=parent_id, parent_pages=segment.pages,
+                pages_not_added=", ".join(split.pages_text(s.first, s.last) for s in plan.left_out) or None)
+            document_audit.record_automatic(document_audit.DOCUMENT_UPLOADED, run.org_id, child, via="split",
+                                            parent_document_id=parent_id, parent_pages=segment.pages)
+            self._ask_read(child, run)
+
+    def _ask_read(self, child: dict[str, Any], parent_run: ProcessingRun) -> None:
+        """A queued read for the part, as an upload asks for one: queued, for the reader; inline, read now."""
+
+        child_run, created = self.request(document=child, org_id=parent_run.org_id,
+                                          requested_by=parent_run.requested_by, params=RunParams())
+        if not created:
+            return
+        if get_settings().s1_processing == "queued":
+            self.mark_queued(child_run)
+        else:
+            self.run_inline(child_run)
 
     def _stored_file(self, document: dict[str, Any], org_id: str) -> Any:
         return stored_file(self._storage, document, org_id)

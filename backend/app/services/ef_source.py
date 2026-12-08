@@ -210,8 +210,9 @@ def has_decision(records: Mapping[str, Mapping[str, Any]] | None) -> bool:
 
 
 def hhv_available(records: Mapping[str, Mapping[str, Any]] | None, unit: str) -> float | None:
-    """The heat content (MMBtu per ``unit``) decided for the line, or None. THE one lookup of a line's HHV for factor
-    matching: where a bill's own heat content or an Eq. 2 default (BE-11i) is added, it is added here."""
+    """The heat content (MMBtu per ``unit``) a reviewer decided for the line, or None. A line's heat content for factor
+    matching is ``calc_trace.stationary.matching_hhv``, which takes this first and then the line's accepted bill heat
+    content (C6)."""
 
     record = (records or {}).get("input|hhv|recomputed")
     decision = record.get("decision") if isinstance(record, Mapping) else None
@@ -267,6 +268,21 @@ def hhv_problem(fuel: str, unit: str, value: float) -> str | None:
     return None
 
 
+HHV_HINT = "enter the fuel's heat content (HHV) on this line to use Eq. 2, or choose another factor source for this line."
+
+
+def mixed_line_why(why: str, source_id: str, fuel: str, printed: str) -> str:
+    """G2: on a line that mixes units the heat content cannot be entered (the line offers no HHV input), so the open item
+    for a per-MMBtu-only source says to move the bills in that unit to their own line first."""
+
+    if HHV_HINT not in why:
+        return why
+    units = printed or "that unit"
+    return why.replace(HHV_HINT, (f"move the {units} bills of {fuel} to their own calculation line and enter the fuel's "
+                                  "heat content (HHV) there to use Eq. 2, or choose another factor source for this "
+                                  "line."))
+
+
 @dataclass(frozen=True)
 class Availability:
     available: bool
@@ -310,8 +326,7 @@ def availability(source_id: str, fuel: str, unit: str, category: str = STATIONAR
         if not per_unit:
             return Availability(False, "unit", (
                 f"{name} has no per-{_unit_name(unit)} factor for {fuel}: it publishes per-MMBtu factors only. "
-                "Enter the quantity as energy (MMBtu), enter the fuel's heat content (HHV) on this line to use Eq. 2, or "
-                "choose another factor source for this line."))
+                f"Enter the quantity as energy (MMBtu), {HHV_HINT}"))
         epa_unit = {"short ton": "short_ton", "scf": "scf", "gallon": "gal"}.get(str(per_unit.get("unit")))
         if epa_unit is None or fuel_units.dimension_of(epa_unit) != dimension:
             return Availability(False, "unit", (

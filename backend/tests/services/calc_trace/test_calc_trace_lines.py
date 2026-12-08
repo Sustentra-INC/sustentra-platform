@@ -11,7 +11,7 @@ import jsonschema
 import pytest
 
 from backend.app.services.calc_trace import ops
-from backend.tests.services.calc_trace.panel_shape_snapshot import be11k_usual, without_new
+from backend.tests.services.calc_trace.panel_shape_snapshot import be11k_usual, without_g2_step1, without_new
 from backend.tests.services.calc_trace.recalc_scenarios import GROUP_ROAD, REGIONS, run, scenarios
 from backend.tests.services.test_calculation_lines import ELEC_KC, GAS_KC
 from backend.tests.services.test_calculation_lines import _elec as _elec_record
@@ -47,6 +47,11 @@ def _settled(value: Any) -> Any:
         # "id", "record_refs": every data quality finding names itself and its records (BE-15c, added since)
         # BE-11b, added since: where each line's share comes from, whether it is outside the boundary, and which
         # basis the totals add up (``share_basis``, ``consolidation_approach``)
+        # "partly_read_documents": [] on every engagement with no document read in part (C-1, added since)
+        # "ef_sources_used": the sources the counted categories were calculated on (R-3, added since)
+        # "includes_counted_as_zero" / "totals_counted_as_zero" and the scope totals' "counted_as_zero": which totals
+        # include categories counted as 0 (R-6, added since; no number moves)
+        scope_total = "total_co2e" in value and "includes_counted_as_zero" in value
         finding = "check" in value and "trigger" in value
         return {k: _settled(v) for k, v in value.items()
                 if not (k == "locked" and v is False) and not be11k_usual(k, v) and not (k == "period_blocked" and v is None)
@@ -57,14 +62,17 @@ def _settled(value: Any) -> Any:
                 and not (k == "consolidated_share_source" and isinstance(v, dict))
                 and not (k == "excluded_from_boundary" and v is False)
                 and not (k == "share_unmapped" and v is False)
-                and k not in ("share_basis", "consolidation_approach")}
+                and not (k == "partly_read_documents" and v == [])
+                and not (k == "ef_sources_used" and isinstance(v, dict) and "scopes" in v)
+                and k not in ("share_basis", "consolidation_approach", "includes_counted_as_zero", "totals_counted_as_zero")
+                and not (k == "counted_as_zero" and scope_total)}
     if isinstance(value, list):
         return [_settled(v) for v in value if v not in ("ef_source_unconfirmed", "ef_source_ambiguous")]
     return value
 
 
 def _digest(response: dict) -> str:
-    settled = _settled(response)
+    settled = _settled(without_g2_step1(response))
     return hashlib.sha256(json.dumps(settled, sort_keys=True, separators=(",", ":"), default=str).encode()).hexdigest()
 
 

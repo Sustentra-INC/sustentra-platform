@@ -260,7 +260,11 @@ def test_a_move_is_saved_audited_and_answers_the_payload(store: FakeStore) -> No
     create_line(engagement_id)
     moved = move(engagement_id, "D0", GAS_KENT, PROPANE_KEY)
     assert moved.status_code == 200, moved.text
-    assert moved.json()["payload"] == {"documentId": "D0", "placements": [{"from": GAS_KENT, "to": PROPANE_KEY}]}
+    payload = moved.json()["payload"]
+    # B-11: who put the document on the line and when is kept with the decision
+    placed = payload.pop("placedOn")
+    assert list(placed) == [PROPANE_KEY] and placed[PROPANE_KEY]["by"] and placed[PROPANE_KEY]["at"]
+    assert payload == {"documentId": "D0", "placements": [{"from": GAS_KENT, "to": PROPANE_KEY}]}
     assert tree_lines(engagement_id)[PROPANE_KEY] == ["D0"]
     event = events(engagement_id)[-1]
     assert event["event_type"] == "evidence_document_moved" and event["actor_user_id"] == A_MEMBER
@@ -460,8 +464,10 @@ def test_a_document_save_from_a_stale_tab_cannot_undo_a_move_or_a_deletes_moves(
                  {"payload": {"documentId": "NEW", "placements": [{"from": "a", "to": "b"}], "note": "n"}})
     assert first.status_code == 200 and first.json()["payload"] == {"documentId": "NEW", "note": "n"}
     # the other kinds are untouched
-    assert call("PUT", path(engagement_id, "workpaper-items/finding/F-1"), "a_member",
-                {"payload": {"placements": [1]}}).json()["payload"] == {"placements": [1]}
+    saved = call("PUT", path(engagement_id, "workpaper-items/finding/F-1"), "a_member",
+                 {"payload": {"placements": [1]}}).json()["payload"]
+    assert saved["placements"] == [1]  # kept as sent; only the server's actor and time fields (R-1) are added
+    assert {k for k in saved if k != "placements"} == {"registeredBy", "registeredAt", "recordedBy", "recordedAt"}
 
 
 def test_a_first_document_save_racing_a_first_move_does_not_fail_or_deadlock(store: FakeStore) -> None:
@@ -693,7 +699,7 @@ def test_a_document_that_was_moved_by_hand_is_not_silently_re_placed(store: Fake
     refused = place(engagement_id, "F2")
     assert refused.status_code == 409
     assert refused.json()["detail"] == ("This document was moved by hand. Move it back to where it was filed first, "
-                                        "or place it from the Evidence tree.")
+                                        "or place it from Supporting documents.")
     assert tree_lines(engagement_id)[PROPANE_KEY] == ["D0"] and facility_events(engagement_id) == []
     assert move(engagement_id, "D0", PROPANE_KEY, "stationary:general").status_code == 200  # back: the chain is empty again
     assert place(engagement_id, "F2").status_code == 200

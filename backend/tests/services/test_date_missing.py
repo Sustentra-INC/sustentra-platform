@@ -190,9 +190,14 @@ def test_one_definition_of_date_missing_across_step1_evidence_and_accept_all(cas
     # the Evidence tree: the row and the value flags
     assert _flags(_schedule(store)) == {"D": (missing, missing)}
     # the Step 1 row of the calculation line
-    (line,) = _service(store).recalculate(_engagement(), _own)["calculation_lines"]
-    (row,) = line["step1"]["rows"]
-    assert row["date_missing"] is missing
+    response = _service(store).recalculate(_engagement(), _own)
+    if case == "rule_read":  # E6: a period the rules read and nobody accepted holds the record back: no row
+        assert response["calculation_lines"] == [] and [i["fields"] for i in response["awaiting_review"]] == [
+            ["service_period_start", "service_period_end"]]
+    else:
+        (line,) = response["calculation_lines"]
+        (row,) = line["step1"]["rows"]
+        assert row["date_missing"] is missing
     # accept-all holds the quantity of an undated record, and only that
     assert _accept_all_held(case) == ({"activity_quantity"} if missing else set())
     # and the data-quality check N-003 says the same
@@ -263,8 +268,12 @@ APP = Path(__file__).resolve().parents[2] / "app"
 DECISION_WRITERS = {
     "api/reviews.py",        # PUT /evidence/{id}/fields/{field}/review: one click, by a signed-in writer
     "api/review_bulk.py",    # POST .../accept-all: a user starts it; holds AI readings, warnings and undated records
+    "api/added_values.py",   # B-1 POST/DELETE .../added-values: a signed-in writer highlights a value on the page
 }
-WRITE_CALLS = {"submit_decision", "accept_document", "prepare_accepts", "_decision_record"}
+# Modules allowed to build an "edited"/"accepted" record by hand: the service itself, and the B-1 highlighter route,
+# whose "edited" record is a signed-in writer's own highlight, saved through ReviewDecisionService.submit_decisions.
+HAND_BUILT_OK = {"services/review_decision_service.py", "api/added_values.py"}
+WRITE_CALLS = {"submit_decision", "submit_decisions", "submit_locked", "accept_document", "prepare_accepts", "_decision_record"}
 
 
 def _calls(path: Path) -> set[str]:
@@ -301,7 +310,7 @@ def test_only_the_two_user_routes_write_review_decisions() -> None:
         found = _calls(path)
         if found:
             callers[rel] = found
-        assert not _writes_accepted_literal(path) or rel == "services/review_decision_service.py", \
+        assert not _writes_accepted_literal(path) or rel in HAND_BUILT_OK, \
             f"{rel} builds an accepted decision by hand"
     assert set(callers) == DECISION_WRITERS, callers
 
