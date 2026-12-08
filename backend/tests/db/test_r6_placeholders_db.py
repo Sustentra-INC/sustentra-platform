@@ -26,13 +26,22 @@ pytestmark = pytest.mark.skipif(not APP_URL, reason="TEST_APP_DATABASE_URL not s
 
 
 # --- M8 ---------------------------------------------------------------------------------------
-@pytest.mark.parametrize("value", ["Scope 1, 2, and 3", "Scope 3", "scope 1-3"])
-def test_create_refuses_a_data_scope_with_scope_3(value: str) -> None:
+@pytest.mark.parametrize("value", ["Scope 1, 2, and 3", "Scope 3", "scope 1-3", "Scope three", "Scopes I, II and III",
+                                   "Scope 1 & 2 (3 sites)", "Scope 1, 2, and \uff13", "Scope 1 & 2 & THREE"])
+def test_create_refuses_a_data_scope_that_names_scope_3(value: str) -> None:
     response = call("POST", BASE, "a_member", {"name": "X", "client_name": "Acme", "settings": {"dataScope": value}})
     assert response.status_code == 422
     detail = response.json()["detail"]
     assert detail["code"] == "scope3_not_available"
     assert "Scope 3 is not available yet" in detail["message"]
+
+
+@pytest.mark.parametrize("value", [["Scope 1 & 2"], {"scope": "Scope 1 & 2"}, "", "scope 1 & 2", "Scope 1 & 2 ",
+                                   "Scope 1 only", "Everything", 12, None, True])
+def test_create_refuses_any_other_data_scope(value: Any) -> None:
+    response = call("POST", BASE, "a_member", {"name": "X", "client_name": "Acme", "settings": {"dataScope": value}})
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "data_scope_invalid"
 
 
 def test_update_refuses_a_new_scope_3_data_scope_and_keeps_the_stored_one() -> None:
@@ -57,6 +66,10 @@ def test_an_engagement_that_already_stored_scope_3_keeps_saving() -> None:
     assert same.json()["settings"]["dataScope"] == "Scope 1, 2, and 3"
     other = call("PATCH", f"{BASE}/{created['id']}", body={"settings": {"dataScope": "Scope 3 only"}})
     assert other.status_code == 422  # a different value naming Scope 3 is still refused
+    back = call("PATCH", f"{BASE}/{created['id']}", body={"settings": {"dataScope": "Scope 1 & 2"}})
+    assert back.status_code == 200 and back.json()["settings"]["dataScope"] == "Scope 1 & 2"  # and the allowed one is fine
+    nothing = call("PATCH", f"{BASE}/{created['id']}", body={"settings": {"assuranceLevel": "Limited"}})
+    assert nothing.status_code == 200  # no dataScope sent: nothing to check
 
 
 # --- /auth/me org_name -----------------------------------------------------------------------

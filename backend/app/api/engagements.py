@@ -13,6 +13,7 @@ No ``from __future__ import annotations``: FastAPI resolves these at runtime.
 
 import json
 import re
+import unicodedata
 import uuid
 from datetime import date, datetime
 from typing import Any, Literal
@@ -222,20 +223,32 @@ async def setup_entry_error_handler(request: Request, exc: Exception) -> JSONRes
 
 SCOPE3_NOT_AVAILABLE_MESSAGE = ("Scope 3 is not available yet. Sustentra calculates Scope 1 and Scope 2 only, "
                                 "so the data scope cannot include Scope 3.")
-_SCOPE3_RE = re.compile(r"(?<!\d)3(?!\d)")
+ALLOWED_DATA_SCOPE = "Scope 1 & 2"
+DATA_SCOPE_INVALID_MESSAGE = 'The data scope must be "Scope 1 & 2".'
+# Anything that names a third scope, in any spelling: a 3 in any script (NFKC folds full-width digits), "three", "III".
+_SCOPE3_RE = re.compile(r"\b(three|iii)\b|\d", re.IGNORECASE)
+
+
+def _names_scope3(value: str) -> bool:
+    folded = unicodedata.normalize("NFKC", value)
+    return any(m.group(0) == "3" or m.group(0).lower() in ("three", "iii") for m in _SCOPE3_RE.finditer(folded))
 
 
 def _check_data_scope(settings: dict[str, Any], stored: dict[str, Any] | None) -> None:
-    """R-6 (M8): a data scope naming Scope 3 is refused until Scope 3 exists. A value an engagement already stored
-    is let through unchanged (the screen sends the whole settings back on every autosave): stored data is not touched."""
+    """R-6 (M8): ``dataScope`` is exactly "Scope 1 & 2" (Scope 3 does not exist yet), or the value the engagement
+    already stored, unchanged (the screen sends the whole settings back on every autosave: stored data is not touched).
+    Anything else is 422: ``scope3_not_available`` when it names a third scope, else ``data_scope_invalid``."""
 
-    value = settings.get("dataScope")
-    if not isinstance(value, str) or not _SCOPE3_RE.search(value):
+    if "dataScope" not in settings:
         return
-    if isinstance(stored, dict) and stored.get("dataScope") == value:
-        return
-    raise HTTPException(status_code=422, detail={"code": "scope3_not_available",
-                                                 "message": SCOPE3_NOT_AVAILABLE_MESSAGE})
+    value = settings["dataScope"]
+    if isinstance(value, str):
+        if value == ALLOWED_DATA_SCOPE or (isinstance(stored, dict) and stored.get("dataScope") == value):
+            return
+        if _names_scope3(value):
+            raise HTTPException(status_code=422, detail={"code": "scope3_not_available",
+                                                         "message": SCOPE3_NOT_AVAILABLE_MESSAGE})
+    raise HTTPException(status_code=422, detail={"code": "data_scope_invalid", "message": DATA_SCOPE_INVALID_MESSAGE})
 
 
 async def _prepare_settings(db: AsyncSession, settings: dict[str, Any], org_id: Any,
