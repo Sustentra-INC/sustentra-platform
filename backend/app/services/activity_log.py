@@ -199,6 +199,13 @@ class Filters:
                 "target_id": self.target_id}
 
 
+
+def _numbered_request(meta: Mapping[str, Any]) -> str:
+    """'request 12', or 'a request' when the number is not recorded (never 'request None')."""
+
+    number = meta.get("request_number")
+    return f"request {number}" if number not in (None, "") else "a request"
+
 def _moment(raw: str, *, end: bool) -> datetime:
     """``2025-08-01`` (the whole UTC day) or a full ISO timestamp; ``to`` is inclusive of the day it names."""
 
@@ -693,9 +700,9 @@ def _summary(event: str, a: str, meta: Mapping[str, Any], ctx: Context, *, autom
         case "request_sent":
             return f"{a} sent {_count(meta.get('count'), 'request')}"
         case "request_message_sent":
-            return f"{a} emailed request {meta.get('request_number')} to a client contact"
+            return f"{a} emailed {_numbered_request(meta)} to a client contact"
         case "request_message_failed":
-            return f"The email of request {meta.get('request_number')} to a client contact could not be delivered"
+            return f"{a} sent {_numbered_request(meta)}, but the email to a client contact could not be delivered"
         case "request_resolved":
             return f"{a} closed {ask()}"
         case "request_reopened":
