@@ -27,11 +27,11 @@ Conventions:
   "history": [ { "at": "…", "by": { "name": "Jane Doe", "login": "jane@acme.com" }, "action": "accept", "to": "Operational Control" } ],
   "value_history": [],
   "user_added": false,
-  "explanation": { "field_id": "consolidation_approach", "label": "Consolidation approach", "reason": "…", "reason_note": null, "read_at": "…", "model": "…", "items": [ { "label": null, "reason": "…", "quote": "…", "document_id": "document::…", "file_name": "ghg_report_2024.pdf", "page": 12, "location": "p. 12", "checks": [], "implied": [] } ] }
+  "explanation": { "field_id": "consolidation_approach", "label": "Consolidation approach", "reason": "…", "reason_note": null, "read_at": "…", "items": [ { "label": null, "reason": "…", "quote": "…", "document_id": "document::…", "file_name": "ghg_report_2024.pdf", "page": 12, "location": "p. 12", "checks": [], "implied": [] } ] }
 }
 ```
 
-  `suggestion` is `null` or the object above (a `model` key is also stored, and `explanation.model` repeats it: never show a model id; the UI says "Sustentra's AI"). `decision` is `null` (pending) or `{status: "pending" | "accepted" | "edited" | "rejected", value, reason?, by: {name, login}, at}`; a rejected decision has `value: null`. `history` is the newest 50 events (`action`: `accept`, `edit`, `reject`, `revert`, `add_row`, `remove_row`). `value_history` holds the decisions before the current one (oldest first, at most 10), for Revert. `user_added` is true for rows the reviewer added (only those can be deleted).
+  `suggestion` is `null` or the object above (no `model` key is returned, here or in `explanation`: the UI says "Sustentra's AI"). `decision` is `null` (pending) or `{status: "pending" | "accepted" | "edited" | "rejected", value, reason?, by: {name, login}, at}`; a rejected decision has `value: null`. `history` is the newest 50 events (`action`: `accept`, `edit`, `reject`, `revert`, `add_row`, `remove_row`). `value_history` holds the decisions before the current one (oldest first, at most 10), for Revert. `user_added` is true for rows the reviewer added (only those can be deleted).
 - **Allowed moves** (anything else is `409`):
 
 | From \ action | accept | edit | reject | revert |
@@ -57,7 +57,7 @@ Conventions:
 | `factor` | `{ "database": "EPA Hub", "edition": "2024" }`, and optionally `"source_id": "epa_ghg_hub_2025" \| "epa_ghg_hub_2024" \| "epa_40cfr98_subpart_c"` (or `null`, which leaves it out). The words are kept as written; `source_id` is the source the calculation reads for the row's scope (BE-11e). Blank, the words are mapped: "40 CFR Part 98 Subpart C" is Subpart C, "EPA GHG Emission Factors Hub" with edition 2025 or 2024 is that Hub; anything else (no edition, another year, another database) keeps the default, Hub 2025, and `ef_sources` says so. Any other `source_id` is `422` |
 | `gwp` | `{ "set": "AR5", "horizon": "100-year", "applies_to": "default" }`; `horizon` is `100-year`, `20-year`, `500-year` or `Not stated`; `applies_to` optional, at most 200 characters |
 
-  `GET` also returns `ef_sources`: `{ "s1": {source_id, origin: "methodology" \| "default", flag: null \| "no_decision" \| "unmapped" \| "several_sources", row, label, text, other_source_ids[], unmapped_text[]}, "s2": {…} }`, the source each scope calculates with. A scope whose rows name several sources is calculated on the first; the others are listed in `other_source_ids` for a line to pick.
+  `GET` also returns `ef_sources`: `{ "s1": {source_id, origin: "methodology" \| "default", flag: null \| "no_decision" \| "unmapped" \| "several_sources", row, label, text, other_source_ids[], unmapped_text[]}, "s2": {…} }`, the source each scope calculates with. **Scope 2 (electricity, steam, heat) is calculated on `s2`'s source (R-4)**: Hub 2024 uses its own eGRID rates; 40 CFR Part 98 Subpart C has no electricity or steam table, so Scope 2 is not calculated on it (open item `scope2_ef_source` on the recalculation; no other source is used in its place). A scope whose rows name several sources is calculated on the first; the others are listed in `other_source_ids` for a line to pick.
 
   `GET` also returns each catalog def's `parts` (`[{key, label, kind: "text" | "list" | "percent" | "enum", allowed?}]`) for entity, factor and gwp, so a blank row can be drawn.
 
@@ -78,14 +78,14 @@ Conventions:
   "catalog": [ { "field_id": "reporting_period", "group": "boundary", "group_label": "Organizational boundary", "label": "Reporting period", "kind": "date_range", "user_added": false, "required": true } ],
   "groups": [ { "group": "boundary", "label": "Organizational boundary" } ],
   "row_groups": [ "entities", "factor:scope1", "factor:scope2", "gwp" ],
-  "ai": { "enabled": true, "reason_code": null, "reason": null, "provider": "…", "model": "…", "month_spend_usd": 1.2, "scan_spend_usd": 0.3, "scan_pages": 40, "cap_usd": 25.0 }
+  "ai": { "enabled": true, "reason_code": null, "reason": null }
 }
 ```
 
   `fields[]` is one record per fixed field, then the rows the reviewer added or the read found (oldest first). Extra keys per field: `display_state` and `shown` (always `true` for rows), and sometimes `shown_note`.
   - `display_state`: `has_value` (a suggestion, or a decision that is not a bare pending one), `not_detected` (a read finished and found nothing), `not_checked` (no read has covered it).
   - `shown`: required fields are always shown; optional fields (`required: false`: `boundary:acquisitions`, `boundary:leased_space`, `scope2:instruments`, `calculation:estimation`, `calculation:source_records`) are shown only once they have a value or the reviewer revealed them (`reveal`).
-  - `auto_read`: `null`, or `{ "state": "waiting" | "reading" | "skipped" | "failed" | "done", "file_names": ["…"], "reason": "…" | null }`; `done` adds `not_read` and `result`; `failed` may add `status`. A marker older than 10 minutes is not shown. `ai` says whether suggestions can be asked for now: `enabled`; otherwise `reason_code` is `off`, `not_configured`, `cap_reached` or `no_documents` and `reason` is the sentence to show. `model` and `provider` are not for display.
+  - `auto_read`: `null`, or `{ "state": "waiting" | "reading" | "skipped" | "failed" | "done", "file_names": ["…"], "reason": "…" | null }`; `done` adds `not_read` and `result`; `failed` may add `status`. A marker older than 10 minutes is not shown. `ai` says whether suggestions can be asked for now: `enabled`; otherwise `reason_code` is `off`, `not_configured`, `cap_reached` or `no_documents` and `reason` is the sentence to show. The reason sentences never state an amount. `provider`, `model`, `month_spend_usd`, `scan_spend_usd`, `scan_pages` and `cap_usd` are sent to `provider_admin` (Sustentra staff) only, never to an org_admin or org_member. Show the spend line when they are present (staff keep it); it disappears on its own for customers when they are absent.
 - Errors: `404 Engagement not found.`
 - UI notes: the Methodology review screen. After any action, replace that one field's record with the action's response; reload `GET` after a prefill finishes.
 
@@ -103,10 +103,10 @@ Ask Sustentra's AI to propose values from the client's summary documents (report
 - Response `200`, at once (the read runs in the background): `{ "state": "started", "auto_read": { "state": "reading", "file_names": ["…"], "reason": null } }`. If a read is already running for this engagement: `{ "state": "joined", "auto_read": { … } }` (never a second read). If nothing changed since the last successful read, the answer is immediate with no AI call:
 
 ```json
-{ "reused": true, "read_at": "2026-11-29T09:58:00.000Z", "suggested": 0, "dropped": {}, "dropped_detail": [], "kept_reviewer_decision": 0, "documents_read": [ { "document_id": "…", "file_name": "…", "truncated": false } ], "cost_usd": 0.0, "model": null, "failed_sections": [] }
+{ "reused": true, "read_at": "2026-11-29T09:58:00.000Z", "suggested": 0, "dropped": {}, "dropped_detail": [], "kept_reviewer_decision": 0, "documents_read": [ { "document_id": "…", "file_name": "…", "truncated": false } ], "failed_sections": [] }
 ```
 
-  Then poll `GET .../auto-read` until `state` is `done` (it carries `result`: `{suggested, dropped: {reason: count}, kept_reviewer_decision, documents_read: [{document_id, file_name, truncated, not_read?, note?}], cost_usd, failed_sections, read_at, dropped_detail}` and `not_read`) or `failed` (with `reason`). Then reload `GET .../methodology-review`.
+  Then poll `GET .../auto-read` until `state` is `done` (it carries `result`: `{suggested, dropped: {reason: count}, kept_reviewer_decision, documents_read: [{document_id, file_name, truncated, not_read?, note?}], failed_sections, read_at, dropped_detail}` and `not_read`) or `failed` (with `reason`). Then reload `GET .../methodology-review`.
 - Errors (`detail` is a sentence for the user):
 
 | Status | When |
@@ -116,7 +116,7 @@ Ask Sustentra's AI to propose values from the client's summary documents (report
 | 503 | the read could not start: "Sustentra's AI could not start reading the documents. Try again." |
 | 403, 404, 409 | the usual role / engagement / archived answers |
 
-- Side effects: AI calls are recorded in the usage ledger; audit `methodology_prefill` (outcome, counts and cost only) or `methodology_prefill_reused`.
+- Side effects: AI calls are recorded in the usage ledger; audit `methodology_prefill` (outcome and counts only; the cost is in the usage ledger, staff only) or `methodology_prefill_reused`.
 - Idempotency: safe to click twice (the second joins or reuses). Do not poll `prefill` itself; poll `auto-read`.
 - UI notes: the "Read documents again" / "Find suggestions" button; disable when `ai.enabled` is false and show `ai.reason`.
 

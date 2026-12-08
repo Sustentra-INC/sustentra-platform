@@ -17,6 +17,8 @@ import { monthCoverage, recordsOn, shareInPeriod } from "./linesModel";
 import { demoDecided } from "./calcTrace/decisions";
 import { withChosenMethod } from "./calcTrace/fugitive";
 
+const DEMO_EF_SOURCE = { id: "epa_ghg_hub_2025", label: "EPA GHG Emission Factors Hub 2025", edition: "Hub 2025 (last modified January 15, 2025)" };
+
 const GROUPS: GasGroup[] = ["CO2", "CH4", "N2O", "HFCs", "PFCs", "SF6", "NF3"];
 const zero = (): Record<GasGroup, GasAmount> => Object.fromEntries(GROUPS.map((g) => [g, { mass_t: 0, co2e_t: 0 }])) as Record<GasGroup, GasAmount>;
 type Amounts = Record<GasGroup, GasAmount>;
@@ -363,6 +365,8 @@ export function buildRecalculation(engagementId: string): Recalculation {
   return {
     engagement_id: engagementId,
     gwp_set: gwpChoice.blocked ? null : c.inputs.gwp_set, gwp_label: gwpChoice.label, gwp_blocked: gwpChoice.blocked, gwp_row: gwpChoice.row,
+    // The demo calculates every scope on the one source it has (verification.md, ef_sources_used).
+    ef_sources_used: { scopes: { scope1: [DEMO_EF_SOURCE], scope2_location: [DEMO_EF_SOURCE], scope2_market: [DEMO_EF_SOURCE] }, categories: {} },
     gwp_refrigerant_set: gwpChoice.refrigerantSet, gwp_refrigerant_row: gwpChoice.refrigerantRow, gwp_info: gwpChoice.info,
     reporting_period: { start: c.model.period.start, end: c.model.period.end }, tolerance_pct: c.inputs.tolerance_pct,
     categories: {

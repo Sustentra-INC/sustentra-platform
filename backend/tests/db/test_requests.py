@@ -159,7 +159,7 @@ def test_refused_moves_change_nothing_and_say_why() -> None:
     not_sent = act(engagement["id"], "ASK-1", "resolve", {})
     assert not_sent.status_code == 409
     assert not_sent.json()["detail"] == ("The request for 'Kent electricity Jan' hasn't been sent yet, so it can't "
-                                         "be resolved. Send it first, or withdraw it.")
+                                         "be closed. Send it first, or withdraw it.")
 
     send(engagement["id"], ["ASK-1", "ASK-2"])
     assert act(engagement["id"], "ASK-1", "withdraw", {"reason": "   "}).status_code == 422
@@ -168,11 +168,11 @@ def test_refused_moves_change_nothing_and_say_why() -> None:
     count = len(events())
 
     for ask_id, action, body, detail in [
-        ("ASK-1", "resolve", {}, "Request 1 is withdrawn and can't be resolved."),
+        ("ASK-1", "resolve", {}, "Request 1 is withdrawn and can't be closed."),
         ("ASK-1", "withdraw", {"reason": "Again"}, "Request 1 is already withdrawn."),
-        ("ASK-2", "resolve", {}, "Request 1 is already resolved. Raise a follow-up if the problem came back."),
-        ("ASK-2", "withdraw", {"reason": "No"}, "Request 1 is resolved and can't be withdrawn. "
-                                                "Raise a follow-up if the problem came back."),
+        ("ASK-2", "resolve", {}, "Request 1 is already closed. Reopen it if the problem came back."),
+        ("ASK-2", "withdraw", {"reason": "No"}, "Request 1 is closed and can't be withdrawn. "
+                                                "Reopen it if the problem came back."),
     ]:
         before = stored(ask_id)
         refused = act(engagement["id"], ask_id, action, body)
@@ -573,7 +573,8 @@ def test_a_methodology_request_cannot_be_reopened_beside_a_newer_open_one_for_th
     second = mark(engagement).json()  # resolved is closed: a new request for the row
     assert second["id"] != first["id"]
     refused = act(engagement, first["id"], "reopen")
-    assert refused.status_code == 409 and "already has an open request" in refused.json()["detail"]
+    assert refused.status_code == 409 and refused.json()["detail"].endswith(
+        "can't be reopened: this Methodology row already has an open request. Close or withdraw that one first.")
     assert act(engagement, second["id"], "withdraw", {"reason": "x"}).status_code == 200
     assert act(engagement, first["id"], "reopen").status_code == 200
 
