@@ -545,7 +545,7 @@ Documents filed into calculation lines. Cached on the server until something cha
 | `anchors_for_contractual` | string | the anchor id for contractual lines (`"company"`, `anchor_kind: "company"`) |
 | `set_aside` | array | documents the reviewers withdrew or marked duplicate/superseded |
 
-`counts`: `{ "documents": 3, "values": 20, "accepted": 12, "to_review": 6, "issues": 2, "pct_accepted": 60.0 }`.
+`counts`: `{ "documents": 3, "values": 20, "accepted": 12, "to_review": 6, "issues": 2, "pct_accepted": 60.0 }`. A field counts as a value only with a decision, a read value (or one waiting from Sustentra's AI), two disagreeing reads, or the `field_not_found` flag of a required field; an empty field nobody can decide is not counted (B-6).
 
 Nesting of `blocks.supporting.scopes[]`:
 
