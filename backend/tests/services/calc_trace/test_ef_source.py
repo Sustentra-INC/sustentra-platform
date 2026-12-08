@@ -178,7 +178,9 @@ def test_an_engagement_with_no_structured_choice_calculates_exactly_as_before() 
         assert line["ef_source"] == {"id": HUB25, "scope_default": HUB25, "chosen_by": "default",
                                      "flag": "ef_source_unconfirmed"}
         assert "ef_source_unconfirmed" in line["trace"]["flags"]
-        assert "depends_on" not in line["trace"]["inputs"]["ef.CO2"]  # not shown as following Methodology
+        assert line["trace"]["inputs"]["ef.CO2"]["depends_on"] == ["ef_source"]  # E9: marked while the source is the default
+        pick = next(c for c in line["trace"]["choices"] if c["id"] == "ef_source")
+        assert pick["chosen_by"] == "default" and pick["depends_on"] == ["ef_source"]
     assert_numbers(plain, HUB)
 
 
@@ -250,7 +252,7 @@ def test_unmapped_ambiguous_or_missing_methodology_text_is_flagged_on_the_line_a
                        (("EPA Hub", "2025 Table C-1"), "ef_source_ambiguous")):
         line = line_of(with_text(*text), NG)
         assert line["ef_source"]["id"] == HUB25 and line["ef_source"]["flag"] == flag, text
-        assert flag in line["trace"]["flags"] and "depends_on" not in line["trace"]["inputs"]["ef.CO2"]
+        assert flag in line["trace"]["flags"] and line["trace"]["inputs"]["ef.CO2"]["depends_on"] == ["ef_source"]
     confirmed = line_of(run(mmbtu_store(NG), HUB24), NG)  # a confirmed, mapped decision: purple, no flag
     assert "flag" not in confirmed["ef_source"] and confirmed["trace"]["inputs"]["ef.CO2"]["depends_on"] == ["ef_source"]
     assert ef_source.normalise("EPA Hub 2023 (updated 2024)", "") is None  # any other year: not guessed

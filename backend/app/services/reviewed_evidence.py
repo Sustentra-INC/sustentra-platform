@@ -29,6 +29,8 @@ REFRIGERANT = "CT-S1-REFRSVC"
 THERMAL = "CT-S2-THERMAL"
 REVIEWED = ("accepted", "edited")
 NOT_FOR_PLACEMENT = ("rejected", "needs_more_evidence")  # a decision that says do not use this value
+RETRACTED = "retracted"  # B-1: a reviewer took back a value they added; see ``without_retracted``
+ADDED_BY_REVIEWER = "added_by_reviewer"  # B-1 phase 2: validation flag of a candidate a reviewer made (the read had none)
 AI_SUGGESTED = "ai_suggested"  # validation flag of a value Claude read (services/ai_extraction.py)
 # Validation flag on a field whose edit or reject carried over a re-read where the extracted value changed.
 VALUE_CHANGED = "extracted_value_changed_since_review"
@@ -38,6 +40,8 @@ PERIOD_FIELDS = ("service_period_start", "service_period_end")
 # The document types whose records carry a date (a service period, transaction date or service date): only they
 # can be ``date_missing`` (BE-15d). A document of any other type has no date to miss.
 DATED_TYPES = frozenset({STATIONARY, MOBILE, ELECTRICITY, REFRIGERANT, THERMAL})
+# The types whose records carry a service period (two dates) that must be accepted before the record counts (E6).
+PERIOD_TYPES = frozenset({STATIONARY, ELECTRICITY, THERMAL})
 # Identifier fields never feed a number (spec A13), so the schedule's Source identifiers counts what Claude read
 # in them before a reviewer has decided. Nothing else reads these values: best() and reviewed() stay blank.
 AI_IDENTIFIER_FIELDS = ("meter_number", "account_number", "service_address", "statement_date")
@@ -514,6 +518,18 @@ class ReviewedField:
     # What Sustentra's AI suggested, while ``ai_pending`` (never an input to a calculation; B-11 only compares it
     # with the fuel of the line a person placed the record on)
     ai_value: Any = None
+    # The read missed a required field (``field_not_found``): nobody can see a value there, but the reviewer must
+    # enter one, so it counts as a value to review (see ``counts_as_value``).
+    not_found_required: bool = False
+
+    @property
+    def counts_as_value(self) -> bool:
+        """Whether this field is a value in the review counts (values / accepted / to review / issues). An empty
+        field nobody can decide is not: it counts only with a decision, a value (read, or pending from Sustentra's
+        AI), two disagreeing reads, or the ``field_not_found`` flag of a required field."""
+
+        return (self.status != "unreviewed" or not _blank(self.extracted) or self.ai_pending or self.conflict
+                or self.reread_changed or self.not_found_required)
 
 
 @dataclass
@@ -577,6 +593,25 @@ class ReviewedRecord:
         if len(names) == 1:
             return ["start", "end"] if absent else []
         return [side for side, n in zip(("start", "end"), names) if n in absent]
+
+    def unaccepted_period_fields(self) -> list[str]:
+        """The service period fields of this record that the rules read and that nobody has accepted or rejected (E6,
+        R30): the record waits for them before it counts. A period with nothing read, one Sustentra's AI only
+        suggested (it is no date until accepted: BE-15d), or one a reviewer rejected, is not waited for: that is
+        ``date_missing`` (the record counts undated, the red dot). Only the
+        types with a service period (stationary, electricity, steam and hot or chilled water); a mobile
+        transaction date or a refrigerant service date is not one."""
+
+        if self.canonical_type_id not in PERIOD_TYPES:
+            return []
+        waiting = []
+        for name in PERIOD_FIELDS:
+            item = self.fields.get(name)
+            if item is None or item.status in REVIEWED or item.status == "rejected":
+                continue
+            if to_date(item.extracted) is not None:  # an AI suggestion is hidden (``extracted`` None): date_missing
+                waiting.append(name)
+        return waiting
 
     @property
     def date_missing(self) -> bool:
@@ -794,6 +829,8 @@ def _decision_key(decisions: list[dict], position: int) -> str | None:
     best: tuple[int, str] | None = None
     for i, other in enumerate(decisions):
         key = record_key_of(other.get("candidate_snapshot"))
+        if key and ADDED_BY_REVIEWER in ((other.get("candidate_snapshot") or {}).get("validation_flags") or []):
+            continue  # a value added by hand sits on the index it was made on: after a re-read that may be another record
         if key and _index_of(other) == index and _doc_of(other) == doc \
                 and (best is None or abs(i - position) <= best[0]):
             best = (abs(i - position), key)
@@ -858,6 +895,105 @@ def effective_decision(item: dict[str, Any], decision: dict[str, Any], *,
     return EffectiveDecision(decision, True, value_changed=not unchanged, same_record=True)
 
 
+def retracted_ids(reviews: Iterable[dict[str, Any]]) -> set[str]:
+    """Ids of the decisions a ``retracted`` decision takes back (B-1)."""
+
+    return {str(d["retracts_review_decision_id"]) for d in reviews
+            if d.get("decision") == RETRACTED and d.get("retracts_review_decision_id")}
+
+
+def without_retracted(reviews: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The decisions that can still apply: the ``retracted`` decisions themselves and the decisions they take back
+    are left out (the same objects, in the same order). A value a reviewer added and then removed is back to what it
+    was before: an earlier decision on it applies again, and with none it is unreviewed. A candidate a reviewer made
+    (B-1 phase 2) whose every adding was taken back is gone with all its decisions, an acceptance of it included: removal
+    fully undoes. Nothing is deleted: the history keeps all of it. A retraction of an unknown id takes nothing back."""
+
+    decisions = list(reviews)
+    gone = retracted_ids(decisions)
+    if not gone:
+        return decisions
+    entered: dict[str, list[str]] = {}
+    for d in decisions:
+        snapshot = d.get("candidate_snapshot")
+        if d.get("reviewer_entered") and d.get("decision") == "edited" and isinstance(snapshot, dict) \
+                and ADDED_BY_REVIEWER in (snapshot.get("validation_flags") or []):
+            entered.setdefault(str(d.get("candidate_id")), []).append(str(d.get("review_decision_id")))
+    dead = {cid for cid, ids in entered.items() if all(i in gone for i in ids)}
+    return [d for d in decisions if d.get("decision") != RETRACTED and str(d.get("review_decision_id")) not in gone
+            and str(d.get("candidate_id")) not in dead]
+
+
+def added_candidates(reviews: Iterable[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """The candidates reviewers made (B-1 phase 2) that still have a decision: candidate id -> the candidate as the
+    server built it when the first of its decisions was saved (the snapshot), in the order they were made. A candidate
+    whose every decision was taken back is not here."""
+
+    out: dict[str, dict[str, Any]] = {}
+    for decision in without_retracted(reviews):
+        snapshot = decision.get("candidate_snapshot")
+        if isinstance(snapshot, dict) and ADDED_BY_REVIEWER in (snapshot.get("validation_flags") or []):
+            out.setdefault(str(decision.get("candidate_id")), snapshot)
+    return out
+
+
+def items_with_added(items: list[dict[str, Any]], reviews: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The read's items followed by the values reviewers added that the read had no candidate for (B-1 phase 2), each as
+    an item, so a hand-added record is a record like any the read made: the tree, the schedule, the recalculation, the
+    data quality checks and the export see it, and a decision on it applies by its candidate id.
+
+    A record a reviewer built is known by its stable identity (``added_record``, ``added-<12 hex>``), never by a position:
+    it is numbered after the read's records, in the order the records were made, and a re-read that finds more records only
+    moves the number (every item carries ``record_key`` ``r<number>:<identity>``, and a decision is matched to its record by
+    that identity), so two records never merge and no decision is lost. A value added to a record the read made keeps that
+    record's index. ``reviews`` are the decisions that can apply. Without added values ``items`` is returned as it is."""
+
+    reviews = list(reviews)
+    added = added_candidates(reviews)
+    known = {str(i.get("candidate_id")) for i in items}
+    fresh = [dict(snapshot) for cid, snapshot in added.items() if cid not in known]
+    if not fresh:
+        return items
+    top = top_record_index(items)
+    number: dict[str, int] = {}
+    read_records: dict[str, tuple[Any, str]] = {}  # identity of a read record -> its index and key in this read
+    for read in items:
+        key = record_key_of(read)
+        if key and record_identity(key):
+            read_records.setdefault(str(record_identity(key)), (read.get("record_index"), key))
+    placed: list[dict[str, Any]] = []
+    for item in fresh:
+        identity = item.get("added_record")
+        if identity:
+            if identity not in number:
+                top += 1
+                number[identity] = top
+            item["record_index"] = number[identity]
+            item["record_key"] = f"r{number[identity]}:{identity}"
+        elif record_identity(record_key_of(item)):
+            # a value added to a record the read made: it goes on the record that has the same identity in THIS read, not
+            # on whichever record sits at the old index (a re-read renumbers); no such record: it applies to nothing
+            found = read_records.get(str(record_identity(record_key_of(item))))
+            if found is None:
+                continue
+            item["record_index"], item["record_key"] = found
+        placed.append(item)
+    return [*items, *placed]
+
+
+def top_record_index(items: list[dict[str, Any]]) -> int:
+    """The highest record index among the items (0 when none has one)."""
+
+    return max([int(i["record_index"]) for i in items if isinstance(i.get("record_index"), int)], default=0)
+
+
+def added_record_numbers(items: list[dict[str, Any]]) -> dict[str, int]:
+    """Identity -> current record index of every hand-added record among ``items`` (from ``items_with_added``)."""
+
+    return {str(i["added_record"]): int(i["record_index"]) for i in items
+            if i.get("added_record") and isinstance(i.get("record_index"), int)}
+
+
 def resolve_decisions(items: list[dict[str, Any]], reviews: Iterable[dict[str, Any]]) -> list[Resolution]:
     """For each extracted item (same order), the reviewer decision that applies to it.
 
@@ -866,7 +1002,7 @@ def resolve_decisions(items: list[dict[str, Any]], reviews: Iterable[dict[str, A
     that identifies one record of the read. Decisions are matched within their own document only.
     The latest decision that applies wins."""
 
-    decisions = [d for d in reviews]
+    decisions = without_retracted(reviews)  # B-1: a value a reviewer added and removed is as if never added
     by_id: dict[str, list[int]] = {}
     by_field: dict[tuple[str, str], list[int]] = {}
     for i, d in enumerate(decisions):
@@ -1050,6 +1186,8 @@ def group_reviewed_records(document: dict[str, Any], canonical_type_id: str, ite
     ``reviews``: the document's stored decisions, oldest first."""
 
     document_id = str(document.get("document_id"))
+    reviews = list(reviews)
+    items = items_with_added(items, reviews)  # B-1 phase 2: the records reviewers made by hand
     candidates: dict[int | None, dict[str, list[ReviewedField]]] = {}
     for item, resolved in zip(items, resolve_decisions(items, reviews)):
         review = resolved.decision
@@ -1080,7 +1218,8 @@ def group_reviewed_records(document: dict[str, Any], canonical_type_id: str, ite
             history=list(resolved.history) if with_history else [],
             reread_changed=resolved.reread_changed,
             flags=[VALUE_CHANGED] if resolved.value_changed else [], ai_reads=ai_reads,
-            ai_pending=ai_pending, ai_value=ai_value))
+            ai_pending=ai_pending, ai_value=ai_value,
+            not_found_required="field_not_found" in (item.get("validation_flags") or [])))
     grouped = {record: {name: _one_field(same) for name, same in fields.items()}
                for record, fields in candidates.items()}
     return [ReviewedRecord(document_id, document.get("file_name"), canonical_type_id, record_index, fields)

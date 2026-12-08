@@ -12,6 +12,8 @@ import pytest
 
 from backend.app.api.workpaper_items import ASKS_HAVE_ACTIONS
 from backend.tests.db.test_engagements import (  # noqa: F401 - `seeded` is an autouse fixture
+    A_ADMIN,
+    A_MEMBER,
     BASE,
     _admin,
     call,
@@ -44,7 +46,7 @@ def test_saved_items_come_back_after_a_reload() -> None:
     listed = items(engagement["id"]).json()["items"]
     assert [(i["kind"], i["item_key"]) for i in listed] == [
         ("finding", "finding-1"), ("finding", "finding-2"), ("examination", "RECALC-scope1_total")]
-    assert listed[0]["payload"] == FINDING
+    assert {k: v for k, v in listed[0]["payload"].items() if not k.startswith(("registered", "recorded"))} == FINDING
     assert [i["item_key"] for i in items(engagement["id"], kind="finding").json()["items"]] == [
         "finding-1", "finding-2"]
 
@@ -185,3 +187,234 @@ def test_document_decisions_have_their_own_event_and_findings_keep_theirs(monkey
     assert len(only) == 6
     assert call("GET", f"{BASE}/{eng}/activity", "b_member").status_code == 404
     assert save(eng, "document", doc, {"documentId": doc}, token="b_member").status_code == 404
+
+
+def _payload(engagement_id: str, kind: str, key: str) -> dict:
+    found = [i for i in items(engagement_id, kind=kind).json()["items"] if i["item_key"] == key]
+    return found[0]["payload"]
+
+
+def test_the_server_sets_who_registered_a_finding_and_when_ignoring_the_browser() -> None:
+    """R-1: registeredBy/At and recordedBy/At come from the session and the clock; the first registration is kept."""
+
+    engagement = create()
+    asyncio.run(_admin("UPDATE users SET full_name = 'Real Member' WHERE id = $1", A_MEMBER))
+    forged = {**FINDING, "registeredBy": "Somebody Else", "registeredAt": "2001-01-01T00:00:00Z",
+              "recordedBy": "Forger", "recordedAt": "2001-01-01T00:00:00Z"}
+    assert save(engagement["id"], "finding", "finding-1", forged).status_code == 200
+    first = _payload(engagement["id"], "finding", "finding-1")
+    assert first["registeredBy"] == first["recordedBy"] == "Real Member"
+    assert first["registeredAt"].startswith("20") and not first["registeredAt"].startswith("2001")
+    assert first["registeredAt"].endswith("Z") and len(first["registeredAt"]) == 24
+    assert first["recordedAt"] == first["registeredAt"]
+
+    # Another person edits it later: registration stays, the last save is theirs. Client values are ignored again.
+    asyncio.run(_admin("UPDATE users SET full_name = 'Real Admin' WHERE id = $1", A_ADMIN))
+    save(engagement["id"], "finding", "finding-1", {**forged, "sentence": "Edited"}, token="a_admin")
+    second = _payload(engagement["id"], "finding", "finding-1")
+    assert second["sentence"] == "Edited"
+    assert (second["registeredBy"], second["registeredAt"]) == ("Real Member", first["registeredAt"])
+    assert second["recordedBy"] == "Real Admin" and second["recordedAt"] >= first["recordedAt"]
+
+    events = asyncio.run(_admin("SELECT metadata::text AS metadata FROM audit_logs WHERE event_type = 'workpaper_item_saved'"))
+    assert all("client_actor_ignored" in e["metadata"] and "Somebody" not in e["metadata"] for e in events)
+
+
+def test_the_server_sets_who_examined_and_when_and_undo_clears_it() -> None:
+    engagement = create()
+    asyncio.run(_admin("UPDATE users SET full_name = NULL WHERE id = $1", A_MEMBER))
+    forged = {"examinedBy": "Someone Else", "examinedByLogin": "else@x.test", "examinedAt": "2001-01-01T00:00:00Z"}
+    state = {"nextActionWith": "none"}
+    save(engagement["id"], "examination", "calc:L1", {**state, "examinationState": "examined_no_exceptions", **forged})
+    done = _payload(engagement["id"], "examination", "calc:L1")
+    assert done["examinedBy"] == "member@acme.test"  # no full name: the login
+    assert done["examinedByLogin"] == "member@acme.test"
+    assert not done["examinedAt"].startswith("2001")
+    assert done["examinedAt"].endswith("Z") and len(done["examinedAt"]) == 24  # the format of every server time
+
+    # Saved again in the same state by another person: the original examiner and time stay.
+    save(engagement["id"], "examination", "calc:L1",
+         {"nextActionWith": "me", "examinationState": "examined_no_exceptions"}, token="a_admin")
+    again = _payload(engagement["id"], "examination", "calc:L1")
+    assert (again["examinedBy"], again["examinedAt"]) == (done["examinedBy"], done["examinedAt"])
+
+    # A finding raised later keeps the stored stamp with NO client fields sent.
+    save(engagement["id"], "examination", "calc:L1", {**state, "examinationState": "finding_raised"})
+    raised = _payload(engagement["id"], "examination", "calc:L1")
+    assert (raised["examinedBy"], raised["examinedAt"]) == (done["examinedBy"], done["examinedAt"])
+    # Back to examined after a finding: a new act, a new stamp.
+    save(engagement["id"], "examination", "calc:L1", {**state, "examinationState": "examined_no_exceptions"})
+    assert _payload(engagement["id"], "examination", "calc:L1")["examinedAt"] > done["examinedAt"]
+    # Undo removes it, even if the browser sends one.
+    save(engagement["id"], "examination", "calc:L1", {**state, "examinationState": "not_examined", **forged})
+    cleared = _payload(engagement["id"], "examination", "calc:L1")
+    assert not {"examinedBy", "examinedByLogin", "examinedAt"} & cleared.keys()
+    assert cleared["recordedBy"]
+
+    # finding_raised on a new item never creates a stamp, whatever the browser claims.
+    save(engagement["id"], "examination", "calc:L2", {**state, "examinationState": "finding_raised", **forged})
+    assert "examinedBy" not in _payload(engagement["id"], "examination", "calc:L2")
+    # An unknown state is refused.
+    assert save(engagement["id"], "examination", "calc:L3", {"examinationState": "bogus"}).status_code == 422
+    assert save(engagement["id"], "examination", "calc:L3", {"nextActionWith": "none"}).status_code == 422
+
+
+def test_a_forged_save_still_exports_the_servers_registered_by_and_at() -> None:
+    import io
+
+    from openpyxl import load_workbook
+
+    from backend.app.services.workpaper_export_service import build_workbook
+
+    engagement = create()
+    asyncio.run(_admin("UPDATE users SET full_name = 'Real Member' WHERE id = $1", A_MEMBER))
+    save(engagement["id"], "finding", "finding-1",
+         {**FINDING, "registeredBy": "Forger", "registeredAt": "2001-01-01T00:00:00Z"})
+    listed = items(engagement["id"], kind="finding").json()["items"]
+    book = load_workbook(io.BytesIO(build_workbook(
+        engagement={"name": "E", "client_name": "C", "settings": {}}, recalculation={}, register={}, items=listed,
+        exported_by="x")))
+    row = [r for r in book["Findings"].iter_rows(min_row=2, values_only=True)][0]
+    assert row[5] == "Real Member" and not str(row[6]).startswith("2001") and str(row[6]).startswith("20")
+
+
+def test_document_notes_are_stamped_by_the_server_and_stored_ones_cannot_be_changed() -> None:
+    engagement = create()
+    asyncio.run(_admin("UPDATE users SET full_name = 'Real Member' WHERE id = $1", A_MEMBER))
+    asyncio.run(_admin("UPDATE users SET full_name = 'Real Admin' WHERE id = $1", A_ADMIN))
+    forged = {"id": "n-1", "text": "first", "author": "Forger", "at": "2001-01-01T00:00:00.000Z"}
+    save(engagement["id"], "document", "DOC-1", {"documentId": "DOC-1", "notes": [forged]})
+    first = _payload(engagement["id"], "document", "DOC-1")["notes"]
+    assert first[0]["author"] == "Real Member" and not first[0]["at"].startswith("2001") and first[0]["at"].endswith("Z")
+
+    # Another person adds a note and tries to rewrite the first note's author and time.
+    again = {"documentId": "DOC-1", "notes": [
+        {**first[0], "author": "Someone Else", "at": "2002-02-02T00:00:00.000Z", "text": "first"},
+        {"id": "n-2", "text": "second", "author": "Forger", "at": "2001-01-01T00:00:00.000Z"}]}
+    save(engagement["id"], "document", "DOC-1", again, token="a_admin")
+    notes = _payload(engagement["id"], "document", "DOC-1")["notes"]
+    assert (notes[0]["author"], notes[0]["at"]) == (first[0]["author"], first[0]["at"])
+    assert notes[1]["author"] == "Real Admin" and not notes[1]["at"].startswith("2001")
+
+
+def test_a_save_cannot_rewrite_or_delete_another_persons_stored_note() -> None:
+    engagement = create()
+    asyncio.run(_admin("UPDATE users SET full_name = 'Real Member' WHERE id = $1", A_MEMBER))
+    asyncio.run(_admin("UPDATE users SET full_name = 'Real Admin' WHERE id = $1", A_ADMIN))
+    save(engagement["id"], "document", "DOC-2", {"documentId": "DOC-2", "notes": [{"id": "n-1", "text": "original"}]})
+    stored = _payload(engagement["id"], "document", "DOC-2")["notes"][0]
+
+    # The text a save sends for a stored id is ignored.
+    save(engagement["id"], "document", "DOC-2",
+         {"documentId": "DOC-2", "notes": [{**stored, "text": "rewritten"}]}, token="a_admin")
+    assert _payload(engagement["id"], "document", "DOC-2")["notes"] == [stored]
+
+    # Another person leaving the note out does not delete it.
+    save(engagement["id"], "document", "DOC-2", {"documentId": "DOC-2", "notes": []}, token="a_admin")
+    assert _payload(engagement["id"], "document", "DOC-2")["notes"] == [stored]
+
+    # Its own author can remove it.
+    save(engagement["id"], "document", "DOC-2", {"documentId": "DOC-2", "notes": []}, token="a_member")
+    assert _payload(engagement["id"], "document", "DOC-2")["notes"] == []
+
+
+def test_stored_values_are_left_alone_until_the_item_is_saved_again() -> None:
+    """Values already stored (saved before R-1) are kept when the same finding is saved again."""
+
+    engagement = create()
+    save(engagement["id"], "finding", "old", FINDING)
+    asyncio.run(_admin(
+        "UPDATE workpaper_items SET payload = payload || '{\"registeredBy\": \"Legacy Name\", \"registeredAt\": \"2025-11-01T10:00:00Z\"}'::jsonb "
+        "WHERE item_key = 'old'"))
+    save(engagement["id"], "finding", "old", {**FINDING, "registeredBy": "Forged"}, token="a_admin")
+    kept = _payload(engagement["id"], "finding", "old")
+    assert (kept["registeredBy"], kept["registeredAt"]) == ("Legacy Name", "2025-11-01T10:00:00Z")
+
+
+def test_notes_are_matched_by_author_id_and_keep_their_positions() -> None:
+    """Two users who share a name: one cannot remove the other's note. Older notes (no author_id) match by name."""
+
+    engagement = create()
+    asyncio.run(_admin("UPDATE users SET full_name = 'Same Name' WHERE id = ANY($1::uuid[])", [A_MEMBER, A_ADMIN]))
+    key = "DOC-3"
+    save(engagement["id"], "document", key, {"documentId": key, "notes": [{"id": "n-1", "text": "by member"}]},
+         token="a_member")
+    save(engagement["id"], "document", key,
+         {"documentId": key, "notes": [_payload(engagement["id"], "document", key)["notes"][0],
+                                      {"id": "n-2", "text": "by admin", "author_id": "forged"}]}, token="a_admin")
+    both = _payload(engagement["id"], "document", key)["notes"]
+    assert [n["id"] for n in both] == ["n-1", "n-2"]
+    assert both[0]["author_id"] == str(A_MEMBER) and both[1]["author_id"] == str(A_ADMIN)
+
+    # The admin (same name, other id) omits both: only their own note goes, and the member's stays in place.
+    save(engagement["id"], "document", key, {"documentId": key, "notes": []}, token="a_admin")
+    assert [n["id"] for n in _payload(engagement["id"], "document", key)["notes"]] == ["n-1"]
+
+    # Positions: member's note kept between the client's new notes.
+    save(engagement["id"], "document", key, {"documentId": key, "notes": [{"id": "n-3", "text": "x"}]},
+         token="a_admin")
+    assert [n["id"] for n in _payload(engagement["id"], "document", key)["notes"]] == ["n-1", "n-3"]
+
+    # An older note with no author_id is matched by name.
+    asyncio.run(_admin(
+        "UPDATE workpaper_items SET payload = jsonb_set(payload, '{notes}', "
+        "'[{\"id\": \"old\", \"text\": \"t\", \"author\": \"Same Name\", \"at\": \"2025-01-01T00:00:00.000Z\"}]') "
+        "WHERE item_key = $1", key))
+    save(engagement["id"], "document", key, {"documentId": key, "notes": []}, token="a_admin")
+    assert _payload(engagement["id"], "document", key)["notes"] == []
+
+
+def test_notes_without_an_id_get_one_and_are_not_duplicated_by_later_saves() -> None:
+    engagement = create()
+    asyncio.run(_admin("UPDATE users SET full_name = 'Real Member' WHERE id = $1", A_MEMBER))
+    key = "DOC-4"
+    save(engagement["id"], "document", key, {"documentId": key, "notes": [{"text": "no id"}]})
+    first = _payload(engagement["id"], "document", key)["notes"]
+    assert len(first) == 1 and isinstance(first[0]["id"], str) and first[0]["id"]
+    # The browser echoes it back (with its id) three more times: no growth.
+    for _ in range(3):
+        save(engagement["id"], "document", key, {"documentId": key, "notes": _payload(engagement["id"], "document", key)["notes"]})
+    assert _payload(engagement["id"], "document", key)["notes"] == first
+
+    # An older stored note with no id, echoed without one, matches the stored copy (no duplicate, no re-stamp).
+    old = {"text": "older", "author": "Legacy Person", "at": "2025-01-01T00:00:00.000Z"}
+    asyncio.run(_admin(
+        "UPDATE workpaper_items SET payload = jsonb_set(payload, '{notes}', $2::jsonb) WHERE item_key = $1",
+        key, '[{"text": "older", "author": "Legacy Person", "at": "2025-01-01T00:00:00.000Z"}]'))
+    for _ in range(3):
+        save(engagement["id"], "document", key, {"documentId": key, "notes": [dict(old)]}, token="a_admin")
+    assert _payload(engagement["id"], "document", key)["notes"] == [old]
+
+
+def test_duplicate_note_ids_and_duplicate_idless_legacy_notes_do_not_grow_over_saves() -> None:
+    engagement = create()
+    key = "DOC-5"
+    # Two identical legacy notes with no id, echoed back without one: the count stays constant over 3 saves.
+    legacy = {"text": "same", "author": "Legacy Person", "at": "2025-01-01T00:00:00.000Z"}
+    save(engagement["id"], "document", key, {"documentId": key})
+    asyncio.run(_admin(
+        "UPDATE workpaper_items SET payload = jsonb_set(payload, '{notes}', $2::jsonb) WHERE item_key = $1",
+        key, '[{"text": "same", "author": "Legacy Person", "at": "2025-01-01T00:00:00.000Z"}, '
+             '{"text": "same", "author": "Legacy Person", "at": "2025-01-01T00:00:00.000Z"}]'))
+    for _ in range(3):
+        save(engagement["id"], "document", key, {"documentId": key, "notes": [dict(legacy), dict(legacy)]})
+        assert _payload(engagement["id"], "document", key)["notes"] == [legacy, legacy]
+
+    # Two stored notes with one id, echoed: constant.
+    asyncio.run(_admin(
+        "UPDATE workpaper_items SET payload = jsonb_set(payload, '{notes}', $2::jsonb) WHERE item_key = $1",
+        key, '[{"id": "dup", "text": "a", "author": "L", "at": "t1"}, {"id": "dup", "text": "b", "author": "L", "at": "t2"}]'))
+    stored = _payload(engagement["id"], "document", key)["notes"]
+    for _ in range(3):
+        save(engagement["id"], "document", key, {"documentId": key, "notes": list(stored)})
+        assert _payload(engagement["id"], "document", key)["notes"] == stored
+
+    # One id sent twice by an API client: the second becomes a new note with a fresh id, then it is stable.
+    save(engagement["id"], "document", "DOC-6", {"documentId": "DOC-6", "notes": [{"id": "x", "text": "one"}]})
+    one = _payload(engagement["id"], "document", "DOC-6")["notes"]
+    save(engagement["id"], "document", "DOC-6", {"documentId": "DOC-6", "notes": [one[0], {**one[0], "text": "two"}]})
+    two = _payload(engagement["id"], "document", "DOC-6")["notes"]
+    assert len(two) == 2 and two[0] == one[0] and two[1]["id"] != "x" and two[1]["text"] == "two"
+    for _ in range(3):
+        save(engagement["id"], "document", "DOC-6", {"documentId": "DOC-6", "notes": list(two)})
+        assert _payload(engagement["id"], "document", "DOC-6")["notes"] == two

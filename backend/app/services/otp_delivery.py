@@ -42,7 +42,7 @@ INVITE_TTL_HOURS = 24
 SENDER_NAME = "Sustentra Team"
 
 EmailTemplateName = Literal["login_otp", "invite", "client_invite", "password_reset", "task_assigned", "task_completed",
-                              "request_notice"]
+                              "request_notice", "request_message"]
 
 
 @dataclass(frozen=True)
@@ -91,6 +91,13 @@ TEMPLATE_SPECS: dict[str, _TemplateSpec] = {
         subject="You have an update in Sustentra",
         text_template="request_notice.txt.j2",
         html_template="request_notice.html.j2",
+    ),
+    # R-5: the message a team member wrote (subject and body as edited) when sending requests to client contacts,
+    # followed by the portal link. The only email that carries text a person typed.
+    "request_message": _TemplateSpec(
+        subject="Your audit team has sent you a request",
+        text_template="request_message.txt.j2",
+        html_template="request_message.html.j2",
     ),
 }
 
@@ -299,7 +306,7 @@ def deliver_client_invite(to: str, link: str) -> None:
 
 def deliver_task_email(template: str, to: str, variables: dict[str, Any]) -> bool:
     """Task and request notice emails. Returns whether it was sent; never raises."""
-    if template not in ("task_assigned", "task_completed", "request_notice"):
+    if template not in ("task_assigned", "task_completed", "request_notice", "request_message"):
         raise ValueError(f"Not a task email template: {template!r}")
     return _deliver(template, to, {**variables, "sender_name": SENDER_NAME})
 

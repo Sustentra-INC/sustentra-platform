@@ -276,7 +276,6 @@ def body_guard(param: str, extract: Callable[[dict[str, Any]], object]) -> Calla
 BODY_GUARDED_ROUTES = (
     ("POST", "/v1/evidence/{evidence_id}/approved-evidence/project"),
     ("POST", "/v1/methodology/s2/run"),
-    ("POST", "/v1/assistant/chat"),
     ("POST", "/v1/pipeline/local/process-document"),
     ("POST", "/v1/engagements/{engagement_id}/calculation-lines/{line_key}/inputs/{input_id}/{side}"),
     ("POST", "/v1/engagements/{engagement_id}/company-workbook/locate"),  # BE-11m
