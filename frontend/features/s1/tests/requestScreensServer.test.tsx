@@ -95,10 +95,11 @@ function rowAction(label: string, item: string) {
   fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: item }));
 }
 
-/** Opens a request's thread and gives its "Close request" button (one click closes it). */
+/** Opens a request's thread and its "Close request" dialog, and gives the dialog's "Close request" button. */
 function openResolve(label = SCAN) {
   fireEvent.click(rowOf(label).querySelector("[data-thread-for]")!);
-  return within(screen.getByRole("region", { name: `Thread: ${label}` })).getByRole("button", { name: "Close request" });
+  fireEvent.click(within(screen.getByRole("region", { name: `Thread: ${label}` })).getByRole("button", { name: "Close request" }));
+  return within(screen.getByRole("dialog", { name: "Close request" })).getByRole("button", { name: "Close request" });
 }
 
 /** The status in a request's row (found by its thread button: an open thread has its own button with the file's name). */
@@ -205,7 +206,7 @@ describe("settle, andThen and problemText", () => {
 });
 
 describe("fixture timing is unchanged", () => {
-  it("resolves at once with plain callbacks: one click, the pop-up shows with no await and goes by itself, no alert", () => {
+  it("resolves at once with plain callbacks: the dialog closes, the pop-up shows with no await and goes by itself, no alert", () => {
     vi.useFakeTimers();
     const view = renderRequests();
     fireEvent.click(openResolve());
@@ -215,7 +216,7 @@ describe("fixture timing is unchanged", () => {
     act(() => vi.advanceTimersByTime(2400));
     expect(screen.queryByText("Status changed.")).toBeNull();
     expect(view.onResolve).toHaveBeenCalledTimes(1);
-    expect(view.onResolve).toHaveBeenCalledWith("ASK-SEED-1");
+    expect(view.onResolve).toHaveBeenCalledWith("ASK-SEED-1", { link: null, note: null });
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
@@ -338,14 +339,14 @@ describe("the Add to requests window: who raised it", () => {
 });
 
 describe("Coverage & requests waits for the server", () => {
-  it("closes in one click: Closed at once in the row and the thread, then the pop-up once the server agrees", async () => {
+  it("closes from the dialog: Closed at once in the row and the thread, then the pop-up once the server agrees", async () => {
     const saving = deferred();
     const answer = vi.fn((closeIt: () => void) => saving.promise.then(closeIt));
     renderClosing(answer);
     expect(rowStatus(SCAN)).toContain("Awaiting");
     fireEvent.click(openResolve());
 
-    // No dialog, one call, and the status reads Closed before the answer; the Close button is gone, so it can't send twice.
+    // The dialog is gone, one call, and the status reads Closed before the answer; the Close button is gone, so it can't send twice.
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(answer).toHaveBeenCalledTimes(1);
     expect(rowStatus(SCAN)).toContain("Closed");
@@ -423,7 +424,8 @@ describe("Coverage & requests waits for the server", () => {
     expect(onResolve).toHaveBeenCalledTimes(1);
 
     // The person moves on to the other request while the first is on its way.
-    const second = openResolve(SECOND);
+    fireEvent.click(rowOf(SECOND).querySelector("[data-thread-for]")!);
+    const second = within(screen.getByRole("region", { name: `Thread: ${SECOND}` })).getByRole("button", { name: "Close request" });
     expect(rowStatus(SECOND)).toContain("Awaiting");
 
     await act(async () => first.resolve());

@@ -108,7 +108,7 @@ Nothing here is approved to build. Thanishque decides, and this PR starts no fix
 
 | # | Item | Tag | Status | Evidence |
 |---|---|---|---|---|
-| 2.1 | Close a request with a link and a note again | FRONTEND-ONLY | open | `api/requests.ts:162-165` sends no body |
+| 2.1 | Close a request with a link and a note again | FRONTEND-ONLY | done (branch `feat/haul-1`): "Close request" opens the Close request dialog again (wording from before `2254c365`); the link and note go with `POST .../resolve` (`docs/api-contracts/requests.md:148`). The row still reads Closed at once and "Status changed." shows once the server agrees. | `components/EvidenceRequests.tsx:1916` (`CloseRequestDialog`), `:571` (`closeRequest`), `api/requests.ts:164` (`resolveRequest`). Test: `tests/requestThreads.test.tsx` |
 | 2.2 | Examination notes from the window of about 27 hours on 3–4 Dec | BACKEND-ONLY (B-2) | nothing for the frontend; B-2 merged in #518 (`b726ce7a`); no changelog entry | Decision 6 below |
 | 2.3 | Pick which draft requests go out together | FRONTEND-ONLY | open | per audit 6 Dec, not re-checked |
 | 2.4 | Show the Activity log Sign-offs tab | FRONTEND-ONLY | open | `constants/features.ts:25`, `api/activity.ts:73`; the feed lists sign-off events (`docs/api-contracts/activity-log.md:61`) |

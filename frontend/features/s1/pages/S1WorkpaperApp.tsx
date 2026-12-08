@@ -1413,12 +1413,15 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   }
 
 
-  /** Close a request in one click (POST .../resolve, no body). The demo backend answers the same route, then the demo's
-   *  own store records it. */
-  async function resolveRequest(askId: string) {
-    if (dataMode !== "fixture") return requests.resolveAsk(askId);
-    await api(`/engagements/${encodeURIComponent(engagement.engagementId)}/requests/${encodeURIComponent(askId)}/resolve`, { method: "POST" });
-    requests.resolveAsk(askId);
+  /** Close a request (POST .../resolve with what answered it and a note). The demo backend answers the same route,
+   *  then the demo's own store records it. */
+  async function resolveRequest(askId: string, resolution: { link?: string | null; note?: string | null }) {
+    if (dataMode !== "fixture") return requests.resolveAsk(askId, resolution);
+    await api(`/engagements/${encodeURIComponent(engagement.engagementId)}/requests/${encodeURIComponent(askId)}/resolve`, {
+      method: "POST",
+      body: { link: resolution.link ?? null, note: resolution.note ?? null },
+    });
+    requests.resolveAsk(askId, resolution);
   }
 
   /** New request (W-06): with files, the multipart create (DA-2), one Idempotency-Key per submit; without, the plain

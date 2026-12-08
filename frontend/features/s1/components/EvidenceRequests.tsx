@@ -91,7 +91,7 @@ import { useToast } from "./Toast";
  * The holds, load-bearing:
  *   1. Nothing sends from the product yet: Send assembles one message to copy or open in
  *      mail; "mark as sent" is a click; no internal id appears in the message.
- *   2. Nothing resolves on its own: closing is one click (S-18a); a problem
+ *   2. Nothing resolves on its own: closing is a click with an optional link and note; a problem
  *      that comes back is a new ask linked to the old, which stays closed.
  *   3. Row tints never carry meaning alone: the status label is always present.
  * Asks are raised on Supporting documents and Extraction review, or here. Every write routes
@@ -431,7 +431,7 @@ function RequestsView({
    *  has: the screen waits, and says so if one fails. */
   onSaveAsk: (draft: AskDraft, attached?: AttachedFiles) => MaybePromise<unknown>;
   onSend: (askIds: string[], lineNumbers: Record<string, number>) => MaybePromise<number>;
-  onResolve: (askId: string) => MaybePromise<void>;
+  onResolve: (askId: string, resolution: { link?: string | null; note?: string | null }) => MaybePromise<void>;
   onWithdraw: (askId: string, reason: string) => MaybePromise<void>;
   onEdit: (askId: string, whatIsNeeded: string) => MaybePromise<void>;
   /** Reopens a resolved request (POST .../reopen). Team only: the screen is the team's, and the route 404s for a client. */
@@ -514,6 +514,7 @@ function RequestsView({
   // The send window, as one opening of it: a new object each time it opens.
   const [sendWindow, setSendWindow] = useState<{ ids: string[] } | null>(null);
   const [withdrawFor, setWithdrawFor] = useState<string | null>(null);
+  const [resolveFor, setResolveFor] = useState<string | null>(null);
   const [editFor, setEditFor] = useState<string | null>(null);
   const [renameFor, setRenameFor] = useState<string | null>(null);
   // One menu open at a time, a request's or a folder's.
@@ -528,7 +529,7 @@ function RequestsView({
   // A change that did not go through, and the requests with a change on its way.
   const [problem, setProblem] = useState<string | null>(null);
   const [pendingIds, setPendingIds] = useState<string[]>([]);
-  // Closes in one click (S-18a): pending until the server answers, then settled. Either way the request shows Closed
+  // A close: pending until the server answers, then settled. Either way the request shows Closed
   // at once, before the tree is read again; a settled one only while the request itself is closed.
   const [closing, setClosing] = useState<Record<string, "pending" | "settled">>({});
   // Reopens in one click (S-18b), the same way: Awaiting client at once (a placeholder: the server works out the real
@@ -564,16 +565,17 @@ function RequestsView({
     );
   }
 
-  /** Close a request in one click: Closed at once, "Status changed." once the server agrees. A refusal puts the status
-   *  back and says why; already closed (409) counts as done, and the thread and tree are read again. */
-  function closeRequest(ask: Ask) {
+  /** Close a request, with what answered it and a note from the Close request dialog: Closed at once, "Status
+   *  changed." once the server agrees. A refusal puts the status back and says why; already closed (409) counts as
+   *  done, and the thread and tree are read again. */
+  function closeRequest(ask: Ask, resolution: { link: string | null; note: string | null }) {
     setReopening((cur) => without(cur, ask.id));
     const settled = () => {
       setClosing((cur) => ({ ...cur, [ask.id]: "settled" }));
       flash("Status changed.");
     };
     setClosing((cur) => ({ ...cur, [ask.id]: "pending" }));
-    changeRequest(ask.id, () => onResolve(ask.id), settled, (error) => {
+    changeRequest(ask.id, () => onResolve(ask.id, resolution), settled, (error) => {
       onOpenThread(ask.id);
       if ((error as { status?: unknown } | null)?.status === 409) {
         settled();
@@ -996,7 +998,7 @@ function RequestsView({
               }}
               onSend={(draft, key) => onPostReply(ask.id, draft.text, draft.files, key).then(() => undefined)}
               onDeleteReply={(replyId) => onDeleteReply(ask.id, replyId).then(() => undefined)}
-              onClose={() => closeRequest(ask)}
+              onClose={() => setResolveFor(ask.id)}
               onReopen={() => reopenRequest(ask)}
               reopenProblem={reopenProblem?.askId === ask.id ? reopenProblem.text : null}
             />
@@ -1323,6 +1325,22 @@ function RequestsView({
           </div>
         </Dialog>
       ) : null}
+
+      {(() => {
+        const closingAsk = resolveFor ? asks.find((a) => a.id === resolveFor) : null;
+        if (!closingAsk) return null;
+        return (
+          <CloseRequestDialog
+            pending={pendingIds.includes(closingAsk.id)}
+            initialLink={threadOf(closingAsk.id)?.answer?.fileName ?? ""}
+            onCancel={() => setResolveFor(null)}
+            onClose={(link, note) => {
+              setResolveFor(null);
+              closeRequest(closingAsk, { link, note });
+            }}
+          />
+        );
+      })()}
 
       {newRequest ? (
         <NewRequestDialog
@@ -1890,6 +1908,55 @@ function StateCell({ ask, status, serverRecordsActor }: { ask: Ask; status: AskS
         <div className="s1-muted s1-req-state__note">answered by {ask.resolution.link}</div>
       ) : null}
     </div>
+  );
+}
+
+/** "Close request" (one dialog for demo and live): what answered it (prefilled with the file saved or replaced from the
+ *  thread) and a note, both optional, sent with the resolve. */
+function CloseRequestDialog({
+  pending,
+  initialLink,
+  onCancel,
+  onClose,
+}: {
+  pending: boolean;
+  initialLink: string;
+  onCancel: () => void;
+  onClose: (link: string | null, note: string | null) => void;
+}) {
+  const [link, setLink] = useState(initialLink);
+  const [note, setNote] = useState("");
+  return (
+    <Dialog title="Close request" onClose={onCancel} size="md">
+      <form
+        className="s1-req-add__form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          onClose(link.trim() || null, note.trim() || null);
+        }}
+      >
+        <label className="s1-modal__field">
+          <span>
+            What answered it <span className="s1-optional">(optional)</span>
+          </span>
+          <input className="s1-input" value={link} maxLength={2000} autoFocus onChange={(e) => setLink(e.target.value)} placeholder="e.g. the re-sent file, or the client's reply" />
+        </label>
+        <label className="s1-modal__field">
+          <span>
+            Note <span className="s1-optional">(optional)</span>
+          </span>
+          <input className="s1-input" value={note} maxLength={2000} onChange={(e) => setNote(e.target.value)} />
+        </label>
+        <div className="s1-modal__actions">
+          <button className="s1-button" type="button" onClick={onCancel}>
+            Cancel
+          </button>
+          <button className="s1-button s1-button--pri" type="submit" disabled={pending}>
+            Close request
+          </button>
+        </div>
+      </form>
+    </Dialog>
   );
 }
 

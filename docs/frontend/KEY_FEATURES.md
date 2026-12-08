@@ -90,7 +90,8 @@ Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the scr
 - New request on the picked node — `frontend/features/s1/tests/newRequest.test.tsx` › "adds a not-yet-sent request with the picked node's key, and the tree lists it there"
 - Attach a file to a new request — `frontend/features/s1/tests/newRequest.test.tsx` › "sends the attachment with the request (DA-2), in live and the demo alike; the page keeps no copy of it"
 - Send all not-yet-sent requests, or one from its row — `frontend/features/s1/tests/requestScreensServer.test.tsx` › "sends every not-yet-sent request in the sub-tab from one button, and one from its row"
-- Close a request — `frontend/features/s1/tests/requestScreensServer.test.tsx` › "closes in one click: Closed at once in the row and the thread, then the pop-up once the server agrees"
+- Close a request — `frontend/features/s1/tests/requestScreensServer.test.tsx` › "closes from the dialog: Closed at once in the row and the thread, then the pop-up once the server agrees"
+- Close a request with what answered it (link) and a note — `frontend/features/s1/tests/requestThreads.test.tsx` › "closes from the Close request dialog, sending what answered it and the note"
 - Reopen a closed request — `frontend/features/s1/tests/requestReopen.test.tsx` › "names who reopened it on the row"
 - Notes on a request, also before it is sent — `frontend/features/s1/tests/requestNotes.test.tsx` › "takes a note on a request not yet sent, too"
 - Reply files: Preview, Download, Save to, Replace — `frontend/features/s1/tests/replyFileActions.test.tsx` › "offers Preview, Download, Save to and Replace on a reply file, and not on the raised-on chip"
@@ -128,7 +129,6 @@ Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the scr
 
 These are listed so they are not forgotten. Each gets a test when it is brought back.
 
-- Close a request with what answered it (link) and a note (section 2, row 1) — no test yet
 - Pick which draft requests go out together (section 2, row 3) — no test yet
 - Activity log Sign-offs tab (section 2, row 4) — no test yet
 - Requests page lists the requests the app holds when the tree read fails (section 2, row 5) — no test yet
