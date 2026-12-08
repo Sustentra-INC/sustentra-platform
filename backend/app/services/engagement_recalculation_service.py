@@ -1611,6 +1611,13 @@ class EngagementRecalculationService:
         missing = [n for n in names if n in record.fields and record.fields[n].status not in REVIEWED]
         absent = [n for n in names if n not in record.fields]
         missing += record.unaccepted_period_fields()  # E6: a service period nobody has accepted holds the record back
+        if record.has_alternate and "activity_quantity" in missing:
+            # E7: a bill with two quantities that waits for the one that counts names the choice that is open
+            other, basis = record.fields["alternate_quantity"], record.fields.get("quantity_basis")
+            if other.status not in (*REVIEWED, "rejected"):
+                missing.append("alternate_quantity")
+            if basis is not None and basis.status not in REVIEWED:
+                missing.append("quantity_basis")
         if missing or absent:
             awaiting.append({"document_id": record.document_id, "record": record.label,
                              "canonical_type_id": record.canonical_type_id,

@@ -547,6 +547,16 @@ class ReviewedRecord:
             self.fields["activity_unit"], self.other_unit = shown, unit
         self.swapped = not self.swapped
 
+    def may_swap_to_alternate(self, explicit: bool) -> bool:
+        """Whether the other quantity may count instead. Never one a person rejected (or asked for more evidence on):
+        the accepted quantity keeps counting. One nobody has decided yet counts only when a person chose it
+        (``explicit``; the record then waits for its acceptance) or when the counting quantity is not accepted either."""
+
+        other, current = self.fields["alternate_quantity"], self.fields["activity_quantity"]
+        if other.status in ("rejected", "needs_more_evidence"):
+            return False
+        return other.status in REVIEWED or explicit or current.status not in REVIEWED
+
     def count_dimension(self, dimension: str) -> None:
         """The line counts in ``dimension`` (its company unit's): when a person has not chosen and only the other
         quantity is in it, that one counts."""
@@ -560,7 +570,8 @@ class ReviewedRecord:
             except fuel_units.UnitError:
                 return None
 
-        if of(self.fields["activity_quantity"]) != dimension and of(self.fields["alternate_quantity"]) == dimension:
+        if (of(self.fields["activity_quantity"]) != dimension and of(self.fields["alternate_quantity"]) == dimension
+                and self.may_swap_to_alternate(explicit=False)):
             self.swap_alternate()
 
     @property
@@ -1157,8 +1168,11 @@ def _apply_basis(record: ReviewedRecord) -> None:
     decided = item.status in REVIEWED
     basis = item.value if decided and item.value in ("primary", "alternate") else item.extracted
     record.basis_decided = decided and item.value in ("primary", "alternate")
-    if basis == "alternate":
+    if basis == "alternate" and record.may_swap_to_alternate(explicit=record.basis_decided):
         record.swap_alternate()
+    elif (not record.basis_decided and record.fields["activity_quantity"].status in ("rejected", "needs_more_evidence")
+          and record.fields["alternate_quantity"].status in REVIEWED):
+        record.swap_alternate()  # the first quantity was turned down and the second one is accepted: it counts
 
 
 def _one_field(same: list[ReviewedField]) -> ReviewedField:

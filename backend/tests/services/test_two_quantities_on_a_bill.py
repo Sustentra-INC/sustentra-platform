@@ -177,3 +177,66 @@ def test_company_units_is_validated() -> None:
     for bad in ({GAS_KC: "furlongs"}, {GAS_KC: 5}, {"": "therm"}, ["therm"]):
         with pytest.raises(ValueError):
             check({"company_units": bad})
+
+
+# --- review: a quantity a person rejected never becomes the one that counts ----------------------------------------
+def _with_alternate(decision: str | None, basis: str | None = "primary", decided: str | None = None) -> FakeStore:
+    """``_store`` with the second quantity (therms) decided as ``decision`` (None: nobody decided it)."""
+
+    store = _store(basis, decided)
+    kept = []
+    for review in store.reviews["D1"]:
+        if review["field_name"] == "alternate_quantity":
+            if decision is None:
+                continue
+            if decision == "rejected":
+                review = {**review, "decision": "rejected", "reviewed_value": None, "reviewed_unit": None}
+        kept.append(review)
+    store.reviews["D1"] = kept
+    return store
+
+
+def test_a_rejected_second_quantity_never_counts_whatever_the_company_unit_says() -> None:
+    therms = {GAS_KC: {"quantity": 1000, "unit": "therms"}}
+    response = run(_with_alternate("rejected"), reported_activity=therms)
+    assert _co2(response) == pytest.approx(CCF_T, rel=1e-12)  # 5.444 t: the accepted ccf keeps counting
+    assert response["awaiting_review"] == []
+
+
+def test_a_rejected_second_quantity_never_counts_when_the_bill_bills_in_it() -> None:
+    response = run(_with_alternate("rejected", basis="alternate"))
+    assert _co2(response) == pytest.approx(CCF_T, rel=1e-12)
+    assert response["awaiting_review"] == []
+
+
+def test_a_second_quantity_nobody_accepted_does_not_replace_an_accepted_one_by_default() -> None:
+    therms = {GAS_KC: {"quantity": 1000, "unit": "therms"}}
+    assert _co2(run(_with_alternate(None, basis="alternate"))) == pytest.approx(CCF_T, rel=1e-12)
+    assert _co2(run(_with_alternate(None), reported_activity=therms)) == pytest.approx(CCF_T, rel=1e-12)
+
+
+def test_a_person_choosing_the_second_quantity_waits_for_it_to_be_accepted() -> None:
+    response = run(_with_alternate(None, decided="alternate"))
+    assert response["categories"]["stationary_combustion"] is None
+    assert [(i["document_id"], i["fields"]) for i in response["awaiting_review"]] == [
+        ("D1", ["activity_quantity"])]  # the counting quantity is now the therms, which nobody accepted
+
+
+def test_a_rejected_first_quantity_lets_the_accepted_second_one_count() -> None:
+    store = _store("primary")
+    store.reviews["D1"] = [{**r, "decision": "rejected", "reviewed_value": None, "reviewed_unit": None}
+                           if r["field_name"] == "activity_quantity" else r for r in store.reviews["D1"]]
+    assert _co2(run(store)) == pytest.approx(THERM_T, rel=1e-12)
+
+
+def test_a_waiting_record_names_the_open_choice() -> None:
+    store = _store("primary")
+    store.reviews["D1"] = [r for r in store.reviews["D1"] if r["field_name"] not in ("activity_quantity",
+                                                                                      "alternate_quantity")]
+    response = run(store)
+    assert [(i["document_id"], i["fields"]) for i in response["awaiting_review"]] == [
+        ("D1", ["activity_quantity", "alternate_quantity", "quantity_basis"])]
+    undecided = _store("primary")
+    undecided.reviews["D1"] = [r for r in undecided.reviews["D1"] if r["field_name"] not in (
+        "activity_quantity", "quantity_basis")]
+    assert [i["fields"] for i in run(undecided)["awaiting_review"]] == [["activity_quantity", "quantity_basis"]]
