@@ -204,6 +204,14 @@ describe("the Evidence tree", () => {
     expect(screen.getByText("Set aside")).toBeInTheDocument();
   });
 
+  it("shows Set aside with None yet when nothing is set aside", async () => {
+    mocks.byPath = { [TREE_PATH]: { ...TREE, set_aside: [] } };
+    render(<Harness />);
+    const title = await screen.findByText("Set aside");
+    await expandAll();
+    expect(within(title.closest("section") as HTMLElement).getByText("None yet")).toBeInTheDocument();
+  });
+
   it("draws no bar segment for a zero count, so an empty row shows no coloured stubs", async () => {
     render(<Harness />);
     await screen.findByRole("button", { name: "Expand all" });
