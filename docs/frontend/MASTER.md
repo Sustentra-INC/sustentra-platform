@@ -214,7 +214,7 @@ The backend part is in the changelog on `fc5f4915`. Whether the frontend already
 | 11.10 | Correct has no reason field; the backend will require one | BOTH (E8) | blocked: E8 not live | `ExtractionReview.tsx:1411-1430` (per audit 6 Dec, not re-checked) |
 | 11.11 | GWP set can't be changed on Verification. Ask Thanishque whether it should be. | FRONTEND-ONLY | blocked: Thanishque | `calculationPanels.test.tsx` › "names the GWP set chosen in Methodology review and offers no picker of its own" |
 | 11.12 | Out-of-date proration wording | FRONTEND-ONLY | open | `QualityChecksPanel.tsx:83`, `CalculationPanels.tsx:106` |
-| 11.13 | "New fuel" offered in a locked category: hide it | FRONTEND-ONLY | open | `EvidenceTree.tsx:648-651` |
+| 11.13 | "New fuel" offered in a locked category: hide it | FRONTEND-ONLY | done (branch `feat/haul-2`): no "New fuel" under a category the server marks `locked`. In REMOVED.md. | `EvidenceTree.tsx:648`. Test: `tests/evidenceTree.test.tsx` › "offers no New fuel in a locked category, and still offers it in the others" |
 
 **Other open items**
 

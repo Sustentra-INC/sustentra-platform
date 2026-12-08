@@ -307,6 +307,23 @@ describe("the Evidence tree", () => {
     await waitFor(() => expect(onMovePlacement).toHaveBeenCalledWith("scan", { from: "block:unassigned", to: "stationary:general" }));
   });
 
+  it("offers no New fuel in a locked category, and still offers it in the others", async () => {
+    const locked = structuredClone(TREE);
+    locked.blocks.supporting.scopes[0].categories[0].locked = true;
+    mocks.byPath = { [TREE_PATH]: TREE };
+    const { unmount } = render(<Harness />);
+    await expandAll();
+    const before = screen.getAllByRole("button", { name: "New fuel" }).length;
+    const open = (label: string) => within(screen.getByText(label).closest("section") as HTMLElement).queryAllByRole("button", { name: "New fuel" });
+    expect(open("Stationary combustion")).toHaveLength(1);
+    unmount();
+    mocks.byPath = { [TREE_PATH]: locked };
+    render(<Harness />);
+    await expandAll();
+    expect(open("Stationary combustion")).toHaveLength(0);
+    expect(screen.getAllByRole("button", { name: "New fuel" })).toHaveLength(before - 1);
+  });
+
   it("says a locked category is not in scope: no counts, no bar, no 0%, no review on its lines (S-04)", async () => {
     const locked = structuredClone(TREE);
     locked.blocks.supporting.scopes[0].categories[0].locked = true;

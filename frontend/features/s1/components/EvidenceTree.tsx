@@ -645,7 +645,7 @@ export function EvidenceTree(props: EvidenceTreeProps) {
       >
         {category.level2s.map((l2) => level2Node(scope.scope, category, l2))}
         {generalNode(scope, category)}
-        {props.writesEnabled && !filtered ? (
+        {props.writesEnabled && !filtered && !category.locked ? (
           <button className="s1-linklike s1-et-add" type="button" onClick={() => setDialog({ kind: "newFuel", scope: scope.scope, scopeLabel: scope.label, category })}>
             <Plus aria-hidden /> New fuel
           </button>
