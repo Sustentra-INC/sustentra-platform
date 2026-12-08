@@ -164,7 +164,7 @@ describe("reply file actions", () => {
     expect(within(thread().querySelector(".s1-reqthread__raised") as HTMLElement).getAllByRole("button")).toHaveLength(1);
   });
 
-  it("saves to the server's suggested folder: the row says where, the server adds the thread's line, closing is one click", async () => {
+  it("saves to the server's suggested folder: the row says where, the server adds the thread's line, closing asks what answered it", async () => {
     const { filed, calls, onResolve } = setup();
     const pop = await openSave();
     expect(pop).toHaveTextContent(`${SEED_FILE} will be added as a new document.`);
@@ -187,9 +187,12 @@ describe("reply file actions", () => {
     expect(thread().textContent!.match(/by M\. Osei/g)).toHaveLength(1);
     // Saving leaves the status alone; closing is a person's choice.
     expect(document.querySelector('[data-thread-for="ASK-SEED-1"]')!.closest("tr")!.querySelector(".s1-req-state__label")).toHaveTextContent("Awaiting your review");
+    // The Close request dialog offers the saved file as what answered it.
     fireEvent.click(within(thread()).getByRole("button", { name: "Close request" }));
-    expect(screen.queryByRole("dialog")).toBeNull();
-    await waitFor(() => expect(onResolve).toHaveBeenCalledWith("ASK-SEED-1"), SOON);
+    const dialog = screen.getByRole("dialog", { name: "Close request" });
+    const link = (within(dialog).getByLabelText(/What answered it/) as HTMLInputElement).value;
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close request" }));
+    await waitFor(() => expect(onResolve).toHaveBeenCalledWith("ASK-SEED-1", { link: link || null, note: null }), SOON);
   }, 20000);
 
   it("makes a new folder only under Summary documents and workbook, and sends its name", async () => {

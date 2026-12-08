@@ -165,6 +165,33 @@ export function setupSavePayload(
   return { payload, problems };
 }
 
+/** One spelling for two equal values, whatever order their keys came in. */
+function sameShape(value: unknown): string {
+  return JSON.stringify(value, (_key, v: unknown) =>
+    v && typeof v === "object" && !Array.isArray(v)
+      ? Object.fromEntries(Object.entries(v as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b)))
+      : v
+  );
+}
+
+/**
+ * True when a Setup save would send exactly what the server last answered (`saved`): the same name, client, period
+ * and settings. Such a save changes nothing, so it is not sent (it would only add a "changed Setup" row to the
+ * Activity log). Any difference, or a doubt, is a save.
+ */
+export function setupSaveChangesNothing(config: EngagementConfig, saved: BackendEngagement): boolean {
+  const body = engagementToBackend(config, saved.settings);
+  const kept: Record<string, unknown> = { ...saved.settings };
+  for (const key of NOT_SENT) delete kept[key];
+  return (
+    body.name === saved.name &&
+    (body.client_name ?? null) === (saved.client_name ?? null) &&
+    (body.reporting_period_start ?? null) === (saved.reporting_period_start ?? null) &&
+    (body.reporting_period_end ?? null) === (saved.reporting_period_end ?? null) &&
+    sameShape(body.settings) === sameShape(kept)
+  );
+}
+
 export async function listEngagements(): Promise<BackendEngagement[]> {
   return (await api<{ items: BackendEngagement[] }>("/engagements")).items;
 }

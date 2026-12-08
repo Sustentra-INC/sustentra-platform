@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
-import { act, createEvent, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 import { ApiError } from "../../../lib/api";
 import { awaitingReviewCount, requestTreeView, type TreeNode } from "../api/requestTree";
@@ -309,5 +309,73 @@ describe("sidebar: Requests in the bottom group", () => {
       </S1Chrome>
     );
     expect(within(footer()).getByLabelText("2 awaiting your review")).toHaveTextContent("2");
+  });
+});
+
+describe("Requests page when the tree can't be read", () => {
+  it("says so and lists the requests the page holds, with their status and no folders", async () => {
+    const tree = demoTreeApi(() => ({ asks: seedAsks }));
+    // The server's route, not the demo's instant answer.
+    tree.api.loadNow = undefined;
+    tree.api.load = () => Promise.reject(new ApiError(500, "Server error", { detail: "Server error" }, null));
+    render(
+      <EvidenceRequests
+        treeApi={tree.api}
+        engagement={engagementConfig}
+        asks={seedAsks}
+        coverage={{ rules: [] }}
+        onSaveAsk={vi.fn()}
+        onSend={vi.fn(() => 1)}
+        onResolve={vi.fn()}
+        onWithdraw={vi.fn()}
+        onEdit={vi.fn()}
+        onReopen={vi.fn()}
+        onOpenSource={vi.fn()}
+      />
+    );
+    expect(await screen.findByText("Couldn’t load Requests", {}, SOON)).toBeInTheDocument();
+    expect(requestRows()).toHaveLength(seedAsks.length);
+    expect(document.querySelectorAll("tr.s1-reqtree-group")).toHaveLength(0);
+    for (const ask of seedAsks) expect(document.querySelector(`[data-thread-for="${ask.id}"]`)).toHaveTextContent(ask.whatIsNeeded);
+    expect(screen.queryByText("No requests match.")).toBeNull();
+  });
+});
+
+describe("Requests page: values waiting for review", () => {
+  const page = (valuesToReview: number, onReview = vi.fn()) => {
+    render(
+      <EvidenceRequests
+        treeApi={demoTreeApi(() => ({ asks: seedAsks })).api}
+        engagement={engagementConfig}
+        asks={seedAsks}
+        coverage={{ rules: [] }}
+        valuesToReview={valuesToReview}
+        onReview={onReview}
+        onSaveAsk={vi.fn()}
+        onSend={vi.fn(() => 1)}
+        onResolve={vi.fn()}
+        onWithdraw={vi.fn()}
+        onEdit={vi.fn()}
+        onReopen={vi.fn()}
+        onOpenSource={vi.fn()}
+      />
+    );
+    return onReview;
+  };
+
+  it("shows the count of values waiting for review, and Review now opens the review", () => {
+    const onReview = page(3);
+    expect(screen.getByText("3 values waiting for review")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Review now" }));
+    expect(onReview).toHaveBeenCalledTimes(1);
+  });
+
+  it("says value for one, and shows nothing when none is waiting", () => {
+    page(1);
+    expect(screen.getByText("1 value waiting for review")).toBeInTheDocument();
+    cleanup();
+    page(0);
+    expect(screen.queryByText(/waiting for review/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Review now" })).toBeNull();
   });
 });
