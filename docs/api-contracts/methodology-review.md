@@ -62,10 +62,11 @@ Conventions:
 
   `GET` also returns each catalog def's `parts` (`[{key, label, kind: "text" | "list" | "percent" | "enum", allowed?}]`) for entity, factor and gwp, so a blank row can be drawn.
 
-- **Boxes** (`boxes[]` in `GET`; PR 1 of 4). The page is drawn as boxes, in the order of Claire's sheet. A box is a view of fields: nothing is stored on it, and it has no action of its own yet (accepting a box, its history, a request on a box and notes by box come in the next PRs). Each entry: `{ "box", "label", "field_ids", "row_groups", "shown", "notes_key" }`.
+- **Boxes** (`boxes[]` in `GET`; PR 1 of 4). The page is drawn as boxes, in the order of Claire's sheet. A box is a view of fields: nothing is stored on it. Its own actions (PR 2 of 4) are Accept the box, the box's history, a note on the box and a client request on the box; each is below. Each entry: `{ "box", "label", "field_ids", "row_groups", "shown", "notes_key", "request_key" }`.
   - `field_ids`: the fixed fields of the box in the sheet's row order. Rows the reviewer added or the read found (`entity:`, `factor:scope1:`, `factor:scope2:`, `gwp:`) are not listed; they belong to the box named by `row_groups` (the row's catalog def also carries `box`).
   - `shown`: `false` only for the three scope boxes, and only when Scopes covered has a value that leaves the scope out (see below). A hidden box is hidden with every field in it.
-  - `notes_key`: the `target_key` for a `methodology_section` note on the box (the box id; where a box is also a group it is the group id, so notes already filed under the group stay on the box).
+  - `notes_key`: the `target_key` for a `methodology_section` note on the box (the box id; where a box is also a group it is the group id, so notes already filed under the group stay on the box). Post and read it with `POST /engagements/{id}/comments` and `GET .../comments` as `{target_type: "methodology_section", target_key: notes_key}`, as for any note; the notes show in the activity feed and in the workpaper's Notes sheet ("Methodology review, section: <box label>").
+  - `request_key` (PR 2): the `source.fieldKey` for a client request on the whole box, `"box:<box id>"` (for example `box:boundary`). See "Mark a row or a box for client follow-up".
 
 | `box` | `label` | `field_ids` (in order) | `row_groups` |
 |---|---|---|---|
@@ -157,6 +158,32 @@ Ask Sustentra's AI to propose values from the client's summary documents (report
 - Errors: `404` (unknown or removed field), `409` (already decided, or nothing to accept: sentences).
 - Idempotency: a repeat is `409` ("already ..."): reload the field and show its state.
 
+## POST /api/v1/engagements/{engagement_id}/methodology-review/boxes/{box}/accept  `[PR 2 of 4]`
+
+"Accept" on a whole box (PRO-37). Every pending field of the box that has something to accept is accepted in one transaction, each through the same rules as `POST .../{field_id}/accept` (the suggestion's value, or the value already set), so each field's stored decision, history and effect on the calculation are exactly what accepting it by itself gives. The fields' own history event also carries `box` (the box id); the field's response record is otherwise unchanged. A row of the box (an entity, a factor source or a GWP set, read or added) is a field of it.
+
+- Who: writers (`403` provider_admin and clients). No body. `404 box_not_found` for an id that is not one of `boxes[].box` (the old `scope2` group is not a box), `404` for another org's engagement, `409 Engagement is archived.`
+- Response `200`: `{ "box", "label", "accepted": [field_id], "skipped": [{ "field_id", "label", "code", "reason" }], "fields": [record] }`. `accepted` and `fields` are in field id order; `fields` are the accepted records as `GET` returns them. `skipped` lists every other field of the box with a code and a plain sentence (`reason`):
+  - `not_shown`: the field is not on the page (an optional field with no value, or the whole box is hidden by Scopes covered);
+  - `already_decided`: accepted, edited or rejected already (Revert it first to decide again);
+  - `nothing_to_accept`: nothing was suggested and no value is set, or a blank reviewer-added row;
+  - `cannot_accept`: the value to accept no longer fits the field (the sentence says why); `history_full`: the record is too large to take one more event (a single Accept answers `422` for the same field);
+  - `has_issue`: reserved for PR 3 (a row with an open Issue is left for Resolve; open question Q12). **Never returned yet.**
+- It never fails part-way: a field that cannot be accepted is skipped and the rest are accepted. Every save is in one transaction, so an unexpected failure leaves nothing saved.
+- `409 Nothing in '<box label>' is waiting to be accepted.` when no field could be accepted (nothing is written or logged). Show `skipped` from the last `GET` or reload.
+- Audit and activity: one `methodology_box_accepted` event `{ box, count, field_ids, at }` (ids only, never a value, quote, reason or label), shown as "<who> accepted N items in <box label> in Methodology". There is no `methodology_decision` event per field for it.
+- Numbers: the same as accepting each field one by one. The boxes that feed the calculation are `boundary` (the approach and the entity rows), `factors` (emission factor sources) and `gwp`. Example (Kansas City Plant natural gas, 65,000 MMBtu; CO2 3,448.9 t, CH4 0.065 t, N2O 0.0065 t): a pending GWP suggestion of AR4 calculates on the default AR5, 3,448.9 + 0.065 x 28 + 0.0065 x 265 = **3,452.4425 t CO2e**; after Accept on the `gwp` box (or on the `gwp` field) it calculates on AR4, 3,448.9 + 0.065 x 25 + 0.0065 x 298 = **3,452.462 t CO2e**, the same either way.
+
+## GET /api/v1/engagements/{engagement_id}/methodology-review/boxes/{box}/history?limit=  `[PR 2 of 4]`
+
+The box's edit log (PRO-35): every event of every field and row in the box (a removed row's events stay) merged with the box's own events, newest first.
+
+- Who: readers (provider_admin may read). `limit` 1 to 200, default 50 (`422` otherwise). `404 box_not_found` for an unknown box.
+- Response `200`: `{ "box", "label", "items": [entry] }`. Two kinds of entry, both with `scope`, `at`, `by: { name, login }` and a one-line `text` ready to show:
+  - `scope: "field"`: `{ field_id, label, box, action, from, to, from_text, to_text, edited, restored?, via_box_accept? }`. `action` is `accept`, `edit`, `reject`, `revert`, `add_row` or `remove_row`. `from` and `to` are the values (as `GET` returns them) and `from_text` and `to_text` the same in plain words (`"nothing"` for no value, `to_text: "rejected"` for a rejection, `"unknown"` when the earlier event was dropped). `from` is worked out at read time (the value after the field's earlier event, or the suggestion for the first one). `edited` is true for an edit. `via_box_accept` is true when a whole-box Accept made it. Example `text`: `Edited 'Consolidation approach': Equity Share → Operational Control`.
+  - `scope: "box"`: a whole-box Accept, `{ box, label, action: "accept_box", count, field_ids }`, `text`: `Accepted 2 items in 'Scope 1 emission categories'`. It sorts before the field entries it made.
+- Depth (ruling Q14): each field keeps its newest 50 events; older ones exist only in the audit log without values. Box events come from the audit log.
+
 ## POST /api/v1/engagements/{engagement_id}/methodology-review/{field_id}/edit  `[live on staging]`
 
 - Who: writers. Body: `{ "value": <value for the field's kind> }`. Works from any state.
@@ -217,9 +244,9 @@ Where each suggestion read from this document is printed on it, so the viewer ca
 `entry` is the index of a list entry's quote, else `null`. `rects` are 0..1 fractions of the page, one per printed line. `located: false` means the quote is not printed on that page (or the page is not a PDF, or it is a scan with no text): show the quote text, do not draw a box.
 - Errors: `404 Document not found.`
 
-## Mark a row for client follow-up
+## Mark a row or a box for client follow-up
 
-Not a Methodology route: call `POST /api/v1/engagements/{engagement_id}/requests` with `source.origin: "methodology_row"` and `source.fieldKey` set to the row's `field_id` (see [requests.md](requests.md)). A row has at most one open request: a second call returns the open one (`200`).
+Not a Methodology route: call `POST /api/v1/engagements/{engagement_id}/requests` with `source.origin: "methodology_row"` and `source.fieldKey` set to the row's `field_id`, or (PR 2 of 4, PRO-31) to a whole box's `request_key` (`"box:<box id>"`, for example `box:gwp`) (see [requests.md](requests.md)). A row or a box has at most one open request: a second call returns the open one (`200`). A request on a box is a different request from one on a line of it; both work. `404 box_not_found` for `box:` plus an id that is not a box. In the Requests tree (Methodology tab) a box's request is filed on the node of the box's group: `methodology:<box id>` where the box is a group (`boundary`, `gases`, `scope1`, `biogenic`, `exclusions`, `factors`, `gwp`, `calculation`, `base_year`), and `methodology:scope2` for `scope2_location` and `scope2_market`.
 
 ---
 

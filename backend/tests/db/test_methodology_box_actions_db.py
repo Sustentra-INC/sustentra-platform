@@ -1,0 +1,428 @@
+"""PR 2 of 4, actions on a whole Methodology box (PRO-37 Accept box, PRO-35 box history, PRO-33 note on a box, PRO-31
+client request on a box), through the real app and Postgres RLS. No AI call is made anywhere in this file.
+
+Needs TEST_DATABASE_URL (owner, for seeding) and TEST_APP_DATABASE_URL (app_user).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import json
+from typing import Any
+
+import pytest
+
+from backend.app.services import consolidation_basis, ef_source, methodology_gwp
+from backend.tests.db.test_engagements import (  # noqa: F401 - `seeded` is an autouse fixture
+    BASE,
+    _admin,
+    _call,
+    call,
+    create,
+    pytestmark,
+    seeded,
+)
+from backend.tests.db.test_methodology_boxes_db import decided, pick, seed
+from backend.tests.db.test_methodology_review import SUGGESTION, act, add_row, record, review, suggest
+from backend.tests.services.test_engagement_recalculation_service import _own
+from backend.tests.services.test_recalculation_lines import GAS_KC, _by_key, _engagement, _gas_store, _service
+
+STATIONARY, MOBILE, PROCESS, FUGITIVE = (f"category:scope1:{k}" for k in ("stationary", "mobile", "process", "fugitive"))
+
+
+def accept_box(eid: str, box: str, token: str = "a_member") -> Any:
+    return call("POST", f"{BASE}/{eid}/methodology-review/boxes/{box}/accept", token)
+
+
+def history(eid: str, box: str, token: str = "a_member", query: str = "") -> Any:
+    return call("GET", f"{BASE}/{eid}/methodology-review/boxes/{box}/history{query}", token)
+
+
+def box_events() -> list[dict[str, Any]]:
+    rows = asyncio.run(_admin("SELECT actor_user_id, metadata::text AS metadata FROM audit_logs "
+                              "WHERE event_type = 'methodology_box_accepted' ORDER BY created_at, id"))
+    return [{"actor": str(r["actor_user_id"]), **json.loads(r["metadata"])} for r in rows]
+
+
+def decision_events() -> int:
+    return asyncio.run(_admin("SELECT count(*) AS n FROM audit_logs WHERE event_type = 'methodology_decision'"))[0]["n"]
+
+
+def sug(value: Any) -> dict[str, Any]:
+    return {**SUGGESTION, "value": value}
+
+
+def without_box(history_events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [{k: v for k, v in e.items() if k not in ("box", "at")} for e in history_events]
+
+
+def comparable(rec: dict[str, Any]) -> dict[str, Any]:
+    """A stored record without the clock: what must be equal between a box Accept and a field Accept."""
+
+    return {"suggestion": rec["suggestion"], "status": rec["decision"]["status"], "value": rec["decision"]["value"],
+            "value_history": rec["value_history"], "history": without_box(rec["history"]),
+            "by": rec["decision"]["by"]}
+
+
+# --- Accept a whole box ---------------------------------------------------------------------------------------------
+
+def test_a_box_accept_gives_each_field_exactly_what_a_single_accept_gives() -> None:
+    boxed, single = create()["id"], create(name="Second")["id"]
+    for eid in (boxed, single):
+        suggest(eid, STATIONARY, sug("Yes"))
+        suggest(eid, MOBILE, sug("No"))
+        suggest(eid, FUGITIVE, sug("Not detected"))
+    done = accept_box(boxed, "scope1")
+    assert done.status_code == 200, done.text
+    body = done.json()
+    for field_id in (STATIONARY, MOBILE, FUGITIVE):
+        assert act(single, field_id, "accept").status_code == 200
+    assert body["accepted"] == [FUGITIVE, MOBILE, STATIONARY]  # in field id order, the order the rows are locked in
+    assert [f["field_id"] for f in body["fields"]] == body["accepted"]
+    for field_id in (STATIONARY, MOBILE, FUGITIVE):
+        a, b = record(boxed, field_id), record(single, field_id)
+        assert comparable(a) == comparable(b)
+        assert a["decision"]["status"] == "accepted" and a["decision"]["by"]["login"] == "member@acme.test"
+        assert [e["box"] for e in a["history"]] == ["scope1"]  # the field's own history says it came from the box
+        assert "box" not in b["history"][0]
+
+
+def test_the_response_and_one_audit_event_name_ids_only() -> None:
+    eid = create()["id"]
+    suggest(eid, STATIONARY, {**sug("Yes"), "quote": "A secret quote the audit log must never hold"})
+    suggest(eid, MOBILE, sug("No"))
+    body = accept_box(eid, "scope1").json()
+    assert body["box"] == "scope1" and body["label"] == "Scope 1 emission categories"
+    [event] = box_events()
+    assert event["box"] == "scope1" and event["count"] == 2 and event["field_ids"] == [MOBILE, STATIONARY]
+    assert set(event) == {"actor", "box", "count", "field_ids", "at"}  # no value, quote, reason or label
+    assert "secret" not in json.dumps(event) and decision_events() == 0  # one box event instead of one per field
+
+
+def test_skipped_fields_say_why() -> None:
+    eid = create()["id"]
+    suggest(eid, STATIONARY, sug("Yes"))  # accepted by the box
+    suggest(eid, MOBILE, sug("No"))
+    assert act(eid, MOBILE, "accept").status_code == 200  # already decided
+    suggest(eid, PROCESS, sug("No"))
+    assert act(eid, PROCESS, "edit", {"value": "Yes"}).status_code == 200  # edited counts as decided
+    # FUGITIVE has no record at all: nothing to accept
+    body = accept_box(eid, "scope1").json()
+    assert body["accepted"] == [STATIONARY]
+    skipped = {s["field_id"]: s for s in body["skipped"]}
+    assert set(skipped) == {MOBILE, PROCESS, FUGITIVE}
+    assert skipped[MOBILE]["code"] == "already_decided" and skipped[MOBILE]["reason"] == "'Scope 1 Mobile Combustion' is already accepted."
+    assert skipped[PROCESS]["code"] == "already_decided" and "edited" in skipped[PROCESS]["reason"]
+    assert skipped[FUGITIVE]["code"] == "nothing_to_accept" and skipped[FUGITIVE]["label"] == "Scope 1 Fugitive Emissions"
+    assert record(eid, PROCESS)["decision"]["status"] == "edited" and record(eid, PROCESS)["decision"]["value"] == "Yes"
+    # no row is made for a field with nothing on it
+    assert asyncio.run(_admin("SELECT count(*) AS n FROM workpaper_items WHERE item_key = $1", FUGITIVE))[0]["n"] == 0
+
+
+def test_hidden_fields_and_a_hidden_box_are_not_accepted() -> None:
+    eid = create()["id"]
+    suggest(eid, "boundary:acquisitions", sug("Acquired a plant in March"))  # an optional field with a value shows
+    suggest(eid, "boundary:leased_space", sug("Leases are excluded"))
+    assert act(eid, "boundary:leased_space", "revert").status_code == 409  # pending: nothing to revert (it stays shown)
+    suggest(eid, "category:scope1:stationary", sug("Yes"))
+    seed(eid, "scopes:covered", decided([pick("Scope 2 market-based")]))  # Scope 1 is not covered: its box is hidden
+    refused = accept_box(eid, "scope1")
+    assert refused.status_code == 409 and refused.json()["detail"] == "Nothing in 'Scope 1 emission categories' is waiting to be accepted."
+    assert record(eid, STATIONARY)["decision"] is None
+    body = accept_box(eid, "boundary").json()
+    assert "boundary:acquisitions" in body["accepted"] and "boundary:leased_space" in body["accepted"]
+    reasons = {s["field_id"]: s["code"] for s in body["skipped"]}
+    assert reasons["scopes:covered"] == "already_decided" and reasons["reporting_period"] == "nothing_to_accept"
+    # an optional field with no value is not on the page: skipped as not shown
+    assert accept_box(create(name="Third")["id"], "base_year").status_code == 409
+    eid2 = create(name="Fourth")["id"]
+    suggest(eid2, "base_year:year", sug(2020))
+    skipped = {s["field_id"]: s["code"] for s in accept_box(eid2, "base_year").json()["skipped"]}
+    assert skipped == {"base_year:policy": "nothing_to_accept", "base_year:restatement": "not_shown"}
+
+
+def test_a_field_that_cannot_be_accepted_is_skipped_and_the_rest_accept() -> None:
+    eid = create()["id"]
+    suggest(eid, "consolidation_approach", sug("Equity Share"))
+    suggest(eid, "reporting_period", sug("not a date range"))  # a suggestion that does not fit the field now
+    row = add_row(eid, "entities").json()["field_id"]  # a blank row the reviewer has not filled in
+    body = accept_box(eid, "boundary").json()
+    assert body["accepted"] == ["consolidation_approach"]
+    by_code = {s["field_id"]: s["code"] for s in body["skipped"]}
+    assert by_code["reporting_period"] == "cannot_accept" and by_code[row] == "cannot_accept"
+    assert next(s for s in body["skipped"] if s["field_id"] == row)["reason"]  # a sentence from the field's own rules
+    assert record(eid, "reporting_period")["decision"] is None and record(eid, "reporting_period")["history"] == []
+    assert record(eid, "consolidation_approach")["decision"]["status"] == "accepted"
+    # rows are part of their box: a read-in factor source row is accepted with the Emission factors box
+    suggest(eid, "factor:scope1:ab12cd34ef56", sug({"database": "EPA GHG Emission Factors Hub", "edition": "2025"}))
+    assert accept_box(eid, "factors").json()["accepted"] == ["factor:scope1:ab12cd34ef56"]
+
+
+def test_nothing_is_half_saved_when_a_save_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    from backend.app.api import methodology_review as api
+
+    eid = create()["id"]
+    for field_id in (STATIONARY, MOBILE, PROCESS):
+        suggest(eid, field_id, sug("Yes"))
+    real, saves = api._save, []
+
+    async def failing(db: Any, engagement: Any, field_id: str, rec: Any, user: Any) -> Any:
+        if len(saves) == 2:
+            raise RuntimeError("the database went away")
+        saves.append(field_id)
+        return await real(db, engagement, field_id, rec, user)
+
+    monkeypatch.setattr(api, "_save", failing)
+    with pytest.raises(RuntimeError):
+        accept_box(eid, "scope1")
+    assert len(saves) == 2  # two were written inside the transaction ...
+    monkeypatch.undo()
+    for field_id in (STATIONARY, MOBILE, PROCESS):  # ... and none of them is there
+        assert record(eid, field_id)["decision"] is None and record(eid, field_id)["history"] == []
+    assert box_events() == []
+    assert accept_box(eid, "scope1").status_code == 200  # and the box still accepts afterwards
+
+
+def test_a_record_too_full_to_take_another_event_is_skipped_not_failed() -> None:
+    eid = create()["id"]
+    suggest(eid, STATIONARY, sug("Yes"))
+    suggest(eid, MOBILE, sug("No"))
+    seed(eid, MOBILE, {"suggestion": sug("No"), "history": [], "value_history": [], "padding": "x" * (32 * 1024)})
+    body = accept_box(eid, "scope1").json()
+    assert body["accepted"] == [STATIONARY]
+    assert (MOBILE, "history_full") in [(s["field_id"], s["code"]) for s in body["skipped"]]
+    assert record(eid, STATIONARY)["decision"]["status"] == "accepted"
+
+
+def test_a_single_accept_and_a_box_accept_at_once_make_one_event() -> None:
+    eid = create()["id"]
+    for field_id in (STATIONARY, MOBILE, PROCESS, FUGITIVE):
+        suggest(eid, field_id, sug("Yes"))
+
+    async def together() -> list[Any]:
+        return list(await asyncio.gather(
+            _call("POST", f"{BASE}/{eid}/methodology-review/{STATIONARY}/accept", "a_admin"),
+            _call("POST", f"{BASE}/{eid}/methodology-review/boxes/scope1/accept", "a_member"),
+            _call("POST", f"{BASE}/{eid}/methodology-review/{PROCESS}/accept", "a_admin")))
+
+    first, boxed, third = asyncio.run(together())  # no deadlock: all three answer
+    assert boxed.status_code == 200 and first.status_code in (200, 409) and third.status_code in (200, 409)
+    for field_id in (STATIONARY, MOBILE, PROCESS, FUGITIVE):
+        rec = record(eid, field_id)
+        assert rec["decision"]["status"] == "accepted" and len(rec["history"]) == 1  # decided once, one event
+    won = {f for f in (STATIONARY, PROCESS) if record(eid, f)["history"][0].get("box") == "scope1"}
+    assert set(boxed.json()["accepted"]) == {MOBILE, FUGITIVE, *won}
+
+
+# --- the calculation: the GWP box ------------------------------------------------------------------------------------
+
+def rows_of(eid: str) -> dict[str, dict[str, Any]]:
+    out = asyncio.run(_admin("SELECT item_key, payload FROM workpaper_items WHERE engagement_id = $1::uuid AND kind = 'methodology'", eid))
+    return {r["item_key"]: (json.loads(r["payload"]) if isinstance(r["payload"], str) else r["payload"]) for r in out}
+
+
+def gas_total(records: dict[str, dict[str, Any]]) -> tuple[float, float, float]:
+    """Kansas City Plant natural gas, 65,000 MMBtu, through the engine, with the choices read from these records."""
+
+    engagement = _engagement(recalculation={})
+    engagement["methodology_gwp"] = methodology_gwp.choice_from_records(records)
+    engagement["methodology_ef_sources"] = ef_source.choice_from_records(records)
+    engagement[consolidation_basis.ATTACHED] = consolidation_basis.basis_from_records(records)
+    gas = _by_key(_service(_gas_store()).recalculate(engagement, _own))[GAS_KC]["results"]["gas_co2e_t"]
+    return gas["CO2"], gas["CH4"], gas["N2O"]
+
+
+def test_box_accept_of_the_gwp_box_moves_the_calculation_exactly_as_accepting_the_field_does() -> None:
+    boxed, single = create()["id"], create(name="Second")["id"]
+    for eid in (boxed, single):
+        suggest(eid, "gwp", sug({"set": "AR4", "horizon": "100-year"}))
+    # a suggestion is not a choice: the line calculates on the default AR5
+    #   CO2 3,448.9 t   CH4 0.065 t x 28 = 1.82 t   N2O 0.0065 t x 265 = 1.7225 t   total 3,452.4425 t CO2e
+    co2, ch4, n2o = gas_total(rows_of(boxed))
+    assert (co2, ch4, n2o) == pytest.approx((3448.9, 1.82, 1.7225)) and co2 + ch4 + n2o == pytest.approx(3452.4425)
+    assert accept_box(boxed, "gwp").json()["accepted"] == ["gwp"]
+    assert act(single, "gwp", "accept").status_code == 200
+    # once accepted AR4 drives it: CH4 0.065 x 25 = 1.625 t, N2O 0.0065 x 298 = 1.937 t; 3,448.9 + 1.625 + 1.937 = 3,452.462 t
+    after_box, after_single = gas_total(rows_of(boxed)), gas_total(rows_of(single))
+    assert after_box == after_single == pytest.approx((3448.9, 1.625, 1.937))
+    assert sum(after_box) == pytest.approx(3452.462)
+    assert comparable(record(boxed, "gwp")) == comparable(record(single, "gwp"))
+    assert methodology_gwp.choice_from_records(rows_of(boxed)) == methodology_gwp.choice_from_records(rows_of(single))
+    assert methodology_gwp.choice_from_records(rows_of(boxed))["set"] == "AR4"
+
+
+def test_box_accept_of_the_emission_factor_box_moves_the_scope_2_source_as_the_field_does() -> None:
+    boxed, single = create()["id"], create(name="Second")["id"]
+    row = "factor:scope2:ab12cd34ef56"
+    for eid in (boxed, single):
+        suggest(eid, row, sug({"database": "EPA GHG Emission Factors Hub", "edition": "2024"}))
+        assert ef_source.choice_from_records(rows_of(eid))["s2"]["source_id"] != "epa_ghg_hub_2024"  # pending: the default
+    accept_box(boxed, "factors")
+    act(single, row, "accept")
+    chosen = ef_source.choice_from_records(rows_of(boxed))
+    assert chosen == ef_source.choice_from_records(rows_of(single)) and chosen["s2"]["source_id"] == "epa_ghg_hub_2024"
+
+
+# --- permissions ------------------------------------------------------------------------------------------------------
+
+def test_permissions_for_accept_and_history() -> None:
+    eid = create()["id"]
+    suggest(eid, STATIONARY, sug("Yes"))
+    assert accept_box(eid, "scope1", "provider").status_code == 403
+    assert accept_box(eid, "scope1", "b_member").status_code == 404
+    assert history(eid, "scope1", "b_member").status_code == 404
+    assert history(eid, "scope1", "provider").status_code == 200  # support can read
+    assert record(eid, STATIONARY)["decision"] is None and box_events() == []
+    unknown = accept_box(eid, "scope2")  # the old combined group is not a box
+    assert unknown.status_code == 404
+    assert unknown.json()["detail"] == {"code": "box_not_found", "message": "That section isn't on the Methodology Review screen."}
+    assert history(eid, "nope").status_code == 404 and history(eid, "nope").json()["detail"]["code"] == "box_not_found"
+    assert call("PATCH", f"{BASE}/{eid}", body={"status": "archived"}).status_code == 200
+    archived = accept_box(eid, "scope1")
+    assert archived.status_code == 409 and archived.json()["detail"] == "Engagement is archived."
+    assert record(eid, STATIONARY)["decision"] is None
+    assert history(eid, "scope1").status_code == 200  # reading an archived engagement is fine
+
+
+def test_history_query_is_checked() -> None:
+    eid = create()["id"]
+    assert history(eid, "scope1", query="?limit=0").status_code == 422
+    assert history(eid, "scope1", query="?limit=201").status_code == 422
+    assert history(eid, "scope1", query="?limit=5").json() == {"box": "scope1", "label": "Scope 1 emission categories", "items": []}
+
+
+# --- history ----------------------------------------------------------------------------------------------------------
+
+def test_history_merges_the_fields_and_the_box_newest_first_with_who_and_what_changed() -> None:
+    eid = create()["id"]
+    suggest(eid, STATIONARY, sug("Yes"))
+    suggest(eid, MOBILE, sug("No"))
+    suggest(eid, PROCESS, sug("Yes"))
+    suggest(eid, FUGITIVE, sug("Not detected"))
+    assert act(eid, STATIONARY, "edit", {"value": "No"}, "a_admin").status_code == 200
+    assert act(eid, MOBILE, "accept", None, "a_member").status_code == 200
+    assert accept_box(eid, "scope1", "a_admin").status_code == 200  # process and fugitive
+    assert act(eid, STATIONARY, "revert", None, "a_member").status_code == 200
+    items = history(eid, "scope1").json()["items"]
+    assert [i["scope"] for i in items] == ["field", "box", "field", "field", "field", "field"]
+    revert, boxed, via_a, via_b, mobile, edit = items
+    assert (revert["action"], revert["field_id"], revert["by"]["login"], revert["restored"]) == ("revert", STATIONARY, "member@acme.test", "detected")
+    assert (revert["from_text"], revert["to_text"]) == ("No", "Yes") and revert["label"] == "Scope 1 Stationary Combustion"
+    assert revert["text"] == "Reverted 'Scope 1 Stationary Combustion': No → Yes"
+    assert (boxed["action"], boxed["count"], boxed["by"]["login"]) == ("accept_box", 2, "admin@acme.test")
+    assert boxed["field_ids"] == [FUGITIVE, PROCESS] and boxed["text"] == "Accepted 2 items in 'Scope 1 emission categories'"
+    assert {via_a["field_id"], via_b["field_id"]} == {PROCESS, FUGITIVE} and via_a["via_box_accept"] and via_b["via_box_accept"]
+    assert (mobile["action"], mobile["from_text"], mobile["to_text"], mobile["by"]["login"]) == ("accept", "No", "No", "member@acme.test")
+    assert (edit["action"], edit["from_text"], edit["to_text"], edit["edited"], edit["by"]["login"]) == ("edit", "Yes", "No", True, "admin@acme.test")
+    assert [i["at"] for i in items] == sorted((i["at"] for i in items), reverse=True)
+    assert all(i["at"].endswith("Z") and i["box"] in ("scope1",) for i in items)
+    assert len(history(eid, "scope1", query="?limit=3").json()["items"]) == 3
+    assert history(eid, "gases").json()["items"] == []  # another box has none of it
+
+
+def test_history_follows_a_row_added_and_removed_and_words_the_values() -> None:
+    eid = create()["id"]
+    suggest(eid, "gwp", sug({"set": "AR5", "horizon": "100-year"}))
+    row = add_row(eid, "gwp").json()["field_id"]
+    assert act(eid, row, "edit", {"value": {"set": "AR6", "horizon": "100-year"}}).status_code == 200
+    assert act(eid, "gwp", "reject", {"reason": "Wrong set"}).status_code == 200
+    assert call("DELETE", f"{BASE}/{eid}/methodology-review/{row}", "a_member").status_code == 200
+    items = history(eid, "gwp").json()["items"]
+    assert [(i["action"], i["field_id"]) for i in items] == [("remove_row", row), ("reject", "gwp"), ("edit", row), ("add_row", row)]
+    assert items[1]["to_text"] == "rejected" and "(AR5), 100-year" in items[1]["from_text"] and "Wrong set" not in json.dumps(items)
+    assert items[2]["to_text"].endswith("100-year") and items[2]["from_text"] == "nothing"
+    assert items[3]["text"] == "Added a row: GWP set"
+
+
+# --- notes on a box ---------------------------------------------------------------------------------------------------
+
+def note(eid: str, key: str, body: str = "A note", token: str = "a_member") -> Any:
+    return call("POST", f"{BASE}/{eid}/comments", token, {"target_type": "methodology_section", "target_key": key, "body": body})
+
+
+def test_boxes_carry_the_note_key_and_request_key_and_notes_on_a_box_are_read_where_notes_are_read() -> None:
+    eid = create()["id"]
+    boxes = {b["box"]: b for b in review(eid).json()["boxes"]}
+    assert all(b["notes_key"] == b["box"] and b["request_key"] == f"box:{b['box']}" for b in boxes.values())
+    assert note(eid, "boundary", "Written before this change under the group id").status_code == 201
+    assert note(eid, "scope2_market", "Check the PPA contract").status_code == 201
+    listed = call("GET", f"{BASE}/{eid}/comments?target_type=methodology_section&target_key=boundary", "a_member").json()["items"]
+    assert [c["body"] for c in listed] == ["Written before this change under the group id"]
+    assert boxes["boundary"]["notes_key"] == listed[0]["target_key"]  # the box key is the key the old note was filed under
+    assert review(eid).json()["unplaced_notes"] == []
+    # the activity feed names the box
+    feed = call("GET", f"{BASE}/{eid}/activity?types=comment_added", "a_member").json()["items"]
+    assert any("Scope 2 market-based" in i["summary"] for i in feed), feed
+    # and so does the Excel workpaper's Notes sheet
+    from openpyxl import load_workbook
+
+    exported = call("GET", f"{BASE}/{eid}/export", "a_member")
+    assert exported.status_code == 200, exported.text
+    sheet = load_workbook(io.BytesIO(exported.content))["Notes"]
+    text = json.dumps([list(r) for r in sheet.iter_rows(values_only=True)], default=str)
+    assert "Methodology review, section: Scope 2 market-based" in text and "Methodology review, section: Organizational boundary" in text
+    assert "Check the PPA contract" in text and "Written before this change" in text
+    assert call("GET", f"{BASE}/{eid}/comments?target_type=methodology_section&target_key=boundary", "b_member").status_code == 404
+
+
+# --- client requests on a box ----------------------------------------------------------------------------------------
+
+def mark(eid: str, key: str, token: str = "a_member", **fields: Any) -> Any:
+    body = {"id": "ASK-x", "type": "clarify", "whatIsNeeded": "Please confirm the boundary",
+            "source": {"origin": "methodology_row", "fieldKey": key, "itemLabel": "Organizational boundary",
+                       "facilityName": None, "period": "FY 2025"}, **fields}
+    return call("POST", f"{BASE}/{eid}/requests", token, body)
+
+
+def asks(eid: str) -> list[dict[str, Any]]:
+    return [i["payload"] for i in call("GET", f"{BASE}/{eid}/workpaper-items?kind=ask").json()["items"]]
+
+
+def methodology_tree(eid: str) -> dict[str, list[str]]:
+    body = call("GET", f"{BASE}/{eid}/requests/tree?tab=methodology", "a_member").json()
+    found: dict[str, list[str]] = {}
+
+    def visit(node: dict[str, Any]) -> None:
+        if node["requests"]:
+            found[node["key"]] = [r["id"] for r in node["requests"]]
+        for child in node["children"]:
+            visit(child)
+
+    for node in [*body["nodes"], body["uncategorised"]]:
+        visit(node)
+    return found
+
+
+def test_a_client_request_on_a_box_is_one_open_request_filed_on_the_boxs_node() -> None:
+    eid = create()["id"]
+    first, second = mark(eid, "box:boundary"), mark(eid, "box:boundary", id="ASK-other", whatIsNeeded="Asked again")
+    assert (first.status_code, second.status_code) == (201, 200)
+    assert second.json()["id"] == first.json()["id"] == "ASK-METH-box:boundary" and len(asks(eid)) == 1
+    assert methodology_tree(eid) == {"methodology:boundary": ["ASK-METH-box:boundary"]}
+    # a box that is not a group id goes to the node of its group: Scope 2 market-based files under Scope 2
+    assert mark(eid, "box:scope2_market").status_code == 201 and mark(eid, "box:base_year").status_code == 201
+    assert methodology_tree(eid) == {"methodology:boundary": ["ASK-METH-box:boundary"], "methodology:scope2": ["ASK-METH-box:scope2_market"],
+                                     "methodology:base_year": ["ASK-METH-box:base_year"]}
+    # it goes through the same send, resolve and reopen as any request, with the one-open-request lock
+    sent = call("POST", f"{BASE}/{eid}/requests/send", "a_member", {"askIds": ["ASK-METH-box:boundary"]})
+    assert sent.status_code == 200, sent.text
+    assert call("POST", f"{BASE}/{eid}/requests/ASK-METH-box:boundary/resolve", "a_member", {}).status_code == 200
+    newer = mark(eid, "box:boundary")
+    assert newer.status_code == 201 and newer.json()["id"] == "ASK-METH-box:boundary-2"
+    refused = call("POST", f"{BASE}/{eid}/requests/ASK-METH-box:boundary/reopen", "a_member")
+    assert refused.status_code == 409 and "already has an open request" in refused.json()["detail"]
+
+
+def test_a_request_on_an_unknown_box_is_404_and_old_per_line_requests_still_work() -> None:
+    eid = create()["id"]
+    unknown = mark(eid, "box:scope2")
+    assert unknown.status_code == 404 and unknown.json()["detail"]["code"] == "box_not_found"
+    assert mark(eid, "box:").status_code == 404 and asks(eid) == []
+    line = mark(eid, "consolidation_approach")  # an old per-line target
+    assert line.status_code == 201 and line.json()["id"] == "ASK-METH-consolidation_approach"
+    assert mark(eid, "consolidation_approach").status_code == 200
+    assert methodology_tree(eid) == {"methodology:boundary": ["ASK-METH-consolidation_approach"]}
+    boxed = mark(eid, "box:boundary")  # the box and its line are separate requests
+    assert boxed.status_code == 201 and len(asks(eid)) == 2
+    assert mark(eid, "box:boundary", "b_member").status_code == 404

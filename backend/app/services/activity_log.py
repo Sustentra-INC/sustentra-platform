@@ -75,6 +75,7 @@ EVENT_LABELS: dict[str, str] = {
     "review_values_bulk_accepted": "Values accepted in bulk",
     # methodology and calculation lines
     "methodology_decision": "Methodology decision",
+    "methodology_box_accepted": "Methodology box accepted",  # PR 2 of 4: every pending field of a box, one event
     "methodology_prefill": "Methodology suggestions",
     "methodology_prefill_reused": "Methodology suggestions reused",
     "calc_line_decision": "Calculation line decision",
@@ -659,6 +660,9 @@ def _summary(event: str, a: str, meta: Mapping[str, Any], ctx: Context, *, autom
             return f"{a} accepted {_count(meta.get('count'), 'value')} on {doc()}"
         case "methodology_decision":
             return f"{a} {_VERBS.get(str(meta.get('action')), 'changed')} {_field(meta)} in Methodology"
+        case "methodology_box_accepted":
+            box = methodology_rules.BOX_LABELS.get(str(meta.get("box"))) or sentence_case(humanize(meta.get("box"))) or "a section"
+            return f"{a} accepted {_count(meta.get('count'), 'item')} in {box} in Methodology"
         case "methodology_prefill":
             outcome = meta.get("outcome")
             if outcome not in (None, "ok"):

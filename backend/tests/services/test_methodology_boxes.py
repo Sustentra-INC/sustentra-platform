@@ -44,7 +44,7 @@ def test_the_boxes_are_the_sheets_in_its_order_with_the_rulings_ids_and_labels()
         ("factors", "Emission factors source"), ("gwp", "GWP source"),
         ("calculation", "Calculation methodology"), ("base_year", "Base year and recalculation")]
     assert all(b["notes_key"] == b["box"] for b in boxes)  # the id a section note is filed under
-    assert all(set(b) == {"box", "label", "field_ids", "row_groups", "shown", "notes_key"} for b in boxes)
+    assert all(set(b) == {"box", "label", "field_ids", "row_groups", "shown", "notes_key", "request_key"} for b in boxes)
 
 
 def test_each_box_lists_its_fields_in_the_sheets_row_order() -> None:

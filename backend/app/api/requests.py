@@ -281,6 +281,13 @@ def _methodology_base(field_id: str) -> str:
 
 
 async def _methodology_row_or_404(db: AsyncSession, engagement: dict[str, Any], field_id: str) -> None:
+    if field_id.startswith(methodology_review.BOX_REQUEST_PREFIX):
+        # A request on a whole box (PRO-31): ``box:<box id>``, any box of the page. Nothing is stored on a box, so there
+        # is no row to look for.
+        if methodology_review.box_of_request_key(field_id) is None:
+            raise HTTPException(status_code=404, detail={
+                "code": "box_not_found", "message": "That section isn't on the Methodology Review screen."})
+        return
     if methodology_review.catalog_field(field_id) is None:
         # Not one of the fixed rows: it must be a row stored on THIS engagement and not removed (an entity, a factor
         # source or a GWP set that was added by the reviewer or found by Claude).

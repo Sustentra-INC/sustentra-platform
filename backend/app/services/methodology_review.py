@@ -206,6 +206,10 @@ BOX_FIELDS: dict[str, tuple[str, ...]] = {
     "base_year": ("base_year:year", "base_year:policy", "base_year:restatement"),  # rows 25 to 27
 }
 _BOX_OF = {field_id: box for box, ids in BOX_FIELDS.items() for field_id in ids}
+# The group (so the Requests tree node ``methodology:<group>``) a box files its client requests under. A box that is a
+# group is filed there; the two new Scope 2 boxes go to the old combined ``scope2`` group's node.
+BOX_GROUP = {"scope2_location": "scope2", "scope2_market": "scope2"}
+BOX_REQUEST_PREFIX = "box:"  # a client request on a whole box names it ``source.fieldKey = "box:<box id>"``
 # The scope boxes that follow Scopes covered (rows 11 to 13, column F), and the option each needs.
 SCOPE_BOX_OPTION = {"scope1": "Scope 1", "scope2_location": "Scope 2 location-based",
                     "scope2_market": "Scope 2 market-based"}
@@ -1066,8 +1070,30 @@ def page_boxes(records: Mapping[str, Mapping[str, Any]]) -> list[dict[str, Any]]
 
     return [{"box": box, "label": label, "field_ids": list(BOX_FIELDS[box]),
              "row_groups": [name for name, spec in ROW_GROUPS.items() if spec[2] == box],
-             "shown": box_shown(box, records), "notes_key": box}
+             "shown": box_shown(box, records), "notes_key": box, "request_key": f"{BOX_REQUEST_PREFIX}{box}"}
             for box, label in BOXES]
+
+
+def box_of_request_key(key: Any) -> str | None:
+    """The box a request's ``fieldKey`` names (``box:gwp`` is ``gwp``), None when it is not a box key or names no box."""
+
+    if not isinstance(key, str) or not key.startswith(BOX_REQUEST_PREFIX):
+        return None
+    box = key[len(BOX_REQUEST_PREFIX):]
+    return box if box in BOX_LABELS else None
+
+
+def box_of_row(field_id: str) -> str | None:
+    """The box a reviewer-added or read row sits in (a factor source row is in ``factors``), None for a fixed field."""
+
+    group = group_of_row(field_id)
+    return ROW_GROUPS[group][2] if group else None
+
+
+def box_of_field(field_id: str) -> str | None:
+    """The box of any field id, fixed or row."""
+
+    return _BOX_OF.get(field_id) or box_of_row(field_id)
 
 
 def is_shown(field: Mapping[str, Any], record: Mapping[str, Any], meta: Mapping[str, Any],

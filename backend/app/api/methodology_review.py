@@ -7,6 +7,8 @@ exclusions, factor sources, GWP and calculation methods (the page's fields).
 * POST   /v1/engagements/{id}/methodology-review/{field_id}/edit    {value}
 * POST   /v1/engagements/{id}/methodology-review/{field_id}/reject  {reason}
 * POST   /v1/engagements/{id}/methodology-review/{field_id}/revert  back to the previous value
+* POST   /v1/engagements/{id}/methodology-review/boxes/{box}/accept  accept every pending field of a box at once
+* GET    /v1/engagements/{id}/methodology-review/boxes/{box}/history  the box's fields' events and its own, newest first (s1_reader)
 * POST   /v1/engagements/{id}/methodology-review/rows               {group}: add an entity or factor row (201)
 * DELETE /v1/engagements/{id}/methodology-review/{field_id}         remove a row the reviewer added
 * GET    /v1/engagements/{id}/methodology-review/documents/{document_id}/locations  where each suggestion is printed on a PDF (s1_reader)
@@ -35,7 +37,7 @@ import uuid
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import text
@@ -62,6 +64,7 @@ from backend.app.services import ai_usage, comment_service, ef_source, engagemen
 from backend.app.services import document_parts as dp
 from backend.app.services import methodology_explanation as explanation
 from backend.app.services import methodology_prefill as prefill
+from backend.app.services import methodology_boxes as box_rules
 from backend.app.services import methodology_review as rules
 from backend.app.services import quote_locator
 from backend.app.services.methodology_gwp import EMBEDDED, use_of
@@ -574,6 +577,86 @@ async def revert_field(
     db: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> dict[str, Any]:
     return await _act("revert", field_id, request, user, engagement, db)
+
+
+def _box_or_404(box: str) -> str:
+    if box not in rules.BOX_LABELS:
+        raise HTTPException(status_code=404, detail=box_rules.not_found_detail())
+    return box
+
+
+async def _all_records(db: AsyncSession, engagement: dict[str, Any], *, lock: list[str] | None = None) -> dict[str, dict[str, Any]]:
+    """Every Methodology record of the engagement by key; with ``lock``, those keys are read again under a row lock
+    (in key order, as ``workpaper_item_service.get_items`` gives them) and replace the unlocked reading."""
+
+    stored = {row["item_key"]: row["payload"] for row in await workpaper_item_service.list_items(db, engagement["id"], KIND)}
+    if lock:
+        for row in await workpaper_item_service.get_items(db, engagement["id"], KIND, sorted(lock), for_update=True):
+            stored[row["item_key"]] = row["payload"]
+    return stored
+
+
+@router.post("/engagements/{engagement_id}/methodology-review/boxes/{box}/accept", response_model=dict[str, Any])
+async def accept_box(
+    box: str,
+    request: Request,
+    user: CurrentUser = Depends(s1_writer),
+    engagement: dict[str, Any] = Depends(require_open_engagement),
+    db: AsyncSession = Depends(get_db_session, scope="function"),
+) -> dict[str, Any]:
+    """"Accept" on a whole box: every pending field of the box that has something to accept, in one transaction.
+
+    Each field goes through the same accept a single Accept uses, so its stored decision, history and effect on the
+    calculation are what accepting it by itself gives (its history event also says ``box``). Fields that cannot be
+    accepted (not shown, already decided, nothing to accept, a value that no longer fits) are listed in ``skipped``
+    with a code and a sentence; they never stop the others. 409 when nothing could be accepted. One audit event
+    ``methodology_box_accepted`` with the box, the count and the field ids (never a value)."""
+
+    _box_or_404(box)
+    known = await _all_records(db, engagement)
+    ids = box_rules.field_ids_of(box, known)
+    stored = await _all_records(db, engagement, lock=[i for i in ids if i in known])  # only stored fields have a row to lock
+    now, actor = _now(), actor_of(user)
+    accepted, skipped = box_rules.plan_accept(box, stored, actor, now, rules.period_end_year(engagement))
+    if not accepted:
+        raise HTTPException(status_code=409, detail=f"Nothing in '{rules.BOX_LABELS[box]}' is waiting to be accepted.")
+    for field_id, record in accepted:  # one transaction: a failure here rolls every one of them back
+        await _save(db, engagement, field_id, record, user)
+    await write_audit_event(
+        db,
+        "methodology_box_accepted",
+        org_id=engagement["org_id"],
+        actor_user_id=user.id,
+        actor_role=user.role,
+        target_type="engagement",
+        target_id=str(engagement["id"]),
+        request_id=getattr(request.state, "request_id", None),
+        ip_address=request.client.host if request.client else None,
+        user_agent=request.headers.get("user-agent"),
+        # ids and a count only: never a value, quote or reason. ``at`` is the time written on every field event.
+        metadata={"box": box, "count": len(accepted), "field_ids": [i for i, _ in accepted], "at": stamp(now)},
+    )
+    saved = {i: r for i, r in accepted}
+    return {"box": box, "label": rules.BOX_LABELS[box], "accepted": list(saved), "skipped": skipped,
+            "fields": [_public(r) for r in saved.values()]}
+
+
+@router.get("/engagements/{engagement_id}/methodology-review/boxes/{box}/history", response_model=dict[str, Any])
+async def box_history(
+    engagement_id: str,
+    box: str,
+    limit: int = Query(box_rules.DEFAULT_HISTORY_LIMIT, ge=1, le=box_rules.MAX_HISTORY_LIMIT),
+    user: CurrentUser = Depends(s1_reader),
+    db: AsyncSession = Depends(get_db_session, scope="function"),
+) -> dict[str, Any]:
+    """The box's edit log: every event of every field in the box (each field keeps its newest 50) and the box's own
+    events (a whole-box Accept), newest first. Each entry says what changed in plain words, by whom and when."""
+
+    engagement = await _visible(db, engagement_id, user)
+    _box_or_404(box)
+    stored = await _all_records(db, engagement)
+    entries = await box_rules.box_events(db, engagement, box, limit)
+    return {"box": box, "label": rules.BOX_LABELS[box], "items": box_rules.merge_history(box, stored, entries, limit)}
 
 
 @router.delete("/engagements/{engagement_id}/methodology-review/{field_id}", response_model=dict[str, Any])
