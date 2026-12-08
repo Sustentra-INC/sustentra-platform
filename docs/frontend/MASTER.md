@@ -141,7 +141,7 @@ Nothing here is approved to build. Thanishque decides, and this PR starts no fix
 | 4.5 | Data point review hides rows still waiting on a field | FRONTEND-ONLY | open | `SupportingSchedule.tsx:136`, `isShown` at `:461-463` |
 | 4.6 | The value list doesn't follow the opened document (an `.eml` opened from search) | FRONTEND-ONLY | open | per audit 6 Dec, not re-checked |
 | 4.7a | No "Blocking intake" card: the Dashboard counts only `processing_status === "failed"` | FRONTEND-ONLY | open | `api/dashboard.ts:78-79`. Ticket S-21 changes it, on local branch `feat/s-group6` (`7f2ce3f7`), not on staging. |
-| 4.7b | Requests has no count badge | FRONTEND-ONLY | open | per audit 6 Dec, not re-checked |
+| 4.7b | Requests has no count badge | FRONTEND-ONLY | already there, no change (checked on `feat/haul-1`): the sidebar's Requests item shows the count of requests awaiting your review, from the tree's `statusCounts.awaiting_review` across the three sub-tabs. It shows only when the count is above 0, which is why the walk saw none. | `api/requestTree.ts:223` (`awaitingReviewCount`), `pages/S1WorkpaperApp.tsx:471-490`, `components/S1Chrome.tsx:462-466`. Test: `tests/requestsPage.test.tsx` |
 | 4.8 | Ask Sustentra's data-aware suggestions work in the demo only | BOTH (B-8) | blocked: B-8 not live. The frontend-only option touches coverage: ask Thanishque. | DEMO_ONLY.md part A |
 | 4.9a | "Unmapped document type" as a row label: the client knows only 5 type ids | FRONTEND-ONLY | open | `adapters/evidenceAdapter.ts:129-150` |
 | 4.9b | 810 against 905 values (Findings counts in the browser) | BOTH (B-6) | blocked: B-6 not live | `BackendOutputScreen.tsx:99` |
