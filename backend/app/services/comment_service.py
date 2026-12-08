@@ -375,6 +375,17 @@ async def list_comments(
             "truncated": counts["n"] > max(1, min(limit, MAX_LIST))}
 
 
+async def list_for_export(db: AsyncSession, engagement: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Every live (not deleted) comment of the engagement, oldest first, with no cut: the workpaper's Notes sheet."""
+
+    rows = await db.execute(
+        text(f"SELECT {_COLUMNS} FROM engagement_comments WHERE engagement_id = :eid AND deleted_at IS NULL "
+             "ORDER BY created_at, id"),
+        {"eid": engagement["id"]},
+    )
+    return [_shape(dict(r)) for r in rows.mappings()]
+
+
 async def summary(db: AsyncSession, engagement: Mapping[str, Any]) -> list[dict[str, Any]]:
     """Live (not deleted) comments per target, for the badges."""
 

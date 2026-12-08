@@ -9,6 +9,9 @@ ReviewDecisionType = Literal[
     "rejected",
     "edited",
     "needs_more_evidence",
+    # B-1: the reviewer took back a value they added (see ``retracts_review_decision_id``). Written only by
+    # DELETE /documents/{id}/added-values/{review_decision_id}; the review route refuses it.
+    "retracted",
 ]
 
 
@@ -36,3 +39,21 @@ class ReviewDecision(BaseModel):
     # Owning organization (SEC-001). None = recorded before org scoping; only a
     # provider_admin can see such records until they are claimed (cli claim-s1-data).
     org_id: str | None = None
+    # B-1: where on the document the reviewer says the value is, in source-reference form: ``{page_number,
+    # bounding_box}`` (a PDF or image), ``{sheet_name, cell_or_range}`` (a workbook or CSV) or ``{line}`` (Word, text,
+    # email). None for a value typed with no place, and for every decision made before B-1.
+    reviewed_location: dict | None = None
+    # B-1 phase 2 (no read candidate): always False in phase 1.
+    added_by_reviewer: bool = False
+    # B-1: True when the decision was made through POST /documents/{id}/added-values (the only ones that can be removed).
+    reviewer_entered: bool = False
+    # B-1: on a ``retracted`` decision, the decision it takes back. That decision and this one apply to nothing; an
+    # earlier decision on the same value applies again. Both stay in the history.
+    retracts_review_decision_id: str | None = None
+    # B-1 phase 2: the stable identity (``added-<12 hex>``) of the record a reviewer built by hand, on every decision made
+    # on one of its values. It never depends on a position: a re-read renumbers records, this does not. None on every
+    # other decision (and on a value a reviewer added to a record the read made).
+    added_record: str | None = None
+    # B-1: the id shared by the decisions saved for one highlight (one field of one add request; a highlight saved on two
+    # readings of a conflict makes two). DELETE takes back all of them together. None on every other decision.
+    entered_group: str | None = None

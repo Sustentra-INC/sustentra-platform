@@ -5,7 +5,9 @@ Every number comes from the same recalculation the screens show; nothing is comp
 here. Sheets: Summary, Final outputs, Roll-up, Categories (the emissions roll-up, when the
 recalculation has one), Data points, Warnings (the data quality checks), Method (the Methodology
 review answers), Working, Sources (from each calculation line to its documents), Monthly (month by month
-for each calculation line, only when the caller gives it), Evidence, Reviewed values, Requests, Findings, Left out.
+for each calculation line, only when the caller gives it), Evidence, Reviewed values, Requests, Findings, Notes (the
+team's live notes, only when the caller gives them), Sign-offs (the latest sign-offs, only when the caller
+gives them), Left out.
 
 Links inside the workbook (they only ever point at a row that exists, else there is no link): each row of Final
 outputs, Data points and Roll-up links to the first Sources row of the same category, and each Sources row links to
@@ -22,7 +24,7 @@ import hashlib
 import io
 import math
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from functools import lru_cache
@@ -244,6 +246,23 @@ def _edited_number(reviewed: Any, extracted: Any) -> Any:
 
 def _when(value: Any) -> str:
     return str(value or "")[:19].replace("T", " ")
+
+
+def _when_utc(value: Any) -> str | None:
+    """A moment in UTC with the zone written: "2026-12-02 10:00:00 UTC". A time with no zone is taken as UTC. Anything
+    that is not a time is given as it was (cut as ``_when`` does), never guessed."""
+
+    moment: datetime | None = value if isinstance(value, datetime) else None
+    if moment is None and isinstance(value, str) and value.strip():
+        try:
+            moment = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+        except ValueError:
+            return _when(value)
+    if moment is None:
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    return moment.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S") + " UTC"
 
 
 _MONTH_ABBR = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
@@ -686,6 +705,27 @@ def _document_counts(recalculation: Mapping[str, Any], register: Mapping[str, An
     ]
 
 
+FUEL_FROM_LINE_NOTE = (" Records whose fuel type was taken from the line a person placed them on are counted with that "
+                       "fuel and are listed on the Summary; nobody accepted their fuel type itself.")
+
+
+def _fuel_from_line_rows(recalculation: Mapping[str, Any]) -> list[list[Any]]:
+    """B-11: one Summary row for each record whose fuel type came from its line (not from an accepted value), saying
+    who placed it and when, so the workpaper never reads as if that fuel type were reviewed."""
+
+    rows: list[list[Any]] = []
+    for note in recalculation.get("fuel_type_notes") or []:
+        if not isinstance(note, Mapping) or note.get("source") != "line":
+            continue
+        who = ", ".join(str(x) for x in (note.get("placed_by"), _day(note.get("placed_at")) if note.get("placed_at")
+                                         else None) if x) or "a reviewer"
+        rows.append(["Fuel type from the line (not accepted as a value)",
+                     f"{note.get('record')}: {note.get('line_fuel')}, from the line (placed by {who})"
+                     + ("; Sustentra's AI read another fuel (" + str(note.get("own_value")) + ")"
+                        if note.get("differs") else "")])
+    return rows
+
+
 _NO_FIGURE_WHY = {"negative_activity_total": "the accepted records add up to 0 or less",
                   "no_factor_in_source": "the emission factor source chosen for Scope 2 has no factor for it"}
 
@@ -865,6 +905,169 @@ def _monthly_rows(recalculation: Mapping[str, Any], monthly: Mapping[str, list[d
     return rows
 
 
+NOTES_UNAVAILABLE = ("The notes could not be read for this export, so none are listed here. "
+                     "Totals on the other sheets are unaffected.")
+_NOTES_HEADER = ["Where", "Thread", "Entry", "Author", "Written", "Edited", "Text"]
+_NOTES_WIDTHS = [52, 8, 10, 24, 20, 20, 90]
+_NOTES_NOTE = ("Every live note of the team on this engagement. Notes on the same place form one thread: the first is "
+               "the note, the rest are replies in the order they were written. Deleted notes are not listed. Notes "
+               "moved from an examination note start with \"[Moved from the examination note]\". Where the place has "
+               "a row on another sheet, the first column links to it. Display only: no number on any other sheet "
+               "comes from here.")
+_NOTE_PLACE = {
+    "methodology_field": "Methodology review, question",
+    "methodology_section": "Methodology review, section",
+    "calc_line": "Calculation line",
+    "verification_block": "Data point review, block",
+    "document": "Document",
+    "data_point": "Data point review",
+    "page": "Page",
+    "calc_box": "Calculation line, box",
+    "request": "Request",
+}
+
+
+def _plain_key(key: str) -> str:
+    """A target key in plain letters ("data_point:fuel-1" reads "Data point fuel 1"): no raw key in the Where column."""
+
+    return re.sub(r"[\s_:/.\-]+", " ", key).strip().capitalize() or key
+
+
+def _line_places(recalculation: Mapping[str, Any], source_entries: list[tuple[list[Any], str | None, str | None]],
+                 box_prefix: Callable[[str], str]) -> tuple[dict[str, tuple[str, int | None]], dict[str, str]]:
+    """Each calculation line's key to (its name in words, its first Sources row), and each box prefix to its line."""
+
+    first_source: dict[tuple[Any, Any], int] = {}
+    for index, (row, _family, _document) in enumerate(source_entries):
+        first_source.setdefault((row[0], row[1]), _SOURCES_FIRST_ROW + index)
+    lines: dict[str, tuple[str, int | None]] = {}  # line key -> (its name, its first Sources row)
+    boxes: dict[str, str] = {}
+    for line in recalculation.get("calculation_lines") or []:
+        if not isinstance(line, Mapping) or not isinstance(line.get("key"), str):
+            continue
+        level2, label = line.get("level2"), line.get("label")
+        name = f"{level2}, {label}" if level2 and label and level2 != label else str(level2 or label or "")
+        category = CATEGORY_LABEL.get(str(line.get("category"))) or CATEGORY_LABEL.get(str(line.get("counts_toward"))
+                                                                                       ) or _plain(line.get("category"))
+        lines[line["key"]] = (f"{category}, {name}" if name else category, first_source.get((category, name or None)))
+        boxes[box_prefix(line["key"])] = line["key"]
+    return lines, boxes
+
+
+def _notes_rows(comments: Sequence[Mapping[str, Any]], recalculation: Mapping[str, Any], register: Mapping[str, Any],
+                items: list[dict[str, Any]], source_entries: list[tuple[list[Any], str | None, str | None]],
+                ) -> tuple[list[list[Any]], list[str | None]]:
+    """The Notes rows and, for each, where its place sits on another sheet (None: no row there). Threads are the
+    live notes of one place, ordered by their first note; entries inside a thread by time. Nothing is computed."""
+
+    from backend.app.services.comment_service import box_prefix
+
+    lines, boxes = _line_places(recalculation, source_entries, box_prefix)
+    documents = {str(d["document_id"]): (d.get("file_name"), _EVIDENCE_FIRST_ROW + i)
+                 for i, d in enumerate(register.get("documents") or [])
+                 if isinstance(d, Mapping) and d.get("document_id") is not None}
+    asks = {str(i.get("item_key")): 2 + n for n, i in enumerate(x for x in items if x.get("kind") == "ask")}
+
+    def place(kind: str, key: str) -> tuple[str, str | None]:
+        word = _NOTE_PLACE.get(kind, _plain(kind))
+        if kind == "document" and key in documents:
+            name, row = documents[key]
+            return f"{word}: {name or key}", f"'Evidence'!A{row}"
+        if kind == "request":
+            return f"{word}: {key}", f"'Requests'!A{asks[key]}" if key in asks else None
+        line_key = key if kind == "calc_line" else None
+        if kind == "data_point" and key.startswith("vr:"):
+            line_key = next((k for k in sorted(lines, key=len, reverse=True) if key.startswith(f"vr:{k}:")), None)
+            if line_key is None and key.startswith("vr:calc:"):
+                line_key = key[len("vr:calc:"):]
+        if kind == "calc_box":
+            line_key = boxes.get(key.partition(":")[0])
+        if line_key in lines:
+            line_name, line_row = lines[line_key]
+            facility = key[len(f"vr:{line_key}:"):] if kind == "data_point" and key.startswith(f"vr:{line_key}:") else None
+            text = f"{word}: {line_name}" + (f", facility {facility}" if facility else "")
+            return text, f"'Sources'!A{line_row}" if line_row is not None else None
+        if kind in ("methodology_field", "methodology_section"):
+            try:
+                found = (methodology_review.catalog_field(key) or methodology_review.row_field(key)
+                         if kind == "methodology_field" else dict(methodology_review.GROUPS).get(key.split(":")[0]))
+            except Exception:  # a key that names nothing known is shown in plain letters
+                found = None
+            label = found.get("label") if isinstance(found, Mapping) else found
+            return f"{word}: {label or _plain_key(key)}", None
+        if kind in ("page", "verification_block"):
+            return f"{word}: {_plain_key(key)}", None
+        return f"{word}: {key}", None
+
+    threads: dict[tuple[str, str], list[Mapping[str, Any]]] = {}
+    for comment in sorted(comments, key=lambda c: (str(c.get("created_at")), str(c.get("id")))):
+        if comment.get("deleted") or comment.get("deleted_at") is not None:
+            continue
+        threads.setdefault((str(comment.get("target_type")), str(comment.get("target_key"))), []).append(comment)
+    rows: list[list[Any]] = []
+    targets: list[str | None] = []
+    for number, ((kind, key), thread) in enumerate(threads.items(), start=1):
+        where, target = place(kind, key)
+        for position, comment in enumerate(thread):
+            rows.append([where, number, "Note" if position == 0 else f"Reply {position}",
+                         comment.get("author_name"), _when(comment.get("created_at")),
+                         _when(comment.get("edited_at")) or None, comment.get("body")])
+            targets.append(target)
+    return rows, targets
+
+
+_SIGNOFFS_UNAVAILABLE = ("The sign-offs could not be read for this export, so none are listed here. "
+                         "Totals on the other sheets are unaffected.")
+_SIGNOFFS_HEADER = ["Where", "Kind", "Signed by", "Initials", "Role", "Signed at (UTC)", "State", "What changed since",
+                    "What it covered"]
+_SIGNOFFS_WIDTHS = [52, 20, 24, 10, 12, 26, 22, 36, 60]
+_SIGNOFFS_NOTE = ("The latest sign-off on each page, block and calculation line of this engagement. A sign-off that was "
+                  "cancelled is not listed. \"Changed since signing\" means something it covered was changed after it "
+                  "was signed (the sign-off is then stale and needs signing again). The verification page, its blocks "
+                  "and its lines cover the engagement's values, calculation lines, methodology, settings and documents "
+                  "as a whole; the methodology page covers the methodology answers. Display only: no number on any "
+                  "other sheet comes from here.")
+_SIGNOFF_KIND = {"page": "Page", "verification_block": "Data point review block", "calc_line": "Calculation line"}
+_SIGNOFF_PAGE = {"methodology_review": "Methodology review", "verification": "Data point review (verification)"}
+
+
+def _signoff_rows(states: Sequence[Mapping[str, Any]], recalculation: Mapping[str, Any],
+                  source_entries: list[tuple[list[Any], str | None, str | None]]) -> tuple[list[list[Any]], list[str | None]]:
+    """The Sign-offs rows (pages, then blocks, then lines; by name inside each) and each row's Sources link. Only
+    signed states are listed. Nothing is computed: who, when and stale come from the sign-off service as it reads
+    them for the screens."""
+
+    from backend.app.services.signoff_service import PART_NAMES, parts_of
+
+    lines, _boxes = _line_places(recalculation, source_entries, lambda key: key)
+    order = {"page": 0, "verification_block": 1, "calc_line": 2}
+    listed = []
+    for state in states:
+        if not state.get("signed") or not isinstance(state.get("by"), Mapping):
+            continue
+        kind, key = str(state.get("target_type")), str(state.get("target_key"))
+        link: str | None = None
+        if kind == "page":
+            where = _SIGNOFF_PAGE.get(key, key)
+        elif kind == "calc_line" and key in lines:
+            where, row = lines[key]
+            link = f"'Sources'!A{row}" if row is not None else None
+        elif kind == "calc_line":
+            where = f"Calculation line (no longer on the engagement): {key}"
+        else:
+            where = f"Data point review, block: {key}"
+        by = state["by"]
+        covered = ", ".join(PART_NAMES[p] for p in parts_of(kind, key))
+        stale = bool(state.get("stale"))
+        listed.append((order.get(kind, 3), where.lower(), [
+            where, _SIGNOFF_KIND.get(kind, _plain(kind)), by.get("name"), by.get("initials") or None,
+            _plain(state.get("role")) if state.get("role") else None, _when_utc(state.get("at")),
+            "Changed since signing" if stale else "Current",
+            state.get("stale_reason") if stale else None, covered], link))
+    listed.sort(key=lambda t: (t[0], t[1]))
+    return [t[2] for t in listed], [t[3] for t in listed]
+
+
 def content_fingerprint(book: Workbook, exported_by: str) -> str:
     """A SHA-256 of what the workbook says: every sheet's name and every cell's value, in order, except the
     time the workbook was prepared (the Summary's "Exported" row keeps only who prepared it). An .xlsx file
@@ -890,10 +1093,15 @@ def build_workbook(
     exported_by: str,
     monthly: Mapping[str, list[dict[str, Any]]] | None = None,
     monthly_unavailable: bool = False,
+    comments: Sequence[Mapping[str, Any]] | None = None,
+    comments_unavailable: bool = False,
+    signoffs: Sequence[Mapping[str, Any]] | None = None,
+    signoffs_unavailable: bool = False,
 ) -> bytes:
     return build_workbook_with_fingerprint(
         engagement=engagement, recalculation=recalculation, register=register, items=items, exported_by=exported_by,
-        monthly=monthly, monthly_unavailable=monthly_unavailable
+        monthly=monthly, monthly_unavailable=monthly_unavailable, comments=comments,
+        comments_unavailable=comments_unavailable, signoffs=signoffs, signoffs_unavailable=signoffs_unavailable
     )[0]
 
 
@@ -906,11 +1114,23 @@ def build_workbook_with_fingerprint(
     exported_by: str,
     monthly: Mapping[str, list[dict[str, Any]]] | None = None,
     monthly_unavailable: bool = False,
+    comments: Sequence[Mapping[str, Any]] | None = None,
+    comments_unavailable: bool = False,
+    signoffs: Sequence[Mapping[str, Any]] | None = None,
+    signoffs_unavailable: bool = False,
 ) -> tuple[bytes, str]:
     """The workbook's bytes and its ``content_fingerprint`` (what it says, without when it was prepared).
 
     ``monthly``: each calculation line's key to its month by month coverage (the ``coverage`` of the line's
-    schedule). The Monthly sheet is written only when it is given; without it the workbook says what it always did."""
+    schedule). The Monthly sheet is written only when it is given; without it the workbook says what it always did.
+
+    ``comments``: the engagement's live notes (``comment_service.list_for_export``); the Notes sheet is written only
+    when they are given (an empty list gives the sheet with no rows), or ``comments_unavailable`` says they could not be
+    read. Nothing on any other sheet depends on them.
+
+    ``signoffs``: the engagement's current sign-off states (``signoff_service.current_states``); the Sign-offs sheet
+    lists the signed ones and is written only when they are given (an empty list gives the sheet with no rows), or
+    ``signoffs_unavailable`` says they could not be read. Nothing on any other sheet depends on them."""
 
     book = Workbook()
     book.remove(book.active)
@@ -949,6 +1169,7 @@ def build_workbook_with_fingerprint(
            ["Inventory total, market-based (t CO2e)", node("inventory_market_total")]] if rollup else []),
         *_document_counts(recalculation, register, items),
         *_partly_read_rows(recalculation, register, items),
+        *_fuel_from_line_rows(recalculation),
         *([["WARNING", "Where each document sits could not be read: no value from the evidence is counted and "
                        "every total and difference is incomplete."]]
           if any(i.get("kind") == "record_placement" for i in recalculation.get("needs_input") or []) else []),
@@ -1022,7 +1243,9 @@ def build_workbook_with_fingerprint(
         links={"Document": to_evidence},
         note="From each calculation line to the documents behind it. Each record is counted exactly as accepted, "
              "so the share is always 100%; a bill across or outside the reporting period is flagged under Findings. Where a category has no calculation lines, or a document is not "
-             "on a line, only the amount counted is known.",
+             "on a line, only the amount counted is known."
+             + (FUEL_FROM_LINE_NOTE if any(isinstance(n, Mapping) and n.get("source") == "line"
+                                           for n in recalculation.get("fuel_type_notes") or []) else ""),
         formats={"Share counted in the period": _fraction},
     )
     if monthly is None and monthly_unavailable:  # the schedules could not be read: say so, never leave it out silently
@@ -1082,6 +1305,18 @@ def build_workbook_with_fingerprint(
           f.get("registeredBy"), _when(f.get("registeredAt"))] for f in findings],
         [36, 60, 28, 16, 12, 18, 20],
     )
+    if comments is None and comments_unavailable:  # never leave it out silently
+        _sheet(book, "Notes", _NOTES_HEADER, [], _NOTES_WIDTHS, note=NOTES_UNAVAILABLE)
+    if comments is not None:
+        note_rows, note_targets = _notes_rows(comments, recalculation, register, items, source_entries)
+        _sheet(book, "Notes", _NOTES_HEADER, note_rows, _NOTES_WIDTHS, note=_NOTES_NOTE,
+               links={"Where": note_targets})
+    if signoffs is None and signoffs_unavailable:
+        _sheet(book, "Sign-offs", _SIGNOFFS_HEADER, [], _SIGNOFFS_WIDTHS, note=_SIGNOFFS_UNAVAILABLE)
+    if signoffs is not None:
+        signoff_rows, signoff_targets = _signoff_rows(signoffs, recalculation, source_entries)
+        _sheet(book, "Sign-offs", _SIGNOFFS_HEADER, signoff_rows, _SIGNOFFS_WIDTHS, note=_SIGNOFFS_NOTE,
+               links={"Where": signoff_targets})
     _sheet(
         book, "Left out",
         ["Document / record", "Why it is not counted", "Dates"],

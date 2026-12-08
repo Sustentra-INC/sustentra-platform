@@ -80,6 +80,12 @@ GHG_SCOPE_2_RE = re.compile(r"\bscope\s*2\b")
 GHG_TONNES_RE = re.compile(
     r"\b(?:m?t|tonnes?|(?:metric\s+)?tons?)\s?co[2\u2082]\s?-?\s?e(?:q)?\b|\b(?:tonnes?|(?:metric\s+)?tons?)\s+co[2\u2082]\b")
 GHG_YEAR_RE = re.compile(r"\b20\d{2}\b|\breporting year\b")
+# Bill labels only (not unit words): a company workbook's other tabs may name gallons, kWh or fuel types.
+GHG_BILL_LABEL_RE = re.compile(
+    r"\bamount due\b|\btotal due\b|\bbilling period\b|\bservice period\b|\baccount number\b|\binvoice\b|\bpay by\b")
+# A workbook's column headers put the unit after the gas: "CO2e (MT)", "CO2 (tonnes)".
+GHG_TONNES_COLUMN_RE = re.compile(r"\bco[2\u2082]\s?-?\s?e(?:q)?\s*\(\s*(?:m?t|tonnes?|(?:metric\s+)?tons?)\s*\)")
+WORKBOOK_MIN_SHEETS = 3
 # A fuel bill, delivery ticket or fuel log that happens to carry emissions columns is still activity data: bill
 # rows, or a quantity of fuel with its unit, keep the summary cue from outranking the fuel type.
 GHG_ACTIVITY_RE = re.compile(
@@ -89,6 +95,7 @@ GHG_ACTIVITY_RE = re.compile(
     r"|\b(?:gallons?|litres?|liters?|therms?|ccf|mcf|kwh|mwh|mmbtu|dth|fuel type|odometer|run hours|meter reading)\b")
 # Fluorinated-gas inventory types match the word "inventory" alone; they are not bills, tickets or logs.
 FGAS_INVENTORY_TYPES = frozenset({"CT-S1-FGASINV", "CT-S1-EQUIPLEAK", "CT-S1-ELECSF6", "CT-S1-FGASPROC"})
+MAY_ALSO_BE_FLEET_LOG = "may also be a fleet fuel log \u2014 confirm the type"
 MAY_BE_REPORT = "may be a company GHG report \u2014 move it to Block 1 if so"
 WORKBOOK_TYPE = "CT-GHG-WORKBOOK"
 SUMMARY_PREFIX = "CT-GHG-"
@@ -172,7 +179,8 @@ class ClassificationService:
             narrative_type = narrative_ghg_document_type(parsed_output, extracted)
             rows = usage_rows(parsed_output, extracted) if narrative_type else 0
             scored_candidates = self._score_candidates(
-                vocabulary_library, search_text, file_name, narrative_type, rows)
+                vocabulary_library, search_text, file_name, narrative_type, rows,
+                inventory_workbook=self._reads_as_inventory_workbook(parsed_output))
 
             if not scored_candidates:
                 base_result["status"] = "unclassified"
@@ -221,6 +229,16 @@ class ClassificationService:
                 review_required = True
                 notes = f"The document {MAY_BE_REPORT}."
 
+            if primary["canonical_type_id"] == WORKBOOK_TYPE:
+                # A company workbook whose sheets also read as a fleet fuel log: the workbook wins (nothing in its
+                # tabs is offered as a value) but the fuel record stays a candidate and the type is to be confirmed.
+                fleet = [c for c in scored_candidates
+                         if MAY_ALSO_BE_FLEET_LOG in str(c.get("reason") or "") and c not in selected_candidates]
+                if fleet:
+                    selected_candidates = [*selected_candidates, *fleet]
+                    review_required = True
+                    notes = f"The document {MAY_ALSO_BE_FLEET_LOG}."
+
             base_result.update(
                 {
                     "status": status,
@@ -263,6 +281,7 @@ class ClassificationService:
         file_name: str = "",
         narrative_type: str | None = None,
         narrative_usage_rows: int = 0,
+        inventory_workbook: bool = False,
     ) -> list[dict[str, Any]]:
         candidates: list[dict[str, Any]] = []
 
@@ -298,6 +317,8 @@ class ClassificationService:
             candidates.append(candidate)
 
         candidates = self._apply_content_cues(vocabulary_library, search_text, candidates)
+        if inventory_workbook:
+            candidates = self._credit_inventory_workbook(vocabulary_library, candidates)
         if narrative_type:
             candidates = self._credit_narrative(vocabulary_library, narrative_type, candidates, narrative_usage_rows)
         candidates.sort(
@@ -382,6 +403,61 @@ class ClassificationService:
                 candidate["review_required"] = True
             kept.append(candidate)
         return kept
+
+    @staticmethod
+    def _reads_as_inventory_workbook(parser_output: dict[str, Any] | None) -> bool:
+        """A company's own GHG calculation workbook: three or more visible sheets, the first of which is the
+        inventory summary (title naming it, Scope 1 and 2, tonnes CO2e, a year) with no bill labels. Its other
+        tabs hold fuel, vehicle and refrigerant rows that are the company's calculation, not evidence."""
+
+        if not isinstance(parser_output, dict):
+            return False
+        hidden = {str(name) for name in parser_output.get("hidden_sheets") or []}
+        sheets: dict[str, list[str]] = {}
+        for table in parser_output.get("tables") or []:
+            if not isinstance(table, dict) or not table.get("sheet_name") or str(table["sheet_name"]) in hidden:
+                continue
+            parts = sheets.setdefault(str(table["sheet_name"]), [])
+            for row in table.get("rows") or []:
+                if isinstance(row, list):
+                    parts.append(" ".join(str(cell) for cell in row if cell is not None))
+        if len(sheets) < WORKBOOK_MIN_SHEETS:
+            return False
+        first = " ".join(" ".join(next(iter(sheets.values()))).lower().split())
+        return bool(
+            GHG_SUMMARY_TITLE_RE.search(first) and GHG_SCOPE_1_RE.search(first) and GHG_SCOPE_2_RE.search(first)
+            and (GHG_TONNES_RE.search(first) or GHG_TONNES_COLUMN_RE.search(first))
+            and GHG_YEAR_RE.search(first) and not GHG_BILL_LABEL_RE.search(first))
+
+    def _credit_inventory_workbook(
+        self, vocabulary_library: VocabularyLibrary, candidates: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        """The workbook type wins, and no other type meets its threshold: the tabs' fuel, vehicle and
+        refrigerant rows are the company's calculation, never records to accept."""
+
+        label = "cue: company GHG workbook (inventory summary sheet and calculation tabs)"
+        for candidate in candidates:
+            if candidate["canonical_type_id"] != WORKBOOK_TYPE:
+                if candidate["canonical_type_id"] == MOBILE_TYPE and candidate["confidence"] >= candidate["threshold"]:
+                    candidate["reason"] = f"{candidate['reason']}; {MAY_ALSO_BE_FLEET_LOG}".strip("; ")
+                candidate["confidence"] = round(min(candidate["confidence"], candidate["threshold"] - 0.01), 4)
+                candidate["review_required"] = True
+        of_type = [c for c in candidates if c["canonical_type_id"] == WORKBOOK_TYPE]
+        if of_type:
+            target = max(of_type, key=lambda c: c["confidence"])
+        else:
+            variants = [v for v in vocabulary_library.variants if v.canonical_type_id == WORKBOOK_TYPE]
+            if not variants:
+                return candidates
+            target = {"canonical_type_id": WORKBOOK_TYPE, "variant_id": variants[0].variant_id, "confidence": 0.0,
+                      "threshold": min(variants[0].confidence_threshold_default, self._threshold_cap),
+                      "matched_signals": self._empty_matched_signals(), "reason": "", "review_required": True}
+            candidates.append(target)
+        target["matched_signals"]["key_phrases"].append(label)
+        target["confidence"] = round(min(max(target["confidence"] + CUE_BONUS, target["threshold"] + 0.15), 1.0), 4)
+        target["reason"] = self._build_reason(target["matched_signals"])
+        target["review_required"] = target["confidence"] < target["threshold"]
+        return candidates
 
     @staticmethod
     def _reads_as_fuel_log(search_text: str) -> str | None:
