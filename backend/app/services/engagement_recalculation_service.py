@@ -44,6 +44,7 @@ from backend.app.reference.emission_factor_loader import (
     emission_factor_source,
 )
 from backend.app.services import calculation_lines as cl
+from backend.app.services import line_fuel
 from backend.app.services import emissions_calculator as calc
 from backend.app.services import emissions_rollup as rollup
 from backend.app.services import (
@@ -840,6 +841,8 @@ class EngagementRecalculationService:
         overrides = {key: found for key, records_of in by_line.items()
                      if (found := ef_source.line_override(records_of)) is not None}
         self._filing = filing
+        self._fuel_views: dict[int, tuple[ReviewedRecord, line_fuel.FuelType]] = {}  # B-11: each record's fuel type, worked out once (``_fuel_type``)
+        self._fuel_choices = inputs.fuel_choices
         self._line_decisions = by_line
         self._ef_source_of: Callable[[ReviewedRecord], str] = self._source_of_record(filing, inputs.ef_source, overrides)
 
@@ -1139,6 +1142,7 @@ class EngagementRecalculationService:
             "comparisons": self._comparisons(inputs, totals, categories, incomplete, tolerance, not_in_scope),
             "needs_input": needs_input,
             "awaiting_review": awaiting,
+            **({"fuel_type_notes": notes} if (notes := self._fuel_type_notes()) else {}),  # B-11: only when there are any
             # BE-11k: bills wholly outside the reporting period that count because the user accepted them. An open
             # item to look at, never a reason for a category to read incomplete: the user decides.
             "outside_period_items": self._outside_period_items(period),
@@ -1151,7 +1155,7 @@ class EngagementRecalculationService:
             "uncounted_values": left_out,
             # Of those, the fully reviewed documents: nothing open on any record (see _documents_reviewed).
             # A partly reviewed document is not counted here, although its reviewed records feed the totals.
-            "documents_reviewed": self._documents_reviewed(records, needs_input, awaiting),
+            "documents_reviewed": self._documents_reviewed(records, needs_input, awaiting + self._from_line_open()),
             # Missing months, duplicates, overlapping and cross-year bills (formula library Q-001..Q-005).
             # Over every document that exists, placed or not: a bill not on a line yet is not a missing month.
             "quality_checks": findings,
@@ -1389,6 +1393,13 @@ class EngagementRecalculationService:
         attached = engagement.get("methodology_gwp")
         return attached if attached is not None else default_choice()
 
+    def _from_line_open(self) -> list[dict[str, Any]]:
+        """B-11: a document with a record whose fuel type came from its line is not "fully reviewed": a person has not
+        accepted that fuel type, so it counts with the documents that still have something to look at."""
+
+        return [{"document_id": r.document_id} for r, v in self.__dict__.get("_fuel_views", {}).values()
+                if v.line_key is not None]
+
     @staticmethod
     def _documents_reviewed(records: list[ReviewedRecord], needs_input: list[dict[str, Any]],
                             awaiting: list[dict[str, Any]]) -> int:
@@ -1597,15 +1608,79 @@ class EngagementRecalculationService:
                                        "no figure to show. Check the credits and corrections among them."})
         return True
 
+    def _fuel_type(self, record: ReviewedRecord) -> line_fuel.FuelType:
+        """B-11: the record's fuel type for the calculation (``line_fuel.fuel_type_of``), worked out once per record.
+        The one place that decides whether a record waits on its fuel type."""
+
+        views: dict[int, tuple[ReviewedRecord, line_fuel.FuelType]] = self.__dict__.setdefault("_fuel_views", {})
+        found = views.get(id(record))
+        if found is None:
+            filing = getattr(self, "_filing", None)
+            slot = filing.slot_of.get(id(record)) if filing is not None else None
+            line = filing.known.get(slot.target) if filing is not None and slot is not None else None
+            found = (record, line_fuel.fuel_type_of(record, line, self.reference,
+                                                    getattr(self, "_fuel_choices", None) or {},
+                                                    self._placed_by_person(record, filing, slot)))
+            views[id(record)] = found
+        return found[1]
+
+    def _placed_by_person(self, record: ReviewedRecord, filing: Any, slot: Any) -> dict[str, Any] | None:
+        """B-11: the stored note of the move by which a person put this record on its line, or None when the system
+        placed it (the line the record's own reading chooses). A person's move is the document decision's
+        ``placements`` chain putting the record on another line than the one the system chose."""
+
+        if filing is None or slot is None:
+            return None
+        default = filing.placements.get(id(record))
+        decision = (getattr(self, "_decisions", None) or {}).get(record.document_id) or {}
+        if default is None or not decision.get("placements"):
+            return None
+        notes = decision.get("placedOn")
+        note = notes.get(slot.target) if isinstance(notes, dict) else None
+        note = note if isinstance(note, dict) else None
+        if "origin" in decision:  # a file saved from a request reply: a person only when the save recorded it
+            return note
+        if default.line_key == slot.target and not (note and note.get("picked")):
+            return None
+        return note if note is not None else {}
+
+    def _fuel_flags(self, record: ReviewedRecord, flags: list[str]) -> list[str]:
+        """B-11: the record's flags with ``fuel_type_from_line`` (its fuel came from the line a person placed it on, not
+        from an accepted value) and ``fuel_type_differs_from_line``, where they apply."""
+
+        view = self._fuel_type(record)
+        return [*flags, *([line_fuel.FROM_LINE_FLAG] if view.line_key is not None else []),
+                *([line_fuel.DIFFERS_FLAG] if view.differs else [])]
+
+    def _fuel_type_notes(self) -> list[dict[str, Any]]:
+        """B-11: the records whose fuel type came from their line, or that name another fuel than their line's."""
+
+        out: list[dict[str, Any]] = []
+        for record, view in self.__dict__.get("_fuel_views", {}).values():
+            if view.line_key is None and not view.differs:
+                continue
+            out.append({"document_id": record.document_id, "record": record.label,
+                        "source": "line" if view.line_key is not None else "document",
+                        "line_key": view.line_key or self._line_of(record), "line_fuel": view.line_fuel,
+                        "differs": view.differs, "decided": view.decided, "own_value": view.own,
+                        "placed_by": view.placed_by, "placed_at": view.placed_at})
+        return sorted(out, key=lambda n: (n["document_id"], n["record"]))
+
     def _require_reviewed(self, record: ReviewedRecord, names: tuple[str, ...], awaiting: list[dict[str, Any]]
                           ) -> bool:
-        missing = [n for n in names if n in record.fields and record.fields[n].status not in REVIEWED]
-        absent = [n for n in names if n not in record.fields]
+        fuel = self._fuel_type(record) if line_fuel.FIELD in names else None
+        decided = fuel is not None and fuel.decided
+        missing = [n for n in names if n in record.fields and record.fields[n].status not in REVIEWED
+                   and not (n == line_fuel.FIELD and decided)]
+        absent = [n for n in names if n not in record.fields and not (n == line_fuel.FIELD and decided)]
         missing += record.unaccepted_period_fields()  # E6: a service period nobody has accepted holds the record back
         if missing or absent:
-            awaiting.append({"document_id": record.document_id, "record": record.label,
-                             "canonical_type_id": record.canonical_type_id,
-                             "fields": missing + absent})
+            item = {"document_id": record.document_id, "record": record.label,
+                    "canonical_type_id": record.canonical_type_id,
+                    "fields": missing + absent}
+            if fuel is not None and fuel.differs and not decided:
+                item["flags"] = [line_fuel.DIFFERS_FLAG]
+            awaiting.append(item)
             return False
         return True
 
@@ -1639,10 +1714,11 @@ class EngagementRecalculationService:
                                     "message": f"{record.label}: the fuel quantity or its unit is not a usable number."})
                 continue
             quantity, unit = amount
-            code = str(record.reviewed("fuel_type"))
+            code = str(self._fuel_type(record).value)
             fuel, flags = self._fuel_choice("stationary", code, unit, inputs, needs_input)
             if fuel is None:
                 continue
+            flags = self._fuel_flags(record, flags)
             dimension = fuel_units.dimension_of(unit)
             base = BASE_UNIT.get(dimension)
             if base is None:
@@ -1771,7 +1847,8 @@ class EngagementRecalculationService:
                                     "message": f"{record.label}: the fuel quantity or its unit is not a usable number."})
                 continue
             quantity, unit = amount
-            fuel, flags = self._fuel_choice("mobile", str(record.reviewed("fuel_type")), unit, inputs, needs_input)
+            fuel, flags = self._fuel_choice("mobile", str(self._fuel_type(record).value), unit, inputs, needs_input)
+            flags = self._fuel_flags(record, flags)
             if fuel is None:
                 continue
             base = BASE_UNIT.get(fuel_units.dimension_of(unit))

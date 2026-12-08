@@ -15,6 +15,7 @@ Pure: no store is read or written here.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -37,6 +38,9 @@ FLAGGED = "flagged"
 # never lifted by include_flagged: another sheet may repeat the value (possible_double_count), or the document's type is
 # in dispute until a person confirms it (type_unconfirmed, DB-5: only POST .../type-confirmation clears it)
 NEVER_BULK_FLAGS = frozenset({"possible_double_count", "type_unconfirmed"})
+# B-11: a fuel type that names another fuel than the single-fuel line its record sits on is left for a person (it is
+# not an item flag: the line decides, so ``plan_accept_all`` is given ``fuel_differs``); never lifted by include_flagged
+FUEL_DIFFERS = "fuel_type_differs_from_line"
 AI_READING = "ai_reading"  # never lifted by include_flagged
 DATE_MISSING = "date_missing"  # BE-15d: the record has no accepted date; left for the user (include_flagged lifts it)
 EMPTY = "empty"
@@ -139,6 +143,7 @@ def plan_accept_all(
     evidence_id: str | None = None,
     locked: bool = False,
     partly_read: bool = False,
+    fuel_differs: Callable[[dict[str, Any]], bool] | None = None,
 ) -> Plan:
     """``results``: the document's extraction results, oldest first; ``reviews``: its decisions, oldest first.
 
@@ -149,7 +154,8 @@ def plan_accept_all(
     in a locked emission category): every value with no decision yet is left, ``category_locked``, whatever else
     would have been said of it. ``partly_read`` (C-1: the document's latest read stopped in it and nobody has
     resolved that): every value with no decision yet is left, ``partly_read``, even with ``include_flagged``, after
-    ``category_locked``. ``field_keys`` name values by
+    ``category_locked``. ``fuel_differs`` (B-11): true for a fuel type value that names another fuel than its record's
+    single-fuel line: left, ``flagged`` with ``fuel_type_differs_from_line``, even with ``include_flagged``. ``field_keys`` name values by
     candidate id (the review screen's ``candidate:<id>`` key is accepted too)."""
 
     plan = Plan()
@@ -189,6 +195,8 @@ def plan_accept_all(
         elif any(f in AI_FLAGS for f in flags):
             plan.skipped.append({"field": key, "reason": AI_READING,
                                  "warning_codes": [f for f in flags if f in AI_FLAGS]})
+        elif fuel_differs is not None and fuel_differs(item):
+            plan.skipped.append({"field": key, "reason": FLAGGED, "warning_codes": [FUEL_DIFFERS]})
         elif any(f in NEVER_BULK_FLAGS for f in flags):
             plan.skipped.append({"field": key, "reason": FLAGGED, "warning_codes": [f for f in flags if f in NEVER_BULK_FLAGS]})
         elif warning_codes(flags) and not include_flagged:

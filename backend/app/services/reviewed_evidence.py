@@ -515,6 +515,9 @@ class ReviewedField:
     ai_reads: list[Any] = field(default_factory=list)
     # Sustentra's AI read a value here that nobody has decided yet (hidden from ``best()``, awaiting acceptance).
     ai_pending: bool = False
+    # What Sustentra's AI suggested, while ``ai_pending`` (never an input to a calculation; B-11 only compares it
+    # with the fuel of the line a person placed the record on)
+    ai_value: Any = None
     # The read missed a required field (``field_not_found``): nobody can see a value there, but the reviewer must
     # enter one, so it counts as a value to review (see ``counts_as_value``).
     not_found_required: bool = False
@@ -1192,6 +1195,7 @@ def group_reviewed_records(document: dict[str, Any], canonical_type_id: str, ite
         value = None
         ai_reads: list[Any] = []
         ai_pending = False
+        ai_value: Any = None
         extracted = item.get("normalized_value")
         unit = item.get("unit")
         if review and status in REVIEWED:
@@ -1203,6 +1207,7 @@ def group_reviewed_records(document: dict[str, Any], canonical_type_id: str, ite
             if status == "unreviewed" and str(item.get("field_name")) in AI_IDENTIFIER_FIELDS:
                 ai_reads = [extracted]  # shown under Source identifiers only, labelled as Claude's reading
             ai_pending = status == "unreviewed" and not _blank(extracted)
+            ai_value = extracted if ai_pending else None
             extracted, unit = None, None
         candidates.setdefault(item.get("record_index"), {}).setdefault(str(item.get("field_name")), []).append(ReviewedField(
             name=str(item.get("field_name")), extracted=extracted, unit=unit,
@@ -1213,7 +1218,7 @@ def group_reviewed_records(document: dict[str, Any], canonical_type_id: str, ite
             history=list(resolved.history) if with_history else [],
             reread_changed=resolved.reread_changed,
             flags=[VALUE_CHANGED] if resolved.value_changed else [], ai_reads=ai_reads,
-            ai_pending=ai_pending,
+            ai_pending=ai_pending, ai_value=ai_value,
             not_found_required="field_not_found" in (item.get("validation_flags") or [])))
     grouped = {record: {name: _one_field(same) for name, same in fields.items()}
                for record, fields in candidates.items()}

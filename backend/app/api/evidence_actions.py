@@ -570,6 +570,12 @@ async def move_document(
     if "folderId" in existing and not cl.in_summary_block(
             cl.apply_placements(doc.default_slots, chain, known)):
         existing = {k: v for k, v in existing.items() if k != "folderId"}  # it leaves Block 1, so it leaves its folder
+    # B-11: who put the document on this line and when, kept with the decision (a single-fuel line gives the fuel type
+    # of a record only because a person placed it there); a later move onto another line keeps the earlier notes
+    earlier = existing.get("placedOn")
+    placed = {**(earlier if isinstance(earlier, dict) else {}),
+              target: {"by": user.full_name or user.email, "at": _now()}}
+    existing = {**existing, "placedOn": dict(list(placed.items())[-cl.MAX_PLACEMENT_MOVES:])}
     payload = await _save_chain(db, engagement, user, document_id, existing, chain)
     await _audit(db, request, user, DOCUMENT_MOVED, engagement,
                  {"document_id": document_id, "from": source, "to": target,

@@ -705,6 +705,27 @@ def _document_counts(recalculation: Mapping[str, Any], register: Mapping[str, An
     ]
 
 
+FUEL_FROM_LINE_NOTE = (" Records whose fuel type was taken from the line a person placed them on are counted with that "
+                       "fuel and are listed on the Summary; nobody accepted their fuel type itself.")
+
+
+def _fuel_from_line_rows(recalculation: Mapping[str, Any]) -> list[list[Any]]:
+    """B-11: one Summary row for each record whose fuel type came from its line (not from an accepted value), saying
+    who placed it and when, so the workpaper never reads as if that fuel type were reviewed."""
+
+    rows: list[list[Any]] = []
+    for note in recalculation.get("fuel_type_notes") or []:
+        if not isinstance(note, Mapping) or note.get("source") != "line":
+            continue
+        who = ", ".join(str(x) for x in (note.get("placed_by"), _day(note.get("placed_at")) if note.get("placed_at")
+                                         else None) if x) or "a reviewer"
+        rows.append(["Fuel type from the line (not accepted as a value)",
+                     f"{note.get('record')}: {note.get('line_fuel')}, from the line (placed by {who})"
+                     + ("; Sustentra's AI read another fuel (" + str(note.get("own_value")) + ")"
+                        if note.get("differs") else "")])
+    return rows
+
+
 _NO_FIGURE_WHY = {"negative_activity_total": "the accepted records add up to 0 or less",
                   "no_factor_in_source": "the emission factor source chosen for Scope 2 has no factor for it"}
 
@@ -1148,6 +1169,7 @@ def build_workbook_with_fingerprint(
            ["Inventory total, market-based (t CO2e)", node("inventory_market_total")]] if rollup else []),
         *_document_counts(recalculation, register, items),
         *_partly_read_rows(recalculation, register, items),
+        *_fuel_from_line_rows(recalculation),
         *([["WARNING", "Where each document sits could not be read: no value from the evidence is counted and "
                        "every total and difference is incomplete."]]
           if any(i.get("kind") == "record_placement" for i in recalculation.get("needs_input") or []) else []),
@@ -1221,7 +1243,9 @@ def build_workbook_with_fingerprint(
         links={"Document": to_evidence},
         note="From each calculation line to the documents behind it. Each record is counted exactly as accepted, "
              "so the share is always 100%; a bill across or outside the reporting period is flagged under Findings. Where a category has no calculation lines, or a document is not "
-             "on a line, only the amount counted is known.",
+             "on a line, only the amount counted is known."
+             + (FUEL_FROM_LINE_NOTE if any(isinstance(n, Mapping) and n.get("source") == "line"
+                                           for n in recalculation.get("fuel_type_notes") or []) else ""),
         formats={"Share counted in the period": _fraction},
     )
     if monthly is None and monthly_unavailable:  # the schedules could not be read: say so, never leave it out silently
