@@ -311,3 +311,32 @@ describe("sidebar: Requests in the bottom group", () => {
     expect(within(footer()).getByLabelText("2 awaiting your review")).toHaveTextContent("2");
   });
 });
+
+describe("Requests page when the tree can't be read", () => {
+  it("says so and lists the requests the page holds, with their status and no folders", async () => {
+    const tree = demoTreeApi(() => ({ asks: seedAsks }));
+    // The server's route, not the demo's instant answer.
+    tree.api.loadNow = undefined;
+    tree.api.load = () => Promise.reject(new ApiError(500, "Server error", { detail: "Server error" }, null));
+    render(
+      <EvidenceRequests
+        treeApi={tree.api}
+        engagement={engagementConfig}
+        asks={seedAsks}
+        coverage={{ rules: [] }}
+        onSaveAsk={vi.fn()}
+        onSend={vi.fn(() => 1)}
+        onResolve={vi.fn()}
+        onWithdraw={vi.fn()}
+        onEdit={vi.fn()}
+        onReopen={vi.fn()}
+        onOpenSource={vi.fn()}
+      />
+    );
+    expect(await screen.findByText("Couldn’t load Requests", {}, SOON)).toBeInTheDocument();
+    expect(requestRows()).toHaveLength(seedAsks.length);
+    expect(document.querySelectorAll("tr.s1-reqtree-group")).toHaveLength(0);
+    for (const ask of seedAsks) expect(document.querySelector(`[data-thread-for="${ask.id}"]`)).toHaveTextContent(ask.whatIsNeeded);
+    expect(screen.queryByText("No requests match.")).toBeNull();
+  });
+});

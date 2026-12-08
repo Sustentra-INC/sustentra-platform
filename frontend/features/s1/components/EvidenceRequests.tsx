@@ -287,6 +287,7 @@ export function EvidenceRequests({
       <RequestsView
         {...props}
         requestTree={view}
+        treeFailed={loadProblem !== null}
         onOpenTab={(tab) => {
           first.current = tab;
           if (!trees[tab]) void read(tab, false);
@@ -355,6 +356,7 @@ function RequestsView({
   coverage,
   onReviewRule,
   requestTree,
+  treeFailed = false,
   onOpenTab,
   onCreateCategory,
   onRenameCategory,
@@ -390,6 +392,8 @@ function RequestsView({
   onReviewRule?: (rule: CoverageRule) => void;
   /** The three sub-tabs' trees from the server (requests.md): every node, key, placement, status and count. */
   requestTree: RequestTreeView;
+  /** The tree could not be read: a sub-tab with no tree lists the requests the page holds, with no folders. */
+  treeFailed?: boolean;
   /** A sub-tab was opened: its tree is read if it hasn't been. */
   onOpenTab?: (tab: RequestTab) => void;
   /** User categories (POST, PATCH, DELETE /request-categories) and moves (POST /requests/{id}/category). Each may
@@ -634,7 +638,9 @@ function RequestsView({
 
   const listed = useMemo(() => asks.filter((a) => placement.has(a.id)), [asks, placement]);
   const tabOf = (a: Ask): RequestTab => serverRow(a)?.tab ?? "documents";
-  const inTab = listed.filter((a) => tabOf(a) === tab);
+  // The tree read failed and this sub-tab has none: the requests the page holds that no tree has placed.
+  const heldOnly = treeFailed && !requestTree.loaded.has(tab);
+  const inTab = heldOnly ? asks.filter((a) => !placement.has(a.id)) : listed.filter((a) => tabOf(a) === tab);
   const q = search.trim().toLowerCase();
   const fileOf = (a: Ask) => serverRow(a)?.fileName ?? (a.source.documentId ? a.source.itemLabel : null);
   const matches = (a: Ask) =>
@@ -1139,7 +1145,7 @@ function RequestsView({
   const popFile = filePop ? findFile(filePop.askId, filePop.fileId) : null;
   const previewFile = preview ? findFile(preview.askId, preview.fileId) : null;
 
-  const rows = roots[tab].flatMap((n) => groupRows(n, 0));
+  const rows = heldOnly ? sortAsks(visible).flatMap((a) => requestRows(a, 0)) : roots[tab].flatMap((n) => groupRows(n, 0));
   const tabLabel = (t: RequestTab) => REQUEST_TABS.find((x) => x.tab === t)!.label;
   const isRequested = (rule: CoverageRule) =>
     asks.some((a) => a.source.origin === "data_point" && a.source.fieldKey === rule.ruleId && a.state !== "withdrawn");
