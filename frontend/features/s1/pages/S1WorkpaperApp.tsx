@@ -11,6 +11,7 @@ import {
   submitFieldReview,
   UploadInterruptedError,
   uploadDocumentWithProgress,
+  setViewerRole,
   userFacingApiError,
 } from "../api/s1Backend";
 import { api, ApiError } from "../../../lib/api";
@@ -520,6 +521,11 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
   /** The server refused a Setup save with 403: this user can read Setup but not change it. */
   const [setupForbidden, setSetupForbidden] = useState(false);
   const setupReadOnly = dataMode === "backend" && (user?.role === "provider_admin" || setupForbidden);
+  // A provider admin's 403 "Forbidden" reads as the sentence that says why (userFacingApiError).
+  useEffect(() => {
+    setViewerRole(dataMode === "backend" ? (user?.role ?? null) : null);
+    return () => setViewerRole(null);
+  }, [dataMode, user?.role]);
   // The engagement list's copies are the base of a save until Setup reads a fresh one.
   useEffect(() => {
     for (const row of engagements ?? []) if (!lastAnswer.current.has(row.id)) lastAnswer.current.set(row.id, row);

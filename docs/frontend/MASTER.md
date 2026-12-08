@@ -162,7 +162,7 @@ Nothing here is approved to build. Thanishque decides, and this PR starts no fix
 
 | # | Item | Tag | Status | Evidence |
 |---|---|---|---|---|
-| 6.1 | Don't offer Upload and other writes to a provider admin, or say why instead of "Forbidden". Exact words need sign-off (rule 2). | FRONTEND-ONLY | open | The role is known: `S1WorkpaperApp.tsx:521` |
+| 6.1 | Don't offer Upload and other writes to a provider admin, or say why instead of "Forbidden". Exact words need sign-off (rule 2). | FRONTEND-ONLY | done (branch `feat/haul-1`), the second way: where a provider admin's change gets the server's 403 "Forbidden", the app says "Provider admins can view but not change client engagements" (the report's words). Upload and the other write controls are still offered. Screens with their own 403 sentence (notes, sign-offs, requests, Setup) keep it. | `api/s1Backend.ts:350-360` (`userFacingApiError`), `pages/S1WorkpaperApp.tsx:524-528`. Test: `tests/s1Backend.test.ts` |
 
 **Section 9: things on staging that look real but aren't**
 
