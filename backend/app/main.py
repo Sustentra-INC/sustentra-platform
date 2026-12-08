@@ -9,6 +9,7 @@ from slowapi.errors import RateLimitExceeded
 from . import observability
 from .services import auto_read
 from .api import (
+    added_values,
     assistant,
     calculation_line_review,
     company_column,
@@ -68,6 +69,7 @@ S1_ROUTERS = (
     evidence.router,
     methodology.router,
     reviews.router,
+    added_values.router,  # B-1: the highlighter's route (add or take back a value, with its place)
     review_bulk.router,
     type_confirmation.router,  # DB-5: confirm a document's type after the AI double-check disagreed
     partial_acceptance.router,  # C-1: mark a partly read document "reviewed as is"

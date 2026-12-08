@@ -76,7 +76,10 @@ export function dashboardFiguresFromReads(
 ): DashboardFigures {
   const documents = reads.documents ?? [];
   const failedRun = new Set((reads.runs ?? []).filter((r) => r.status === "failed").map((r) => r.document_id));
-  const blocked = documents.filter((d) => d.processing_status === "failed" || failedRun.has(d.document_id));
+  // A halted read is blocked whatever the status says (supporting-documents.md). A file split into its parts counts
+  // nothing: its parts are documents of their own.
+  const halted = (d: BackendDocumentLike) => d.halted === true && d.halt_code !== "split_into_documents";
+  const blocked = documents.filter((d) => d.processing_status === "failed" || failedRun.has(d.document_id) || halted(d));
   const values = reads.tree ? treeValueTotals(reads.tree) : { accepted: 0, toReview: 0 };
   const calculated = reads.recalculation ? testedExaminationKeys(liveResultsFromRecalculation(reads.recalculation).lines) : [];
   const examinations = reads.examinations ?? {};
@@ -84,7 +87,7 @@ export function dashboardFiguresFromReads(
     (reads.requests ?? []).reduce((n, tab) => n + (tab.statusCounts?.[status] ?? 0), 0);
   return {
     documents: documents.length,
-    documentsReadable: documents.filter((d) => d.processing_status === "completed").length,
+    documentsReadable: documents.filter((d) => d.processing_status === "completed" && !d.halted).length,
     blockedDocuments: blocked.length,
     ...(blocked.length === 1 ? { blockedDocumentName: blocked[0].file_name } : {}),
     documentsNeedingYou: reads.tree ? treeDocumentsNeedingYou(reads.tree) : 0,
