@@ -108,8 +108,8 @@ def _lines(xml: bytes) -> list[str]:
     return lines
 
 
-def docx_text(path: Path) -> str:
-    """The document as text: header lines, then the body, then footer lines."""
+def docx_parts(path: Path) -> tuple[list[str], list[str], list[str]]:
+    """The document's lines in three groups: header lines, body lines, footer lines."""
 
     try:
         with zipfile.ZipFile(path) as archive:
@@ -127,16 +127,17 @@ def docx_text(path: Path) -> str:
                 raise DocxError("This is not a Word document (word/document.xml is missing).")
             headers = sorted(n for n in names if n.startswith("word/header") and n.endswith(".xml"))
             footers = sorted(n for n in names if n.startswith("word/footer") and n.endswith(".xml"))
-            lines: list[str] = []
+            header_lines: list[str] = []
             for name in headers:
                 part = _read_part(archive, name)
                 if part:
-                    lines.extend(_lines(part))
-            lines.extend(_lines(body))
+                    header_lines.extend(_lines(part))
+            body_lines = _lines(body)
+            footer_lines: list[str] = []
             for name in footers:
                 part = _read_part(archive, name)
                 if part:
-                    lines.extend(_lines(part))
+                    footer_lines.extend(_lines(part))
     except ArchiveMalformed as exc:  # not XML at all: the same outcome as before the scan existed
         raise DocxError("The Word document's text could not be read.") from exc
     except ArchiveUnsafe as exc:
@@ -147,7 +148,14 @@ def docx_text(path: Path) -> str:
         raise DocxError("The file is not a valid .docx (it could not be opened).") from exc
     except ElementTree.ParseError as exc:
         raise DocxError("The Word document's text could not be read.") from exc
-    return "\n".join(lines)
+    return header_lines, body_lines, footer_lines
+
+
+def docx_text(path: Path) -> str:
+    """The document as text: header lines, then the body, then footer lines."""
+
+    header_lines, body_lines, footer_lines = docx_parts(path)
+    return "\n".join([*header_lines, *body_lines, *footer_lines])
 
 
 class DocxParser(TextParser):

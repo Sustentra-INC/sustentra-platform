@@ -65,7 +65,7 @@ class _Body(BaseModel):
 
 class ChoiceBody(_Body):
     action: Literal["accept", "choose", "reject", "revert"]
-    option_id: str | None = Field(None, max_length=rules.MAX_TEXT)
+    option_id: str | None = Field(None, max_length=rules.MAX_ID)
     reason: str | None = Field(None, max_length=2000)
 
 
@@ -74,7 +74,7 @@ class InputBody(_Body):
     value: Any = None  # a number or text; the rules check it against the input
     unit: str | None = Field(None, max_length=rules.MAX_TEXT)
     reason: str | None = Field(None, max_length=2000)
-    document_id: str | None = Field(None, max_length=rules.MAX_TEXT)
+    document_id: str | None = Field(None, max_length=rules.MAX_ID)
 
 
 # Why the working would not take a decision -> the code a refusal answers with (409).
@@ -296,14 +296,14 @@ class PreviewChange(_Body):
     option_id, reason) or one side of an input (``inputs/{id}/{side}``: action, value, unit, reason, document_id)."""
 
     target: Literal["choice", "input"]
-    id: str = Field(max_length=rules.MAX_TEXT)
+    id: str = Field(max_length=rules.MAX_ID)
     side: Literal["company", "recomputed"] | None = None
     action: Literal["accept", "choose", "edit", "reject", "revert"]
-    option_id: str | None = Field(None, max_length=rules.MAX_TEXT)
+    option_id: str | None = Field(None, max_length=rules.MAX_ID)
     value: Any = None
     unit: str | None = Field(None, max_length=rules.MAX_TEXT)
     reason: str | None = Field(None, max_length=2000)
-    document_id: str | None = Field(None, max_length=rules.MAX_TEXT)
+    document_id: str | None = Field(None, max_length=rules.MAX_ID)
 
 
 class PreviewBody(_Body):

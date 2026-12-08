@@ -89,5 +89,5 @@ def test_a_correction_note_with_a_nul_is_a_422_never_a_500_and_stores_nothing() 
         response = call("PUT", f"/api/v1/evidence/{uploaded['evidence_id']}/fields/activity_quantity/review", "a_member",
                         json={"candidate": _candidate(uploaded["evidence_id"], uploaded["document_id"]),
                               "decision": decision, "reviewed_value": 5, "reviewer_note": note})
-        assert (response.status_code, response.json()) == (422, {"detail": "reason_invalid"}), (decision, note)
+        assert (response.status_code, response.json()) == (422, {"detail": "note_invalid"}), (decision, note)
     assert _reviews(uploaded["evidence_id"]) == before

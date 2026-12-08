@@ -27,3 +27,6 @@ pdfplumber
 pillow
 python-docx
 bcrypt
+# Word and email files shown in their original layout (B-9): DOCX to HTML, then HTML sanitizing
+mammoth
+nh3

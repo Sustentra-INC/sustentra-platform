@@ -100,7 +100,7 @@ _SCAN_FEED = 16 * 1024
 
 
 def scan_part(stream: Any, *, row_tag: str = "", cell_tag: str = "", is_sheet: bool = False,
-              max_elements: int = MAX_OTHER_ELEMENTS, strict: bool = False) -> None:
+              max_elements: int = MAX_OTHER_ELEMENTS, strict: bool = False) -> int:
     """Stream one XML part through expat and refuse what the reader would hold in memory without limit: a row
     over MAX_ROW_CELLS cells or MAX_ROW_CHARS characters, more than MAX_SHEET_ROWS rows, a cell (or shared
     string) over MAX_CELL_CHARS characters, too many elements it keeps whole, long text outside cells, a DOCTYPE,
@@ -186,7 +186,7 @@ def scan_part(stream: Any, *, row_tag: str = "", cell_tag: str = "", is_sheet: b
     except expat.ExpatError as exc:
         if strict:  # an entry that is not well-formed XML is not read at all
             raise ArchiveMalformed("This file contains content that can't be read safely.") from exc
-        return
+    return state["other"]  # the elements counted (every element when there is no row/cell structure)
 
 
 # --- entries the reader never opens ---------------------------------------------------------------------------

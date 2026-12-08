@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import unicodedata
-
 from typing import Any
 
 import anyio.from_thread
@@ -28,8 +26,17 @@ from backend.app.repositories import s1_stores
 from backend.app.repositories.s1_postgres import is_lock_timeout
 from backend.app.services import category_lock, engagement_service, workpaper_item_service
 from backend.app.services.audit_log import write_audit_event_in_own_transaction
+from backend.app.services.note_text import NoteInvalid, clean_note
 from backend.app.services.review_decision_service import AuditContext, ReviewDecisionService
-from backend.app.services.reviewed_evidence import mark_review_targets, reviews_for_latest_type
+from backend.app.services.reviewed_evidence import (
+    added_candidates,
+    added_record_numbers,
+    items_with_added,
+    mark_review_targets,
+    resolve_decisions,
+    reviews_for_latest_type,
+    without_retracted,
+)
 
 router = APIRouter(prefix="/v1", tags=["reviews"])
 
@@ -67,22 +74,6 @@ class ReviewDecisionRequest(BaseModel):
     reviewed_by: str | None = None
     approved_value: str | float | int | bool | None = None
     approved_unit: str | None = None
-
-
-_FILLERS = frozenset("\u180e\u3164\u115f\u1160\uffa0")  # look empty but are not in Cc/Cf/Zs/Zl/Zp
-
-
-def _has_visible_character(text: str) -> bool:
-    """At least one character a person can see: not a control, format (zero-width, BOM, direction marks), space or
-    separator character, and not one of the Hangul/Mongolian fillers."""
-
-    return any(unicodedata.category(ch) not in ("Cc", "Cf", "Zs", "Zl", "Zp") and ch not in _FILLERS for ch in text)
-
-
-def _has_control_character(text: str) -> bool:
-    """A control character other than newline and tab (NUL would be a 500 in Postgres JSONB)."""
-
-    return any(unicodedata.category(ch) == "Cc" and ch not in "\n\t" for ch in text)
 
 
 def _latest_run_id(evidence_id: str, document_id: str) -> str | None:
@@ -187,6 +178,12 @@ def review_field(
     if document is None:
         raise HTTPException(status_code=404, detail="Document not found.")
     refuse_archived_document(db, document)
+    if "::added-" in candidate_id:
+        # B-1 phase 2: a value a reviewer added has no read candidate; the one the server built is used, never the client's
+        stored = added_candidates(visible(_service.list_by_document(document_id), user)).get(candidate_id)
+        if stored is None:
+            raise HTTPException(status_code=404, detail="Added value not found.")
+        candidate = {**stored}
     reviewer_id = user.email
     _refuse_if_locked(db, document, payload.decision, user)
 
@@ -197,12 +194,13 @@ def review_field(
         payload.reviewed_unit if payload.reviewed_unit is not None else payload.approved_unit
     )
 
-    note = payload.reviewer_note.strip() if payload.reviewer_note else None
-    if note and _has_control_character(note):  # never stored: NUL is a 500 in Postgres JSONB
-        raise HTTPException(status_code=422, detail="reason_invalid")
-    if payload.decision == "rejected" and (not note or not _has_visible_character(note)):
+    try:
+        note = clean_note(payload.reviewer_note)  # trimmed; None when it shows nothing; a NUL would be a 500 in the JSONB
+    except NoteInvalid:
+        raise HTTPException(status_code=422, detail="note_invalid") from None
+    if payload.decision == "rejected" and not note:
         raise HTTPException(status_code=400, detail="Say why the value is rejected: a reason is required.")
-    if payload.decision == "edited" and (not note or not _has_visible_character(note)):
+    if payload.decision == "edited" and not note:
         # E8 (R34): a correction says why, in at least one visible character; the extracted value stays on record
         raise HTTPException(status_code=422, detail="reason_required")
 
@@ -234,9 +232,39 @@ def review_field(
         raise
 
 
+def latest_per_candidate(decisions: list[dict]) -> set[str]:
+    """Ids of the latest decision on each candidate that is neither taken back nor a taking back: what is live when
+    there is no read to judge the decisions by (an evidence's list)."""
+
+    latest: dict[str, str] = {}
+    for d in without_retracted(decisions):
+        if d.get("review_decision_id"):
+            latest[str(d.get("candidate_id"))] = str(d["review_decision_id"])
+    return set(latest.values())
+
+
+def with_location_keys(decisions: list[dict], live: set[str] | None = None) -> list[dict]:
+    """Every decision carries ``live`` (true only for the latest decision that applies to its candidate: the one a card
+    is built from; ``live`` is worked out as ``latest_per_candidate`` when not given) and the B-1 keys: ``reviewed_location`` (None when none was given, and for every decision made
+    before B-1), ``added_by_reviewer``, ``reviewer_entered`` and ``retracts_review_decision_id``; a decision a reviewer
+    removed also carries ``removed_by_decision_id``. Copies; the stored decisions are not changed."""
+
+    taken_back = {str(d["retracts_review_decision_id"]): d.get("review_decision_id") for d in decisions
+                  if d.get("decision") == "retracted" and d.get("retracts_review_decision_id")}
+    live = latest_per_candidate(decisions) if live is None else live
+    out = []
+    for d in decisions:
+        shown = {"reviewed_location": None, "added_by_reviewer": False, "reviewer_entered": False,
+                 "retracts_review_decision_id": None, "added_record": None, "entered_group": None, **d, "live": str(d.get("review_decision_id")) in live}
+        if str(d.get("review_decision_id")) in taken_back:
+            shown["removed_by_decision_id"] = taken_back[str(d.get("review_decision_id"))]
+        out.append(shown)
+    return out
+
+
 @router.get("/evidence/{evidence_id}/reviews")
 def list_evidence_reviews(evidence_id: str, user: CurrentUser = Depends(s1_reader)) -> list[dict]:
-    return visible(_service.list_by_evidence(evidence_id), user)
+    return with_location_keys(visible(_service.list_by_evidence(evidence_id), user))
 
 
 @router.get("/documents/{document_id}/reviews")
@@ -250,15 +278,27 @@ def list_document_reviews(document_id: str, user: CurrentUser = Depends(s1_reade
 
     results = visible(pipeline_service().list_extraction_results_by_document(document_id), user)
     if not results:
-        return reviews
+        return with_location_keys(reviews, set())  # nothing was read: no decision applies to anything
     # A decision made before a read as another document type was stored applies to none of its values: still listed.
     applying = reviews_for_latest_type(results, reviews)
-    marked = iter(mark_review_targets(results[-1].get("items") or [], applying))
+    # the values a reviewer added with no read candidate (B-1 phase 2) are items too: they apply to their own candidate
+    items = items_with_added(results[-1].get("items") or [], applying)
+    marked = iter(mark_review_targets(items, applying))
     kept = {id(d) for d in applying}
-    return [next(marked) if id(d) in kept else {**d, "applies_to_candidate_id": None} for d in reviews]
+    live = {str(r.decision["review_decision_id"]) for r in resolve_decisions(items, applying)
+            if r.decision and r.decision.get("review_decision_id")}
+    numbers = added_record_numbers(items)
+    shown = with_location_keys(
+        [next(marked) if id(d) in kept else {**d, "applies_to_candidate_id": None} for d in reviews], live)
+    for d in shown:  # a record built by hand: its identity is the key to group by, its index is only where it sits now
+        if d.get("added_record") and str(d["added_record"]) in numbers:
+            d["record_index_now"] = numbers[str(d["added_record"])]
+    return shown
 
 
 @router.get("/candidates/{candidate_id}/reviews/latest")
 def latest_candidate_review(candidate_id: str, user: CurrentUser = Depends(s1_reader)) -> dict:
     own = visible(_service.list_by_candidate(candidate_id), user)
-    return require_visible(own[-1] if own else None, user, "No review decision found for candidate.")
+    live = without_retracted(own)  # B-1: an added value the reviewer took back is no longer a decision on it
+    return require_visible(with_location_keys(live[-1:])[0] if live else None, user,
+                           "No review decision found for candidate.")

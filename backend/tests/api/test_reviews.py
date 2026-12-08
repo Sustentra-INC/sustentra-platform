@@ -275,7 +275,7 @@ def test_a_control_character_in_a_note_is_a_422_and_nothing_is_stored(client, no
     for decision_body in ({"decision": "edited", "reviewed_value": 5}, {"decision": "rejected"}):
         refused = client.put("/v1/evidence/EV-1/fields/activity_quantity/review",
                              json={"candidate": _candidate(), "reviewer_note": note, **decision_body})
-        assert (refused.status_code, refused.json()) == (422, {"detail": "reason_invalid"}), (decision_body, note)
+        assert (refused.status_code, refused.json()) == (422, {"detail": "note_invalid"}), (decision_body, note)
     assert client.get("/v1/evidence/EV-1/reviews").json() == []
 
 
@@ -290,3 +290,20 @@ def test_a_reject_reason_of_invisible_characters_only_is_refused_like_a_missing_
     refused = _reject(client, note)
     assert (refused.status_code, refused.json()) == (400, {"detail": "Say why the value is rejected: a reason is required."})
     assert client.get("/v1/evidence/EV-1/reviews").json() == []
+
+def test_a_note_with_a_control_character_is_refused_and_an_invisible_one_is_no_note(client):
+    for note in ("ok\x00", "\x00", "bad\x1b"):
+        refused = client.put("/v1/evidence/EV-1/fields/activity_quantity/review", json={
+            "candidate": _candidate(), "decision": "accepted", "reviewer_note": note})
+        assert (refused.status_code, refused.json()) == (422, {"detail": "note_invalid"}), repr(note)
+    assert client.get("/v1/documents/DOC-1/reviews").json() == []  # nothing was saved
+    for invisible in ("\u200b", "\ufeff", "\u2060", "\u200e", "\u180e", "\u3164", "\u00a0"):
+        rejected = client.put("/v1/evidence/EV-1/fields/activity_quantity/review", json={
+            "candidate": _candidate(), "decision": "rejected", "reviewer_note": invisible})
+        assert rejected.status_code == 400 and "reason is required" in rejected.json()["detail"], repr(invisible)
+        accepted = client.put("/v1/evidence/EV-1/fields/activity_quantity/review", json={
+            "candidate": _candidate(), "decision": "accepted", "reviewer_note": invisible})
+        assert accepted.status_code == 200 and accepted.json()["reviewer_note"] is None, repr(invisible)
+    kept = client.put("/v1/evidence/EV-1/fields/activity_quantity/review", json={
+        "candidate": _candidate(), "decision": "accepted", "reviewer_note": "  line 1\nline 2  "})
+    assert kept.json()["reviewer_note"] == "line 1\nline 2"

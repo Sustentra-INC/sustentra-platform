@@ -101,6 +101,9 @@ class Settings(BaseSettings):
     task_create_per_hour: int = Field(default=60, ge=1)
     task_per_assignee_per_hour: int = Field(default=20, ge=1)
     task_action_per_hour: int = Field(default=120, ge=1)
+    # R-5: emails carrying text a person typed (request send), counted from the audit log in the last hour.
+    request_message_user_per_hour: int = Field(default=50, ge=1)
+    request_message_org_per_hour: int = Field(default=200, ge=1)
 
     # Per-IP limit shared by all /api/v1/auth/* endpoints except /me.
     auth_rate_limit: str = "100/5 minutes"
