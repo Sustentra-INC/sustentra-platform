@@ -132,6 +132,7 @@ Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the scr
 ## Across the app
 
 - Switch engagement from the sidebar — `frontend/features/s1/tests/engagementSwitcher.test.tsx` › "lists the engagements from GET /engagements, marks the open one, and opens the picked one on its Dashboard"
+- Account menu in the sidebar, with Sign out — `frontend/features/s1/tests/chromeUser.test.tsx` › "opens the Account menu from the sidebar's account card, and Sign out there signs out"
 - Search (⌘K) — `frontend/features/s1/tests/topbarSearch.test.tsx` › "toggles with ⌘K and Ctrl+K, clears the query, and closes on Escape"
 - Coverage checks stay behind one switch (SHOW_COVERAGE), off for now — `frontend/features/s1/tests/coverageHidden.test.tsx` › "ships with coverage hidden"
 

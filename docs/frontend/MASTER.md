@@ -124,7 +124,7 @@ Nothing here is approved to build. Thanishque decides, and this PR starts no fix
 | # | Item | Tag | Status | Evidence |
 |---|---|---|---|---|
 | 3.1 | Sidebar "Switch engagement" does nothing. Sky hit it on 6 Dec; treat as High. | FRONTEND-ONLY | done (branch `feat/engagement-switcher`): on staging the button lists `GET /engagements` and opens the picked one in place, on its Dashboard. The demo is unchanged: the button still does nothing there. | Was `S1Chrome.tsx:296` on `fc5f4915`. Now `S1Chrome.tsx:371-396` (button and popover), `S1Chrome.tsx:254-311` (`EngagementSwitcherPopover`), `S1WorkpaperApp.tsx:2144-2166` (backend wiring). Test: `tests/engagementSwitcher.test.tsx` |
-| 3.2 | "Account menu" does nothing | FRONTEND-ONLY | open | `S1Chrome.tsx:406`, a button with no handler |
+| 3.2 | "Account menu" does nothing | FRONTEND-ONLY | done (branch `feat/haul-1`): the account card opens a menu (the shared popover) with "Sign out", the same sign-out as the top bar's. Whether it should also hold Admin, Add people or Organizations (the top bar's other links) needs a decision. The card shows on staging only (the demo has no signed-in user). | `components/S1Chrome.tsx:496-503` (button), `:520-537` (menu). Test: `tests/chromeUser.test.tsx` |
 | 3.3 | "Keep me signed in" is ticked and not connected. The report says remove it. | FRONTEND-ONLY | open | On the demo's sign-in only: `DemoSignIn.tsx:69-72`. Not on staging's sign-in pages. |
 
 **Section 4: usability problems seen on staging**
