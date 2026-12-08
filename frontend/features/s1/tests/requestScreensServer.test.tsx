@@ -1,7 +1,7 @@
 /* @vitest-environment jsdom */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState, type ComponentProps } from "react";
 
 import { AddToRequestsModal, type AddToRequestsTarget } from "../components/AddToRequestsModal";
@@ -95,10 +95,11 @@ function rowAction(label: string, item: string) {
   fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: item }));
 }
 
-/** Opens a request's thread and gives its "Close request" button (one click closes it). */
+/** Opens a request's thread and its "Close request" dialog, and gives the dialog's "Close request" button. */
 function openResolve(label = SCAN) {
   fireEvent.click(rowOf(label).querySelector("[data-thread-for]")!);
-  return within(screen.getByRole("region", { name: `Thread: ${label}` })).getByRole("button", { name: "Close request" });
+  fireEvent.click(within(screen.getByRole("region", { name: `Thread: ${label}` })).getByRole("button", { name: "Close request" }));
+  return within(screen.getByRole("dialog", { name: "Close request" })).getByRole("button", { name: "Close request" });
 }
 
 /** The status in a request's row (found by its thread button: an open thread has its own button with the file's name). */
@@ -205,7 +206,7 @@ describe("settle, andThen and problemText", () => {
 });
 
 describe("fixture timing is unchanged", () => {
-  it("resolves at once with plain callbacks: one click, the pop-up shows with no await and goes by itself, no alert", () => {
+  it("resolves at once with plain callbacks: the dialog closes, the pop-up shows with no await and goes by itself, no alert", () => {
     vi.useFakeTimers();
     const view = renderRequests();
     fireEvent.click(openResolve());
@@ -215,7 +216,7 @@ describe("fixture timing is unchanged", () => {
     act(() => vi.advanceTimersByTime(2400));
     expect(screen.queryByText("Status changed.")).toBeNull();
     expect(view.onResolve).toHaveBeenCalledTimes(1);
-    expect(view.onResolve).toHaveBeenCalledWith("ASK-SEED-1");
+    expect(view.onResolve).toHaveBeenCalledWith("ASK-SEED-1", { link: null, note: null });
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
@@ -250,6 +251,51 @@ describe("sending what is not yet sent", () => {
     view.unmount();
     renderRequests({}, [seedAsks[0], seedAsks[1], secondUnsent]);
     expect(openSend(OCTOBER)).toHaveTextContent("Send 1 request to Dana Whitfield");
+  });
+
+  it("says Message copied only when the copy worked", async () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    const original = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    try {
+      renderRequests({}, [seedAsks[0], seedAsks[1]]);
+      fireEvent.click(screen.getByRole("button", { name: /^Send 1 not yet sent/ }));
+      const copy = within(screen.getByRole("dialog", { name: "Send requests" })).getByRole("button", { name: "Copy message" });
+      await act(async () => fireEvent.click(copy));
+      expect(writeText).toHaveBeenCalledTimes(1);
+      expect(screen.getByText("Message copied")).toBeInTheDocument();
+
+      cleanup();
+      writeText.mockImplementation(() => Promise.reject(new Error("denied")));
+      renderRequests({}, [seedAsks[0], seedAsks[1]]);
+      fireEvent.click(screen.getByRole("button", { name: /^Send 1 not yet sent/ }));
+      await act(async () => fireEvent.click(within(screen.getByRole("dialog", { name: "Send requests" })).getByRole("button", { name: "Copy message" })));
+      expect(writeText).toHaveBeenCalledTimes(2);
+      expect(screen.queryByText("Message copied")).toBeNull();
+    } finally {
+      if (original) Object.defineProperty(navigator, "clipboard", original);
+      else delete (navigator as { clipboard?: unknown }).clipboard;
+    }
+  });
+
+  it("sends only the ticked not-yet-sent requests together, and every one again once none is ticked", () => {
+    const third: Ask = { ...secondUnsent, id: "ASK-SEED-5", source: { ...secondUnsent.source, itemLabel: "third_unsent.pdf" } };
+    const view = renderRequests({}, [seedAsks[0], seedAsks[1], secondUnsent, third]);
+    // Only a request not yet sent can be ticked.
+    expect(screen.queryByRole("checkbox", { name: `Select ${SCAN}` })).toBeNull();
+    fireEvent.click(screen.getByRole("checkbox", { name: `Select ${KENT}` }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select third_unsent.pdf" }));
+    fireEvent.click(screen.getByRole("button", { name: "Send (2)" }));
+    const panel = screen.getByRole("dialog", { name: "Send requests" });
+    expect(panel).toHaveTextContent("Send 2 requests to Dana Whitfield");
+    fireEvent.click(within(panel).getByRole("button", { name: "Mark as sent" }));
+    expect(view.onSend).toHaveBeenCalledTimes(1);
+    expect(view.onSend).toHaveBeenCalledWith(expect.arrayContaining(["ASK-SEED-2", "ASK-SEED-5"]), expect.anything());
+    expect(view.onSend).not.toHaveBeenCalledWith(expect.arrayContaining(["ASK-SEED-3"]), expect.anything());
+
+    fireEvent.click(screen.getByRole("checkbox", { name: `Select ${KENT}` }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select third_unsent.pdf" }));
+    expect(screen.getByRole("button", { name: /^Send 3 not yet sent/ })).toBeEnabled();
   });
 });
 
@@ -338,14 +384,14 @@ describe("the Add to requests window: who raised it", () => {
 });
 
 describe("Coverage & requests waits for the server", () => {
-  it("closes in one click: Closed at once in the row and the thread, then the pop-up once the server agrees", async () => {
+  it("closes from the dialog: Closed at once in the row and the thread, then the pop-up once the server agrees", async () => {
     const saving = deferred();
     const answer = vi.fn((closeIt: () => void) => saving.promise.then(closeIt));
     renderClosing(answer);
     expect(rowStatus(SCAN)).toContain("Awaiting");
     fireEvent.click(openResolve());
 
-    // No dialog, one call, and the status reads Closed before the answer; the Close button is gone, so it can't send twice.
+    // The dialog is gone, one call, and the status reads Closed before the answer; the Close button is gone, so it can't send twice.
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(answer).toHaveBeenCalledTimes(1);
     expect(rowStatus(SCAN)).toContain("Closed");
@@ -423,7 +469,8 @@ describe("Coverage & requests waits for the server", () => {
     expect(onResolve).toHaveBeenCalledTimes(1);
 
     // The person moves on to the other request while the first is on its way.
-    const second = openResolve(SECOND);
+    fireEvent.click(rowOf(SECOND).querySelector("[data-thread-for]")!);
+    const second = within(screen.getByRole("region", { name: `Thread: ${SECOND}` })).getByRole("button", { name: "Close request" });
     expect(rowStatus(SECOND)).toContain("Awaiting");
 
     await act(async () => first.resolve());

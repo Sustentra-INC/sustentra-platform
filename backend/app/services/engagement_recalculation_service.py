@@ -55,7 +55,7 @@ from backend.app.services import reported_totals
 from backend.app.services.calc_trace import company_method as method_source
 from backend.app.services.calc_trace import stationary as stationary_trace
 from backend.app.services.calc_trace import steam as steam_trace
-from backend.app.services import ef_source
+from backend.app.services import ef_source, ef_sources_used, scope2_source
 from backend.app.services.methodology_gwp import GwpChoice, default_choice
 from backend.app.services.recalculation_ledger import BASE_UNIT, Contribution, Ledger
 from backend.app.services import data_quality_checks as quality
@@ -109,17 +109,17 @@ NOT_ON_A_LINE_WHY = {
     "facility_suggested_not_confirmed": "Sustentra's AI suggested a facility and nobody has confirmed it",
 }
 NOT_ON_A_LINE_HINT = {
-    "not_on_a_line": "Place {them} in Evidence.",
-    "in_general": "Move {them} from General onto a calculation line in Evidence.",
-    "awaiting_reread": "Re-read in Evidence.",
-    "no_calculation_line": "Answer the fuel or energy type question in Evidence.",
+    "not_on_a_line": "Place {them} in Supporting documents.",
+    "in_general": "Move {them} from General onto a calculation line in Supporting documents.",
+    "awaiting_reread": "Re-read in Supporting documents.",
+    "no_calculation_line": "Answer the fuel or energy type question in Supporting documents.",
     "no_vehicle_group": "Add {it} in Setup.",
-    "fuel_shared_by_vehicle_groups": "Choose the vehicle group in Evidence.",
+    "fuel_shared_by_vehicle_groups": "Choose the vehicle group in Supporting documents.",
     "facility_not_in_setup": "Add {it} in Setup.",
-    "identifier_on_several_facilities": "Choose the facility in Evidence ({its} account or meter number is on "
+    "identifier_on_several_facilities": "Choose the facility in Supporting documents ({its} account or meter number is on "
                                         "more than one facility in Setup).",
-    "facility_ambiguous": "Choose the facility in Evidence.",
-    "facility_suggested_not_confirmed": "Confirm the suggested facility in Evidence.",
+    "facility_ambiguous": "Choose the facility in Supporting documents.",
+    "facility_suggested_not_confirmed": "Confirm the suggested facility in Supporting documents.",
 }
 
 
@@ -245,7 +245,7 @@ def out_of_scope(settings: dict[str, Any] | None) -> frozenset[str]:
 class RecalculationInputs:
     gwp_set: str = DEFAULT_GWP_SET
     # BE-11e: the Scope 1 emission factor source (the Methodology review's choice; the default when it made none).
-    # TODO(BE-11x): Scope 2 (electricity, steam) still reads Hub 2025: its stored source is shown, not yet used.
+    # Scope 2 (electricity, steam, heat) reads its own scope's choice (R-4: ``scope2_source``).
     ef_source: str = DEFAULT_SOURCE_ID
     ef_source_flag: str | None = None  # why it is the default / unconfirmed (``ef_source.line_flag``)
     refrigerant_gwp_set: str = DEFAULT_GWP_SET  # a use note can limit a set to refrigerants (methodology_gwp)
@@ -590,9 +590,17 @@ class EngagementRecalculationService:
         self._ledger = Ledger()
         # Claude's facility suggestions by document, read with the records (a suggestion is not a placement).
         self._suggested_facilities: dict[str, dict[str, Any]] = {}
+        # R-4: the reference with Scope 2's tables read from the scope's chosen source (None: the default's own)
+        self._scope2_view: EmissionFactorReference | None = None
+        self._scope2_source_id = DEFAULT_SOURCE_ID
 
     @property
     def reference(self) -> EmissionFactorReference:
+        if self._scope2_view is not None:
+            return self._scope2_view
+        return self._base_reference()
+
+    def _base_reference(self) -> EmissionFactorReference:
         if self._reference is None:
             self._reference = default_emission_factor_reference()
         return self._reference
@@ -763,6 +771,10 @@ class EngagementRecalculationService:
         ef_choice = {scope: ef_source.of_engagement(engagement, scope) for scope in ef_source.SCOPES}
         inputs.ef_source = str(ef_choice["s1"]["source_id"])
         inputs.ef_source_flag = ef_source.line_flag(ef_choice["s1"].get("flag"), str(ef_choice["s1"].get("origin")))
+        # R-4: Scope 2 reads the factors of its own scope's source (Hub 2025 unless Methodology chose another)
+        self._scope2_source_id = str(ef_choice["s2"]["source_id"])
+        self._scope2_view = None if self._scope2_source_id == DEFAULT_SOURCE_ID else scope2_source.view(
+            self._base_reference(), self._scope2_source_id)
         period = (_date(engagement.get("reporting_period_start")), _date(engagement.get("reporting_period_end")))
         decisions = decisions or {}
         self._suggested_facilities = {}
@@ -859,7 +871,11 @@ class EngagementRecalculationService:
                 records = [r for r in records
                            if getattr(filing.slot_of.get(id(r)), "target", None) not in no_figure]
         mark = (len(needs_input), len(awaiting))
+        self._stationary_source_ids: set[str] = set()
         stationary = self._stationary(records, inputs, period, needs_input, awaiting)
+        # R-3: the sources the counted fuel runs were calculated on, kept now: the off-line pass below runs
+        # ``_stationary`` again on unassigned records and must not overwrite it
+        stationary_source_ids = set(self._stationary_source_ids)
         tag("stationary_combustion", *mark)
         mark = (len(needs_input), len(awaiting))
         mobile = self._mobile(records, inputs, period, needs_input, awaiting)
@@ -1105,6 +1121,10 @@ class EngagementRecalculationService:
             "ef_sources": {"scopes": ef_choice, "options": [
                 {"id": s, "label": ef_source.label_of(s), "edition": ef_source.edition_of(s)}
                 for s in ef_source.SOURCE_IDS], "default": DEFAULT_SOURCE_ID},
+            # R-3: the sources the numbers were actually calculated on, per scope and per category
+            "ef_sources_used": ef_sources_used.build(categories, stationary_source_ids, {
+                name: self._scope2_source_id for names in ef_sources_used.SCOPE_CATEGORIES.values()
+                for name in names if name.startswith("purchased_")}),
             "period_blocked": period_blocked,
             "reporting_period": {"start": period[0].isoformat() if period[0] else None,
                                  "end": period[1].isoformat() if period[1] else None},
@@ -1685,6 +1705,7 @@ class EngagementRecalculationService:
         if not usable:
             return None
         totals = usable
+        self._stationary_source_ids = {source for (_fuel, _base, source, _hhv) in totals}  # R-3
         for entry in totals.values():
             self._ledger.contributions.extend(entry.get("ledger", []))
         fuels = [self._fuel_of(fuel, base, entry["quantity"], source,
@@ -1920,6 +1941,12 @@ class EngagementRecalculationService:
                 [prorate[1]] if prorate[1] else [],
                 **period_facts(record.dated("service_period_start"), record.dated("service_period_end"), period,
                                      record.date_missing)))
+        if facilities and scope2_source.lacks(self._scope2_source_id, scope2_source.ELECTRICITY):
+            # R-4: the Scope 2 source has no eGRID factors: nothing is calculated, never on another source
+            for entry in facilities.values():
+                self._ledger.contributions.extend(_set_aside(entry))
+            needs_input.append(self._scope2_item("purchased_electricity", scope2_source.ELECTRICITY))
+            return []
         out: list[calc.FacilityElectricity] = []
         for key, entry in facilities.items():
             # A choice on the results screen wins, then the facility's region from Setup, then
@@ -1962,6 +1989,14 @@ class EngagementRecalculationService:
                                                 region))
         return out
 
+    def _scope2_item(self, category: str, table: str) -> dict[str, Any]:
+        """R-4: the open item for Scope 2 on a source that has no factor table for it (no other source is used)."""
+
+        found = self._scope2_source_id
+        return {"kind": "scope2_ef_source", "key": f"scope2_ef_source:{category}", "category": category,
+                "scope": "s2", "ef_source": found, "reason": ef_source.NO_FACTOR, "missing": "table",
+                "options": scope2_source.sources_with(table), "message": scope2_source.missing_message(found, table)}
+
     # =================================================================================
     # Scope 2 purchased steam, heat and cooling
     # =================================================================================
@@ -1975,6 +2010,7 @@ class EngagementRecalculationService:
         Hub has no default factor for it, and nothing the reviewer enters can change that yet."""
 
         totals: dict[tuple[str, str], dict[str, Any]] = {}
+        seen: set[str] = set()  # the thermal categories with a bill (R-4: for a source with no steam and heat table)
         for record in (r for r in records if r.canonical_type_id == THERMAL):
             source = rollup_category(THERMAL, record.best("energy_type")) or "purchased_steam"
             before = len(awaiting)
@@ -1987,7 +2023,7 @@ class EngagementRecalculationService:
                 needs_input.append({
                     "kind": "thermal_type", "key": record.label, "document_id": record.document_id, "category": source,
                     "message": f"{record.label}: the energy type '{record.reviewed('energy_type') or ''}' is not "
-                    "steam, hot water or chilled water. Correct it in Extraction Review to include this bill.",
+                    "steam, hot water or chilled water. Open the bill from Supporting documents and correct it to include this bill.",
                 })
                 continue
             source = THERMAL_SOURCE[kind]
@@ -1999,6 +2035,7 @@ class EngagementRecalculationService:
                                     "period": str(start or "") if start == end else f"{start} to {end}",
                                     "reason": "purchased_cooling_not_calculated"})
                 continue
+            seen.add(source)
             setup = self._setup_facility(record)
             facility = setup["name"] if setup else " ".join(
                 str(record.best("facility_name") or record.best("service_address") or "Unnamed facility").split())
@@ -2041,7 +2078,16 @@ class EngagementRecalculationService:
             if kind == "steam":
                 part.terms = {"mmbtu": mmbtu}
                 self._ledger.contributions.append(part)
+                entry.setdefault("parts", []).append(part)
         out: dict[str, list[calc.FacilityThermal]] = {}
+        if seen and scope2_source.lacks(self._scope2_source_id, scope2_source.THERMAL):
+            # R-4: the Scope 2 source has no steam and heat factor: nothing is calculated, never on another source
+            for source in sorted(seen):
+                needs_input.append(self._scope2_item(source, scope2_source.THERMAL))
+            for entry in totals.values():
+                for part in entry.get("parts", []):
+                    part.in_total = False
+            return out
         for (source, facility), entry in totals.items():
             if self._no_net_activity(entry["mmbtu"], f"{facility} ({source.replace('_', ' ')}, MMBtu)",
                                      f"{source}:{facility}", source, needs_input):
@@ -2126,7 +2172,7 @@ class EngagementRecalculationService:
                         "document_id": record.document_id,
                         "message": f"{record.label}: {amounts['refrigerant_recovered']:g} {unit} recovered from "
                                    f"equipment with a full charge of {amounts['equipment_capacity']:g} {unit}. "
-                                   "Check both amounts in Extraction Review."})
+                                   "Open the record from Supporting documents and check both amounts."})
                     continue
                 entry = totals.setdefault(gas, {"unit": unit, "terms": dict.fromkeys(
                     ("P_N", "C_N", "P_S", "C_D", "R_D"), 0.0), "documents": []})

@@ -606,7 +606,7 @@ describe("a line in a scope reported as 0", () => {
     });
     // The total itself is the one reported as 0.
     expect(output.differences.find((d) => d.label === "Scope 2 location-based total")).toMatchObject({ zero: "self" });
-    render(<OutputScreen live={{ statement: output, exportHref: "#", gwpBasis: "AR5", findings: [], basisLines: [] }} />);
+    render(<OutputScreen live={{ statement: output, exportHref: "#", gwpBasis: "AR5", efSources: [], findings: [], basisLines: [] }} />);
     expect(
       screen.getByText("Scope 2 · electricity (location-based), +27 tCO2e: the Scope 2, location-based total is reported as 0")
     ).toBeTruthy();

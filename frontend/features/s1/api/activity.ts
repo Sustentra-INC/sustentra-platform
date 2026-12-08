@@ -1,5 +1,4 @@
 import { ApiError, api, apiPath } from "../../../lib/api";
-import { SHOW_ACTIVITY_SIGNOFF_TAB } from "../constants/features";
 
 /**
  * The engagement's activity log (activity-log.md): every audit event as a plain-English line, newest first,
@@ -69,8 +68,8 @@ export const ALL_ACTIVITY_TABS: { key: string; label: string; types: string[] }[
   { key: "signoff", label: "Sign-offs", types: ["signoff_signed", "signoff_cancelled"] },
 ];
 
-/** The tabs the drawer shows: Sign-offs waits for the feed to write signoff_* events (SHOW_ACTIVITY_SIGNOFF_TAB). */
-export const ACTIVITY_TABS = ALL_ACTIVITY_TABS.filter((t) => t.key !== "signoff" || SHOW_ACTIVITY_SIGNOFF_TAB);
+/** The tabs the drawer shows: all of them. The feed writes signoff_signed and signoff_cancelled (activity-log.md). */
+export const ACTIVITY_TABS = ALL_ACTIVITY_TABS;
 
 /** Which tab an event belongs to (its badge); "other" for a type on no tab (shown under All only). */
 export function tabOf(eventType: string): string {

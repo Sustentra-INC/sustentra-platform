@@ -1004,9 +1004,7 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
                   />
                 </g>
               </svg>
-              Send 
-              1
-               not yet sent
+              Send 1 not yet sent
             </button>
           </div>
         </div>
@@ -1435,6 +1433,11 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
                   class="s1-reqtree-label"
                   style="--reqtree-depth: 2;"
                 >
+                  <input
+                    aria-label="Select kent_gas_sep_2025.pdf"
+                    class="s1-checkbox"
+                    type="checkbox"
+                  />
                   <div
                     class="s1-reqtree-request"
                   >

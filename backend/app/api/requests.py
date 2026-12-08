@@ -647,7 +647,7 @@ async def reopen_request(
                         and other.get("state") in _METHODOLOGY_OPEN):
                     raise RequestConflict(
                         f"{request_service.display_name(ask)} can't be reopened: this Methodology row already has an "
-                        "open request. Resolve or withdraw that one first.")
+                        "open request. Close or withdraw that one first.")
     saved = await _save(db, engagement, ask_id, reopened, user)
     await _audit(db, request, user, engagement, "request_reopened", {
         "ask_id": ask_id,

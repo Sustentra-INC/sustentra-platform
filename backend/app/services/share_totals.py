@@ -124,6 +124,8 @@ def apply(categories: dict[str, calc.CategoryResult | None], built: Built, *, re
     for family, members in by_family.items():
         if not any(share_of(line) != 100.0 for line in members):
             continue
+        if all(line.get("status") == "no_factor_in_source" for line in members):
+            continue  # R-4: the Scope 2 source has no factor for the family: nothing to adjust, its own open item says so
         done = False
         if family in ("stationary", "electricity", "steam"):
             done = _apply_gases(categories, family, members, built, applied, ref)

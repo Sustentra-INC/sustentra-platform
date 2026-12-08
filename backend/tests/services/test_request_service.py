@@ -63,18 +63,18 @@ ALLOWED = {
 }
 REFUSED = {
     ("not_yet_sent", "resolve"): "The request for 'Kent electricity Jan' hasn't been sent yet, so it can't be "
-                                 "resolved. Send it first, or withdraw it.",
+                                 "closed. Send it first, or withdraw it.",
     ("requested", "edit"): "Request 3 was already sent, so its text can't change. "
                            "Withdraw it and add a new request instead.",
     ("requested", "send"): "'Kent electricity Jan' was already sent in request 3, so nothing was sent.",
-    ("resolved", "edit"): "Request 3 is resolved, so its text can't change. Raise a follow-up if more is needed.",
+    ("resolved", "edit"): "Request 3 is closed, so its text can't change. Reopen it if more is needed.",
     ("resolved", "send"): "'Kent electricity Jan' was already sent in request 3, so nothing was sent.",
-    ("resolved", "resolve"): "Request 3 is already resolved. Raise a follow-up if the problem came back.",
-    ("resolved", "withdraw"): "Request 3 is resolved and can't be withdrawn. "
-                              "Raise a follow-up if the problem came back.",
+    ("resolved", "resolve"): "Request 3 is already closed. Reopen it if the problem came back.",
+    ("resolved", "withdraw"): "Request 3 is closed and can't be withdrawn. "
+                              "Reopen it if the problem came back.",
     ("withdrawn", "edit"): "Request 3 is withdrawn, so its text can't change. Add a new request instead.",
     ("withdrawn", "send"): "'Kent electricity Jan' is withdrawn, so nothing was sent.",
-    ("withdrawn", "resolve"): "Request 3 is withdrawn and can't be resolved.",
+    ("withdrawn", "resolve"): "Request 3 is withdrawn and can't be closed.",
     ("withdrawn", "withdraw"): "Request 3 is already withdrawn.",
 }
 

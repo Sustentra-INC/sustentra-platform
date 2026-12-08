@@ -892,10 +892,18 @@ def shown_note(field: Mapping[str, Any], record: Mapping[str, Any], meta: Mappin
     return None
 
 
+def _without_model(suggestion: Any) -> Any:
+    """The stored suggestion keeps the model id for the ledger; no customer sees which model read the document."""
+
+    if not isinstance(suggestion, dict):
+        return suggestion
+    return {k: v for k, v in suggestion.items() if k != "model"}
+
+
 def public(record: Mapping[str, Any]) -> dict[str, Any]:
     """A stored record as the API returns it."""
 
-    out = {"field_id": record["field_id"], "suggestion": record.get("suggestion"),
+    out = {"field_id": record["field_id"], "suggestion": _without_model(record.get("suggestion")),
            "decision": record.get("decision"), "history": record.get("history", []),
            "value_history": record.get("value_history", []),
            "user_added": bool(record.get("user_added"))}

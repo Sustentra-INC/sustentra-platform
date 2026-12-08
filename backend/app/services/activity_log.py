@@ -105,16 +105,16 @@ EVENT_LABELS: dict[str, str] = {
     "request_category_created": "Category created",
     "request_category_renamed": "Category renamed",
     "request_category_deleted": "Category deleted",
-    "request_file_saved": "File saved to Evidence",
+    "request_file_saved": "File saved to Supporting documents",
     "request_file_replaced": "Document replaced",
     "evidence_arrivals_dismissed": "New arrivals dismissed",
     # saves
     "workpaper_item_saved": "Saved",
     "document_decision_saved": "Document decision",  # DA-6: withdraw, duplicate, replacing another document, note
     # evidence lines, folders and placement
-    "evidence_line_created": "Evidence line added",
-    "evidence_line_renamed": "Evidence line renamed",
-    "evidence_line_deleted": "Evidence line deleted",
+    "evidence_line_created": "Calculation line added",
+    "evidence_line_renamed": "Calculation line renamed",
+    "evidence_line_deleted": "Calculation line deleted",
     "evidence_level2_renamed": "Fuel renamed",
     "evidence_level2_deleted": "Fuel deleted",
     "evidence_document_moved": "Document moved",
@@ -693,12 +693,12 @@ def _summary(event: str, a: str, meta: Mapping[str, Any], ctx: Context, *, autom
         case "evidence_document_folder_set":
             return f"{a} filed {doc()} under {name('to_label')}"
         case "request_file_saved":
-            return f"{a} saved a file from {ask()} to Evidence as {doc()}"
+            return f"{a} saved a file from {ask()} to Supporting documents as {doc()}"
         case "request_file_replaced":
             old = _document(ctx, {"document_id": meta.get("replaced_document_id")})
             return f"{a} replaced {old} with {doc()} from {ask()}"
         case "evidence_arrivals_dismissed":
-            return f"{a} dismissed the new-arrival notices in Evidence"
+            return f"{a} dismissed the new-arrival notices in Supporting documents"
         case "workpaper_exported":
             return f"{a} downloaded the workpaper"
         case "workpaper_copy_downloaded":
