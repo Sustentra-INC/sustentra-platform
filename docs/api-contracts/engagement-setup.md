@@ -57,7 +57,7 @@ The server validates only entries that are new or changed against what is stored
 
 ### recalculation (inputs the evidence does not carry)
 
-Object with only these keys (others `422`): `grid_regions`, `fuel_choices`, `certificates`, `reported`, `refrigerant_gwps`, `vehicle_groups`, `absent_sources`, `reported_units`, `steam_heat_content`, `reported_lines`, `reported_activity`, `consolidated_shares`. Typed definitions: `frontend/features/s1/types/engagement.ts` (`RecalculationSettings`). `gwp_set` is **not** accepted here (the GWP set is chosen in Methodology review): sending it is `422`. Every `vehicle_groups` entry gets a `group_id` from the server when new; send it back unchanged.
+Object with only these keys (others `422`): `grid_regions`, `fuel_choices`, `certificates`, `reported`, `refrigerant_gwps`, `vehicle_groups`, `absent_sources`, `reported_units`, `steam_heat_content`, `reported_lines`, `reported_activity`, `consolidated_shares`, `company_units` (E7: line key to the unit the company counts that line in, a unit Sustentra reads such as `therm`, `MMBtu`, `ccf`; wins over the unit of `reported_activity`; decides which of a bill's two printed quantities counts, unless a person chose). Typed definitions: `frontend/features/s1/types/engagement.ts` (`RecalculationSettings`). `gwp_set` is **not** accepted here (the GWP set is chosen in Methodology review): sending it is `422`. Every `vehicle_groups` entry gets a `group_id` from the server when new; send it back unchanged.
 
 ---
 

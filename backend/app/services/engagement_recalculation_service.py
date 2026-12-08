@@ -271,6 +271,9 @@ class RecalculationInputs:
     # ({quantity, unit}), and the share of each facility consolidated (0-100, default 100).
     reported_lines: dict[str, float] = field(default_factory=dict)
     reported_activity: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # E7 (R40): line key -> the unit the company counts that line in ("therm", "ccf", ...), for a bill that prints its
+    # usage in two units. Wins over the unit of ``reported_activity`` (the located company workbook).
+    company_units: dict[str, str] = field(default_factory=dict)
     consolidated_shares: dict[str, float] = field(default_factory=dict)
     # BE-11b: the Methodology review's confirmed consolidation approach and entities (consolidation_basis), or None
     # when no approach is confirmed: then the share is Setup's, as above.
@@ -300,7 +303,7 @@ def validate_recalculation_settings(value: Any) -> None:
     unknown = set(value) - {"gwp_set", "grid_regions", "fuel_choices", "certificates", "reported",
                             "refrigerant_gwps", "vehicle_groups", "absent_sources", "reported_units",
                             "steam_heat_content", "reported_lines", "reported_activity",
-                            "consolidated_shares"}
+                            "consolidated_shares", "company_units"}
     if unknown:
         raise ValueError(f"unknown recalculation settings: {', '.join(sorted(unknown))}")
     if "gwp_set" in value:
@@ -382,6 +385,11 @@ def _validate_line_inputs(value: dict[str, Any]) -> None:
                 or item["quantity"] < 0 or not isinstance(item.get("unit"), str) or not item["unit"].strip()
                 or len(item["unit"]) > 40):
             raise ValueError(f"reported_activity {key!r} needs a quantity of 0 or more and a unit")
+    units = value.get("company_units", {})
+    if not isinstance(units, dict) or len(units) > 500 or not all(
+            _line_key(k) and isinstance(v, str) and 0 < len(v.strip()) <= 40
+            and fuel_units.canonical_unit(v) is not None for k, v in units.items()):
+        raise ValueError("company_units maps each line key to a unit Sustentra reads (therm, MMBtu, ccf, Mcf, scf ...)")
     shares = value.get("consolidated_shares", {})
     if not isinstance(shares, dict) or len(shares) > 500 or not all(
             isinstance(k, str) and k.strip() and _plain_number(v) and 0 <= v <= 100 for k, v in shares.items()):
@@ -446,6 +454,7 @@ def parse_inputs(settings: dict[str, Any] | None) -> RecalculationInputs:
         steam_heat_content={k: float(v) for k, v in (raw.get("steam_heat_content") or {}).items()},
         reported_lines={k: float(v) for k, v in (raw.get("reported_lines") or {}).items()},
         reported_activity={k: dict(v) for k, v in (raw.get("reported_activity") or {}).items()},
+        company_units={k: str(v) for k, v in (raw.get("company_units") or {}).items()},
         consolidated_shares={k: float(v) for k, v in (raw.get("consolidated_shares") or {}).items()},
     )
 
@@ -844,6 +853,7 @@ class EngagementRecalculationService:
         self._fuel_views: dict[int, tuple[ReviewedRecord, line_fuel.FuelType]] = {}  # B-11: each record's fuel type, worked out once (``_fuel_type``)
         self._fuel_choices = inputs.fuel_choices
         self._line_decisions = by_line
+        self._apply_company_units(records + off_line, inputs)
         self._ef_source_of: Callable[[ReviewedRecord], str] = self._source_of_record(filing, inputs.ef_source, overrides)
 
         needs_input: list[dict[str, Any]] = []
@@ -1674,6 +1684,13 @@ class EngagementRecalculationService:
                    and not (n == line_fuel.FIELD and decided)]
         absent = [n for n in names if n not in record.fields and not (n == line_fuel.FIELD and decided)]
         missing += record.unaccepted_period_fields()  # E6: a service period nobody has accepted holds the record back
+        if record.has_alternate and "activity_quantity" in missing:
+            # E7: a bill with two quantities that waits for the one that counts names the choice that is open
+            other, basis = record.fields["alternate_quantity"], record.fields.get("quantity_basis")
+            if other.status not in (*REVIEWED, "rejected"):
+                missing.append("alternate_quantity")
+            if basis is not None and basis.status not in REVIEWED:
+                missing.append("quantity_basis")
         if missing or absent:
             item = {"document_id": record.document_id, "record": record.label,
                     "canonical_type_id": record.canonical_type_id,
@@ -1823,6 +1840,23 @@ class EngagementRecalculationService:
         return {"kind": "ef_source_choice", "key": f"stationary:{fuel}:{base}:ef_source:{source}",
                 **ef_source.issue(source, fuel, base, why, str(found.missing), hhv),
                 "line_keys": lines, "category": "stationary_combustion"}
+
+    def _apply_company_units(self, records: list[ReviewedRecord], inputs: RecalculationInputs) -> None:
+        """E7 (R40): a bill that printed one usage in two units counts in the unit its line's company counts in (the
+        ``company_units`` setting, else the unit of the located company workbook's activity), unless a person chose
+        which quantity counts. Only one of the two ever counts."""
+
+        for record in records:
+            if not record.has_alternate:
+                continue
+            key = self._line_of(record)
+            unit = inputs.company_units.get(str(key)) or (inputs.reported_activity.get(str(key)) or {}).get("unit")
+            canonical = fuel_units.canonical_unit(str(unit)) if unit else None
+            if canonical is not None:
+                try:
+                    record.count_dimension(fuel_units.dimension_of(canonical))
+                except fuel_units.UnitError:
+                    continue
 
     def _line_of(self, record: ReviewedRecord) -> str | None:
         filing = getattr(self, "_filing", None)

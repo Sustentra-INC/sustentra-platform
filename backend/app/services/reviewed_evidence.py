@@ -13,7 +13,7 @@ from functools import lru_cache
 import re
 import unicodedata
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from collections.abc import Mapping
 from typing import Any, Iterable
@@ -539,6 +539,57 @@ class ReviewedRecord:
     canonical_type_id: str
     record_index: int | None
     fields: dict[str, ReviewedField]
+    # E7 (R40): a bill that printed the same usage twice (volume and energy). ``activity_quantity`` is the pair that
+    # counts and ``alternate_quantity`` the other; ``swapped`` says the one read second is counting, ``basis_decided``
+    # that a person chose (the line's company unit never overrides a person).
+    swapped: bool = False
+    basis_decided: bool = False
+    other_unit: ReviewedField | None = None
+
+    @property
+    def has_alternate(self) -> bool:
+        return "alternate_quantity" in self.fields and "activity_quantity" in self.fields
+
+    def swap_alternate(self) -> None:
+        """Count the other quantity: the two swap names, and the unit field with them. Only one ever counts."""
+
+        quantity, alternate = self.fields["activity_quantity"], self.fields["alternate_quantity"]
+        self.fields["activity_quantity"] = replace(alternate, name="activity_quantity")
+        self.fields["alternate_quantity"] = replace(quantity, name="alternate_quantity")
+        unit = self.fields.get("activity_unit")
+        shown = self.other_unit or ReviewedField(
+            name="activity_unit", extracted=alternate.unit, unit=None, status=alternate.status,
+            value=alternate.unit if alternate.status in REVIEWED else None, source_reference=alternate.source_reference)
+        if unit is not None:
+            self.fields["activity_unit"], self.other_unit = shown, unit
+        self.swapped = not self.swapped
+
+    def may_swap_to_alternate(self, explicit: bool) -> bool:
+        """Whether the other quantity may count instead. Never one a person rejected (or asked for more evidence on):
+        the accepted quantity keeps counting. One nobody has decided yet counts only when a person chose it
+        (``explicit``; the record then waits for its acceptance) or when the counting quantity is not accepted either."""
+
+        other, current = self.fields["alternate_quantity"], self.fields["activity_quantity"]
+        if other.status in ("rejected", "needs_more_evidence"):
+            return False
+        return other.status in REVIEWED or explicit or current.status not in REVIEWED
+
+    def count_dimension(self, dimension: str) -> None:
+        """The line counts in ``dimension`` (its company unit's): when a person has not chosen and only the other
+        quantity is in it, that one counts."""
+
+        if not self.has_alternate or self.basis_decided:
+            return
+
+        def of(item: ReviewedField) -> str | None:
+            try:
+                return fuel_units.dimension_of(str(item.unit)) if item.unit else None
+            except fuel_units.UnitError:
+                return None
+
+        if (of(self.fields["activity_quantity"]) != dimension and of(self.fields["alternate_quantity"]) == dimension
+                and self.may_swap_to_alternate(explicit=False)):
+            self.swap_alternate()
 
     @property
     def label(self) -> str:
@@ -1222,8 +1273,29 @@ def group_reviewed_records(document: dict[str, Any], canonical_type_id: str, ite
             not_found_required="field_not_found" in (item.get("validation_flags") or [])))
     grouped = {record: {name: _one_field(same) for name, same in fields.items()}
                for record, fields in candidates.items()}
-    return [ReviewedRecord(document_id, document.get("file_name"), canonical_type_id, record_index, fields)
-            for record_index, fields in grouped.items()]
+    records = [ReviewedRecord(document_id, document.get("file_name"), canonical_type_id, record_index, fields)
+               for record_index, fields in grouped.items()]
+    for record in records:
+        if record.has_alternate:
+            _apply_basis(record)
+    return records
+
+
+def _apply_basis(record: ReviewedRecord) -> None:
+    """E7: the quantity that counts on a bill with two (``quantity_basis``): a person's choice (accepted or edited),
+    else the reader's default (the unit the bill bills in)."""
+
+    item = record.fields.get("quantity_basis")
+    if item is None:
+        return
+    decided = item.status in REVIEWED
+    basis = item.value if decided and item.value in ("primary", "alternate") else item.extracted
+    record.basis_decided = decided and item.value in ("primary", "alternate")
+    if basis == "alternate" and record.may_swap_to_alternate(explicit=record.basis_decided):
+        record.swap_alternate()
+    elif (not record.basis_decided and record.fields["activity_quantity"].status in ("rejected", "needs_more_evidence")
+          and record.fields["alternate_quantity"].status in REVIEWED):
+        record.swap_alternate()  # the first quantity was turned down and the second one is accepted: it counts
 
 
 def _one_field(same: list[ReviewedField]) -> ReviewedField:

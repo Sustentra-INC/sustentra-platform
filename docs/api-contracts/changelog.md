@@ -3,6 +3,20 @@
 ## B-1 phase 2: a figure the read missed entirely becomes a record (6 Dec 2026)
 ## E5 (R98b): a Sign-offs sheet in the Excel workpaper (7 Dec 2026)
 
+## E7 (R40): a bill printing two quantities for the same usage keeps both (6 Dec 2026)
+
+Stacked on E6 (#543; same recalculation and reviewed-evidence files). Additive: no route, status or migration. A natural gas bill that prints one usage in a volume and in energy ("1,000 CCF" and "Billed therms: 1,037") now carries two extra values on its record in the extraction result: `alternate_quantity` (the second quantity; 1,037 therms is `103.7` `MMBtu`, as therm bills are already normalised) and `quantity_basis` (`primary` or `alternate`). The reader keeps its first quantity as `activity_quantity` exactly as before. Reader rules are narrow and silent when unsure: natural gas only, a volume read first, a usage label (billed, total, used, usage...), not a rate, year, history or money line, one candidate, and within 20% of what the first quantity is worth at the typical heat content.
+
+Which counts, in order: a person's `quantity_basis` (accept keeps the default, edit to the other value switches), else the line's company unit (new setting `recalculation.company_units`, line key to unit, validated; else the unit of `reported_activity`, the located company workbook), else the reader's default (the unit the bill bills in: `alternate` when only the second quantity is labelled "billed", else `primary`). Only one ever counts: on the record the counting pair is `activity_quantity` and the other `alternate_quantity`; the counting one must be accepted like any quantity (until then the record waits in `awaiting_review`).
+
+New flag, non-informational (bulk accept skips it, `include_flagged` does not lift it): `two_quantities` on `quantity_basis`, suggested label "This bill prints two quantities: choose the one to count". Frontend (Debo): show `alternate_quantity` and `quantity_basis` as the record's two quantities with a switch; a switch is a normal review decision on `quantity_basis` (edit with value `primary` or `alternate`). The record counts in the Evidence value tally with two more values.
+
+Review follow-up: a quantity a person rejected (or asked for more evidence on) never becomes the counting one, whatever the company unit or the reader's default says; the accepted one keeps counting. A second quantity nobody has decided replaces an accepted first one only when a person chose it (the record then waits for it to be accepted). A first quantity that was rejected is replaced by an accepted second one. `awaiting_review[].fields` of such a record now also names `alternate_quantity` (second quantity open) and `quantity_basis` (choice not decided) beside `activity_quantity`.
+
+Before to after (hand-worked, 1,000 ccf = 100,000 scf; 1,037 therms = 103.7 MMBtu; Hub Table 1: 0.05444 kg CO2 per scf, 53.06 kg per MMBtu): as ccf 100,000 x 0.05444 / 1000 = 5.444 t; as therms 103.7 x 53.06 / 1000 = 5.502322 t. A line whose company counts in therms moves 5.444 to 5.502322 t CO2 for such a bill (before: the CCF quantity always counted); a bill labelled "billed therms" moves the same way with no company unit; a line whose company counts in ccf, or a bill whose person chose, does not move. Records with a single quantity, other fuels and all other readers do not change.
+
+## E6 (R30): a service period must be accepted before the record counts (6 Dec 2026)
+
 Stacked on B-10 (#520, same export file). No route is new, no migration. **No number changes**: every cell of every other sheet is identical with and without the new sheet (a test builds both and compares each cell, number format and link).
 
 - `GET /engagements/{id}/export` gains a sheet **Sign-offs** (after Notes, before Left out): the latest sign-off on each page, verification block and calculation line. Columns: Where (a line links to its Sources row), Kind, Signed by, Initials, Role, Signed at (UTC, written with the zone: `2026-12-02 10:00:00 UTC`), State (`Current` or `Changed since signing`), What changed since (the stale reason, e.g. "values, documents"), What it covered. A cancelled sign-off is not listed. Names and notes from people are written as text.
@@ -159,6 +173,7 @@ Bug fix, no new field. A Step 1 record's id is `activity.total/<document id>/<ca
 ## E3 (R70): the company column compares values in convertible units (7 Dec 2026)
 
 A company value whose unit converts to the recomputed unit within one dimension (therm, Dth, MMBtu, kWh, MWh, GJ, Btu; scf, ccf, Mcf, MMcf, m3; gal, L, bbl; g, kg, t, kt, lb, short ton, metric ton; CO2e mass kg CO2e, t CO2e, tCO2e, mtCO2e) is now compared; a bare "ton"/"tons" is no unit and stays not comparable; fuel mass against CO2e mass stays not comparable: the company number is converted with the conversion table's factors (decimal arithmetic, no rounding) and `comparison` gives `difference`, `difference_pct` and `status` in the recomputed unit. Additive field `comparison.converted_from {value, unit}` (only when a conversion happened); in that case `comparison.company` is the converted number. Example: 33,599.33 therm against a recomputed 3,360.0 MMBtu: company 3,359.933 MMBtu, difference 0.067. Different dimensions, compound units and GGE/DGE stay `not_comparable`. A confirmed kg mass against a recomputed t is now compared (it was `not_comparable`). No recalculated number changes. Debo: show the difference in `recomputed_unit`; `converted_from` can be a tooltip ("33,599.33 therm").
+
 
 ## B-4: server sentences name Supporting documents, not "Evidence" or "Extraction Review" (6 Dec 2026)
 
