@@ -166,8 +166,8 @@ def test_with_no_value_in_scopes_covered_every_scope_box_shows() -> None:
     (["Scope 1", "Scope 2 location-based", "Scope 2 market-based"], ALL),
     (["Scope 2"], {"scope1": False, "scope2_location": True, "scope2_market": True}),  # a stored "Scope 2" is both
     (["Scope 1", "Scope 2", "Scope 3"], ALL),
-    (["Scope 3"], {"scope1": False, "scope2_location": False, "scope2_market": False}),  # a value, naming none of them
-    (["Not stated"], {"scope1": False, "scope2_location": False, "scope2_market": False}),
+    (["Scope 3"], ALL),  # names no current scope: no value (ruling Q6)
+    (["Not stated"], ALL),
 ])
 def test_a_scope_box_is_shown_when_scopes_covered_includes_its_scope(options: list[str], expected: dict[str, bool]) -> None:
     assert shown({m.SCOPES_ID: record(m.SCOPES_ID, [pick(o) for o in options], "accepted")}) == expected
@@ -250,7 +250,40 @@ def test_source_records_gain_other_with_the_companys_text_and_keep_free_addition
     value = [pick("other", "Supplier statements"), pick("Utility invoices"), pick("Delivery notes")]
     assert m.validate_value(f, value) == [pick("Other", "Supplier statements"), pick("Utility invoices"), pick("Delivery notes")]
     with pytest.raises(m.MethodologyInvalid, match="chosen twice"):
-        m.validate_value(f, [pick("Other"), pick("OTHER")])
+        m.validate_value(f, [pick("Other", "a"), pick("OTHER", "b")])
+
+
+def test_other_needs_the_companys_text() -> None:
+    f = field("calculation:source_records")
+    for blank in ("", "   "):
+        with pytest.raises(m.MethodologyInvalid, match="write the company's own words for 'Other'"):
+            m.validate_value(f, [pick("Utility invoices"), pick("Other", blank)])
+    assert m.validate_value(f, [pick("Other", "Supplier statements")]) == [pick("Other", "Supplier statements")]
+
+
+def test_legacy_scope_options_alone_are_no_value_and_beside_a_current_scope_are_ignored() -> None:
+    for old in (["Not stated"], ["Scope 3"], ["Scope 3", "Not stated"]):
+        assert shown({m.SCOPES_ID: record(m.SCOPES_ID, [pick(o) for o in old], "accepted")}) == ALL, old
+        assert shown({m.SCOPES_ID: record(m.SCOPES_ID, suggestion=[pick(o) for o in old])}) == ALL, old
+    mixed = {m.SCOPES_ID: record(m.SCOPES_ID, [pick("Scope 3"), pick("Scope 2 market-based")], "accepted")}
+    assert shown(mixed) == {"scope1": False, "scope2_location": False, "scope2_market": True}
+    assert shown({m.SCOPES_ID: record(m.SCOPES_ID, [pick("Scope 3"), pick("Scope 1")], "edited")}) == {
+        "scope1": True, "scope2_location": False, "scope2_market": False}
+
+
+def test_accepting_an_older_scopes_suggestion_drops_scope_3_and_not_stated_and_takes_the_rest() -> None:
+    f = field(m.SCOPES_ID)
+    older = {**m.new_record(m.SCOPES_ID), "suggestion": {"value": [pick("Scope 1", "S1"), pick("Scope 2", "S2"), pick("Scope 3")],
+                                                         "quote": "q"}}
+    accepted = m.accept(older, f, ACTOR, NOW)
+    assert [e["option"] for e in accepted["decision"]["value"]] == ["Scope 1", "Scope 2 location-based", "Scope 2 market-based"]
+    assert m.status_of(accepted) == "accepted"
+    assert older["suggestion"]["value"][2] == pick("Scope 3")  # the stored suggestion is untouched
+    for only in ([pick("Scope 3")], [pick("Not stated")], [pick("Scope 3"), pick("Not stated")]):
+        with pytest.raises(m.MethodologyConflict, match="nothing to accept"):  # 409, never 422
+            m.accept({**older, "suggestion": {"value": only, "quote": "q"}}, f, ACTOR, NOW)
+    with pytest.raises(m.MethodologyInvalid, match="Scope 3' can't be chosen"):  # a person's own save still refuses it
+        m.edit(older, f, [pick("Scope 1"), pick("Scope 3")], ACTOR, NOW)
 
 
 def test_the_acquisitions_leased_space_and_estimation_rows_already_exist_as_the_sheet_wants_them() -> None:

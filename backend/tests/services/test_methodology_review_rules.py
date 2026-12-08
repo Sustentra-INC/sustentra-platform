@@ -382,7 +382,7 @@ def test_source_records_take_free_additions_up_to_a_limit() -> None:
     with pytest.raises(m.MethodologyInvalid):
         m.validate_value(f, [*ten, pick("Other 10")])
     with pytest.raises(m.MethodologyInvalid):
-        m.validate_value(f, [pick("Other"), pick("OTHER")])  # a free option twice
+        m.validate_value(f, [pick("Other", "a"), pick("OTHER", "b")])  # a free option twice
     with pytest.raises(m.MethodologyInvalid):
         m.validate_value(f, [pick("o" * 61)])
 
@@ -532,7 +532,7 @@ def test_revert_restores_a_stored_scope_3_that_a_new_save_refuses() -> None:
     assert back["decision"]["value"] == [pick("Scope 1"), pick("Scope 3")] and m.status_of(back) == "accepted"
     not_stated = {**old, "decision": {**old["decision"], "value": [pick("Not stated")]}}
     assert m.revert(m.edit(not_stated, f, [pick("Scope 1")], ACTOR, NOW), f, ACTOR, NOW)["decision"]["value"] == [pick("Not stated")]
-    with pytest.raises(m.MethodologyInvalid, match="Scope 3' can't be chosen"):
+    with pytest.raises(m.MethodologyConflict, match="nothing to accept"):  # Accept drops a legacy option; nothing left: 409
         m.accept({**m.new_record(m.SCOPES_ID), "suggestion": {"value": [pick("Scope 3")]}}, f, ACTOR, NOW)
 
 

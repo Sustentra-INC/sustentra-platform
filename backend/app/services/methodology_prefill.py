@@ -662,8 +662,8 @@ _AFTER_PHRASES = ("out of scope", "not in scope", "to be disclosed", "to be repo
 _SCOPE_ID = {"Scope 1": 1, "Scope 2": 2, "Scope 2 location-based": 2, "Scope 2 market-based": 2, "Scope 3": 3}
 # The words that name which Scope 2 method a quote is about. A quote that names only the other method does not support
 # the option; one that names neither (a plain "Scope 2") or both supports both, as a stored "Scope 2" reads as both.
-_LOCATION_WORDS = re.compile(r"\blocation[- ]based\b|\blocation\b")
-_MARKET_WORDS = re.compile(r"\bmarket[- ]based\b|\bmarket\b")
+_LOCATION_WORDS = re.compile(r"\blocation[\s-]*based\b")
+_MARKET_WORDS = re.compile(r"\bmarket[\s-]*based\b")
 _SENTENCES = re.compile(r"(?<=[.!?;])\s+")
 _LIST_GAP = re.compile(r"^\s*(?:,|&|\+|/|and|or|,\s*and|,\s*or)?\s*$")
 _AFTER_END = re.compile(r",|:|\bscopes?\s*(?:[123]|one|two|three)\b")  # what a list says about itself ends at a comma or the next scope named

@@ -592,6 +592,8 @@ def _multiselect(field: Mapping[str, Any], value: Any) -> list[dict[str, str]]:
         key = " ".join(option.casefold().split())
         if key in by_key:
             option = by_key[key]
+            if option == "Other" and not str(data["wording"]).strip():
+                raise _fail(field, "write the company's own words for 'Other' (what are the source records?).")
         elif free:
             alone = next((o for o in STANDALONE_OPTIONS if o.casefold() == key), None)
             if alone:  # a listed answer where the field has it, never a free option
@@ -759,6 +761,14 @@ def accept(record: Mapping[str, Any], field: Mapping[str, Any], actor: Actor, no
            max_year: int | None = None) -> dict[str, Any]:
     """Take the suggestion's value, or the value already set on the field."""
 
+    if field["field_id"] == SCOPES_ID and isinstance(record.get("suggestion"), Mapping):
+        # An older read may have suggested Scope 3 or Not stated, which are not options now: Accept takes the rest of the
+        # suggestion (a person's own save still refuses them), and with nothing left there is nothing to accept.
+        suggestion = dict(record["suggestion"])
+        value = upgrade_scopes(suggestion.get("value"))
+        if isinstance(value, list):
+            kept = [e for e in value if not (isinstance(e, dict) and e.get("option") in LEGACY_SCOPE_OPTIONS)]
+            record = {**record, "suggestion": {**suggestion, "value": kept} if kept else None}
     return review_field.accept(record, field["label"], _validator(field, max_year), actor, now)
 
 
@@ -1028,9 +1038,9 @@ def covered_scopes(records: Mapping[str, Mapping[str, Any]]) -> list[str] | None
     else:
         return None
     value = upgrade_scopes(value)
-    options = [e["option"] for e in value if isinstance(e, dict) and isinstance(e.get("option"), str)] \
+    options = [e["option"] for e in value if isinstance(e, dict) and e.get("option") in SCOPE_OPTIONS] \
         if isinstance(value, list) else []
-    return options or None
+    return options or None  # a value naming no current scope (Not stated, Scope 3 alone) is no value
 
 
 def box_shown(box: str, records: Mapping[str, Mapping[str, Any]]) -> bool:

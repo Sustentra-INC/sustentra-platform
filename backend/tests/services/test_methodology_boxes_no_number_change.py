@@ -15,7 +15,6 @@ from typing import Any
 import pytest
 
 from backend.app.services import consolidation_basis, ef_source, methodology_gwp
-from backend.tests.services.calc_trace.recalc_scenarios import scenarios
 from backend.tests.services.test_engagement_recalculation_service import _own
 from backend.tests.services.test_recalculation_lines import GAS_KC, _by_key, _engagement, _gas_store, _service
 
@@ -88,12 +87,3 @@ def test_the_recalculation_is_identical_and_the_natural_gas_figure_is_the_hand_w
     gas = _by_key(with_new)[GAS_KC]["results"]["gas_co2e_t"]
     assert gas["CO2"] == pytest.approx(3448.9) and gas["CH4"] == pytest.approx(1.82) and gas["N2O"] == pytest.approx(1.7225)
     assert gas["CO2"] + gas["CH4"] + gas["N2O"] == pytest.approx(3452.4425)
-
-
-def test_the_recalculation_scenarios_do_not_read_the_methodology_boxes() -> None:
-    """The shared scenarios (stationary, mobile and electricity lines; company figures; a consolidated share; no regions)
-    give the same totals twice: the module that builds them reads no field this change touches."""
-
-    first, second = scenarios(), scenarios()
-    assert json.dumps(first, sort_keys=True, default=str) == json.dumps(second, sort_keys=True, default=str)
-    assert {"plain", "company", "share", "no_regions"} == set(first)

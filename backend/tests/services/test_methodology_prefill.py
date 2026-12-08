@@ -1177,6 +1177,15 @@ def test_a_scope_2_quote_that_names_one_method_supports_only_that_option() -> No
     assert [v["option"] for v in kept[0].suggestion["value"]] == [loc] and dict(dropped) == {"value_not_in_quote": 1}
 
 
+def test_bare_location_or_market_does_not_name_a_scope_2_method() -> None:
+    loc, mkt = "Scope 2 location-based", "Scope 2 market-based"
+    q = "Scope 2 market-based emissions by location"
+    assert mp.names_scope(q, mkt) == "yes" and mp.names_scope(q, loc) == "no"  # only "market-based" names a method
+    q = "Scope 2 emissions from the market segment and by location are reported."
+    assert mp.names_scope(q, loc) == mp.names_scope(q, mkt) == "yes"  # neither is named: both
+    assert mp.names_scope("Scope 2 location based emissions", mkt) == "no"
+
+
 def test_a_reported_category_offers_the_scope_2_method_it_belongs_to() -> None:
     line = "Purchased electricity is reported on a market basis: Scope 2."
     kept, dropped = check(answer(choices=[category("category:market:electricity", "Yes", line.rstrip("."))]), [doc([(1, line)])])

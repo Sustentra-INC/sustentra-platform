@@ -151,6 +151,22 @@ def test_a_stored_scope_2_shows_both_scope_2_boxes_and_is_never_rewritten() -> N
     assert [v["option"] for v in accepted.json()["decision"]["value"]] == ["Scope 1", "Scope 2 location-based", "Scope 2 market-based"]
 
 
+def test_accept_all_in_the_boundary_box_does_not_stop_on_an_older_scopes_suggestion() -> None:
+    eid = create()["id"]
+    suggest(eid, "scopes:covered", {"value": [pick("Scope 1"), pick("Scope 2"), pick("Scope 3")], "quote": "q",
+                                    "document_id": "d", "file_name": "r.pdf"})  # what the older prompt stored
+    suggest(eid, "boundary:acquisitions", {"value": "Bought Kent in March", "quote": "q"})
+    accepted = act(eid, "scopes:covered", "accept")
+    assert accepted.status_code == 200, accepted.text
+    assert [v["option"] for v in accepted.json()["decision"]["value"]] == ["Scope 1", "Scope 2 location-based", "Scope 2 market-based"]
+    assert act(eid, "boundary:acquisitions", "accept").status_code == 200  # the one after it is not left pending
+    only = create(name="Only")["id"]
+    suggest(only, "scopes:covered", {"value": [pick("Scope 3")], "quote": "q"})
+    nothing = act(only, "scopes:covered", "accept")
+    assert nothing.status_code == 409 and "nothing to accept" in nothing.json()["detail"].lower()
+    assert shown_boxes(only) == list(SCOPE_BOXES)  # a value naming no current scope: all three show
+
+
 def test_a_new_save_may_only_use_the_three_options_but_revert_brings_back_a_stored_scope_3() -> None:
     eid = create()["id"]
     for bad in ([pick("Scope 3")], [pick("Scope 1"), pick("Not stated")], [pick("Scope 4")], [], "Scope 1"):
