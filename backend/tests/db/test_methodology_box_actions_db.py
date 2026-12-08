@@ -590,3 +590,16 @@ def test_a_deadlock_or_lock_timeout_is_a_409_busy_try_again_never_a_500(monkeypa
         "code": "busy_try_again", "message": "Someone else is saving this section. Try again."}
     monkeypatch.undo()
     assert record(eid, STATIONARY)["decision"] is None and accept_box(eid, "scope1").status_code == 200
+
+
+def test_the_emission_factor_box_leaves_a_scope_2_source_with_no_scope_2_tables_for_a_single_accept() -> None:
+    eid = create()["id"]
+    cfr, hub = "factor:scope2:cfr000000001", "factor:scope1:hub000000001"
+    suggest(eid, cfr, sug({"database": "40 CFR Part 98 Subpart C", "edition": ""}))
+    suggest(eid, hub, sug({"database": "EPA GHG Emission Factors Hub", "edition": "2025"}))
+    body = accept_box(eid, "factors").json()
+    assert body["accepted"] == [hub]
+    assert [(x["field_id"], x["code"]) for x in body["skipped"]] == [(cfr, "would_stop_calculation")]
+    assert record(eid, cfr)["decision"] is None
+    assert ef_source.choice_from_records(rows_of(eid))["s2"]["source_id"] == "epa_ghg_hub_2025"  # Scope 2 as before
+    assert act(eid, cfr, "accept").status_code == 200  # the reviewer's own call is still theirs

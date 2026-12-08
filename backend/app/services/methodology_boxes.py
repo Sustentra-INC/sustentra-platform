@@ -15,6 +15,9 @@ the others: it is listed in ``skipped`` with a code and a sentence. The codes:
     history_full      the record is too large to take one more event
     needs_single_choice  accepting it would leave the GWP choice blocked (two general sets, or a horizon the data does not
                       hold): the calculation would stop. Left for a single Accept, until PR 3's Issue and Resolve.
+    would_stop_calculation  a Scope 2 emission factor source row naming a source that holds no electricity or no steam and
+                      heat table (40 CFR Part 98 Subpart C): the recalculation then sets aside all purchased electricity
+                      or all steam and heat (``scope2_source.lacks``). Left for a single Accept.
     has_issue         PR 3 (Issue and Resolve, ruling Q12): a row with an open issue is left for Resolve. Not built yet:
                       ``has_open_issue`` below is the one place PR 3 turns on.
 
@@ -35,13 +38,14 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.services import methodology_review as rules
-from backend.app.services import methodology_gwp, review_field, workpaper_item_service
+from backend.app.services import ef_source, methodology_gwp, review_field, scope2_source, workpaper_item_service
 from backend.app.services.request_service import Actor, stamp
 
 BOX_ACCEPTED_EVENT = "methodology_box_accepted"
 NOT_SHOWN, ALREADY_DECIDED, NOTHING_TO_ACCEPT = "not_shown", "already_decided", "nothing_to_accept"
 CANNOT_ACCEPT, HISTORY_FULL, HAS_ISSUE = "cannot_accept", "history_full", "has_issue"
 NEEDS_SINGLE_CHOICE = "needs_single_choice"
+WOULD_STOP_CALCULATION = "would_stop_calculation"
 BUSY_CODES = ("40P01", "40001", "55P03")  # deadlock, serialization failure, lock not available
 
 
@@ -152,7 +156,7 @@ def plan_accept(box: str, stored: Mapping[str, Mapping[str, Any]], actor: Actor,
             skipped.append(_skip(field, HISTORY_FULL, f"'{label}' has too much history to record another change."))
             continue
         accepted.append((field_id, updated))
-    return _keep_gwp_workable(accepted, skipped, stored), skipped
+    return _keep_scope2_source_workable(_keep_gwp_workable(accepted, skipped, stored), skipped, stored), skipped
 
 
 def _gwp_ok(records: Mapping[str, Mapping[str, Any]]) -> bool:
@@ -164,8 +168,10 @@ def _keep_gwp_workable(accepted: list[tuple[str, dict[str, Any]]], skipped: list
     """Until PR 3 (Issue and Resolve), a whole-box Accept never blocks the calculation. Confirming two general GWP sets
     ("keep one"), or a 20 or 500 year horizon, stops every total; one click on a box must not do that. A GWP row whose
     acceptance leaves the choice blocked is skipped (``needs_single_choice``) and left for its own Accept. Several rows
-    that only conflict with each other are all left. Emission factor sources and the consolidation rows never block
-    (an unmapped source or facility falls back to the default and is flagged), so they need no such check."""
+    that only conflict with each other are all left. Other boxes: a Scope 1 source with no factor for one fuel or unit
+    only flags that line (no figure for it, per line, from the line's own data), and a confirmed consolidation approach
+    counts a facility no entity names as 0 with an open item, by design (the same as accepting each field), so neither
+    is guarded here. A Scope 2 source with no table is ``_keep_scope2_source_workable``."""
 
     is_gwp = lambda i: i == methodology_gwp.FIELD_ID or i.startswith(f"{methodology_gwp.FIELD_ID}:")  # noqa: E731
     candidates = [(i, r) for i, r in accepted if is_gwp(i)]
@@ -355,3 +361,38 @@ def merge_history(box: str, stored: Mapping[str, Mapping[str, Any]], box_level: 
     order = sorted(enumerate(entries), key=lambda p: (str(p[1].get("at") or ""), 1 if p[1]["scope"] == "box" else 0,
                                                       str(p[1].get("field_id") or ""), p[0]), reverse=True)
     return [entry for _, entry in order][:limit]
+
+
+def _keep_scope2_source_workable(accepted: list[tuple[str, dict[str, Any]]], skipped: list[dict[str, str]],
+                                 stored: Mapping[str, Mapping[str, Any]]) -> list[tuple[str, dict[str, Any]]]:
+    """A Scope 2 source row that would make the scope calculate on a source with no electricity table or no steam and
+    heat table stops all purchased electricity or all steam and heat (the recalculation never uses another source in its
+    place: ``engagement_recalculation_service``, "R-4"). Such a row is skipped (``would_stop_calculation``) and left for
+    its own Accept. Rows are tried in order on top of what is already confirmed, so a normal row in the same box still
+    accepts, and a later row that does not change the scope's source (the first confirmed row names it) is fine."""
+
+    prefix = f"{ef_source.ROW_PREFIX['s2']}:"
+
+    def missing(records: Mapping[str, Mapping[str, Any]]) -> list[str]:
+        source = str(ef_source.scope_choice(records, "s2")["source_id"])
+        return [t for t in (scope2_source.ELECTRICITY, scope2_source.THERMAL) if scope2_source.lacks(source, t)]
+
+    if not any(i.startswith(prefix) for i, _ in accepted):
+        return accepted
+    already = missing(stored)
+    kept: dict[str, dict[str, Any]] = {}
+    gone: set[str] = set()
+    for item_id, record in accepted:
+        if not item_id.startswith(prefix):
+            continue
+        lacking = [t for t in missing({**stored, **kept, item_id: record}) if t not in already]
+        if lacking:
+            gone.add(item_id)
+            field = _definition(item_id) or {"field_id": item_id, "label": item_id}
+            what = " or ".join(scope2_source.WHAT[t] for t in lacking)
+            skipped.append(_skip(field, WOULD_STOP_CALCULATION,
+                                 f"Accept this source on its own: Sustentra has no Scope 2 {what} in it, so purchased "
+                                 "electricity or steam and heat would stop being calculated."))
+        else:
+            kept[item_id] = record
+    return [(i, r) for i, r in accepted if i not in gone]
