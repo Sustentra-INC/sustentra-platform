@@ -27,7 +27,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from backend.app.reference.emission_factor_loader import EmissionFactorReference
+from backend.app.reference.emission_factor_loader import EmissionFactorReference, emission_factor_source
 from backend.app.services.calc_trace import ops
 from backend.app.services.calc_trace._line import GAS_LABEL, GASES, _annotate, reference_source
 from backend.app.services.calc_trace.model import (
@@ -109,9 +109,12 @@ def basis_choice(basis: str, chosen_by: str) -> Choice:
 def fuel_factors(ref: EmissionFactorReference) -> dict[str, tuple[float, SourceRef | None]]:
     """The default boiler fuel's factors per MMBtu of fuel (EPA Hub Table 1, natural gas)."""
 
-    row = ref.stationary_fuel(DEFAULT_FUEL)
+    # R-4: the boiler fuel's factors come from the source Scope 2 was calculated on, not always from the default Hub
+    used = getattr(ref, "source_id", None)
+    table = emission_factor_source(used) if used else ref
+    row = table.stationary_fuel(DEFAULT_FUEL)
     per = row["per_energy"]
-    cite = reference_source(ref.cite(row))
+    cite = reference_source(table.cite(row))
     return {"CO2": (float(per["co2_kg_per_mmbtu"]), cite), "CH4": (float(per["ch4_g_per_mmbtu"]), cite),
             "N2O": (float(per["n2o_g_per_mmbtu"]), cite)}
 

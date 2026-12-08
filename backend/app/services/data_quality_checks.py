@@ -272,7 +272,7 @@ def _duplicates(records: list[EvidenceRecord]) -> tuple[list[dict[str, Any]], se
             trigger = "same_document_reuploaded_with_different_file_name"
             message = (f"{a.file_name} and {b.file_name} hold the same {len(matches)} "
                        f"record{'s' if len(matches) > 1 else ''} (same dates and amounts): the same document "
-                       "seems to be uploaded twice. Mark one as a duplicate on the Evidence screen.")
+                       "seems to be uploaded twice. Mark one as a duplicate in Supporting documents.")
         elif len(accounts) > 1:
             trigger = "duplicate_period_amount_with_different_invoice_id"
             message = (f"{a.label} and {b.label} have the same dates and amounts but different accounts "
@@ -280,7 +280,7 @@ def _duplicates(records: list[EvidenceRecord]) -> tuple[list[dict[str, Any]], se
         else:
             trigger = "duplicate_counting_risk"
             message = (f"{a.label} and {b.label} have the same {_source_name(a)} dates and amounts: "
-                       "it may be counted twice. Mark one as a duplicate on the Evidence screen if so.")
+                       "it may be counted twice. Mark one as a duplicate in Supporting documents if so.")
         severity = "review" if trigger == "duplicate_period_amount_with_different_invoice_id" else "warning"
         out.append(_finding("Q-003", trigger, severity, [r for pair in matches for r in pair], message,
                             pairs=matches, matching_records=len(matches)))
@@ -319,8 +319,8 @@ def _revisions(records: list[EvidenceRecord]) -> tuple[list[dict[str, Any]], set
         if len(pool) == 1:
             earlier = next(iter(pool.values()))
             message = (f"{revised.label} says it replaces {what}. {earlier.label} covers the same days for "
-                       f"{_source_name(revised)}: if it is the earlier bill, mark it as superseded on the Evidence "
-                       "screen, so that only the revised bill is counted.")
+                       f"{_source_name(revised)}: if it is the earlier bill, mark it as superseded in Supporting "
+                       "documents, so that only the revised bill is counted.")
             out.append(_finding("Q-003", "revised_bill_replaces_earlier", "review", [revised, earlier], message,
                                 suggestion="mark_superseded", original_document_id=earlier.document_id,
                                 reference=revised.revises))
@@ -330,8 +330,8 @@ def _revisions(records: list[EvidenceRecord]) -> tuple[list[dict[str, Any]], set
             candidates = list(pool.values())
             names = ", ".join(e.label for e in candidates)
             message = (f"{revised.label} says it replaces {what}, and more than one bill covers the same days for "
-                       f"{_source_name(revised)} ({names}). Mark which one it replaces as superseded on the "
-                       "Evidence screen, so that only the revised bill is counted.")
+                       f"{_source_name(revised)} ({names}). Mark which one it replaces as superseded in "
+                       "Supporting documents, so that only the revised bill is counted.")
             out.append(_finding("Q-003", "revised_bill_replaces_earlier", "review", [revised, *candidates], message,
                                 suggestion="mark_which", candidates=[e.document_id for e in candidates],
                                 reference=revised.revises))

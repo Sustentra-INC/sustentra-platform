@@ -13,6 +13,7 @@ import {
   getRecalculation,
   gwpLabel,
   getRecalculationReference,
+  resolveQualityFinding,
   pluralCount,
   UNCOUNTED_REASON,
   uncountedHint,
@@ -71,7 +72,10 @@ export function BackendVerificationResults({
   onOpenEvidence,
   onOpenEvidenceTree,
   canDecide = true,
+  saveProblem = null,
 }: {
+  /** The last save that failed (an examination or a finding), shown at the top of the page. */
+  saveProblem?: { title: string; message: string } | null;
   /** False for a role that cannot write (provider_admin): decision states show, no action does. */
   canDecide?: boolean;
   engagement: EngagementConfig;
@@ -212,9 +216,7 @@ export function BackendVerificationResults({
 
   return (
     <>
-      <p className="s1-muted" data-testid="results-gwp-set">
-        GWP set: {gwpLabel(result)}
-      </p>
+      <VerificationSaveProblem problem={saveProblem} />
       {(result.gwp_info ?? []).map((line) => (
         <p key={line} className="s1-muted">
           {line}
@@ -294,7 +296,19 @@ export function BackendVerificationResults({
             </div>
           ) : null}
           {/* Folded, its count in the header: the boxes lead the page, as in the demo. */}
-          {result.quality_checks ? <QualityChecksPanel checks={result.quality_checks} initiallyOpen={false} /> : null}
+          {result.quality_checks ? (
+            <QualityChecksPanel
+              checks={result.quality_checks}
+              initiallyOpen={false}
+              // Resolving a pair changes what counts: the recalculation is read again.
+              onResolve={
+                canDecide
+                  ? (findingId, resolution, reason) =>
+                      resolveQualityFinding(engagementId, findingId, resolution, reason).then(() => setDecided((n) => n + 1))
+                  : undefined
+              }
+            />
+          ) : null}
           <RecalculationInputs
             key={`${engagementId}:${attempt}`}
             result={result}
@@ -303,6 +317,7 @@ export function BackendVerificationResults({
             saving={saving}
             error={saveError}
             onSave={(next) => void save(next)}
+            onOpenDocument={onOpenDocument ? (documentId) => onOpenDocument(documentId) : undefined}
           />
         </>
       }
@@ -324,5 +339,16 @@ function LockedLines({ lines }: { lines: CalculationLine[] }) {
         </li>
       ))}
     </ul>
+  );
+}
+
+/** The last examination or finding save that failed, said where the work was done (the banner Supporting documents shows). */
+export function VerificationSaveProblem({ problem }: { problem: { title: string; message: string } | null }) {
+  if (!problem) return null;
+  return (
+    <div className="s1-system-banner" role="alert">
+      <strong>{problem.title}</strong>
+      <span>{problem.message}</span>
+    </div>
   );
 }

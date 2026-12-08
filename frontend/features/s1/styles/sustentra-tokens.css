@@ -348,6 +348,7 @@
   --dash-row-min-h:      56px; /* queue row */
 
   /* Coverage & requests: header review card */
+  --cr-review-icon-box: 22px; /* leading icon box */
   --chip-action-h:      34px; /* action chip inside a card link */
   --cr-rule-icon-col:   22px; /* checks list: icon column */
   --cr-search-w:       200px; /* requests search field */
