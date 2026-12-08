@@ -1,9 +1,12 @@
 /* @vitest-environment jsdom */
-import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 
-import type { QualityCheck } from "../api/recalculation";
-import { QualityChecksPanel, qualityIssueLines } from "../components/QualityChecksPanel";
+vi.mock("../../../lib/api", async (original) => ({ ...(await original<typeof import("../../../lib/api")>()), api: vi.fn() }));
+
+import { api } from "../../../lib/api";
+import { resolveQualityFinding, type QualityCheck } from "../api/recalculation";
+import { QualityChecksPanel, qualityIssueLines, RecordQualityFlags } from "../components/QualityChecksPanel";
 
 const check = (over: Partial<QualityCheck>): QualityCheck => ({
   check: "Q-004", trigger: "overlap_same_source_different_document_id", severity: "warning",
@@ -43,5 +46,62 @@ describe("data quality checks", () => {
     // A missing month is about bills that are not there: it shows on the results screen, not on a document.
     expect(qualityIssueLines(CHECKS, "ANNUAL", name)).toEqual(["Overlaps q1.docx (90 days)"]);
     expect(qualityIssueLines(undefined, "Q1", name)).toEqual([]);
+  });
+});
+
+describe("resolving a possible duplicate or overlap on screen", () => {
+  const open = check({ check: "Q-003", trigger: "duplicate_counting_risk", id: "F-1", open: true, resolved: null, message: "bill-1.pdf and bill-2.pdf look like the same bill." });
+
+  it("offers Not a duplicate and Separate meters, asks for a reason, and sends it", async () => {
+    const onResolve = vi.fn().mockResolvedValue(undefined);
+    render(<QualityChecksPanel checks={[open, CHECKS[1]]} onResolve={onResolve} />);
+    // Only the duplicate finding has the buttons: a missing month has nothing to resolve.
+    expect(screen.getAllByRole("button", { name: "Not a duplicate" })).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Separate meters" }));
+    const dialog = screen.getByRole("dialog", { name: "Separate meters" });
+    const save = within(dialog).getByRole("button", { name: "Separate meters" });
+    expect(save).toHaveProperty("disabled", true); // a reason is required
+    fireEvent.change(within(dialog).getByLabelText("Reason"), { target: { value: " Two meters on one site " } });
+    fireEvent.click(save);
+    expect(onResolve).toHaveBeenCalledWith("F-1", "separate_meters", "Two meters on one site");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("shows who resolved it, when and why, and offers Reopen", () => {
+    const onResolve = vi.fn().mockResolvedValue(undefined);
+    const resolved = { ...open, open: false, resolved: { by: "Ana Reyes", at: "2026-11-30T14:03:07.123Z", resolution: "not_duplicate" as const, reason: "Two meters" } };
+    render(<QualityChecksPanel checks={[resolved]} initiallyOpen onResolve={onResolve} />);
+    expect(screen.getByText(/Not a duplicate · Ana Reyes · .* · Two meters/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Separate meters" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Reopen" }));
+    expect(onResolve).toHaveBeenCalledWith("F-1", "reopen", undefined);
+  });
+
+  it("shows the server's refusal, and offers nothing without a way to resolve", async () => {
+    const onResolve = vi.fn().mockRejectedValue(new Error("One of the records was rejected."));
+    const { unmount } = render(<QualityChecksPanel checks={[{ ...open, open: false, resolved: { by: "A", at: "2026-11-30T14:03:07Z", resolution: "not_duplicate", reason: "r" } }]} initiallyOpen onResolve={onResolve} />);
+    fireEvent.click(screen.getByRole("button", { name: "Reopen" }));
+    expect((await screen.findByRole("alert")).textContent).toBeTruthy();
+    unmount();
+    render(<QualityChecksPanel checks={[open]} />);
+    expect(screen.queryByRole("button", { name: "Not a duplicate" })).toBeNull();
+  });
+
+  it("posts the resolution and its reason to the resolve route, and no reason on reopen", async () => {
+    vi.mocked(api).mockResolvedValue({});
+    await resolveQualityFinding("ENG 1", "F/1", "not_duplicate", "Two meters");
+    expect(api).toHaveBeenLastCalledWith("/engagements/ENG%201/quality-findings/F%2F1/resolve", { method: "POST", body: { resolution: "not_duplicate", reason: "Two meters" } });
+    await resolveQualityFinding("ENG 1", "F/1", "reopen");
+    expect(api).toHaveBeenLastCalledWith("/engagements/ENG%201/quality-findings/F%2F1/resolve", { method: "POST", body: { resolution: "reopen" } });
+  });
+
+  it("shows a record's own open flags with the server's sentence and the other document, and hides a resolved one", () => {
+    const onOpenDocument = vi.fn();
+    const flag = { finding_id: "F-1", flag: "possible_duplicate_of" as const, other_record_key: "DOC-2:0", other_document_id: "DOC-2", other_label: "bill-2.pdf", reason: "Possible duplicate of another bill.", resolved: null, open: true };
+    render(<RecordQualityFlags flags={[flag, { ...flag, finding_id: "F-2", reason: "Resolved one.", open: false }]} onOpenDocument={onOpenDocument} />);
+    expect(screen.getByText(/Possible duplicate of another bill\./)).toBeTruthy();
+    expect(screen.queryByText(/Resolved one\./)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "bill-2.pdf" }));
+    expect(onOpenDocument).toHaveBeenCalledWith("DOC-2");
   });
 });
