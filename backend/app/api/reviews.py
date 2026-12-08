@@ -198,7 +198,7 @@ def review_field(
     )
 
     note = payload.reviewer_note.strip() if payload.reviewer_note else None
-    if payload.decision == "rejected" and not note:
+    if payload.decision == "rejected" and (not note or not _has_visible_character(note)):
         raise HTTPException(status_code=400, detail="Say why the value is rejected: a reason is required.")
     if note and _has_control_character(note):  # never stored: NUL is a 500 in Postgres JSONB
         raise HTTPException(status_code=422, detail="reason_invalid")

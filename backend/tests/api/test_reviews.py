@@ -283,3 +283,10 @@ def test_a_reason_with_a_visible_character_among_invisible_ones_and_with_newline
     saved = _edit(client, reviewer_note="\u200bok\u200b\nline two\tend")
     assert saved.status_code == 200
     assert saved.json()["reviewer_note"] == "\u200bok\u200b\nline two\tend"
+
+
+@pytest.mark.parametrize("note", ["\u200b", "\ufeff", "\u2060", "\u200e", "\u180e", "\u3164", " \u00a0\u200b "])
+def test_a_reject_reason_of_invisible_characters_only_is_refused_like_a_missing_one(client, note):
+    refused = _reject(client, note)
+    assert (refused.status_code, refused.json()) == (400, {"detail": "Say why the value is rejected: a reason is required."})
+    assert client.get("/v1/evidence/EV-1/reviews").json() == []
