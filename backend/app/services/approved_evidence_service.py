@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from backend.app.domain.evidence import ApprovedEvidence, ApprovedEvidenceField, ApprovedEvidenceReviewStatus
 from backend.app.repositories import s1_stores
-from backend.app.services.reviewed_evidence import applicable_decisions, reviews_for_latest_types
+from backend.app.services.reviewed_evidence import applicable_decisions, reviews_for_latest_types, without_retracted
 
 REQUIRED_REVIEW_DECISION_FIELDS = (
     "review_decision_id",
@@ -64,7 +64,7 @@ class ApprovedEvidenceService:
         if not evidence_type or not str(evidence_type).strip():
             raise ValueError("evidence_type is required.")
 
-        decisions = [copy.deepcopy(item) for item in review_decisions]
+        decisions = without_retracted(copy.deepcopy(item) for item in review_decisions)  # B-1: an added value taken back
 
         if not decisions:
             return self._approved_repository.save(

@@ -3,6 +3,7 @@
 import { ProvenanceLabel } from "./ProvenanceLabel";
 import { Highlighter, Plus } from "lucide-react";
 import { IconChevronDown, IconInfo } from "./icons";
+import { apiPath } from "../../../lib/api";
 import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 
 import { REJECTED_ACTION, withRequestsFromAsks } from "../adapters/reviewValueAdapter";
@@ -1684,12 +1685,10 @@ function SourcePane({
                 : "The uploaded document. Check the value against it."
               : realPage
                 ? "Click a highlighted figure to review it."
-                : value.span
-                ? "Opened at the page, value highlighted."
                 : "Highlight unavailable for this value."}
           </div>
         </div>
-        {value.sourceKind !== "text" && !realPage ? (
+        {value.sourceKind !== "text" && !realPage && !value.span ? (
           <div className="s1-xr-pager">
             <button className="s1-button s1-button--compact" type="button" onClick={() => setPage(Math.max(1, page - 1))} aria-label="Previous page">
               ‹
@@ -1714,11 +1713,18 @@ function SourcePane({
           <SheetView value={value} />
         ) : value.sourceKind === "text" ? (
           <div className="s1-xr-passage">{value.snippet}</div>
-        ) : value.span && value.span.page === page ? (
-          <PageView value={value} />
         ) : value.span ? (
-          <div className="s1-xr-page">
-            <div className="s1-muted s1-xr-page__note">The highlight is on page {value.span.page}.</div>
+          // No page to draw for this file (an unusual format, or its document is not in the list): say so.
+          <div className="s1-xr-fallback">
+            {value.reviewToken ? (
+              <>
+                This file has no page view. <a href={apiPath(`/documents/${encodeURIComponent(value.documentId)}/download`)}>Download it</a>{" "}
+                to check the value.
+              </>
+            ) : (
+              "This file has no page view."
+            )}
+            <div className="s1-xr-snip">{value.snippet ?? value.value}</div>
           </div>
         ) : (
           <div className="s1-xr-fallback">
@@ -1726,27 +1732,6 @@ function SourcePane({
             <div className="s1-xr-snip">{value.snippet ?? value.value}</div>
           </div>
         )}
-      </div>
-    </div>
-  );
-}
-
-/** A synthetic document page with the highlight overlaid at the fixture span. */
-function PageView({ value }: { value: ReviewValue }) {
-  const span = value.span!;
-  return (
-    <div className="s1-xr-page">
-      <div className="s1-xr-paper">
-        <div className="s1-xr-paper__co">{value.documentType}</div>
-        <div className="s1-xr-paper__meta">{value.filename}</div>
-        <div className="s1-xr-paper__row"><span>Service</span><span>{value.period}</span></div>
-        <div className="s1-xr-paper__row"><span>{value.whatItIs}</span><span>{value.value} {value.unit}</span></div>
-        <div className="s1-xr-paper__row"><span>Prepared for</span><span>Cascade Provisions</span></div>
-        <div
-          className="s1-xr-highlight"
-          style={{ left: `${span.x * 100}%`, top: `${span.y * 100}%`, width: `${span.w * 100}%`, height: `${span.h * 100}%` }}
-          aria-hidden
-        />
       </div>
     </div>
   );

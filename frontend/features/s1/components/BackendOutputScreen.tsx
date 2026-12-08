@@ -8,6 +8,7 @@ import {
   coverageFromRecalculation,
   documentsBasis,
   getRecalculation,
+  efSourceLabels,
   gwpLabel,
   type Recalculation,
 } from "../api/recalculation";
@@ -125,6 +126,7 @@ export function liveOutputFrom(
       // The demo's fixed file is not a kept download: no list there.
       savedCopiesFor: process.env.NEXT_PUBLIC_S1_DATA_MODE === "fixture" ? undefined : result.engagement_id,
       gwpBasis: gwpLabel(result),
+      efSources: efSourceLabels(result),
       blocked: result.gwp_blocked ?? null,
       findings,
       basisLines: [

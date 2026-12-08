@@ -39,6 +39,7 @@ export function BackendPageView({
   const [pages, setPages] = useState<number | null>(null);
   const [page, setPage] = useState(span?.page ?? openPage ?? 1);
   const [failed, setFailed] = useState(false);
+  const [zoom, setZoom] = useState(0);
   const mark = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
@@ -119,6 +120,27 @@ export function BackendPageView({
             />
           </label>
         ) : null}
+        <span className="s1-pv__zoom" role="group" aria-label="Zoom">
+          <button
+            className="s1-button s1-button--compact"
+            type="button"
+            aria-label="Zoom out"
+            disabled={zoom <= 0}
+            onClick={() => setZoom((z) => Math.max(0, z - 1))}
+          >
+            −
+          </button>
+          <span className="s1-num s1-muted">{ZOOM_STEPS[zoom]}%</span>
+          <button
+            className="s1-button s1-button--compact"
+            type="button"
+            aria-label="Zoom in"
+            disabled={zoom >= ZOOM_STEPS.length - 1}
+            onClick={() => setZoom((z) => Math.min(ZOOM_STEPS.length - 1, z + 1))}
+          >
+            +
+          </button>
+        </span>
         <a
           className="s1-linklike s1-pv__open"
           href={apiPath(`/documents/${encodeURIComponent(documentId)}/preview`)}
@@ -150,42 +172,48 @@ export function BackendPageView({
         </p>
       ) : null}
       <div className="s1-pv__page">
-        {/* eslint-disable-next-line @next/next/no-img-element -- an authenticated API image, not a static asset */}
-        <img
-          className="s1-pv__img"
-          src={src}
-          alt={`Page ${page} of the uploaded document`}
-          onLoad={() => mark.current?.scrollIntoView({ block: "center", behavior: scrollBehavior() })}
-        />
-        {boxes.map((group) => {
-          const [first] = group;
-          // Every value on the box, each with its state; the box shows the most urgent one.
-          const name = markName(group);
-          const selected = selectedMarkIds ? group.some((m) => selectedMarkIds.includes(m.id)) : boxKey(first.span) === selectedKey;
-          return (
-            <button
-              key={first.id}
-              ref={selected ? keepMark : undefined}
-              type="button"
-              className={`s1-pv__box s1-pv__box--${markState(group)}${selected ? " is-sel" : ""}`}
-              style={place(first.span)}
-              title={name}
-              aria-label={`Select ${name}`}
-              aria-current={selected || undefined}
-              onClick={() => onPickMark?.(first)}
-            />
-          );
-        })}
-        {/* The selected value has no highlight of its own here (its document was withdrawn, or
-            the page is not interactive): its place is still shown. */}
-        {onThisPage && !boxes.some((group) => boxKey(group[0].span) === selectedKey) ? (
-          <div ref={keepMark} className="s1-pv__box s1-pv__box--alone is-sel" style={place(span)} aria-label="The extracted value" />
-        ) : null}
+        <div className="s1-pv__sheet" style={{ width: `${ZOOM_STEPS[zoom]}%` }}>
+          {/* eslint-disable-next-line @next/next/no-img-element -- an authenticated API image, not a static asset */}
+          <img
+            className="s1-pv__img"
+            src={src}
+            alt={`Page ${page} of the uploaded document`}
+            onLoad={() => mark.current?.scrollIntoView({ block: "center", behavior: scrollBehavior() })}
+          />
+          {boxes.map((group) => {
+            const [first] = group;
+            // Every value on the box, each with its state; the box shows the most urgent one.
+            const name = markName(group);
+            const selected = selectedMarkIds ? group.some((m) => selectedMarkIds.includes(m.id)) : boxKey(first.span) === selectedKey;
+            return (
+              <button
+                key={first.id}
+                ref={selected ? keepMark : undefined}
+                type="button"
+                className={`s1-pv__box s1-pv__box--${markState(group)}${selected ? " is-sel" : ""}`}
+                style={place(first.span)}
+                title={name}
+                aria-label={`Select ${name}`}
+                aria-current={selected || undefined}
+                onClick={() => onPickMark?.(first)}
+              />
+            );
+          })}
+          {/* The selected value has no highlight of its own here (its document was withdrawn, or
+              the page is not interactive): its place is still shown. */}
+          {onThisPage && !boxes.some((group) => boxKey(group[0].span) === selectedKey) ? (
+            <div ref={keepMark} className="s1-pv__box s1-pv__box--alone is-sel" style={place(span)} aria-label="The extracted value" />
+          ) : null}
+        </div>
       </div>
       {!span && !pageNote ? <p className="s1-muted s1-pv__note">The value&rsquo;s position was not recorded; check it on the page.</p> : null}
     </div>
   );
 }
+
+/** Page widths on offer, as a share of the pane. The page image is drawn at about 144 dpi, so it
+ *  stays sharp up to 250%. */
+const ZOOM_STEPS = [100, 150, 200, 250];
 
 /** A box's place on the page, as percentages of the page image. */
 function place(span: ReviewSpan): { left: string; top: string; width: string; height: string } {
