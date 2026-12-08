@@ -134,7 +134,9 @@ export function SupportingSchedule({ engagementId, lineKey, onBack, backLabel = 
   // Accepted values only (Claire, C-S1): unreviewed and rejected values do not appear. Documents with values
   // still waiting are counted in the coverage strip, so nothing disappears silently.
   const allRows = schedule.rows;
-  const rows = allRows.filter(isShown);
+  // An accepted value whose record still waits on another field is listed too, marked as not counted yet,
+  // so an accepted month never reads as missing.
+  const rows = allRows.filter((r) => isShown(r) || isWaitingOnOtherFields(r));
   const waitingDocuments = countWaitingDocuments(allRows);
   // Numbers are right-aligned; text (vehicle type, on/off road) and dates are left-aligned.
   const isNumeric = (key: string) =>
@@ -459,6 +461,11 @@ function isAcceptedWithRejectedSibling(r: ScheduleRow): boolean {
   return r.decision === "awaiting_other_fields" && !!r.rejected_fields?.length && !r.waiting_on?.length;
 }
 
+/** The reviewer accepted this record's value, and the record still waits on another field (the server's `waiting_on`), so it is not counted yet. */
+export function isWaitingOnOtherFields(r: ScheduleRow): boolean {
+  return r.decision === "awaiting_other_fields" && !!r.waiting_on?.length;
+}
+
 /** Shown on the page: accepted or corrected values, and accepted values whose record is not counted because a sibling was rejected. */
 export function isShown(r: ScheduleRow): boolean {
   return isAccepted(r) || isAcceptedWithRejectedSibling(r);
@@ -480,6 +487,7 @@ export function rowFlag(r: ScheduleRow): string | null {
   if (r.value_changed_since_review) return `${r.decision === "edited" ? "Edited" : "Accepted"} · Value changed since review`;
   if (r.decision === "edited") return "Edited";
   if (isAcceptedWithRejectedSibling(r)) return `Not counted — ${r.rejected_fields?.join(", ")} rejected`;
+  if (isWaitingOnOtherFields(r)) return `Not counted yet — waiting on ${r.waiting_on?.join(", ")}`;
   return null;
 }
 

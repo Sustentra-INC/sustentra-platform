@@ -60,6 +60,7 @@ Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the scr
 
 ## Data point review (line schedule)
 
+- An accepted value whose record still waits on a field is listed, "Not counted yet — waiting on <field>" — `frontend/features/s1/tests/evidenceTree.test.tsx` › "lists an accepted value whose record still waits on a field, as Not counted yet"
 - Opening a line's schedule from a link — `frontend/features/s1/tests/scheduleDeepLink.test.tsx` › "waits for the workspace, then shows the schedule, never Evidence"
 
 ## Methodology review

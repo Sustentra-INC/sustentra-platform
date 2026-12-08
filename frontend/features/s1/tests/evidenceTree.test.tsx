@@ -1402,7 +1402,7 @@ describe("the data point review", () => {
     };
     const props = renderSchedule();
     await screen.findByRole("heading", { name: "Kent · Natural gas" });
-    expect(screen.getAllByText("Waiting on: Fuel type")).toHaveLength(1); // the month; the unaccepted row is not listed
+    expect(screen.getAllByText("Waiting on: Fuel type")).toHaveLength(1); // the month
     expect(screen.getByText("Not calculated yet: values on this line are waiting for review.")).toBeInTheDocument();
     const link = screen.getByRole("button", { name: "Open calculation line" });
     expect(link).toBeDisabled();
@@ -1514,6 +1514,19 @@ describe("the data point review", () => {
     // Siblings, not wrapped in a band: the side-by-side look at wide widths is CSS grid only, so the
     // reading and keyboard order stay the DOM order above.
     expect(container.querySelector(".s1-sch-top")).toBeNull();
+  });
+
+  it("lists an accepted value whose record still waits on a field, as Not counted yet", async () => {
+    const [first] = SCHEDULE.rows;
+    mocks.byPath = {
+      [SCHEDULE_PATH]: { ...SCHEDULE, calculated: false, rows: [{ ...first, accepted: false, decision: "awaiting_other_fields", waiting_on: ["Fuel type"] }] },
+    };
+    renderSchedule();
+    await screen.findByRole("heading", { name: "Kent · Natural gas" });
+    expect(screen.queryByText("No accepted values on this line yet.")).toBeNull();
+    const row = within(screen.getByRole("table")).getAllByRole("row")[1];
+    expect(row).toHaveTextContent("Not counted yet — waiting on Fuel type");
+    expect(row).toHaveTextContent(first.file_name);
   });
 
   it("still offers the calculation link, with a plain reason, on a line with 0 values", async () => {
