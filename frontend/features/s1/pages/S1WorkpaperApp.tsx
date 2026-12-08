@@ -2290,6 +2290,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             // Backend: the finding's own PUT (a failure shows the usual "wasn't saved" banner). The demo keeps it locally.
             onSaveFinding={(finding) => (dataMode === "backend" ? workpaper.save("finding", finding.id, finding) : Promise.resolve())}
             onError={handleSessionEnded}
+            saveProblem={backendError}
             onOpenDocument={openExtraction}
             focusLineKey={activeView.lineKey}
             canDecide={dataMode !== "backend" || user?.role === "org_admin" || user?.role === "org_member"}

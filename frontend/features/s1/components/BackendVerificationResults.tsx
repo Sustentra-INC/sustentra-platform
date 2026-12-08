@@ -72,7 +72,10 @@ export function BackendVerificationResults({
   onOpenEvidence,
   onOpenEvidenceTree,
   canDecide = true,
+  saveProblem = null,
 }: {
+  /** The last save that failed (an examination or a finding), shown at the top of the page. */
+  saveProblem?: { title: string; message: string } | null;
   /** False for a role that cannot write (provider_admin): decision states show, no action does. */
   canDecide?: boolean;
   engagement: EngagementConfig;
@@ -213,6 +216,7 @@ export function BackendVerificationResults({
 
   return (
     <>
+      <VerificationSaveProblem problem={saveProblem} />
       <p className="s1-muted" data-testid="results-gwp-set">
         GWP set: {gwpLabel(result)}
       </p>
@@ -337,5 +341,16 @@ function LockedLines({ lines }: { lines: CalculationLine[] }) {
         </li>
       ))}
     </ul>
+  );
+}
+
+/** The last examination or finding save that failed, said where the work was done (the banner Supporting documents shows). */
+export function VerificationSaveProblem({ problem }: { problem: { title: string; message: string } | null }) {
+  if (!problem) return null;
+  return (
+    <div className="s1-system-banner" role="alert">
+      <strong>{problem.title}</strong>
+      <span>{problem.message}</span>
+    </div>
   );
 }

@@ -168,7 +168,7 @@ Nothing here is approved to build. Thanishque decides, and this PR starts no fix
 
 | # | Item | Tag | Status | Evidence |
 |---|---|---|---|---|
-| 9.H1 | Verification saves fail silently; edits before the load are never sent; a late load overwrites them | FRONTEND-ONLY | open | `VerificationResults.tsx:110` (error callback does nothing); `verification/useWorkpaperSync.ts:66`, `:98` |
+| 9.H1 | Verification saves fail silently; edits before the load are never sent; a late load overwrites them | FRONTEND-ONLY | done (branch `feat/haul-2`): a failed examination or finding save shows the "Your last change wasn't saved" banner on Verification (it showed only on Supporting documents); what is entered while the saved work loads is kept when the load lands and is then saved. Open with Thanishque: a failed load has no message of its own and no Retry, and a failed item is sent again only on its next edit. | `BackendVerificationResults.tsx:221` and `VerificationSaveProblem` at the end of the file; `S1WorkpaperApp.tsx` (`saveProblem={backendError}` on `BackendVerificationResults`); `verification/useWorkpaperSync.ts:60-91`. Test: `tests/workpaperSyncLateLoad.test.tsx` |
 | 9.H2 | "Examined by" picker: the browser sets who and when | BOTH (R-1) | blocked: R-1 not live | `verification/verificationStore.ts:64-65`, `:78` |
 | 9.H3 | Output always says "EPA GHG Emission Factors Hub 2025": read `ef_sources_used` | BOTH (R-3) | backend live (R-3, R-4) | `OutputScreen.tsx:139`, `:241-242` |
 | 9.H5a | "Send requests" drops the edited subject, body and recipients | BOTH (R-5) | blocked: R-5 not live | `api/requests.ts:150-159` |
