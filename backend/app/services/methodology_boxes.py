@@ -13,6 +13,8 @@ the others: it is listed in ``skipped`` with a code and a sentence. The codes:
     nothing_to_accept nothing was suggested and no value is set
     cannot_accept     the value to accept no longer fits the field (the sentence says why)
     history_full      the record is too large to take one more event
+    needs_single_choice  accepting it would leave the GWP choice blocked (two general sets, or a horizon the data does not
+                      hold): the calculation would stop. Left for a single Accept, until PR 3's Issue and Resolve.
     has_issue         PR 3 (Issue and Resolve, ruling Q12): a row with an open issue is left for Resolve. Not built yet:
                       ``has_open_issue`` below is the one place PR 3 turns on.
 
@@ -25,7 +27,7 @@ from __future__ import annotations
 
 import copy
 import json
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from datetime import datetime
 from typing import Any
 
@@ -33,12 +35,49 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.app.services import methodology_review as rules
-from backend.app.services import review_field, workpaper_item_service
+from backend.app.services import methodology_gwp, review_field, workpaper_item_service
 from backend.app.services.request_service import Actor, stamp
 
 BOX_ACCEPTED_EVENT = "methodology_box_accepted"
 NOT_SHOWN, ALREADY_DECIDED, NOTHING_TO_ACCEPT = "not_shown", "already_decided", "nothing_to_accept"
 CANNOT_ACCEPT, HISTORY_FULL, HAS_ISSUE = "cannot_accept", "history_full", "has_issue"
+NEEDS_SINGLE_CHOICE = "needs_single_choice"
+BUSY_CODES = ("40P01", "40001", "55P03")  # deadlock, serialization failure, lock not available
+
+
+def busy_detail() -> dict[str, str]:
+    return {"code": "busy_try_again", "message": "Someone else is saving this section. Try again."}
+
+
+def is_busy(exc: BaseException) -> bool:
+    """Whether a database error is a deadlock, a serialization failure or a lock timeout: the move is retried by hand."""
+
+    orig = getattr(exc, "orig", exc)
+    for error in (orig, getattr(orig, "__cause__", None)):
+        if error is not None and (getattr(error, "sqlstate", None) in BUSY_CODES
+                                  or getattr(error, "pgcode", None) in BUSY_CODES):
+            return True
+    return False
+
+
+def lock_order(keys: Iterable[str]) -> tuple[list[str], list[str]]:
+    """The order every Methodology writer that locks several records takes them in: the fixed fields first (sorted), then
+    the rows (sorted). The automatic read locks its fixed fields, then the stale rows; a box Accept takes the same two
+    steps, so the two can never wait on each other in a circle."""
+
+    ordered = sorted(set(keys))
+    return [k for k in ordered if rules.box_of_row(k) is None], [k for k in ordered if rules.box_of_row(k) is not None]
+
+
+async def lock_records(db: AsyncSession, engagement_id: Any, keys: Iterable[str]) -> dict[str, dict[str, Any]]:
+    """Lock these stored records until the transaction ends, in ``lock_order``; the payloads of those that exist."""
+
+    out: dict[str, dict[str, Any]] = {}
+    for step in lock_order(keys):
+        if step:
+            for row in await workpaper_item_service.get_items(db, engagement_id, rules.KIND, step, for_update=True):
+                out[row["item_key"]] = row["payload"]
+    return out
 
 BOX_NOT_FOUND_MESSAGE = "That section isn't on the Methodology Review screen."  # ruling Q10
 DEFAULT_HISTORY_LIMIT = 50
@@ -102,7 +141,7 @@ def plan_accept(box: str, stored: Mapping[str, Mapping[str, Any]], actor: Actor,
             skipped.append(_skip(field, HAS_ISSUE, f"'{label}' has an issue to resolve first."))
             continue
         try:
-            updated = rules.accept(record, field, actor, now, max_year)
+            updated = rules.accept(record, field, actor, now, max_year, box=box)
         except rules.MethodologyConflict:  # pending with no suggestion and no value (or nothing left of an older one)
             skipped.append(_skip(field, NOTHING_TO_ACCEPT, f"There is nothing to accept for '{label}'."))
             continue
@@ -110,15 +149,47 @@ def plan_accept(box: str, stored: Mapping[str, Mapping[str, Any]], actor: Actor,
             skipped.append(_skip(field, CANNOT_ACCEPT, str(exc)))
             continue
         if not updated["history"] or workpaper_item_service.payload_size(updated) > workpaper_item_service.MAX_PAYLOAD_BYTES:
-            # too large to keep even the new event (a single Accept answers 422 for it): left for the reviewer
-            skipped.append(_skip(field, HISTORY_FULL, f"'{label}' has too much history to record another change."))
-            continue
-        updated["history"][-1]["box"] = box  # the event says it came from the box's Accept (additive key)
-        if workpaper_item_service.payload_size(updated) > workpaper_item_service.MAX_PAYLOAD_BYTES:
             skipped.append(_skip(field, HISTORY_FULL, f"'{label}' has too much history to record another change."))
             continue
         accepted.append((field_id, updated))
-    return accepted, skipped
+    return _keep_gwp_workable(accepted, skipped, stored), skipped
+
+
+def _gwp_ok(records: Mapping[str, Mapping[str, Any]]) -> bool:
+    return bool(methodology_gwp.choice_from_records(records)["supported"])
+
+
+def _keep_gwp_workable(accepted: list[tuple[str, dict[str, Any]]], skipped: list[dict[str, str]],
+                       stored: Mapping[str, Mapping[str, Any]]) -> list[tuple[str, dict[str, Any]]]:
+    """Until PR 3 (Issue and Resolve), a whole-box Accept never blocks the calculation. Confirming two general GWP sets
+    ("keep one"), or a 20 or 500 year horizon, stops every total; one click on a box must not do that. A GWP row whose
+    acceptance leaves the choice blocked is skipped (``needs_single_choice``) and left for its own Accept. Several rows
+    that only conflict with each other are all left. Emission factor sources and the consolidation rows never block
+    (an unmapped source or facility falls back to the default and is flagged), so they need no such check."""
+
+    is_gwp = lambda i: i == methodology_gwp.FIELD_ID or i.startswith(f"{methodology_gwp.FIELD_ID}:")  # noqa: E731
+    candidates = [(i, r) for i, r in accepted if is_gwp(i)]
+    if not candidates:
+        return accepted
+    base = dict(stored)
+
+    def blocked(subset: list[tuple[str, dict[str, Any]]]) -> bool:
+        return not _gwp_ok({**base, **dict(subset)})
+
+    left = []
+    for item in candidates:
+        if blocked([item]):
+            left.append(item)  # blocked by itself (a horizon the data does not hold) or against what is confirmed
+    keep = [c for c in candidates if c not in left]
+    if keep and blocked(keep):  # each is fine alone but they conflict: leave all of them
+        left += keep
+        keep = []
+    gone = {i for i, _ in left}
+    for item_id in sorted(gone):
+        field = _definition(item_id) or {"field_id": item_id, "label": item_id}
+        skipped.append(_skip(field, NEEDS_SINGLE_CHOICE, f"Accepting '{field['label']}' here would stop the calculation. "
+                                                           "Accept one GWP set on its own."))
+    return [(i, r) for i, r in accepted if i not in gone]
 
 
 # --- history --------------------------------------------------------------------------------------------------------
@@ -181,7 +252,8 @@ def field_entries(field: Mapping[str, Any], record: Mapping[str, Any]) -> list[d
 
     events = [e for e in record.get("history") or [] if isinstance(e, Mapping)]
     suggestion = record.get("suggestion") if isinstance(record.get("suggestion"), Mapping) else None
-    truncated = len(events) >= review_field.MAX_HISTORY or bool(record.get("previous_lost"))
+    truncated = (len(events) >= review_field.MAX_HISTORY or bool(record.get("previous_lost"))
+                 or bool(record.get("history_trimmed")))
     known = not truncated
     current: Any = suggestion.get("value") if suggestion else None
     out: list[dict[str, Any]] = []

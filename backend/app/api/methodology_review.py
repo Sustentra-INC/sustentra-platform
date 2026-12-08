@@ -41,6 +41,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from backend.app.adapters.llm.base import (
@@ -468,7 +469,8 @@ async def get_auto_read(
 
 async def _act(action: str, field_id: str, request: Request, user: CurrentUser, engagement: dict[str, Any],
                db: AsyncSession, **inputs: Any) -> dict[str, Any]:
-    field, record = await _locked(db, engagement, field_id, user)
+    with _busy():
+        field, record = await _locked(db, engagement, field_id, user)
     now, actor = _now(), actor_of(user)
     latest_year = rules.period_end_year(engagement)  # the latest base year
     with _rules():
@@ -585,15 +587,36 @@ def _box_or_404(box: str) -> str:
     return box
 
 
-async def _all_records(db: AsyncSession, engagement: dict[str, Any], *, lock: list[str] | None = None) -> dict[str, dict[str, Any]]:
-    """Every Methodology record of the engagement by key; with ``lock``, those keys are read again under a row lock
-    (in key order, as ``workpaper_item_service.get_items`` gives them) and replace the unlocked reading."""
+async def _all_records(db: AsyncSession, engagement: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {row["item_key"]: row["payload"] for row in await workpaper_item_service.list_items(db, engagement["id"], KIND)}
 
-    stored = {row["item_key"]: row["payload"] for row in await workpaper_item_service.list_items(db, engagement["id"], KIND)}
-    if lock:
-        for row in await workpaper_item_service.get_items(db, engagement["id"], KIND, sorted(lock), for_update=True):
-            stored[row["item_key"]] = row["payload"]
-    return stored
+
+@contextmanager
+def _busy() -> Iterator[None]:
+    """A deadlock, serialization failure or lock timeout on a Methodology write: 409 ``busy_try_again``, never a 500."""
+
+    try:
+        yield
+    except DBAPIError as exc:
+        if box_rules.is_busy(exc):
+            raise HTTPException(status_code=409, detail=box_rules.busy_detail()) from None
+        raise
+
+
+async def _locked_box(db: AsyncSession, engagement: dict[str, Any], box: str) -> dict[str, dict[str, Any]]:
+    """Every Methodology record of the engagement, with the box's stored records read under a row lock (fixed fields,
+    then rows: ``box_rules.lock_order``). A record that appeared between the two reads is locked as well, so nothing
+    the plan is made from or saves over is unlocked."""
+
+    stored = await _all_records(db, engagement)
+    held: dict[str, dict[str, Any]] = {}
+    for _ in range(3):
+        wanted = [i for i in box_rules.field_ids_of(box, stored) if i in stored and i not in held]
+        if not wanted:
+            break
+        held.update(await box_rules.lock_records(db, engagement["id"], wanted))
+        stored = {**await _all_records(db, engagement), **held}
+    return {**stored, **held}
 
 
 @router.post("/engagements/{engagement_id}/methodology-review/boxes/{box}/accept", response_model=dict[str, Any])
@@ -608,20 +631,24 @@ async def accept_box(
 
     Each field goes through the same accept a single Accept uses, so its stored decision, history and effect on the
     calculation are what accepting it by itself gives (its history event also says ``box``). Fields that cannot be
-    accepted (not shown, already decided, nothing to accept, a value that no longer fits) are listed in ``skipped``
-    with a code and a sentence; they never stop the others. 409 when nothing could be accepted. One audit event
-    ``methodology_box_accepted`` with the box, the count and the field ids (never a value)."""
+    accepted (not shown, already decided, nothing to accept, a value that no longer fits, a GWP set that would stop the
+    calculation) are listed in ``skipped`` with a code and a sentence; they never stop the others. 409 (with the same
+    ``skipped``) when nothing could be accepted. One audit event ``methodology_box_accepted`` with the box, the count
+    and the field ids (never a value)."""
 
     _box_or_404(box)
-    known = await _all_records(db, engagement)
-    ids = box_rules.field_ids_of(box, known)
-    stored = await _all_records(db, engagement, lock=[i for i in ids if i in known])  # only stored fields have a row to lock
     now, actor = _now(), actor_of(user)
-    accepted, skipped = box_rules.plan_accept(box, stored, actor, now, rules.period_end_year(engagement))
-    if not accepted:
-        raise HTTPException(status_code=409, detail=f"Nothing in '{rules.BOX_LABELS[box]}' is waiting to be accepted.")
-    for field_id, record in accepted:  # one transaction: a failure here rolls every one of them back
-        await _save(db, engagement, field_id, record, user)
+    with _busy():
+        stored = await _locked_box(db, engagement, box)
+        accepted, skipped = box_rules.plan_accept(box, stored, actor, now, rules.period_end_year(engagement))
+        if not accepted:
+            hidden = not rules.box_shown(box, stored)
+            label = rules.BOX_LABELS[box]
+            raise HTTPException(status_code=409, detail={
+                "code": "box_hidden" if hidden else "nothing_to_accept",
+                "message": f"Nothing in '{label}' is waiting to be accepted.", "box": box, "skipped": skipped})
+        for field_id, record in accepted:  # one transaction: a failure here rolls every one of them back
+            await _save(db, engagement, field_id, record, user)
     await write_audit_event(
         db,
         "methodology_box_accepted",

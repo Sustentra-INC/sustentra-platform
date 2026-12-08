@@ -153,6 +153,8 @@ NOT_ENGAGEMENT_EVENTS = frozenset({
     "ai_read_restarted", "ai_read_resumed_completed",  # RD-1: ids and counts of a long read, no engagement id
 })
 
+BOX_ACCEPTED = "methodology_box_accepted"  # PR 2 of 4: one event for every field a whole-box Accept accepted
+
 # --- what a target is --------------------------------------------------------------------------------
 # target_type -> the metadata key that holds its id. The same table builds the target of an item and the SQL of
 # the ``target_type`` / ``target_id`` filters, so a filter finds exactly the items that report that target.
@@ -278,6 +280,7 @@ def _target_sql(filters: Filters, params: dict[str, Any]) -> str | None:
         if wanted is not None:
             params["tid"] = wanted
         none = " AND ".join(f"a.metadata ->> '{key}' IS NULL" for key in TARGET_KEYS.values())
+        none += f" AND a.event_type <> '{BOX_ACCEPTED}'"  # a whole-box Accept names its fields: not an engagement event
         return f"({none} AND NOT {comment}" + (" AND a.engagement_id::text = :tid)" if wanted is not None else ")")
     params["tt"] = kind
     about = f"({comment} AND a.metadata ->> 'target_type' = :tt"
@@ -288,6 +291,13 @@ def _target_sql(filters: Filters, params: dict[str, Any]) -> str | None:
         return f"{about} AND a.metadata ->> 'target_key' = :tid)"
     key = TARGET_KEYS[kind]
     own = f"a.metadata ->> '{key}'"
+    if kind == "methodology_field":
+        # a whole-box Accept (one event naming every field it accepted in ``field_ids``) is about each of those fields
+        if wanted is None:
+            return f"({own} IS NOT NULL OR a.event_type = '{BOX_ACCEPTED}' OR {about}))"
+        params["tid"] = wanted
+        return (f"({own} = :tid OR (a.event_type = '{BOX_ACCEPTED}' AND CAST(a.metadata AS jsonb) -> 'field_ids' "
+                f"@> to_jsonb(CAST(:tid AS text))) OR {about} AND a.metadata ->> 'target_key' = :tid))")
     if kind in _ONLY_FOR:
         own = f"(CASE WHEN a.event_type LIKE '{_ONLY_FOR[kind]}' THEN a.metadata ->> '{key}' END)"
     if wanted is None:

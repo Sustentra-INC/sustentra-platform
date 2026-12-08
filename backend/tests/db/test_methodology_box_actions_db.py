@@ -9,9 +9,12 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+import os
 from typing import Any
 
+import asyncpg
 import pytest
+from sqlalchemy.exc import DBAPIError
 
 from backend.app.services import consolidation_basis, ef_source, methodology_gwp
 from backend.tests.db.test_engagements import (  # noqa: F401 - `seeded` is an autouse fixture
@@ -128,7 +131,11 @@ def test_hidden_fields_and_a_hidden_box_are_not_accepted() -> None:
     suggest(eid, "category:scope1:stationary", sug("Yes"))
     seed(eid, "scopes:covered", decided([pick("Scope 2 market-based")]))  # Scope 1 is not covered: its box is hidden
     refused = accept_box(eid, "scope1")
-    assert refused.status_code == 409 and refused.json()["detail"] == "Nothing in 'Scope 1 emission categories' is waiting to be accepted."
+    assert refused.status_code == 409
+    detail = refused.json()["detail"]
+    assert (detail["code"], detail["box"], detail["message"]) == (
+        "box_hidden", "scope1", "Nothing in 'Scope 1 emission categories' is waiting to be accepted.")
+    assert {x["code"] for x in detail["skipped"]} == {"not_shown"} and len(detail["skipped"]) == 4  # the same entries as a 200
     assert record(eid, STATIONARY)["decision"] is None
     body = accept_box(eid, "boundary").json()
     assert "boundary:acquisitions" in body["accepted"] and "boundary:leased_space" in body["accepted"]
@@ -426,3 +433,160 @@ def test_a_request_on_an_unknown_box_is_404_and_old_per_line_requests_still_work
     boxed = mark(eid, "box:boundary")  # the box and its line are separate requests
     assert boxed.status_code == 201 and len(asks(eid)) == 2
     assert mark(eid, "box:boundary", "b_member").status_code == 404
+
+
+# --- the 409 when nothing could be accepted ------------------------------------------------------------------------
+
+def test_nothing_to_accept_is_a_409_that_says_why() -> None:
+    eid = create()["id"]
+    suggest(eid, STATIONARY, sug("Yes"))
+    assert act(eid, STATIONARY, "accept").status_code == 200
+    refused = accept_box(eid, "scope1")
+    assert refused.status_code == 409
+    detail = refused.json()["detail"]
+    assert (detail["code"], detail["box"]) == ("nothing_to_accept", "scope1")
+    by_id = {x["field_id"]: x["code"] for x in detail["skipped"]}
+    assert by_id == {STATIONARY: "already_decided", MOBILE: "nothing_to_accept", PROCESS: "nothing_to_accept",
+                     FUGITIVE: "nothing_to_accept"}
+    assert all(x["reason"] and x["label"] for x in detail["skipped"]) and box_events() == []
+
+
+# --- GWP: a click on the box never stops the calculation (until PR 3's Issue and Resolve) ----------------------------
+
+def line_total(records: dict[str, dict[str, Any]]) -> tuple[Any, float]:
+    """The Kansas City Plant natural gas line's total in t CO2e, and the GWP choice it was calculated with."""
+
+    engagement = _engagement(recalculation={})
+    engagement["methodology_gwp"] = methodology_gwp.choice_from_records(records)
+    engagement["methodology_ef_sources"] = ef_source.choice_from_records(records)
+    engagement[consolidation_basis.ATTACHED] = consolidation_basis.basis_from_records(records)
+    result = _service(_gas_store()).recalculate(engagement, _own)
+    return result["gwp_blocked"], _by_key(result)[GAS_KC]["results"]["total_co2e_t"]
+
+
+def test_the_gwp_box_leaves_two_general_sets_for_a_single_accept_and_the_calculation_is_untouched() -> None:
+    eid = create()["id"]
+    row = "gwp:ab12cd34ef56"
+    suggest(eid, "gwp", sug({"set": "AR5", "horizon": "100-year"}))
+    suggest(eid, row, sug({"set": "AR6", "horizon": "100-year"}))
+    before = line_total(rows_of(eid))
+    assert before == (None, pytest.approx(3452.4425))  # the default AR5
+    body = accept_box(eid, "gwp")
+    assert body.status_code == 409 and body.json()["detail"]["code"] == "nothing_to_accept"
+    skipped = {x["field_id"]: x for x in body.json()["detail"]["skipped"]}
+    assert {k: v["code"] for k, v in skipped.items()} == {"gwp": "needs_single_choice", row: "needs_single_choice"}
+    assert skipped[row]["reason"].endswith("Accept one GWP set on its own.")
+    assert record(eid, "gwp")["decision"] is None and record(eid, row)["decision"] is None and box_events() == []
+    assert line_total(rows_of(eid)) == before  # exactly as before the click
+    assert act(eid, row, "accept").status_code == 200  # a single Accept is still the reviewer's call
+
+
+def test_the_gwp_box_with_one_set_accepts_it_and_moves_the_number_as_the_field_does() -> None:
+    eid, other = create()["id"], create(name="Second")["id"]
+    for e in (eid, other):
+        suggest(e, "gwp", sug({"set": "AR4", "horizon": "100-year"}))
+    assert accept_box(eid, "gwp").json()["accepted"] == ["gwp"]
+    act(other, "gwp", "accept")
+    # 3,448.9 + 0.065 x 25 + 0.0065 x 298 = 3,452.462 t CO2e (default AR5: 3,452.4425)
+    assert line_total(rows_of(eid)) == line_total(rows_of(other)) == (None, pytest.approx(3452.462))
+
+
+def test_a_20_year_horizon_is_left_for_a_single_accept_and_one_good_row_still_accepts() -> None:
+    eid = create()["id"]
+    row = "gwp:ab12cd34ef56"
+    suggest(eid, "gwp", sug({"set": "AR5", "horizon": "20-year"}))
+    suggest(eid, row, sug({"set": "AR6", "horizon": "100-year"}))
+    body = accept_box(eid, "gwp").json()
+    assert body["accepted"] == [row] and [(x["field_id"], x["code"]) for x in body["skipped"]] == [("gwp", "needs_single_choice")]
+    assert line_total(rows_of(eid))[0] is None
+
+
+# --- the boundary box: the approach and the entity share --------------------------------------------------------------
+
+def test_box_accept_of_the_boundary_box_moves_the_share_as_accepting_the_fields_does() -> None:
+    boxed, single = create()["id"], create(name="Second")["id"]
+    entity = {"name": "Acme Foods Kent LLC", "facilities": ["Kansas City Plant"], "equity_share_pct": 50,
+              "financial_control": 100, "included": "Yes", "control_quoted": "No"}
+    row = "entity:abcd1234ef56"
+    for e in (boxed, single):
+        suggest(e, "consolidation_approach", sug("Equity Share"))
+        suggest(e, row, sug(entity))
+    # nothing is confirmed: Setup's share (100 %) applies, 3,452.4425 t
+    assert line_total(rows_of(boxed)) == (None, pytest.approx(3452.4425))
+    assert set(accept_box(boxed, "boundary").json()["accepted"]) == {"consolidation_approach", row}
+    for field_id in ("consolidation_approach", row):
+        act(single, field_id, "accept")
+    # Equity Share, the entity at 50 %: 3,452.4425 x 0.5 = 1,726.22125 t, the same either way
+    assert line_total(rows_of(boxed)) == line_total(rows_of(single)) == (None, pytest.approx(1726.22125))
+
+
+# --- the audit trail ---------------------------------------------------------------------------------------------------
+
+def test_the_activity_filter_on_one_field_also_finds_the_box_accepts_that_included_it() -> None:
+    eid = create()["id"]
+    suggest(eid, STATIONARY, sug("Yes"))
+    suggest(eid, MOBILE, sug("No"))
+    suggest(eid, PROCESS, sug("No"))
+    assert act(eid, PROCESS, "accept").status_code == 200
+    assert accept_box(eid, "scope1").status_code == 200  # stationary and mobile
+    def kinds(query: str) -> list[str]:
+        return [i["event_type"] for i in call("GET", f"{BASE}/{eid}/activity{query}", "a_member").json()["items"]]
+    assert kinds(f"?target_type=methodology_field&target_id={STATIONARY}") == ["methodology_box_accepted"]
+    assert kinds(f"?target_type=methodology_field&target_id={MOBILE}") == ["methodology_box_accepted"]
+    assert kinds(f"?target_type=methodology_field&target_id={PROCESS}") == ["methodology_decision"]  # not in the box event
+    assert sorted(kinds("?target_type=methodology_field")) == ["methodology_box_accepted", "methodology_decision"]
+    assert "methodology_box_accepted" not in kinds("?target_type=engagement")
+
+
+# --- locks: the AI read and a box Accept ---------------------------------------------------------------------------------
+
+def test_a_box_accept_and_the_ai_reads_lock_pattern_on_the_boundary_box_do_not_deadlock() -> None:
+    """The read locks its fixed fields, then (a moment later) the rows. With the box taking its records in the order
+    ``fixed fields, then rows`` the two never wait on each other in a circle: no deadlock, no 500."""
+
+    eid = create()["id"]
+    row = "entity:abcd1234ef56"
+    suggest(eid, "reporting_period", sug({"start": "2025-01-01", "end": "2025-12-31", "basis": "Calendar year"}))
+    suggest(eid, "consolidation_approach", sug("Equity Share"))
+    suggest(eid, row, sug({"name": "Acme Foods Kent LLC", "facilities": ["Kansas City Plant"], "equity_share_pct": 50,
+                           "financial_control": 100, "included": "Yes", "control_quoted": "No"}))
+
+    async def run() -> Any:
+        read = await asyncpg.connect(os.environ["TEST_DATABASE_URL"])
+        lock = ("SELECT 1 FROM workpaper_items WHERE engagement_id = $1::uuid AND kind = 'methodology' "
+                "AND item_key = $2 FOR UPDATE")
+        try:
+            tx = read.transaction()
+            await tx.start()
+            await read.fetch(lock, eid, "reporting_period")  # the read holds a fixed field ...
+            box = asyncio.ensure_future(_call("POST", f"{BASE}/{eid}/methodology-review/boxes/boundary/accept", "a_member"))
+            await asyncio.sleep(1.5)  # ... the box waits for it ...
+            await read.fetch(lock, eid, row)  # ... and the read then wants a row: the old order was a deadlock here
+            await tx.commit()
+            return await asyncio.wait_for(box, 20)
+        finally:
+            await read.close()
+
+    result = asyncio.run(run())
+    assert result.status_code == 200, result.text
+    assert {"reporting_period", "consolidation_approach", row} <= set(result.json()["accepted"])
+
+
+def test_a_deadlock_or_lock_timeout_is_a_409_busy_try_again_never_a_500(monkeypatch: pytest.MonkeyPatch) -> None:
+    from backend.app.services import methodology_boxes as boxes
+
+    class Deadlock(Exception):
+        sqlstate = "40P01"
+
+    async def failing(*_a: Any, **_k: Any) -> Any:
+        raise DBAPIError("SELECT", {}, Deadlock("deadlock detected"))
+
+    eid = create()["id"]
+    suggest(eid, STATIONARY, sug("Yes"))
+    suggest(eid, MOBILE, sug("No"))
+    monkeypatch.setattr(boxes, "lock_records", failing)
+    busy = accept_box(eid, "scope1")
+    assert busy.status_code == 409 and busy.json()["detail"] == {
+        "code": "busy_try_again", "message": "Someone else is saving this section. Try again."}
+    monkeypatch.undo()
+    assert record(eid, STATIONARY)["decision"] is None and accept_box(eid, "scope1").status_code == 200

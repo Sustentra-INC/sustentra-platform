@@ -761,9 +761,19 @@ def _validator(field: Mapping[str, Any], max_year: int | None = None, restoring:
     return lambda value: validate_value(field, value, restoring=restoring, max_year=max_year)
 
 
+def _note_trim(before: Mapping[str, Any], after: dict[str, Any]) -> dict[str, Any]:
+    """Mark a record whose oldest history events were dropped to make room (the 50-event cap or the 32 KB limit), so
+    the box history does not guess where its first kept event started. Additive, never shown in ``public``."""
+
+    if len(after.get("history") or []) < len(before.get("history") or []) + 1:
+        after["history_trimmed"] = True
+    return after
+
+
 def accept(record: Mapping[str, Any], field: Mapping[str, Any], actor: Actor, now: datetime,
-           max_year: int | None = None) -> dict[str, Any]:
-    """Take the suggestion's value, or the value already set on the field."""
+           max_year: int | None = None, box: str | None = None) -> dict[str, Any]:
+    """Take the suggestion's value, or the value already set on the field. ``box``: the whole-box Accept that made it,
+    written on the history event."""
 
     original = record
     if field["field_id"] == SCOPES_ID and isinstance(record.get("suggestion"), Mapping):
@@ -774,7 +784,8 @@ def accept(record: Mapping[str, Any], field: Mapping[str, Any], actor: Actor, no
         if isinstance(value, list):
             kept = [e for e in value if not (isinstance(e, dict) and e.get("option") in LEGACY_SCOPE_OPTIONS)]
             record = {**record, "suggestion": {**suggestion, "value": kept} if kept else None}
-    accepted = review_field.accept(record, field["label"], _validator(field, max_year), actor, now)
+    accepted = _note_trim(record, review_field.accept(record, field["label"], _validator(field, max_year), actor, now,
+                                                      event_extra={"box": box} if box else None))
     if record is not original:  # only the decision was trimmed: the suggestion stays as the AI wrote it, with its evidence
         accepted["suggestion"] = copy.deepcopy(original["suggestion"])
     return accepted
@@ -782,12 +793,12 @@ def accept(record: Mapping[str, Any], field: Mapping[str, Any], actor: Actor, no
 
 def edit(record: Mapping[str, Any], field: Mapping[str, Any], value: Any, actor: Actor,
          now: datetime, max_year: int | None = None) -> dict[str, Any]:
-    return review_field.edit(record, _validator(field, max_year), value, actor, now)
+    return _note_trim(record, review_field.edit(record, _validator(field, max_year), value, actor, now))
 
 
 def reject(record: Mapping[str, Any], field: Mapping[str, Any], reason: Any, actor: Actor,
            now: datetime) -> dict[str, Any]:
-    return review_field.reject(record, field["label"], reason, actor, now)
+    return _note_trim(record, review_field.reject(record, field["label"], reason, actor, now))
 
 
 def revert(record: Mapping[str, Any], field: Mapping[str, Any], actor: Actor, now: datetime,
@@ -797,8 +808,8 @@ def revert(record: Mapping[str, Any], field: Mapping[str, Any], actor: Actor, no
     it never quietly falls back to the detected value or to empty. An earlier value that a new save no longer allows
     (a stored Scope 3, a list of instrument types, which reads as text) is restored all the same."""
 
-    return review_field.revert(record, field["label"], _validator(field, max_year, restoring=True),
-                               lambda: blank_value(field["field_id"]), actor, now)
+    return _note_trim(record, review_field.revert(record, field["label"], _validator(field, max_year, restoring=True),
+                                                  lambda: blank_value(field["field_id"]), actor, now))
 
 
 def remove(record: Mapping[str, Any], field: Mapping[str, Any], actor: Actor, now: datetime) -> dict[str, Any]:

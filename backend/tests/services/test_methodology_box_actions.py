@@ -109,3 +109,29 @@ def test_a_field_with_dropped_events_does_not_guess_where_the_first_kept_one_sta
     short = {**pending(field["field_id"], "Yes"), "history": [event]}
     assert boxes.field_entries(field, full)[0]["from_text"] == "unknown" and boxes.field_entries(field, full)[1]["from_text"] == "No"
     assert boxes.field_entries(field, short)[0]["from_text"] == "Yes"
+
+
+def test_a_record_that_lost_events_to_make_room_says_unknown_and_the_flag_is_set_on_the_trim() -> None:
+    field = m.catalog_field("category:scope1:stationary")
+    assert field is not None
+    event = {"at": "2026-12-08T09:00:00.000Z", "by": {"name": "A", "login": "a"}, "action": "edit", "to": "No"}
+    trimmed = {**pending(field["field_id"], "Yes"), "history": [event], "history_trimmed": True}  # dropped to fit 32 KB
+    assert boxes.field_entries(field, trimmed)[0]["from_text"] == "unknown"
+    # the flag is set by the rules when an action had to drop an event (here the 50-event cap)
+    full = {**pending(field["field_id"], "Yes"), "history": [dict(event) for _ in range(50)]}
+    assert m.edit(full, field, "Yes", ACTOR, NOW)["history_trimmed"] is True
+    assert "history_trimmed" not in m.edit(pending(field["field_id"], "Yes"), field, "Yes", ACTOR, NOW)
+    assert "history_trimmed" not in m.public(m.edit(full, field, "Yes", ACTOR, NOW))
+
+
+def test_the_lock_order_is_fixed_fields_then_rows_and_busy_errors_are_recognised() -> None:
+    fixed, rows = boxes.lock_order(["entity:abcd1234ef56", "reporting_period", "consolidation_approach", "entity:aaaa1111"])
+    assert fixed == ["consolidation_approach", "reporting_period"] and rows == ["entity:aaaa1111", "entity:abcd1234ef56"]
+
+    class Err(Exception):
+        sqlstate = "40P01"
+
+    class Wrapped(Exception):
+        orig = Err()
+
+    assert boxes.is_busy(Wrapped()) and not boxes.is_busy(ValueError("x"))
