@@ -40,6 +40,8 @@ PERIOD_FIELDS = ("service_period_start", "service_period_end")
 # The document types whose records carry a date (a service period, transaction date or service date): only they
 # can be ``date_missing`` (BE-15d). A document of any other type has no date to miss.
 DATED_TYPES = frozenset({STATIONARY, MOBILE, ELECTRICITY, REFRIGERANT, THERMAL})
+# The types whose records carry a service period (two dates) that must be accepted before the record counts (E6).
+PERIOD_TYPES = frozenset({STATIONARY, ELECTRICITY, THERMAL})
 # Identifier fields never feed a number (spec A13), so the schedule's Source identifiers counts what Claude read
 # in them before a reviewer has decided. Nothing else reads these values: best() and reviewed() stay blank.
 AI_IDENTIFIER_FIELDS = ("meter_number", "account_number", "service_address", "statement_date")
@@ -588,6 +590,25 @@ class ReviewedRecord:
         if len(names) == 1:
             return ["start", "end"] if absent else []
         return [side for side, n in zip(("start", "end"), names) if n in absent]
+
+    def unaccepted_period_fields(self) -> list[str]:
+        """The service period fields of this record that the rules read and that nobody has accepted or rejected (E6,
+        R30): the record waits for them before it counts. A period with nothing read, one Sustentra's AI only
+        suggested (it is no date until accepted: BE-15d), or one a reviewer rejected, is not waited for: that is
+        ``date_missing`` (the record counts undated, the red dot). Only the
+        types with a service period (stationary, electricity, steam and hot or chilled water); a mobile
+        transaction date or a refrigerant service date is not one."""
+
+        if self.canonical_type_id not in PERIOD_TYPES:
+            return []
+        waiting = []
+        for name in PERIOD_FIELDS:
+            item = self.fields.get(name)
+            if item is None or item.status in REVIEWED or item.status == "rejected":
+                continue
+            if to_date(item.extracted) is not None:  # an AI suggestion is hidden (``extracted`` None): date_missing
+                waiting.append(name)
+        return waiting
 
     @property
     def date_missing(self) -> bool:
