@@ -206,7 +206,7 @@ The backend part is in the changelog on `fc5f4915`. Whether the frontend already
 | 11.2 | Reject button on every value card; the 27 Nov call ruled none. Ask Thanishque first. | FRONTEND-ONLY | blocked: Thanishque | `ExtractionReview.tsx:1513-1515` |
 | 11.3 | Screens round numbers; show values as sent | FRONTEND-ONLY | open | `utils/verificationTable.ts:303-346`, `components/calc-trace/format.ts:5-33`, `TracePanel.tsx` (per audit 6 Dec, not re-checked) |
 | 11.4 | No client portal screen (`/portal`): invite, follow-up, assign and tag requests | FRONTEND-ONLY | open | per audit 6 Dec, not re-checked |
-| 11.5 | Inputs and identifiers not coloured differently | FRONTEND-ONLY | open | `utils/markState.ts` (per audit 6 Dec, not re-checked) |
+| 11.5 | Inputs and identifiers not coloured differently | FRONTEND-ONLY | needs a decision (haul 2, 7 Dec): a highlight's colour already says its review state (to review, accepted, corrected, requested, rejected). The report names no colours and no rule for combining the two; a new colour needs sign-off (rule 2). | `utils/markState.ts:9-13`; tokens `--hl-*` in `styles/sustentra-tokens.css:90-106` |
 | 11.6 | Red dot for a missing service period; replace "No service period: counted in full" | FRONTEND-ONLY | open | `QualityChecksPanel.tsx:84` |
 | 11.7 | Use `depends_on`, `display_unit`, `display_name` | BOTH (E9 for `depends_on`) | `display_unit`, `display_name` open; `depends_on` always present waits on E9 (not live) | per audit 6 Dec, not re-checked |
 | 11.8 | Resolve duplicates on screen (`POST /quality-findings/{id}/resolve`); flags on the records | FRONTEND-ONLY | open | per audit 6 Dec, not re-checked |
