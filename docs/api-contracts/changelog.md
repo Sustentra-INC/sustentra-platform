@@ -32,6 +32,17 @@ Two routes are new, no migration. **No number changes**: with no call to the new
 - **Settled AI conflicts stay settled.** When a field has two readings (an AI conflict), a highlight goes on the one whose latest decision is accepted or edited, else the one already decided, else the first, so it never reopens the conflict.
 - **Activity log**: `review_value_added` ("Value added by a reviewer"; "{actor} added {field} on {file} (page {n})") and `review_value_removed` ("Added value removed"). Ids only, never the value.
 - **Not in this change (phase 2):** a value for a record or field the read did not produce (`record_index: "new"`), duplicate checks on such a record.
+## B-9: Word and email files in their original layout (6 Dec 2026)
+
+One route is new: `GET /documents/{document_id}/rendered` (documented in supporting-documents.md). No migration, no number changes, no AI call. New dependencies `mammoth` and `nh3` (with mammoth's `cobble`), pinned with uv in `backend/requirements.txt` and `requirements-dev.txt`; no system dependency (no LibreOffice).
+
+- `.docx` is converted to HTML (mammoth); `.eml` shows its HTML body, else its text. Everything is sanitized with nh3 (allow-list of tags and attributes; no scripts, styles, forms, frames or remote images; links http, https or mailto; only the file's own images, as small `data:` images).
+- The response carries `line_map`: each numbered line of `GET …/content` (the line a value is read from) to the element (`data-b`) and the text range holding it, so the page can outline a value. Word headers and footers are not part of the layout (`reason: header_or_footer`).
+- Word packages go through the same zip budgets as reading, and every XML part is checked for a DOCTYPE before mammoth opens it. A layout over 100,000 blocks or 4,000,000 characters is refused (422), never cut.
+- Hardening: every XML part of a Word package (by name, or named by a relationship) is streamed through the readers' expat check before mammoth runs: any DOCTYPE in any encoding or position is refused, and the package's XML is capped for this route at 4 MB and 150,000 elements unpacked, counted as it inflates. Every entry that is not media is scanned (not only `.xml` and relationship-named ones); entry names with `.`/`..` segments, backslashes or a leading `/` are refused. Markup is counted the way a browser reads it and refused beyond 200 levels or 50,000 tags before sanitizing. **The frontend must show `html` in a sandboxed iframe (no scripts) or under a strict CSP, not plain `innerHTML`.**
+- Internal: `email_reader` keeps the sender's HTML body (`EmailPackage.body_html`) next to its text; `docx_parser.docx_parts` returns the header, body and footer lines (`docx_text` is unchanged).
+
+
 ## No AI spend, limits or provider details for customers (6 Dec)
 
 No route is new, no migration, no number changes. **Fields are removed from customer responses** (a removal, ruled by the product owner: "we dont need the customers to see how much the pricing is"). **Note for Debo: the "Sustentra's AI $0.00 · Scans $0.00 (0 pages) · Limit $25.00" line on the Methodology review disappears on its own** (`spendWords` returns null when `month_spend_usd` is absent); no frontend change is needed. Customers never get `provider`, `model` or a dollar amount; only `provider_admin` (Sustentra staff) keeps the spend fields, so a staff view may still show the line.
