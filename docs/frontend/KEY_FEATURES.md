@@ -45,6 +45,7 @@ Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the scr
 - Set aside group (withdrawn, duplicate, replaced) — `frontend/features/s1/tests/evidenceTree.test.tsx` › "shows the three blocks, the scopes, document counts and % accepted"
 - Set aside always shows, with "None yet" when empty — `frontend/features/s1/tests/evidenceTree.test.tsx` › "shows Set aside with None yet when nothing is set aside"
 - A document type the contract names shows by its name, never "Unmapped document type" — `frontend/features/s1/tests/copyCompliance.test.ts` › "names every document type the contract names, and prefers the server's name"
+- Add to requests offers "replace document" first for a document dated before the engagement's own reporting period — `frontend/features/s1/tests/preselectRequestType.test.ts` › "offers replace document only when the document is dated before the engagement's reporting period"
 - Open a document from the tree — `frontend/features/s1/tests/evidenceTree.test.tsx` › "opens a document in the extraction review"
 - Move a document, asked first when it changes a calculation — `frontend/features/s1/tests/evidenceTree.test.tsx` › "asks before a move that changes a calculation, then saves it once"
 - A moved document is read again with its line — `frontend/features/s1/tests/rereadOnMove.test.tsx` › "saves the move, then queues the read with the line's type, and shows Re-reading as <type>… until it ends"

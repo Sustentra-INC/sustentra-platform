@@ -178,7 +178,7 @@ Nothing here is approved to build. Thanishque decides, and this PR starts no fix
 | 9.M4 | Output counts computed in the browser | FRONTEND-ONLY | open | `BackendOutputScreen.tsx:99` |
 | 9.M5 | Statement totals computed in the browser | FRONTEND-ONLY | open | per audit 6 Dec, not re-checked |
 | 9.M6 | Evidence toasts before the save succeeds | FRONTEND-ONLY | needs a decision (haul 2, 7 Dec): the toasts are set in the handlers (`EvidenceWorkspace.tsx:318`, `:333`, `:354`, `:376`, `:406`) and the save follows later from `S1WorkpaperApp.tsx:1451-1471` through `useWorkpaperSync`. Waiting for the save means deciding what a failed save does to the row (roll back, or keep it and mark it) and whether "Saving…" shows meanwhile; the report settles neither. | checked on `6a9c61b5` |
-| 9.M7 | Hardcoded `"2025-01-01"` preselects "replace document" | FRONTEND-ONLY | open | `EvidenceWorkspace.tsx:1437` |
+| 9.M7 | Hardcoded `"2025-01-01"` preselects "replace document" | FRONTEND-ONLY | done (branch `feat/haul-2`): compared with the engagement's reporting period start | `EvidenceWorkspace.tsx:1431-1445` (`preselectType`), `:741`. Test: `tests/preselectRequestType.test.ts` |
 | 9.M8 | "Scope 1, 2, and 3" setting saves but does nothing | FRONTEND-ONLY | open | per audit 6 Dec, not re-checked |
 | 9.M9 | Per-row audit-intent lines live only in the browser | FRONTEND-ONLY | open | per audit 6 Dec, not re-checked |
 | 9.M10 | Setup shows "Saved" without a request | FRONTEND-ONLY | open | per audit 6 Dec, not re-checked |
