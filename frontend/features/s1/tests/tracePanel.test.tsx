@@ -23,6 +23,21 @@ const block = (t: LineTrace, id: string) => t.steps.flatMap((s) => s.blocks).fin
 afterEach(cleanup);
 
 describe("TracePanel", () => {
+  it("prints the server's display name and display unit in place of the label and unit", () => {
+    const t = base();
+    const co2 = block(t, "emissions.CO2");
+    co2.display_name = "Mass (mt) (share-adjusted)";
+    const result = co2.columns.find((c) => c.is_result)!;
+    result.display_unit = "mt";
+    render(<TracePanel trace={t} />);
+    const table = screen.getByRole("table", { name: "Step 3 · Emissions per gas · Mass (mt) (share-adjusted)" });
+    expect(table.querySelector(".s1-cp-out-head")?.textContent).toBe("Mass (mt)");
+    const recomputed = within(table).getAllByRole("row").find((r) => r.textContent?.startsWith("Recomputed"))!;
+    expect(recomputed.textContent).toContain("3,448.9 mt");
+    // a column with no display unit keeps its own
+    expect(recomputed.textContent).toContain("53.06 kg/MMBtu");
+  });
+
   it("puts a note button on each box that has a notes key, on the key as given", () => {
     const t = base();
     block(t, "emissions.CO2").notes_key = "abc123:emissions.CO2";

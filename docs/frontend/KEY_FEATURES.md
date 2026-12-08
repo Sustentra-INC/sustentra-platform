@@ -94,6 +94,7 @@ Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the scr
 
 - Review sign-off on the Verification page, every box (biogenic too) and every calculation line — `frontend/features/s1/tests/signOff.test.tsx` › "sits on the page, every box (biogenic too) and every calculation line, and signing doesn't fold the box"
 - Notes on each box of a calculation line's trace — `frontend/features/s1/tests/tracePanel.test.tsx` › "puts a note button on each box that has a notes key, on the key as given"
+- The trace prints the server's display name and display unit — `frontend/features/s1/tests/tracePanel.test.tsx` › "prints the server's display name and display unit in place of the label and unit"
 
 ## Findings and conclusions (Output)
 
