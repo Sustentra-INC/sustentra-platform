@@ -149,6 +149,12 @@ describe("workpaper browser history", () => {
     }
     expect(parseViewFromSearch("?view=nonsense")).toBeNull();
   });
+
+  it("opens Verification from ?view=verification, as from ?view=results", () => {
+    expect(parseViewFromSearch("?view=verification&e=E1")).toEqual({ name: "results" });
+    expect(parseViewFromSearch("?view=verification&line=L1")).toEqual({ name: "results", lineKey: "L1" });
+    expect(parseViewFromSearch("?view=results")).toEqual({ name: "results" });
+  });
 });
 
 describe("a reload that names a document the engagement doesn't have", () => {

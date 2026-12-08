@@ -738,7 +738,7 @@ export function EvidenceWorkspace({
 
       {modalDoc ? (
         <AddToRequestsModal
-          target={workspaceTarget(modalDoc)}
+          target={workspaceTarget(modalDoc, engagement.reportingPeriod.start)}
           engagement={engagement}
           onCancel={() => setModalDoc(null)}
           onAdd={submitAsk}
@@ -1219,7 +1219,7 @@ function RowMenu({
 
 /* ======================= Add to requests target ======================= */
 
-function workspaceTarget(item: EvidenceItem): AddToRequestsTarget {
+function workspaceTarget(item: EvidenceItem, periodStart: string): AddToRequestsTarget {
   const facility = facilityLabel(item);
   const period = periodLabel(item);
   const arrival = item.answeredRequestNumber != null ? `Answered request ${item.answeredRequestNumber}` : "Uploaded";
@@ -1231,7 +1231,7 @@ function workspaceTarget(item: EvidenceItem): AddToRequestsTarget {
     period,
     arrival,
     headerLine: `${item.filename} · ${facility} · ${arrival} · ${formatDate(item.uploadedAt)}`,
-    defaultType: preselectType(item),
+    defaultType: preselectType(item, periodStart),
     prefill: `${item.filename} · ${facility} · ${period}: `,
   };
 }
@@ -1428,13 +1428,14 @@ function latestAsk(asks: Ask[], documentId: string): Ask | null {
   return forDoc.length ? forDoc[forDoc.length - 1] : null;
 }
 
-function preselectType(item: EvidenceItem): RequestType {
+/** The request type offered first. A document dated before the engagement's reporting period starts is one to replace. */
+export function preselectType(item: EvidenceItem, periodStart: string): RequestType {
   if (
     item.processingState === "blocked" ||
     (item.processingState === "extracted" &&
       item.fieldsExpectedDisplay != null &&
       item.fieldsExtracted < item.fieldsExpectedDisplay) ||
-    item.periodStart != null && item.periodStart < "2025-01-01"
+    (item.periodStart != null && Boolean(periodStart) && item.periodStart < periodStart)
   ) {
     return "replace_document";
   }

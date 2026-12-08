@@ -48,7 +48,7 @@ def test_choose_a_source_for_a_line_then_switch_back_restores_every_total(act_as
         key = line["key"]
         trace = client.get(f"{LINES}/lines/{key}/trace").json()["trace"]
         pick = next(c for c in trace["choices"] if c["id"] == "ef_source")
-        assert pick["chosen"] == HUB25 and pick["chosen_by"] == "default" and "depends_on" not in pick  # unconfirmed
+        assert pick["chosen"] == HUB25 and pick["chosen_by"] == "default" and pick["depends_on"] == ["ef_source"]  # E9: also while unconfirmed
         assert [o["id"] for o in pick["options"]] == [HUB25, HUB24, CFR] and all(o["available"] for o in pick["options"])
         before_ch4 = line["results"]["mass_t"]["CH4"]
         assert before_ch4 == pytest.approx(0.032, rel=1e-12)

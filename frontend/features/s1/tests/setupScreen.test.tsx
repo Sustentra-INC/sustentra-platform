@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 
 import { SetupScreen, clientContacts, materialityFromInput, unusedLogin } from "../components/SetupScreen";
 import { engagementConfig } from "../fixtures/engagementConfig";
@@ -77,6 +77,21 @@ describe("Engagement setup: one page", () => {
       "Assurance level",
       "Materiality threshold",
     ]);
+  });
+
+  it("offers only Scope 1 & 2 as the data scope, and keeps showing a scope an engagement was saved with", () => {
+    const scope = () => within(screen.getByRole("radiogroup", { name: "Data scope" })).getAllByRole("radio");
+    setup();
+    expect(scope().map((r) => r.textContent)).toEqual(["Scope 1 & 2"]);
+    expect(scope()[0]).toHaveAttribute("aria-checked", "true");
+    cleanup();
+
+    const { last } = setup({ ...engagementConfig, dataScope: "Scope 1, 2, and 3" });
+    expect(scope().map((r) => r.textContent)).toEqual(["Scope 1 & 2", "Scope 1, 2, and 3"]);
+    expect(scope()[1]).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(scope()[0]);
+    expect(last().dataScope).toBe("Scope 1 & 2");
+    expect(scope().map((r) => r.textContent)).toEqual(["Scope 1 & 2"]);
   });
 
   it("shows the regulation's short name in the field and keeps the descriptions in the menu", () => {

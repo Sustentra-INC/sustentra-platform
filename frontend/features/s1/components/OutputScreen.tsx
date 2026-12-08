@@ -27,6 +27,8 @@ export interface LiveOutput {
   onError?: (error: unknown) => boolean;
   /** The GWP set as Results names it, e.g. "AR5 · 100-year (Methodology review)". */
   gwpBasis: string;
+  /** The emission factor sources the figures were calculated on, as the server names them; empty when it names none. */
+  efSources: string[];
   /** Set when Methodology review chose a GWP set that cannot be calculated: the notice replaces the download. */
   blocked?: string | null;
   /** The findings the verifier registered. */
@@ -136,7 +138,7 @@ export function OutputScreen({
           <MetaItem label="Assurance level" value={engagement?.assuranceLevel || NOT_SET} />
           <MetaItem label="Boundary approach" value={engagement?.boundaryApproach || NOT_SET} />
           <MetaItem label="Methodology" value={engagement?.methodology || "GHG Protocol Corporate Standard"} />
-          <MetaItem label="Emission factors" value="EPA GHG Emission Factors Hub 2025" />
+          <MetaItem label="Emission factors" value={live.efSources.join(", ") || NOT_SET} />
           <MetaItem label="GWP basis" value={live.gwpBasis} />
           {team ? <MetaItem label="Engagement team" value={team} /> : null}
         </dl>
@@ -238,8 +240,8 @@ export function OutputScreen({
             </table>
           </div>
           <p className="s1-muted s1-out-foot">
-            Figures in tCO2e, as on Verification: recalculated from reviewed evidence on the EPA GHG Emission Factors
-            Hub 2025. Reported figures are the client&rsquo;s totals entered under Recalculation inputs. Biogenic CO₂ is reported
+            Figures in tCO2e, as on Verification: recalculated from reviewed evidence
+            {live.efSources.length ? ` on the ${live.efSources.join(", ")}` : ""}. Reported figures are the client&rsquo;s totals entered under Recalculation inputs. Biogenic CO₂ is reported
             outside the scopes.
           </p>
         </section>

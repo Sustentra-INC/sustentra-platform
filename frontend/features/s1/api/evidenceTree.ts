@@ -1,6 +1,7 @@
 import type { AiExplanation } from "./aiExplanation";
 import { api } from "../../../lib/api";
 import type { DocumentDecision, EngagementConfig } from "../types";
+import type { RecordQualityFlag } from "./recalculation";
 
 /**
  * The Evidence tree and the supporting schedule (backend routes of the calculation-lines work).
@@ -291,6 +292,8 @@ export interface ScheduleRow {
   file_name: string;
   page: number | null;
   candidate_id: string | null;
+  /** Duplicate and overlap flags on this record; present only on a flagged record (verification.md). */
+  quality?: RecordQualityFlag[];
 }
 
 export interface IdentifierDocument {
