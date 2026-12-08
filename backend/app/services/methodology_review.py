@@ -761,6 +761,7 @@ def accept(record: Mapping[str, Any], field: Mapping[str, Any], actor: Actor, no
            max_year: int | None = None) -> dict[str, Any]:
     """Take the suggestion's value, or the value already set on the field."""
 
+    original = record
     if field["field_id"] == SCOPES_ID and isinstance(record.get("suggestion"), Mapping):
         # An older read may have suggested Scope 3 or Not stated, which are not options now: Accept takes the rest of the
         # suggestion (a person's own save still refuses them), and with nothing left there is nothing to accept.
@@ -769,7 +770,10 @@ def accept(record: Mapping[str, Any], field: Mapping[str, Any], actor: Actor, no
         if isinstance(value, list):
             kept = [e for e in value if not (isinstance(e, dict) and e.get("option") in LEGACY_SCOPE_OPTIONS)]
             record = {**record, "suggestion": {**suggestion, "value": kept} if kept else None}
-    return review_field.accept(record, field["label"], _validator(field, max_year), actor, now)
+    accepted = review_field.accept(record, field["label"], _validator(field, max_year), actor, now)
+    if record is not original:  # only the decision was trimmed: the suggestion stays as the AI wrote it, with its evidence
+        accepted["suggestion"] = copy.deepcopy(original["suggestion"])
+    return accepted
 
 
 def edit(record: Mapping[str, Any], field: Mapping[str, Any], value: Any, actor: Actor,

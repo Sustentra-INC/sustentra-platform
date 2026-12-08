@@ -156,9 +156,19 @@ def test_accept_all_in_the_boundary_box_does_not_stop_on_an_older_scopes_suggest
     suggest(eid, "scopes:covered", {"value": [pick("Scope 1"), pick("Scope 2"), pick("Scope 3")], "quote": "q",
                                     "document_id": "d", "file_name": "r.pdf"})  # what the older prompt stored
     suggest(eid, "boundary:acquisitions", {"value": "Bought Kent in March", "quote": "q"})
+    evidence = [{"label": "Scope 1", "quote": "q1"}, {"label": "Scope 2", "quote": "q2"}, {"label": "Scope 3", "quote": "q3"}]
+    stored_before = stored(eid, "scopes:covered")
+    stored_before["suggestion"]["evidence"] = evidence
+    seed(eid, "scopes:covered", stored_before)
+    before = stored(eid, "scopes:covered")["suggestion"]
     accepted = act(eid, "scopes:covered", "accept")
     assert accepted.status_code == 200, accepted.text
     assert [v["option"] for v in accepted.json()["decision"]["value"]] == ["Scope 1", "Scope 2 location-based", "Scope 2 market-based"]
+    after = stored(eid, "scopes:covered")
+    assert after["suggestion"] == before  # the AI's suggestion is kept as written, Scope 3 and its evidence included
+    assert [v["option"] for v in after["suggestion"]["value"]] == ["Scope 1", "Scope 2", "Scope 3"]
+    assert [e["label"] for e in after["suggestion"]["evidence"]] == ["Scope 1", "Scope 2", "Scope 3"]
+    assert [v["option"] for v in after["decision"]["value"]] == ["Scope 1", "Scope 2 location-based", "Scope 2 market-based"]
     assert act(eid, "boundary:acquisitions", "accept").status_code == 200  # the one after it is not left pending
     only = create(name="Only")["id"]
     suggest(only, "scopes:covered", {"value": [pick("Scope 3")], "quote": "q"})

@@ -279,6 +279,7 @@ def test_accepting_an_older_scopes_suggestion_drops_scope_3_and_not_stated_and_t
     assert [e["option"] for e in accepted["decision"]["value"]] == ["Scope 1", "Scope 2 location-based", "Scope 2 market-based"]
     assert m.status_of(accepted) == "accepted"
     assert older["suggestion"]["value"][2] == pick("Scope 3")  # the stored suggestion is untouched
+    assert accepted["suggestion"] == older["suggestion"]  # ... and so is the one on the returned record
     for only in ([pick("Scope 3")], [pick("Not stated")], [pick("Scope 3"), pick("Not stated")]):
         with pytest.raises(m.MethodologyConflict, match="nothing to accept"):  # 409, never 422
             m.accept({**older, "suggestion": {"value": only, "quote": "q"}}, f, ACTOR, NOW)
