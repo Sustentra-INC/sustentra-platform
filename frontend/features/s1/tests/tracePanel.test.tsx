@@ -10,6 +10,7 @@ vi.mock("../../../lib/api", () => ({
 import fixture from "../api/__fixtures__/calcTraceStationary.json";
 import type { LineTrace, TraceOperation } from "../api/calcTrace";
 import type { CalculationLine } from "../api/recalculation";
+import { NotesContext, type NotesApi } from "../components/Notes";
 import { TracePanel } from "../components/calc-trace/TracePanel";
 import { TraceSection } from "../components/calc-trace/TraceSection";
 import { differenceText, formatNumber } from "../components/calc-trace/format";
@@ -22,6 +23,36 @@ const block = (t: LineTrace, id: string) => t.steps.flatMap((s) => s.blocks).fin
 afterEach(cleanup);
 
 describe("TracePanel", () => {
+  it("prints the server's display name and display unit in place of the label and unit", () => {
+    const t = base();
+    const co2 = block(t, "emissions.CO2");
+    co2.display_name = "Mass (mt) (share-adjusted)";
+    const result = co2.columns.find((c) => c.is_result)!;
+    result.display_unit = "mt";
+    render(<TracePanel trace={t} />);
+    const table = screen.getByRole("table", { name: "Step 3 · Emissions per gas · Mass (mt) (share-adjusted)" });
+    expect(table.querySelector(".s1-cp-out-head")?.textContent).toBe("Mass (mt)");
+    const recomputed = within(table).getAllByRole("row").find((r) => r.textContent?.startsWith("Recomputed"))!;
+    expect(recomputed.textContent).toContain("3,448.9 mt");
+    // a column with no display unit keeps its own
+    expect(recomputed.textContent).toContain("53.06 kg/MMBtu");
+  });
+
+  it("puts a note button on each box that has a notes key, on the key as given", () => {
+    const t = base();
+    block(t, "emissions.CO2").notes_key = "abc123:emissions.CO2";
+    block(t, "emissions.CH4").notes_key = null;
+    const counts = new Map([["calc_box|abc123:emissions.CO2", 2]]);
+    render(
+      <NotesContext.Provider value={{ api: {} as NotesApi, counts, me: { userId: "u", isAdmin: false }, onChanged: () => {} }}>
+        <TracePanel trace={t} />
+      </NotesContext.Provider>
+    );
+    expect(screen.getAllByRole("button", { name: /note.* on Step 3 · Emissions per gas/ }).map((b) => b.getAttribute("aria-label"))).toEqual([
+      "2 notes on Step 3 · Emissions per gas · CO₂",
+    ]);
+  });
+
   it("draws the CO2 row of the stationary fixture and its result", () => {
     render(<TracePanel trace={base()} />);
     const table = screen.getByRole("table", { name: "Step 3 · Emissions per gas · CO₂" });

@@ -47,7 +47,9 @@ const REGULATION_OPTIONS = [
 ];
 
 const METHODOLOGY_OPTIONS = ["GHG Protocol Corporate Standard"];
-const DATA_SCOPE_OPTIONS = ["Scope 1 & 2", "Scope 1, 2, and 3"];
+// Scope 3 is not calculated, so it is not offered (realness audit, M8). An engagement saved with another scope keeps
+// showing its saved choice until it is changed.
+const DATA_SCOPE_OPTIONS = ["Scope 1 & 2"];
 const ASSURANCE_STANDARD_OPTIONS = ["ISO 14064-3"];
 const ASSURANCE_LEVEL_SEG = [
   { value: "Limited assurance", label: "Limited" },
@@ -295,7 +297,7 @@ export function SetupScreen({
               <SegmentedField
                 id="setup-datascope-label"
                 label="Data scope"
-                options={DATA_SCOPE_OPTIONS.map((v) => ({ value: v, label: v }))}
+                options={[...DATA_SCOPE_OPTIONS, ...(engagement.dataScope && !DATA_SCOPE_OPTIONS.includes(engagement.dataScope) ? [engagement.dataScope] : [])].map((v) => ({ value: v, label: v }))}
                 value={engagement.dataScope ?? DATA_SCOPE_OPTIONS[0]}
                 onChange={(v) => set({ dataScope: v })}
               />
@@ -653,7 +655,7 @@ export function unusedLogin(team: TeamMember[]): string {
   return `login${n}`;
 }
 
-/** The engagement team in the W-03 row look (name, initial, title). Each row has an id of its own (never saved) and is
+/** The engagement team in the W-03 row look (name, initial, title, login). Each row has an id of its own (never saved) and is
  *  keyed by it, so editing a row keeps the cursor in the field. In backend mode members are picked from the company's
  *  people (or invited) instead of typed, and an invited member's row says so. */
 function TeamRows({
@@ -689,6 +691,7 @@ function TeamRows({
           <span>Name</span>
           <span>Initial</span>
           <span>Title</span>
+          <span>Login</span>
           <span />
         </div>
       )}
@@ -718,6 +721,16 @@ function TeamRows({
             title={m.title || undefined}
             value={m.title ?? ""}
             onChange={(e) => patchMember(i, { title: e.target.value })}
+          />
+          {/* A member picked from the company's people signs in with that account: their login is not typed over. */}
+          <input
+            className="s1-input s1-num"
+            aria-label="Login"
+            placeholder="login"
+            title={m.login || undefined}
+            value={m.login}
+            readOnly={Boolean(m.userId)}
+            onChange={(e) => patchMember(i, { login: e.target.value })}
           />
           {i === lastMember
             ? (

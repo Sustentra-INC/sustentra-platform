@@ -65,7 +65,7 @@ from pydantic import BaseModel, ConfigDict, create_model
 
 from backend.app.adapters.llm.base import MAX_RETRIES, REQUEST_TIMEOUT_S, LlmClient
 from backend.app.core.config import Settings, get_settings
-from backend.app.services import ai_read_cache, ai_read_progress, ai_record_fill, ai_usage
+from backend.app.services import ai_read_cache, ai_read_progress, ai_record_fill
 from backend.app.services import document_parts as dp
 from backend.app.services import printed_numbers as pn
 from backend.app.services.ai_locator import (
@@ -876,7 +876,7 @@ def _summary(counts: Counter[str], dropped: Counter[str], cost_microusd: int, pa
     reasons = ", ".join(f"{code} {n}" for code, n in sorted(dropped.items()))
     return (f"ai_extraction: ai_suggested {counts['suggested']}, ai_disagrees {counts['disagrees']}, "
             f"ai_conflict {counts['conflicts']}, dropped {sum(dropped.values())}" + (f" ({reasons})" if reasons else "")
-            + f", cost ${cost_microusd / ai_usage.MICRO:.4f}, parts {parts} of {planned}.")
+            + f", parts {parts} of {planned}.")
 
 
 def _uuid_or_none(value: str) -> uuid.UUID | None:

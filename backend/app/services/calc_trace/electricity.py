@@ -20,6 +20,7 @@ from typing import Any
 
 from backend.app.reference import egrid_zip
 from backend.app.reference.emission_factor_loader import EmissionFactorNotFoundError, EmissionFactorReference
+from backend.app.services import ef_source as sources
 from backend.app.services.calc_trace._common import trace_for
 from backend.app.services.calc_trace._line import reference_source
 from backend.app.services.calc_trace.model import (
@@ -200,6 +201,11 @@ def build(line: dict[str, Any], context: dict[str, Any] | None = None) -> LineTr
         legacy = {"grid_region": region} if region else {}
         return _plain(line, legacy)
     trace_context: dict[str, Any] = {"inputs": {REGION_INPUT: _region_input(ctx, ref)}}
+    used = getattr(ref, "source_id", None)  # R-4: the source Scope 2 was calculated on, when not the default
+    if used:
+        trace_context["method_citation"] = SourceRef(
+            kind="reference", dataset=sources.label_of(used), edition=sources.SHORT_EDITION.get(used),
+            citation=sources.label_of(used))
     trace = trace_for("electricity", line, "location_based", trace_context)
     if trace is None:
         return None

@@ -515,3 +515,26 @@ def test_the_list_limit_drops_the_oldest_never_the_newest() -> None:
     assert [c["id"] for c in cut["items"]] == made[2:]  # the latest three, still oldest first
     exact = call("GET", f"{url(engagement)}?limit=5", "a_member").json()
     assert exact["truncated"] is False
+
+
+def test_the_workpaper_export_lists_live_notes_in_a_notes_sheet() -> None:
+    """B-10 through the real app: a note and its reply on one place, a note on another, a deleted note left out."""
+
+    import io
+
+    from openpyxl import load_workbook
+
+    engagement = create()["id"]
+    first = comment(engagement, body="[Moved from the examination note]\n\nFirst", target_type="calc_line",
+                    target_key="s1:stationary:natural-gas:fac-1")
+    comment(engagement, body="Reply to it", target_type="calc_line", target_key="s1:stationary:natural-gas:fac-1")
+    gone = comment(engagement, body="Gone soon", target_type="methodology_field", target_key="boundary:approach")
+    comment(engagement, body="Stays", target_type="page", target_key="results")
+    assert call("DELETE", url(engagement, gone["id"]), "a_member").status_code == 200
+    response = call("GET", f"{BASE}/{engagement}/export", "a_member")
+    assert response.status_code == 200, response.text
+    sheet = load_workbook(io.BytesIO(response.content))["Notes"]
+    rows = [[c.value for c in r] for r in sheet.iter_rows(min_row=3)]
+    assert [(r[1], r[2], r[6]) for r in rows] == [
+        (1, "Note", first["body"]), (1, "Reply 1", "Reply to it"), (2, "Note", "Stays")]
+    assert all(r[3] for r in rows)  # the author's name
