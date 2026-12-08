@@ -189,6 +189,16 @@ One route is new, one placeholder is removed, no migration. **No number changes*
 - **Only refs and numbers are verified**, not wording: show answers as plain text. `no_data` answers are limited to saying the data does not answer. Web addresses are removed from draft bodies. Figures are matched even with a unit attached (`98765tCO2e`).
 - **Removed:** `POST /api/v1/assistant/chat` (a placeholder returning a fixed sentence). Nothing called it.
 - **For Debo:** build the panel on `…/assistant/ask`; turn each `[ref]` into a chip from `citations`; show a draft as a prefilled new-request form. The demo route `app/api/assistant/route.ts` stays fixture-only.
+## R-5: "Send requests" keeps the edited message and emails it (7 Dec 2026)
+
+`POST …/requests/send` is additive; no migration, no number changes. Details in [requests.md](requests.md#post-apiv1engagementsengagement_idrequestssend--live-on-staging).
+
+- **Body (optional):** `subject`, `body`, `recipients[{contactId | email}]` (Setup client contacts only; `422 unknown_recipient`, `too_many_recipients`). Stored on every request as `sentMessage` and the recipients are tagged on it.
+- **Email:** one per recipient through the existing pipeline (SES on staging, Mailpit locally), new template `request_message`: the subject and body as edited, a fixed footer, and a portal link only for a recipient with portal access (others: "<Firm> will share a secure link to reply."; invite them). One email per address per send: a recipient with portal access gets it instead of the standard notice, even if the account address differs from Setup's. A contact without an address is not emailed and is named in `warning`.
+- **Limits:** typed-text emails are capped at 50 per person and 200 per organisation per hour (`429 too_many_emails`, `Retry-After`, refused before anything is saved); `subject`/`body` without `recipients` is `422 recipients_required`. Every email says "Sent by <Firm> through Sustentra."; never two emails to one address in a send.
+- **Response (new):** `emails_queued` and `email_results[]` (`{ask_id, queued, reason, recipients[{contact_id, name, kind, status, portal_access}]}`). `unreached_ask_ids` / `warning` as before. The UI must not say "sent" or "emailed" unless `queued` is true.
+- **New audit events:** `request_message_sent`, `request_message_failed` (ids only). `request_sent` metadata gains `message_kept`, `recipient_contact_ids`, `message_emails_queued`, `emails_queued` when a message was sent.
+- **Frontend (Debo):** `sendRequests` should post `subject`, `body` and `recipients` (`[{contactId}]` from the chosen client contact); the "To" box can then be a contact picker. Replace "Sustentra does not email the client yet".
 
 ## C-1: documents Sustentra's AI read only in part block bulk accept, export and sign-off until a person resolves them (6 Dec 2026)
 
