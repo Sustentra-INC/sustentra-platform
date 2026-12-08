@@ -97,6 +97,7 @@ Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the scr
 - Notes on a request, also before it is sent — `frontend/features/s1/tests/requestNotes.test.tsx` › "takes a note on a request not yet sent, too"
 - Reply files: Preview, Download, Save to, Replace — `frontend/features/s1/tests/replyFileActions.test.tsx` › "offers Preview, Download, Save to and Replace on a reply file, and not on the raised-on chip"
 - Requests the page holds are listed when the tree can't be read — `frontend/features/s1/tests/requestsPage.test.tsx` › "says so and lists the requests the page holds, with their status and no folders"
+- "N values waiting for review" on Requests, with Review now — `frontend/features/s1/tests/requestsPage.test.tsx` › "shows the count of values waiting for review, and Review now opens the review"
 - Requests filed on their node, with status and counts — `frontend/features/s1/tests/requestsPage.test.tsx` › "files each request on one node, with its status, counts and the strip's tabCounts"
 
 ## Dashboard
@@ -135,4 +136,3 @@ These are listed so they are not forgotten. Each gets a test when it is brought 
 - Raise follow-up next to Reopen, if Claire wants both (section 2, row 6) — no test yet
 - Type the reporting period (section 2, row 7) — no test yet
 - Engagement team Login column (section 2, row 8) — no test yet
-- "N values waiting for review" banner on Requests (section 2, row 9) — no test yet

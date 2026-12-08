@@ -116,7 +116,7 @@ Nothing here is approved to build. Thanishque decides, and this PR starts no fix
 | 2.6 | "Raise follow-up" next to Reopen, if Claire wants both. The server's refusal sentences (B-3) are live and shown as sent. | BOTH (B-3) | blocked: Claire; B-3 backend live | per audit 6 Dec, not re-checked |
 | 2.7 | Type the reporting period, or turn the presets on | FRONTEND-ONLY | open | `DateRangePicker.tsx:119` (`showPresets = false`) |
 | 2.8 | Engagement team Login column (the API takes `email`) | FRONTEND-ONLY | open | per audit 6 Dec, not re-checked |
-| 2.9 | "N values waiting for review" banner on Requests | FRONTEND-ONLY | open | per audit 6 Dec, not re-checked |
+| 2.9 | "N values waiting for review" banner on Requests | FRONTEND-ONLY | done (branch `feat/haul-1`): under the page header, with the old words ("N values waiting for review", "Review now"). "Review now" is now the shared button (the old whole-card button fails `tests/uiConsistency.test.ts`). It opens the first waiting value, as the Dashboard does. | `components/EvidenceRequests.tsx:1186`; CSS `.s1-cr-review` in `styles/s1-workpaper.css`; token `--cr-review-icon-box`. Test: `tests/requestsPage.test.tsx` |
 | 2.10 | Coverage checks hidden (`SHOW_COVERAGE = false`) | FRONTEND-ONLY | deliberate; Thanishque to confirm with Claire | `constants/features.ts:8` |
 
 **Section 3: controls that look live but do nothing**

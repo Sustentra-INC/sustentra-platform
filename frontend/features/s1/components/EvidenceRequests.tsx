@@ -1,6 +1,6 @@
 "use client";
 
-import { IconActivity, IconChevronDown, IconChevronRight, IconClose, IconCloudUpload, IconDownload, IconEvidence, IconGrip, IconLock, IconPlus, IconSearch, IconSend, IconSparkle, IconSwitch, IconTrash } from "./icons";
+import { IconActivity, IconArrowRight, IconChecklist, IconChevronDown, IconChevronRight, IconClose, IconCloudUpload, IconDownload, IconEvidence, IconGrip, IconLock, IconPlus, IconSearch, IconSend, IconSparkle, IconSwitch, IconTrash } from "./icons";
 import {
   deleteReply,
   getPlacementSuggestions,
@@ -354,6 +354,8 @@ function RequestsView({
   engagement,
   asks,
   coverage,
+  valuesToReview = 0,
+  onReview,
   onReviewRule,
   requestTree,
   treeFailed = false,
@@ -385,7 +387,7 @@ function RequestsView({
   asks: Ask[];
   /** What can and cannot be checked (shown only while SHOW_COVERAGE is on). */
   coverage: CoverageState;
-  /** Values read but not yet accepted or corrected. Not shown since W-04 (the Requests page has no review banner). */
+  /** Values read but not yet accepted or corrected: the review banner's count, shown while there is one. */
   valuesToReview?: number;
   onReview?: () => void;
   /** Opens the first value waiting on one check (a card that awaits review offers Review, not Request). */
@@ -1179,6 +1181,20 @@ function RequestsView({
           </button>
         </div>
       </header>
+
+      {valuesToReview > 0 ? (
+        <div className="s1-cr-review">
+          <span className="s1-cr-review__icon" aria-hidden>
+            <IconChecklist size={19} />
+          </span>
+          <span className="s1-cr-review__text">
+            {valuesToReview} {valuesToReview === 1 ? "value" : "values"} waiting for review
+          </span>
+          <button className="s1-button" type="button" onClick={onReview}>
+            Review now <IconArrowRight size={14} aria-hidden />
+          </button>
+        </div>
+      ) : null}
 
       {problem ? (
         <div className="s1-system-banner" role="alert">

@@ -3141,6 +3141,14 @@ html, body { margin: 0; padding: 0; }
    this only lays them out. */
 .s1-cr-head .s1-reqtree-titles { flex-direction: column; align-items: flex-start; gap: var(--sp-1-5); }
 .s1-reqtree-titles p { margin: 0; font-size: var(--text-md); }
+/* Review card: the count of values waiting for review, with the shared button that opens the first one. */
+.s1-cr-review {
+  display: flex; align-items: center; align-self: flex-start; gap: var(--sp-3);
+  padding: var(--sp-2-5) var(--sp-3) var(--sp-2-5) var(--sp-2-5);
+  border-radius: var(--r-card); background: var(--sf-card); box-shadow: var(--shadow-card);
+}
+.s1-cr-review__icon { flex: none; display: inline-flex; align-items: center; justify-content: center; width: var(--cr-review-icon-box); color: var(--state-open-fg); }
+.s1-cr-review__text { font-size: var(--text-md); font-weight: var(--weight-bold); color: var(--ink); }
 .s1-reqtree-head-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
 .s1-reqtree-head-actions .s1-button { height: var(--input-h); padding: 0 var(--sp-4); }
 .s1-reqtree-top { display: flex; flex-direction: column; gap: var(--sp-3-5); padding: var(--sp-3-5) var(--sp-4-5); }
