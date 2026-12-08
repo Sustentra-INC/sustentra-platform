@@ -35,7 +35,7 @@ export interface BackendRequestsStore {
   saveAsk(draft: AskDraft, attached?: AttachedFiles): Promise<Ask>;
   editAsk(askId: string, whatIsNeeded: string): Promise<void>;
   sendAsks(askIds: string[], lineNumbers?: Record<string, number>): Promise<ClientRequest>;
-  resolveAsk(askId: string): Promise<void>;
+  resolveAsk(askId: string, resolution?: { link?: string | null; note?: string | null }): Promise<void>;
   reopenAsk(askId: string): Promise<void>;
   withdrawAsk(askId: string, reason: string): Promise<void>;
   /** Replace every ask with ones loaded from the backend (an engagement was opened). */
@@ -190,8 +190,8 @@ export function useBackendRequestsStore({
   );
 
   const resolveAsk = useCallback(
-    async (askId: string): Promise<void> => {
-      await perform("resolve", (id, signal) => resolveRequest(id, askId, signal), (ask) => [ask]);
+    async (askId: string, resolution?: { link?: string | null; note?: string | null }): Promise<void> => {
+      await perform("resolve", (id, signal) => resolveRequest(id, askId, resolution, signal), (ask) => [ask]);
     },
     [perform]
   );

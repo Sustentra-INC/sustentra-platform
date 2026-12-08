@@ -68,10 +68,14 @@ def decode_cursor(cursor: str, scope: str) -> tuple[datetime, uuid.UUID]:
     return parsed
 
 
+# Events written before the price left the audit trail may carry these; no customer sees what the AI cost or ran on.
+_NEVER_SHOWN = ("cost_usd", "cost_microusd", "model")
+
+
 def _metadata(value: Any) -> dict[str, Any]:
     if isinstance(value, str):
         value = json.loads(value)
-    return value if isinstance(value, dict) else {}
+    return {k: v for k, v in value.items() if k not in _NEVER_SHOWN} if isinstance(value, dict) else {}
 
 
 def _display(name: str | None, email: str | None, role: str | None, user_id: Any) -> str | None:

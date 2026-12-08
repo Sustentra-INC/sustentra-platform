@@ -509,13 +509,13 @@ def test_a_value_that_is_only_part_of_a_longer_number_is_dropped() -> None:
     assert outcome.dropped == {"value_not_in_quote": 1}
 
 
-def test_the_warning_carries_counts_and_cost_never_text() -> None:
+def test_the_warning_carries_counts_never_cost_or_text() -> None:
     claude = FakeClaude([read("account_number", "5521-8890", "Account Number 5521-8890", "L2")])
     outcome, _ = assist(claude, [candidate("account_number")])
     (summary,) = outcome.warnings
-    assert summary == ("ai_extraction: ai_suggested 1, ai_disagrees 0, ai_conflict 0, dropped 0, cost $0.0040, "
+    assert summary == ("ai_extraction: ai_suggested 1, ai_disagrees 0, ai_conflict 0, dropped 0, "
                        "parts 1 of 1.")
-    assert "5521" not in summary and "Meridian" not in summary
+    assert "$" not in summary and "5521" not in summary and "Meridian" not in summary
 
 
 # --- untrusted text -----------------------------------------------------------------------------

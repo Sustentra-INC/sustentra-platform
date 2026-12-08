@@ -101,7 +101,7 @@ describe("coverage checks are hidden (SHOW_COVERAGE is false)", () => {
       <OutputScreen
         engagement={engagementConfig}
         figures={FIGURES}
-        live={{ statement, exportHref: "#", gwpBasis: "AR5 · 100-year", findings: [], basisLines: [] }}
+        live={{ statement, exportHref: "#", gwpBasis: "AR5 · 100-year", efSources: [], findings: [], basisLines: [] }}
       />
     );
     expect(screen.getByText(/source documents/)).toBeInTheDocument();
