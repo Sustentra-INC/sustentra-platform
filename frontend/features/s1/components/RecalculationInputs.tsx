@@ -23,7 +23,10 @@ export function RecalculationInputs({
   saving,
   error,
   onSave,
+  onOpenDocument,
 }: {
+  /** Opens a document still awaiting review (Extraction review). */
+  onOpenDocument?: (documentId: string) => void;
   result: Recalculation;
   reference: RecalculationReference;
   settings: RecalculationSettings;
@@ -151,7 +154,7 @@ export function RecalculationInputs({
           <span className="s1-state s1-state--unverifiable">{result.awaiting_review.length} awaiting review</span>
         ) : null}
         <span className="s1-muted s1-rc__meta">
-          {reference.dataset} · GWP set: {gwpLabel(result)} · ±{result.tolerance_pct}% tolerance
+          {reference.dataset} · <span data-testid="results-gwp-set">GWP set: {gwpLabel(result)}</span> · ±{result.tolerance_pct}% tolerance
         </span>
       </button>
 
@@ -167,10 +170,16 @@ export function RecalculationInputs({
                   {leftOutMessage(e)}
                 </li>
               ))}
-              {result.awaiting_review.map((a) => (
-                <li key={`${a.document_id}|${a.record}`}>
-                  {a.record}: {a.fields.map((f) => f.replace(/_/g, " ")).join(", ")} not reviewed yet. Review it in
-                  Extraction Review to include it.
+              {awaitingByDocument(result.awaiting_review).map((d) => (
+                <li key={d.documentId}>
+                  {onOpenDocument ? (
+                    <button className="s1-linklike" type="button" onClick={() => onOpenDocument(d.documentId)}>
+                      {d.records.join(", ")}
+                    </button>
+                  ) : (
+                    d.records.join(", ")
+                  )}
+                  : {d.fields.map((f) => f.replace(/_/g, " ")).join(", ")} not reviewed yet. Open it from Supporting documents to review it.
                 </li>
               ))}
             </ul>
@@ -429,4 +438,16 @@ export function ReportedSourceNote({ source }: { source?: ReportedSource }) {
         : " · used as reported"}
     </span>
   );
+}
+
+/** The values still to review, one entry per document: its records' names and every field waiting on any of them. */
+export function awaitingByDocument(awaiting: Recalculation["awaiting_review"]): { documentId: string; records: string[]; fields: string[] }[] {
+  const byDocument = new Map<string, { documentId: string; records: string[]; fields: string[] }>();
+  for (const a of awaiting) {
+    const entry = byDocument.get(a.document_id) ?? { documentId: a.document_id, records: [], fields: [] };
+    if (!entry.records.includes(a.record)) entry.records.push(a.record);
+    for (const f of a.fields) if (!entry.fields.includes(f)) entry.fields.push(f);
+    byDocument.set(a.document_id, entry);
+  }
+  return [...byDocument.values()];
 }

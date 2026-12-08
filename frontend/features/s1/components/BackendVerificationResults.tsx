@@ -217,9 +217,6 @@ export function BackendVerificationResults({
   return (
     <>
       <VerificationSaveProblem problem={saveProblem} />
-      <p className="s1-muted" data-testid="results-gwp-set">
-        GWP set: {gwpLabel(result)}
-      </p>
       {(result.gwp_info ?? []).map((line) => (
         <p key={line} className="s1-muted">
           {line}
@@ -320,6 +317,7 @@ export function BackendVerificationResults({
             saving={saving}
             error={saveError}
             onSave={(next) => void save(next)}
+            onOpenDocument={onOpenDocument ? (documentId) => onOpenDocument(documentId) : undefined}
           />
         </>
       }
