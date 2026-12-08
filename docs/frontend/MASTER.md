@@ -102,7 +102,7 @@ Nothing here is approved to build. Thanishque decides, and this PR starts no fix
 | # | Item | Tag | Status | Evidence |
 |---|---|---|---|---|
 | 1.1 | Highlighter / "+ Add a value" on real data: draw a box on the page, pick a cell or a line, save it, show cards for values added by hand | BOTH (B-1) | blocked: B-1 not live | Gate `S1WorkpaperApp.tsx:2441`; button `ExtractionReview.tsx:922-926` |
-| 1.2 | Page zoom and a larger page (the highlight boxes are about 7 px tall) | FRONTEND-ONLY | open | Size per audit 6 Dec, not re-checked |
+| 1.2 | Page zoom and a larger page (the highlight boxes are about 7 px tall) | FRONTEND-ONLY | done (branch `feat/haul-2`), as 4.1 | as 4.1 |
 
 **Section 2: lost since 29 Nov (also in REMOVED.md)**
 
@@ -131,7 +131,7 @@ Nothing here is approved to build. Thanishque decides, and this PR starts no fix
 
 | # | Item | Tag | Status | Evidence |
 |---|---|---|---|---|
-| 4.1 | Document page too small, no zoom (as 1.2). Word and email in their original layout is B-9, parked. | FRONTEND-ONLY | open | per audit 6 Dec, not re-checked |
+| 4.1 | Document page too small, no zoom (as 1.2). Word and email in their original layout is B-9, parked. | FRONTEND-ONLY | done (branch `feat/haul-2`): the page view has Zoom out and Zoom in, 100% to 250% in four steps; the zoomed page scrolls inside its frame. The column widths did not change: how wide the document column should be at 100% is open with Thanishque. | `BackendPageView.tsx:123-143` (buttons), `:175` (page width), `:216` (`ZOOM_STEPS`). Test: `tests/pageMarks.test.tsx` |
 | 4.2a | "Review it in Extraction Review to include it." becomes "Open it from Supporting documents to review it." (wording given by the report) | FRONTEND-ONLY | open | `RecalculationInputs.tsx:172-173` |
 | 4.2b | Each awaiting-review line opens its document; group the lines | FRONTEND-ONLY | open | `RecalculationInputs.tsx:170-174` |
 | 4.2c | Move the "GWP set" line into the inputs header | FRONTEND-ONLY | open | `BackendVerificationResults.tsx:215-217` |

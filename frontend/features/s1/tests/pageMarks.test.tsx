@@ -77,3 +77,19 @@ describe("document to value", () => {
     expect(selected()).toContain("kWh");
   });
 });
+
+describe("BackendPageView zoom", () => {
+  it("draws the page wider on Zoom in, up to 250%, and back on Zoom out", async () => {
+    const { container } = render(<BackendPageView documentId="DOC" span={null} marks={[]} />);
+    const sheet = container.querySelector<HTMLElement>(".s1-pv__sheet")!;
+    expect(sheet.style.width).toBe("100%");
+    expect(screen.getByRole("button", { name: "Zoom out" })).toHaveProperty("disabled", true);
+    for (const width of ["150%", "200%", "250%"]) {
+      fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+      expect(sheet.style.width).toBe(width);
+    }
+    expect(screen.getByRole("button", { name: "Zoom in" })).toHaveProperty("disabled", true);
+    fireEvent.click(screen.getByRole("button", { name: "Zoom out" }));
+    expect(sheet.style.width).toBe("200%");
+  });
+});
