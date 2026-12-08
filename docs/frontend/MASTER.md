@@ -182,7 +182,7 @@ Nothing here is approved to build. Thanishque decides, and this PR starts no fix
 | 9.M8 | "Scope 1, 2, and 3" setting saves but does nothing | FRONTEND-ONLY | open | per audit 6 Dec, not re-checked |
 | 9.M9 | Per-row audit-intent lines live only in the browser | FRONTEND-ONLY | open | per audit 6 Dec, not re-checked |
 | 9.M10 | Setup shows "Saved" without a request | FRONTEND-ONLY | open | per audit 6 Dec, not re-checked |
-| 9.M11 | Scope totals read "complete" when categories count as 0 | FRONTEND-ONLY | open | per audit 6 Dec, not re-checked |
+| 9.M11 | Scope totals read "complete" when categories count as 0 | FRONTEND-ONLY | conflict (haul 2, 8 Dec): the audit note gives this to the backend (`notes/staging-realness-audit.md` M11): totals need a new "includes categories counted as 0" flag, and the contract has none (`docs/api-contracts/verification.md`). Counting them as 0 is a deliberate backend rule. The words to print are not given either. | none |
 | 9.L | Demo code and `public/demo` ship in the staging build (22 static imports) | FRONTEND-ONLY | open | per audit 6 Dec, not re-checked |
 
 **Section 10: live API changes to follow**
