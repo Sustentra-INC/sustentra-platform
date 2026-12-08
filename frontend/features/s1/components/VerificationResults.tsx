@@ -9,6 +9,7 @@ import type { Finding } from "../types/verification";
 import type { GasResultRow, ResultBoxKey, ResultBoxTotal, ResultLine } from "../types/verificationResults";
 import type { VerificationStore } from "../verification/verificationStore";
 import { useToast } from "./Toast";
+import { SignOffControl } from "./SignOff";
 import { VerificationWorkspace, type FindingTarget } from "./VerificationWorkspace";
 
 /**
@@ -74,6 +75,7 @@ export function VerificationResults({
             {basis ? ` ${basis}` : null}
           </InfoTip>
         </div>
+        <SignOffControl target={{ type: "page", key: "verification" }} name="Verification" />
       </header>
 
       {inputs}

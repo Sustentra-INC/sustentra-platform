@@ -18,20 +18,22 @@ def option_id(equation: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", equation.lower()).strip("_")
 
 
-def choices_for(line: dict[str, Any], method_id: str) -> list[Choice]:
+def choices_for(line: dict[str, Any], method_id: str, citation: SourceRef = HUB) -> list[Choice]:
     """What the calculation used today, as choices: the route, and per gas the equation. Each lists only the
     option actually used (reviewers cannot pick another yet), chosen by default."""
 
     method = line["method"]
-    out = [Choice("method", "Calculation method", [ChoiceOption(method_id, method["route"], citation=HUB)],
+    out = [Choice("method", "Calculation method", [ChoiceOption(method_id, method["route"], citation=citation)],
                   chosen=method_id)]
     for gas, equation in method["equations"].items():
         oid = option_id(equation)
         out.append(Choice(f"equation:{gas}", f"{gas} equation",
-                          [ChoiceOption(oid, equation, equation=equation, citation=HUB)], chosen=oid))
+                          [ChoiceOption(oid, equation, equation=equation, citation=citation)], chosen=oid))
     return out
 
 
 def trace_for(family: str, line: dict[str, Any], method_id: str, context: dict[str, Any] | None = None
               ) -> LineTrace | None:
-    return _line.build(family, line, choices=choices_for(line, method_id), context=context)
+    # R-4: Scope 2 may be calculated on another source than the default Hub: the route cites the one it used
+    citation = (context or {}).get("method_citation") or HUB
+    return _line.build(family, line, choices=choices_for(line, method_id, citation), context=context)

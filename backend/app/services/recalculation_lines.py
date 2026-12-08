@@ -41,7 +41,7 @@ from backend.app.reference.emission_factor_loader import (
 from backend.app.services import calculation_lines as cl
 from backend.app.services import consolidation_basis as basis
 from backend.app.services import category_lock
-from backend.app.services import ef_source
+from backend.app.services import ef_source, scope2_source
 from backend.app.services import emissions_calculator as calc
 from backend.app.services.calc_trace import (
     Decided, build_trace, decided_trace, electricity, fugitive, stationary, steam,
@@ -423,7 +423,14 @@ class _Builder:
         return str(found)
 
     # --- a whole line --------------------------------------------------------------------------
-    def _no_figure_line(self, bucket: _Bucket, share_pct: float) -> dict[str, Any]:
+    def _scope2_lacks(self, family: str) -> bool:
+        """R-4: True when the source chosen for Scope 2 has no factor table for this family (nothing is worked)."""
+
+        table = {"electricity": scope2_source.ELECTRICITY, "steam": scope2_source.THERMAL}.get(family)
+        return table is not None and isinstance(self.ref, scope2_source.Scope2Reference) and scope2_source.lacks(
+            self.ref.source_id, table)
+
+    def _no_figure_line(self, bucket: _Bucket, share_pct: float, reason: str = "") -> dict[str, Any]:
         """A line whose accepted records net to 0 or below (BE-11k): its Step 1 rows stay, so the credit can be found,
         and it shows no figure. Counted in no category (``Ledger.no_figure``)."""
 
@@ -441,6 +448,7 @@ class _Builder:
                                "crosses_period": c.crosses_period, "outside_period": c.outside_period,
                                "period_boundary": c.period_boundary} for c in bucket.contribs],
                      "total": {"quantity": None, "unit": None}}
+        why = reason or NO_FIGURE_FLAG  # R-4: or the chosen source has no factor for the line (no_factor_in_source)
         return {
             "key": line.key if line else None, "scope": line.scope if line else "s1",
             "category": line.category if line else COUNTS_TOWARD[bucket.family],
@@ -449,14 +457,16 @@ class _Builder:
             "level2_key": line.level2 if line else cl.slug(bucket.level2),
             "label": bucket.anchor or (line.label if line else bucket.level2),
             "facility_id": line.facility_id if line else None, "consolidated_share_pct": share_pct,
-            "step1": step1, "results": None, "status": NO_FIGURE_FLAG, "reason": NO_FIGURE_FLAG,
-            "flags": [NO_FIGURE_FLAG], "inputs_incomplete": True}
+            "step1": step1, "results": None, "status": why, "reason": why,
+            "flags": [why], "inputs_incomplete": True}
 
     def assemble(self, bucket: _Bucket, share_pct: float) -> dict[str, Any]:
         family = bucket.family
         if (bucket.line is not None and bucket.line.key in self.ledger.no_figure) or (
                 family == "steam" and bucket.contribs and bucket.contribs[0].sub[0] in self.ledger.steam_no_figure):
             return self._no_figure_line(bucket, share_pct)
+        if self._scope2_lacks(family):  # R-4: the Scope 2 source has no factor for it: shown, not worked, not counted
+            return self._no_figure_line(bucket, share_pct, ef_source.NO_FACTOR)
         if family == "fugitive":  # the simplified material balance of one refrigerant (``calc_trace/fugitive``)
             made = self._fugitive_line(bucket, share_pct)
             return self._finish(made, family, bucket, None, (str(made["smb"]["gas"]),))
