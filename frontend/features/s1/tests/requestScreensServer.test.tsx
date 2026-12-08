@@ -252,6 +252,26 @@ describe("sending what is not yet sent", () => {
     renderRequests({}, [seedAsks[0], seedAsks[1], secondUnsent]);
     expect(openSend(OCTOBER)).toHaveTextContent("Send 1 request to Dana Whitfield");
   });
+
+  it("sends only the ticked not-yet-sent requests together, and every one again once none is ticked", () => {
+    const third: Ask = { ...secondUnsent, id: "ASK-SEED-5", source: { ...secondUnsent.source, itemLabel: "third_unsent.pdf" } };
+    const view = renderRequests({}, [seedAsks[0], seedAsks[1], secondUnsent, third]);
+    // Only a request not yet sent can be ticked.
+    expect(screen.queryByRole("checkbox", { name: `Select ${SCAN}` })).toBeNull();
+    fireEvent.click(screen.getByRole("checkbox", { name: `Select ${KENT}` }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select third_unsent.pdf" }));
+    fireEvent.click(screen.getByRole("button", { name: "Send (2)" }));
+    const panel = screen.getByRole("dialog", { name: "Send requests" });
+    expect(panel).toHaveTextContent("Send 2 requests to Dana Whitfield");
+    fireEvent.click(within(panel).getByRole("button", { name: "Mark as sent" }));
+    expect(view.onSend).toHaveBeenCalledTimes(1);
+    expect(view.onSend).toHaveBeenCalledWith(expect.arrayContaining(["ASK-SEED-2", "ASK-SEED-5"]), expect.anything());
+    expect(view.onSend).not.toHaveBeenCalledWith(expect.arrayContaining(["ASK-SEED-3"]), expect.anything());
+
+    fireEvent.click(screen.getByRole("checkbox", { name: `Select ${KENT}` }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select third_unsent.pdf" }));
+    expect(screen.getByRole("button", { name: /^Send 3 not yet sent/ })).toBeEnabled();
+  });
 });
 
 describe("the Add to requests window: who raised it", () => {

@@ -92,6 +92,7 @@ Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the scr
 - Send all not-yet-sent requests, or one from its row — `frontend/features/s1/tests/requestScreensServer.test.tsx` › "sends every not-yet-sent request in the sub-tab from one button, and one from its row"
 - Close a request — `frontend/features/s1/tests/requestScreensServer.test.tsx` › "closes from the dialog: Closed at once in the row and the thread, then the pop-up once the server agrees"
 - Close a request with what answered it (link) and a note — `frontend/features/s1/tests/requestThreads.test.tsx` › "closes from the Close request dialog, sending what answered it and the note"
+- Pick which not-yet-sent requests go out together — `frontend/features/s1/tests/requestScreensServer.test.tsx` › "sends only the ticked not-yet-sent requests together, and every one again once none is ticked"
 - Reopen a closed request — `frontend/features/s1/tests/requestReopen.test.tsx` › "names who reopened it on the row"
 - Notes on a request, also before it is sent — `frontend/features/s1/tests/requestNotes.test.tsx` › "takes a note on a request not yet sent, too"
 - Reply files: Preview, Download, Save to, Replace — `frontend/features/s1/tests/replyFileActions.test.tsx` › "offers Preview, Download, Save to and Replace on a reply file, and not on the raised-on chip"
@@ -129,7 +130,6 @@ Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the scr
 
 These are listed so they are not forgotten. Each gets a test when it is brought back.
 
-- Pick which draft requests go out together (section 2, row 3) — no test yet
 - Activity log Sign-offs tab (section 2, row 4) — no test yet
 - Requests page lists the requests the app holds when the tree read fails (section 2, row 5) — no test yet
 - Raise follow-up next to Reopen, if Claire wants both (section 2, row 6) — no test yet

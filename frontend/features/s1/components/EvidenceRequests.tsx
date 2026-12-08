@@ -515,6 +515,8 @@ function RequestsView({
   const [sendWindow, setSendWindow] = useState<{ ids: string[] } | null>(null);
   const [withdrawFor, setWithdrawFor] = useState<string | null>(null);
   const [resolveFor, setResolveFor] = useState<string | null>(null);
+  // Not-yet-sent requests ticked to go out together.
+  const [picked, setPicked] = useState<string[]>([]);
   const [editFor, setEditFor] = useState<string | null>(null);
   const [renameFor, setRenameFor] = useState<string | null>(null);
   // One menu open at a time, a request's or a folder's.
@@ -662,6 +664,8 @@ function RequestsView({
   /** The filter chips' counts: the sub-tab's statusCounts from the server. */
   const tabStatusCount = (s: AskStatus) => requestTree.tabs[tab]?.statusCounts?.[SERVER_STATUS[s]] ?? inTab.filter((a) => statusOf(a) === s).length;
   const notYetSent = sortAsks(inTab.filter((a) => a.state === "not_yet_sent"));
+  // The ticked ones still waiting to go out, in the page's order.
+  const pickedToSend = notYetSent.filter((a) => picked.includes(a.id));
 
   const isOpen = (n: GroupNode) =>
     openOverride[n.key] ?? (narrowed ? true : n.kind === "user" ? false : subtree(n, allByFolder).length > 0);
@@ -897,6 +901,15 @@ function RequestsView({
         </td>
         <td>
           <div className="s1-reqtree-label" style={{ "--reqtree-depth": depth } as React.CSSProperties}>
+            {ask.state === "not_yet_sent" ? (
+              <input
+                className="s1-checkbox"
+                type="checkbox"
+                checked={picked.includes(ask.id)}
+                aria-label={`Select ${ask.source.itemLabel}`}
+                onChange={() => setPicked((cur) => (cur.includes(ask.id) ? cur.filter((x) => x !== ask.id) : [...cur, ask.id]))}
+              />
+            ) : null}
             <div className="s1-reqtree-request">
               {editFor === ask.id ? (
                 <RenameField
@@ -1219,9 +1232,14 @@ function RequestsView({
                 <IconSearch size={15} aria-hidden />
                 <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search requests" aria-label="Search requests" />
               </label>
-              <button className="s1-button s1-button--pri s1-cr-send" type="button" disabled={notYetSent.length === 0} onClick={() => openSend(notYetSent.map((a) => a.id))}>
+              <button
+                className="s1-button s1-button--pri s1-cr-send"
+                type="button"
+                disabled={notYetSent.length === 0}
+                onClick={() => openSend((pickedToSend.length ? pickedToSend : notYetSent).map((a) => a.id))}
+              >
                 <IconSend size={14} aria-hidden />
-                Send {notYetSent.length} not yet sent
+                {pickedToSend.length ? `Send (${pickedToSend.length})` : `Send ${notYetSent.length} not yet sent`}
               </button>
             </div>
           </div>
