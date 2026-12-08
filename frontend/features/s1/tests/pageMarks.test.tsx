@@ -93,3 +93,33 @@ describe("BackendPageView zoom", () => {
     expect(sheet.style.width).toBe("200%");
   });
 });
+
+describe("a document with no page to draw", () => {
+  it("says the file has no page view and offers the download, with no drawn stand-in page", () => {
+    const { container } = render(
+      <ExtractionReview
+        engagement={engagementConfig}
+        values={[
+          {
+            id: "v1", documentId: "DOC", filename: "meter.dat", documentType: "Purchased electricity record", facilityId: null,
+            notYetKnown: true, period: "2025-01-01 to 2025-06-30", whatItIs: "Activity quantity", scope: "scope2_location",
+            value: "700,000", unit: "kWh", reviewState: "to_review", record: [], sourceKind: "pdf", page: 1, pageCount: 1,
+            span: span(1, 0.1, 0.4), reviewToken: "v1", snippet: "Usage 700,000 kWh",
+          } as ReviewValue,
+        ]}
+        onValuesChange={() => {}}
+        initialDocumentId="DOC"
+        onSaveAsk={() => {}}
+        onBack={() => {}}
+        renderPage={() => null}
+      />
+    );
+    const body = container.querySelector(".s1-xr-src-body")!;
+    expect(body.textContent).toContain("This file has no page view. Download it to check the value.");
+    expect(body.textContent).toContain("Usage 700,000 kWh");
+    expect(screen.getByRole("link", { name: "Download it" }).getAttribute("href")).toBe("/api/v1/documents/DOC/download");
+    expect(container.querySelector(".s1-xr-paper")).toBeNull();
+    expect(container.textContent).not.toContain("Prepared for");
+    expect(container.textContent).not.toContain("Cascade Provisions");
+  });
+});

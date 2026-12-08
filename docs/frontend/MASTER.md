@@ -174,7 +174,7 @@ Nothing here is approved to build. Thanishque decides, and this PR starts no fix
 | 9.H5a | "Send requests" drops the edited subject, body and recipients | BOTH (R-5) | blocked: R-5 not live | `api/requests.ts:150-159` |
 | 9.H5b | "Message copied" shows even when copying fails | FRONTEND-ONLY | open | `EvidenceRequests.tsx:2021` |
 | 9.M1 | Assistant answers from canned text | BOTH (B-8) | blocked: B-8 not live | `AssistantWidget.tsx:159-226` (`LIVE_KB`) |
-| 9.M3 | A drawn page "Prepared for Cascade Provisions" stands in for a document | FRONTEND-ONLY | open | `ExtractionReview.tsx:1744` |
+| 9.M3 | A drawn page "Prepared for Cascade Provisions" stands in for a document | FRONTEND-ONLY | done (branch `feat/haul-2`): the drawn page, its pager and its "Opened at the page, value highlighted." line are gone. In their place: "This file has no page view. Download it to check the value." (the page view's own sentence) with the value's snippet. In REMOVED.md. | `ExtractionReview.tsx:1716-1728`. Test: `tests/pageMarks.test.tsx` › "says the file has no page view and offers the download, with no drawn stand-in page" |
 | 9.M4 | Output counts computed in the browser | FRONTEND-ONLY | open | `BackendOutputScreen.tsx:99` |
 | 9.M5 | Statement totals computed in the browser | FRONTEND-ONLY | open | per audit 6 Dec, not re-checked |
 | 9.M6 | Evidence toasts before the save succeeds | FRONTEND-ONLY | open | per audit 6 Dec, not re-checked |

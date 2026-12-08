@@ -20,6 +20,7 @@ Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the scr
 - Yellow highlights on the page, coloured by review state, the selected one ringed — `frontend/features/s1/tests/highlightStates.test.tsx` › "are drawn by review state, the selected one ringed, with no separate amber box"
 - Click a box on the page to pick its value — `frontend/features/s1/tests/pageMarks.test.tsx` › "draws a box for every value on the page and picks the one clicked"
 - Zoom the document page, 100% to 250% — `frontend/features/s1/tests/pageMarks.test.tsx` › "draws the page wider on Zoom in, up to 250%, and back on Zoom out"
+- A file with no page to draw says so and offers the download, never a drawn stand-in — `frontend/features/s1/tests/pageMarks.test.tsx` › "says the file has no page view and offers the download, with no drawn stand-in page"
 - Jump to source: opens the page and outlines the quote — `frontend/features/s1/tests/backendPageViewOpenAt.test.tsx` › "opens at that page and outlines every box of the selected quote"
 - Highlight in an Excel cell, on its sheet — `frontend/features/s1/tests/documentContent.test.tsx` › "marks a workbook value in its cell, on its sheet"
 - Highlight in a CSV file — `frontend/features/s1/tests/documentContent.test.tsx` › "finds a CSV value's cell in its row by the value's text"
