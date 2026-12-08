@@ -56,6 +56,7 @@ Listed so they aren't taken for demo features that "never worked".
 | `S1WorkpaperApp.tsx:2587-2590` | Upload: Cancel, Retry failed, and the upload task list. |
 | `S1WorkpaperApp.tsx:807` | Documents are read automatically after upload. |
 | `S1WorkpaperApp.tsx:2014` | Coverage reads, and only if `SHOW_COVERAGE` is on (it is off: `constants/features.ts:8`). |
+| `S1WorkpaperApp.tsx:2146` (added on branch `feat/engagement-switcher`, after `fc5f4915`) | "Switch engagement" in the sidebar lists the engagements and opens one. In the demo the button does nothing, as before. |
 
 ## C. Wiring: same screen, demo data or server data
 
