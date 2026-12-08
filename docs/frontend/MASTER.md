@@ -179,7 +179,7 @@ Nothing here is approved to build. Thanishque decides, and this PR starts no fix
 | 9.M5 | Statement totals computed in the browser | FRONTEND-ONLY | open | per audit 6 Dec, not re-checked |
 | 9.M6 | Evidence toasts before the save succeeds | FRONTEND-ONLY | open | per audit 6 Dec, not re-checked |
 | 9.M7 | Hardcoded `"2025-01-01"` preselects "replace document" | FRONTEND-ONLY | open | `EvidenceWorkspace.tsx:1437` |
-| 9.M8 | "Scope 1, 2, and 3" setting saves but does nothing | FRONTEND-ONLY | open | per audit 6 Dec, not re-checked |
+| 9.M8 | "Scope 1, 2, and 3" setting saves but does nothing | FRONTEND-ONLY | done (branch `feat/haul-1`), per the realness audit's fix ("offer only Scope 1 & 2 until Scope 3 is built"): Setup's Data scope offers only "Scope 1 & 2". An engagement saved with "Scope 1, 2, and 3" keeps showing it until someone picks "Scope 1 & 2". Listed in REMOVED.md. | `components/SetupScreen.tsx:52`, `:300`. Test: `tests/setupScreen.test.tsx` |
 | 9.M9 | Per-row audit-intent lines live only in the browser | FRONTEND-ONLY | open | per audit 6 Dec, not re-checked |
 | 9.M10 | Setup shows "Saved" without a request | FRONTEND-ONLY | done (branch `feat/haul-1`), per the realness audit's fix: "Save changes" with nothing waiting no longer says Saved by itself; while a save is on its way the page keeps saying Saving; the Saved time is the server's `updated_at` from the PATCH answer. | `pages/S1WorkpaperApp.tsx:883` (`saveSetupNow`), `:917`. Test: `tests/setupSaveReal.test.tsx` |
 | 9.M11 | Scope totals read "complete" when categories count as 0 | FRONTEND-ONLY | open | per audit 6 Dec, not re-checked |

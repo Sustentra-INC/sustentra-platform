@@ -47,7 +47,9 @@ const REGULATION_OPTIONS = [
 ];
 
 const METHODOLOGY_OPTIONS = ["GHG Protocol Corporate Standard"];
-const DATA_SCOPE_OPTIONS = ["Scope 1 & 2", "Scope 1, 2, and 3"];
+// Scope 3 is not calculated, so it is not offered (realness audit, M8). An engagement saved with another scope keeps
+// showing its saved choice until it is changed.
+const DATA_SCOPE_OPTIONS = ["Scope 1 & 2"];
 const ASSURANCE_STANDARD_OPTIONS = ["ISO 14064-3"];
 const ASSURANCE_LEVEL_SEG = [
   { value: "Limited assurance", label: "Limited" },
@@ -295,7 +297,7 @@ export function SetupScreen({
               <SegmentedField
                 id="setup-datascope-label"
                 label="Data scope"
-                options={DATA_SCOPE_OPTIONS.map((v) => ({ value: v, label: v }))}
+                options={[...DATA_SCOPE_OPTIONS, ...(engagement.dataScope && !DATA_SCOPE_OPTIONS.includes(engagement.dataScope) ? [engagement.dataScope] : [])].map((v) => ({ value: v, label: v }))}
                 value={engagement.dataScope ?? DATA_SCOPE_OPTIONS[0]}
                 onChange={(v) => set({ dataScope: v })}
               />

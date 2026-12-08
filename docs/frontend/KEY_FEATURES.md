@@ -121,6 +121,7 @@ Sources: sections 2 to 4, 9 and 11 of the 6 Dec feature-loss report, and the scr
 - Add team members from the directory — `frontend/features/s1/tests/teamMemberPicker.test.tsx` › "searches members by name or email, asks the server with q, and fills the row from the directory"
 - Invite an unknown address to the team — `frontend/features/s1/tests/teamMemberPicker.test.tsx` › "offers an invite for an unknown address, sends it, then adds them to the team"
 - Engagement team Login column — `frontend/features/s1/tests/setupSave.test.tsx` › "shows each team member's login, lets a typed member's login be corrected, and leaves a picked member's alone"
+- Data scope offers only what is calculated (Scope 1 & 2) — `frontend/features/s1/tests/setupScreen.test.tsx` › "offers only Scope 1 & 2 as the data scope, and keeps showing a scope an engagement was saved with"
 - Vehicle groups — `frontend/features/s1/tests/setupVehicleGroups.test.tsx` › "does not save a group until it is complete, then saves it beside the other recalculation inputs"
 - In-scope data points — `frontend/features/s1/tests/inScopeDataPoints.test.tsx` › "shows the live list in Setup and reports an unticked data point"
 - Read-only for Sustentra staff — `frontend/features/s1/tests/setupContract.test.tsx` › "is read-only for Sustentra staff: every field disabled, one line says so"
