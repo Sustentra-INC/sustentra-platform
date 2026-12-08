@@ -94,6 +94,9 @@ No route is new, no migration, no number changes. `PUT …/workpaper-items/{kind
 - **The "Examined by" picker:** the name the user picks is no longer stored; `examinedBy` is always the person who saved. If a different "performed by" is wanted it needs its own field (not in this change). For the frontend: stop sending these fields (including a note's `author` and `at`) and show what the response carries; the client clock is no longer used.
 - Items saved before this change keep their stored values until saved again. The export's Findings sheet already prints `registeredBy`/`registeredAt`, so it now prints the server's values.
 - The save also locks the engagement first, so two first saves of the same item cannot both win.
+## E9: `depends_on` on factors and the factor-source choice also while the source is the default (7 Dec 2026)
+
+Fix to match the contract. Before, a line whose scope source was not confirmed in Methodology (a fresh engagement, an unmapped or ambiguous text: line flag `ef_source_unconfirmed` / `ef_source_ambiguous`) left `depends_on` off `ef.<gas>`, `ef2.<gas>` and the `ef_source` choice, so no purple text on a fresh engagement. Now they carry `["ef_source"]` always (the `ef_source` choice only while `chosen_by` is `default`; a reviewer's pick, a reviewer-entered factor and every other input are unchanged). No numbers move. Debo: the panel can draw them purple with no extra condition; read the line flags if you need to say Methodology has not named a source.
 
 ## B-4: server sentences name Supporting documents, not "Evidence" or "Extraction Review" (6 Dec 2026)
 
