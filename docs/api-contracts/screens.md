@@ -178,10 +178,11 @@ The frame around every screen: top bar, sidebar, Ask Sustentra, the notification
 | Cancel a task | `POST` | `/api/v1/orgs/{org_id}/tasks/{task_id}/cancel` | none | the task | 403, 404, 409 | {{tasks-and-notifications|POST /api/v1/orgs/{org_id}/tasks/{task_id}/cancel|tasks-and-notifications.md#cancel}} | wired |
 | Ask Sustentra: why did the AI suggest this | `GET` | `/api/v1/engagements/{engagement_id}/methodology-assistant/explain` | query `field` or `q` | `matches[]` (`field`, `suggested_value`, `explanation`) | 404, 422 | {{assistant|GET /api/v1/engagements/{engagement_id}/methodology-assistant/explain|assistant.md#explain}} | partly (the chat itself is demo-only, see below) |
 | Ask Sustentra: list what the AI suggested | `GET` | `/api/v1/engagements/{engagement_id}/methodology-assistant/summary` | query `document` | `suggestions[]`, `count`, `read_at` | 404 | {{assistant|GET /api/v1/engagements/{engagement_id}/methodology-assistant/summary|assistant.md#summary}} | partly (the chat itself is demo-only, see below) |
+| Ask Sustentra: ask a question about the engagement | `POST` | `/api/v1/engagements/{engagement_id}/assistant/ask` | `question`, `history?` | `status`, `answer` (with `[ref]` tokens), `citations[]`, `draft_request`, `tools_used` | 404, 409 `ai_limit_reached`, 422, 502, 503 | {{assistant|POST /api/v1/engagements/{engagement_id}/assistant/ask|assistant.md#ask}} | not yet (B-8, backend live) |
 
 Notes:
 - **Top bar search** has no endpoint. It filters what the screen already loaded.
-- **Ask Sustentra**: the backend has no chat route that calls a model. These two routes only read what Sustentra's AI already suggested on Methodology review ([assistant.md](assistant.md)). `features/s1/assistant/methodologyTools.ts` calls them, but the chat that uses those tools runs on the Next route `app/api/assistant/route.ts`, which answers `404` outside fixture mode. So in backend mode the panel has nothing to talk to yet. This is not in [frontend-integration.md](frontend-integration.md). Never show a model name: say "Sustentra's AI".
+- **Ask Sustentra**: the chat route is `POST …/assistant/ask` (B-8, [assistant.md](assistant.md)): it answers from the engagement's live data on the server, cites every source and may return a draft request; it saves and sends nothing. The Next route `app/api/assistant/route.ts` is the demo's own (fixture mode only, `404` otherwise) and is not used in backend mode. The two Methodology routes above only read what Sustentra's AI already suggested. Never show a model name: say "Sustentra's AI". Not in [frontend-integration.md](frontend-integration.md).
 - **Notifications and tasks**: the `link` in a task or notification is a path inside the app (`/?view=schedule&e=<engagement id>&line=<line key>`). Open it as given. Never build one by hand.
 - Today the only notification kinds are `task_assigned` and `task_completed`. Treat an unknown `kind` as a plain notification.
 
@@ -618,14 +619,11 @@ These routes exist in the backend and appear in no screen table above. Do not bu
 | `POST` | `/api/v1/pipeline/local/process-document` | Local tools and tests. `404` on staging and prod |
 | `GET` | `/api/v1/pipeline/runs/{pipeline_run_id}` | Pipeline internals |
 | `GET` | `/api/v1/pipeline/evidence/{evidence_id}/status` | Pipeline internals |
-| `GET` | `/api/v1/engagements/{engagement_id}/evidence` | Placeholder that returns a fixed demo payload |
-| `GET` | `/api/v1/evidence/{evidence_id}` | Placeholder that returns a fixed demo payload |
 | `POST` | `/api/v1/evidence/{evidence_id}/approved-evidence/project` | The older approved-evidence projection. The recalculation reads decisions directly |
 | `GET` | `/api/v1/evidence/{evidence_id}/approved-evidence/latest` | Same older projection |
 | `GET` | `/api/v1/approved-evidence/{approved_evidence_id}` | Same older projection |
 | `GET` | `/api/v1/engagements/{engagement_id}/approved-evidence` | Same older projection |
 | `POST` | `/api/v1/methodology/s2/run` | The older S2 methodology engine. Methodology review does not use it |
-| `POST` | `/api/v1/assistant/chat` | Placeholder that returns a fixed sentence. The assistant reads Methodology suggestions instead (see 4) |
 | `GET` | `/api/v1/evidence/{evidence_id}/documents` | Documents of one evidence id. The tree and `GET .../documents` already give this |
 | `GET` | `/api/v1/evidence/{evidence_id}/reviews` | Every decision for an evidence id. The document's `reviews` route is what the screen uses |
 | `GET` | `/api/v1/candidates/{candidate_id}/reviews/latest` | The newest decision for one value. The document's `reviews` route covers it |

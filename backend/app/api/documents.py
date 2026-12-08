@@ -29,6 +29,7 @@ from backend.app.core.security import upload_too_large_detail
 from backend.app.repositories.document_chunk_repository import DocumentChunkRepository
 from backend.app.repositories.processing_run_repository import ProcessingRunRepository
 from backend.app.services import document_audit, engagement_service, partly_read
+from backend.app.services.document_render_service import render_document
 from backend.app.services.document_content_service import (
     FocusError,
     UnreadableContent,
@@ -675,6 +676,23 @@ def document_content_view(document_id: str, response: Response, sheet: str | Non
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     response.headers.update(_NO_STORE)
     return content
+
+
+@router.get("/documents/{document_id}/rendered")
+def document_rendered_view(document_id: str, response: Response, user: CurrentUser = Depends(s1_reader)) -> dict:
+    """B-9: a Word or email file in its original layout, as sanitized HTML (no scripts, styles or remote fetches),
+    with ``line_map``: where each numbered line of ``/content`` (the line a value is read from) sits in the HTML, as
+    a block number (``data-b``) and a text range. Other file types: 415 (use ``/content`` or the pages)."""
+
+    document, path = _stored_file(document_id, user)
+    try:
+        rendered = render_document(path, document.get("mime_type"))
+    except UnsupportedContent as exc:
+        raise HTTPException(status_code=415, detail=str(exc)) from exc
+    except UnreadableContent as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    response.headers.update(_NO_STORE)
+    return rendered
 
 
 @router.get("/evidence/{evidence_id}/documents")

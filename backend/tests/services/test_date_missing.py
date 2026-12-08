@@ -190,9 +190,14 @@ def test_one_definition_of_date_missing_across_step1_evidence_and_accept_all(cas
     # the Evidence tree: the row and the value flags
     assert _flags(_schedule(store)) == {"D": (missing, missing)}
     # the Step 1 row of the calculation line
-    (line,) = _service(store).recalculate(_engagement(), _own)["calculation_lines"]
-    (row,) = line["step1"]["rows"]
-    assert row["date_missing"] is missing
+    response = _service(store).recalculate(_engagement(), _own)
+    if case == "rule_read":  # E6: a period the rules read and nobody accepted holds the record back: no row
+        assert response["calculation_lines"] == [] and [i["fields"] for i in response["awaiting_review"]] == [
+            ["service_period_start", "service_period_end"]]
+    else:
+        (line,) = response["calculation_lines"]
+        (row,) = line["step1"]["rows"]
+        assert row["date_missing"] is missing
     # accept-all holds the quantity of an undated record, and only that
     assert _accept_all_held(case) == ({"activity_quantity"} if missing else set())
     # and the data-quality check N-003 says the same

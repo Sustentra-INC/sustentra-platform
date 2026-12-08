@@ -41,6 +41,11 @@ from backend.app.services import workpaper_item_service
 MAX_LIMIT = 200
 DEFAULT_LIMIT = 50
 EXPORT_PAGE = 500
+# B-7: saves of the Setup by the same person, each within this long of the one before, show as one row.
+SAVE_GROUP_GAP = timedelta(minutes=5)
+SAVE_GROUP_EVENT = "engagement_updated"
+_TAIL_BATCH = 100
+_TAIL_MAX = 2000  # most rows read past a page to finish its last group
 MAX_TYPES = 50
 DELETED = "(deleted)"
 AI = "Sustentra's AI"
@@ -88,6 +93,8 @@ EVENT_LABELS: dict[str, str] = {
     "request_created": "Request created",
     "request_edited": "Request edited",
     "request_sent": "Request sent",
+    "request_message_sent": "Request email sent",  # R-5
+    "request_message_failed": "Request email not delivered",  # R-5
     "request_resolved": "Request closed",
     "request_reopened": "Request reopened",
     "request_withdrawn": "Request withdrawn",
@@ -141,6 +148,7 @@ NOT_ENGAGEMENT_EVENTS = frozenset({
     "org_created", "org_updated", "org_suspended", "org_activated", "org_settings_updated",
     "user_invited", "user_invite_resent", "users_bulk_invited", "invite_accepted", "user_role_changed",
     "user_suspended", "user_reactivated", "user_deleted", "provider_admin_created",
+    "assistant_question",  # B-8: spend and audit only (target_type engagement_assistant), kept out of the Activity feed
     "ai_read_restarted", "ai_read_resumed_completed",  # RD-1: ids and counts of a long read, no engagement id
 })
 
@@ -190,6 +198,13 @@ class Filters:
                 "from": self.from_ts, "to": self.to_ts, "target_type": self.target_type,
                 "target_id": self.target_id}
 
+
+
+def _numbered_request(meta: Mapping[str, Any]) -> str:
+    """'request 12', or 'a request' when the number is not recorded (never 'request None')."""
+
+    number = meta.get("request_number")
+    return f"request {number}" if number not in (None, "") else "a request"
 
 def _moment(raw: str, *, end: bool) -> datetime:
     """``2025-08-01`` (the whole UTC day) or a full ISO timestamp; ``to`` is inclusive of the day it names."""
@@ -320,6 +335,68 @@ async def fetch_rows(db: AsyncSession, engagement: Mapping[str, Any], filters: F
         statement = statement.bindparams(bindparam("types", type_=ARRAY(Text())))
     rows = (await db.execute(statement, params)).mappings().all()
     return [dict(r) for r in rows[:limit]], len(rows) > limit
+
+
+# --- repeated Setup saves shown once (B-7) ------------------------------------------------------------
+def _is_person_save(row: Mapping[str, Any]) -> bool:
+    return (row["event_type"] == SAVE_GROUP_EVENT and row["actor_user_id"] is not None
+            and not _meta(row["metadata"]).get("automatic"))
+
+
+def _joins(newer: Mapping[str, Any], older: Mapping[str, Any]) -> bool:
+    """``older`` (the next row down the newest-first list) belongs to the same run of saves as ``newer``."""
+
+    return (_is_person_save(newer) and _is_person_save(older) and newer["actor_user_id"] == older["actor_user_id"]
+            and timedelta(0) <= newer["created_at"] - older["created_at"] <= SAVE_GROUP_GAP)
+
+
+async def finish_last_group(db: AsyncSession, engagement: Mapping[str, Any], filters: Filters,
+                            rows: list[Mapping[str, Any]], more: bool) -> tuple[list[Mapping[str, Any]], bool]:
+    """Rows of a page, plus the rows after it that continue its last run of saves, so a run is never split
+    between two pages (the next page then starts at a row that is not part of it)."""
+
+    rows = list(rows)
+    extra = 0
+    while more and rows and _is_person_save(rows[-1]) and extra < _TAIL_MAX:
+        batch, more = await fetch_rows(db, engagement, filters, cursor=None,
+                                       after=(rows[-1]["created_at"], rows[-1]["id"]), limit=_TAIL_BATCH)
+        for row in batch:
+            if not _joins(rows[-1], row):
+                return rows, True  # this row starts the next page
+            rows.append(row)
+            extra += 1
+    return rows, more
+
+
+def group_saves(rows: list[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    """Runs of Setup saves by the same person as one row each (newest-first order kept). The row is the newest save,
+    with the union of the fields and changed keys named in ``fields`` / ``changedKeys``, the number of saves
+    (``_saves``), the first save's time (``_first_at``) and every event id (``_event_ids``). The CSV is not grouped."""
+
+    out: list[Mapping[str, Any]] = []
+    run: list[Mapping[str, Any]] = []
+
+    def close() -> None:
+        if len(run) < 2:
+            out.extend(run)
+        else:
+            meta = _meta(run[0]["metadata"])
+            union = lambda key: sorted({k for r in run for k in (_meta(r["metadata"]).get(key) or []) if isinstance(k, str)})  # noqa: E731
+            merged = {k: v for k, v in meta.items() if k not in ("fields", "changedKeys")}
+            merged["fields"] = union("fields")
+            if any("changedKeys" in _meta(r["metadata"]) for r in run):
+                merged["changedKeys"] = union("changedKeys")
+            merged.update({"_saves": len(run), "_first_at": run[-1]["created_at"].isoformat(),
+                           "_event_ids": [str(r["id"]) for r in run]})
+            out.append({**run[0], "metadata": merged})
+        run.clear()
+
+    for row in rows:
+        if run and not _joins(run[-1], row):
+            close()
+        run.append(row)
+    close()
+    return out
 
 
 def next_cursor(engagement: Mapping[str, Any], filters: Filters, rows: list[Mapping[str, Any]], more: bool) -> str | None:
@@ -518,8 +595,12 @@ def _count(n: Any, noun: str) -> str:
 
 
 def _keys(meta: Mapping[str, Any]) -> str:
-    raw = meta.get("changedKeys") or meta.get("fields") or []
-    names = [humanize(k) for k in raw if isinstance(k, str)] if isinstance(raw, list) else []
+    # The settings keys that changed, then the other fields that changed (``settings`` itself is not a name).
+    changed = meta.get("changedKeys")
+    fields = meta.get("fields")
+    raw = [*(changed if isinstance(changed, list) else []),
+           *(f for f in (fields if isinstance(fields, list) else []) if f != "settings" or not changed)]
+    names = [humanize(k) for k in dict.fromkeys(raw) if isinstance(k, str)]
     return ", ".join(names[:8]) + (" and more" if len(names) > 8 else "")
 
 
@@ -534,6 +615,9 @@ def _summary(event: str, a: str, meta: Mapping[str, Any], ctx: Context, *, autom
             return f"{a} created the engagement {ctx.engagement_name}"
         case "engagement_updated":
             keys = _keys(meta)
+            saves = meta.get("_saves")
+            if isinstance(saves, int) and saves > 1:
+                return f"{a} changed Setup ({saves} saves)" + (f": {keys}" if keys else "")
             return f"{a} changed Setup: {keys}" if keys else f"{a} updated the engagement"
         case "engagement_archived":
             return f"{a} archived the engagement"
@@ -615,6 +699,10 @@ def _summary(event: str, a: str, meta: Mapping[str, Any], ctx: Context, *, autom
             return f"{a} edited {ask()}"
         case "request_sent":
             return f"{a} sent {_count(meta.get('count'), 'request')}"
+        case "request_message_sent":
+            return f"{a} emailed {_numbered_request(meta)} to a client contact"
+        case "request_message_failed":
+            return f"{a} sent {_numbered_request(meta)}, but the email to a client contact could not be delivered"
         case "request_resolved":
             return f"{a} closed {ask()}"
         case "request_reopened":
@@ -764,7 +852,7 @@ def build_items(rows: Iterable[Mapping[str, Any]], ctx: Context, engagement_id: 
             actor = {"name": name, "initials": initials(name), "role": r["actor_role"] or kind, "kind": kind,
                      "user_id": None if masked or not r["actor_user_id"] else str(r["actor_user_id"])}
             who = short_name(name)
-        items.append({
+        item = {
             "id": str(r["id"]),
             "at": r["created_at"].isoformat(),
             "actor": actor,
@@ -772,7 +860,10 @@ def build_items(rows: Iterable[Mapping[str, Any]], ctx: Context, engagement_id: 
             "label": label_for(event),
             "target": _target(event, meta, ctx, engagement_id),
             "summary": _summary(event, who, meta, ctx, automatic=automatic),
-        })
+        }
+        if isinstance(meta.get("_saves"), int):  # a run of saves shown as one row (B-7)
+            item.update({"count": meta["_saves"], "first_at": meta["_first_at"], "event_ids": meta["_event_ids"]})
+        items.append(item)
     return items
 
 

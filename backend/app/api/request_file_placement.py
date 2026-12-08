@@ -274,8 +274,13 @@ async def _place(db: AsyncSession, request: Request, response: Response, engagem
                                    folder_name=created_folder["name"] if created_folder else None,
                                    replaced_document_id=str(old.document_id) if old is not None else None,
                                    old_accepted_values_set_aside=set_aside if old is not None else None)
+        if old is None:  # a save: the person picked this line
+            placed_on = {folder.target: {"by": by, "at": at, "picked": True}}
+        else:  # a replace: the new document inherits the note of a place a person had put the old one in
+            placed_on = {t: n for t, n in rfs.person_placed(old, old_decision).items() if t == folder.target}
         payload = rfs.placement_payload(decisions.get(document_id) or {}, document_id, folder, origin,
-                                        supersedes=str(old.document_id) if old is not None else None)
+                                        supersedes=str(old.document_id) if old is not None else None,
+                                        placed_on=placed_on)
         if workpaper_item_service.payload_size(payload) > workpaper_item_service.MAX_PAYLOAD_BYTES:
             raise rfs.PlacementError(409, "too_many_saved_changes")
         await workpaper_item_service.save_item(

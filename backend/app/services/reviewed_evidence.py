@@ -13,7 +13,7 @@ from functools import lru_cache
 import re
 import unicodedata
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from collections.abc import Mapping
 from typing import Any, Iterable
@@ -40,6 +40,8 @@ PERIOD_FIELDS = ("service_period_start", "service_period_end")
 # The document types whose records carry a date (a service period, transaction date or service date): only they
 # can be ``date_missing`` (BE-15d). A document of any other type has no date to miss.
 DATED_TYPES = frozenset({STATIONARY, MOBILE, ELECTRICITY, REFRIGERANT, THERMAL})
+# The types whose records carry a service period (two dates) that must be accepted before the record counts (E6).
+PERIOD_TYPES = frozenset({STATIONARY, ELECTRICITY, THERMAL})
 # Identifier fields never feed a number (spec A13), so the schedule's Source identifiers counts what Claude read
 # in them before a reviewer has decided. Nothing else reads these values: best() and reviewed() stay blank.
 AI_IDENTIFIER_FIELDS = ("meter_number", "account_number", "service_address", "statement_date")
@@ -513,6 +515,21 @@ class ReviewedField:
     ai_reads: list[Any] = field(default_factory=list)
     # Sustentra's AI read a value here that nobody has decided yet (hidden from ``best()``, awaiting acceptance).
     ai_pending: bool = False
+    # What Sustentra's AI suggested, while ``ai_pending`` (never an input to a calculation; B-11 only compares it
+    # with the fuel of the line a person placed the record on)
+    ai_value: Any = None
+    # The read missed a required field (``field_not_found``): nobody can see a value there, but the reviewer must
+    # enter one, so it counts as a value to review (see ``counts_as_value``).
+    not_found_required: bool = False
+
+    @property
+    def counts_as_value(self) -> bool:
+        """Whether this field is a value in the review counts (values / accepted / to review / issues). An empty
+        field nobody can decide is not: it counts only with a decision, a value (read, or pending from Sustentra's
+        AI), two disagreeing reads, or the ``field_not_found`` flag of a required field."""
+
+        return (self.status != "unreviewed" or not _blank(self.extracted) or self.ai_pending or self.conflict
+                or self.reread_changed or self.not_found_required)
 
 
 @dataclass
@@ -522,6 +539,57 @@ class ReviewedRecord:
     canonical_type_id: str
     record_index: int | None
     fields: dict[str, ReviewedField]
+    # E7 (R40): a bill that printed the same usage twice (volume and energy). ``activity_quantity`` is the pair that
+    # counts and ``alternate_quantity`` the other; ``swapped`` says the one read second is counting, ``basis_decided``
+    # that a person chose (the line's company unit never overrides a person).
+    swapped: bool = False
+    basis_decided: bool = False
+    other_unit: ReviewedField | None = None
+
+    @property
+    def has_alternate(self) -> bool:
+        return "alternate_quantity" in self.fields and "activity_quantity" in self.fields
+
+    def swap_alternate(self) -> None:
+        """Count the other quantity: the two swap names, and the unit field with them. Only one ever counts."""
+
+        quantity, alternate = self.fields["activity_quantity"], self.fields["alternate_quantity"]
+        self.fields["activity_quantity"] = replace(alternate, name="activity_quantity")
+        self.fields["alternate_quantity"] = replace(quantity, name="alternate_quantity")
+        unit = self.fields.get("activity_unit")
+        shown = self.other_unit or ReviewedField(
+            name="activity_unit", extracted=alternate.unit, unit=None, status=alternate.status,
+            value=alternate.unit if alternate.status in REVIEWED else None, source_reference=alternate.source_reference)
+        if unit is not None:
+            self.fields["activity_unit"], self.other_unit = shown, unit
+        self.swapped = not self.swapped
+
+    def may_swap_to_alternate(self, explicit: bool) -> bool:
+        """Whether the other quantity may count instead. Never one a person rejected (or asked for more evidence on):
+        the accepted quantity keeps counting. One nobody has decided yet counts only when a person chose it
+        (``explicit``; the record then waits for its acceptance) or when the counting quantity is not accepted either."""
+
+        other, current = self.fields["alternate_quantity"], self.fields["activity_quantity"]
+        if other.status in ("rejected", "needs_more_evidence"):
+            return False
+        return other.status in REVIEWED or explicit or current.status not in REVIEWED
+
+    def count_dimension(self, dimension: str) -> None:
+        """The line counts in ``dimension`` (its company unit's): when a person has not chosen and only the other
+        quantity is in it, that one counts."""
+
+        if not self.has_alternate or self.basis_decided:
+            return
+
+        def of(item: ReviewedField) -> str | None:
+            try:
+                return fuel_units.dimension_of(str(item.unit)) if item.unit else None
+            except fuel_units.UnitError:
+                return None
+
+        if (of(self.fields["activity_quantity"]) != dimension and of(self.fields["alternate_quantity"]) == dimension
+                and self.may_swap_to_alternate(explicit=False)):
+            self.swap_alternate()
 
     @property
     def label(self) -> str:
@@ -576,6 +644,25 @@ class ReviewedRecord:
         if len(names) == 1:
             return ["start", "end"] if absent else []
         return [side for side, n in zip(("start", "end"), names) if n in absent]
+
+    def unaccepted_period_fields(self) -> list[str]:
+        """The service period fields of this record that the rules read and that nobody has accepted or rejected (E6,
+        R30): the record waits for them before it counts. A period with nothing read, one Sustentra's AI only
+        suggested (it is no date until accepted: BE-15d), or one a reviewer rejected, is not waited for: that is
+        ``date_missing`` (the record counts undated, the red dot). Only the
+        types with a service period (stationary, electricity, steam and hot or chilled water); a mobile
+        transaction date or a refrigerant service date is not one."""
+
+        if self.canonical_type_id not in PERIOD_TYPES:
+            return []
+        waiting = []
+        for name in PERIOD_FIELDS:
+            item = self.fields.get(name)
+            if item is None or item.status in REVIEWED or item.status == "rejected":
+                continue
+            if to_date(item.extracted) is not None:  # an AI suggestion is hidden (``extracted`` None): date_missing
+                waiting.append(name)
+        return waiting
 
     @property
     def date_missing(self) -> bool:
@@ -1159,6 +1246,7 @@ def group_reviewed_records(document: dict[str, Any], canonical_type_id: str, ite
         value = None
         ai_reads: list[Any] = []
         ai_pending = False
+        ai_value: Any = None
         extracted = item.get("normalized_value")
         unit = item.get("unit")
         if review and status in REVIEWED:
@@ -1170,6 +1258,7 @@ def group_reviewed_records(document: dict[str, Any], canonical_type_id: str, ite
             if status == "unreviewed" and str(item.get("field_name")) in AI_IDENTIFIER_FIELDS:
                 ai_reads = [extracted]  # shown under Source identifiers only, labelled as Claude's reading
             ai_pending = status == "unreviewed" and not _blank(extracted)
+            ai_value = extracted if ai_pending else None
             extracted, unit = None, None
         candidates.setdefault(item.get("record_index"), {}).setdefault(str(item.get("field_name")), []).append(ReviewedField(
             name=str(item.get("field_name")), extracted=extracted, unit=unit,
@@ -1180,11 +1269,33 @@ def group_reviewed_records(document: dict[str, Any], canonical_type_id: str, ite
             history=list(resolved.history) if with_history else [],
             reread_changed=resolved.reread_changed,
             flags=[VALUE_CHANGED] if resolved.value_changed else [], ai_reads=ai_reads,
-            ai_pending=ai_pending))
+            ai_pending=ai_pending, ai_value=ai_value,
+            not_found_required="field_not_found" in (item.get("validation_flags") or [])))
     grouped = {record: {name: _one_field(same) for name, same in fields.items()}
                for record, fields in candidates.items()}
-    return [ReviewedRecord(document_id, document.get("file_name"), canonical_type_id, record_index, fields)
-            for record_index, fields in grouped.items()]
+    records = [ReviewedRecord(document_id, document.get("file_name"), canonical_type_id, record_index, fields)
+               for record_index, fields in grouped.items()]
+    for record in records:
+        if record.has_alternate:
+            _apply_basis(record)
+    return records
+
+
+def _apply_basis(record: ReviewedRecord) -> None:
+    """E7: the quantity that counts on a bill with two (``quantity_basis``): a person's choice (accepted or edited),
+    else the reader's default (the unit the bill bills in)."""
+
+    item = record.fields.get("quantity_basis")
+    if item is None:
+        return
+    decided = item.status in REVIEWED
+    basis = item.value if decided and item.value in ("primary", "alternate") else item.extracted
+    record.basis_decided = decided and item.value in ("primary", "alternate")
+    if basis == "alternate" and record.may_swap_to_alternate(explicit=record.basis_decided):
+        record.swap_alternate()
+    elif (not record.basis_decided and record.fields["activity_quantity"].status in ("rejected", "needs_more_evidence")
+          and record.fields["alternate_quantity"].status in REVIEWED):
+        record.swap_alternate()  # the first quantity was turned down and the second one is accepted: it counts
 
 
 def _one_field(same: list[ReviewedField]) -> ReviewedField:

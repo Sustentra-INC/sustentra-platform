@@ -161,6 +161,7 @@ class EmailPackage:
     message_id: str = ""
     body_text: str = ""
     body_source: str = "none"  # plain | html | none
+    body_html: str = ""  # the HTML the message text was made from, as the sender wrote it (never shown unsanitized)
     attachments: list[EmailPart] = field(default_factory=list)
     nested: list[EmailPackage] = field(default_factory=list)
     notes: list[tuple[str, str]] = field(default_factory=list)  # (warning code, sentence)
@@ -455,7 +456,9 @@ def _package(message: EmailMessage, *, depth: int, walk: _Walk, path: list[str])
     )
     body = _find_body(message)
     if body is not None:
-        package.body_text, package.body_source = _body_text(body, walk)
+        raw_html: list[str] = []
+        package.body_text, package.body_source = _body_text(body, walk, raw_html)
+        package.body_html = raw_html[0] if raw_html else ""
     _collect(message, package, body=body, depth=depth, walk=walk, path=path, in_alternative=False)
     return package
 
@@ -786,7 +789,7 @@ def _find_body(message: EmailMessage) -> EmailMessage | None:
     return best[1] if best else None
 
 
-def _body_text(part: Message, walk: _Walk) -> tuple[str, str]:
+def _body_text(part: Message, walk: _Walk, keep_html: list[str] | None = None) -> tuple[str, str]:
     """A text part as text: no more is decoded than the email's budget still allows (HTML
     has its own budget, ``MAX_HTML_CHARS``, since turning it into text costs more)."""
 
@@ -801,6 +804,8 @@ def _body_text(part: Message, walk: _Walk) -> tuple[str, str]:
         text, walk.text_cut = text[:room], True
     if html:
         walk.html_chars_left -= len(text)
+        if keep_html is not None:  # B-9: the rendered view shows the HTML itself, sanitized, not this text
+            keep_html.append(text)
         text = html_to_text(text)
     return _within_text_budget(_tidy(text), walk), "html" if html else "plain"
 

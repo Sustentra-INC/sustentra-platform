@@ -386,6 +386,9 @@ def test_save_into_a_line_files_the_new_document_records_where_it_came_from_and_
     assert body["document"]["file_name"] == "modesto_gas_aug_2025.pdf" and body["document"]["document_id"] == new_id
     decision = decisions_of(engagement)[new_id]
     assert decision["placements"] == [{"from": "*", "to": GAS_KENT}]
+    # B-11: the person's pick is recorded (who, when), so the line may give the fuel type of its records
+    assert decision["placedOn"][GAS_KENT]["by"] and decision["placedOn"][GAS_KENT]["at"]
+    assert decision["placedOn"][GAS_KENT]["picked"] is True
     assert decision["origin"]["kind"] == "request_reply" and decision["origin"]["file_id"] == file_id
     assert decision["origin"]["ask_id"] == "ASK-1" and decision["origin"]["reply_id"] == reply["id"]
     assert decision["origin"]["saved_by"] and decision["origin"]["saved_at"]
@@ -492,6 +495,8 @@ def test_replace_supersedes_the_old_document_and_its_values_leave_the_totals(wor
     decisions = decisions_of(engagement)
     assert decisions[new_id]["relationships"] == [{"kind": "supersedes", "otherDocumentId": "D0", "origin": "request_reply"}]
     assert decisions[new_id]["placements"] == [{"from": "*", "to": GAS_KENT}]
+    # B-11: D0 was placed by the system (no move recorded), so the replacement is system-placed: no note inherited
+    assert "placedOn" not in decisions[new_id]
     assert decisions[new_id]["origin"]["replaced_document_id"] == "D0"
     after = recalculate(world, engagement)  # the very recalculation the reviewer's own "supersedes" feeds
     assert totals(before) and totals(after) == []
