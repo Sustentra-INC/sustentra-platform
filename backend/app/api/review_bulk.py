@@ -41,7 +41,7 @@ from backend.app.core.auth import CurrentUser
 from backend.app.core.db import get_db_session
 from backend.app.repositories.s1_postgres import EvidenceOwnedElsewhere, is_lock_timeout
 from backend.app.services import calculation_lines as cl
-from backend.app.services import category_lock, engagement_service, line_fuel, partly_read
+from backend.app.services import ai_value_check, category_lock, engagement_service, line_fuel, partly_read
 from backend.app.services.engagement_recalculation_service import parse_inputs
 from backend.app.services.reviewed_evidence import MOBILE, STATIONARY
 from backend.app.services.review_bulk_service import AI_DISAGREES_REASON, Plan, plan_accept_all
@@ -196,6 +196,15 @@ def _partly_read(document: dict[str, Any], decision: dict[str, Any] | None) -> b
     return partly_read.blocks(run, decision, document)
 
 
+def _agreed(results: list[dict[str, Any]], accepted: list[str]) -> dict[str, int]:
+    """``agreed``: how many of the accepted values the rules and Sustentra's AI read the same (the agreement check,
+    ``ai_value_check``); a count only, and it changes nothing about what is accepted. Absent while the check is off."""
+
+    if not ai_value_check.enabled() or not results:
+        return {}
+    return {"agreed": ai_value_check.agreed_count(results[-1].get("items") or [], accepted)}
+
+
 def _held(skipped: list[dict[str, Any]]) -> dict[str, int]:
     """The values left, counted by reason (BE-15d): what the "N held back" line says."""
 
@@ -226,7 +235,8 @@ async def accept_all_preview(
     records, unbuildable = service.prepare_accepts(plan.accept, user.email or "preview", None)
     skipped = [*plan.skipped, *({"field": str(c.get("candidate_id") or ""), "reason": "invalid"} for c, _ in unbuildable)]
     return {"would_accept": len(records), "fields": [r["candidate_id"] for r in records], "skipped": skipped,
-            "held": _held(skipped), "document_id": document_id}
+            "held": _held(skipped), "document_id": document_id,
+            **_agreed(results, [r["candidate_id"] for r in records])}
 
 
 @router.post("/engagements/{engagement_id}/documents/{document_id}/accept-all")
@@ -298,4 +308,5 @@ async def accept_all(
         "skipped": skipped,
         "held": _held(skipped),
         "document_id": document_id,
+        **_agreed(results, [r["candidate_id"] for r in records]),
     }

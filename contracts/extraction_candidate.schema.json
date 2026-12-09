@@ -92,6 +92,21 @@
         "source_reference": { "type": "object" }
       }
     },
+    "ai_check": {
+      "description": "Optional. Set on a value the rules read when the agreement check ran (a second, independent read by Sustentra's AI): state agree, disagree, ai_silent or not_checked. disagree carries the other value (ai_value, ai_unit) and a kind, and comes with the flag ai_disagrees and ai_alternative; the value above is unchanged. reason says why a value is not_checked, or ai_silent when the AI's answer was not usable. Never a validation flag: agree, ai_silent and not_checked change nothing. Absent when the check did not run.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v", "state"],
+      "properties": {
+        "v": { "type": "integer" },
+        "state": { "type": "string", "enum": ["agree", "disagree", "ai_silent", "not_checked"] },
+        "reason": { "type": "string", "enum": ["cap_reached", "check_limit", "read_stopped", "no_text", "ai_off", "unparseable", "not_asked"] },
+        "kind": { "type": "string", "enum": ["value", "other_quantity", "unit"] },
+        "ai_value": { "type": ["string", "number", "boolean", "null"] },
+        "ai_unit": { "type": ["string", "null"] },
+        "flag_by_check": { "type": "boolean" }
+      }
+    },
     "carried_from": {
       "description": "Optional. Set on a record of a file with several records when its value was read once in the header and the record prints none of its own: the document's top (scope document) or its sheet's title rows (scope sheet). source_reference already points at the header's page, cell or box. Carried is not accepted: it needs a person like any other value.",
       "type": "object",

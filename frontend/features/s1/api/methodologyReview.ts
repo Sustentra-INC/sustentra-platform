@@ -26,7 +26,11 @@ export interface CatalogField {
   group: string;
   groupLabel: string;
   label: string;
-  kind: "text" | "enum" | "entity" | "factor" | "gwp" | string;
+  kind: "text" | "enum" | "entity" | "factor" | "gwp" | "year" | string;
+  /** The id of the box the field is drawn in (`boxes[].box`); a reviewer-added row carries its group's box. */
+  box?: string;
+  /** The seven gas rows: they show together once any one has a value (the server decides; see `shown` on the record). */
+  shown_with_any?: string[];
   /** An enum's values; for gwp `{set, horizon}`; for an entity `{operational_control}`. */
   allowed?: string[] | Record<string, string[]>;
   /** Display names of allowed values, e.g. `{set: {AR5: "..."}}` for gwp. */
@@ -139,8 +143,6 @@ export interface MethodologyRecord {
   userAdded: boolean;
   /** What an empty row reads: not checked yet (no Claude run), not detected (a run found nothing), or it has a value. */
   displayState?: "not_checked" | "not_detected" | "has_value" | string;
-  /** Why a conditional row is on the page although its condition is not met (a sentence from the server). */
-  shownNote?: string | null;
   /** False for an optional row that is hidden until it has a value or the reviewer adds it. */
   shown?: boolean;
   suggestion: MethodologySuggestion | null;
@@ -195,7 +197,31 @@ export interface DocumentRead {
 /** Whether a read is waiting or running now. */
 export const autoReadActive = (a: AutoRead | null | undefined): boolean => a?.state === "waiting" || a?.state === "reading";
 
+/** One box of the page, in the order the server sends them (Claire's sheet). */
+export interface MethodologyBox {
+  box: string;
+  label: string;
+  fieldIds: string[];
+  rowGroups: string[];
+  /** False for a scope box that Scopes covered leaves out: the box is not drawn. */
+  shown: boolean;
+  /** The `target_key` of a `methodology_section` note on the box. */
+  notesKey: string;
+  /** The `source.fieldKey` of a client request on the whole box (`box:<id>`). */
+  requestKey: string;
+}
+
+/** Notes filed under a section that is no longer a box (the old combined Scope 2): counts only. */
+export interface UnplacedNote {
+  notesKey: string;
+  notesCount: number;
+  latestNoteAt: string | null;
+}
+
 export interface MethodologyReviewData {
+  /** The page's boxes, in order. Empty only on a server that does not send them. */
+  boxes: MethodologyBox[];
+  unplacedNotes: UnplacedNote[];
   /** The automatic read of summary documents, when one is waiting, running or was skipped just now. */
   autoRead?: AutoRead | null;
   fields: MethodologyRecord[];
@@ -225,17 +251,20 @@ export interface PrefillResult {
 const base = (engagementId: string) => `/engagements/${encodeURIComponent(engagementId)}/methodology-review`;
 const field = (engagementId: string, fieldId: string) => `${base(engagementId)}/${encodeURIComponent(fieldId)}`;
 
-type WireRecord = { field_id: string; user_added?: boolean; display_state?: string; shown_note?: string | null } & Omit<
-  MethodologyRecord,
-  "fieldId" | "userAdded" | "displayState" | "shownNote"
->;
+type WireRecord = { field_id: string; user_added?: boolean; display_state?: string } & Omit<MethodologyRecord, "fieldId" | "userAdded" | "displayState">;
+type WireBox = { box: string; label: string; field_ids: string[]; row_groups?: string[]; shown: boolean; notes_key: string; request_key: string };
+type WireUnplaced = { notes_key: string; notes_count: number; latest_note_at?: string | null };
 type WireDef = { field_id: string; group_label: string; allowed_labels?: CatalogField["allowedLabels"]; user_added?: boolean } & Omit<
   CatalogField,
   "fieldId" | "groupLabel" | "allowedLabels" | "userAdded"
 >;
 
-function readRecord({ field_id, user_added, display_state, shown_note, ...rest }: WireRecord): MethodologyRecord {
-  return { ...rest, fieldId: field_id, userAdded: Boolean(user_added), displayState: display_state, shownNote: shown_note ?? null };
+function readRecord({ field_id, user_added, display_state, ...rest }: WireRecord): MethodologyRecord {
+  return { ...rest, fieldId: field_id, userAdded: Boolean(user_added), displayState: display_state };
+}
+
+function readBox(b: WireBox): MethodologyBox {
+  return { box: b.box, label: b.label, fieldIds: b.field_ids, rowGroups: b.row_groups ?? [], shown: b.shown, notesKey: b.notes_key, requestKey: b.request_key };
 }
 
 function readDef({ field_id, group_label, allowed_labels, user_added, ...rest }: WireDef): CatalogField {
@@ -251,8 +280,13 @@ export async function getMethodologyReview(engagementId: string): Promise<Method
     row_groups: string[];
     ai: AiStatus;
     auto_read?: AutoRead | null;
+    boxes?: WireBox[];
+    unplaced_notes?: WireUnplaced[];
   }>(base(engagementId));
-  return { autoRead: wire.auto_read ?? null, ai: wire.ai, groups: wire.groups, rowGroups: wire.row_groups, catalog: wire.catalog.map(readDef), fields: wire.fields.map(readRecord) };
+  return {
+    boxes: (wire.boxes ?? []).map(readBox),
+    unplacedNotes: (wire.unplaced_notes ?? []).map((n) => ({ notesKey: n.notes_key, notesCount: n.notes_count, latestNoteAt: n.latest_note_at ?? null })),
+    autoRead: wire.auto_read ?? null, ai: wire.ai, groups: wire.groups, rowGroups: wire.row_groups, catalog: wire.catalog.map(readDef), fields: wire.fields.map(readRecord) };
 }
 
 /** The small status the Evidence page polls: is Sustentra's AI reading summary documents by itself? */
@@ -324,4 +358,55 @@ export async function getDocumentLocations(engagementId: string, documentId: str
     `${base(engagementId)}/documents/${encodeURIComponent(documentId)}/locations`
   );
   return wire.items.map(({ field_id, ...rest }) => ({ ...rest, fieldId: field_id }));
+}
+
+/** A field a whole-box Accept left alone, with the server's sentence for why. */
+export interface BoxSkipped {
+  fieldId: string;
+  label: string;
+  code: string;
+  reason: string;
+}
+
+export interface BoxAcceptResult {
+  box: string;
+  label: string;
+  accepted: string[];
+  skipped: BoxSkipped[];
+}
+
+type WireSkipped = { field_id: string; label: string; code: string; reason: string };
+
+export const readSkipped = (items: unknown): BoxSkipped[] =>
+  Array.isArray(items) ? (items as WireSkipped[]).map((s) => ({ fieldId: s.field_id, label: s.label, code: s.code, reason: s.reason })) : [];
+
+/** Accept every pending field of a box that has something to accept. A 409 (nothing to accept, the box is hidden, someone else is saving)
+ *  throws an ApiError whose message is the server's sentence; its `body.detail.skipped` says what was left. */
+export async function acceptBox(engagementId: string, box: string): Promise<BoxAcceptResult> {
+  const wire = await api<{ box: string; label: string; accepted: string[]; skipped: WireSkipped[] }>(`${base(engagementId)}/boxes/${encodeURIComponent(box)}/accept`, { method: "POST", body: {} });
+  return { box: wire.box, label: wire.label, accepted: wire.accepted ?? [], skipped: readSkipped(wire.skipped) };
+}
+
+/** The skipped list a 409 carries in `detail`. */
+export function skippedOfError(error: unknown): BoxSkipped[] {
+  const body = (error as { body?: { detail?: { skipped?: unknown } } } | null)?.body;
+  return readSkipped(body?.detail?.skipped);
+}
+
+/** One line of a box's edit log, newest first. A whole-box Accept has `scope: "box"` and only `text`. */
+export interface BoxHistoryEntry {
+  scope: "field" | "box" | string;
+  at: string;
+  by: { name: string; login: string } | null;
+  label: string;
+  fromText: string | null;
+  toText: string | null;
+  text: string;
+}
+
+export async function getBoxHistory(engagementId: string, box: string): Promise<BoxHistoryEntry[]> {
+  const wire = await api<{ items: { scope: string; at: string; by?: { name: string; login: string } | null; label?: string; from_text?: string | null; to_text?: string | null; text?: string }[] }>(
+    `${base(engagementId)}/boxes/${encodeURIComponent(box)}/history`
+  );
+  return wire.items.map((i) => ({ scope: i.scope, at: i.at, by: i.by ?? null, label: i.label ?? "", fromText: i.from_text ?? null, toText: i.to_text ?? null, text: i.text ?? "" }));
 }
