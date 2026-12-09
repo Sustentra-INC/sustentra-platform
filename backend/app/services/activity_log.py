@@ -456,7 +456,7 @@ def short_name(name: str) -> str:
 def initials(name: str) -> str:
     parts = [p for p in re.split(r"[\s@._-]+", name) if p]
     if not parts:
-        return "?"
+        return ""
     if len(parts) == 1:
         return parts[0][:2].upper()
     return (parts[0][0] + parts[-1][0]).upper()

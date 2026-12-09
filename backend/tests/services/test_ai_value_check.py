@@ -110,8 +110,8 @@ def test_the_same_printed_number_in_unconvertible_units_is_a_unit_disagreement()
     ("meter_number", "MTR-4471", "mtr 4471", "agree"),
     ("invoice_number", "INV-100", "INV-1001", "disagree"),
     ("vehicle_or_equipment_id", "GEN-1", "GEN-1 North", "disagree"),
-    ("supplier_name", "POLAR RIDGE", "POLAR RIDGE Refrigeration", "agree"),
-    ("facility_name", "Kent Cannery", "Kent Cannery Plant 2", "agree"),
+    ("supplier_name", "POLAR RIDGE", "POLAR RIDGE Inc.", "agree"),  # only a legal suffix may be added
+    ("facility_name", "Kent Cannery", "Kent Cannery Plant 2", "disagree"),
 ])
 def test_the_name_prefix_rule_is_for_names_only_ids_match_exactly(field: str, rule: str, ai: str, state: str) -> None:
     label = avc.compare({"field_name": field, "normalized_value": rule, "raw_value": rule, "unit": None},
@@ -129,7 +129,7 @@ def test_an_unconvertible_quantity_pair_that_differs_is_another_quantity() -> No
     ("2025-10-01", "2025-10-01", "agree", None),
     ("2025-10-01", "2025-10-02", "disagree", None),
     ("2025-10-01", "October 1", "ai_silent", "unparseable"),  # no year: not a date
-    ("POLAR RIDGE", "POLAR RIDGE Refrigeration", "agree", None),  # a whole-token prefix
+    ("POLAR RIDGE", "POLAR RIDGE Refrigeration", "disagree", None),  # a longer name is another name
     ("polar  ridge", "Polar Ridge", "agree", None),
     ("POLAR RIDGE", "POLAR RIDGEWAY", "disagree", None),  # not a whole token
     ("Meridian Power", "Acme Energy", "disagree", None),
@@ -219,9 +219,9 @@ def test_a_masked_account_number_is_silent_never_a_disagreement() -> None:
     assert states(out) == {"account_number": "ai_silent"} and AI_DISAGREES not in out["items"][0]["validation_flags"]
 
 
-def test_a_supplier_name_that_extends_the_rules_name_agrees() -> None:
-    lines = [(1, "Supplier POLAR RIDGE Refrigeration")]
-    claude = FakeClaude([read("supplier_name", "POLAR RIDGE Refrigeration", "Supplier POLAR RIDGE Refrigeration", "L1")])
+def test_a_supplier_name_that_adds_a_legal_suffix_agrees() -> None:
+    lines = [(1, "Supplier POLAR RIDGE Inc.")]
+    claude = FakeClaude([read("supplier_name", "POLAR RIDGE Inc.", "Supplier POLAR RIDGE Inc.", "L1")])
     out, _ = check(claude, [candidate("supplier_name", "POLAR RIDGE")], lines=lines)
     assert states(out) == {"supplier_name": "agree"}
 

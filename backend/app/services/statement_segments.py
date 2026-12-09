@@ -47,6 +47,7 @@ from backend.app.services.stationary_combustion_extractor import (
 _PERIOD_LABELS = tuple(sorted(
     {label for group in RANGE_PERIOD_LABELS for label in group if label != "period"},
     key=lambda label: (-len(label), label)))  # longest first, then by name: the same order in every process
+_FROM_PREFIX_RE = re.compile(r"^\s*from\b\s*:?\s*", re.IGNORECASE)
 _TITLE_RE = re.compile(r"\b(?:statement|invoice|bill)\b")
 _TITLE_MAX_WORDS = 8
 _TITLE_REACH = 14  # how far above its period line a statement's title can sit
@@ -91,6 +92,7 @@ def _labelled_period(row: Row) -> tuple[str, tuple[str, str]] | None:
             if text.startswith(label) and (len(text) == len(label) or text[len(label)] in ": "):
                 after = cell.text[len(label):].lstrip(" :")
                 value = after if after.strip() else " ".join(c.text for c in row.cells[at + 1: at + 2])
+                value = _FROM_PREFIX_RE.sub("", value)  # "Service period From: Apr 01, 2025 To: Apr 30, 2025"
                 first = parse_date(value)
                 dates = parse_dates(value)
                 if first is not None and first[1] == 0 and len(dates) >= 2:

@@ -314,6 +314,18 @@ export function qualityChecks(c: Calculated): QualityCheck[] {
       detail: { period: "Jul 2025" },
     });
   }
+  // The live server sends a short title and the documents' file names with each finding; the demo does the same.
+  const titles: Record<string, string> = {
+    missing_month: "Missing months",
+    missing_service_period: "No service period",
+    crosses_reporting_period: "Bill crosses period edge",
+    outside_reporting_period: "Outside reporting period",
+    duplicate_bill: "Possible duplicate",
+  };
+  for (const q of checks) {
+    q.title = titles[q.trigger];
+    q.document_refs = q.documents.map((id, i) => ({ document_id: id, file_name: q.records[i] ?? id }));
+  }
   return checks.sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity]);
 }
 

@@ -151,10 +151,16 @@ export interface RecalcNeedsInput {
     | "steam_heat_content"
     | "thermal_type"
     | "company_activity"
-    | "calculation_lines";
+    | "calculation_lines"
+    | "possible_double_count";
   /** Absent on a calculation_lines item (the lines could not be built at all). */
   key?: string;
   message?: string;
+  /** possible_double_count: the finding's short label, id, trigger and documents (absent from an older backend). */
+  title?: string;
+  finding_id?: string;
+  trigger?: string;
+  document_refs?: { document_id: string; file_name: string }[];
   options?: string[];
   /** The roll-up source the question holds open (absent from older results). */
   category?: RollupSourceKey;
@@ -601,7 +607,14 @@ export interface QualityCheck {
   facility: string;
   documents: string[];
   records: string[];
+  /** The full explanation: shown behind "Details". */
   message: string;
+  /** A short label of 2 to 5 words (absent from an older backend: the message is shown instead). */
+  title?: string;
+  /** The key fact in a few words ("Mar, Apr", "14 of 31 days in the period"), shown after the title. */
+  summary?: string;
+  /** The documents the finding names, with their file names (empty for missing months and gaps: no document is the problem). */
+  document_refs?: { document_id: string; file_name: string }[];
   detail: Record<string, unknown>;
   /** The finding's id, for the resolve route. Duplicate and overlap findings only (verification.md). */
   id?: string;
@@ -629,8 +642,9 @@ export interface RecordQualityFlag {
   other_record_key?: string;
   other_document_id?: string;
   other_label?: string;
-  /** The server's sentence, shown as sent. */
+  /** The server's sentence, shown as sent (behind "Details" when `title` is there). */
   reason: string;
+  title?: string;
   resolved?: QualityResolved | null;
   open?: boolean;
 }

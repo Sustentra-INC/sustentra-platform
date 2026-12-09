@@ -88,3 +88,17 @@ def test_an_empty_engagement_lists_nothing(store: FakeStore) -> None:  # noqa: F
     engagement_id = make_engagement(store)
     assert call("GET", path(engagement_id, "documents"), "a_member").json() == {
         "engagement_id": engagement_id, "items": []}
+
+
+# --- the review-state batch, through the real guard and Postgres ----------------------------------
+
+def test_the_review_state_lists_the_documents_and_hides_them_from_another_org(store: FakeStore) -> None:  # noqa: F811
+    engagement_id = make_engagement(store, docs=3)
+    response = call("GET", path(engagement_id, "documents/review-state"), "a_member")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["engagement_id"] == engagement_id
+    assert {i["document_id"] for i in body["items"]} == set(listed(engagement_id))
+    for item in body["items"]:
+        assert set(item) == {"document_id", "evidence_id", "latest_run", "extraction_result", "reviews"}
+    assert call("GET", path(engagement_id, "documents/review-state"), "b_member").status_code == 404

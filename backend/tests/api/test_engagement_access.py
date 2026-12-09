@@ -65,12 +65,14 @@ def world(tmp_path: Any, monkeypatch: pytest.MonkeyPatch, client: TestClient) ->
 def test_a_member_reaches_their_engagement_and_documents(client: TestClient, world: set[str]) -> None:
     assert client.get("/v1/documents/DOC-1").status_code == 200
     assert client.get("/v1/engagements/ENG-1/documents").status_code == 200
+    assert client.get("/v1/engagements/ENG-1/documents/review-state").status_code == 200
     assert client.get("/v1/documents/DOC-1/reviews").status_code == 200
     assert client.get("/v1/evidence/EV-1/reviews").status_code == 200
 
 
 @pytest.mark.parametrize("url", [
     "/v1/engagements/ENG-2/documents",
+    "/v1/engagements/ENG-2/documents/review-state",
     "/v1/engagements/ENG-2/processing-runs",
     "/v1/engagements/ENG-2/approved-evidence",
     "/v1/documents/DOC-2",
@@ -133,6 +135,13 @@ def test_another_orgs_admin_is_not_helped(act_as: Callable[..., Any], client: Te
     assert client.get("/v1/documents/DOC-2").status_code == 404
 
 
+def test_a_client_user_is_refused_the_review_state(act_as: Callable[..., Any], client: TestClient, world: set[str]) -> None:
+    """BE-8: the portal's client role reaches no S1 route, this one included, even on an engagement it is in."""
+    act_as("client", ORG_A)
+    response = client.get("/v1/engagements/ENG-1/documents/review-state")
+    assert (response.status_code, response.json()) == (404, {"detail": "not_found"})
+
+
 def test_a_hostile_id_is_a_404_not_a_500(client: TestClient, world: set[str]) -> None:
     for value in ("x" * 5000, "%E2%82%AC%F0%9F%98%80", "..%2F..%2Fetc", "00000000-0000-0000-0000-000000000000"):
         for url in (f"/v1/engagements/{value}/documents", f"/v1/documents/{value}"):
@@ -147,6 +156,7 @@ def test_a_hostile_id_is_a_404_not_a_500(client: TestClient, world: set[str]) ->
 
 @pytest.mark.parametrize("template", [
     "/v1/engagements/{}/documents",
+    "/v1/engagements/{}/documents/review-state",
     "/v1/engagements/{}",
     "/v1/documents/{}",
     "/v1/documents/{}/content",

@@ -326,3 +326,70 @@ def test_grouping_is_per_counted_state_and_a_lone_bill_keeps_its_wording_and_day
 def test_the_old_trigger_id_is_gone_from_findings() -> None:
     old = bill("OLD", "2024-01-03", "2024-02-01")
     assert all(f["trigger"] != "outside_period_counted" for f in run_checks([old], YEAR))
+
+
+# ---- short titles: one label per trigger, the message stays the detail ----
+def test_every_finding_has_a_short_title_and_the_document_names() -> None:
+    findings = run_checks([bill("A", "2025-01-01", "2025-01-31", file_name="FresnoDC_Gas_2025-07.pdf"),
+                           bill("B", "2025-01-01", "2025-01-31", file_name="copy.pdf")], YEAR)
+    dup = next(f for f in findings if f["trigger"] == "same_document_reuploaded_with_different_file_name")
+    assert dup["title"] == "Same document twice"
+    assert dup["document_refs"] == [{"document_id": "A", "file_name": "FresnoDC_Gas_2025-07.pdf"},
+                                    {"document_id": "B", "file_name": "copy.pdf"}]
+    assert dup["message"].startswith("FresnoDC_Gas_2025-07.pdf and copy.pdf hold the same 1 record")
+    assert all(1 <= len(f["title"].split()) <= 5 for f in findings)
+
+
+def test_titles_by_trigger() -> None:
+    from backend.app.services.data_quality_checks import _title
+
+    cases = {
+        ("missing_month", "purchased_electricity"): "Missing months",
+        ("incomplete_year", "purchased_electricity"): "Period gap",
+        ("duplicate_statement_in_same_file", "purchased_electricity"): "Statement printed twice",
+        ("same_document_reuploaded_with_different_file_name", "mobile_combustion"): "Same document twice",
+        ("duplicate_period_amount_with_different_invoice_id", "purchased_electricity"): "Same bill on two documents",
+        ("duplicate_period_amount_with_different_invoice_id", "mobile_combustion"): "Same fill-up on two documents",
+        ("duplicate_counting_risk", "stationary_combustion"): "Possible duplicate",
+        ("duplicate_counting_risk", "mobile_combustion"): "Same fill-up twice",
+        ("revised_bill_replaces_earlier", "purchased_electricity"): "Bill revised",
+        ("overlapping_period", "purchased_electricity"): "Overlapping days",
+        ("overlap_same_source_different_document_id", "purchased_electricity"): "Overlapping bills",
+        ("cross_year_counted_in_full", "purchased_electricity"): "Bill crosses period edge",
+        ("outside_period", "purchased_electricity"): "Outside reporting period",
+        ("date_missing", "purchased_electricity"): "No service period",
+    }
+    for (trigger, category), title in cases.items():
+        assert _title(trigger, category) == title
+
+
+def test_the_fuel_variant_says_fill_ups_not_meters() -> None:
+    a = bill("FLEET", "2025-01-01", "2025-03-31", account="****0193", category="mobile_combustion",
+             item="diesel", record=1, periodic=False)
+    b = bill("CARD", "2025-01-01", "2025-03-31", account="RL-0093", category="mobile_combustion",
+             item="diesel", record=1, periodic=False)
+    # One more record in the first document, so the two are not a whole document uploaded twice.
+    extra = bill("FLEET", "2025-04-01", "2025-04-30", 55.0, account="****0193", category="mobile_combustion",
+                 item="diesel", record=2, periodic=False)
+    finding = next(f for f in run_checks([a, extra, b], YEAR)
+                   if f["trigger"] == "duplicate_period_amount_with_different_invoice_id")
+    assert finding["title"] == "Same fill-up on two documents"
+    assert "separate fill-ups" in finding["message"] and "meters" not in finding["message"]
+
+
+def test_missing_months_and_gaps_name_no_document_and_carry_a_summary() -> None:
+    findings = run_checks(monthly("A", [1, 2, 5, 6, 7, 8, 9, 10, 11, 12]), YEAR)
+    missing = next(f for f in findings if f["trigger"] == "missing_month")
+    assert missing["title"] == "Missing months" and missing["summary"] == "Mar, Apr"
+    assert missing["document_refs"] == []
+    gap = run_checks([bill("A", "2025-01-15", "2025-12-31")], YEAR)
+    found = next(f for f in gap if f["trigger"] == "incomplete_year" or f["trigger"] == "missing_month")
+    assert found["document_refs"] == [] and found["summary"]
+
+
+def test_cross_year_and_outside_period_carry_a_summary() -> None:
+    findings = run_checks([bill("DEC", "2024-12-15", "2025-01-14"), bill("OLD", "2024-03-01", "2024-03-31")], YEAR)
+    cross = next(f for f in findings if f["trigger"] == "cross_year_counted_in_full")
+    assert cross["summary"] == "14 of 31 days in the period"
+    outside = next(f for f in findings if f["trigger"] == "outside_period")
+    assert outside["summary"] == "1 Mar – 31 Mar"

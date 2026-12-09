@@ -51,9 +51,11 @@ const DOCUMENT = {
 function routeFetch(input: RequestInfo | URL): Promise<Response> {
   const url = String(input);
   if (url.endsWith("/engagements/ENG-1/documents")) return Promise.resolve(json(200, { items: [DOCUMENT] }));
-  if (url.endsWith("/latest-run")) return Promise.resolve(json(404, { detail: "Pipeline run not found." }));
-  if (url.endsWith("/extraction-result/latest")) return Promise.resolve(json(404, { detail: "Not Found" }));
-  if (url.endsWith("/reviews")) return Promise.resolve(json(200, []));
+  if (url.endsWith("/documents/review-state")) {
+    return Promise.resolve(
+      json(200, { engagement_id: "ENG-1", items: [{ document_id: "DOC-1", evidence_id: "EV-1", latest_run: null, extraction_result: null, reviews: [] }] })
+    );
+  }
   return Promise.resolve(json(200, { ...DOCUMENT, email: "member@acme.test", role: "org_member" }));
 }
 
@@ -83,7 +85,7 @@ describe("S1 data seam on cookie auth (FE-007)", () => {
     });
 
     const sent = calls();
-    expect(sent.length).toBeGreaterThanOrEqual(8);
+    expect(sent.length).toBeGreaterThanOrEqual(6);
     for (const { url, init } of sent) {
       expect(url.startsWith("/api/v1/")).toBe(true);
       expect(init.credentials).toBe("same-origin");
@@ -93,9 +95,7 @@ describe("S1 data seam on cookie auth (FE-007)", () => {
       expect.arrayContaining([
         "/api/v1/auth/me",
         "/api/v1/engagements/ENG-1/documents",
-        "/api/v1/pipeline/evidence/EV-1/latest-run",
-        "/api/v1/documents/DOC-1/extraction-result/latest",
-        "/api/v1/documents/DOC-1/reviews",
+        "/api/v1/engagements/ENG-1/documents/review-state",
         "/api/v1/engagements/ENG-1/documents/upload",
         "/api/v1/documents/DOC-1/pipeline/process",
         "/api/v1/evidence/EV-1/fields/fuel_quantity/review",
@@ -134,13 +134,19 @@ describe("S1 data seam on cookie auth (FE-007)", () => {
 
   it("carries the read's own time onto each extracted field", async () => {
     fetchMock.mockImplementation((input: RequestInfo | URL) =>
-      String(input).endsWith("/extraction-result/latest")
+      String(input).endsWith("/documents/review-state")
         ? Promise.resolve(
             json(200, {
-              evidence_id: "EV-1", document_id: "DOC-1", canonical_type_id: "CT-S1-FUELQTY", candidate_count: 1,
-              created_at: "2026-11-15T09:30:00+00:00",
-              items: [{ candidate_id: "C1", evidence_id: "EV-1", document_id: "DOC-1", field_name: "activity_quantity",
-                display_label: "Activity quantity", normalized_value: 120, unit: "therms" }],
+              engagement_id: "ENG-1",
+              items: [{
+                document_id: "DOC-1", evidence_id: "EV-1", latest_run: null, reviews: [],
+                extraction_result: {
+                  evidence_id: "EV-1", document_id: "DOC-1", canonical_type_id: "CT-S1-FUELQTY", candidate_count: 1,
+                  created_at: "2026-11-15T09:30:00+00:00",
+                  items: [{ candidate_id: "C1", evidence_id: "EV-1", document_id: "DOC-1", field_name: "activity_quantity",
+                    display_label: "Activity quantity", normalized_value: 120, unit: "therms" }],
+                },
+              }],
             })
           )
         : routeFetch(input)
@@ -153,6 +159,78 @@ describe("S1 data seam on cookie auth (FE-007)", () => {
     const workspace = await listWorkspaceEvidence("ENG-1");
     expect(workspace.evidence).toHaveLength(1);
     expect(workspace.fields).toEqual([]);
+  });
+
+  it.each([36, 300])("loads %i documents in two requests, not three per document", async (count) => {
+    const docs = Array.from({ length: count }, (_, n) => ({ ...DOCUMENT, document_id: `DOC-${n}`, evidence_id: `EV-${n}` }));
+    fetchMock.mockImplementation((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/engagements/ENG-1/documents")) return Promise.resolve(json(200, { items: docs }));
+      if (url.endsWith("/documents/review-state")) {
+        return Promise.resolve(
+          json(200, {
+            engagement_id: "ENG-1",
+            items: docs.map((d) => ({ document_id: d.document_id, evidence_id: d.evidence_id, latest_run: null, extraction_result: null, reviews: [] })),
+          })
+        );
+      }
+      return Promise.resolve(json(404, { detail: "Not Found" }));
+    });
+    const workspace = await listWorkspaceEvidence("ENG-1");
+    expect(workspace.evidence).toHaveLength(count);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("shares identical reads that are on their way, and never one that started before a write", async () => {
+    const pending: Array<(r: Response) => void> = [];
+    fetchMock.mockImplementation(() => new Promise<Response>((resolve) => pending.push(resolve)));
+    const { api } = await import("../../../lib/api");
+    const first = api<{ n: number }>("/orgs/o/notifications/unread-count", { share: true });
+    const second = api<{ n: number }>("/orgs/o/notifications/unread-count", { share: true });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    // an unmarked read is its own request
+    void api("/orgs/o/notifications/unread-count");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    pending.forEach((resolve) => resolve(json(200, { n: 1 })));
+    const [a, b] = await Promise.all([first, second]);
+    expect(a).toEqual({ n: 1 });
+    expect(a).not.toBe(b);
+    // after the answer, a new read goes out again
+    fetchMock.mockImplementation(() => Promise.resolve(json(200, { n: 2 })));
+    expect(await api("/orgs/o/notifications/unread-count", { share: true })).toEqual({ n: 2 });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    // a write drops what is in flight: the read after it is its own request
+    fetchMock.mockImplementation(() => new Promise<Response>(() => {}));
+    void api("/x", { share: true });
+    void api("/y", { method: "POST", body: {} });
+    void api("/x", { share: true });
+    expect(fetchMock).toHaveBeenCalledTimes(6);
+  });
+
+  it("never joins a shared read that started more than a second ago, and starts clean after a reset", async () => {
+    vi.useFakeTimers();
+    try {
+      const { api, resetSharedReads } = await import("../../../lib/api");
+      fetchMock.mockImplementation(() => new Promise<Response>(() => {})); // never answers
+      void api("/stuck", { share: true });
+      void api("/stuck", { share: true });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(1100);
+      void api("/stuck", { share: true });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      resetSharedReads();
+      void api("/stuck", { share: true });
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not hide a failing review-state as nothing read", async () => {
+    fetchMock.mockImplementation((input: RequestInfo | URL) =>
+      String(input).endsWith("/documents/review-state") ? Promise.resolve(json(404, { detail: "Not Found" })) : routeFetch(input)
+    );
+    await expect(listWorkspaceEvidence("ENG-1")).rejects.toBeInstanceOf(ApiError);
   });
 
   it("surfaces a 401 as an ended session", async () => {

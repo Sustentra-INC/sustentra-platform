@@ -41,6 +41,7 @@ const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const [, id, rest] = m;
     if (rest === "") return json(200, id === "ENG-1" ? ACME : BOLT);
     if (rest === "/documents") return json(200, { items: [] });
+    if (rest === "/documents/review-state") return json(200, { engagement_id: id, items: [] });
     if (rest.startsWith("/evidence-tree")) return json(200, { blocks: { summary: [], unassigned: [], supporting: { scopes: [], unassigned: [] } }, facilities: [], lines: [], set_aside: [] });
     if (rest === "/workpaper-items") return json(200, { items: [] });
   }

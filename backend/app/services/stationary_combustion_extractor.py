@@ -150,6 +150,10 @@ ADDRESS_LABELS: tuple[tuple[str, ...], ...] = (
 # the customer, then the site name (optional), the street, and the city / postal code. A "MAILING ADDRESS"
 # block beside it is never read.
 SERVICE_BLOCK_HEADINGS = ("service for", "service to", "service site", "service premise", "service premises")
+# A bare heading with the block in the column beneath it ("BILL TO" left, "SERVICE ADDRESS" right): the lines
+# under it are the site's name and address, and the bill-to column beside it is never read as the site.
+SERVICE_ADDRESS_HEADINGS = ("service address", "service location", "service at", "premises", "premises address",
+                            "service premises address")
 _STREET_LINE_RE = re.compile(r"^\d+[\w/-]*\s+\S")
 _POSTAL_LINE_RE = re.compile(r"(?:^\d{4,6}\s+\S|\d{4,6}(?:-\d{4})?\s*$)")  # "Tacoma, WA 98421" or "8001 Zürich"
 _BLOCK_LINES = 6
@@ -415,6 +419,14 @@ _PER_HUNDRED_RE = re.compile(r"/\s*\d+\s*[a-z]+")
 _GENERIC_PRODUCT_HEADERS = ("description", "item")
 _FUEL_PRODUCT_HEADERS = ("fuel", "fuel type", "fuel grade", "grade", "product", "commodity")
 _TOTAL_ROW_WORDS = ("total", "totals", "subtotal", "grand total", "annual", "year to date", "ytd", "year total")
+# A label cell that is only a total: "STATEMENT TOTAL", "Grand total", "Total", "Summary by product". It sits in
+# whichever column the statement puts it (often not the first), so any cell of a row that is just this label marks
+# the row as a total, never a transaction.
+_TOTAL_LABEL_CELL_RE = re.compile(
+    r"(?:(?:statement|grand|sub-?|account|invoice|fleet|period|quarter(?:ly)?|monthly|annual|overall|card)\s*)?"
+    r"totals?(?:\s+(?:gallons?|litres?|liters?|usage|quantity|volume|fuel))?\s*:?"
+    r"|summary(?:\s+by\s+\w+)?\s*:?")
+_TOTAL_WORD_IN_LABEL_RE = re.compile(r"\b(?:sub-?)?totals?\s*(?:\([^)]*\))?\s*:?$")  # ends in total: "Total kWh" is a usage row
 # In a run log, a carried-forward line (no date) repeats figures already counted: it is skipped and the table
 # goes on. Whole phrases only: a meter "BAL 7" or a run called "Balance test" is a real line.
 _CARRIED_ROW_PHRASES = ("b/f", "c/f", "brought forward", "carried forward", "opening balance", "closing balance",
@@ -845,7 +857,36 @@ def _is_attention_line(text: str) -> bool:
     return bool(re.match(r"^(attn|attention|c/o|care of)\b", text.strip(), re.I))
 
 
-_CITY_STATE_ZIP = re.compile(r"^[^\d,]+,\s*[A-Z]{2}\s+\d{5}(-\d{4})?\s*$")
+_REGION_CODES = frozenset(
+    "AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR "
+    "PA RI SC SD TN TX UT VT VA WA WV WI WY PR GU VI AB BC MB NB NL NS NT NU ON PE QC SK YT".split())
+_CITY_STATE_ZIP = re.compile(r"^(?P<city>[^\d,]+),\s*(?P<region>[A-Z]{2})(?:\s+(?:\d{5}(?:-\d{4})?|[A-Z]\d[A-Z] ?\d[A-Z]\d))?\s*$")
+_HAS_POSTAL = re.compile(r"(?:\d{5}(?:-\d{4})?|[A-Z]\d[A-Z] ?\d[A-Z]\d)\s*$")
+_LEGAL_SUFFIX = re.compile(r"\b(?:lp|llp|llc|inc|incorporated|co|corp|corporation|ltd|limited|plc|company)\.?$", re.I)
+_BLOCK_END = re.compile(
+    r"^(?:mailing|mail\b|remit|billing|bill\s+to|previous\s+balance|account\s+summary|payment|amount\s+due|"
+    r"total\s+due|current\s+charges|usage|meter\b)", re.I)
+_CURRENCY = re.compile(r"[$€£]\s?\d|\b\d[\d,]*\.\d{2}\b")
+_LABEL_LINE = re.compile(r"^[A-Za-z][\w .&/#'-]{0,40}:(?:\s|$)")
+
+
+def _is_city_line(text: str) -> bool:
+    """"City, ST" with a real US state or Canadian province code (and a postal code, if any), never a company
+    name that ends in a legal suffix ("Halvorsen Fresno, LP")."""
+
+    found = _CITY_STATE_ZIP.match(text.strip())
+    return found is not None and found.group("region") in _REGION_CODES \
+        and not _LEGAL_SUFFIX.search(found.group("city").strip())
+
+
+def _is_block_end(text: str) -> bool:
+    """A line that cannot be part of an address block: a heading, a "Label:" line, an amount, or any line in
+    capitals that names a section."""
+
+    line = " ".join(text.split())
+    if _BLOCK_END.match(line) or _CURRENCY.search(line) or _LABEL_LINE.match(line) or line.endswith(":"):
+        return True
+    return False
 
 
 def _norm(text: str) -> str:
@@ -2208,6 +2249,79 @@ class StationaryCombustionExtractor:
                 return name, address
         return None, None
 
+    def _has_service_heading(self, rows: Sequence[Row]) -> bool:
+        """Whether a bare heading with its block in the column below exists (a heading whose value sits beside it
+        on its own row, or has nothing under it, is the labelled path's, where the bill-to company may still be the last resort)."""
+
+        return any(c.box and _norm(c.text).rstrip(" :") in SERVICE_ADDRESS_HEADINGS
+                   and not self._value_on_the_heading_row(row, c) and bool(self._lines_below(rows, row, c))
+                   for row in rows for c in row.cells)
+
+    def _service_address_block(self, rows: Sequence[Row]) -> tuple[Located | None, Located | None] | None:
+        """(site name, address) from a bare "SERVICE ADDRESS" heading and the lines in the column under it, or
+        None when the document has no such block or it gives nothing safe to use.
+
+        The block is: an optional site name, the street, then the "City, ST" or postal line that ends it. A name is
+        taken only from a line BEFORE the street (or before the city line when no street is given), never from
+        anything after the block, and the bill-to column is never read. Anything that looks like a heading, a
+        label or an amount ends the block."""
+
+        bill_to = self._party_key(rows, BILL_TO_LABELS, beside=True)
+        for row in rows:
+            for head in row.cells:
+                if not head.box or _norm(head.text).rstrip(" :") not in SERVICE_ADDRESS_HEADINGS:
+                    continue
+                if self._value_on_the_heading_row(row, head):
+                    continue  # "Service address: | 12 Mill Rd | Due date | ..." is read by the labelled path
+                name_cell: tuple[Cell, str] | None = None
+                street: tuple[Cell, str] | None = None
+                city: tuple[Cell, str] | None = None
+                for cell, text in self._lines_below(rows, row, head):
+                    if _is_attention_line(text) or _name_key(text.split(",")[0]) == bill_to \
+                            or re.match(r"^p\.?\s?o\.?\s*box\b", text, re.I):
+                        continue
+                    if not text or _is_block_end(text) or self._label_prefix(text, self.ALL_LABELS) is not None:
+                        break
+                    if street is None and _STREET_LINE_RE.match(text):
+                        street = (cell, text)
+                    elif _is_city_line(text) and (street is not None or _HAS_POSTAL.search(text)):
+                        city = (cell, text)
+                        break
+                    elif street is not None or name_cell is not None or text[:1].isdigit():
+                        break  # a second name, or a line after the street that is not the city: the block is over
+                    elif _is_a_site_name(text):
+                        name_cell = (cell, text)
+                name_located = address_located = None
+                if name_cell is not None and (street is not None or city is not None):
+                    cell, text = name_cell
+                    site = Located(text, [cell], row, CONF_NEXT_CELL, label_cell=head, context=f"{head.text} {text}")
+                    name_located, inline_address = self._split_name_address(site)
+                    address_located = inline_address
+                # A name with only a "City, ST" line (a PO box before it is never read): the city is kept as the
+                # address, so placement can tell that the name and the printed place belong to different sites.
+                if address_located is None and (street is not None or (name_located is not None and city is not None)):
+                    parts = ([street] if street is not None else []) + ([city] if city is not None else [])
+                    address_located = Located(", ".join(t for _, t in parts), [c for c, _ in parts], row,
+                                              CONF_NEXT_CELL - 0.05, label_cell=head,
+                                              context=f"{head.text} {', '.join(t for _, t in parts)}")
+                if name_located is not None or address_located is not None:
+                    return name_located, address_located
+        return None
+
+    def _value_on_the_heading_row(self, row: Row, head: Cell) -> bool:
+        """Whether the heading's own row carries its value beside it ("Service address: | 12 Mill Rd"): the next
+        cell to the right is close, is not a label or another heading, and is not a column of its own."""
+
+        right = sorted((c for c in row.cells if c is not head and c.box and head.box and c.left > head.left),
+                       key=lambda c: c.left)
+        if not right or not right[0].text.strip():
+            return False
+        nxt = right[0]
+        if nxt.text.rstrip().endswith((":", "#")) or self._label_prefix(nxt.text, self.ALL_LABELS) is not None \
+                or _norm(nxt.text).rstrip(" :") in SERVICE_ADDRESS_HEADINGS or _is_block_end(nxt.text):
+            return False
+        return nxt.left - head.right <= 0.25
+
     def _facility(self, rows: Sequence[Row]) -> tuple[Located | None, Located | None]:
         """The place the fuel or gas was used, and its street address when the same block gives one.
 
@@ -2217,6 +2331,10 @@ class StationaryCombustionExtractor:
         bill-to, as a ship-to block's company line does, is never taken for the site.
         """
 
+        under_heading = self._service_address_block(rows)
+        if under_heading is not None:
+            return under_heading
+        has_service_heading = self._has_service_heading(rows)
         bill_to = self._party_key(rows, BILL_TO_LABELS, beside=True)
         located = self._find_labeled(rows, FACILITY_LABELS, accept=_is_a_site_name, inline=True, inline_gap=True)
         if located is not None and _name_key(located.raw.split(",")[0]) != bill_to:
@@ -2235,7 +2353,7 @@ class StationaryCombustionExtractor:
         block_name, block_address = self._service_block(rows)  # a two-column SERVICE FOR / MAILING ADDRESS block
         if block_name is not None or block_address is not None:
             return block_name, block_address
-        if BILL_TO_NAME_IS_LAST_RESORT_FACILITY:
+        if BILL_TO_NAME_IS_LAST_RESORT_FACILITY and not has_service_heading:  # the bill-to is never the site then
             billed = self._find_labeled(rows, BILL_TO_LABELS, accept=_has_letters, inline=True, inline_gap=True)
             if billed is not None:
                 customer, customer_address = self._split_name_address(billed)
@@ -2356,18 +2474,21 @@ class StationaryCombustionExtractor:
                 continue
             if re.match(r"^p\.?\s?o\.?\s*box\b", text, re.I):
                 continue
-            if _CITY_STATE_ZIP.match(text):
+            if _is_city_line(text):
                 city = city or text
                 continue
             if text[:1].isdigit():
                 street = street or text
                 continue
-            if name is None and _is_a_site_name(text):
-                name = (cell, text)
+            if name is None and street is None and city is None and _is_a_site_name(text):
+                name = (cell, text)  # only before the street: a name after it is another party's
         address = ", ".join(part for part in (street, city) if part) if street else None
         return name, address
 
     def _address(self, rows: Sequence[Row]) -> Located | None:
+        under_heading = self._service_address_block(rows)
+        if under_heading is not None and under_heading[1] is not None:
+            return under_heading[1]
         return self._find_labeled(rows, ADDRESS_LABELS, accept=lambda v: bool(re.search(r"\d", v)),
                                   accept_bare=lambda v: bool(re.match(r"\d+\s+\S", v)), inline=True,
                                   inline_gap=True) or self._service_block(rows)[1]
@@ -3082,6 +3203,46 @@ class StationaryCombustionExtractor:
                 result.append(alternatives[target].get(record.quantity.row.index, record))
         return result
 
+    def _dated_rows_follow(self, rows: Sequence[Row], position: int, header_cells: Sequence[Cell],
+                           columns: dict[str, int]) -> bool:
+        """Whether a later line of this table has a date and a quantity of its own: a real transaction. Only a
+        table with a date column of its own is judged this way (a transaction list); other tables keep the
+        rule that a total ends reading unless a new meter starts."""
+
+        if not {"date", "start", "end", "range"} & columns.keys():
+            return False
+        if "id" in columns and _norm(header_cells[columns["id"]].text).strip(" :#") in _METER_ID_HEADERS:
+            return False  # a table of meters: after a Total, only a new meter goes on (see _starts_new_meter)
+        for later in rows[position:]:
+            assigned = self._assign_columns(later, header_cells)
+            qty = assigned.get(columns["quantity"]) if "quantity" in columns else None
+            if (qty is not None and parse_number(qty.text) is not None
+                    and any(parse_date(c.text) for c in later.cells)):
+                return True
+        return False
+
+    @staticmethod
+    def _total_label_at(row: Row, date_cells: Sequence[Cell] = ()) -> int | None:
+        """The column of a total label ("Total", "Statement total", "Summary") when the row is a total line, else
+        None. A row with a date is a transaction (a merchant called Total, a vehicle called TOTAL). Without one it
+        is a total when the label is in the first column or sits where the date should be, or when every other
+        cell holds only a number or nothing."""
+
+        if any(parse_date(c.text) for c in row.cells):
+            return None
+        at = next((i for i, c in enumerate(row.cells) if _TOTAL_LABEL_CELL_RE.fullmatch(_norm(c.text).strip())), None)
+        if at is None:
+            # "Card 0193 total", "Diesel subtotal": a label that says total, with only numbers beside it
+            at = next((i for i, c in enumerate(row.cells) if _TOTAL_WORD_IN_LABEL_RE.search(_norm(c.text))
+                       and all(not o.text.strip() or parse_number(o.text) is not None
+                               for j, o in enumerate(row.cells) if j != i)), None)
+        if at is None:
+            return None
+        if at == 0 or any(row.cells[at] is d for d in date_cells) or all(not c.text.strip() or parse_number(c.text) is not None
+                          for i, c in enumerate(row.cells) if i != at):
+            return at
+        return None
+
     def _table_records_core(self, rows: Sequence[Row], header_row: Row, columns: dict[str, int]) -> list[UsageRecord]:
         header_cells = header_row.cells
         header_text = header_cells[columns["quantity"]].text
@@ -3098,6 +3259,7 @@ class StationaryCombustionExtractor:
             _RUN_HOURS_RE.search(_norm(c.text).replace("_", " ")) for c in header_cells)
         records: list[UsageRecord] = []
         after_total = False
+        skip_undated = False  # under a total or summary line followed by dated lines: undated lines are not usage
         widened = False  # inside a block of a meter read as the next number: every row of it is flagged, to its Total
         labels: dict[int, str] = {}  # a two-column table's period label, by record
         document_year = self._document_year(rows) if "label_period" in columns else None
@@ -3125,12 +3287,30 @@ class StationaryCombustionExtractor:
                 continue
             assigned = self._assign_columns(row, header_cells)
             first = _norm(row.cells[0].text)
-            if any(first == w or first.startswith(w + " ") for w in _TOTAL_ROW_WORDS):
-                if first.split(" ")[0] in ("total", "totals", "subtotal"):
-                    widened = False  # a flagged block ends at its Total
-                    after_total = True  # a meter's own total (or the grand total): never a record here
-                    continue
+            date_cells = [assigned[columns[k]] for k in ("date", "start", "end", "range", "label_period")
+                          if k in columns and columns[k] in assigned]
+            total_at = self._total_label_at(row, date_cells)
+            dated = any(parse_date(c.text) for c in row.cells)
+            words_first = None if dated else next(
+                (w for w in _TOTAL_ROW_WORDS if first == w or first.startswith(w + " ")), None)
+            first_is_total = total_at == 0 or (words_first is not None and words_first in ("total", "totals", "subtotal"))
+            if first_is_total or total_at is not None:
+                # A total or summary line is skipped, never a stop, when a dated line with a quantity follows it in
+                # this table (a subtotal per card, a total per product). With none after it, it ends the table (the
+                # statement total and the summary blocks below it). Undated lines under it are not transactions.
+                if not self._dated_rows_follow(rows, position, header_cells, columns):
+                    if first_is_total:
+                        widened = False
+                        after_total = True
+                else:
+                    skip_undated = True
+                continue
+            if words_first is not None:
                 break
+            if skip_undated:
+                if not dated:
+                    continue
+                skip_undated = False
             if after_total:
                 # Past a Total row, reading goes on only when this row starts a new meter. A balance, payment, rate,
                 # fee, history or summary line under a total is not usage.
@@ -3240,6 +3420,20 @@ class StationaryCombustionExtractor:
             records.append(record)
             if "label_period" in columns and (label := assigned.get(columns["label_period"])) is not None:
                 labels[id(record)] = " ".join(label.text.split())
+        if len(records) >= 3:
+            # An unlabelled total: the last line has no date and no identifier, every line above it has one, and its
+            # quantity is the sum of them. It restates them, so it is not a record. (A table whose lines carry no
+            # dates at all is not judged this way: a third line may equal the first two by chance.)
+            last = records[-1]
+            parsed = [parse_number(r.quantity.raw) for r in records]
+            if (last.start is None and last.end is None and not last.hint and all(parsed)
+                    and all(r.start is not None or r.hint for r in records[:-1])
+                    and last.quantity.row is not None
+                    and all(not c.text.strip() or parse_number(c.text) is not None
+                            for c in last.quantity.row.cells)  # a line naming a merchant or vehicle is a fill
+                    and (summed := math.fsum(p[0] for p in parsed[:-1] if p)) > 0
+                    and parsed[-1] is not None and abs(parsed[-1][0] - summed) <= SUMMARY_TOLERANCE * summed):
+                records = records[:-1]
         if labels and any(self._MONTH_LABEL.match(t) for t in labels.values()):
             # months and quarters together: the quarters are subtotals of the months (as in the period-row read)
             records = [r for r in records
