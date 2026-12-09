@@ -123,7 +123,7 @@ _ISSUER_WORDS = frozenset({"card", "cards", "fuel", "network", "payments", "paym
 
 STATIONARY_SIGNALS = re.compile(
     r"\bboilers?\b|\bfurnaces?\b|\bgenerators?\b|\bgensets?\b|\bstandby\b|\bheaters?\b|\bheating\b|space heat|"
-    r"radiant|\bkilns?\b|day tank|\btherms?\b|\bbuilding\b|\bpremises\b|\bwarehouse\b|bulk tank|\basme\b|"
+    r"radiant|\bkilns?\b|day tank|\btherms?\b|\bbuilding\b|\bpremises\b|\bwarehouse\b|\basme\b|"
     r"\bsite tank\b|\bfire pump\b|\bdock heat",
     re.I,
 )
