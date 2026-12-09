@@ -908,6 +908,16 @@ class PipelineOrchestrationService:
                 latest[str(record["document_id"])] = record  # oldest first: the last one wins
         return latest
 
+    def latest_runs_by_evidence(self, engagement_id: str) -> dict[str, dict]:
+        """Each evidence id's latest pipeline run of an engagement, by evidence id (one read): the run
+        ``get_latest_run_by_evidence`` finds for it."""
+
+        latest: dict[str, dict] = {}
+        for record in self._pipeline_repository.list_by_engagement(engagement_id):
+            if record.get("evidence_id"):
+                latest[str(record["evidence_id"])] = record  # oldest first: the last one wins
+        return latest
+
     def get_pipeline_runs(self, pipeline_run_ids: list[str]) -> dict[str, dict]:
         """The pipeline runs with these ids, by id (one read)."""
 

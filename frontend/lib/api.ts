@@ -28,6 +28,8 @@ export class ApiError extends Error {
 export interface ApiOptions extends Omit<RequestInit, "body"> {
   /** JSON-serializable body, or a FormData for multipart uploads. */
   body?: unknown;
+  /** A read several parts of a screen make at once: callers that ask while it is on its way share one request. */
+  share?: boolean;
 }
 
 /** Same-origin URL for an API path, e.g. for a download link or a preview iframe. */
@@ -35,14 +37,50 @@ export function apiPath(path: string): string {
   return `/api/v1${path}`;
 }
 
-export async function api<T>(path: string, options: ApiOptions = {}): Promise<T> {
+// A read marked `share` that is already on its way is joined by the callers that ask for the same path meanwhile
+// (several parts of a screen read the same thing on mount): one request, each caller gets its own copy of the
+// answer. Nothing is kept after the answer arrives, a read older than JOIN_WINDOW_MS is not joined (a stuck one
+// never holds up the next), and any write drops the list, so a read made after a write never joins an older read.
+const JOIN_WINDOW_MS = 5000;
+const inFlightReads = new Map<string, { at: number; promise: Promise<unknown> }>();
+
+export function api<T>(path: string, options: ApiOptions = {}): Promise<T> {
+  const method = (options.method ?? "GET").toUpperCase();
+  if (method !== "GET") {
+    inFlightReads.clear();
+    const done = send<T>(path, options);
+    const forget = () => inFlightReads.clear();
+    done.then(forget, forget);
+    return done;
+  }
+  if (!options.share || options.body !== undefined || options.signal || process.env.NEXT_PUBLIC_S1_DATA_MODE === "fixture") {
+    return send<T>(path, options);
+  }
+  const key = `${path}\n${JSON.stringify(options.headers ?? null)}`;
+  const joined = inFlightReads.get(key);
+  if (joined && Date.now() - joined.at < JOIN_WINDOW_MS) return joined.promise.then((value) => clone(value as T));
+  const started = send<T>(path, options);
+  inFlightReads.set(key, { at: Date.now(), promise: started });
+  const release = () => {
+    if (inFlightReads.get(key)?.promise === started) inFlightReads.delete(key);
+  };
+  started.then(release, release);
+  return started.then((value) => clone(value));
+}
+
+function clone<T>(value: T): T {
+  return value !== null && typeof value === "object" ? structuredClone(value) : value;
+}
+
+async function send<T>(path: string, options: ApiOptions): Promise<T> {
   // The demo site (fixture mode) has no backend: an in-browser stand-in answers the same
   // routes with the demo engagement's data, so the demo runs the same screens as staging.
   if (process.env.NEXT_PUBLIC_S1_DATA_MODE === "fixture") {
     const { demoApi } = await import("../features/s1/demo-backend");
     return demoApi<T>(path, options);
   }
-  const { body, headers: headersInit, ...rest } = options;
+  const { body, headers: headersInit, share, ...rest } = options;
+  void share;
   const headers = new Headers(headersInit);
   headers.set("Accept", "application/json");
 
