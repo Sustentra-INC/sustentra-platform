@@ -90,12 +90,33 @@ def _ai(value: Any, unit: str | None = None, raw: Any = None) -> dict[str, Any]:
     (_rule(100, "gal"), _ai(100, "L"), "disagree"),  # the same printed 100, but 100 L is 26.4 gal
     (_rule(26.417205235814845, "gal", raw="100"), _ai(100, "L"), "agree"),  # converted by the same normaliser
     (_rule(6692, "ccf", raw="6,692"), _ai(6939.6, "therm", "6,939.6"), "disagree"),  # no fixed-factor conversion
-    (_rule(6692, "ccf", raw="6,692"), _ai(6692, "therm", "6,692"), "agree"),  # no conversion: the printed number agrees
+    (_rule(6692, "ccf", raw="6,692"), _ai(6692, "therm", "6,692"), "disagree"),  # same number, unconvertible units
+    (_rule(6692, "ccf"), _ai(6692, "ccf"), "agree"),  # same number, same unit
+    (_rule(693.96, "MMBtu", raw="6939.6"), _ai(6939.6, "therm", "6,939.6"), "agree"),  # units convert and match
     (_rule(12400, "kWh"), _ai(12400, None), "agree"),  # a unit on one side only is not a difference
 ])
 def test_numbers_and_units_compare_as_production_reads_them(rule: dict[str, Any], ai: dict[str, Any],
                                                               expected: str) -> None:
     assert avc.compare(rule, [ai], "quantity")["state"] == expected
+
+
+def test_the_same_printed_number_in_unconvertible_units_is_a_unit_disagreement() -> None:
+    label = avc.compare(_rule(6692, "ccf", raw="6,692"), [_ai(6692, "therm", "6,692")], "quantity")
+    assert (label["state"], label["kind"]) == ("disagree", "unit")
+
+
+@pytest.mark.parametrize(("field", "rule", "ai", "state"), [
+    ("account_number", "4410", "4410 2231", "disagree"),
+    ("meter_number", "MTR-4471", "mtr 4471", "agree"),
+    ("invoice_number", "INV-100", "INV-1001", "disagree"),
+    ("vehicle_or_equipment_id", "GEN-1", "GEN-1 North", "disagree"),
+    ("supplier_name", "POLAR RIDGE", "POLAR RIDGE Refrigeration", "agree"),
+    ("facility_name", "Kent Cannery", "Kent Cannery Plant 2", "agree"),
+])
+def test_the_name_prefix_rule_is_for_names_only_ids_match_exactly(field: str, rule: str, ai: str, state: str) -> None:
+    label = avc.compare({"field_name": field, "normalized_value": rule, "raw_value": rule, "unit": None},
+                        [{"normalized_value": ai, "raw_value": ai, "unit": None}], "string")
+    assert label["state"] == state
 
 
 def test_an_unconvertible_quantity_pair_that_differs_is_another_quantity() -> None:

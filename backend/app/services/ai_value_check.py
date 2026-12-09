@@ -126,11 +126,22 @@ def _quantity_kind(rule: Mapping[str, Any], ai: Mapping[str, Any]) -> str | None
         moved = _in_unit(ai.get("normalized_value"), str(a_unit), str(r_unit))
         if moved is not None:
             return None if same_value(rule.get("normalized_value"), moved) else KIND_VALUE
-        # No fixed-factor conversion (ccf and therm, klb and MMBtu): the numbers as printed decide.
+        # No fixed-factor conversion (ccf and therm, klb and MMBtu): the same printed number in another unit is a unit
+        # disagreement, a different printed number is another quantity.
         if same_value(rule.get("raw_value"), ai.get("raw_value")):
-            return None
+            return KIND_UNIT
         return KIND_OTHER_QUANTITY
     return KIND_VALUE
+
+
+# Fields that hold a name or free text: one side a whole-token prefix of the other agrees. Every other string (account,
+# meter, invoice, equipment and vehicle ids, fuel type) must match exactly after spaces, dashes and case are ignored.
+NAME_FIELDS = frozenset({"supplier_name", "merchant_or_supplier", "facility_name", "service_address", "technician_name",
+                         "customer_name"})
+
+
+def _id_key(text: str) -> str:
+    return re.sub(r"[\s\-]+", "", norm(text))
 
 
 def _tokens(text: str) -> list[str]:
@@ -173,7 +184,9 @@ def compare(rule: Mapping[str, Any], ai_values: Sequence[Mapping[str, Any]], val
             kind = None if str(rule.get("normalized_value"))[:10] == str(value.get("normalized_value"))[:10] else KIND_VALUE
         else:
             r, a = rule.get("normalized_value"), value.get("normalized_value")
-            same = same_value(r, a) or (isinstance(r, str) and isinstance(a, str) and _name_agrees(r, a))
+            same = same_value(r, a) or (
+                isinstance(r, str) and isinstance(a, str)
+                and (_name_agrees(r, a) if rule.get("field_name") in NAME_FIELDS else _id_key(r) == _id_key(a)))
             kind = None if same else (KIND_UNIT if rule.get("field_name") == "activity_unit" else KIND_VALUE)
         if kind is None:
             return _label(AGREE)
