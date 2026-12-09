@@ -75,6 +75,7 @@ class RecordingClaude(LlmClient):
         self._dir = directory
         directory.mkdir(parents=True, exist_ok=True)
         self.recorded = 0
+        self.reused = 0
 
     @property
     def provider(self) -> AiProvider:
@@ -85,10 +86,15 @@ class RecordingClaude(LlmClient):
         return self._inner.model
 
     def structured(self, *, system: str, content: Any, output_type: type[ModelT], max_tokens: int) -> StructuredReply[ModelT]:
+        key = request_key(self._inner.model, system, _plain(content), output_type)
+        saved = self._dir / f"{key}.json"
+        if saved.is_file():
+            # The same request was answered in an earlier run into this folder: reuse it, no call and no cost.
+            self.reused += 1
+            return _load(json.loads(saved.read_text(encoding="utf-8")), output_type)
         began = time.monotonic()
         reply = self._inner.structured(system=system, content=content, output_type=output_type, max_tokens=max_tokens)
         elapsed = round(time.monotonic() - began, 3)
-        key = request_key(self._inner.model, system, _plain(content), output_type)
         # ``duration_s`` is extra: replay ignores it except to report how long the call took when it was recorded.
         (self._dir / f"{key}.json").write_text(
             json.dumps({**_dump(reply), "duration_s": elapsed}, indent=1, sort_keys=True), encoding="utf-8")
