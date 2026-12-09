@@ -101,3 +101,73 @@ def test_a_facility_really_named_like_the_company_still_matches_by_name() -> Non
     single = [{"facilityId": "F9", "name": "Halvorsen Cold Storage Inc.", "address": "1 Main St, Fresno, CA"}]
     found, _ = match_facility_state(COMPANY, None, single, COMPANY)
     assert (found or {}).get("facilityId") == "F9"
+
+
+# --- review findings: a wrong placement is worse than none -------------------------------------------------------
+HQ = ["Halvorsen HQ", "2200 Grand Blvd", "Kansas City, MO"]
+FIVE = FACILITIES + [{"facilityId": "F3", "name": "Halvorsen HQ", "address": "2200 Grand Blvd, Kansas City, MO"}]
+
+
+def _placed(right: list[str], heading: str = "SERVICE ADDRESS", kind: str = "gas") -> tuple[dict[str, Any], str | None]:
+    read = _read(kind, _bill(kind, heading=heading, right=right))
+    found, _ = match_facility_state(read.get("facility_name"), read.get("service_address"), FIVE, COMPANY)
+    return read, (found or {}).get("facilityId")
+
+
+def test_a_name_after_the_street_and_city_is_never_the_facility() -> None:
+    read, placed = _placed(["4410 E Harlan Ave", "Fresno, CA", "Halvorsen Reno Plant"])
+    assert read["facility_name"] is None
+    assert placed == "F1"  # by address, not on Reno
+
+
+@pytest.mark.parametrize("heading", ["MAILING ADDRESS", "Mailing address:", "Remit to", "Billing address",
+                                     "Previous balance $1,200.00", "ACCOUNT SUMMARY", "Due date: Feb 25"])
+def test_a_heading_or_amount_line_after_the_block_is_never_read(heading: str) -> None:
+    read, placed = _placed(["4410 E Harlan Ave", "Fresno, CA", heading, *HQ])
+    assert read["facility_name"] is None
+    assert placed == "F1"
+
+
+@pytest.mark.parametrize("heading", ["MAILING ADDRESS", "Mailing address:", "Remit to", "Billing address",
+                                     "Previous balance $1,200.00", "ACCOUNT SUMMARY"])
+def test_a_heading_straight_under_the_service_heading_places_nothing_wrong(heading: str) -> None:
+    read, placed = _placed([heading, *HQ])
+    assert read.get("facility_name") != heading
+    assert read.get("facility_name") != "Halvorsen HQ"
+    assert placed != "F3"
+
+
+def test_a_service_heading_with_its_value_on_the_same_row_is_read_by_the_labelled_path() -> None:
+    bill = _bill("gas", heading="Service address:", right=["Mail statement to:", "PO Box 9", "Reno, NV 89501"])
+    for block in bill["text_blocks"]:
+        if block["text"] == "Service address:":
+            block["bounding_box"]["width"] = 0.1
+    bill["text_blocks"].append({"block_id": "bx", "page_number": 1, "text": "4410 E Harlan Ave", "confidence": None,
+                                "bounding_box": {"left": 0.64, "top": 0.2, "width": 0.1, "height": 0.014},
+                                "source_reference_id": None})
+    read = _read("gas", bill)
+    assert read["facility_name"] != "Mail statement to:"
+    assert not str(read.get("facility_name") or "").endswith(":")
+
+
+def test_a_heading_that_yields_nothing_never_falls_back_to_the_bill_to() -> None:
+    read = _read("gas", _bill("gas", right=["Equipment beyond the meter", "is the customers problem"]))
+    assert read.get("facility_name") is None
+
+
+@pytest.mark.parametrize("name", ["Fresno DC, CA", "Halvorsen Fresno, LP"])
+def test_a_site_name_that_looks_like_a_city_line_is_not_taken_for_one(name: str) -> None:
+    read = _read("gas", _bill("gas", right=[name, "4410 E Harlan Ave", "Fresno, CA"]))
+    assert read["facility_name"] == name
+    assert read["service_address"] == "4410 E Harlan Ave, Fresno, CA"
+
+
+def test_a_city_line_needs_a_real_region_code() -> None:
+    read = _read("gas", _bill("gas", right=["4410 E Harlan Ave", "Fresno, ZZ", "Halvorsen Reno Plant"]))
+    assert read["facility_name"] is None
+
+
+def test_an_attention_line_in_the_service_block_is_skipped_not_a_block_end() -> None:
+    read, placed = _placed(["Attn: Facilities Manager", "Halvorsen Fresno DC", "4410 E Harlan Ave", "Fresno, CA"])
+    assert read["facility_name"] == "Halvorsen Fresno DC"
+    assert placed == "F1"
