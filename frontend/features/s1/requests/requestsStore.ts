@@ -55,7 +55,7 @@ export interface RequestsStore {
   editAsk: (askId: string, whatIsNeeded: string) => void;
   /** Bundle checked asks into one request and mark them sent. `lineNumbers`
    *  lets collapsed asks (that one document satisfies) share a line number. */
-  sendAsks: (askIds: string[], lineNumbers?: Record<string, number>) => ClientRequest;
+  sendAsks: (askIds: string[], lineNumbers?: Record<string, number>, message?: unknown) => ClientRequest;
   resolveAsk: (askId: string, resolution?: { link?: string | null; note?: string | null }) => void;
   /** Back to requested, its resolution cleared; the earlier resolved event stays (requests.md). `answered`: the
    *  request as the demo backend's reopen route returned it, kept as is. */
@@ -132,7 +132,7 @@ export function useRequestsStore(initial: Ask[] = []): RequestsStore {
     );
   }, []);
 
-  const sendAsks = useCallback((askIds: string[], lineNumbers?: Record<string, number>): ClientRequest => {
+  const sendAsks = useCallback((askIds: string[], lineNumbers?: Record<string, number>, _message?: unknown): ClientRequest => {
     const now = new Date().toISOString();
     let requestNumber = 0;
     setRequests((cur) => {

@@ -40,6 +40,8 @@ import {
 import { NOT_IN_SCOPE_FOR_ENGAGEMENT } from "../utils/lockedCategories";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
+import { sendLine, sendWarning as sendWarningOf, type SendOutcome } from "../requests/sendOutcome";
+import type { SendMessage } from "../api/requests";
 import { andThen, NOT_SAVED_TITLE, problemText, settle, useStillOpen, type MaybePromise } from "../requests/maybePromise";
 import {
   askStatus,
@@ -436,7 +438,7 @@ function RequestsView({
   /** Raise a request. The changes below may answer at once (the demo) or after the server
    *  has: the screen waits, and says so if one fails. */
   onSaveAsk: (draft: AskDraft, attached?: AttachedFiles) => MaybePromise<unknown>;
-  onSend: (askIds: string[], lineNumbers: Record<string, number>) => MaybePromise<number>;
+  onSend: (askIds: string[], lineNumbers: Record<string, number>, message?: SendMessage) => MaybePromise<number | SendOutcome>;
   onResolve: (askId: string, resolution: { link?: string | null; note?: string | null }) => MaybePromise<void>;
   onWithdraw: (askId: string, reason: string) => MaybePromise<void>;
   onEdit: (askId: string, whatIsNeeded: string) => MaybePromise<void>;
@@ -519,6 +521,8 @@ function RequestsView({
   const [expanded, setExpanded] = useState<string[]>([]);
   // The send window, as one opening of it: a new object each time it opens.
   const [sendWindow, setSendWindow] = useState<{ ids: string[] } | null>(null);
+  // The server's warning about the last send (contacts it could not reach), shown as sent.
+  const [sendWarning, setSendWarning] = useState<string | null>(null);
   const [withdrawFor, setWithdrawFor] = useState<string | null>(null);
   const [resolveFor, setResolveFor] = useState<string | null>(null);
   // Not-yet-sent requests ticked to go out together.
@@ -716,6 +720,7 @@ function RequestsView({
 
   const openSend = (ids: string[]) => {
     setSendProblem(null);
+    setSendWarning(null);
     setSendWindow({ ids });
   };
 
@@ -1203,6 +1208,12 @@ function RequestsView({
         </div>
       ) : null}
 
+      {sendWarning ? (
+        <div className="s1-system-banner" role="status">
+          <span>{sendWarning}</span>
+        </div>
+      ) : null}
+
       {SHOW_COVERAGE ? <CoveragePanel coverage={coverage} isRequested={isRequested} requestOf={requestOf} onRequest={setRequestRule} onReview={onReviewRule} /> : null}
 
       <section className="s1-cr-reqs" aria-label="Requests">
@@ -1463,16 +1474,17 @@ function RequestsView({
             setSendProblem(null);
             setSendWindow(null);
           }}
-          onMarkSent={(orderedIds, lineNumbers) => {
+          onMarkSent={(orderedIds, lineNumbers, message) => {
             const mine = sendWindow;
             setSendProblem(null);
             setSending(true);
             settle(
-              () => onSend(orderedIds, lineNumbers),
-              (n) => {
+              () => (message ? onSend(orderedIds, lineNumbers, message) : onSend(orderedIds, lineNumbers)),
+              (sent) => {
                 setSending(false);
                 if (sendWindowOpen(mine)) setSendWindow(null);
-                flash(`Sent as request ${n}`);
+                setSendWarning(sendWarningOf(sent));
+                flash(sendLine(sent));
               },
               (error) => {
                 setSending(false);
@@ -2051,8 +2063,7 @@ function AskRecord({ ask }: { ask: Ask }) {
 
 /* ================================ send panel ================================ */
 
-/** The message for the selected requests. Sustentra does not email the client yet: the
- *  verifier copies it or opens it in their mail, then marks it sent. */
+/** The message for the selected requests, sent to the Setup client contacts chosen in "To". */
 function SendPanel({
   engagement,
   asks,
@@ -2068,7 +2079,7 @@ function SendPanel({
   problem: string | null;
   pending: boolean;
   onClose: () => void;
-  onMarkSent: (orderedIds: string[], lineNumbers: Record<string, number>) => void;
+  onMarkSent: (orderedIds: string[], lineNumbers: Record<string, number>, message?: SendMessage) => void;
   onCopied: () => void;
 }) {
   const year = engagement.reportingPeriod.start.slice(0, 4);
@@ -2088,7 +2099,12 @@ function SendPanel({
       built
     )
   );
-  const recipient = engagement.clientContact?.email ?? "";
+  // Only a contact the server knows (it has an id) can be written to.
+  const contacts = (engagement.clientContacts ?? []).filter((c) => c.id);
+  const [chosen, setChosen] = useState<string[]>(() => (contacts[0]?.id ? [contacts[0].id] : []));
+  const recipient = contacts.length
+    ? contacts.filter((c) => chosen.includes(c.id!)).map((c) => c.email).join(",")
+    : (engagement.clientContact?.email ?? "");
   const orderedIds = built.flatMap((l) => l.askIds);
   const lineNumbers: Record<string, number> = {};
   built.forEach((line, i) => line.askIds.forEach((id) => (lineNumbers[id] = i + 1)));
@@ -2100,12 +2116,29 @@ function SendPanel({
           <strong>
             Send {asks.length} {asks.length === 1 ? "request" : "requests"} to {engagement.clientContact?.name ?? "the client"}
           </strong>
-          <span className="s1-muted">Copy the message or open it in your mail, then mark it sent.</span>
         </div>
-        <label className="s1-setup-field">
-          <span>To</span>
-          <input className="s1-input" value={recipient} readOnly />
-        </label>
+        {contacts.length ? (
+          <div className="s1-setup-field" role="group" aria-label="To">
+            <span>To</span>
+            {contacts.map((c) => (
+              <label key={c.id} className="s1-req-panel__to">
+                <input
+                  className="s1-checkbox"
+                  type="checkbox"
+                  checked={chosen.includes(c.id!)}
+                  onChange={() => setChosen((cur) => (cur.includes(c.id!) ? cur.filter((x) => x !== c.id) : [...cur, c.id!]))}
+                />
+                <span>{c.name}</span>
+                <span className="s1-muted">{c.email}</span>
+              </label>
+            ))}
+          </div>
+        ) : (
+          <label className="s1-setup-field">
+            <span>To</span>
+            <input className="s1-input" value={recipient} readOnly />
+          </label>
+        )}
         <label className="s1-setup-field">
           <span>Subject</span>
           <input className="s1-input" value={subject} onChange={(e) => setSubject(e.target.value)} />
@@ -2137,8 +2170,19 @@ function SendPanel({
           >
             Open in mail
           </a>
-          <button className="s1-button s1-button--pri" type="button" disabled={pending} onClick={() => onMarkSent(orderedIds, lineNumbers)}>
-            Mark as sent
+          <button
+            className="s1-button s1-button--pri"
+            type="button"
+            disabled={pending || (contacts.length > 0 && chosen.length === 0)}
+            onClick={() =>
+              onMarkSent(
+                orderedIds,
+                lineNumbers,
+                contacts.length ? { subject, body, recipients: chosen.map((contactId) => ({ contactId })) } : undefined
+              )
+            }
+          >
+            Send
           </button>
         </div>
       </aside>

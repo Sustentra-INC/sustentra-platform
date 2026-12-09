@@ -546,7 +546,7 @@ describe("a call that never answers", () => {
     }
   });
 
-  it("re-enables Mark as sent, and says why, once the limit has passed", async () => {
+  it("re-enables Send, and says why, once the limit has passed", async () => {
     vi.useFakeTimers();
     hang();
     const { result } = renderStore();
@@ -569,7 +569,7 @@ describe("a call that never answers", () => {
     fireEvent.click(screen.getByRole("button", { name: "Actions for kent_gas_sep_2025.pdf" }));
     fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "Send to client" }));
     const panel = screen.getByRole("dialog", { name: "Send requests" });
-    const markSent = within(panel).getByRole("button", { name: "Mark as sent" });
+    const markSent = within(panel).getByRole("button", { name: "Send" });
     fireEvent.click(markSent);
     expect(markSent).toBeDisabled();
 

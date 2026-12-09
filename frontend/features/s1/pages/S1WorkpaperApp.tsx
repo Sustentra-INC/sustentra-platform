@@ -2292,7 +2292,7 @@ export function S1WorkpaperApp({ user }: { user?: WorkpaperUser } = {}) {
             onThreadsChange={(next) => setRequestThreads((cur) => ({ ...cur, [engagement.engagementId]: next }))}
             onReplyFileFiled={replyFileFiled}
             onSaveAsk={saveNewRequest}
-            onSend={(ids, lineNumbers) => andThen(requests.sendAsks(ids, lineNumbers), (sent) => sent.requestNumber)}
+            onSend={(ids, lineNumbers, message) => requests.sendAsks(ids, lineNumbers, message)}
             onResolve={resolveRequest}
             onWithdraw={requests.withdrawAsk}
             onEdit={requests.editAsk}

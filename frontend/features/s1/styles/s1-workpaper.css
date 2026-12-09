@@ -1156,6 +1156,7 @@ select:focus-visible,
 
 /* Request-by-email side panel */
 .s1-req-panel { position: fixed; top: 0; right: 0; height: 100vh; width: min(38rem, 96vw); background: var(--sf-card); border-left: var(--border-strong); padding: var(--sp-5); overflow-y: auto; display: flex; flex-direction: column; gap: var(--sp-3); z-index: var(--z-modal); }
+.s1-req-panel__to { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--text-md); font-weight: var(--weight-regular); }
 .s1-req-panel__head { display: flex; flex-direction: column; gap: var(--sp-1); }
 
 /* ---- Check Coverage (5) & Verification results (6) ---- */
