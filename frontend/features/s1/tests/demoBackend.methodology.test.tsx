@@ -188,7 +188,7 @@ describe("the demo backend's methodology review", () => {
       expect((await gwpRows()).map((r) => r.suggestion?.value)).toEqual([{ set: "AR6", horizon: "500-year" }]);
       fireEvent.click(screen.getByRole("button", { name: "Read the client's reports with Sustentra's AI" }));
       fireEvent.click(screen.getByRole("button", { name: "Read the reports" }));
-      await waitFor(() => expect(screen.getByRole("region", { name: "Summary of the read" }).textContent).toMatch(/suggested/));
+      await waitFor(() => expect(screen.getByRole("region", { name: "Summary of the read" }).textContent).toMatch(/What it found/));
       expect(await gwpRows()).toHaveLength(1); // a second run adds no second copy
     });
 

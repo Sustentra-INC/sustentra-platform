@@ -1148,7 +1148,7 @@ describe("the summary of the read and the tables", () => {
   it("summarises only what the suggestions hold, and lists what was not found as chips", async () => {
     await open(vi.fn(), summaryFixture());
     const s = screen.getByRole("region", { name: "Summary of the read" });
-    expect(s.textContent).toContain("Summary of GHG report.pdf · read by Sustentra's AI · Nov 1, 2026");
+    expect(s.textContent).toContain("Summary of GHG report.pdf · Nov 1, 2026");
     expect(s.textContent).toContain("Boundary: Operational Control. Reporting period: not found.");
     expect(s.textContent).toContain("Gases: CO₂ included; N₂O not found.");
     expect(s.textContent).toContain("Scope 1: stationary combustion.");
@@ -1158,10 +1158,10 @@ describe("the summary of the read and the tables", () => {
     expect(document.body.textContent).not.toMatch(/Claude|claude/);
   });
 
-  it("uses one count for the header and the summary: suggestions waiting for review", async () => {
+  it("shows the waiting count once, in the header, not in the summary", async () => {
     await open(vi.fn(), summaryFixture());
     expect(screen.getByText("4 suggested, waiting for review")).toBeTruthy();
-    expect(screen.getByRole("region", { name: "Summary of the read" }).textContent).toContain("4 values suggested, waiting for review");
+    expect(screen.getByRole("region", { name: "Summary of the read" }).textContent).not.toContain("waiting for review");
   });
 
   it("remembers per engagement that the summary is collapsed, and works when storage is blocked", async () => {
