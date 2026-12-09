@@ -289,6 +289,7 @@ export function BackendVerificationResults({
             <QualityChecksPanel
               checks={result.quality_checks}
               initiallyOpen={false}
+              onOpenDocument={onOpenDocument ? (documentId) => onOpenDocument(documentId) : undefined}
               // Resolving a pair changes what counts: the recalculation is read again.
               onResolve={
                 canDecide

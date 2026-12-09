@@ -125,6 +125,7 @@ async function renderLive(
     if (path.endsWith("/recalculation")) return Promise.resolve(result);
     if (path.endsWith("/documents"))
       return Promise.resolve({ items: (options.evidence ?? []).map((d) => ({ document_id: d.documentId, file_name: d.filename, processing_status: "completed" })) });
+    if (path.endsWith("/review-state")) return Promise.resolve({ items: [] });
     if (path.endsWith("/processing-runs")) return Promise.resolve({ items: [] });
     if (path.endsWith("/evidence-tree")) return Promise.resolve({ blocks: { summary: [], unassigned: [], supporting: { scopes: [], unassigned: [] } }, facilities: [], lines: [], set_aside: [] });
     if (path.includes("/workpaper-items"))

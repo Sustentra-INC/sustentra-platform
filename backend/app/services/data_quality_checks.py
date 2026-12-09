@@ -117,9 +117,55 @@ def _source_name(record: EvidenceRecord) -> str:
     return f"{record.facility} {what}{item}"
 
 
+# The short label of each trigger (2 to 5 words), so a screen can show one line per finding and keep ``message`` as
+# the detail. Triggers about a kind of record say it in that kind's words (a bill, a fill-up, a service entry).
+_UNIT_WORD = {"mobile_combustion": "fill-up", "fugitive_refrigerants": "service entry"}
+_UNIT_WORDS = {"mobile_combustion": "fill-ups", "fugitive_refrigerants": "service entries"}
+_TITLES = {
+    "missing_month": "Missing months",
+    "incomplete_year": "Period gap",
+    "duplicate_statement_in_same_file": "Statement printed twice",
+    "same_document_reuploaded_with_different_file_name": "Same document twice",
+    "revised_bill_replaces_earlier": "Bill revised",
+    "overlapping_period": "Overlapping days",
+    "overlap_same_source_different_document_id": "Overlapping bills",
+    "cross_year_counted_in_full": "Bill crosses period edge",
+    "outside_period": "Outside reporting period",
+    "date_missing": "No service period",
+}
+
+
+def _title(trigger: str, category: str) -> str:
+    """The short label for a finding. ``trigger`` and the source decide it; the wording of ``message`` never does."""
+
+    word = _UNIT_WORD.get(category, "bill")
+    if trigger == "duplicate_period_amount_with_different_invoice_id":
+        return f"Same {word} on two documents"
+    if trigger == "duplicate_counting_risk":
+        return "Possible duplicate" if word == "bill" else f"Same {word} twice"
+    return _TITLES.get(trigger, "Check this")
+
+
+def _short_day(day: date) -> str:
+    return f"{day.day} {MONTHS[day.month - 1]}"
+
+
+def _short_range(first: date, last: date) -> str:
+    """"15 Jan - 2 Feb" (the year only when the range does not sit in one year)."""
+
+    year = "" if first.year == last.year else f" {first.year}"
+    tail = f" {last.year}" if first.year != last.year else ""
+    if first == last:
+        return f"{_short_day(first)}{tail}"
+    return f"{_short_day(first)}{year} – {_short_day(last)}{tail}"
+
+
 def _finding(check: str, trigger: str, severity: str, records: list[EvidenceRecord], message: str,
-             pairs: list[tuple[EvidenceRecord, EvidenceRecord]] | None = None, **detail: Any) -> dict[str, Any]:
-    """``pairs``: for a duplicate or overlap, the two records each pair of it is about (BE-15c); they flag the
+             pairs: list[tuple[EvidenceRecord, EvidenceRecord]] | None = None, title: str | None = None,
+             summary: str | None = None, name_documents: bool = True, **detail: Any) -> dict[str, Any]:
+    """``summary``: the key fact in a few words, shown after the title ("Mar, Apr"). ``name_documents=False``: the
+    finding is about bills that are missing or short, so no document is the problem and ``document_refs`` is empty.
+    ``pairs``: for a duplicate or overlap, the two records each pair of it is about (BE-15c); they flag the
     records, and ``id`` (a stable hash of the check, trigger and the sorted record keys) names the finding."""
 
     first = records[0]
@@ -132,8 +178,13 @@ def _finding(check: str, trigger: str, severity: str, records: list[EvidenceReco
         "records": list(dict.fromkeys(r.label for r in records)),
         "record_refs": [{"document_id": r.document_id, "record_key": _key(r), "label": r.label}
                         for r in {_key(r): r for r in records}.values()],
+        "title": title or _title(trigger, first.category),
+        "document_refs": [{"document_id": d, "file_name": n}
+                          for d, n in {r.document_id: r.file_name for r in records}.items()] if name_documents else [],
         "message": message, "detail": detail,
     }
+    if summary:
+        out["summary"] = summary
     if pairs is not None:
         out["record_pairs"] = [[_key(a), _key(b)] for a, b in pairs]
     return out
@@ -180,7 +231,10 @@ def _completeness(groups: dict[tuple[str, str, str | None], list[EvidenceRecord]
             message = (f"{name}: no bill covers {', '.join(missing_months)} "
                        f"({coverage}% of the reporting period is covered). Request the missing bills, "
                        "or record why there was no use.")
-            out.append(_finding("Q-001", "missing_month", "warning", records, message,
+            years = {m[-4:] for m in missing_months}
+            shown = [m[:-5] for m in missing_months] if len(years) == 1 else missing_months
+            out.append(_finding("Q-001", "missing_month", "warning", records, message, name_documents=False,
+                                summary=", ".join(shown[:4]) + (f" +{len(shown) - 4}" if len(shown) > 4 else ""),
                                 missing_months=missing_months, coverage_percent=coverage))
         else:
             uncovered = [(period[0], merged[0][0] - timedelta(days=1))] if merged[0][0] > period[0] else []
@@ -192,7 +246,9 @@ def _completeness(groups: dict[tuple[str, str, str | None], list[EvidenceRecord]
             message = (f"{name}: the bills cover {coverage}% of the reporting period"
                        + (f"; days not covered: {', '.join(gaps)}." if gaps else ".")
                        + " Check for a missing or short bill.")
-            out.append(_finding("Q-001", "incomplete_year", "review", records, message,
+            shown_gaps = [_short_range(a, b) for a, b in uncovered[:2]]
+            out.append(_finding("Q-001", "incomplete_year", "review", records, message, name_documents=False,
+                                summary=", ".join(shown_gaps) + (f" +{len(uncovered) - 2}" if len(uncovered) > 2 else ""),
                                 coverage_percent=coverage, gaps=gaps))
     return out
 
@@ -276,7 +332,9 @@ def _duplicates(records: list[EvidenceRecord]) -> tuple[list[dict[str, Any]], se
         elif len(accounts) > 1:
             trigger = "duplicate_period_amount_with_different_invoice_id"
             message = (f"{a.label} and {b.label} have the same dates and amounts but different accounts "
-                       f"({', '.join(sorted(accounts))}). Confirm they are separate meters, not one bill counted twice.")
+                       f"({', '.join(sorted(accounts))}). Confirm they are separate "
+                       f"{_UNIT_WORDS.get(a.category, 'meters')}, not one {_UNIT_WORD.get(a.category, 'bill')} "
+                       "counted twice.")
         else:
             trigger = "duplicate_counting_risk"
             message = (f"{a.label} and {b.label} have the same {_source_name(a)} dates and amounts: "
@@ -412,7 +470,8 @@ def _overlaps(groups: dict[tuple[str, str, str | None], list[EvidenceRecord]],
                     trigger, severity = "overlapping_period", "review"
                     message = (f"{a.label} and {b.label} both cover {start} to {end} ({days} days) for "
                                f"{_source_name(a)} on different accounts ({a.account}, {b.account}). Confirm they "
-                               "are separate meters; if one bill repeats the other, mark it as a duplicate.")
+                               f"are separate {_UNIT_WORDS.get(a.category, 'meters')}; if one repeats the other, mark it "
+                               "as a duplicate.")
                 else:
                     trigger, severity = "overlap_same_source_different_document_id", "warning"
                     message = (f"{a.label} and {b.label} both cover {start} to {end} ({days} days) for "
@@ -657,7 +716,7 @@ def flags_by_record(findings: list[dict[str, Any]]) -> dict[str, list[dict[str, 
                 out[mine].append({
                     "finding_id": f["id"], "flag": name, "trigger": f["trigger"], "severity": f["severity"],
                     "other_record_key": other, "other_document_id": refs[other]["document_id"],
-                    "other_label": refs[other]["label"], "reason": f["message"],
+                    "other_label": refs[other]["label"], "reason": f["message"], "title": f.get("title"),
                     "resolved": f["resolved"], "open": f["open"]})
     return dict(out)
 
@@ -666,7 +725,8 @@ def open_items(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """One ``needs_input`` entry per unresolved possible duplicate: its category is never shown as complete."""
 
     return [{"kind": "possible_double_count", "key": f["id"], "finding_id": f["id"], "category": f["category"],
-             "message": f["message"]} for f in findings if f.get("open")]
+             "message": f["message"], "title": f.get("title"), "trigger": f["trigger"],
+             "document_refs": f.get("document_refs", [])} for f in findings if f.get("open")]
 
 
 # =========================================================================================
@@ -746,6 +806,7 @@ def _cutoff(records: list[EvidenceRecord], period: tuple[date, date] | None) -> 
                    f"{inside} days ({share}%) fall in the reporting period. {how} "
                    "Confirm that is right for this bill.")
         out.append(_finding("Q-005", "cross_year_counted_in_full", "info", [record], message,
+                            summary=f"{inside} of {days} days in the period",
                             days_inside=inside, days_total=days, share_percent=share, **detail))
     if period is None:
         return out  # nothing is outside a period that is not set
@@ -768,6 +829,7 @@ def _cutoff(records: list[EvidenceRecord], period: tuple[date, date] | None) -> 
         if len(group) == 1 and not all_dated:
             extra["days_total"] = (group[0][1][1] - group[0][1][0]).days + 1
         out.append(_finding("Q-005", OUTSIDE_PERIOD, "warning", [r for r, _ in group], message,
+                            summary=_short_range(dates[0], dates[-1]),
                             days_inside=0, records_outside=len(group),
                             first_date=dates[0].isoformat(), last_date=dates[-1].isoformat(),
                             **extra, **_counted_detail(first)))

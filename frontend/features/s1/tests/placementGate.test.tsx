@@ -70,16 +70,19 @@ const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     if (server.tree === "error") return json(500, { detail: "The evidence service is not answering." });
     return json(200, tree(server.tree));
   }
-  if (path === "/pipeline/evidence/EV-1/latest-run") {
-    return json(200, { evidence_id: "EV-1", document_id: "WB", canonical_type_id: "CT-GHG-WORKBOOK", target_count: 1, candidate_count: 1, found_candidate_count: 1, status: "completed" });
-  }
-  if (path === "/documents/WB/extraction-result/latest") {
+  if (path === "/engagements/ENG-1/documents/review-state") {
     return json(200, {
-      evidence_id: "EV-1", document_id: "WB", canonical_type_id: "CT-GHG-WORKBOOK", candidate_count: 1,
-      items: [{ candidate_id: "c1", evidence_id: "EV-1", document_id: "WB", field_name: "reported_total", display_label: "Reported total", normalized_value: 500, unit: "t", source_reference: { page_number: 1 } }],
+      engagement_id: "ENG-1",
+      items: [{
+        document_id: "WB", evidence_id: "EV-1", reviews: [],
+        latest_run: { evidence_id: "EV-1", document_id: "WB", canonical_type_id: "CT-GHG-WORKBOOK", target_count: 1, candidate_count: 1, found_candidate_count: 1, status: "completed" },
+        extraction_result: {
+          evidence_id: "EV-1", document_id: "WB", canonical_type_id: "CT-GHG-WORKBOOK", candidate_count: 1,
+          items: [{ candidate_id: "c1", evidence_id: "EV-1", document_id: "WB", field_name: "reported_total", display_label: "Reported total", normalized_value: 500, unit: "t", source_reference: { page_number: 1 } }],
+        },
+      }],
     });
   }
-  if (path === "/documents/WB/reviews") return json(200, []);
   return json(404, { detail: "Not found." });
 });
 
