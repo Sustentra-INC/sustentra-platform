@@ -3485,6 +3485,9 @@ class StationaryCombustionExtractor:
             if (run_log and any(first == w or first.startswith(w + " ") for w in _CARRIED_ROW_PHRASES)
                     and not any(parse_date(c.text) for c in row.cells)):
                 continue
+            if not records and leading_skips < _LEADING_FLAT_LINES and self._flat_charge_line(row):
+                leading_skips += 1  # "Demand Charge ... $3,950.00": a flat charge listed before the first usage line
+                continue
             qty_cell = assigned.get(columns["quantity"])
             number = parse_number(qty_cell.text) if qty_cell is not None else None
             qty_cells = [qty_cell] if qty_cell is not None else []
@@ -3515,9 +3518,6 @@ class StationaryCombustionExtractor:
                 qty_cells = [c for c in parts if c is not None and c.text.strip() not in _BLANK_PART]
                 qty_cell = qty_cells[0]
             if qty_cell is None or number is None:
-                if not records and leading_skips < _LEADING_FLAT_LINES and self._flat_charge_line(row):
-                    leading_skips += 1  # "Demand Charge ... $3,950.00": a flat charge listed before the first usage line
-                    continue
                 break  # a usage table's data starts right under its header
             last_top = row.top
             unit_cell = assigned.get(columns["unit"]) if "unit" in columns else None

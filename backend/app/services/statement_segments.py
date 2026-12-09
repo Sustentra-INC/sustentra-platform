@@ -222,11 +222,15 @@ def _accounts(rows: Sequence[Row]) -> set[str]:
     return found
 
 
+# A figure on its own ("1,000", "5,130"), not a part of an identifier ("GGE-61-0047712" is an account, not gasoline gallons).
+_STANDALONE_NUMBER = re.compile(r"(?<![\w-])\d[\d,]*(?:\.\d+)?(?![\w-])")
+
+
 def _has_usage_table_row(row: Row) -> bool:
     """A table row with a figure and its unit ("WEC-1  Total kWh  1,000  2,000  1,000 kWh")."""
 
     return len(row.cells) >= 3 and any(
-        re.search(r"\d", cell.text) and fuel_units.find_unit(cell.text) is not None for cell in row.cells)
+        _STANDALONE_NUMBER.search(cell.text) and fuel_units.find_unit(cell.text) is not None for cell in row.cells)
 
 
 def _split_invoices(rows: Sequence[Row]) -> Split:
