@@ -246,3 +246,17 @@ def test_rates_and_baseline_hold_counts_only() -> None:
     for private in ("private-name", "M-1", "BAD-77", "Plant A"):
         assert private not in blob
     assert all(isinstance(v, int) for f in payload["sets"]["T"]["families"].values() for v in f.values())
+
+
+def test_an_ai_reading_with_no_value_where_the_extractor_dated_the_record_is_missed_not_a_crash() -> None:
+    # An independent AI read: records are found by the extractor's dates (locators), values come from the AI. The AI
+    # gave the second record's start but not the first's, so the document's earliest start is a miss for the AI.
+    locators = [item("service_period_start", "2031-01-01", "2031-01-01", record=1),
+                item("service_period_start", "2031-02-01", "2031-02-01", record=2)]
+    ai = [item("activity_quantity", "10", 10, "kWh", record=1),
+          item("service_period_start", "2031-02-01", "2031-02-01", record=2),
+          item("activity_quantity", "20", 20, "kWh", record=2)]
+    d = doc(ai, name="two-months.pdf")
+    d.locators = locators
+    s = score([cell("service period start", "01/01/2031", name="two-months.pdf")], [d])
+    assert status_of(s, "period_start") == [MISSED]
