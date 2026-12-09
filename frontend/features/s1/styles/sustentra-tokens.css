@@ -354,10 +354,10 @@
   --cr-rule-icon-col:   22px; /* checks list: icon column */
   --cr-search-w:       200px; /* requests search field */
   --req-col-handle:    40px;  /* requests: drag handle column */
-  --req-col-status:   176px;  /* requests: status column (fits "Awaiting your review") */
-  --req-col-replies:   88px;  /* requests: replies column */
-  --req-col-last:     120px;  /* requests: last activity column */
-  --req-col-actions:   56px;  /* requests: row menu */
+  --req-col-status:   160px;  /* requests: status column (fits "Awaiting your review") */
+  --req-col-replies:   64px;  /* requests: replies column */
+  --req-col-last:     112px;  /* requests: last activity column */
+  --req-col-actions:   48px;  /* requests: row menu */
   --reqtree-indent:    24px;  /* requests: one level of the tree */
   --req-rename-w:     280px;  /* requests: inline rename field */
   --reqthread-file-min: 180px; /* request thread: file name before its buttons wrap */

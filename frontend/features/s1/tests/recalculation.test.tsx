@@ -259,6 +259,11 @@ describe("recalculation inputs panel", () => {
       expect(screen.getByTestId("results-gwp-set").textContent).toMatch(/Change it in Methodology review\.$/);
     });
 
+    it("says Methodology review once in the GWP note", () => {
+      render(<RecalculationInputs result={{ ...withWaiting(many), gwp_label: "AR5 (default — not set in Methodology review)" } as Recalculation} reference={REFERENCE} settings={{}} saving={false} error={null} onSave={vi.fn()} />);
+      expect(screen.getByTestId("results-gwp-set").textContent).toBe("AR5 (default). Change it in Methodology review.");
+    });
+
     it("never says Complete beside values awaiting review: the badge only reports the entered inputs", () => {
       renderWaiting([wait("D1", "d1.csv (record 1)", ["fuel_type"])]);
       const head = screen.getByRole("button", { name: /Recalculation inputs/ });

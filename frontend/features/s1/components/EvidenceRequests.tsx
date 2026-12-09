@@ -1205,7 +1205,6 @@ function RequestsView({
       <header className="s1-ws-header s1-cr-head">
         <div className="s1-reqtree-titles">
           <h1>Requests</h1>
-          <p className="s1-muted">Every request and reply for this engagement, for your team and the client, in one place.</p>
         </div>
         <div className="s1-reqtree-head-actions">
           <button className="s1-button" type="button" onClick={() => setNewCategory({ tab, parent: null })}>
@@ -2148,7 +2147,7 @@ function SendPanel({
   const [chosen, setChosen] = useState<string[]>(() => (contacts[0]?.id ? [contacts[0].id] : []));
   // Mailed by hand: recording that must not email the client a second time.
   const [mailed, setMailed] = useState(false);
-  const recordOnly = contacts.length > 0 && (chosen.length === 0 || mailed);
+  const recordOnly = contacts.length === 0 || chosen.length === 0 || mailed;
   const recipient = contacts.length
     ? contacts.filter((c) => chosen.includes(c.id!)).map((c) => c.email).join(",")
     : (engagement.clientContact?.email ?? "");

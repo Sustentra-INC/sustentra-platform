@@ -14,11 +14,6 @@ exports[`request screens: fixture parity > draws Requests: sub-tabs, filters and
         <h1>
           Requests
         </h1>
-        <p
-          class="s1-muted"
-        >
-          Every request and reply for this engagement, for your team and the client, in one place.
-        </p>
       </div>
       <div
         class="s1-reqtree-head-actions"
