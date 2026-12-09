@@ -483,8 +483,16 @@ async def with_set_aside(db: AsyncSession, engagement_id: str, documents: list[d
 
             decisions = await document_decisions(db, {"id": engagement_uuid})
             states = set_aside_states(decisions)
-    return [{**d, "withdrawn": states.get(str(d.get("document_id"))) == "withdrawn",
-             "set_aside": states.get(str(d.get("document_id")))} for d in documents]
+    names = {str(d.get("document_id")): d.get("file_name") for d in documents}
+    out = []
+    for d in documents:
+        document_id = str(d.get("document_id"))
+        item = {**d, "withdrawn": states.get(document_id) == "withdrawn", "set_aside": states.get(document_id)}
+        original = d.get("exact_duplicate_of")
+        if original:  # B6: a byte-identical copy of a file already in the engagement; counts in nothing
+            item["duplicate_of"] = {"document_id": str(original), "file_name": names.get(str(original)), "exact": True}
+        out.append(item)
+    return out
 
 
 @router.get("/engagements/{engagement_id}/documents")

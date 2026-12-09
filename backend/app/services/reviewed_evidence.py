@@ -1428,6 +1428,32 @@ def decides_set_aside(decisions: dict[str, dict[str, Any]]) -> bool:
     return False
 
 
+def exact_copies(documents: Iterable[Mapping[str, Any]]) -> dict[str, str]:
+    """copy document id -> the document it is a byte-identical copy of, from the documents' own records (B6)."""
+
+    return {str(d["document_id"]): str(d["exact_duplicate_of"]) for d in documents
+            if d.get("document_id") and d.get("exact_duplicate_of")}
+
+
+def add_exact_copies(decisions: dict[str, dict[str, Any]], copies: Mapping[str, str]) -> dict[str, dict[str, Any]]:
+    """``decisions`` with each exact copy of a file set aside as a duplicate of its original (B6). ``copies``: copy
+    document id -> original document id (``exact_copies``). Derived, never stored: a reviewer's own decision for the
+    copy stays as it is and adds to this (a saved decision is never changed by this). The relationship is marked
+    ``exact`` so a page can say "Exact copy of <file>" rather than "marked a duplicate". A copy is set aside whatever
+    becomes of the original (a withdrawn file's exact copy is just as unwanted)."""
+
+    if not copies:
+        return decisions
+    out = dict(decisions)
+    for copy_id, original in copies.items():
+        own = dict(decisions.get(copy_id) or {})
+        rels = own.get("relationships")
+        own["relationships"] = [*(rels if isinstance(rels, list) else []),
+                                {"kind": "duplicate", "otherDocumentId": original, "exact": True}]
+        out[copy_id] = own
+    return out
+
+
 def inherit_for_parts(decisions: dict[str, dict[str, Any]], parents: Mapping[str, str]) -> dict[str, dict[str, Any]]:
     """``decisions`` with each part of a split file set aside when its parent file is (DB-10): withdrawn, a duplicate, or
     superseded by another file. ``parents``: part document id -> the file it was split from. The decisions are derived,

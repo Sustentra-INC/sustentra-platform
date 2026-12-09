@@ -34,7 +34,7 @@ from backend.app.core.s1_scope import S1Scope, current_scope
 # table -> the columns filled from the record (besides org_id); must match migration 0013.
 COLUMNS: dict[str, tuple[str, ...]] = {
     "s1_documents": ("document_id", "engagement_id", "evidence_id", "processing_status", "batch_id",
-                     "parent_document_id"),
+                     "parent_document_id", "content_sha256", "exact_duplicate_of"),
     "s1_pipeline_runs": ("pipeline_run_id", "engagement_id", "evidence_id", "document_id"),
     "s1_extraction_results": ("pipeline_run_id", "document_id", "evidence_id"),
     "s1_review_decisions": ("review_decision_id", "candidate_id", "evidence_id", "document_id", "field_name"),
@@ -305,6 +305,18 @@ class S1Table:
         with self._transaction() as connection:
             row = connection.execute(text(statement), {"engagement_id": engagement_id}).one()
         return f"{row.n}.{row.top}.{row.digest}"
+
+    def exact_copies(self, engagement_id: str) -> dict[str, str]:
+        """document id -> the document it is an exact copy of, for an engagement's documents (B6). One small query on
+        the column, not the records: the Evidence tree asks it on every read."""
+
+        if self._name != "s1_documents":
+            raise ValueError(f"{self._name} has no exact copies")
+        statement = text("SELECT document_id, exact_duplicate_of FROM s1_documents "
+                         "WHERE engagement_id = :engagement_id AND exact_duplicate_of IS NOT NULL")
+        with self._transaction() as connection:
+            return {row.document_id: row.exact_duplicate_of
+                    for row in connection.execute(statement, {"engagement_id": engagement_id})}
 
     def latest(self, **where: Any) -> dict[str, Any] | None:
         rows = self._query(where, "ORDER BY seq DESC LIMIT 1")

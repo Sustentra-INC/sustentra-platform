@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 from contextlib import nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
@@ -8,6 +9,7 @@ from uuid import uuid4
 
 from backend.app.domain.document import Document
 from backend.app.repositories import s1_stores
+from backend.app.repositories.document_repository import OriginalTaken
 
 _ALLOWED_PROCESSING_STATUSES = {
     "not_started",
@@ -98,7 +100,29 @@ class DocumentUploadService:
             record["parent_pages"] = dict(parent_pages) if parent_pages else None
             if pages_not_added:  # C-1: written with the record, before any read of the part is asked for
                 record["split_pages_not_added"] = pages_not_added
-        return self._document_repository.save(record)
+            return self._document_repository.save(record)
+        return self._save_checking_for_exact_copy(record, bytes(content))
+
+    def _save_checking_for_exact_copy(self, record: dict[str, Any], content: bytes) -> dict:
+        """Save the document; when a document of the same engagement already holds exactly these bytes, save it as that
+        original's copy (``exact_duplicate_of``): stored and visible, but set aside, so it counts in nothing (B6).
+        The first file stored is the original. The database decides when two identical files arrive together: only
+        one document per engagement and content hash may be saved without ``exact_duplicate_of`` (migration 0058), so
+        the one that loses that race is saved again as the copy of the one that won."""
+
+        digest = hashlib.sha256(content).hexdigest()
+        record["content_sha256"] = digest
+        find = getattr(self._document_repository, "find_original_by_content", None)
+        if find is None:
+            return self._document_repository.save(record)
+        for _ in range(3):
+            original = find(record["engagement_id"], record.get("org_id"), digest)
+            record["exact_duplicate_of"] = original["document_id"] if original else None
+            try:
+                return self._document_repository.save(record)
+            except OriginalTaken:
+                continue  # another upload of the same bytes was stored first: look again, now it is the original
+        raise RuntimeError("Could not decide whether this file repeats one already uploaded.")
 
     def mark_split(self, document_id: str, parts: int) -> dict | None:
         """Record on a file that it was split into ``parts`` documents (``split_parts``). The file is then never read as one
@@ -184,6 +208,11 @@ class DocumentUploadService:
     def list_documents(self, engagement_id: str) -> list[dict]:
         self._require_non_empty(engagement_id, "engagement_id")
         return self._document_repository.list_by_engagement(engagement_id)
+
+    def exact_copies(self, engagement_id: str) -> dict[str, str]:
+        """document id -> the document it is a byte-identical copy of (B6), for the engagement's documents."""
+        self._require_non_empty(engagement_id, "engagement_id")
+        return self._document_repository.exact_copies(engagement_id)
 
     def documents_stamp(self, engagement_id: str) -> str:
         """Changes whenever a document of the engagement is added or replaced."""
