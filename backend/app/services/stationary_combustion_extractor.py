@@ -477,6 +477,9 @@ _CSV_BLOCK_PREFIX = "csv_parser-"
 _DATE_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"(?P<y>\d{4})-(?P<m>\d{1,2})-(?P<d>\d{1,2})"),
     re.compile(r"(?P<m>\d{1,2})/(?P<d>\d{1,2})/(?P<y>\d{4}|\d{2})(?!\d)"),
+    # 02-17-25 / 02-17-2025 - dashes between month, day and year, read like the slash form (month first unless the
+    # document is day-first or the first number cannot be a month)
+    re.compile(r"(?<![\d-])(?P<us>)(?P<m>\d{1,2})-(?P<d>\d{1,2})-(?P<y>\d{4}|\d{2})(?![\d-])"),
     re.compile(rf"(?P<mon>{_MONTH_RE})\.?\s+(?P<d>\d{{1,2}}),?\s+(?P<y>\d{{4}})", re.IGNORECASE),
     re.compile(rf"(?P<d>\d{{1,2}})[\s-](?P<mon>{_MONTH_RE})\.?[\s-],?(?P<y>\d{{4}}|\d{{2}})(?!\d)", re.IGNORECASE),
     # 14.03.2026 - dotted dates are day-first wherever they are used
@@ -935,7 +938,7 @@ def parse_date(text: str, day_first: bool | None = None) -> tuple[str, int, int]
                     year += 2000
                 if parts.get("mon"):
                     month, day = _MONTHS[parts["mon"].lower().rstrip(".")], int(parts.get("d") or 1)
-                elif "/" in match.group(0):
+                elif "/" in match.group(0) or parts.get("us") is not None:
                     first, second = int(parts["m"]), int(parts["d"])
                     month, day = (second, first) if day_first or first > 12 else (first, second)
                 else:
@@ -1081,6 +1084,7 @@ class StationaryCombustionExtractor:
     # natural gas reader reads it: the others look for other units and layouts, and a number above a unit word
     # is too weak a sign for them.
     HEADLINE_QUANTITY = True
+    SUMS_METERS = True  # a bill of several meters that prints its total is read as that total (utility bills only)
     # Quarters and months listed one per row are this document's quantities only for the stationary fuel reader, and
     # only when the document states no quantity or period of its own (see ``_reads_period_rows``).
     PERIOD_ROWS = True
@@ -1423,7 +1427,63 @@ class StationaryCombustionExtractor:
             records = self._headline_quantity_records(rows)
         if not records and self.INLINE_TOTAL_QUANTITY:  # the weakest read, so it runs only when nothing else found one
             records = self._inline_total_records(rows, energy)
-        return records, []
+        return self._bill_total_of_meters(records, rows), []
+
+    # --- one bill of several meters: the bill's own total, not a record per meter ------------------------------
+    _METER_TOTAL_RE = re.compile(
+        r"\btotal\b(?:[^\d\n]{0,40}?)(?P<num>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)", re.IGNORECASE)
+    _BILLED_AS_RE = re.compile(
+        r"=\s*(?P<num>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)\s*(?P<unit>[A-Za-z][A-Za-z0-9]{1,9})\b"
+        r"(?:\s+(?:billed|delivered|used|consumed))?", re.IGNORECASE)
+    _TOTAL_REACH = 4  # rows under a meter table in which its total is looked for
+
+    def _bill_total_of_meters(self, records: list[UsageRecord], rows: Sequence[Row]) -> list[UsageRecord]:
+        """A bill whose usage table lists several meters, and which prints the total of them right under the table
+        ("Total all meters: 471,340 kWh", "Total kWh 268,260", "Total CCF 11,633 x therm factor = 12,037 THERMS
+        billed"), is one reading: the bill's total. The total is taken only when it equals the meters' sum
+        (so it is the sum of exactly the lines read), and the unit the bill prices by wins when it prints one
+        ("= 12,037 THERMS billed"). Anything else (no total, a total that does not add up, one meter) is left
+        as it was read, one record per line."""
+
+        if not self.SUMS_METERS or len(records) < 2:
+            return records
+        by_table: dict[str, list[UsageRecord]] = {}
+        for record in records:
+            by_table.setdefault((record.quantity.context or "").split(" | ", 1)[0], []).append(record)
+        out: list[UsageRecord] = []
+        for table in by_table.values():
+            meters = {_norm(r.hint) for r in table if r.hint and r.hint_kind == "meter" and r.hint.strip()}
+            total = self._printed_meter_total(table, rows) if len(table) >= 2 and len(meters) == len(table) else None
+            out.extend([total] if total is not None else table)
+        order = {id(r): i for i, r in enumerate(records)}
+        return sorted(out, key=lambda r: order.get(id(r), len(records)))
+
+    def _printed_meter_total(self, table: list[UsageRecord], rows: Sequence[Row]) -> UsageRecord | None:
+        units = {self._find_unit(r.unit_raw) if r.unit_raw else None for r in table}
+        numbers = [parse_number(r.quantity.raw) for r in table]
+        last_row = max((r.quantity.row.index for r in table if r.quantity.row is not None), default=None)
+        if len(units) != 1 or None in units or not all(numbers) or last_row is None:
+            return None
+        wanted = math.fsum(n[0] for n in numbers if n)
+        page = table[-1].quantity.row.page if table[-1].quantity.row is not None else None
+        for row in rows[last_row + 1:last_row + 1 + self._TOTAL_REACH]:
+            if row.page != page:
+                break
+            for cell in row.cells:
+                found = self._METER_TOTAL_RE.search(cell.text)
+                if found is None or abs(float(found.group("num").replace(",", "")) - wanted) > SUMMARY_TOLERANCE * wanted:
+                    continue
+                number, unit_raw, unit_cell = found.group("num"), table[0].unit_raw, table[0].unit_located
+                billed = self._BILLED_AS_RE.search(cell.text, found.end())
+                if billed is not None and (billed_unit := self._canonical_unit(billed.group("unit"))) is not None \
+                        and billed_unit != self._canonical_unit(unit_raw or ""):
+                    number, unit_raw = billed.group("num"), billed.group("unit")
+                    unit_cell = Located(billed.group("unit"), [cell], row, CONF_TABLE)
+                quantity = Located(number, [cell], row, CONF_TABLE, context=f"{table[0].quantity.context or ''}")
+                quantity.context = f"{(table[0].quantity.context or '').split(' | ', 1)[0]} | {row.text}"
+                return UsageRecord(quantity=quantity, unit_raw=unit_raw, unit_located=unit_cell, hint=None,
+                                   start=table[0].start, end=table[0].end, fuel=table[0].fuel)
+        return None
 
     def _inherited_values(self, rows: Sequence[Row], parts: Sequence[Sequence[Row]]) -> dict[str, Located | None]:
         """What a statement of a bundle that does not name its own takes from the bundle: its facility, address,

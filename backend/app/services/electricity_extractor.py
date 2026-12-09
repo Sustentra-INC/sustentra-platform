@@ -259,7 +259,8 @@ class ElectricityExtractor(StationaryCombustionExtractor):
         check. A time-of-use table lists on-peak and off-peak lines beside the total."""
 
         records = [r for r in self._quantity_records(rows) if self._record_unit(r, unit_hint) in ELECTRIC_UNITS]
-        return self._collapse_time_of_use(records, rows, unit_hint)
+        records, notes = self._collapse_time_of_use(records, rows, unit_hint)
+        return self._bill_total_of_meters(records, rows), notes
 
     def _part_energy(self, rows: Sequence[Row]) -> Located | None:
         return self._document_fuel(rows)
