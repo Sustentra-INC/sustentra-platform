@@ -1,5 +1,15 @@
 # Changelog
 
+## An email's attachments are read as documents of their own (B7, 9 Dec 2026)
+
+No route is new, no migration, no AI call, no setting. **Reading an `.eml` or `.msg` that has attachments of a supported type (csv, Excel, PDF, Word, photo or scan; also those of messages forwarded inside it) now makes each attachment a document of its own and the email counts nothing.** Before, the email was read as text only: a short body with a fuel word could be typed `CT-S1-MOBFUEL` with one record and no quantity (a `fueling_location` only), and the attachment's rows were never read.
+
+- **The attachments.** Each is a child document of the email (`parent_document_id` set, `parent_pages` null), same engagement, batch and uploader, queued or read like any upload and typed by its own content. Not made: inline images, macro files, programs, files whose bytes do not match their name, unsupported types (zip and the like); at most 50. A re-read of the email makes none again (found by file name) and only asks for a read that is missing.
+- **The email.** Its read ends with the existing halt `split_into_documents` (plain sentence: "This email has an attachment, added as a document of its own: x.csv. The email itself counts nothing."), no type, no values, `split_parts` set, so it shows no empty record and is kept out of the totals, as a split PDF is. An email with no readable attachment is read as before.
+- **Numbers.** None move; an email never had a quantity. Hand-worked (fictional Fresno DC propane, 12 monthly rows): 612 + 588 + 640 + 625 + 655 + 630 + 648 + 662 + 619 + 644 + 601 + 579 = 7,503 gal, now readable once the CSV is typed. The footer line "SAMPLE - FICTIONAL" is not a record.
+- **Type.** The classification rules are unchanged: a propane log that names forklifts is not typed by itself (it halts `unsupported_document` with "CT-S1-MOBFUEL is likely"); a reviewer chooses the type, and with either `CT-S1-MOBFUEL` or `CT-S1-FUELQTY` the CSV gives 12 records.
+- Debo: a child of an email has `parent_document_id` and no `parent_pages`; show it under its email like a split part (no page range). The email row's halt is `split_into_documents`.
+
 ## AI agreement check: a second, independent reading labels each value (9 Dec 2026)
 
 PR 3 of 3 of the AI agreement work. No route is new, no migration. **The check is off by default and is not turned on in the staging or production config files (`AI_AGREEMENT_CHECK_ENABLED`, needs `AI_SUGGESTIONS_ENABLED`): with it off every route, payload and number is byte-identical to today (a test proves it).** With it on, Sustentra's AI reads each document once more, independently (up to 10 calls per document; a log is sampled evenly; it stops at 80% of the organization's monthly AI limit), and every value the rules read gets a state on its extraction item: `agree`, `disagree` (carries the AI's value, and raises the existing `ai_disagrees` flag and `ai_alternative`), `ai_silent` or `not_checked`. Full contract: [ai-agreement.md](ai-agreement.md).

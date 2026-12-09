@@ -47,6 +47,7 @@ from backend.app.core.config import get_settings
 from backend.app.repositories.processing_run_repository import ProcessingRun
 from backend.app.services import ai_read_progress, auto_read, document_audit
 from backend.app.services import document_split as split
+from backend.app.services import email_attachments
 from backend.app.services.document_parts import READING
 
 logger = logging.getLogger("sustentra.processing")
@@ -220,7 +221,7 @@ class DocumentProcessingService:
         params = RunParams.of(run)
         try:
             chunked: dict[str, Any] = {}
-            halt = self._split_halt(run, document, path, params)
+            halt = self._attachments_halt(run, document, path) or self._split_halt(run, document, path, params)
             if halt is not None:  # one file, several documents: the parts are read on their own, this one counts nothing
                 chunked = {"halt_override": halt}
             elif self._chunking is not None:
@@ -307,6 +308,39 @@ class DocumentProcessingService:
         # make nothing new, keep the parent out of the totals
         self._ensure_reads(run, existing)
         return {"code": split.HALT_SPLIT, "message": split.children_message(existing)}
+
+    def _attachments_halt(self, run: ProcessingRun, document: dict[str, Any], path: Any) -> dict[str, str] | None:
+        """B7: an email whose attachments are readable documents. Each becomes a document of its own (once: a re-read
+        finds them by name and only asks for the reads that are missing) and the email counts nothing. ``None`` for any
+        other file, an attachment, or an email with nothing to read: it is read as before."""
+
+        if document.get("parent_document_id") or not email_attachments.is_email(
+                document.get("file_name"), document.get("mime_type")):
+            return None
+        attachments = email_attachments.readable_attachments(path)
+        if not attachments:
+            return None
+        parent_id = str(document["document_id"])
+        lister = getattr(self._uploads, "list_children", None)
+        existing = list(lister(parent_id)) if lister is not None else []
+        self._ensure_reads(run, existing)
+        made = [str(c.get("file_name")) for c in existing]
+        for attachment in attachments:
+            if attachment.file_name in made:  # the same name twice makes two documents: each name is used up once
+                made.remove(attachment.file_name)
+                continue
+            child = self._uploads.upload_document(
+                engagement_id=str(document["engagement_id"]), file_name=attachment.file_name,
+                content=attachment.content, mime_type=attachment.mime_type,
+                document_role=str(document.get("document_role") or "source_evidence"),
+                uploaded_by=str(document.get("uploaded_by") or run.requested_by),
+                org_id=run.org_id, batch_id=document.get("batch_id"),
+                uploaded_by_client=bool(document.get("uploaded_by_client")), parent_document_id=parent_id)
+            document_audit.record_automatic(document_audit.DOCUMENT_UPLOADED, run.org_id, child, via="email_attachment",
+                                            parent_document_id=parent_id)
+            self._ask_read(child, run)
+        self._mark_split(document, len(attachments))
+        return {"code": split.HALT_SPLIT, "message": email_attachments.message([a.file_name for a in attachments])}
 
     def _mark_split(self, document: dict[str, Any], parts: int) -> None:
         """Say on the file's own record that it was split (``split_parts``), so a read with the switch off knows to look
