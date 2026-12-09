@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 import copy
 import logging
 import time
@@ -524,6 +526,18 @@ class PipelineOrchestrationService:
                             include_optional=include_optional,
                             include_deprecated=include_deprecated,
                         )
+                    elif canonical_type_id == "CT-S1-MOBASSET" and self._fuel_log_reroute(parser_output):
+                        warnings.append(
+                            f"The classifier chose {canonical_type_id} (an asset list), but the document is a log "
+                            f"of fuel quantities for vehicles or equipment; using {MOBFUEL_TYPE_ID}."
+                        )
+                        canonical_type_id = MOBFUEL_TYPE_ID
+                        canonical_type_source = "content_check"
+                        extraction_targets = self._get_target_service().get_targets_for_canonical_type(
+                            canonical_type_id,
+                            include_optional=include_optional,
+                            include_deprecated=include_deprecated,
+                        )
                     elif canonical_type_id in LAYOUT_EXTRACTOR_TYPE_IDS:
                         extraction_targets = self._get_target_service().get_targets_for_canonical_type(
                             canonical_type_id,
@@ -995,6 +1009,9 @@ class PipelineOrchestrationService:
                 return None
         else:
             fuel_type = str(next(iter(fuel_leaders)))
+        if (fuel_type == FUELQTY_TYPE_ID and PipelineOrchestrationService._fuel_cues_conflict(fuel_type, mobile, stationary)
+                and MobileCombustionExtractor().confirms(parser_output)):
+            return MOBFUEL_TYPE_ID  # a delivery to a vehicle fuel tank: the context is the fleet's and the content reads
         if PipelineOrchestrationService._fuel_cues_conflict(fuel_type, mobile, stationary):
             # A run log (run hours plus fuel added) is a generator's, whatever the classifier guessed: read it
             # as stationary fuel use, as a confident classification already does. Any other mixed-cue document
@@ -1094,6 +1111,17 @@ class PipelineOrchestrationService:
         if not leaders & (FGAS_RELATED_TYPE_IDS | {REFRIGERANT_TYPE_ID}) or best < FUEL_CONTENT_CHECK_FLOOR:
             return None
         return REFRIGERANT_TYPE_ID if RefrigerantServiceExtractor().confirms(parser_output) else None
+
+    @staticmethod
+    def _fuel_log_reroute(parser_output: dict) -> bool:
+        """A document taken for a vehicle or equipment list (from its file name or a word like "forklift") whose
+        content is dated fuel quantities, and which carries no VIN or serial column: a fuel log."""
+
+        texts = [str(p.get("text") or "") for p in parser_output.get("pages") or [] if isinstance(p, dict)]
+        texts += [str(b.get("text") or "") for b in parser_output.get("text_blocks") or [] if isinstance(b, dict)]
+        if re.search(r"\bvin\b|serial|model year|registration|license plate", "\n".join(texts), re.IGNORECASE):
+            return False
+        return MobileCombustionExtractor().confirms(parser_output)
 
     @staticmethod
     def _fuel_cues_conflict(fuel_type: str, mobile: list[str], stationary: list[str]) -> bool:

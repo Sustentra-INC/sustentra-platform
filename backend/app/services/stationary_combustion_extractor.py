@@ -1129,7 +1129,9 @@ class StationaryCombustionExtractor:
 
         keyed = [" ".join(t.lower().replace("_", " ").split()) for t in texts]
         for index, text in enumerate(keyed):
-            if _FUEL_ADDED_RE.search(text) and not _NOT_ADDED_RE.search(text):
+            # "Fuel added after run (gal)" is an added-fuel column; a bare "after" or "before" is a level column
+            plain = re.sub(r"\b(?:added|refill(?:ed)?|filled)\s+(?:after|following|at the end of|at end of)\b", " ", text)
+            if _FUEL_ADDED_RE.search(text) and not _NOT_ADDED_RE.search(plain):
                 return index
         return None
 

@@ -20,7 +20,9 @@ CT-S1-TRANSACT (S1-MOB-050/120).
 
 from __future__ import annotations
 
+import math
 import re
+from dataclasses import replace
 from datetime import date, timedelta
 from collections.abc import Sequence
 from typing import Any
@@ -46,6 +48,7 @@ from backend.app.services.stationary_combustion_extractor import (
     _norm,
     parse_date,
     parse_dates,
+    parse_number,
 )
 
 CANONICAL_TYPE_ID = "CT-S1-MOBFUEL"
@@ -88,7 +91,7 @@ _BLEND_RE = re.compile(r"\b([be])(\d{1,3})\b")
 
 # Signals that a fuel document is about vehicles/equipment rather than a building.
 MOBILE_CUES = re.compile(
-    r"\bvehicle\b|\bfleet\b|fuel card|\bcard\b|\bdriver\b|odometer|\bpump\b|\bunit #|\bunit no\b|"
+    r"\bvehicle\b|\bfleet\b|fuel card|\bcard\b|\bdriver\b|odometer|\bpump\b|\bunit #|\bunit no\b|\bfuel island\b|\bbox truck\b|"
     r"license plate|\bplate\b|\bmerchant\b|\bstation\b|price/gal|\bppg\b|/gal\b|\bforklift\b|\bvin\b",
     re.IGNORECASE,
 )
@@ -96,7 +99,10 @@ MOBILE_CUES = re.compile(
 # Explicit context that decides stationary vs mobile when the classifier cannot.
 # Decisive cues count on their own; supporting cues only in pairs (an address's
 # "Unit #4" or a company called "Fleet Street Gas" must not flip a gas bill).
-DECISIVE_MOBILE_CUES = re.compile(r"fuel ?card|fleet card|odometer|\bforklifts?\b|license plate|\bmpg\b", re.I)
+DECISIVE_MOBILE_CUES = re.compile(
+    r"fuel ?card|fleet card|odometer|\bforklifts?\b|license plate|\bmpg\b|"
+    r"\b(?:vehicle|fleet|truck|equipment)\s+fuel(?:l)?ing\b|\bfuel(?:l)?ing\s+(?:of\s+)?(?:vehicles|trucks|fleet)\b|"
+    r"\bfuel island\b|\bbox truck\b", re.I)
 SUPPORTING_MOBILE_CUES = re.compile(
     r"\bfleet\b|\bvehicles?\b|\bpump\b|\btruck stop\b|"
     r"\bunit #(?=[ \t]*(?:$|[a-z]{1,4}-?\d))|\bunit no\.?(?=[ \t]*(?:$|[a-z]{1,4}-?\d))",
@@ -401,7 +407,8 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
     UNIT_HEADERS = ("uom", "unit of measure", "u/m")
     EXTRA_COLUMNS = EXTRA_COLUMNS
     QTY_EXCLUDE = StationaryCombustionExtractor.QTY_EXCLUDE + ("odometer", "miles", "mpg", "km", "ppg", "/gal",
-                                                               "price/", "per gal", "per litre", "per liter")
+                                                               "price/", "per gal", "per litre", "per liter", "cylinder size", "capacity",
+                                                               "tank size")
     ALL_LABELS = _BASE_LABELS + tuple(
         label
         for group in (MERCHANT_LABELS + LOCATION_LABELS + VEHICLE_LABELS + TRANSACTION_ID_LABELS + DATE_LABELS
@@ -623,7 +630,7 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
         }
         doc_date = self._find_labeled(rows, DATE_LABELS, accept=lambda v: parse_date(v) is not None)
         if doc_date is None:
-            doc_date = self._document_period(rows)[0]
+            doc_date = self._date_in_text_line(rows) or self._document_period(rows)[0]
 
         candidates: list[dict] = []
         record_list: list[UsageRecord | None] = list(records) if records else [None]
@@ -833,6 +840,20 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
         return Located(f"{merchant.raw}, {place.raw}", [*merchant.cells, *place.cells], merchant.row,
                        min(merchant.confidence, place.confidence), context=merchant.context)
 
+    _DATE_WORD = re.compile(r"(?<![A-Za-z])(?:delivery date|ticket date|date)\b\s*[:#]?\s*", re.IGNORECASE)
+
+    def _date_in_text_line(self, rows: Sequence[Row]) -> Located | None:
+        """A date printed after the word DATE inside a line of plain text ("TKT# SR0304-7712 DATE 03/04/2025 TERMINAL
+        Boise Rack"), where the line is one cell and no label cell stands beside it."""
+
+        for row in rows[:30]:
+            for cell in row.cells:
+                for match in self._DATE_WORD.finditer(cell.text):
+                    hit = parse_date(cell.text[match.end():])
+                    if hit is not None and hit[1] == 0:
+                        return Located(cell.text[match.end():][:hit[2]], [cell], row, CONF_DOCUMENT_SCAN, context=cell.text)
+        return None
+
     def _issuer(self, rows: Sequence[Row]) -> Located | None:
         """The organisation at the top of a laid-out card statement: the largest text near the top of page 1 (a
         guess at the first line of plain text is not enough to say who issued a card)."""
@@ -891,7 +912,9 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
         return bool(re.search(r"\d", token)) and parse_date(value) is None and not value.startswith("$")
 
     def _quantity_records(self, rows: Sequence[Row]) -> list[UsageRecord]:
-        records = super()._quantity_records(rows) or self._receipt_records(rows)
+        records = super()._quantity_records(rows)
+        records = self._one_record_per_delivery(rows, records) if records else (
+            self._receipt_records(rows) or self._delivery_line_records(rows))
         for record in records:
             # A "Unit" column holding GAL / L is a unit of measure, not a vehicle.
             vehicle = record.extra.get("vehicle")
@@ -899,6 +922,63 @@ class MobileCombustionExtractor(StationaryCombustionExtractor):
                 del record.extra["vehicle"]
                 if record.unit_raw is None:
                     record.unit_raw, record.unit_located = vehicle.raw, vehicle
+        return records
+
+    _COMPARTMENT_HEADER = re.compile(r"^(?:comp(?:artment)?s?|cmpt|cmp|compt)\.?(?:\s*(?:no|#))?$", re.IGNORECASE)
+
+    def _one_record_per_delivery(self, rows: Sequence[Row], records: list[UsageRecord]) -> list[UsageRecord]:
+        """A delivery loaded in compartments ("Comp. | Product | Gross gal | Net gal", one line each, then a total)
+        is one delivery: the table's own total replaces the compartments when it equals their sum and the product is
+        the same. Anything else is kept as read."""
+
+        first, last = records[0].quantity.row, records[-1].quantity.row
+        if len(records) < 2 or first is None or last is None or first.index < 1:
+            return records
+        header = rows[first.index - 1]
+        if not header.cells or not self._COMPARTMENT_HEADER.match(header.cells[0].text.strip()):
+            return records
+        if len({_norm(r.fuel.raw) if r.fuel else "" for r in records}) != 1:
+            return records
+        if last.index + 1 >= len(rows):
+            return records
+        total_row = rows[last.index + 1]
+        if not re.match(r"^total", _norm(total_row.cells[0].text)):
+            return records
+        parsed = [parse_number(r.quantity.raw) for r in records]
+        if not all(parsed):
+            return records
+        wanted = math.fsum(p[0] for p in parsed if p)
+        for cell in total_row.cells[1:]:
+            hit = parse_number(cell.text)
+            if hit is not None and abs(hit[0] - wanted) <= max(0.0005 * wanted, 0.01):
+                head = records[0]
+                return [replace(head, quantity=Located(hit[1], [cell], total_row, CONF_TABLE, context=total_row.text),
+                                extra=dict(head.extra))]
+        return records
+
+    # "ULSD #2   5,485 gal   3.5520   19,482.72": a billed fuel line whose quantity times price is its amount
+    _DELIVERY_LINE_RE = re.compile(
+        r"(?P<qty>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)\s*(?P<unit>gallons?|gals?|litres?|liters?|ltrs?)\s+"
+        r"\$?(?P<price>\d+\.\d+)\s+\$?(?P<amount>\d{1,3}(?:,\d{3})*\.\d{2}|\d+\.\d{2})\s*$", re.IGNORECASE)
+
+    def _delivery_line_records(self, rows: Sequence[Row]) -> list[UsageRecord]:
+        """Bulk delivery tickets printed as plain text: one record per billed fuel line (quantity, unit, price,
+        amount). A line that is not a fuel (a fee) or whose figures do not multiply out is not read."""
+
+        records: list[UsageRecord] = []
+        for row in rows:
+            for cell in row.cells:
+                match = self._DELIVERY_LINE_RE.search(cell.text)
+                if match is None or NON_FUEL_PATTERNS.search(cell.text):
+                    continue
+                label = cell.text[:match.start()].strip()
+                qty, price, amount = (float(match.group(g).replace(",", "")) for g in ("qty", "price", "amount"))
+                if self._fuel(label) is None or abs(qty * price - amount) > max(0.005 * amount, 0.02):
+                    continue
+                records.append(UsageRecord(
+                    quantity=Located(match.group("qty").replace(",", ""), [cell], row, CONF_TABLE, context=cell.text),
+                    unit_raw=match.group("unit"), unit_located=None, hint=None,
+                    fuel=Located(label, [cell], row, CONF_TABLE)))
         return records
 
     def _receipt_records(self, rows: Sequence[Row]) -> list[UsageRecord]:
