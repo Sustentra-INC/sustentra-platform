@@ -1,6 +1,6 @@
 /* @vitest-environment jsdom */
 import { liveOutputFrom } from "../components/BackendOutputScreen";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -196,16 +196,34 @@ describe("recalculation inputs panel", () => {
 
     it("says how many values wait in how many documents, with the list folded", () => {
       renderWaiting(many);
-      expect(summary().textContent).toBe("3 values awaiting review in 2 documentsShow");
+      expect(summary().textContent).toBe("Awaiting review in 2 documentsShow");
       expect(summary().getAttribute("aria-expanded")).toBe("false");
       expect(rows()).toHaveLength(0);
       expect(document.body.textContent).not.toContain("not reviewed yet");
       expect(document.body.textContent).not.toContain("Open it from Supporting documents");
     });
 
+    it("keeps a count in the header, so a folded card still says how much is open", () => {
+      renderWaiting(many);
+      const head = screen.getByRole("button", { name: /Recalculation inputs/ });
+      expect(head.textContent).toContain("3 awaiting review");
+      fireEvent.click(head);
+      expect(head.getAttribute("aria-expanded")).toBe("false");
+      expect(head.textContent).toContain("3 awaiting review");
+      cleanup();
+      renderWaiting([]);
+      expect(screen.getByRole("button", { name: /Recalculation inputs/ }).textContent).not.toContain("awaiting review");
+    });
+
+    it("counts the fields of a single-record document, not one value", () => {
+      renderWaiting([wait("D3", "dallas.pdf", ["fuel_type", "activity_quantity", "service_period_start", "service_period_end"])]);
+      fireEvent.click(summary());
+      expect(rows()[0].textContent).toBe("dallas.pdf4 fields: fuel type, activity quantity, service period start, service period end");
+    });
+
     it("keeps the one-value and one-document wording", () => {
       renderWaiting([wait("D2", "jan.pdf", ["activity_quantity"])]);
-      expect(summary().textContent).toContain("1 value awaiting review in 1 document");
+      expect(summary().textContent).toContain("Awaiting review in 1 document");
     });
 
     it("opens to one row per document: its name as a link, and a count (a multi-record file collapses to its records)", () => {
@@ -213,10 +231,11 @@ describe("recalculation inputs panel", () => {
       renderWaiting(many, onOpenDocument);
       fireEvent.click(summary());
       expect(summary().textContent).toContain("Hide");
-      expect(rows().map((r) => r.textContent)).toEqual(["d1.csv2 records", "jan.pdf1 value"]);
+      expect(rows().map((r) => r.textContent)).toEqual(["d1.csv2 records: fuel type, activity quantity", "jan.pdf1 field: activity quantity"]);
       // The records are not listed one by one.
       expect(screen.queryByText(/record 1/)).toBeNull();
-      expect(rows()[0].querySelector(".s1-muted")!.getAttribute("title")).toBe("fuel type, activity quantity");
+      // The open fields are visible text, not only a tooltip.
+      expect(rows()[0].querySelector(".s1-muted")!.textContent).toContain("fuel type, activity quantity");
       fireEvent.click(screen.getByRole("button", { name: "jan.pdf" }));
       expect(onOpenDocument).toHaveBeenCalledWith("D2");
       fireEvent.click(screen.getByRole("button", { name: "d1.csv" }));
@@ -225,7 +244,7 @@ describe("recalculation inputs panel", () => {
 
     it("reaches every document, however many there are, and folds shut again", () => {
       renderWaiting(Array.from({ length: 22 }, (_, i) => wait(`D${i}`, `bill_${i}.pdf`, ["activity_quantity"])), vi.fn());
-      expect(summary().textContent).toContain("22 values awaiting review in 22 documents");
+      expect(summary().textContent).toContain("Awaiting review in 22 documents");
       fireEvent.click(summary());
       expect(rows()).toHaveLength(22);
       fireEvent.click(summary());
@@ -245,7 +264,7 @@ describe("recalculation inputs panel", () => {
       const head = screen.getByRole("button", { name: /Recalculation inputs/ });
       expect(head.textContent).toContain("Inputs entered");
       expect(head.textContent).not.toContain("Complete");
-      expect(summary().textContent).toContain("1 value awaiting review");
+      expect(summary().textContent).toContain("Awaiting review in 1 document");
     });
   });
 

@@ -150,6 +150,9 @@ export function RecalculationInputs({
         <span className={`s1-state s1-state--${asks.length ? "open" : "resolved"}`}>
           {asks.length ? `${asks.length} needed` : "Inputs entered"}
         </span>
+        {result.awaiting_review.length ? (
+          <span className="s1-state s1-state--unverifiable">{result.awaiting_review.length} awaiting review</span>
+        ) : null}
         <span className="s1-muted s1-rc__meta">
           {reference.dataset} · ±{result.tolerance_pct}% tolerance
         </span>
@@ -454,7 +457,7 @@ function AwaitingReview({ awaiting, onOpenDocument }: { awaiting: Recalculation[
     <div className="s1-rc__await">
       <button className="s1-rc__awaithead" type="button" aria-expanded={shown} onClick={() => setShown((v) => !v)}>
         <span>
-          {plural(awaiting.length, "value", "values")} awaiting review in {plural(documents.length, "document", "documents")}
+          Awaiting review in {plural(documents.length, "document", "documents")}
         </span>
         <span className="s1-rc__meta s1-muted">{shown ? "Hide" : "Show"}</span>
       </button>
@@ -462,6 +465,9 @@ function AwaitingReview({ awaiting, onOpenDocument }: { awaiting: Recalculation[
         <ul className="s1-rc__awaitlist">
           {documents.map((d) => {
             const name = documentName(d.records[0]);
+            const fields = d.fields.map((f) => f.replace(/_/g, " "));
+            const count = d.records.length > 1 ? plural(d.records.length, "record", "records") : plural(fields.length, "field", "fields");
+            const text = fields.length ? `${count}: ${fields.join(", ")}` : count;
             return (
               <li key={d.documentId} className="s1-rc__awaitrow">
                 {onOpenDocument ? (
@@ -471,8 +477,8 @@ function AwaitingReview({ awaiting, onOpenDocument }: { awaiting: Recalculation[
                 ) : (
                   <span>{name}</span>
                 )}
-                <span className="s1-muted" title={d.fields.map((f) => f.replace(/_/g, " ")).join(", ")}>
-                  {d.records.length > 1 ? plural(d.records.length, "record", "records") : "1 value"}
+                <span className="s1-muted s1-rc__awaitfields" title={text}>
+                  {text}
                 </span>
               </li>
             );

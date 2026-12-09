@@ -878,9 +878,12 @@ function RequestsView({
     // The step's own time is added only when it falls on another day than the date above it.
     const acted = serverRecordsActor ? whoActed(ask) : null;
     const sameDay = (a: string, b: string) => new Date(a).toDateString() === new Date(b).toDateString();
-    const actor = acted
-      ? `${acted.label}${acted.at && !sameDay(acted.at, last) ? ` · ${formatActedAt(acted.at)}` : ""}`
-      : `Raised by ${ask.raisedByName}`;
+    const label = acted?.label ?? `Raised by ${ask.raisedByName}`;
+    const raised = label.startsWith("Raised by");
+    let actor = label;
+    if (acted?.at && !raised && !sameDay(acted.at, last)) actor += ` · ${formatActedAt(acted.at)}`;
+    // The raised date, once: only when it is not the day already shown above.
+    if (!sameDay(ask.raisedAt, last)) actor += raised ? ` · ${shortDate(ask.raisedAt)}` : ` · Raised ${shortDate(ask.raisedAt)}`;
     const rows: ReactNode[] = [
       <tr
         key={ask.id}
@@ -949,7 +952,7 @@ function RequestsView({
                   data-thread-for={ask.id}
                   onClick={toggleThread}
                 >
-                  {requestWords(ask.whatIsNeeded)}
+                  {requestWords(ask.whatIsNeeded, [file, ask.source.itemLabel])}
                 </button>
               )}
               {open ? (

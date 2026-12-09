@@ -28,16 +28,19 @@ function read(user: string): ReviewPanes {
 export function useReviewPanes(user: string | null | undefined) {
   const who = user || "anonymous";
   const [panes, setPanes] = useState<ReviewPanes>(() => read(who));
-  const toggle = (pane: keyof ReviewPanes) =>
-    setPanes((current) => {
-      const next = { ...current, [pane]: !current[pane] };
-      try {
-        window.localStorage.setItem(storageKey(who), JSON.stringify(next));
-      } catch {
-        /* not remembered */
-      }
-      return next;
-    });
+  const toggle = (pane: keyof ReviewPanes) => {
+    const next = { ...panes, [pane]: !panes[pane] };
+    setPanes(next);
+    try {
+      window.localStorage.setItem(storageKey(who), JSON.stringify(next));
+    } catch {
+      /* not remembered */
+    }
+    // The button that was clicked is hidden now: focus goes to the one that undoes it.
+    window.requestAnimationFrame(() =>
+      document.querySelector<HTMLElement>(`[data-pane-toggle="${pane}"][aria-expanded="${panes[pane]}"]`)?.focus()
+    );
+  };
   return { panes, toggle };
 }
 
@@ -48,7 +51,7 @@ export function PaneToggle({ side, folded, onToggle }: { side: "list" | "panel";
   // The arrow points the way the pane moves: the list folds left, the panel folds right; showing reverses it.
   const left = side === "list" ? !folded : folded;
   return (
-    <button className="s1-xr-pane-toggle" type="button" aria-label={label} aria-expanded={!folded} title={label} onClick={onToggle}>
+    <button className="s1-xr-pane-toggle" type="button" aria-label={label} aria-expanded={!folded} data-pane-toggle={side} title={label} onClick={onToggle}>
       {left ? <IconChevronLeft size={16} /> : <IconChevronRight size={16} />}
     </button>
   );

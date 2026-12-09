@@ -1703,7 +1703,8 @@ html { font-size: 82%; }
 .s1-rc__awaithead { display: flex; align-items: center; gap: var(--sp-3); width: 100%; padding: 0; font: inherit; font-size: var(--text-md); font-weight: var(--weight-strong); color: var(--ink); background: none; border: 0; cursor: pointer; text-align: left; }
 .s1-rc__awaithead:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); border-radius: var(--r-xs); }
 .s1-rc__awaitlist { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; font-size: var(--text-base); }
-.s1-rc__awaitrow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-3); padding: var(--sp-1-5) 0; border-top: var(--hairline-width) solid var(--line); }
+.s1-rc__awaitrow { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: var(--sp-3); padding: var(--sp-1-5) 0; border-top: var(--hairline-width) solid var(--line); }
+.s1-rc__awaitfields { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .s1-rc__awaitrow > :first-child { min-width: 0; overflow-wrap: anywhere; text-align: left; }
 /* Setup facilities: flex rows with icon, name, address, optional grid region. */
 .s1-fac { display: flex; flex-direction: column; gap: var(--sp-2-5); }

@@ -66,6 +66,17 @@ describe("document review: the list and the review panel fold to their edge", ()
     expect(grid()).not.toHaveClass("s1-xr-grid--panel-folded");
   });
 
+  it("moves focus to the button that undoes the fold or the restore", async () => {
+    renderReview();
+    const frame = () => new Promise((r) => window.requestAnimationFrame(() => r(null)));
+    fireEvent.click(screen.getByRole("button", { name: "Hide document list" }));
+    await frame();
+    expect(screen.getByRole("button", { name: "Show document list" })).toHaveFocus();
+    fireEvent.click(screen.getByRole("button", { name: "Show document list" }));
+    await frame();
+    expect(screen.getByRole("button", { name: "Hide document list" })).toHaveFocus();
+  });
+
   it("can fold both at once", () => {
     renderReview();
     fireEvent.click(screen.getByRole("button", { name: "Hide document list" }));

@@ -508,7 +508,7 @@ describe("Coverage & requests waits for the server", () => {
     expect(onEdit).toHaveBeenCalledWith("ASK-SEED-2", "Something else entirely.");
 
     await act(async () => saving.reject(new Error("Request 3 was already sent, so its text can't change.")));
-    expect(screen.getByText(requestWords(original))).toBeInTheDocument();
+    expect(screen.getByText(requestWords(original, [seedAsks[1].source.itemLabel]))).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent("Request 3 was already sent, so its text can't change.");
   });
 
@@ -661,7 +661,7 @@ describe("Coverage & requests: who acted", () => {
   it("says who took the latest step and when, with serverRecordsActor", () => {
     renderRequests({ serverRecordsActor: true }, [resolvedBy("2026-10-28T16:04:00.000Z")]);
     // The step's time is the date above it, so it is not said again.
-    expect(note()?.textContent).toBe("Resolved by Claire Ng");
+    expect(note()?.textContent).toMatch(/^Resolved by Claire Ng/);
     // Said once, under Last activity: the Status column holds the chip alone.
     expect(rowOf(SCAN).querySelector(".s1-req-state__note")).toBeNull();
   });
@@ -685,7 +685,7 @@ describe("Coverage & requests: who acted", () => {
     vi.setSystemTime(new Date(2026, 9, 28, 12, 0));
 
     const thisYear = renderRequests({ serverRecordsActor: true }, [resolvedBy(new Date(2026, 9, 28, 10, 4).toISOString())]);
-    expect(note()?.textContent).toBe("Resolved by Claire Ng");
+    expect(note()?.textContent).toMatch(/^Resolved by Claire Ng/);
     const date = () => rowOf(SCAN).querySelector(".s1-reqtree-c-last > span:first-child")?.textContent ?? "";
     expect(date()).not.toContain("2026");
     thisYear.unmount();

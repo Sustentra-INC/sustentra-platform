@@ -224,12 +224,27 @@ describe("Requests page", () => {
       expect(row().querySelector(".s1-reqtree-c-last")!.textContent).toContain("Raised by Thanishque Harshaa");
     });
 
+    it("shows the raised date once, only when it is not the day already shown as the last activity", async () => {
+      setup();
+      await loaded();
+      const by = (file: string) => requestRows().find((r) => r.textContent?.includes(file))!.querySelector(".s1-req-last__by")!.textContent;
+      // Raised Sep 14, last activity Sep 16: the raised date is named.
+      expect(by("scan_0417.pdf")).toBe("Raised by M. Osei · Sep 14, 2025");
+      // Raised and last active on the same day: no second date.
+      expect(by("kent_gas_sep_2025.pdf")).toBe("Raised by M. Osei");
+    });
+
     it("splits only text that has the lead-in, and shows other text whole", () => {
-      expect(requestWords(JOINED)).toBe("I dont htink its filled right");
-      expect(requestWords("Please send the March bill")).toBe("Please send the March bill");
-      expect(requestWords("Note: please send it")).toBe("Note: please send it");
-      expect(requestWords("a.pdf · Plant · Jan 2025: ")).toBe("a.pdf · Plant · Jan 2025: ");
-      expect(requestWords(": nothing before")).toBe(": nothing before");
+      const DOC = ["NPL_Fresno_Gas_2025-01.pdf"];
+      expect(requestWords(JOINED, DOC)).toBe("I dont htink its filled right");
+      expect(requestWords("Please send the March bill", DOC)).toBe("Please send the March bill");
+      expect(requestWords("Note: please send it", DOC)).toBe("Note: please send it");
+      expect(requestWords("NPL_Fresno_Gas_2025-01.pdf · Plant · Jan 2025: ", DOC)).toBe("NPL_Fresno_Gas_2025-01.pdf · Plant · Jan 2025: ");
+      expect(requestWords(": nothing before", DOC)).toBe(": nothing before");
+      // A " · " the person typed is theirs: only the row's own document starts a lead-in.
+      expect(requestWords("Gas · electricity: send both March bills", DOC)).toBe("Gas · electricity: send both March bills");
+      expect(requestWords("Plant A: Fresno · Gas: send it", DOC)).toBe("Plant A: Fresno · Gas: send it");
+      expect(requestWords(JOINED, [null, "Other.pdf"])).toBe(JOINED);
     });
 
     it("lists the subject without repeating a part", () => {
@@ -418,7 +433,7 @@ describe("Requests page when the tree can't be read", () => {
     expect(document.querySelectorAll("tr.s1-reqtree-group")).toHaveLength(0);
     for (const ask of seedAsks) {
       const title = document.querySelector(`[data-thread-for="${ask.id}"]`);
-      expect(title).toHaveTextContent(requestWords(ask.whatIsNeeded));
+      expect(title).toHaveTextContent(requestWords(ask.whatIsNeeded, [ask.source.itemLabel]));
       expect(title).toHaveAttribute("title", ask.whatIsNeeded);
     }
     expect(screen.queryByText("No requests match.")).toBeNull();
