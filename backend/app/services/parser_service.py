@@ -63,7 +63,7 @@ logger = logging.getLogger("sustentra.parser_service")
 _NOT_KEPT_WARNINGS = {"ocr_page_failed", "textract_call_failed", SCAN_CAP_REACHED, SCAN_UNCHECKED}
 
 TEXT_EXTENSIONS = {".txt", ".md", ".markdown"}
-CSV_EXTENSIONS = {".csv"}
+CSV_EXTENSIONS = {".csv", ".tsv", ".tab"}  # delimited text: the delimiter is told from the file (csv_parser.detect_delimiter)
 EXCEL_EXTENSIONS = {".xlsx", ".xlsm"}
 LEGACY_EXCEL_EXTENSIONS = {".xls"}  # Excel 97-2003 (BIFF)
 PDF_EXTENSIONS = {".pdf"}
@@ -76,6 +76,7 @@ MIME_TYPE_ROUTES = {
     "text/plain": "text",
     "text/markdown": "text",
     "text/csv": "csv",
+    "text/tab-separated-values": "csv",
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "excel",
     "application/vnd.ms-excel": "xls",
     "application/pdf": "pdf",
