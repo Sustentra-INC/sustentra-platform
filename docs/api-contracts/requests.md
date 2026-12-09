@@ -317,7 +317,7 @@ Full path: `GET /api/v1/engagements/{engagement_id}/requests/{ask_id}/replies/{r
 
 ### GET .../replies/{reply_id}/files/{file_id}/pages/{n}/image  `[live on staging]`
 
-Full path: `GET /api/v1/engagements/{engagement_id}/requests/{ask_id}/replies/{reply_id}/files/{file_id}/pages/{n}/image`. Page `n` (1-based) of a PDF as a PNG, or the image itself for `n` = 1 (`pageCount` is on the file). Errors: `404 page_not_found` (out of range or not a number), `404 file_not_found|file_missing`, `422 pdf_unreadable|page_unrenderable`.
+Full path: `GET /api/v1/engagements/{engagement_id}/requests/{ask_id}/replies/{reply_id}/files/{file_id}/pages/{n}/image`. Page `n` (1-based) of a PDF as a PNG, or the image itself for `n` = 1 (`pageCount` is on the file). Errors: `404 page_not_found` (out of range or not a number), `404 file_not_found|file_missing`, `422 pdf_unreadable|page_unrenderable|image_unreadable`. A multi-page TIFF reply file has `pageCount` = its frames and each frame is a JPEG page (at most 2,500 px long); a HEIC photo is one page.
 
 ---
 

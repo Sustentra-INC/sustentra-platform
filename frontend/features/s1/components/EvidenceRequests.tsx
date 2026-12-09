@@ -948,20 +948,23 @@ function RequestsView({
                   {[breadcrumb(placement.get(ask.id) ?? "", index), ask.source.facilityName].filter(Boolean).join(" · ")}
                 </span>
               ) : (
-              <span className="s1-req-meta">
-                {file ? (
-                  <>
-                    Raised on{" "}
-                    <button className="s1-doc-link s1-req-item" type="button" onClick={() => onOpenSource(ask)} title={file}>
-                      {file}
-                    </button>
-                  </>
-                ) : ask.source.origin === "data_point" ? (
-                  <>Raised on {ask.source.itemLabel}</>
-                ) : (
-                  <>Added from Requests</>
-                )}
-                {` · ${ask.raisedByName} · ${shortDate(ask.raisedAt)}`}
+              <span className="s1-req-meta s1-req-meta--grid">
+                <span className="s1-req-meta__src">
+                  {file ? (
+                    <>
+                      Raised on{" "}
+                      <button className="s1-doc-link s1-req-item" type="button" onClick={() => onOpenSource(ask)} title={file}>
+                        {file}
+                      </button>
+                    </>
+                  ) : ask.source.origin === "data_point" ? (
+                    <>Raised on {ask.source.itemLabel}</>
+                  ) : (
+                    <>Added from Requests</>
+                  )}
+                </span>
+                <span className="s1-req-meta__by">{` · ${ask.raisedByName}`}</span>
+                <span className="s1-req-meta__when">{` · ${shortDate(ask.raisedAt)}`}</span>
                 {ask.linkedFromAskId ? " · Follow-up" : ""}
                 {ask.state === "withdrawn" ? " · Withdrawn" : ""}
                 {fresh ? (

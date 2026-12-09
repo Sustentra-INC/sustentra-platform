@@ -36,12 +36,14 @@ from backend.app.adapters.parsers.base import (
 from backend.app.adapters.parsers.csv_parser import CsvParser
 from backend.app.adapters.parsers.excel_parser import ExcelParser
 from backend.app.adapters.parsers.image_parser import ImageParser
+from backend.app.adapters.parsers.doc_parser import DocParser
 from backend.app.adapters.parsers.docx_parser import DocxParser
 from backend.app.adapters.parsers.email_parser import EmailParser
 from backend.app.adapters.parsers.pdf_parser import PdfParser
 from backend.app.adapters.parsers.text_parser import TextParser
 from backend.app.adapters.parsers.textract_parser import TextractParser
 from backend.app.adapters.parsers.xls_parser import XlsParser
+from backend.app.services import image_pages
 from backend.app.services.pdf_scan_pages import (
     OCR_PAGE_LIMIT,
     SCAN_CAP_REACHED,
@@ -66,8 +68,9 @@ EXCEL_EXTENSIONS = {".xlsx", ".xlsm"}
 LEGACY_EXCEL_EXTENSIONS = {".xls"}  # Excel 97-2003 (BIFF)
 PDF_EXTENSIONS = {".pdf"}
 DOCX_EXTENSIONS = {".docx"}
-EMAIL_EXTENSIONS = {".eml"}  # the message text; attachments are listed, not read
-IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".gif", ".bmp", ".webp"}
+DOC_EXTENSIONS = {".doc"}  # Word 97-2003 (OLE); a .docx saved under this name is read by its bytes
+EMAIL_EXTENSIONS = {".eml", ".msg"}  # the message text (.msg: Outlook); attachments are listed, not read
+IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".heic", ".heif", ".gif", ".bmp", ".webp"}
 
 MIME_TYPE_ROUTES = {
     "text/plain": "text",
@@ -77,7 +80,9 @@ MIME_TYPE_ROUTES = {
     "application/vnd.ms-excel": "xls",
     "application/pdf": "pdf",
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
+    "application/msword": "doc",
     "message/rfc822": "email",
+    "application/vnd.ms-outlook": "email",
 }
 
 
@@ -94,6 +99,7 @@ _BACKEND_APP = Path(__file__).resolve().parents[1]
 PARSER_SOURCE_FILES: tuple[Path, ...] = (
     *sorted((_BACKEND_APP / "adapters" / "parsers").glob("*.py")),
     _BACKEND_APP / "services" / "pdf_scan_pages.py",
+    _BACKEND_APP / "services" / "image_pages.py",
     Path(__file__).resolve(),
 )
 
@@ -175,6 +181,14 @@ def _for_run(kept: dict, document_id: str, processing_run_id: str) -> dict:
     return kept
 
 
+def _refused(document_id: str, processing_run_id: str, code: str, message: str) -> dict:
+    """A photo or scan that cannot be read at all: a failed output with a plain sentence, no call made."""
+
+    return build_failed_parser_output(
+        document_id=document_id, processing_run_id=processing_run_id, parser_name="aws_textract",
+        warnings=[build_warning(code, message, severity="error")])
+
+
 def _squash(text: str) -> str:
     """Lower-case letters and digits only: lines compare the same whatever the spacing or punctuation."""
 
@@ -207,6 +221,7 @@ class ParserService:
         self._xls_parser = XlsParser(self._excel_parser)
         self._pdf_parser = PdfParser()
         self._docx_parser = DocxParser()
+        self._doc_parser = DocParser()
         self._email_parser = EmailParser()
         self._image_parser = ImageParser()
         self._textract_parser = TextractParser()
@@ -292,6 +307,8 @@ class ParserService:
             return self._text_parser.parse(path, document_id, processing_run_id)
         if parser_kind == "docx":
             return self._docx_parser.parse(path, document_id, processing_run_id)
+        if parser_kind == "doc":
+            return self._doc_parser.parse(path, document_id, processing_run_id)
         if parser_kind == "email":
             return self._email_parser.parse(path, document_id, processing_run_id)
         if parser_kind == "csv":
@@ -301,7 +318,7 @@ class ParserService:
         if parser_kind == "xls":
             return self._xls_parser.parse(path, document_id, processing_run_id)
         if parser_kind == "image" and self._textract_enabled():
-            return self._live_textract_parser.parse(path, document_id, processing_run_id)
+            return self._read_image(path, document_id, processing_run_id)
         if parser_kind == "pdf":
             return self._parse_pdf(path, document_id, processing_run_id, pages)
         if parser_kind == "image":
@@ -356,6 +373,93 @@ class ParserService:
             *stamped,
         })
         return self._ocr_pages(path, output, scanned, document_id, processing_run_id) if scanned else output
+
+    def _read_image(self, path: Path, document_id: str, processing_run_id: str) -> dict:
+        """A photo or scan through Textract, one synchronous call per page. The file is made ready first
+        (``image_pages``): a HEIC photo is converted, a photo over Textract's size limit is scaled down only as far as
+        needed, and a multi-page TIFF is read frame by frame, the frame number being the page number. Every call is
+        counted by the spend ledger (``AwsTextractParser.parse_bytes``), so a 3-page TIFF is 3 pages of spend. A page
+        that cannot be read is named, and the rest are still read."""
+
+        live = self._live_textract_parser
+        try:
+            data = path.read_bytes()
+        except OSError:
+            return live.parse(path, document_id, processing_run_id)  # words the failure itself
+        try:
+            prepared = image_pages.prepare(data)
+        except image_pages.ImageRefused as exc:
+            return _refused(document_id, processing_run_id, exc.code, exc.message)
+        if prepared is None:  # not an image (a PDF saved under an image name): as it is
+            return live.parse_bytes(data, document_id, processing_run_id)
+        if prepared.pages == 1:
+            try:
+                return live.parse_bytes(prepared.page(1), document_id, processing_run_id)
+            except image_pages.FrameUnreadable as exc:
+                return _refused(document_id, processing_run_id, exc.code, exc.message)
+        return self._read_frames(prepared, document_id, processing_run_id)
+
+    def _read_frames(self, prepared: Any, document_id: str, processing_run_id: str) -> dict:
+        live = self._live_textract_parser
+        merged: dict[str, list] = {key: [] for key in
+                                   ("pages", "text_blocks", "tables", "key_value_pairs", "source_references",
+                                    "warnings")}
+        base: dict | None = None
+        read: list[int] = []
+        failed: list[int] = []
+        capped: list[int] = []
+        cap_code = SCAN_CAP_REACHED
+        for number in range(1, min(prepared.pages, OCR_MAX_PAGES) + 1):
+            if capped:  # the limit only grows within a read: no more checks, no more calls
+                capped.append(number)
+                continue
+            try:
+                page = live.parse_bytes(prepared.page(number), document_id, processing_run_id)
+            except image_pages.FrameUnreadable:
+                failed.append(number)
+                continue
+            refusal = next((w for w in page.get("warnings") or []
+                            if isinstance(w, dict) and w.get("code") in (SCAN_CAP_REACHED, SCAN_UNCHECKED)), None)
+            if refusal is not None:
+                capped.append(number)
+                cap_code = str(refusal["code"])
+                continue
+            if page.get("status") not in ("parsed", "partial", "empty"):
+                failed.append(number)
+                continue
+            base = base or page
+            if page.get("status") != "empty":
+                read.append(number)
+            for key in ("text_blocks", "tables", "key_value_pairs", "source_references"):
+                merged[key].extend({**item, "page_number": number} for item in page.get(key) or [])
+            text = "\n".join(str(p.get("text") or "") for p in page.get("pages") or []).strip()
+            merged["pages"].append({"page_number": number, "text": text})
+            merged["warnings"].extend(page.get("warnings") or [])
+        if failed:
+            merged["warnings"].append(build_warning(
+                "ocr_page_failed", unread_scan_message(failed, "and could not be read."), severity="warning"))
+        if capped:
+            one = len(capped) == 1
+            tail = ("because this month's AI and scan limit could not be checked. It will be retried."
+                    if cap_code == SCAN_UNCHECKED else
+                    f"because this month's AI and scan limit is reached. {'It' if one else 'They'} can be read later.")
+            merged["warnings"].append(build_warning(cap_code, unread_scan_message(
+                capped, f"and {'was' if one else 'were'} not read {tail}"), severity="warning"))
+        if prepared.pages > OCR_MAX_PAGES:
+            more = " The file may hold more pages than are counted here." if prepared.more else ""
+            merged["warnings"].append(build_warning(OCR_PAGE_LIMIT, unread_scan_message(
+                list(range(OCR_MAX_PAGES + 1, prepared.pages + 1)),
+                f"and were not read: only the first {OCR_MAX_PAGES} pages of a document are read.{more}"),
+                severity="warning"))
+        if base is None or not read:
+            return {**(base or build_failed_parser_output(
+                document_id=document_id, processing_run_id=processing_run_id, parser_name=live.parser_name,
+                warnings=[])),
+                **merged, "status": "failed" if base is None else "empty"}
+        merged["warnings"].append(build_warning(
+            "ocr_applied", f"Read as a scan (OCR): page {', '.join(map(str, read))}.", severity="info"))
+        unread = bool(failed or capped or prepared.pages > OCR_MAX_PAGES)
+        return {**base, **merged, "status": "partial" if unread else "parsed"}
 
     @staticmethod
     def _scans_with_text(path: Path, output: dict) -> list[int]:
@@ -466,7 +570,7 @@ class ParserService:
 
     @staticmethod
     def parser_kind(path: Path, mime_type: str | None = None) -> str | None:
-        """Which parser reads this file ("pdf", "excel", "xls", "csv", "docx", "email", "text", "image")."""
+        """Which parser reads this file ("pdf", "excel", "xls", "csv", "docx", "doc", "email", "text", "image")."""
 
         return ParserService._detect_parser_kind(path, mime_type)
 
@@ -487,6 +591,8 @@ class ParserService:
             return "pdf"
         if suffix in DOCX_EXTENSIONS:
             return "docx"
+        if suffix in DOC_EXTENSIONS:
+            return "doc"
         if suffix in EMAIL_EXTENSIONS:
             return "email"
         if suffix in IMAGE_EXTENSIONS:

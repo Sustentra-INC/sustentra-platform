@@ -152,22 +152,22 @@ def _uploader(user: CurrentUser) -> str:
 
 
 # The images an upload may be: what the readers open (Textract's synchronous API reads PNG,
-# JPEG and TIFF). The parser also calls GIF, BMP, WebP and any other image/* an image, and
-# parse-time detection stays that way so documents already stored behave as before; new
-# uploads are held to this list. Keep in sync with READABLE_UPLOAD_EXTENSIONS and
+# JPEG and TIFF; a HEIC/HEIF photo is converted to JPEG first, see services/image_pages.py). The parser
+# also calls GIF, BMP, WebP and any other image/* an image, and parse-time detection stays that way so
+# documents already stored behave as before; new uploads are held to this list. Keep in sync with READABLE_UPLOAD_EXTENSIONS and
 # READABLE_UPLOAD_TYPES in frontend/features/s1/constants/uploads.ts, and with the 415 wording
 # (frontend/features/s1/tests/uploadTypes.test.ts reads these lists and the parser's).
-UPLOAD_IMAGE_EXTENSIONS = frozenset({".png", ".jpg", ".jpeg", ".tif", ".tiff"})
-UPLOAD_IMAGE_TYPES = frozenset({"image/png", "image/jpeg", "image/tiff"})
-# Outlook messages are not read yet. The extension decides, whatever the media type: a
-# browser may call a .msg message/rfc822, which would otherwise go to the .eml reader.
-NOT_YET_READ_EXTENSIONS = frozenset({".msg"})
+UPLOAD_IMAGE_EXTENSIONS = frozenset({".png", ".jpg", ".jpeg", ".tif", ".tiff", ".heic", ".heif"})
+UPLOAD_IMAGE_TYPES = frozenset({"image/png", "image/jpeg", "image/tiff", "image/heic", "image/heif"})
+# Extensions refused whatever the media type says (the extension decides first). None now: Outlook messages
+# (.msg) are read like .eml. frontend/features/s1/tests/uploadTypes.test.ts reads this set.
+NOT_YET_READ_EXTENSIONS = frozenset({})  # type: frozenset[str]
 
 
 def unreadable_upload_detail(file_name: str) -> str:
     return (
-        f"{file_name} can't be read here. Upload a PDF, Word (.docx), Excel (.xls or .xlsx), CSV or text file, "
-        "an email (.eml), or a scan or photo (PNG, JPG or TIFF)."
+        f"{file_name} can't be read here. Upload a PDF, Word (.doc or .docx), Excel (.xls or .xlsx), CSV or text file, "
+        "an email (.eml or .msg), or a scan or photo (PNG, JPG, TIFF or HEIC)."
     )
 
 
@@ -608,6 +608,8 @@ _RENDER_MESSAGES = {
     renderer.PAGE_NOT_FOUND: "Page not found.",
     renderer.PDF_UNREADABLE: "This PDF could not be opened.",
     renderer.PAGE_UNRENDERABLE: "This PDF page could not be rendered.",
+    renderer.IMAGE_UNREADABLE: "This image could not be opened.",
+    renderer.PAGE_IMAGE_UNRENDERABLE: "This page could not be shown.",
 }
 
 
