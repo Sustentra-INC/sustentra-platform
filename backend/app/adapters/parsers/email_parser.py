@@ -1,6 +1,6 @@
-"""Email (.eml) parser adapter.
+"""Email (.eml and Outlook .msg) parser adapter.
 
-The email is read by ``email_reader`` and rendered as lines, which the text parser turns
+The email is read by ``email_reader`` (``msg_reader`` for a .msg: the same ``EmailPackage``, so both render alike) and rendered as lines, which the text parser turns
 into one traceable block per non-empty line (``email_parser-p1-b<N>``), as for Word and
 text files:
 
@@ -28,6 +28,7 @@ from pathlib import Path
 
 from backend.app.adapters.parsers.base import build_failed_parser_output, build_warning
 from backend.app.adapters.parsers.email_reader import EmailError, EmailPackage, EmailPart, read_eml
+from backend.app.adapters.parsers.msg_reader import read_msg
 from backend.app.adapters.parsers.text_parser import TextParser
 
 PARSER_NAME = "email_parser"
@@ -35,11 +36,13 @@ MAX_EMAIL_BYTES = 32 * 1024 * 1024  # above the 25 MB upload limit; a larger fil
 
 
 def read_email_file(path: Path) -> EmailPackage:
-    """Read an .eml file. Raises ``EmailError`` when it is too large or not an email."""
+    """Read an .eml or Outlook .msg file, by its extension (a browser may call a .msg ``message/rfc822``).
+    Raises ``EmailError`` when it is too large or not an email."""
 
     if path.stat().st_size > MAX_EMAIL_BYTES:
         raise EmailError("file_too_large", f"The email is larger than {MAX_EMAIL_BYTES // (1024 * 1024)} MB.")
-    return read_eml(path.read_bytes())
+    data = path.read_bytes()
+    return read_msg(data) if path.suffix.lower() == ".msg" else read_eml(data)
 
 
 def email_text(package: EmailPackage) -> str:

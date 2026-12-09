@@ -62,7 +62,7 @@ Upload one file and register it as a document.
 | 404 | `Batch not found.` | bad `batch_id` |
 | 409 | `Engagement is archived.` | |
 | 413 | `File is too large. The maximum upload size is 25 MB.` | file or whole body over the limit |
-| 415 | `<file name> can't be read here. Upload a PDF, Word (.doc or .docx), Excel (.xls or .xlsx), CSV or text file, an email (.eml), or a scan or photo (PNG, JPG or TIFF).` | type no reader opens (also `.msg`) |
+| 415 | `<file name> can't be read here. Upload a PDF, Word (.doc or .docx), Excel (.xls or .xlsx), CSV or text file, an email (.eml or .msg), or a scan or photo (PNG, JPG or TIFF).` | type no reader opens |
 | 422 | `client_upload_id must be a UUID.` | |
 | 400 | sentence | the upload service refused the input |
 

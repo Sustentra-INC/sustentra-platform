@@ -548,6 +548,18 @@ One new route, one migration (0055), one new validation flag, one new audit even
 - **New audit event** `document_type_confirmed` (target: the engagement; metadata `{document_id, canonical_type_id}`), written once per real confirmation; activity-log label "Document type confirmed".
 - **Before -> after.** A document the rules type as fuel and the AI reads as another type: values accepted in bulk -> values left (`flagged`) until confirmed. Every other read: unchanged.
 - **Frontend (separate).** "Confirm this type" calls the new route; the chip and the count come from `ai_routing.disagrees` and the absence of `type_confirmation`.
+
+## DB-1 (part 1): Outlook .msg files upload and are read like .eml (5 Dec 2026)
+
+No route is new, no migration, no parser-output key changes. **Additive: `.msg` is accepted at `POST /api/v1/engagements/{engagement_id}/documents/upload`, where before it was `415`.** No value of the repository corpus moves (no `.msg` is in it; `.eml` reads are unchanged).
+
+- **Accepted.** The extension `.msg` decides, whatever media type the browser sends (`application/vnd.ms-outlook`, `message/rfc822`, `application/octet-stream`); a file with no extension and `application/vnd.ms-outlook` is also taken in, but is then read as `.eml` text and halts as unreadable. The message is rendered exactly as an `.eml` is (headers, message text, `Attachments:` line, forwarded messages), parser name `email_parser`, blocks `email_parser-p1-b<N>`, and `GET /documents/{id}/content` returns the same lines (`kind: "lines"`).
+- **Attachments are listed, not read.** As for `.eml`, a `.msg`'s attachments appear in the `Attachments:` line and in the `attachments_not_read` note with their sizes (folders in an attachment name are removed). They do **not** become documents of their own: nothing does that for `.eml` either, and it needs `parent_document_id` (DB-10). Part 2 of DB-1 is not in this change.
+- **Refusals are halts, never errors.** An encrypted or rights-protected `.msg` halts as `password_protected` with the email sentence ("This email is encrypted. Ask the client to send it without encryption, or upload its attachments on their own."). A file that is not an Outlook message (a `.doc` named `.msg`), a damaged one and one over 32 MB halt as unreadable with a plain sentence (`not_an_email`, `email_load_failed`, `file_too_large`); `GET /documents/{id}/content` answers `422` with the same sentence. An `.eml`-named Outlook message now says to rename it to `.msg`.
+- **The 415 sentence changes** (same status, same shape): `<file name> can't be read here. Upload a PDF, Word (.doc or .docx), Excel (.xls or .xlsx), CSV or text file, an email (.eml or .msg), or a scan or photo (PNG, JPG or TIFF).` Frontend: add `.msg` to `READABLE_UPLOAD_EXTENSIONS` and `application/vnd.ms-outlook` to `READABLE_UPLOAD_TYPES` in `frontend/features/s1/constants/uploads.ts`, drop `.msg` from `UNREADABLE_EXTENSIONS` (the backend's `NOT_YET_READ_EXTENSIONS` is now empty), and use the new sentence in `unreadableUploadMessage`.
+- **Reply files** (`.../replies`): a `.msg` must be an Outlook compound file (`415 unsupported_type` for text named `.msg`); its stored content type is `application/vnd.ms-outlook`.
+- **Proxy.** `deploy/Caddyfile` limits uploads by path and size only: nothing to change.
+
 ## DB-2: old Word (.doc) files upload and are read (5 Dec 2026)
 
 No route is new, no migration, no parser-output key changes. **Additive: `.doc` (Word 97-2003) is accepted at `POST /api/v1/engagements/{engagement_id}/documents/upload`, where before it was `415`.** No value of the repository corpus moves (no `.doc` is in it; every other reader is untouched).

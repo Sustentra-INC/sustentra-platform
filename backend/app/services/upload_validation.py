@@ -33,6 +33,7 @@ _TEXT_PROBE = 8192
 _OLE = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 _XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 _DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+_OUTLOOK = "application/vnd.ms-outlook"
 _BAD_NAME_CHARS = re.compile(r'[\\/:*?"<>|]')
 _BIDI = frozenset(chr(c) for c in (*range(0x202A, 0x202F), *range(0x2066, 0x206A), 0x200E, 0x200F, 0x061C))
 # Programs: Windows (MZ), ELF, Mach-O (fat and thin, both byte orders), scripts (#!).
@@ -163,7 +164,10 @@ def check_file(file_name: str | None, client_type: str | None, content: bytes, m
     kind = ParserService.parser_kind(Path(name), client_type)
     if kind is None or Path(name).suffix.lower() not in _EXTENSIONS[kind]:
         raise UploadRejected(415, "unsupported_type")
-    content_type = sniff_content_type(kind, content)
+    if kind == "email" and Path(name).suffix.lower() == ".msg":  # an Outlook message is a compound file, not text
+        content_type = _OUTLOOK if content.startswith(_OLE) else None
+    else:
+        content_type = sniff_content_type(kind, content)
     if content_type is None:
         raise UploadRejected(415, "unsupported_type")
     return CheckedFile(file_name=name, content_type=content_type, size_bytes=len(content))

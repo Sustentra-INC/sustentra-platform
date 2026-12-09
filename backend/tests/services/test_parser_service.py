@@ -105,7 +105,8 @@ def test_an_email_routes_to_the_email_parser(tmp_path: Path) -> None:
         assert (output["status"], output["parser_name"]) == ("parsed", "email_parser")
         assert output["text_blocks"][-1]["text"] == "Total Usage: 120 therms"
     assert ParserService.parser_kind(Path("bill.eml")) == "email"
-    assert ParserService.parser_kind(Path("bill.msg")) is None  # Outlook's own format: not read yet
+    assert ParserService.parser_kind(Path("bill.msg")) == "email"  # Outlook's own format, read like .eml
+    assert ParserService.parser_kind(Path("bill"), "application/vnd.ms-outlook") == "email"
 
 
 def test_an_xlsx_with_no_extension_is_read_by_its_media_type(tmp_path: Path) -> None:
