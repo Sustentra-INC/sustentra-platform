@@ -65,7 +65,7 @@ def test_the_latest_sign_off_of_each_page_block_and_line_is_listed_with_who_when
     verification, methodology, block, line = rows
     assert verification[2:6] == ["Avery Lane", "AL", "Reviewer", "2026-12-02 10:00:00 UTC"]  # 05:00 at -05:00
     assert verification[6:8] == ["Changed since signing", "values, documents"]
-    assert verification[8] == "values, calculation lines, methodology, engagement settings, documents"
+    assert verification[8] == "values, calculation lines, methodology, engagement settings, documents, calculation rules"
     assert methodology[6:9] == ["Current", None, "methodology"]
     assert block[5] == "2026-12-02 11:30:00 UTC" and block[6] == "Current"
     assert line[2:6] == ["Sam Ortiz", "SO", "Reviewer", "2026-12-03 09:00:00 UTC"] and line[6] == "Current"

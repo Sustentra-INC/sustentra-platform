@@ -389,7 +389,13 @@ def test_missing_months_and_gaps_name_no_document_and_carry_a_summary() -> None:
 
 def test_cross_year_and_outside_period_carry_a_summary() -> None:
     findings = run_checks([bill("DEC", "2024-12-15", "2025-01-14"), bill("OLD", "2024-03-01", "2024-03-31")], YEAR)
-    cross = next(f for f in findings if f["trigger"] == "cross_year_counted_in_full")
-    assert cross["summary"] == "14 of 31 days in the period"
+    cross = next(f for f in findings if f["trigger"] == "cross_year_counted_in_part")
+    assert cross["summary"] == "14 of 31 days counted"
+    full = next(f for f in run_checks([bill("DEC", "2024-12-15", "2025-01-14")], YEAR, None, "full_in_end_year")
+                if f["trigger"] == "cross_year_counted_in_part")
+    assert full["summary"] == "Counted in full"
+    next_year = next(f for f in run_checks([bill("DEC", "2025-12-15", "2026-01-14")], YEAR, None, "full_in_end_year")
+                     if f["trigger"] == "cross_year_counted_in_part")
+    assert next_year["summary"] == "Not counted (ends next period)"
     outside = next(f for f in findings if f["trigger"] == "outside_period")
     assert outside["summary"] == "1 Mar – 31 Mar"
