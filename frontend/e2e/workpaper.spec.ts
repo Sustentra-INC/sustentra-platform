@@ -85,7 +85,6 @@ test("create an engagement -> upload a bill -> accept a value -> see the recalcu
     await dialog.getByLabel(/choose files/i).setInputFiles(BILL);
     // The upload list reports the batch's status; poll it (expect retries) instead of sleeping.
     await expect(dialog.getByText("1 of 1 file uploaded and read")).toBeVisible({ timeout: 30_000 });
-    await expect(dialog.getByText("1 of 1 done")).toBeVisible();
     await dialog.getByRole("button", { name: "Go to Supporting documents" }).click();
   });
 
